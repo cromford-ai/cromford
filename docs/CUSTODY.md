@@ -214,6 +214,39 @@ its first call, and no setting turns the writes off. The custodian lane (C1)
 acts from its first run. One kill flag per action kind stops one kind of
 action. A cap that is reached raises an alert and does not stop builds.
 
+### Post-PR actions (BH-9557)
+
+BH-9557 gives every post-PR state an acting exit. It is built in five slices.
+Only C0 is built. C1-C4 register their actions in the custodian dispatch of
+BH-9554 C1, which does not exist yet.
+
+| Slice | Exit | Status |
+|---|---|---|
+| C0 | A Mergify dequeue: `bin/dequeue-watch.sh` acts | built |
+| C1 | A lead BLOCK, a self-check repair, a CI red: a fix round | not built |
+| C2 | A `prequeue-verdict` red on fresh main: a repair ticket per suite | not built |
+| C3 | READY past its window, red-main park/unpark, one comment per (PR, state, head) | not built |
+| C4 | Closed without merge: release and re-offer; close retry | not built |
+
+C0, the dequeue actions. dequeue-watch acts from its first tick
+(`DEQUEUE_WATCH_ACT` default 1). It decides from the batch's failing checks
+and the bisect (`dqw_attribute`) whether the PR caused the red:
+
+| Cause | Action | Kill flag (row `lane.dequeue-watch.<flag lowercased>`) |
+|---|---|---|
+| Not the cause (bystander, flake) | requeue | `DEQUEUE_WATCH_ACT_REQUEUE` |
+| Unknown, no solo try on this head | requeue alone once (solo label, batch size 1) | `DEQUEUE_WATCH_ACT_REQUEUE_SOLO` |
+| The cause, or a second red after the solo try | fix round with the failing output | `DEQUEUE_WATCH_ACT_FIX_ROUND` |
+| No standing verdict | lead-verdict request | `DEQUEUE_WATCH_ACT_LEAD_REQUEST` |
+| Fix rounds spent, or a held class | needs-human hold | `DEQUEUE_WATCH_ACT_HOLD` |
+
+Each flag defaults to 1. A flag at 0 stops that one kind: dequeue-watch claims
+nothing, logs `KILLED_<KIND>` and raises one warn `dqw-kill:<kind>`. Merge
+gates do not change: a requeue still needs a standing verdict and goes through
+`mc_requeue_mergify`. The solo try is one per head across the conductor and
+dequeue-watch (the `batchvictim <slug>#<num> <head>` attempt mark). C0 writes
+no custody row; BH-9554 C2 wires the lanes to the write path.
+
 ### Write path, by slice
 
 | Lane seam | Verb | Slice |

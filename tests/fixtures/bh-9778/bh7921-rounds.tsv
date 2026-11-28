@@ -1,0 +1,13 @@
+# The 6 BH-7921 execute rounds (r12-r17), 2026-11-16..17, as the BH-9778 replay reads them.
+# source: assumed, rebuilt from the ticket text: the hub's pool build dirs are not readable
+# from a pool build machine. Every round restored and pushed the same tree about 1 minute
+# in (the round's first checkpoint), then changed no file, so progress is none. The tree is
+# the git tree of the fixture checkout the replay builds (base.txt "base", feature.txt
+# "bh-7921 restored work"), so the next machine's adopted HEAD can be compared with it.
+# round	stage	cap_s	after_s	tree	progress
+r12	execute	7200	8476	e555123158a76d6184163cce0dca45861e028cc9	none
+r13	execute	7200	8200	e555123158a76d6184163cce0dca45861e028cc9	none
+r14	execute	7200	8390	e555123158a76d6184163cce0dca45861e028cc9	none
+r15	execute	7200	8215	e555123158a76d6184163cce0dca45861e028cc9	none
+r16	execute	7200	8302	e555123158a76d6184163cce0dca45861e028cc9	none
+r17	execute	7200	8476	e555123158a76d6184163cce0dca45861e028cc9	none

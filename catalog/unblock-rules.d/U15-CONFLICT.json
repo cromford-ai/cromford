@@ -1,0 +1,18 @@
+{
+  "id": "U15-CONFLICT",
+  "priority": 151,
+  "family": "owed",
+  "class": "fix-round",
+  "cites": ["G4", "G13"],
+  "match": {
+    "kind": "pr-owed",
+    "all": [
+      ".owed == \"conflict\"",
+      "(.fixrounds | type) == \"number\" and .fixrounds < .fixround_max"
+    ]
+  },
+  "judge": null,
+  "action": {"name": "fix_round", "args": {"pr": ".pr", "head": ".head", "brief": ".brief"}},
+  "key": ["repo", "pr", "head", "id"],
+  "note": "BH-10236. An open fleet PR outside the queue conflicts with its base (mergeable_state dirty). One fix round on that head: merge the base in and resolve the conflicts, a normal push. Past fixround_max, or with fix rounds unread, the record goes to U12."
+}

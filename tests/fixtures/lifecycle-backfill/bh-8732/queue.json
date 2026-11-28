@@ -1,0 +1,15 @@
+{
+  "queue": [
+    {"project": "fixture-gh", "ticket_key": "BH-7876", "ticket_id": null, "status": "failed", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-20T08:00:00Z", "reason": "died 3 times", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-7941", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-21T08:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8217", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-24T08:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8300", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-25T08:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8301", "ticket_id": null, "status": "queued", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-25T09:00:00Z", "reason": "-", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8302", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-25T10:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8303", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-25T11:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8417", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-27T08:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8473", "ticket_id": null, "status": "failed", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-28T08:00:00Z", "reason": "RESULT: BUILD_FAILED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8533", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-10-29T08:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null},
+    {"project": "fixture-gh", "ticket_key": "BH-8732", "ticket_id": null, "status": "done", "target": "local", "attempt": 1, "claimed_by": null, "enqueued_at": "2026-11-01T08:00:00Z", "reason": "RESULT: PR_OPENED", "meta": null}
+  ]
+}

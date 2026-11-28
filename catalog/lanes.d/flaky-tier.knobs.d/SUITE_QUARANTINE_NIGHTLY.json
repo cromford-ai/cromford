@@ -1,0 +1,7 @@
+{
+  "env": "SUITE_QUARANTINE_NIGHTLY",
+  "type": "int",
+  "default": 1,
+  "zero_means": "off",
+  "note": "BH-10649. Read by bin/lib/suite-quarantine-hub.sh (sqh_nightly, called by bin/flaky-tier.sh step 4b): 1 opens a suite_quarantine row for a suite red in the newest scheduled nightly run on main, unchanged in the night's range, with an open nightly ticket. 0 is the BH-9697 behaviour: rows come from bin/selection-gate.sh only."
+}

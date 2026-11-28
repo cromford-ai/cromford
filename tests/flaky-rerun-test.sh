@@ -111,6 +111,13 @@ J
   *"pr list"*) echo "[]" ;;
   *"select(.conclusion"*) printf '900|.github/workflows/ci.yml|CI\n' ;;
   *"actions/runs?head_sha=$H1"*) restpr --runs 'completed|failure|900|CI' ;;
+  # TEST-CHANGE (BH-10008): the red ladder reads run 900's jobs through gh_rest
+  # (bin/lib/mc/rerun-gate.sh) before it re-runs it. A failed test step is a
+  # deterministic red, so the gate refuses it. A case that needs an infra red
+  # writes \$T/jobs900.json (case 3e).
+  *"-X GET repos/example-org/demo-os/actions/runs/900/jobs"*)
+    if [ -s "$T/jobs900.json" ]; then restpr --raw 200 "\$(cat "$T/jobs900.json")"
+    else restpr --raw 200 '{"total_count":1,"jobs":[{"name":"unit","conclusion":"failure","head_sha":"$H1","run_attempt":1,"steps":[{"name":"Run unit tests","conclusion":"failure"}]}]}'; fi ;;
   *"actions/runs/900/jobs"*) echo "unit" ;;
   "run view 900 "*"--log-failed"*) cat "$T/failed-log.txt" 2>/dev/null || exit 1 ;;
   *"pr view"*"--json body"*) echo "plain body" ;;
@@ -141,7 +148,9 @@ tick() {
 }
 strikes() { grep -c "^red example-org/demo-os#11 " "$T/h/state/merge-conductor/attempts.txt" 2>/dev/null || true; }
 state_of() { awk -F'\t' -v k="$1" '$1==k {print $2}' "$T/h/state/merge-conductor/pr-state.tsv" 2>/dev/null; }
-fresh() { rm -rf "$T/h/state/merge-conductor" "$T/h/logs"; mkdir -p "$T/h/logs"; }
+# TEST-CHANGE (BH-10008): fresh() also clears the re-run gate's once-claims
+# (state/ci-rerun-gate): every case re-uses run 900 on head H1.
+fresh() { rm -rf "$T/h/state/merge-conductor" "$T/h/state/ci-rerun-gate" "$T/h/logs"; mkdir -p "$T/h/logs"; }
 
 # ===========================================================================
 # 1. Known-flake red: ONE rerun, and NO red strike
@@ -171,18 +180,21 @@ tick
 
 # ===========================================================================
 # 3. A red whose failing tests are NOT known flakes strikes as it always did.
-#    Since the red ladder it is still RE-RUN once — that is the ladder's rung 1,
-#    not this file's forgiveness — but the strike is recorded on sight, which is
-#    the whole difference between a flaky red and a broken one.
+#    TEST-CHANGE (BH-10008): it is no longer re-run. The failed step is a test,
+#    which cannot change on the same head (PR #8979 was re-run 31 times and
+#    stayed red), so the red ladder refuses the rerun, says why, and the head
+#    is RED_TWICE at once. The strike is still recorded on sight.
 # ===========================================================================
 fresh; ledger empty; failing_log "auth > rejects an expired token"
 tick
 [ "$(strikes)" = 1 ] \
   && ok || bad "an unknown red must record a strike on the first tick (got $(strikes))"
-[ "$(grep -c . "$T/reruns.txt")" = 1 ] \
-  && ok || bad "the red ladder re-runs an unknown red once too (got '$(cat "$T/reruns.txt")')"
-grep -q 'red ladder rung 1' "$T/h/logs/merge-conductor.log" \
-  && ok || bad "an unknown red's rerun must be logged as the ladder's, not as a known flake"
+[ -s "$T/reruns.txt" ] \
+  && bad "a deterministic (test step) red must not be re-run (got '$(cat "$T/reruns.txt")')" || ok
+grep -q 'run 900 on .* not re-run (BH-10008): unit: Run unit tests' "$T/h/logs/merge-conductor.log" \
+  && ok || bad "the refused rerun must be logged with its reason"
+[ "$(state_of 'example-org/demo-os#11')" = RED_TWICE ] \
+  && ok || bad "a refused rerun spends the rung: the head is RED_TWICE at once (got '$(state_of 'example-org/demo-os#11')')"
 grep -qi 'known flake' "$T/h/logs/merge-conductor.log" \
   && bad "an unknown red must never be logged as a known flake" || ok
 
@@ -223,8 +235,13 @@ tick
 #     superseded on a count spanning code no longer on the branch. Now this head
 #     climbs its own ladder: WAIT_CI + one rerun, and only red AGAIN on this same
 #     head parks it (RED_TWICE).
+#     TEST-CHANGE (BH-10008): this head's red is an INFRA red (its failed step
+#     is `infra: apt-get install`), because since BH-10008 only an infra red
+#     buys the one rerun; a test red is RED_TWICE at once (case 3). The subject
+#     of this case, the per-head count, does not change.
 # ===========================================================================
 fresh; ledger empty; failing_log "auth > rejects an expired token"
+printf '{"total_count":1,"jobs":[{"name":"unit","conclusion":"failure","head_sha":"%s","run_attempt":1,"steps":[{"name":"infra: apt-get install","conclusion":"failure"}]}]}' "$H1" > "$T/jobs900.json"
 mkdir -p "$T/h/state/merge-conductor"
 { echo "red example-org/demo-os#11 1111111111aa"; echo "red example-org/demo-os#11 3333333333cc"; } \
   >> "$T/h/state/merge-conductor/attempts.txt"
@@ -245,6 +262,8 @@ echo "cirerun example-org/demo-os#11 $H1 $(( $(date -u +%s) - 600 ))" >> "$A"
 tick
 [ "$(state_of 'example-org/demo-os#11')" = RED_TWICE ] \
   && ok || bad "red again on the SAME head after its rerun must be RED_TWICE (got '$(state_of 'example-org/demo-os#11')')"
+
+rm -f "$T/jobs900.json"
 
 # ===========================================================================
 # 4. Observe mode: rerun is a write verb and must not happen

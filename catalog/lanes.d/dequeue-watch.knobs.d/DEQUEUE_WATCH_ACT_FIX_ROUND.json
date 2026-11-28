@@ -1,0 +1,12 @@
+{
+  "env": "DEQUEUE_WATCH_ACT_FIX_ROUND",
+  "read_in": "bin/lib/dequeue-watch/act.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-9557 kill flag, default 1 (on). 0 stops the fix round for a PR that caused the red (culprit, or a second red after its solo try): dequeue-watch claims nothing for it, logs KILLED_FIX_ROUND and raises one warn dqw-kill:fix-round; the unowned watchdog still pages the head. Every other action kind and every merge gate is unchanged. A value that is not 0 or 1 reads as 1 (logged)."
+}

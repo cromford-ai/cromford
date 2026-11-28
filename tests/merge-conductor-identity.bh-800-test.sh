@@ -226,6 +226,17 @@ esac
   && ok || bad "C2: the flake ladder must not buy a second Actions read (got $(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt"))"
 [ ! -s "$T/rerun-calls.txt" ] && ok || bad "C2: no CI rerun may be kicked on an identity block ($(cat "$T/rerun-calls.txt"))"
 grep -q "pr merge" "$T/gh-calls.txt" && bad "C2: no merge may be attempted on an identity block" || ok
+# TEST-CHANGE (BH-10291): the flake read now reuses the CI read's actions/runs
+# body in the same tick, so a run flake ladder also costs 1 read and the count
+# above no longer tells the two apart. The direct probe: the same block with a
+# cancelled run on the head (a flake to re-run) must still buy no rerun and no
+# "would re-run" line.
+reset_tick BLOCKED MERGEABLE "completed|success"$'\n'"completed|cancelled" ok
+run_tick
+grep -q "IDENTITY_NOT_PERMITTED example-org/bh-os somebody-else" "$CLOG" \
+  && ok || bad "C2: setup: a head with a cancelled run still reaches the identity block (log: $(tail -3 "$CLOG"))"
+grep -q "would re-run" "$CLOG" && bad "C2: the flake ladder must not run on an identity block ($(grep 'would re-run' "$CLOG"))" || ok
+[ ! -s "$T/rerun-calls.txt" ] && ok || bad "C2: no CI rerun may be kicked on an identity block with a cancelled run ($(cat "$T/rerun-calls.txt"))"
 
 # ---------------------------------------------------------------------------
 # C4 — ONE protection read per (repo, base) per tick with FOUR PRs and the
@@ -330,8 +341,16 @@ grep -q IDENTITY_NOT_PERMITTED "$CLOG" "$T/h/logs/ALERTS.log" \
   && bad "C5: a real required check must never be the identity error" || ok
 [ "$(row_field 7)" = "mergeState BLOCKED (required context not green)" ] \
   && ok || bad "C5: a genuinely protected branch keeps today's reason (got '$(row_field 7)')"
-[ "$(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt")" = 2 ] \
-  && ok || bad "C5: the flake ladder must still run on a genuinely protected branch (got $(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt") reads)"
+# TEST-CHANGE (BH-10291): was "= 2" (the CI read plus the flake read). The
+# flake read now reuses the CI read's body in the same tick: 1 read. The
+# ladder itself is proven by the cancelled-run probe below.
+[ "$(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt")" = 1 ] \
+  && ok || bad "C5: one actions/runs read per head per tick on a genuinely protected branch (got $(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt") reads)"
+reset_tick BLOCKED MERGEABLE "completed|success"$'\n'"completed|cancelled" ok
+prot '{"required_status_checks":{"contexts":["Typecheck"]},"required_pull_request_reviews":null,"restrictions":null}'
+run_tick
+grep -q "would re-run 1 cancelled/timed_out run(s)" "$CLOG" \
+  && ok || bad "C5: the flake ladder must still run on a genuinely protected branch (log: $(tail -3 "$CLOG"))"
 
 reset_tick BLOCKED MERGEABLE 'completed|failure' ok
 run_tick
@@ -365,8 +384,18 @@ for CASE in "403:a protection we cannot read" "nolist:a branch with no push allo
     && bad "C6: ${CASE#*:} must never page as an identity error" || ok
   [ "$(row_field 7)" = "mergeState BLOCKED (required context not green)" ] \
     && ok || bad "C6: ${CASE#*:} keeps today's reason (got '$(row_field 7)')"
-  [ "$(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt")" = 2 ] \
-    && ok || bad "C6: ${CASE#*:} leaves the flake ladder running exactly as today (got $(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt") reads)"
+  # TEST-CHANGE (BH-10291): was "= 2"; the flake read reuses the CI read's body (1 read).
+  [ "$(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt")" = 1 ] \
+    && ok || bad "C6: ${CASE#*:}: one actions/runs read per head per tick (got $(grep -c "actions/runs?head_sha=" "$T/gh-calls.txt") reads)"
+  # The ladder itself: the same case with a cancelled run on the head.
+  reset_tick BLOCKED MERGEABLE "completed|success"$'\n'"completed|cancelled" ok
+  case "${CASE%%:*}" in
+    403)     echo 403 > "$T/protmode"; run_tick ;;
+    nolist)  prot '{"required_status_checks":null,"required_pull_request_reviews":null,"restrictions":null}'; run_tick ;;
+    unknown) : > "$T/userlogin"; run_tick GH_TOKEN= ;;
+  esac
+  grep -q "would re-run 1 cancelled/timed_out run(s)" "$CLOG" \
+    && ok || bad "C6: ${CASE#*:} leaves the flake ladder running exactly as today (log: $(tail -3 "$CLOG"))"
 done
 
 echo "merge-conductor-identity.bh-800: $PASS passed, $FAIL failed"

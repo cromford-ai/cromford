@@ -58,11 +58,15 @@ ledger_for() {
   for i in $(seq 1 "$n"); do printf '%s\to/r\tci.yml\t%s\th%s\tflake\n' "$TODAY" "$t" "$i"; done
 }
 
+export CRG_ONCE_FILE="$T/crg-once.txt"   # TEST-CHANGE (BH-10008): the re-run gate's fallback claim file
 reset() {
   _FLAKY_KNOWN_SLUG=""; _FLAKY_KNOWN_SET=""
   _FLAKY_QUAR_SLUG=""; _FLAKY_QUAR_SET=""
   LEDGER=""; QUAR_REPO="o/r"; QUAR_NAMES=""; QUAR_FAIL=0; FAILING="t1"; ATTEMPTED=1
   : >"$T/gh.calls"; : >"$T/quar.args"
+  # TEST-CHANGE (BH-10008): every case re-uses run 1 on one head; the re-run
+  # gate's once-claim is per (run, head), so each case starts with none.
+  rm -f "$CRG_ONCE_FILE"
 }
 run_gate() { mc_flake_rerun o/r "o/r#7" deadbeefcafe; echo $?; }
 reruns() { grep -c 'run rerun' "$T/gh.calls" || true; }

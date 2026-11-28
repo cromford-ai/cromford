@@ -195,8 +195,13 @@ reset; put 41 "$H1" "$M" red ""; tick
 # K8d. The other proceed words carry their own reason.
 reset; put 41 "$H1" "$M" no-selection; tick
 [ "$(pqs success)" = "statuses $H1 success prequeue-verdict no-selection on main ${M:0:12}" ] && ok || bad "K8d no-selection (got '$(pqs)')"
+# TEST-CHANGE (BH-9919): a could-not-run record is not a pass. With
+# MC_PREQUEUE_CNR_HOLD on (the default) it holds and publishes no status; the
+# old success text is kept for the knob at 0.
 reset; put 41 "$H1" "$M" could-not-run "" deadline; tick
-[ "$(pqs success)" = "statuses $H1 success prequeue-verdict could-not-run (deadline): enqueued without it" ] && ok || bad "K8d could-not-run (got '$(pqs)')"
+[ "$(npqs)" = 0 ] && [ "$(nenq)" = 0 ] && ok || bad "K8d could-not-run: held, no status, no enqueue (got '$(pqs)'; enq $(nenq))"
+reset; put 41 "$H1" "$M" could-not-run "" deadline; tick MC_PREQUEUE_CNR_HOLD=0
+[ "$(pqs success)" = "statuses $H1 success prequeue-verdict could-not-run (deadline): enqueued without it" ] && ok || bad "K8d could-not-run, knob 0 (got '$(pqs)')"
 reset; tick
 [ "$(pqs success)" = "statuses $H1 success prequeue-verdict no pre-queue workflow" ] && ok || bad "K8d no entry, no resolver (got '$(pqs)')"
 

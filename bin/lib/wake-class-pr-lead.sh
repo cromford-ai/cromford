@@ -46,6 +46,9 @@
 
 # "<lowercased owner/repo>#<n>" entries, space separated, deduped per drain.
 WC_PR_LEAD_PRS=""
+# "<entry>=<wake id>" pairs (BH-10352): the first wakes row id that rang each
+# entry. The read for that entry is tagged GH_REASON=event:pr:<id>.
+WC_PR_LEAD_WAKES=""
 
 # wc_pr_lead_default_on — rc 0: arm this class with no class flag (BH-9582).
 wc_pr_lead_default_on() { return 0; }
@@ -55,7 +58,7 @@ _wc_pr_lead_say() { declare -F say >/dev/null 2>&1 && say "$1"; return 0; }
 
 # wc_pr_lead_row <project> <kind> <key> <event> <repo> <id>
 wc_pr_lead_row() {
-  local p="${1:-}" kind="${2:-}" key="${3:-}" event="${4:-}" repo="${5:-}" e
+  local p="${1:-}" kind="${2:-}" key="${3:-}" event="${4:-}" repo="${5:-}" id="${6:-}" e
   [ "$kind" = pr ] && [ -n "$p" ] || return 0
   case "$event" in
     pull_request.opened|pull_request.reopened|pull_request.ready_for_review|pull_request.synchronize) ;;
@@ -71,14 +74,22 @@ wc_pr_lead_row() {
     *" $e "*) ;;
     *) WC_PR_LEAD_PRS="${WC_PR_LEAD_PRS:+$WC_PR_LEAD_PRS }$e" ;;
   esac
+  # First id kept; a non-digit id is ignored (the read keeps the caller's reason).
+  if [[ $id =~ ^[0-9]{1,18}$ ]]; then
+    case " $WC_PR_LEAD_WAKES " in
+      *" $e="*) ;;
+      *) WC_PR_LEAD_WAKES="${WC_PR_LEAD_WAKES:+$WC_PR_LEAD_WAKES }$e=$id" ;;
+    esac
+  fi
   return 0
 }
 
 # wc_pr_lead_dispatch — once per non-empty drain. Always rc 0, and the
 # accumulator is empty on every return.
 wc_pr_lead_dispatch() {
-  local q="$WC_PR_LEAD_PRS" v repos cap e slug n body f state draft head rc read=0 left=0 prr=0 step=off tmpf=""
-  WC_PR_LEAD_PRS=""
+  local q="$WC_PR_LEAD_PRS" wakes=" $WC_PR_LEAD_WAKES " v repos cap e slug n body f state draft head rc read=0 left=0 prr=0 step=off tmpf=""
+  local wid wreason reason0="${GH_REASON:-}"
+  WC_PR_LEAD_PRS=""; WC_PR_LEAD_WAKES=""
   [ -n "$q" ] || return 0
   # Kill row. Fallback 1 (on) when there is no row, an outage, or another value:
   # settings row lead_review.event_wake.enabled.
@@ -127,10 +138,22 @@ wc_pr_lead_dispatch() {
   # makes no settings read. Local to this call: the loop's own environment
   # and every lane it launches keep theirs.
   local -x GH_SOURCE="$step" GH_SOURCE_LANE=wake-loop
+  # GH_REASON is a shell variable here, NEVER exported (BH-10352 review): the
+  # reads below run in this shell and see it; the lead-review lane that
+  # lcw_ring starts must not inherit event:pr:<id>, or its own reads would
+  # look event-driven in the ledger.
+  local GH_REASON="$reason0"
+  export -n GH_REASON 2>/dev/null
   for e in $q; do
     slug="${e%#*}"; n="${e##*#}"
     case "$repos" in *" $slug "*) ;; *) continue ;; esac
     body=""
+    # The read is made for this wake row (BH-10352): event:pr:<wake id>. With
+    # no id, the caller's reason (or none) stays.
+    wid=""
+    case "$wakes" in *" $e="*) wid="${wakes#* "$e="}"; wid="${wid%% *}" ;; esac
+    if [[ $wid =~ ^[0-9]+$ ]]; then wreason="event:pr:$wid"; else wreason="$reason0"; fi
+    GH_REASON="$wreason"
     if [ "$prr" = 1 ]; then
       if [ "$read" -ge "$cap" ]; then
         # Over the cap: no GitHub read. Step record still rings on a record hit.
@@ -155,7 +178,7 @@ wc_pr_lead_dispatch() {
       read=$((read + 1))
       # gh_rest_var, never $(gh_rest ...): a command substitution drops the
       # GH_REST_STATUS the helper sets (gh-rest-no-subshell-lint).
-      if declare -F gh_rest_var >/dev/null 2>&1 && gh_rest_var body GET "repos/$slug/pulls/$n"; then
+      if declare -F gh_rest_var >/dev/null 2>&1 && GH_REASON="$wreason" gh_rest_var body GET "repos/$slug/pulls/$n"; then
         f=$(jq -r '[(.state // ""), ((.draft // false) | tostring), (.head.sha // "")] | join("|")' <<<"$body" 2>/dev/null) || f=""
       else
         f=""
@@ -169,7 +192,7 @@ wc_pr_lead_dispatch() {
     fi
     [ "$state" = open ] && [ "$draft" = false ] || continue
     rc=0
-    ( lcw_ring lead-review "$slug" "$n" "$head" ) || rc=$?
+    ( export -n GH_REASON; lcw_ring lead-review "$slug" "$n" "$head" ) || rc=$?
     if [ "$rc" = 0 ]; then
       _wc_pr_lead_say "pr-lead: $slug#$n @${head:0:12}: lead-review doorbell rung"
     else

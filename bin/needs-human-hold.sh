@@ -168,11 +168,39 @@ if [ "$GOLIVE" = 1 ] && [ -n "$H" ] && command -v nh_sd_stage_put >/dev/null 2>&
   esac
 fi
 
-# 8. the one ask
+# 8. the one ask. With a key prefix it is also a human gate (BH-9581, lane
+# needs-human, bin/lib/human-gate.sh hg_ask): the line gets ` | <5 fields>`.
+# No prefix, the kill flag human_gate.format.enabled=0 or a failed write: the
+# line is the plain one. The gate never changes the hold or the exit code.
+# The recommended answer names the two lifts (BH-9581 r2): a person's gate
+# answer `done: <what you did>` (Gate g-<id> on the console, or ANSWER: on the
+# ticket) makes human-gate-release.d/needs-human.sh post a tagged
+# HUMAN-STEP-DONE: comment as the App, which bin/lib/hold.sh hears; or the
+# person posts HUMAN-STEP-DONE: on the ticket, and bin/human-gate-sweep.sh
+# closes the gate when it reads it. `1` alone lifts nothing.
+GATE=""
+if [ -n "$H" ]; then
+  # shellcheck source=/dev/null
+  command -v preplan_key_prefix >/dev/null 2>&1 || { [ -r "$BIN/lib/preplan-lib.sh" ] && . "$BIN/lib/preplan-lib.sh" 2>/dev/null; }
+  [ -n "${pfx:-}" ] || { pfx=""; command -v preplan_key_prefix >/dev/null 2>&1 && pfx=$(preplan_key_prefix "$H" "$P" 2>/dev/null); }
+  # shellcheck source=bin/lib/human-gate.sh
+  if [[ "${pfx:-}" =~ ^[A-Z]+$ ]] && { command -v hg_ask >/dev/null 2>&1 || . "$BIN/lib/human-gate.sh" 2>/dev/null; }; then
+    if [ "$GOLIVE" = 1 ]; then
+      GATE=$(hg_ask "$P" "$pfx-$N" needs-human needs-human "$P#$N has a go-live step only a person can do: ${ACT#go-live: }" \
+        "Do the step, then answer done: <what you did> (Gate g-<id> on the console or ANSWER: on the ticket), or post HUMAN-STEP-DONE: <what you did> on the ticket" "a user depends on this step and no build box can do it" \
+        -- "keep the step on the ticket" 2>/dev/null) || GATE=""
+    else
+      GATE=$(hg_ask "$P" "$pfx-$N" needs-human needs-human "$P#$N needs a step only a person can do: $ACT" \
+        "Do the step, then answer done: <what you did> (Gate g-<id> on the console or ANSWER: on the ticket), or post HUMAN-STEP-DONE: <what you did> on the ticket" "the builds of this ticket are paused until the step is done" \
+        -- "keep the builds paused" 2>/dev/null) || GATE=""
+    fi
+    [ -n "$GATE" ] && GATE=" | $(printf '%s' "$GATE" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')"
+  fi
+fi
 if [ "$GOLIVE" = 1 ]; then
-  alert "[needs-human] $P#$N go-live step for a person (the PR does not wait on it): ${ACT#go-live: } — https://github.com/$slug/issues/$N"
+  alert "[needs-human] $P#$N go-live step for a person (the PR does not wait on it): ${ACT#go-live: } — https://github.com/$slug/issues/$N$GATE"
 else
-  alert "[needs-human] $P#$N needs a human: $ACT — https://github.com/$slug/issues/$N"
+  alert "[needs-human] $P#$N needs a human: $ACT — https://github.com/$slug/issues/$N$GATE"
 fi
 nhh_log "placed on $slug#$N (${NH_FP_TAG:-nh-fp}:$FP, from $SRC$([ "$GOLIVE" = 1 ] && printf ', go-live'))"
 done_auth

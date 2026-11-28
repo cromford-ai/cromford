@@ -308,6 +308,13 @@ if [ "$drc" != 0 ] || [ -z "${text//[[:space:]]/}" ]; then
   alert_once render "daily-digest: the renderer gave no digest for $D (dd_render rc=$drc). Nothing sent; the lane retries every 15 minutes."
   summary render-failed; exit 0
 fi
+# >>> human gates (BH-9581): the open questions ride the one send, before the cut.
+# shellcheck source=bin/lib/daily-digest-human-gates.sh
+if . "$SELF/lib/daily-digest-human-gates.sh" 2>/dev/null; then
+  hgs=$(dg_human_gates_section "$NOW")
+  [ -n "$hgs" ] && text="$text"$'\n\n'"$hgs"
+fi
+# <<< human gates (BH-9581)
 if ! { printf '%s\n' "$text" > "$SD/.$D.txt.tmp" && mv -f "$SD/.$D.txt.tmp" "$SD/$D.txt"; }; then
   alert_once render "daily-digest: could not write state/daily-digest/$D.txt. Nothing sent."
   summary render-failed; exit 0

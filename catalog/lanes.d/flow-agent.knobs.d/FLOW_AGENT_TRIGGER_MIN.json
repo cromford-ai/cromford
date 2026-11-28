@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_TRIGGER_MIN",
+  "read_in": "bin/lib/flow-agent/trigger.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.2. How old pool under-use (state/pool-underuse/<p>.json .since) or a ready-not-queued verdict must be before it starts a flow-agent pass. Read by flow_trigger; code fallback FA_TRIGGER_MIN_DEFAULT (20)."
+}

@@ -300,7 +300,9 @@ eq "outcome: a second tick adds no row" "$(nrows)" 1
 eq "outcome: seen_count 2" "$(jget "SELECT seen_count FROM staff_finding_seen WHERE agent='mr-red'" | jq -r '.[0].seen_count')" 2
 has "outcome: second summary" "items=1 new=0 repeat=1 deferred=0 rows=0 observed=0" "$(last)"
 has "outcome: second summary replay=1" "replay=1" "$(last)"
-eq "outcome: 0 metric samples" "$(nreq '^POST /api/staff/levers/metric')" 0
+# TEST-CHANGE (BH-9543): was "0 metric samples" (the placeholder judge). The judge posts red_minutes once per hour window (judge-last); the
+# two ticks share one MRR_NOW, so exactly one sample, never one per tick.
+eq "outcome: 1 metric sample (the judge's hourly red_minutes)" "$(nreq '^POST /api/staff/levers/metric')" 1
 
 # --- AT7 --------------------------------------------------------------------------
 RESET at7; pulls_page 1 "[$(draft 9111)]"; fail_runs 9111

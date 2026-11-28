@@ -74,15 +74,15 @@ const eventCount = (db) => db.prepare('SELECT count(*) AS n FROM ticket_events')
 // src/lib/lifecycle.js so a change to one is caught by the other.
 const PHASES = ['triaged', 'planned', 'plan_blocked', 'building', 'pr_open', 'in_queue', 'ejected', 'abandoned', 'merged', 'closed'];
 const TABLE = {
-  '': 'triaged planned building closed',
+  '': 'triaged planned building abandoned closed',
   triaged: 'planned plan_blocked building closed',
   planned: 'building plan_blocked closed',
   plan_blocked: 'triaged planned closed',
   building: 'pr_open plan_blocked abandoned closed',
   pr_open: 'building in_queue merged abandoned closed',
   in_queue: 'merged ejected closed',
-  ejected: 'in_queue pr_open merged abandoned closed',
-  abandoned: 'triaged planned closed',
+  ejected: 'in_queue pr_open building merged abandoned closed',
+  abandoned: 'triaged planned pr_open closed',
   merged: '',
   closed: '',
 };
@@ -110,7 +110,7 @@ test('L1 the fragment applies twice; ticket_events, its indexes and the 9 seeds'
     'lifecycle.stuck.limit': '200', 'lifecycle.history.limit': '200', 'retention.ticket_events.days': '180',
   };
   const seeds = () => Object.fromEntries(db.prepare(
-    "SELECT key, value FROM settings WHERE key LIKE 'lifecycle.%' OR key = 'retention.ticket_events.days'").all().map((r) => [r.key, r.value]));
+    "SELECT key, value FROM settings WHERE key LIKE 'lifecycle.stuck.%' OR key LIKE 'lifecycle.history.%' OR key = 'retention.ticket_events.days'").all().map((r) => [r.key, r.value]));
   assert.deepEqual(seeds(), want);
   setting(db, 'lifecycle.stuck.building_min', '45');
   db.exec(fragmentSql());
@@ -173,8 +173,8 @@ test('L3 the transition table, the owners, the core.js re-export', { skip: SKIP 
     ['abandoned', 'closed', 'lifecycle', 'wrong_owner'], ['building', 'pr_open', 'conductor', 'wrong_owner'],
   ]) assert.equal(M.lifecycleCheck(from, to, actor).error, err, `${from}->${to} by ${actor}`);
   assert.deepEqual(M.lifecycleCheck('ejected', 'in_queue', 'conductor').owners, ['lifecycle']);
-  assert.deepEqual(M.lifecycleOwners('building', 'abandoned'), ['pr-records', 'resolver']);
-  assert.deepEqual([...M.LIFECYCLE_ACTORS].sort(), ['board', 'conductor', 'lifecycle', 'pool', 'pr-records', 'resolver', 'triage']);
+  assert.deepEqual(M.lifecycleOwners('building', 'abandoned'), ['pr-records', 'resolver', 'reconcile']);
+  assert.deepEqual([...M.LIFECYCLE_ACTORS].sort(), ['board', 'conductor', 'lifecycle', 'pool', 'pr-records', 'reconcile', 'resolver', 'triage']);
 });
 
 test('L4 a rejected move answers 409/400/404 and writes nothing', { skip: SKIP }, async () => {
@@ -215,8 +215,8 @@ test('L4 a rejected move answers 409/400/404 and writes nothing', { skip: SKIP }
   seedRow(db, P, 'L4-own', 'ejected', at0);
   const own = await move(DB, { project: P, ticket_key: 'L4-own', to_phase: 'in_queue', actor: 'conductor', reason: 'r' });
   assert.deepEqual(own.body.owners, ['lifecycle']);
-  const ill = await move(DB, { project: P, ticket_key: 'L4-own', to_phase: 'building', actor: 'conductor', reason: 'r' });
-  assert.deepEqual(ill.body.allowed, ['in_queue', 'pr_open', 'merged', 'abandoned', 'closed']);
+  const ill = await move(DB, { project: P, ticket_key: 'L4-own', to_phase: 'triaged', actor: 'conductor', reason: 'r' });
+  assert.deepEqual(ill.body.allowed, ['in_queue', 'pr_open', 'building', 'merged', 'abandoned', 'closed']);
   // bad fields: 400 naming the field, nothing written
   seedRow(db, P, 'L4-bad', 'building', at0);
   const ok = { project: P, ticket_key: 'L4-bad', to_phase: 'pr_open', actor: 'pool', reason: 'r' };
@@ -277,6 +277,9 @@ test('L5 an accepted chain: one event per move, phase columns equal it, 3 statem
   const DB = { prepare(sql) { seen.push(sql); return inner.prepare(sql); }, batch: (s) => inner.batch(s) };
   const P = 'l5-proj', K = 'L5-1';
   seedRow(db, P, K);
+  // BH-8732: a move to merged needs a merged PR record on the ticket's branch.
+  db.prepare(`INSERT INTO pr_records (repo, number, head_ref, state, fields_at, last_source, created_at, refreshed_at)
+    VALUES ('example-org/l5', 4242, 'ticket/l5-1', 'merged', '{}', 'fleet', '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z')`).run();
   const chain = [
     ['triaged', 'triage', null], ['planned', 'pool', null], ['building', 'pool', null],
     ['pr_open', 'pool', 4242], ['in_queue', 'conductor', 4242], ['merged', 'conductor', 4242],

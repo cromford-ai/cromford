@@ -1,0 +1,9 @@
+{
+  "env": "FA_COLLECT_WHY",
+  "read_in": "bin/flow-agent.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "note": "Not a knob: the reason flow_collect (bin/lib/flow-agent/collect.sh) sets when a collect fails; bin/flow-agent.sh reads ${FA_COLLECT_WHY:-collect} for its could-not-run line. NOT settable from the control plane.",
+  "settable": false
+}

@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_MAX_ACTIONS_24H",
+  "read_in": "bin/lib/flow-agent/gates.sh",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 100,
+  "unit": "actions",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.3. The 24 h action cap per ticket: at this many done, failed or escalated flow_actions rows in the window, flow_gates runs no arm and escalates once per ticket per UTC day. Code fallback FA_MAX_ACTIONS_24H_DEFAULT (3)."
+}

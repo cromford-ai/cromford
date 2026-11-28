@@ -1,0 +1,11 @@
+{
+  "env": "CRG_RERUN_SPREAD_S",
+  "type": "int",
+  "default": 120,
+  "min": 0,
+  "max": 3600,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/rerun-gate.sh",
+  "note": "BH-10008: the spread added to CRG_RERUN_DELAY_S before an allowed CI re-run: run id mod this value, in seconds, so re-runs of runs that failed together do not all start at once. 0 = no spread."
+}

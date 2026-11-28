@@ -1,0 +1,3 @@
+[
+    {"path": "flow-agent", "class": "box-local", "authority": "the flow agent's trigger hints on the hub (BH-9957)", "note": "state/flow-agent/<p>/skips.json ({tick_at, keys:{KEY:n}}, the count of distinct pool ticks that skipped each key) and state/flow-agent/<p>/last-pass (the epoch of the last pass, the timer floor), both written tmp+mv by bin/lib/flow-agent/trigger.sh flow_trigger. Local hints only: the flow_actions rows are the record of every action. Two overwritten files per project, no growth, no retention job. Losing them costs one early pass and a restart of the skip counts. Hub lane only, machine-local, never carried"}
+]

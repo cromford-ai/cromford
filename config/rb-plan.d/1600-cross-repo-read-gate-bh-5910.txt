@@ -55,7 +55,8 @@ fi
 # PLAN_GATE_HOTSPOTS: the hotlist the render above wrote (absent = unread).
 # The gate reports a hotspot the plan names outside `## Shared files`; it never
 # changes PG_RC (plan-contract §11).
-PG_RUN() { PLAN_GATE_PERF="${PLAN_GATE_PERF:-0}" PLAN_GATE_HOTSPOTS="$BUILD/hotspots.txt" PLAN_GATE_TICKET="$BUILD/ticket-meta.json" "$HARNESS/bin/plan-gate.sh" "$BUILD/plan.md" > "$BUILD/plan-gate.txt" 2>&1; }
+command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }  # BH-9778 plan step limits
+PG_RUN() { if command -v psl_run >/dev/null 2>&1; then set -- psl_run plan-gate --; else set --; fi; "$@" env PLAN_GATE_PERF="${PLAN_GATE_PERF:-0}" PLAN_GATE_HOTSPOTS="$BUILD/hotspots.txt" PLAN_GATE_TICKET="$BUILD/ticket-meta.json" "$HARNESS/bin/plan-gate.sh" "$BUILD/plan.md" > "$BUILD/plan-gate.txt" 2>&1; }
 PG_RUN; PG_RC=$?
 if [ "$PG_RC" = 2 ]; then
   # ONE repair pass, exactly as before — the plan's substance is usually fine

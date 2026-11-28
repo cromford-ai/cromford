@@ -262,14 +262,69 @@ br_row_closed() {
   [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ] && [ -n "$tkey" ] && [ "$tkey" != "-" ] \
     && bkey="build:$p:$tkey:$(basename "$rec")"
   [ -n "$url" ] || url="-"
-  [ -n "$bkey" ] || [ "$url" != "-" ] || return 0
-  [ -x "$H/bin/beat.sh" ] || return 0
-  "$H/bin/beat.sh" "$(jq -nc --arg b "$bkey" --arg p "$p" --arg k "$tkey" --arg s "$stage" \
-      --arg u "$url" --arg d "$detail" \
-      '{kind:"build",project:$p,ticket_key:$k,stage:$s,merged:false,detail:$d}
-       + (if $b == "" then {} else {bkey:$b} end)
-       + (if $u == "-" then {} else {pr_url:$u} end)' 2>/dev/null)" \
-    >/dev/null 2>&1 || true
+  if { [ -n "$bkey" ] || [ "$url" != "-" ]; } && [ -x "$H/bin/beat.sh" ]; then
+    "$H/bin/beat.sh" "$(jq -nc --arg b "$bkey" --arg p "$p" --arg k "$tkey" --arg s "$stage" \
+        --arg u "$url" --arg d "$detail" \
+        '{kind:"build",project:$p,ticket_key:$k,stage:$s,merged:false,detail:$d}
+         + (if $b == "" then {} else {bkey:$b} end)
+         + (if $u == "-" then {} else {pr_url:$u} end)' 2>/dev/null)" \
+      >/dev/null 2>&1 || true
+  fi
+  [ "$stage" = abandoned ] && br_phase_set "$p" "$tkey" abandoned "$detail" "$url"
+  return 0
+}
+
+# THE TICKET PHASE (BH-8732, lifecycle 2/6). The build row above is the
+# console's; the ticket's phase lives in the jobs worker
+# (POST /api/lifecycle/transition, bin/lib/jobs/lifecycle.sh). br_row_closed
+# moves an `abandoned` close there too (actor resolver, the detail as the
+# reason), so the Tackler sees the ticket; a `superseded` close moves nothing.
+# br_phase_rebuilding (bin/blocked-resolver.d/bh-8732-phase-rebuilding.sh)
+# moves the ticket to `building` BEFORE br_rebuild_fresh
+# closes its PR, so the worker's close hook (lib/pr-close-lifecycle.js) sees a
+# live build and does not abandon a ticket that is being rebuilt.
+# Both always return 0: a phase the worker refuses never changes a rung.
+
+# _br_lifecycle_api — rc 0 when lifecycle_transition is defined, sourcing
+# bin/lib/jobs/lifecycle.sh first when it is not (the _mclc_api shape). rc 1
+# without the jobs transport (_jobs_req, bin/jobs-client.sh): no call is made.
+_br_lifecycle_api() {
+  local root="${HARNESS:-${H:-}}" lib
+  command -v _jobs_req >/dev/null 2>&1 || command -v lifecycle_transition >/dev/null 2>&1 || return 1
+  command -v lifecycle_transition >/dev/null 2>&1 && return 0
+  [ -n "$root" ] || return 1
+  lib="$root/bin/lib/jobs/lifecycle.sh"
+  [ -r "$lib" ] || return 1
+  # shellcheck source=/dev/null
+  . "$lib" >/dev/null 2>&1 || return 1
+  command -v lifecycle_transition >/dev/null 2>&1
+}
+
+# br_phase_set <project> <ticket-key> <phase> <reason> [pr-url]
+#   One lifecycle_transition, actor resolver. The reason is flattened to one
+#   line and cut to 500 characters: the route's own input bound (REASON_MAX in
+#   worker/jobs/src/routes/ticket-lifecycle.js), not a policy. The PR number
+#   comes from a .../pull/<n> url. rc 9 with current == to (already there) is
+#   silent; any other refusal or failure is one `say` line, and its text is
+#   left in BR_PHASE_SET_ERR ("" on a move, an already-there or no transport)
+#   for a caller that alerts on it. Always rc 0.
+br_phase_set() {
+  local p="$1" tkey="${2:--}" to="$3" reason="$4" url="${5:-}" pr="" out rc cur
+  BR_PHASE_SET_ERR=""
+  case "$tkey" in ''|-) return 0 ;; esac
+  _br_lifecycle_api || return 0
+  [[ $url =~ /pull/([1-9][0-9]{0,15})$ ]] && pr="${BASH_REMATCH[1]}"
+  reason="${reason//[$'\t\r\n']/ }"
+  reason="${reason:0:500}"
+  [ -n "${reason// /}" ] || reason="resolver: $to ${url:-}"
+  out=$(lifecycle_transition "$p" "$tkey" "$to" resolver "$reason" "$pr" 2>/dev/null); rc=$?
+  [ "$rc" = 0 ] && return 0
+  if [ "$rc" = 9 ]; then
+    cur=$(jq -r '.current // empty' <<<"$out" 2>/dev/null)
+    [ "$cur" = "$to" ] && return 0
+  fi
+  BR_PHASE_SET_ERR="lifecycle $to not recorded (rc $rc): $(printf '%s' "$out" | tr -d '\n' | cut -c1-200)"
+  declare -F say >/dev/null 2>&1 && say "$p/$tkey: $BR_PHASE_SET_ERR"
   return 0
 }
 

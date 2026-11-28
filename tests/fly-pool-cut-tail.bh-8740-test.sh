@@ -1,11 +1,11 @@
 #!/bin/bash
 # tests/fly-pool-cut-tail.bh-8740-test.sh — BH-8740 (BH-7454 slice C1 plus the
-# fine tail cut): config/fly-pool.d/ holds 0100-head.sh and the 22 fine tail
+# fine tail cut): config/fly-pool.d/ holds 0100-head.sh and the 23 fine tail
 # fragments, and their render is bin/fly-pool.sh byte for byte.
 #
 # Every case reads the real tree and writes only under $T.
 #   K1 bin/fly-pool-build.sh --check on the real tree: rc 0, no output
-#   K2 2000-tail.sh does not exist; the 22 named tail fragments exist, each is
+#   K2 2000-tail.sh does not exist; the 23 named tail fragments exist, each is
 #      not empty, passes bash -n and ends in a newline; no other [23]NNN file
 #   K3 ^QROW(), ^next_job_or_destroy() and ^spawn_one() are each defined in one
 #      fragment only, the one named for it
@@ -14,7 +14,7 @@
 #   K5 each "# >>> <section>" anchor is line 1 of its fragment; each function
 #      fragment starts at the "#" block above its definition (or at the
 #      definition when a blank line is above it)
-#   K6 the line counts of the 23 fragments sum to the line count of
+#   K6 the line counts of the 24 fragments sum to the line count of
 #      bin/fly-pool.sh (no line is lost or in two fragments)
 #
 # Run from anywhere: tests/fly-pool-cut-tail.bh-8740-test.sh (exit 0 = pass)
@@ -29,7 +29,8 @@ PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
 
-# The 22 tail fragments, in render order (3350 is BH-9407's listing retry;
+# The 23 tail fragments, in render order (3350 is BH-9407's listing retry;
+# 3350-bh-9778 = the BH-9778 pool cap forward, after it in LC_ALL=C order;
 # 3550 = the BH-7877 fleet slot clamp).
 TAIL=(
   config/fly-pool.d/2000-qrow-and-machine-io.sh
@@ -47,6 +48,7 @@ TAIL=(
   config/fly-pool.d/3200-pool-custody-sweep.sh
   config/fly-pool.d/3300-next-job-or-destroy.sh
   config/fly-pool.d/3350-bh-9407-listing-retry.sh
+  config/fly-pool.d/3350-bh-9778-cap-forward.sh
   config/fly-pool.d/3400-pool-listing-and-reap.sh
   config/fly-pool.d/3500-dead-machine-sweep.sh
   config/fly-pool.d/3550-fleet-alloc-clamp.sh
@@ -113,6 +115,7 @@ k5 config/fly-pool.d/3100-pool-relay-retry.sh '# >>> pool relay retry (BH-1041)'
 k5 config/fly-pool.d/3200-pool-custody-sweep.sh '# >>> pool custody sweep (BH-5006)'
 k5 config/fly-pool.d/3400-pool-listing-and-reap.sh '# >>> pool listing (BH-660)'
 k5 config/fly-pool.d/3500-dead-machine-sweep.sh '# >>> dead-machine sweep (BH-660)'
+k5 config/fly-pool.d/3350-bh-9778-cap-forward.sh '# >>> pool cap forward (BH-9778)'
 k5 config/fly-pool.d/3550-fleet-alloc-clamp.sh '# >>> fleet slot clamp (BH-7877)'
 k5 config/fly-pool.d/3600-bundle-reason.sh '# >>> bundle reason (BH-4859)'
 k5 config/fly-pool.d/3700-warmup-note.sh '# >>> warmup note (BH-7215)'

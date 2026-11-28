@@ -1,0 +1,9 @@
+{
+  "env": "BOX_NAME",
+  "read_in": "bin/flow-agent.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "note": "This box's name: bin/flow-agent.sh tick reads ${BOX_NAME:-$(hostname -s)} to pick the projects fleet.conf puts on this box (bin/fleet-conf.sh --projects-on-box). NOT settable from the control plane: it is an identity, so only env/global.env on the box moves it.",
+  "settable": false
+}

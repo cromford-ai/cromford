@@ -29,13 +29,13 @@
     {
       "env": "DEQUEUE_WATCH_ACT",
       "type": "int",
-      "default": 0,
+      "default": 1,
       "min": 0,
       "max": 1,
       "unit": null,
       "zero_means": "off",
       "read_in": "bin/lib/dequeue-watch/act.sh",
-      "note": "BH-3719: 0 is observe mode. Each dequeue is still classified and claimed as action `observe`, and the would-be action is logged as WOULD_<ACTION> in logs/dequeue-watch.log with no side effect. Flipping to 1 takes over the observe rows. BH-3859: the lane ships at 0 (registry, code fallback and the schema seed row), posts one observe report after DEQUEUE_WATCH_OBSERVE_TICKS ticks, and never flips itself. To let it act: bin/harness-ctl.sh set dequeue-watch DEQUEUE_WATCH_ACT 1."
+      "note": "BH-9557: 1 acts, the default (registry, code fallback ${DEQUEUE_WATCH_ACT:-1} in bin/lib/dequeue-watch/act.sh and the schema seed row): no shadow or dry-run phase. 0 is an operator's observe mode (BH-3719/BH-3859): each dequeue is still classified and claimed as action `observe`, the would-be action is logged as WOULD_<ACTION> in logs/dequeue-watch.log with no side effect, and one observe report is posted after DEQUEUE_WATCH_OBSERVE_TICKS ticks. Setting 1 again takes over the observe rows. Per-kind stops are the DEQUEUE_WATCH_ACT_<KIND> kill flags."
     },
     {
       "env": "DEQUEUE_WATCH_OBSERVE_TICKS",

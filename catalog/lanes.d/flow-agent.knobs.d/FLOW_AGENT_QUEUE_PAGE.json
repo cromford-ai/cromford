@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_QUEUE_PAGE",
+  "read_in": "bin/lib/flow-agent/collect.d/archived.sh",
+  "type": "int",
+  "default": 500,
+  "min": 1,
+  "max": 500,
+  "unit": "rows",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9957. The ?limit= of each GET /api/queue status read of the archived collector (queued, ready, claimed). A page that comes back full logs `archived <p> page-full status=<s> limit=<n>` and marks the archived area unread. The max is the queue route's own cap (worker/jobs/src/routes/queue.js). Code fallback FA_ARCH_QUEUE_PAGE_DEFAULT (500)."
+}

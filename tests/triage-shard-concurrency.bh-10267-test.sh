@@ -131,6 +131,8 @@ cat > "$H/bin/overlap-schedule.sh" <<'STUB'
 #!/bin/bash
 case " $* " in *" --key "*)
   [ -n "${OV_LOG:-}" ] && echo "start $(date +%s%N)" >> "$OV_LOG"
+  # BH-10267 hang case: the work for ONE ticket never ends (a read with no time limit).
+  case " $* " in *" --key ${OV_HANG_KEY:-none} "*) echo "$$" >> "${OV_HANG_PIDS:-/dev/null}"; exec tail -f /dev/null ;; esac
   sleep "${OV_SLEEP:-0}"
   [ -n "${OV_LOG:-}" ] && echo "end $(date +%s%N)" >> "$OV_LOG" ;;
 esac
@@ -205,6 +207,57 @@ TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_SHARDS_MAX=1
 settle 1 >/dev/null
 [ "$(ncalls)" = 1 ] && ok || bad "X2 TRIAGE_SHARDS_MAX=1 still starts 1 shard (got $(ncalls))"
 grep -q "left in scope (cap 1):" "$H/logs/$P.log" && ok || bad "X3 the box ceiling keeps its own words"
+
+# ---------- H. a prepare worker that never ends does not hold the tick -----------
+# The work for ticket 573 hangs. The tick stops that worker after the time limit,
+# starts the 5 other shards, leaves 573 in scope, and ends. No process of the
+# hung worker stays, and the project lock is free.
+reset "RUN board-changed" "$DIFF6"
+: > "$T/hang.pids"
+S0=$(date +%s)
+OV_HANG_KEY=573 OV_HANG_PIDS="$T/hang.pids" TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_SHARD_PREP_TIMEOUT_S=3
+S1=$(date +%s)
+[ $((S1 - S0)) -lt 30 ] && ok || bad "H1 a tick with one hung ticket must end soon after the 3s limit (took $((S1-S0))s)"
+settle 5 >/dev/null
+[ "$(ncalls)" = 5 ] && ok || bad "H2 the 5 other tickets get their shard (got $(ncalls))"
+[ -z "$(prompt_with 'Work ONLY ticket 573 this tick')" ] && ok || bad "H3 no session for the ticket whose prepare step hung"
+grep -q "triage shards: 573 prepare step ran over 3s and was stopped — left in scope for the next tick" "$H/logs/$P.log" \
+  && ok || bad "H4 the tick must log the ticket, the limit and that it was stopped: $(grep 'prepare' "$H/logs/$P.log" | tail -2)"
+grep -q "left in scope.*573" "$H/logs/$P.log" && ok || bad "H5 the dispatch line names 573 as left in scope"
+python3 -c "
+import json,sys
+n=sorted(i['number'] for i in json.load(open('$H/state/$P.gate.json'))['issues'])
+sys.exit(0 if 573 not in n and len(n)==5 else 1)" && ok || bad "H6 the hung ticket is re-armed (offered again on the next tick)"
+LEFTOVER=0; for hp in $(cat "$T/hang.pids"); do kill -0 "$hp" 2>/dev/null && LEFTOVER=$((LEFTOVER+1)); done
+[ -s "$T/hang.pids" ] && [ "$LEFTOVER" = 0 ] && ok || bad "H7 the hung worker's process must be gone after the tick (alive: $LEFTOVER, started: $(grep -c . "$T/hang.pids"))"
+held "$H/locks/$P.lock" && bad "H8 the project lock must be free after the tick" || ok
+# a prepare worker must not hold the project lock: if the tick dies, a worker that
+# is still alive would keep "previous run still active" for each later tick
+reset "RUN board-changed" "$DIFF6"
+: > "$T/hang.pids"
+( OV_HANG_KEY=573 OV_HANG_PIDS="$T/hang.pids" TRIAGE_SHARD_MEM_MB=0 CALLDIR="$T/calls" env TRIAGE_SHARD_PREP_TIMEOUT_S=120 "$H/bin/run-triage.sh" "$P" >/dev/null 2>&1 ) &
+TICK=$!
+wait_for 20 test -s "$T/hang.pids" || bad "H9 fixture: the hung worker did not start"
+TPID=$(pgrep -f "$H/bin/run-triage.sh $P" | head -1)
+[ -n "$TPID" ] && kill -9 "$TPID" 2>/dev/null
+wait "$TICK" 2>/dev/null
+HP=$(head -1 "$T/hang.pids")
+if kill -0 "$HP" 2>/dev/null; then
+  # the tick's own short helpers (a poll sleep) can outlive the kill by a moment
+  lock_free() { ! held "$H/locks/$P.lock"; }
+  holders() { # who has the lock file open (Linux /proc), for the failure text
+    local d; for d in /proc/[0-9]*; do
+      ls -l "$d/fd" 2>/dev/null | grep -q "$H/locks/$P.lock" && printf '%s[%s] ' "${d#/proc/}" "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null | cut -c1-120)"
+    done
+  }
+  wait_for 5 lock_free && kill -0 "$HP" 2>/dev/null && ok || bad "H9 a prepare worker that outlives a killed tick must NOT hold the project lock (hung worker $HP, tick $TPID, holders: $(holders))"
+else
+  bad "H9 fixture: the hung worker ended with the tick, the case proves nothing"
+fi
+kill -9 "$HP" 2>/dev/null
+# the limit is a registered knob
+[ "$(jq -r '"\(.default) \(.min) \(.max) \(.zero_means)"' "$DIR/catalog/lanes.d/run-triage.knobs.d/TRIAGE_SHARD_PREP_TIMEOUT_S.json" 2>/dev/null)" = "300 0 3600 unlimited" ] \
+  && ok || bad "H10 knob TRIAGE_SHARD_PREP_TIMEOUT_S is registered: default 300, 0 = no limit"
 
 # ---------- O. one shard per ticket -------------------------------------------
 reset "RUN board-changed" "$DIFF6"

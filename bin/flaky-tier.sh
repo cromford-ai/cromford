@@ -28,6 +28,9 @@
 #               is reused), at most SUITE_QUARANTINE_MAX_NEW new per tick, then
 #               the row link. Unreadable rows: no ticket, no release, and step 6
 #               projects the flaky rows only.
+#               First (BH-10649, sqh_nightly): a suite red in the newest nightly
+#               run on main, unchanged in the night's range, with an open
+#               nightly ticket, gets a row linked to that ticket (SUITE_QUARANTINE_NIGHTLY=0 off).
 #   5 release   ft_release (bin/lib/flaky-tier-release.sh) decides.
 #   5b          a suite_quarantine row whose suite passed in the newest cached
 #               nightly run newer than the row, on another sha than the red
@@ -46,7 +49,7 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
 
-case "${1:-}" in -h|--help) sed -n '2,44p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,47p' "$0"; exit 0 ;; esac
 # >>> lane gate (BH-1165): flags/lane-off-flaky-tier or all-off exits 0; the
 # settings rows land in the env the knob reads below use. Both fail OPEN.
 # shellcheck disable=SC1091
@@ -258,10 +261,14 @@ SQROWS="$TMPD/sq-rows"; SQREL="$TMPD/sq-released"; : > "$SQREL"; SQR=unread
 SQACT=1; [ "${SUITE_QUARANTINE_ACT:-1}" = 0 ] && SQACT=0   # catalog/lanes.d/flaky-tier.knobs.d/SUITE_QUARANTINE_ACT.json
 if ! command -v sqh_read >/dev/null 2>&1; then
   say "suite-quarantine: bin/lib/suite-quarantine-hub.sh missing; skipped, CI_QUARANTINE carries the flaky rows only"
-elif sqh_read "$SLUG" "$SQROWS"; then
+else
+  # BH-10649: the nightly source writes its rows first, so the read sees them.
+  [ "$SQACT" = 1 ] && command -v sqh_nightly >/dev/null 2>&1 && sqh_nightly "$SLUG"
+fi
+if command -v sqh_read >/dev/null 2>&1 && sqh_read "$SLUG" "$SQROWS"; then
   SQR=ok
   [ "$SQACT" = 1 ] && sqh_file "$SLUG" "$SQROWS" "$SUITE_QUARANTINE_MAX_NEW"
-else
+elif command -v sqh_read >/dev/null 2>&1; then
   say "suite-quarantine: rows unreadable for $SLUG; no repair ticket or release this tick, and CI_QUARANTINE carries the flaky rows only"
 fi
 

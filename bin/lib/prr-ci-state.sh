@@ -152,7 +152,7 @@ prr_ci_state() {
     # GH_REST_REASON are set in the calling shell (tests/gh-rest-no-subshell-lint.sh).
     rf=$(mktemp "${TMPDIR:-/tmp}/prr-ci-runs.XXXXXX") || grc=73
     if [ "$grc" = 0 ]; then
-      gh_rest GET "repos/$repo/actions/runs?head_sha=$head&per_page=50" > "$rf" || grc=$?
+      GH_REASON=record-miss:pending-max gh_rest GET "repos/$repo/actions/runs?head_sha=$head&per_page=50" > "$rf" || grc=$?
       runs=$(cat "$rf" 2>/dev/null); rm -f "$rf"
     fi
   else

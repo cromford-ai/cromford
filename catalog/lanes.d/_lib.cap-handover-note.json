@@ -1,0 +1,33 @@
+{
+  "libs": [
+    {
+      "id": "cap-handover-note",
+      "file": "bin/lib/cap-handover-note.sh",
+      "note": "BH-9778 item 3. The hand-over note a soft-capped pool machine writes into brief.md (bin/lib/pool-stage.sh ps_cap_fire -> chn_note): the last command the agent ran with its elapsed time, the command running at the cap, and the suites that finished with their result, read from the newest $BUILD/*-run.txt.session transcript and the `impact-gate: done` lines of $BUILD/harness-suite*.txt. The hub carries brief.md on the re-offer (POOL_CAP_BRIEF_BYTES), and the next round's EXECUTE prompt reads it. These knobs are read on the pool machine, so they are lib rows, applied by chn_note with lib_env_apply cap-handover-note. Note: docs/notes/2026-11-24-BH-9778-cap-forward.md.",
+      "knobs": [
+        {
+          "env": "POOL_CAP_BRIEF_SUITES_MAX",
+          "type": "int",
+          "default": 12,
+          "min": 0,
+          "max": 50,
+          "unit": "lines",
+          "zero_means": null,
+          "required": false,
+          "note": "At most this many finished-suite lines in the note; the rest are counted in one `… N more not listed` line. 0 lists none (the count line only). Read as ${POOL_CAP_BRIEF_SUITES_MAX:-12}."
+        },
+        {
+          "env": "POOL_CAP_BRIEF_CMD_CHARS",
+          "type": "int",
+          "default": 160,
+          "min": 40,
+          "max": 400,
+          "unit": "characters",
+          "zero_means": null,
+          "required": false,
+          "note": "Each command in the note is cut to this many characters (newlines become spaces), so 12 suite lines and the header fit inside the hub's 1500-byte POOL_CAP_BRIEF_BYTES cut. Read as ${POOL_CAP_BRIEF_CMD_CHARS:-160}."
+        }
+      ]
+    }
+  ]
+}

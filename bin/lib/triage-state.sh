@@ -987,6 +987,7 @@ ts_tick() {
   # long with no run, then put the oldest listed keys first in TICK_SCOPE, which is the order the
   # shard units are built in (bin/lib/rt/shards.sh is not edited, BH-3418 B1). No lib = as before.
   local _ts_ord
+  declare -F tick_step >/dev/null 2>&1 && tick_step triage_state  # BH-10303 TICK-STEPS
   if [ "${TS_ROWS_OK:-0}" = 1 ] && [ -r "$(_ts_h)/bin/lib/triage-starve.sh" ] \
      && . "$(_ts_h)/bin/lib/triage-starve.sh"; then
     tsv_pass "$(_ts_h)" "${PROJECT:-}" || true
@@ -995,6 +996,7 @@ ts_tick() {
     _ts_ord=$(printf '%s\n' "${TICK_SCOPE:-}" | tsv_order_scope "$(_ts_h)" "${PROJECT:-}") \
       && [ -n "${TICK_SCOPE:-}" ] && [ -n "$_ts_ord" ] && TICK_SCOPE=$_ts_ord
   fi
+  declare -F tick_step >/dev/null 2>&1 && tick_step starvation  # BH-10303: includes the READY-NOW pass
   # WHAT THIS TICK WOULD SEND. A full-SOP tick reads every open ticket, so its
   # model set is the whole TS_LLM. A scoped tick (a board diff, a webhook's
   # keys) reads only its scope, so only the model-set tickets IN that scope

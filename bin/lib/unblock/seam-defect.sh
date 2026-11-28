@@ -11,6 +11,8 @@
 # The queue collector now prints ONE record with lane_defect:true for that
 # case (bin/lib/unblock/collectors/queue.sh, _ubq_seam_record). This fold
 # turns it into ONE ALERT per project and reason per window, and no card.
+# A refused token (reason token-refused:github_http_<code>, 2026-11-28) has
+# the same record shape: its ALERT names the token and the mint command.
 #
 #   ubs_fold <project> <records file>
 #     Removes every `lane_defect == true` record from the file (temp file +
@@ -30,7 +32,7 @@ _ubs_int() { # _ubs_int <value> <default>
 }
 
 ubs_fold() {
-  local proj="${1:-}" f="${2:-}" h tmp n=0 win now line repo why seam cnt first key mk mt
+  local proj="${1:-}" f="${2:-}" h tmp n=0 win now line repo why seam cnt first key mk mt text
   h="${HARNESS:-${H:-}}"
   [ -n "$h" ] && [ -f "$f" ] || { echo 0; return 0; }
   tmp=$(mktemp "${TMPDIR:-/tmp}/ubs.XXXXXX") || { echo 0; return 0; }
@@ -48,8 +50,14 @@ ubs_fold() {
     mk="$h/state/unblock-seam-alert/$proj-$key"
     mt=$(stat -c %Y "$mk" 2>/dev/null || echo 0)
     [ $((now - mt)) -ge $((win * 3600)) ] || continue
-    if "$h/bin/alert-line.sh" --id "unblock-seam-$proj-$key" \
-        "[$(hostname)] tackler: cannot read any merge batch on $repo: $why ($seam); $cnt red-batch drafts unread ($first). No card per draft. Fix: bin/harness-sync.sh copies mcp/; check CONSOLE_URL and bin/gh-token.sh --read $repo." \
+    # A refused token names the token, not the seam file (2026-11-28).
+    case "$why" in
+      token-refused:github_http_*)
+        text="[$(hostname)] tackler: GitHub refused the token of the merge-batch read on $repo (HTTP ${why##*_}): $cnt batch drafts unread ($first). No card per draft. 401 = the token is not valid; 403 or 404 = the token can not see the repo. Check bin/gh-token.sh --read $repo and an operator-set HARNESS_MCP_GITHUB_TOKEN." ;;
+      *)
+        text="[$(hostname)] tackler: cannot read any merge batch on $repo: $why ($seam); $cnt red-batch drafts unread ($first). No card per draft. Fix: bin/harness-sync.sh copies mcp/; check CONSOLE_URL and bin/gh-token.sh --read $repo." ;;
+    esac
+    if "$h/bin/alert-line.sh" --id "unblock-seam-$proj-$key" "$text" \
         >/dev/null 2>&1; then
       mkdir -p "${mk%/*}" 2>/dev/null && touch "$mk" 2>/dev/null
     fi

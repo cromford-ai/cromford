@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_STALL_MIN",
+  "read_in": "bin/lib/flow-agent/cause.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924. Minutes a ticket must sit still before the flow agent counts it as stalled, and the gap between triage and the newest human comment for answered_not_retriaged. The settings row flow_agent.stall_min wins; else this env; else FA_STALL_MIN_DEFAULT (20) in bin/lib/flow-agent/cause.sh."
+}

@@ -298,7 +298,10 @@ jq -nc --arg at "$(iso_ago 60)" '[
 ffw_seed_ticket kthree KT-1 ready "$(iso_ago 30)"
 ffw_seed_ticket kthree KT-3 needs_clarification "$(iso_ago 25)"
 OUT=$(lib "$H0" 'flow_collect kthree > "$HARNESS/k3.jsonl"; echo "rc=$?"; while IFS= read -r l; do printf "%s %s %s\n" "$(jq -r .key <<<"$l")" "$(jq -r .id <<<"$l")" "$(flow_cause <<<"$l")"; done < "$HARNESS/k3.jsonl"')
-eq "K3 the in-app board: board keys and ids; done and client tickets dropped" "$OUT" $'rc=0\nKT-1 t-1 ready_not_queued\nKT-3 t-3 unknown'
+# BH-9957: KT-3 (needs_clarification, current) is an answered_not_retriaged
+# candidate, so its comments are read; this board serves no single-ticket read,
+# so the rule answers unread (fail closed), not the old placeholder's no-match.
+eq "K3 the in-app board: board keys and ids; done and client tickets dropped" "$OUT" $'rc=0\nKT-1 t-1 ready_not_queued\nKT-3 t-3 inputs_unreadable'
 has "K3 the board read carried the board token" '/x/boards/board-1/tickets Bearer tok-fixture-kthree' "$(cat "$T/ffw-board/requests.log")"
 # K4: a collect.d collector is called; a failing one marks its area unread.
 HK4=$(clone hk4)
@@ -375,7 +378,9 @@ has "L5 a failed board read: could-not-run" ' could-not-run p-l5 board-read$' "$
 eq "L5 no PUT /api/flow-agent/waiting" "$(grep -c '^PUT /api/flow-agent/waiting' "$FFW_WLOG")" 0
 eq "L5 no claim" "$(actions_of p-l5 | jq 'length')" 0
 issues p-l7 1
-ffw_seed_ticket p-l7 FX-1 ready "$(iso_ago 30)"
+# BH-9957: a ready verdict older than FLOW_AGENT_TRIGGER_MIN (20) not queued is
+# now the `ready` trigger, so FX-1 is triaged 10 min ago: still no trigger.
+ffw_seed_ticket p-l7 FX-1 ready "$(iso_ago 10)"
 : > "$FFW_WLOG"; : > "$T/ffw-gh.log"
 run_lane "$H0" tick --project p-l7; RC=$?
 eq "L7 tick rc" "$RC" 0
@@ -443,12 +448,16 @@ setrow flow_agent.project.p-a5.mode act
 run_lane "$HA5" run --project p-a5
 has "A5 a held gate: outcome held, gate named" 'outcome=held .* gate=held_paused$' "$(actline "$HA5" p-a5 FX-1)"
 eq "A5 no claim, no arm" "$(actions_of p-a5 | jq 'length')|$(wc -l < "$HA5/arm.calls" | tr -d ' ')" '0|0'
+# BH-9957 fills the ready_not_queued arm, so A6 puts a refusing arm in a clone:
+# the refused path (outcome, detail, summary count) is what A6 pins.
+HA6=$(clone ha6)
+printf '#!/bin/bash\n# owner: fixture\nflow_arm_ready_not_queued() { echo not-built; return 3; }\n' > "$HA6/bin/lib/flow-agent/arms/ready_not_queued.sh"
 issues p-a6 1
 ffw_seed_ticket p-a6 FX-1 ready "$(iso_ago 30)"
 setrow flow_agent.project.p-a6.mode act
-run_lane "$H0" run --project p-a6
-eq "A6 the placeholder arm: refused not-built" "$(actions_of p-a6 | jq -c '[.[] | [.outcome, .detail]]')" '[["refused","not-built"]]'
-has "A6 the summary counts it refused" ' tick p-a6 mode=act .*actions=1 refused=1' "$(summary "$H0" p-a6)"
+run_lane "$HA6" run --project p-a6
+eq "A6 an arm that refuses: refused not-built" "$(actions_of p-a6 | jq -c '[.[] | [.outcome, .detail]]')" '[["refused","not-built"]]'
+has "A6 the summary counts it refused" ' tick p-a6 mode=act .*actions=1 refused=1' "$(summary "$HA6" p-a6)"
 HA7=$(clone ha7); counting_arm "$HA7"
 issues p-a7 1
 ffw_seed_ticket p-a7 FX-1 ready "$(iso_ago 30)" done

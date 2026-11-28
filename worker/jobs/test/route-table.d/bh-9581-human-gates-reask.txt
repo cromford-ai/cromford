@@ -1,0 +1,5 @@
+# HUMAN GATE REVIEW DATES (BH-9581): HOLD and undated parked gates due a
+# re-ask; set the first review date; stamp a re-ask.
+GET /api/human-gates/reask-due
+POST /api/human-gates/review-date
+POST /api/human-gates/reasked

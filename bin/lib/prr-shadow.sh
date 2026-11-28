@@ -184,7 +184,7 @@ prr_read() {
       # <prefix>_note (when defined) writes its answer back, once.
       if [[ "${PR_RECORD_NOW:-}" =~ ^[0-9]+$ ]]; then PRR_READ_AT=$(date -u -d "@$PR_RECORD_NOW" '+%Y-%m-%dT%H:%M:%SZ')
       else PRR_READ_AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ'); fi
-      PRR_NOTE=1 "$gfn" "$out" "$@"; grc=$?
+      GH_REASON="record-miss:${why:-unknown}" PRR_NOTE=1 "$gfn" "$out" "$@"; grc=$?
       if declare -F "${rfn%_record}_note" >/dev/null 2>&1; then
         "${rfn%_record}_note" "$out" "$grc" "${why:-unknown}" "$@" >/dev/null 2>&1 || true
       fi

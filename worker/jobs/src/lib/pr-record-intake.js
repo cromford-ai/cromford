@@ -23,9 +23,10 @@
 
 import { ensureColumns, ensureTable } from "./core.js";
 import { CLAIM_GUARD_SQL } from "./webhook-receiver.js";
-import { upsertSql, VALUE_FIELDS, REPO_RE, CHECKS_MAX, REVIEWERS_MAX, REVIEWER_RE } from "../routes/pr-records.js";
+import { GET_SQL, PREV_STATE_SQL, upsertSql, VALUE_FIELDS, REPO_RE, CHECKS_MAX, REVIEWERS_MAX, REVIEWER_RE } from "../routes/pr-records.js";
 import { fieldWritesOf, fieldStmtOf } from "./pr-record-fields.js";
 import { baseSeqWritesOf, baseSeqStmt } from "./pr-base-seq.js";
+import { prStateLifecycle } from "./pr-close-lifecycle.js";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const num = (v) => (Number.isSafeInteger(v) && v >= 1 && v <= 1e9 ? v : null);
@@ -317,20 +318,75 @@ export async function prRecordStmts(env, t, event, payload, { deliveryId, claim 
 // recordPrRecord — {written} (pr_records rows changed) or {written: 0, error}.
 // Never throws. The base-seq statement (BH-10215) runs last in the same batch
 // and is not counted in `written`: its row is in pr_base_seqs.
+// BH-8732: each `fields` write that carries `state` then runs the PR close
+// hook (lib/pr-close-lifecycle.js) on the row read back by GET_SQL (one
+// statement on ux_pr_records_repo_number per such write) with the state read
+// by PREV_STATE_SQL in the batch before that write, and the answer adds
+// `lifecycle` (one {action, ...} per such write). The hook never throws.
+// A waking delivery does not come here: routes/webhooks.js recordWake runs
+// the same hook after its batch (prCloseAfterWake).
 export async function recordPrRecord(env, t, event, payload) {
   try {
     const writes = prRecordWritesOf(event, payload, t);
     const seqs = baseSeqWritesOf(event, payload, t);
     if (!writes.length && !seqs.length) return { written: 0 };
     await ensureTables(env, seqs.length > 0);
-    const res = await env.DB.batch([
-      ...writes.map((w) => stmtOf(env.DB, w)),
-      ...seqs.map((w) => baseSeqStmt(env.DB, w)),
-    ]);
-    return { written: res.slice(0, writes.length).reduce((n, r) => n + ((r && r.meta && r.meta.changes) || 0), 0) };
+    const hooked = (w) => w.kind === "fields" && Object.hasOwn(w.fields, "state");
+    // A write that carries `state` is preceded, in the same batch, by a read
+    // of the stored state: the close hook acts only on a real change.
+    const stmts = [];
+    const slot = [];
+    for (const w of writes) {
+      if (hooked(w)) stmts.push(env.DB.prepare(PREV_STATE_SQL).bind(w.repo, w.number));
+      slot.push(stmts.length);
+      stmts.push(stmtOf(env.DB, w));
+    }
+    for (const w of seqs) stmts.push(baseSeqStmt(env.DB, w));
+    const res = await env.DB.batch(stmts);
+    const written = writes.reduce((n, _w, i) => n + ((res[slot[i]] && res[slot[i]].meta && res[slot[i]].meta.changes) || 0), 0);
+    const lifecycle = [];
+    for (let i = 0; i < writes.length; i++) {
+      const w = writes[i];
+      if (!hooked(w)) continue;
+      const before = res[slot[i] - 1];
+      const prev = (before && before.results && before.results[0] && before.results[0].state) ?? null;
+      const row = await env.DB.prepare(GET_SQL).bind(w.repo, w.number).first();
+      lifecycle.push(await prStateLifecycle(env, t, row, w.at, "webhook", prev));
+    }
+    return lifecycle.length ? { written, lifecycle } : { written };
   } catch (e) {
     const error = String((e && e.message) || e).slice(0, 300);
     console.warn("[pr-record-intake] webhook record write failed", event, error);
     return { written: 0, error };
+  }
+}
+
+// prCloseAfterWake(env, t, event, payload) — BH-8732 (rebuild of #9341). A
+// waking delivery writes its PR record inside the wake batch (BH-9934,
+// prRecordStmts), so recordPrRecord's hook does not run for it.
+// routes/webhooks.js calls this AFTER that batch committed. It acts on a
+// `pull_request` `closed` delivery (state closed: the abandon) and a
+// `reopened` one (state open: the hook's reopen undo, which moves only a
+// ticket whose newest event is this hook's own abandon of this PR). It reads the record back (GET_SQL,
+// ux_pr_records_repo_number) and runs the close hook on it; it writes no PR
+// record. A merged close is state `merged`: no hook. The stored state before
+// the batch is not known here, so prev is null: the hook's own checks keep a
+// redelivery from moving twice (fields_at.state must equal this delivery's at;
+// an abandoned row is already_abandoned; any later phase is phase_<p>).
+// -> null (not a closed-unmerged or reopened delivery) or the hook's {action, ...}.
+// NEVER throws: a failure is one warn and {action: "skipped", why: "error"}.
+export async function prCloseAfterWake(env, t, event, payload) {
+  try {
+    const action = isObj(payload) ? payload.action : "";
+    const want = action === "closed" ? "closed" : action === "reopened" ? "open" : null;
+    if (event !== "pull_request" || !want) return null;
+    const w = prRecordWritesOf(event, payload, t)
+      .find((x) => x.kind === "fields" && x.fields.state === want);
+    if (!w) return null;
+    const row = await env.DB.prepare(GET_SQL).bind(w.repo, w.number).first();
+    return await prStateLifecycle(env, t, row, w.at, "webhook", null);
+  } catch (e) {
+    console.warn("[pr-record-intake] close hook after wake failed", String((e && e.message) || e).slice(0, 300));
+    return { action: "skipped", why: "error" };
   }
 }

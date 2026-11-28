@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_CNR_RETRY_S",
+  "read_in": "bin/lib/mc-prequeue.sh",
+  "type": "int",
+  "default": 1800,
+  "min": 0,
+  "max": 86400,
+  "unit": "s",
+  "zero_means": "off",
+  "note": "BH-9919: while MC_PREQUEUE_CNR_HOLD holds, a pre-queue could-not-run record for (PR, head, main) older than this many seconds (file mtime) is asked again: the gate dispatches a new run for the same key (never adopting the run that failed) and still answers hold until it has a verdict. Without it a could-not-run on an unmoved main (an Actions outage, a refused dispatch) held every READY PR for good. A refused retry writes a new record and one new alert. 0 = never retry (held until main moves or a new head). Per-project row: lane.merge-conductor.<project>.mc_prequeue_cnr_retry_s."
+}

@@ -55,7 +55,10 @@ FD=docs/PR-OWNERSHIP.d
 # TEST-CHANGE (BH-6717): the §3 close-duplicate row now states the time rule
 # (merged AFTER this PR was opened, spared-later=), so the pin moved from
 # b9ea07b6f6cd0732 to the render of that text.
-BASE_SHA=dff2bd0a16ddf62b
+# TEST-CHANGE (BH-9557): dequeue-watch acts by default landed as a new fragment
+# (§13, 13-bh-9557-dequeue-watch-acts.md), so the pin moved from
+# dff2bd0a16ddf62b to the render of that text and the fragment count is 14.
+BASE_SHA=4d7fd53773115301
 STEP='lane renders generate and their sources validate'
 
 PASS=0; FAIL=0
@@ -94,7 +97,7 @@ cmp -s "$T/d1.out" "$DIR/$DOC" && ok || bad "D1: the render does not cmp equal t
 # D2 the fragments themselves
 # ============================================================================
 mapfile -t NAMES < <(cd "$DIR/$FD" 2>/dev/null && LC_ALL=C ls -1)
-eq "D2 fragment count" "${#NAMES[@]}" 13
+eq "D2 fragment count" "${#NAMES[@]}" 14
 for n in "${NAMES[@]}"; do
   f="$DIR/$FD/$n"
   [[ "$n" =~ ^[0-9]{2}-[a-z0-9-]+\.md$ ]] && ok || bad "D2: $n is not NN-<slug>.md"

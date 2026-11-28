@@ -1,0 +1,3 @@
+[
+    {"path": "human-gate-reask", "class": "cache", "authority": "the human_gates rows in the jobs D1 (BH-9581)", "note": "state/human-gate-reask/<project>/<KEY>-<lane>: an empty marker that bin/human-gate-reask.sh writes after it asked a gate for an issue or PR with the label hold or parked, so the next tick does not ask it again. It is a local copy of 'this item already has a gate row'. Losing it costs one idempotent upsert per item (unique repo, key, lane, question_fp). Retention: the lane removes a marker after the label goes and POST /api/human-gates/close returns ok; a failed close keeps the marker for the next tick. One file per labelled item, bounded by the open hold and parked items. Machine-local, never carried"}
+]

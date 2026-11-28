@@ -500,6 +500,15 @@ _gh_quota_gate_decide() { # [method]
 #   ts  lane  project  method  path-class  status  counted  remaining  reset  bucket
 #     resource  source  used  limit                           (columns 11-14, BH-1574)
 #     served                                                  (column 15, BH-8066)
+#     reason                                                  (column 16, BH-10352)
+#
+# COLUMN 16 `reason` (BH-10352) is WHY the read was made, from the env var
+# GH_REASON set on the call line (`GH_REASON=backstop gh_rest GET ...`). The
+# vocabulary is closed: `event:<kind>:<wake id>`, `record-miss:<why>`,
+# `backstop`, `first-seen`, `write-readback`, `none`. Unset or malformed is
+# `none` (gh_reason_norm), so a tab or newline can never reach the TSV.
+# `bin/gh-ledger-report.sh --by-reason` reads it; every other reader reads by
+# position and ignores a 16th column.
 #
 # THE BUCKET IS A COLUMN, not an assumption (BH-1484 review I-1). `remaining`
 # and `reset` are properties of a specific GitHub rate-limit bucket, and one
@@ -534,6 +543,31 @@ _gh_led_write() {
   return 0
 }
 
+# _gh_reason_norm_to <var> <value> — sets <var> to the value when it is in the
+# closed reason vocabulary (above), else to `none`. Pure bash match into a
+# variable (printf -v): no subshell, no subprocess, because the ledger writer
+# runs on every GitHub call. The length bounds are TSV field validation, not a
+# business limit.
+_gh_reason_norm_to() {
+  local v="${2:-}"
+  if [[ "$v" =~ ^event:[a-z0-9_-]{1,32}:[0-9]{1,18}$ ]] \
+    || [[ "$v" =~ ^record-miss:[A-Za-z0-9._:-]{1,64}$ ]] \
+    || [[ "$v" =~ ^(backstop|first-seen|write-readback|none)$ ]]; then
+    printf -v "$1" '%s' "$v"
+  else
+    printf -v "$1" '%s' none
+  fi
+  return 0
+}
+
+# gh_reason_norm <value> — prints the normalized reason (for tests and tools).
+gh_reason_norm() {
+  local _grn_v
+  _gh_reason_norm_to _grn_v "${1:-}"
+  printf '%s' "$_grn_v"
+  return 0
+}
+
 # gh_ledger_append <source> <method> <path> <status> <counted> — the writer both
 # sources share. The quota numbers come from the GH_REST_QUOTA_* variables in
 # THIS shell (gh_rest sets them from the response; the shim sets them from each
@@ -541,7 +575,7 @@ _gh_led_write() {
 # GH_LEDGER_CALLER (the shim's parent script — it is a process of its own, so
 # its own $0 would read `gh` on every row), then this shell's $0.
 gh_ledger_append() {
-  local dir ts hour lane proj cls line served
+  local dir ts hour lane proj cls line served reason
   dir=$(_gh_led_dir)
   ts=$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || return 0
   hour=${ts%:*}; hour=${hour%:*}
@@ -555,10 +589,12 @@ gh_ledger_append() {
   # bin/lib/gh-cache.sh replay, no request), `304`, `-` (no answer at all) and
   # `200` for any other answer — GitHub sent a full response, whatever its code.
   case "${4:-000}" in cache) served=cache ;; 304) served=304 ;; 000|'') served=- ;; *) served=200 ;; esac
-  line=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$ts" "$lane" "$proj" \
+  _gh_reason_norm_to reason "${GH_REASON:-}"
+  line=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$ts" "$lane" "$proj" \
     "${2:--}" "$cls" "${4:-000}" "${5:-1}" "${GH_REST_QUOTA_REMAINING:--}" \
     "${GH_REST_QUOTA_RESET:--}" "$(gh_quota_bucket)" "${GH_REST_QUOTA_RESOURCE:--}" \
-    "${1:--}" "${GH_REST_QUOTA_USED:--}" "${GH_REST_QUOTA_LIMIT:--}" "$served")
+    "${1:--}" "${GH_REST_QUOTA_USED:--}" "${GH_REST_QUOTA_LIMIT:--}" "$served" \
+    "$reason")
   printf '%s\n' "$line" 2>/dev/null >> "$dir/$hour.tsv" && return 0
   mkdir -p "$dir" 2>/dev/null || { _gh_led_log mkdir "cannot create $dir — ledger line dropped"; return 0; }
   printf '%s\n' "$line" 2>/dev/null >> "$dir/$hour.tsv" \

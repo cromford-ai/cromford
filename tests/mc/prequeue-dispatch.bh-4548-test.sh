@@ -5,14 +5,14 @@
 # pending entry. It dispatches .github/workflows/prequeue-gate.yml, reads the
 # run's one prequeue-verdict annotation back on a later tick, and records it.
 # Anything that is not a parsed verdict for exactly this (head, main) is
-# could-not-run: one alert, then the enqueue proceeds.
+# could-not-run: one alert, then the head is held, not enqueued (BH-9919).
 #
 #   W        the workflow: shape, run-name == pq_run_title, the verdict word set
 #            == the parser's, no cap/budget literals, the main-red skip regex
 #            matches its name, and a dry run of its run step against a scratch
 #            repo prints exactly one verdict per case
 #   L1-L10   real bin/merge-conductor.sh ticks against a stub gh (see the plan)
-#   E3       a refused dispatch enqueues the same tick, one alert
+#   E3       a refused dispatch holds the same tick, one alert (BH-9919)
 #
 # Driven, not grepped: every L/E case runs the conductor WHOLE in a scratch
 # tree, with the real tracer and the real hook. Assertions read the sinks: the
@@ -398,18 +398,23 @@ case "$(cache "$M_OLD")" in "green "*) ok ;; *) bad "L5d: the sibling is recorde
 [ "$(ndisp)" = 0 ] && ok || bad "L5d: no dispatch (got $(ndisp))"
 
 # ============================================================================
-# L6-L9. Every other answer is could-not-run: enqueued, never parked, ONE alert
-# over two asks of the same key.
+# L6-L9. Every other answer is could-not-run: held, not enqueued, never parked,
+# ONE alert over two asks of the same key.
+# TEST-CHANGE (BH-9919): a could-not-run record is not a pass, so the head is
+# held (MC_PREQUEUE_CNR_HOLD, default 1), not enqueued. The cache and the
+# one-alert assertions stay.
 # ============================================================================
 # cnr <case> <why> — after the setup: tick, then re-ask the same key from READY.
 cnr() {
   tick
-  enqueued "$1"
+  held "$1"
+  [ "$(state)" != BLOCKED_HUMAN ] && ok || bad "$1: a could-not-run never parks (reason '$(reason)')"
+  grep -qF ": held, not queue-ready; asked again when main moves: $U/$NUM" "$ALERTS" 2>/dev/null && ok || bad "$1: the alert says held (alerts: $(cat "$ALERTS" 2>/dev/null))"
   case "$(cache)" in "could-not-run "*" alerted"*) ok ;; *) bad "$1: the cache is could-not-run, alerted (got '$(cache)')" ;; esac
   grep -q "($2" "$ALERTS" 2>/dev/null && ok || bad "$1: the alert names why '$2' (alerts: $(cat "$ALERTS" 2>/dev/null))"
   grep -qF "$U/$NUM" "$ALERTS" 2>/dev/null && ok || bad "$1: the alert carries the PR url"
   KEEP=1 reset "$NUM"; tick
-  enqueued "$1 re-asked"
+  held "$1 re-asked"
   [ "$(nalerts)" = 1 ] && ok || bad "L9 $1: exactly one ALERTS line over two ticks (got $(nalerts): $(cat "$ALERTS" 2>/dev/null))"
 }
 pend() { reset "${1:-41}"; put "$M" pending $((NOW - 60)); }
@@ -443,11 +448,13 @@ for v in no-selection conflict; do
 done
 
 # ============================================================================
-# E3. A refused dispatch: enqueued the same tick, one alert, the hub's gate untouched.
+# E3. A refused dispatch: held the same tick, one alert, the hub's gate untouched.
+# TEST-CHANGE (BH-9919): the refusal is recorded could-not-run, which is not a
+# pass: held, not enqueued. The cache, alert and no-redispatch assertions stay.
 # ============================================================================
 reset; echo 1 > "$T/dispatch.rc"; tick
-enqueued E3
-grep -q '@mergifyio queue' "$T/c-enq.txt" && ok || bad "E3: a @mergifyio queue enqueue (argv: $(cat "$T/c-enq.txt"))"
+held E3
+[ "$(state)" != BLOCKED_HUMAN ] && ok || bad "E3: a refused dispatch never parks (reason '$(reason)')"
 case "$(cache)" in "could-not-run "[0-9]*" dispatch-refused alerted"*) ok ;; *) bad "E3: the cache says dispatch-refused, alerted (got '$(cache)')" ;; esac
 [ "$(grep -c could-not-run "$ALERTS" 2>/dev/null)" = 1 ] && ok || bad "E3: exactly one could-not-run ALERTS line (got: $(cat "$ALERTS" 2>/dev/null))"
 [ -e "$T/gate-ran" ] && bad "E3: the hub's own bin/test-impact-gate.sh is never executed" || ok

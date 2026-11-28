@@ -1,0 +1,17 @@
+{
+  "id": "U15-BEHIND",
+  "priority": 152,
+  "family": "owed",
+  "class": "fix-round",
+  "cites": ["G4", "G7"],
+  "match": {
+    "kind": "pr-owed",
+    "all": [
+      ".owed == \"behind-red\""
+    ]
+  },
+  "judge": null,
+  "action": {"name": "update_branch", "args": {}},
+  "key": ["repo", "pr", "head", "id"],
+  "note": "BH-10236. An open fleet PR outside the queue is red and its branch is behind its base. GitHub merges the base into the branch (update-branch with expected_head_sha, a normal merge commit, no model call) and CI runs again. One per head. The collector answers behind-red only while the PR took its base fewer than UNBLOCK_OWED_UPDATE_MAX times; after that a red check is the PR's own and U15-RED takes it."
+}

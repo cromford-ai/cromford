@@ -3816,13 +3816,13 @@ br_failed_runs() {
 #         same rung is tried again next tick.
 br_rerun_ci() {
   local slug="$1" head="$2" id n=0 u=0
+  BR_RERUN_WHY=""
   for id in $(br_failed_runs "$slug" "$head"); do
-    if gh_rest POST "repos/$slug/actions/runs/$id/rerun-failed-jobs" >/dev/null 2>&1; then
-      n=$((n+1))
-    else
-      u=1
-      say "$slug: could not re-run the failed jobs of run $id (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON})"
-    fi
+    br_rerun_one "$slug" "$id" "$head"
+    case $? in
+      0) n=$((n+1)) ;;
+      2) u=1 ;;
+    esac
   done
   [ "$n" -gt 0 ] && return 0
   [ "$u" = 1 ] && return 2
@@ -3975,11 +3975,11 @@ br_mechanical() {
         # There WERE failing runs and GitHub refused every dispatch. A rung that
         # never ran is not a rung that failed: nothing is recorded, nothing is
         # spent and the ladder does not walk toward the rebuild on it.
-        say "$p/$rkey [$reason]: the CI re-run is UNVERIFIABLE (GitHub refused the dispatch) — nothing spent, retried next tick"
+        say "$p/$rkey [$reason]: the CI re-run is UNVERIFIABLE (GitHub refused the dispatch, or the re-run is not yet due${BR_RERUN_WHY:+: $BR_RERUN_WHY}) — nothing spent, retried next tick"
         return 0
       fi
-      br_record "$p" "$ck" mechanical-failed "$reason" "nothing to merge from main and no failing run could be re-run" mechanicals
-      say "$p/$rkey [$reason]: mechanical rung had nothing to do (branch carries main, no failing run to re-run) — FIX ROUND"
+      br_record "$p" "$ck" mechanical-failed "$reason" "nothing to merge from main and no failing run could be re-run${BR_RERUN_WHY:+ ($BR_RERUN_WHY)}" mechanicals
+      say "$p/$rkey [$reason]: mechanical rung had nothing to do (branch carries main, no failing run to re-run${BR_RERUN_WHY:+: $BR_RERUN_WHY}) — FIX ROUND"
       br_fix_round "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0 ;;
     1)
       # The conflicting paths are on stdout. They are kept for rung 2's prompt:
@@ -4472,7 +4472,7 @@ br_rebuild_fresh() {
   # THE CLOSE COMES FIRST, AND IT HAS TO LAND (#783). A rebuild enqueued behind a PR that is still open
   # is two builds of one ticket, so a close GitHub refused defers the whole rung: no event, no
   # superseded marker, no enqueue, no counter. The park is re-offered next tick and tries the same close again.
-  crc=0
+  crc=0; command -v br_phase_rebuilding >/dev/null 2>&1 && br_phase_rebuilding "$p" "$tkey" "$url"   # BH-8732: before the close
   br_close_pr "$url" "Superseded by a fresh build against current main (blocked-resolver: $reason, rebuild $((n+1)) of $lim). This branch is left in place; the rebuild takes the next free name.$(br_close_facts "$p" "$ck" "$url")" || crc=$?
   if [ "$crc" = 3 ]; then
     br_xpr_parked "$p/$rkey [$reason]: $url is an external author's PR — parked for the author, nothing recorded"
@@ -5962,10 +5962,10 @@ br_fix_round() {
   # The previous round's CI lint findings, when that round was refused on them; bpr_lint_brief (BH-8339) runs the lint before the agent.
   if command -v bpr_lint_brief >/dev/null 2>&1; then brief="$brief$(bpr_lint_brief "$wt" "origin/${mref:-main}" "$ST/$p/$ck.ci-local-pre" "$ST/$p/$ck.ci-local/findings.txt" "$conflicts")"
   elif [ -s "$ST/$p/$ck.ci-local/findings.txt" ]; then
-    brief="$brief"$'\n\n'"THE CI LINT STEPS WERE RED ON THE LAST ROUND (bin/ci-local.sh, the steps of CI's lint job and the rules pack). The harness re-runs them after you and will not push while they are red. Reproduce one step with \`bin/ci-local.sh --step '<step>'\`. Fix the code each line names; never edit .github/workflows/harness-ci.yml, bin/ci-local.sh or catalog/ci-local-skip.d/:"$'\n'"$(head -40 "$ST/$p/$ck.ci-local/findings.txt")"
+    brief="$brief"$'\n\n'"THE CI LINT STEPS WERE RED ON THE LAST ROUND (bin/ci-local.sh, the steps of CI's lint job). The harness re-runs them after you and will not push while they are red. Reproduce one step with \`bin/ci-local.sh --step '<step>'\`. Fix the code each line names; never edit .github/workflows/harness-ci.yml, bin/ci-local.sh or catalog/ci-local-skip.d/:"$'\n'"$(head -40 "$ST/$p/$ck.ci-local/findings.txt")"
   fi
   # <<< br ci-local brief
-  command -v brlad_prev_verify_brief >/dev/null 2>&1 && brief="$brief$(brlad_prev_verify_brief "$p" "$ck")"   # BH-9437: the last failed round's verify
+  { command -v frpk_round_brief >/dev/null 2>&1 && brief="$brief$(frpk_round_brief "$ST/$p/$ck.rules-pack" "$p" "$ck")"; } || { command -v brlad_prev_verify_brief >/dev/null 2>&1 && brief="$brief$(brlad_prev_verify_brief "$p" "$ck")"; }   # BH-10018: the last round's red pack, then BH-9437's last failed verify; without the BH-10018 fragment, BH-9437's alone
   prompt="FIX ROUND on an open pull request. Branch $br of $slug ($url) is parked with the harness on: $reason. Your job is to make that park false, and nothing else. Apply ONLY what the brief below asks for — no refactors, no adjacent cleanups, no new features: every line you change must trace to it. Where an item in the brief is wrong, say so in the commit message with your reasoning rather than silently ignoring it. Never answer a finding, a conflict or a red test by weakening, skipping or deleting a test. When you are done, run the repo's own typecheck and unit suite yourself and make them pass; the harness re-runs both after you and will refuse to push if they are red or if any conflicted path is left unresolved. Commit with a message naming what you addressed. The harness has already merged what it needs; do not merge origin/main again unless this branch still conflicts with main: the merge queue tests every PR on current main, and a clean merge only makes a new head that loses its review and restarts CI.$xprline
 $live$brief"
   # THE LEDGER ROW, immediately before the spend. Written first so a crash
@@ -6035,6 +6035,7 @@ $live$brief"
   # fragment is not on this box (the old literal limit).
   command -v brvb_budget >/dev/null 2>&1 && brvb_budget
   {
+    command -v frpk_verify_lines >/dev/null 2>&1 && frpk_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.rules-pack" "$(brvb_left 2>/dev/null || echo 1800)"   # BH-10018: the pack once, first (the bh-10018-fixround-pack fragment)
     echo "== typecheck =="
     if grep -q '"typecheck"' "$wt/package.json" 2>/dev/null; then
       vleft=$(brvb_left 2>/dev/null || echo 1800)
@@ -6065,11 +6066,10 @@ $live$brief"
     else echo "CLOSURE_LINT_EXIT: skipped (bin/lib/fixround-closure-lint.sh not on this box)"; fi
     # <<< br closure-lint verify
     # >>> br ci-local verify (BH-6897)
-    # The worktree's own bin/ci-local.sh: CI's lint job steps and the rules pack. Red refuses the push
-    # like a red unit run; could-not-run, skipped (no bin/ci-local.sh: every product repo) and off refuse nothing.
+    # bin/ci-local.sh: CI's lint steps (the rules pack ran earlier, BH-10018). Red refuses the push; could-not-run, skipped and off refuse nothing.
     if command -v cl_verify_lines >/dev/null 2>&1; then
       mkdir -p "$ST/$p" 2>/dev/null
-      cl_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.ci-local"
+      cl_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.ci-local" ${FRPK_RAN:+--skip-rules-pack}   # BH-10018: the pack ran first
     else echo "== ci-local =="; echo "CI_LOCAL_EXIT: skipped (bin/lib/ci-local-verify.sh not on this box)"; fi
     # <<< br ci-local verify
     command -v br_sg_verify >/dev/null 2>&1 && br_sg_verify "$wt" "origin/${mref:-main}" "$ST/$p/$ck.selection-gate" "$p" "$out"   # BH-8062; "$out": under the verify budget, not after a red step
@@ -6079,7 +6079,7 @@ $live$brief"
   # BH-9906: a step that timed out (agent rc 0) is not a red round: no baseline, no rung, the agent's commit kept.
   [ "$rc" = 0 ] && command -v brvb_is_timeout >/dev/null 2>&1 && brvb_is_timeout "$out" && { brvb_verify_timeout_exit "$p" "$ck" "$rkey" "$reason" "$url" "${head:-}" "$out"; return 0; }
   command -v brvb_forget >/dev/null 2>&1 && brvb_forget "$p" "$ck"   # BH-9906: a verification that ran to its end (green or red) uses up the agent record; only a timeout keeps it
-  grep -qE '^(TYPECHECK|UNIT|CLOSURE_LINT)_EXIT: [1-9]|SELECTION_GATE_EXIT: 1' "$out" && vrc=1
+  grep -qE '^(TYPECHECK|UNIT|CLOSURE_LINT)_EXIT: [1-9]|^RULES_PACK_EXIT: [1-9]|SELECTION_GATE_EXIT: 1' "$out" && vrc=1
   command -v brlad_vb_rescore >/dev/null 2>&1 && [ "$vrc" = 1 ] && [ "$rc" = 0 ] && brlad_vb_rescore "$p" "$ck" "$wt" "$out" "origin/${mref:-main}" && vrc=0   # BH-9437: red on main too
   grep -q '^CI_LOCAL_EXIT: 1' "$out" && { vrc=1; say "$p/$rkey [$reason]: the CI lint steps are red on the round's head ($(grep -c '^CI-LOCAL ' "$out") finding line(s), see $out) — not pushed"; }
   grep -q '^CLOSURE_LINT_EXIT: 1' "$out" && say "$p/$rkey [$reason]: the scratch-closure lint is red on the round's head ($(frcl_findings "$frcl_dir" | grep -c .) finding line(s), see $out) — not pushed"

@@ -106,7 +106,7 @@ xe_status_check() {
   fi
   command -v mc_attempt_has >/dev/null 2>&1 && mc_attempt_has "status-unpublished $AE_SLUG $head" 2>/dev/null && return 0
   t=$(mktemp "${TMPDIR:-/tmp}/xe-status.XXXXXX") || return 0
-  gh_rest GET "repos/$AE_SLUG/commits/$head/status" > "$t" || rc=$?
+  GH_REASON=write-readback gh_rest GET "repos/$AE_SLUG/commits/$head/status" > "$t" || rc=$?
   if [ "$rc" != 0 ]; then
     rm -f "$t"
     _ae_log "$AE_SLUG#$num @${head:0:8} verdict status unread (rc $rc, HTTP ${GH_REST_STATUS:-000}) — no alert this tick"

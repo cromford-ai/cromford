@@ -371,7 +371,7 @@ sweep_repo() {
   jq -c '.rows' <<<"$out" > "$W/rec.json"
   local rec_cut; rec_cut=$(jq -r '.truncated == true' <<<"$out" 2>/dev/null)
   # GitHub's open list. 1000 rows is the pager's own stop (ten pages, bin/lib/gh-rest-list.sh).
-  gh_rest_pr_list_all "$repo" open 1000 > "$W/gh.json" 2>/dev/null || { log "$lr: GitHub's open list is unreadable (rc $?, ${GH_REST_REASON:-}); the next tick retries"; return 1; }
+  GH_REASON=backstop gh_rest_pr_list_all "$repo" open 1000 > "$W/gh.json" 2>/dev/null || { log "$lr: GitHub's open list is unreadable (rc $?, ${GH_REST_REASON:-}); the next tick retries"; return 1; }
   c=$(jq 'length' "$W/gh.json" 2>/dev/null) || { log "$lr: GitHub's open list is not a list"; return 1; }
   GH_CALLS=$((GH_CALLS + c / 100 + 1))
   [ "$c" -lt 1000 ] || { complete=0; PARTIAL=1; }
@@ -403,7 +403,7 @@ sweep_repo() {
         # Out of per-PR reads: this PR's state is not compared, so the sweep is partial.
         [ "$budget" -gt 0 ] || { PARTIAL=1; continue; }
         budget=$((budget - 1)); PR_READS=$((PR_READS + 1)); GH_CALLS=$((GH_CALLS + 1))
-        out=$(PR_RECORD_FRESH=1 pr_record_get "$lr" "$n" state 2>/dev/null) || { PARTIAL=1; continue; }
+        out=$(GH_REASON=backstop PR_RECORD_FRESH=1 pr_record_get "$lr" "$n" state 2>/dev/null) || { PARTIAL=1; continue; }
         case "$(jq -r '.state // empty' <<<"$out" 2>/dev/null)" in
           merged|closed)
             FIXES=$((FIXES + 1)); ledger_add "$T0" "$lr" "$n" state
@@ -423,7 +423,7 @@ sweep_repo() {
   echo '[]' > "$W/runs.json"; p=0; c=100
   while [ "$p" -lt "$RUNS_PAGES" ] && [ "$c" -ge 100 ]; do
     p=$((p + 1)); GH_CALLS=$((GH_CALLS + 1))
-    gh_rest GET "repos/$repo/actions/runs" -f "created=>=$since" -F per_page=100 -F "page=$p" > "$W/runs.page" 2>/dev/null \
+    GH_REASON=backstop gh_rest GET "repos/$repo/actions/runs" -f "created=>=$since" -F per_page=100 -F "page=$p" > "$W/runs.page" 2>/dev/null \
       || { PARTIAL=1; log "$lr: the workflow runs are unreadable (rc $?, ${GH_REST_REASON:-}); checks not compared"; echo '[]' > "$W/runs.json"; break; }
     c=$(jq '.workflow_runs | length' "$W/runs.page" 2>/dev/null) || { PARTIAL=1; c=0; break; }
     jq -c -s '.[0] + .[1].workflow_runs' "$W/runs.json" "$W/runs.page" > "$W/runs.tmp" 2>/dev/null && mv -f "$W/runs.tmp" "$W/runs.json"
@@ -468,7 +468,7 @@ sweep_repo() {
     [ -n "$n" ] || continue
     PR_READS=$((PR_READS + 1)); GH_CALLS=$((GH_CALLS + 1))
     [ "$p" = 1 ] && printf '%s\n' "$n" > "$STATE/cursor/$s"
-    gh_rest GET "repos/$repo/commits/$head/status" -F per_page=100 > "$W/status.json" 2>/dev/null || { PARTIAL=1; continue; }
+    GH_REASON=backstop gh_rest GET "repos/$repo/commits/$head/status" -F per_page=100 > "$W/status.json" 2>/dev/null || { PARTIAL=1; continue; }
     # The merged statuses object when a context is missing or its state differs; else nothing.
     fields=$(jq -c --slurpfile rows "$W/rows.jsonl" --argjson n "$n" --arg h "$head" --arg at "$start" '
       ([$rows[] | select(.number == $n)] | first) as $r | select($r != null)

@@ -1,0 +1,14 @@
+[
+  {"number": 8533, "title": "Fixture ticket: closed rebuild r2"},
+  {"number": 8473, "title": "Fixture ticket: failed row, PR closed"},
+  {"number": 8417, "title": "Fixture ticket: done row, PR closed"},
+  {"number": 8217, "title": "Fixture ticket: closed rebuild r3"},
+  {"number": 7941, "title": "Fixture ticket: done row, PR closed"},
+  {"number": 7876, "title": "Fixture ticket: failed row, PR closed"},
+  {"number": 8300, "title": "Fixture ticket: PR still open"},
+  {"number": 8301, "title": "Fixture ticket: queued row"},
+  {"number": 8302, "title": "Fixture ticket: landed in a train"},
+  {"number": 8303, "title": "Fixture ticket: PR merged, issue still open"},
+  {"number": 8304, "title": "Fixture ticket: no queue row"},
+  {"number": 8732, "title": "Fixture ticket: done row, no PR (prefix near miss only)"}
+]

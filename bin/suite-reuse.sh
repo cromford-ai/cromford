@@ -71,6 +71,10 @@ sr_transport() {
   local url="${SR_URL_OVERRIDE:-${SUITE_LEDGER_URL:-}}"
   if [ -n "$url" ] && [ -n "${SUITE_LEDGER_TOKEN:-}" ]; then SR_CLASS=ci; SR_URL="$url"
   elif [ -n "${JOBS_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ]; then SR_CLASS=builder; SR_URL="$JOBS_URL"
+  # BH-9778: a pool machine carries HARNESS_SECRET and no JOBS_URL line. UNSET
+  # takes req.sh's fleet fallback URL; an EMPTY JOBS_URL stays "no worker" (BH-1957).
+  elif [ -z "${JOBS_URL+set}" ] && [ -n "${HARNESS_SECRET:-}" ] && . "$HERE/lib/jobs/req.sh" 2>/dev/null && [ -n "${JOBS_URL:-}" ]; then
+    SR_CLASS=builder; SR_URL="$JOBS_URL"
   elif [ -z "${SUITE_LEDGER_TOKEN:-}" ] && [ -z "${HARNESS_SECRET:-}" ]; then SR_WHY="no credential"
   else SR_WHY="no ledger url"
   fi

@@ -11,6 +11,7 @@ rt_shards() {
 # unchanged key from the shard loop (ts_unit_skip below) and tell the single
 # session which tickets not to re-triage. No lib = the tick exactly as before.
 [ -r "$HARNESS/bin/lib/triage-state.sh" ] && . "$HARNESS/bin/lib/triage-state.sh" && ts_tick
+tick_step triage_state  # BH-10303 TICK-STEPS boundary (bin/lib/tick-steps.sh)
 # <<< triage state
 # >>> triage shards
 # ONE SESSION PER TICKET, NOT PER TICK (the operator, 2026-09-14 04:2xZ: "can we get
@@ -143,6 +144,7 @@ if [ "$SHARD_ON" = 1 ] && [ -r "$HARNESS/bin/lib/queue-dead-sweep.sh" ] \
   SHARD_DEAD=$(qds_sweep "$HARNESS" "$PROJECT" "$SHARD_UNITS" "${SHARD_GH:-0}")
 fi
 # <<< dead-ticket queue sweep
+[ "$SHARD_ON" = 1 ] && tick_step shard_units; SHARD_CC_RAN=$SHARD_ON  # BH-10303 TICK-STEPS
 if [ "$SHARD_ON" = 1 ]; then
   # CLIENT-COURT GUARD (BH-411): before launching any shard, drop keys whose
   # tickets are waiting on the client, not ready, or whose newest comment is
@@ -192,6 +194,7 @@ if [ "$SHARD_ON" = 1 ]; then
   fi
   # <<< client-court guard
 fi
+[ "$SHARD_CC_RAN" = 1 ] && tick_step client_court
 
 if [ "$SHARD_ON" = 1 ]; then
   # THE CAP IS OPT-IN AND IT IS NOT A QUEUE. TRIAGE_SHARDS_MAX defaults to 0 =
@@ -274,9 +277,10 @@ if [ "$SHARD_ON" = 1 ]; then
   # lookup, then — only for numbers the gate has not refreshed inside its 45
   # minute window — with one REST call each, capped at 20 like the gate's. Per
   # key this would be N times the API budget for one answer.
+  tick_step shard_census
   if [ "$SHARD_FPTTL" -gt 0 ] && command -v triage_prstates_ingest >/dev/null 2>&1; then
     triage_prstates_ingest "$HARNESS" "$PROJECT" || true
-    triage_prstates_refresh "$HARNESS" "$PROJECT" "$SHARD_UNITS" || true
+    triage_prstates_refresh "$HARNESS" "$PROJECT" "$SHARD_UNITS" || true; tick_step pr_state
     # and one locked rewrite dropping the entries no queue line has named for a
     # week — the ledger is otherwise bounded only by every PR number this
     # project has ever blocked on.
@@ -297,6 +301,10 @@ if [ "$SHARD_ON" = 1 ]; then
   [ -n "$SHARD_PREP" ] && [ -d "$SHARD_PREP" ] && mkdir -p "$SHARD_PREP/slots" || SHARD_PREP=""
   _TSIG_SLOT_DIR="${SHARD_PREP:+$SHARD_PREP/slots}"   # the thread-read budget of the tick, shared by the workers
   _rt_shard_prep() (
+  # A worker never holds the tick's locks (fd 9 is the project lock, fd 8 a key
+  # lock): a worker that outlives a killed tick would keep "previous run still
+  # active" for each later tick.
+  exec 8>&- 9>&-
   SHARD_HELD=""; SHARD_RPARK=""; SHARD_TSS=""; SHARD_SAME=""; SHARD_NOSIG=""; SHARD_BUILD=""
   SHARD_GO=""; SHARD_OV=""; SHARD_FP=""; SHARD_SFP=""; SHARD_TURN=""
   # shellcheck disable=SC2066  # one pass on purpose: `continue` in the lines below ends this ticket
@@ -407,18 +415,51 @@ if [ "$SHARD_ON" = 1 ]; then
   printf '%s\n%s\n%s\n%s\n' "$SHARD_V" "$SHARD_FP" "$SHARD_SFP" "$SHARD_TURN" > "$SHARD_PREP/$1.tmp" \
     && mv -f "$SHARD_PREP/$1.tmp" "$SHARD_PREP/$1"
   )
+  # THE TICK NEVER WAITS FOR A WORKER WITHOUT A LIMIT (BH-10267 follow-up). A
+  # read that never answers inside one worker held the whole tick, and with it
+  # the project lock. Each batch of workers gets TRIAGE_SHARD_PREP_TIMEOUT_S
+  # seconds (default 300, 0 = no limit). A worker over the limit is stopped
+  # with its child processes, its ticket has no prepare answer, and the loop
+  # below leaves that ticket in scope for the next tick.
+  SHARD_PTO=300
+  command -v triage_shard_prep_timeout >/dev/null 2>&1 && SHARD_PTO=$(triage_shard_prep_timeout "$HARNESS")
+  _rt_kill_tree() { # _rt_kill_tree <pid> <signal>: the process and each process under it
+    local c
+    for c in $(pgrep -P "$1" 2>/dev/null); do _rt_kill_tree "$c" "$2"; done
+    kill "-$2" "$1" 2>/dev/null
+  }
+  _rt_shard_reap() { # wait for this batch (SHARD_PIDS = " pid:key ..."), at most SHARD_PTO seconds
+    local pk pid k end alive
+    end=$(( $(date +%s) + SHARD_PTO ))
+    while :; do
+      alive=""
+      for pk in $SHARD_PIDS; do kill -0 "${pk%%:*}" 2>/dev/null && alive="$alive $pk"; done
+      [ -z "$alive" ] && break
+      if [ "$SHARD_PTO" -gt 0 ] && [ "$(date +%s)" -ge "$end" ]; then
+        for pk in $alive; do
+          pid="${pk%%:*}"; k="${pk#*:}"
+          _rt_kill_tree "$pid" TERM; sleep 0.2; _rt_kill_tree "$pid" KILL
+          rm -f "$SHARD_PREP/$k" "$SHARD_PREP/$k.tmp" "$SHARD_PREP/$k.ov"
+          : > "$SHARD_PREP/$k.timeout"
+        done
+        break
+      fi
+      sleep 0.1
+    done
+    for pk in $SHARD_PIDS; do wait "${pk%%:*}" 2>/dev/null; done
+    SHARD_PIDS=""; SHARD_PN=0
+  }
   SHARD_KEYS=$(cut -f1 "$SHARD_UNITS" | awk '!seen[$0]++')
   SHARD_PIDS=""; SHARD_PN=0
   for K in $SHARD_KEYS; do
     [ -n "$SHARD_PREP" ] || break
-    _rt_shard_prep "$K" &
-    SHARD_PIDS="$SHARD_PIDS $!"; SHARD_PN=$((SHARD_PN+1))
-    if [ "$SHARD_PN" -ge "$SHARD_CONC" ]; then
-      for SHARD_PID in $SHARD_PIDS; do wait "$SHARD_PID" 2>/dev/null; done
-      SHARD_PIDS=""; SHARD_PN=0
-    fi
+    # the launcher closes the lock fds too: `fn &` forks once for the job and the
+    # function body forks again, and the first fork would keep the project lock
+    ( exec 8>&- 9>&-; _rt_shard_prep "$K" ) &
+    SHARD_PIDS="$SHARD_PIDS $!:$K"; SHARD_PN=$((SHARD_PN+1))
+    [ "$SHARD_PN" -ge "$SHARD_CONC" ] && _rt_shard_reap
   done
-  for SHARD_PID in $SHARD_PIDS; do wait "$SHARD_PID" 2>/dev/null; done
+  [ -n "$SHARD_PIDS" ] && _rt_shard_reap
   # <<< shard prepare
   for K in $SHARD_KEYS; do
     SHARD_V=lost; SHARD_FP=""; SHARD_SFP=""; SHARD_TURN=""; SHARD_OV=""
@@ -431,7 +472,11 @@ if [ "$SHARD_ON" = 1 ]; then
       same)  SHARD_SAME="$SHARD_SAME $K"; continue ;;
       nosig) SHARD_NOSIG="$SHARD_NOSIG $K"; continue ;;
       build) SHARD_BUILD="$SHARD_BUILD $K"; continue ;;
-      *)     echo "$STAMP [$PROJECT] triage shards: $K has no prepare answer (its worker died) — left in scope for the next tick" >> "$LOG"
+      *)     if [ -n "$SHARD_PREP" ] && [ -e "$SHARD_PREP/$K.timeout" ]; then
+               echo "$STAMP [$PROJECT] triage shards: $K prepare step ran over ${SHARD_PTO}s and was stopped — left in scope for the next tick" >> "$LOG"
+             else
+               echo "$STAMP [$PROJECT] triage shards: $K has no prepare answer (no temp directory, or its worker died) — left in scope for the next tick" >> "$LOG"
+             fi
              SHARD_LEFT="$SHARD_LEFT $K"; continue ;;
     esac
     if [ "$SHARD_MAX" -gt 0 ] && [ "$SHARD_INFLIGHT" -ge "$SHARD_MAX" ]; then
@@ -510,6 +555,7 @@ $SHARD_SOP"
     # selection is the TICK's, made once, so one ticket of a tick can never route
     # to a different runner than its siblings. The shard exports it as
     # RUNNER_TRIAGE, which is the variable bin/agent-call.sh actually reads.
+    tick_step shard_prepare
     ( HARNESS="$HARNESS" TSH_MODEL="$TRIAGE_MODEL" TSH_RUNNER="$SHARD_RUNNER" \
       TSH_EFFORT="$EFFECTIVE_GROK_EFFORT" TSH_GATE="$GATE_REASON" \
       TSH_SCOPE="$SCOPE_N" TSH_GH="$SHARD_GH" \
@@ -517,6 +563,7 @@ $SHARD_SOP"
       TSH_TS_HASH="$(command -v ts_shard_hash >/dev/null 2>&1 && ts_shard_hash "$K")" \
       lock_spawn_unheld setsid "$HARNESS/bin/triage-shard.sh" "$PROJECT" "$K" "$SHARD_PF" \
         </dev/null >/dev/null 2>&1 )
+    tick_step shard_start
     SHARD_LAUNCHED="$SHARD_LAUNCHED $K"; SHARD_N=$((SHARD_N+1))
     SHARD_INFLIGHT=$((SHARD_INFLIGHT+1))
     # Counted at DISPATCH, not by the shard: the cap has to bind on the tick that

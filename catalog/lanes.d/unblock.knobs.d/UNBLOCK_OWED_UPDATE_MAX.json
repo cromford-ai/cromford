@@ -1,0 +1,12 @@
+{
+  "env": "UNBLOCK_OWED_UPDATE_MAX",
+  "read_in": "bin/lib/unblock/collectors/owed.sh",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 10,
+  "unit": "merges",
+  "zero_means": null,
+  "note": "BH-10236: the merges of the base a PR takes (commits with 2 parents) while a red check on a branch behind its base is answered by update-branch (owed behind-red, rule U15-BEHIND). At this count a red check is the PR's own and gets a fix round (owed red, rule U15-RED). A bad value is the code fallback 3.",
+  "settable": true
+}

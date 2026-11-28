@@ -20,8 +20,10 @@
 #       lane_defect true, seam_file, drafts [9001,9002,9003].
 #   S2  mcp/lib/config.mjs removed: 1 record, reason module-missing; node ran
 #       once for 3 drafts.
-#   S3  the tool answers isError github_http_404 for 9002: one per-draft record
-#       with reason tool-error:github_http_404, no lane_defect; 3 tool calls.
+#   S3  the tool answers isError github_http_500 for 9002: one per-draft record
+#       with reason tool-error:github_http_500, no lane_defect; 3 tool calls.
+#       (HTTP 500, not 404: since 2026-11-28 a 401, 403 or 404 is a refused
+#       token, cases A1 to A6.)
 #   S4  the tool answers a JSON array for 9001: per-draft reason bad-output.
 #   S5  lane env only: the tool sees HARNESS_CONSOLE_URL == CONSOLE_URL and
 #       HARNESS_MCP_GITHUB_TOKEN == fixture-token; the mint log shows --read
@@ -49,6 +51,17 @@
 #   F4  bin/unblock.sh tick in shadow on the S1 fixture: the tick line carries
 #       seam_defect=1, no claim for a batch_failure subject, 1 ALERT.
 #   F5  the knob file default == 24 == the code fallback in seam-defect.sh.
+#   A1  the tool answers github_http_404 for 9002 (GitHub refused the token of
+#       the read): ONE lane-defect record, reason token-refused:github_http_404,
+#       drafts [9002]; no per-draft record; 9001 and 9003 are still read (3
+#       tool calls).
+#   A2  401 for all 3 drafts: one record, drafts [9001,9002,9003], 3 tool calls.
+#   A3  403 for 9001: one record, reason token-refused:github_http_403.
+#   A4  401 for 9001 and 404 for 9003: one record per cause (2 records).
+#   A5  ubs_fold on the A1 record: 1 ALERT that names the token, HTTP 404 and
+#       bin/gh-token.sh --read <repo>; the marker is keyed by project and cause.
+#   A6  bin/unblock.sh tick in shadow with 404 for all 3 drafts: seam_defect=1,
+#       no claim for a batch_failure subject (no card), 1 ALERT.
 #   B1  every gh call of the suite is a GET.
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/unblock-seam-defect.bh-8748-test.sh
 set -uo pipefail
@@ -197,10 +210,10 @@ check "S2 one record, reason module-missing, lane defect" \
 check "S2 node ran once for 3 drafts" "$(grep -c '^import' "$C/bf.log")" "1"
 
 # ---------------------------------------------------------------- S3
-C=$(mkcase s3) || exit 1; seed "$C" '.bf_mode["9002"] = "error:github_http_404"'; collect "$C"
+C=$(mkcase s3) || exit 1; seed "$C" '.bf_mode["9002"] = "error:github_http_500"'; collect "$C"
 check "S3 one per-draft record for 9002, reason kept, no lane_defect" \
   "$(unread "$C" | jq -sc 'map([.input, .reason, (.lane_defect // "absent")])')" \
-  '[["batch_failure:9002","tool-error:github_http_404","absent"]]'
+  '[["batch_failure:9002","tool-error:github_http_500","absent"]]'
 check "S3 3 tool calls (9001 and 9003 read)" "$(calls "$C")" "3"
 S3="$C"
 
@@ -232,7 +245,7 @@ unread "$S3" > "$S3/s3-record.json"
 what=$( export HARNESS="$S3/h"; . "$S3/h/bin/lib/unblock/card.sh" 2>/dev/null || exit 9
   unblock_card_fallback "$S3/s3-record.json" | jq -r .what )
 case "$what" in
-  *"Reason: tool-error:github_http_404."*) ok "S7 card WHAT names the reason" ;;
+  *"Reason: tool-error:github_http_500."*) ok "S7 card WHAT names the reason" ;;
   *) no "S7 card WHAT names the reason" "$what" ;;
 esac
 
@@ -272,7 +285,7 @@ cat "$S1/stalls.jsonl" "$S3/s3-record.json" > "$C/records.jsonl"
 n=$(fold "$C" "$C/records.jsonl")
 check "F1 fold prints 1 and rc 0" "$n $(cat "$C/fold.rc")" "1 0"
 check "F1 the lane-defect record is gone, the S3 record stays" \
-  "$(jq -sc 'map([.reason, (.lane_defect // false)])' "$C/records.jsonl")" '[["tool-error:github_http_404",false]]'
+  "$(jq -sc 'map([.reason, (.lane_defect // false)])' "$C/records.jsonl")" '[["tool-error:github_http_500",false]]'
 check "F1 one ALERT line" "$(alerts "$C")" "1"
 check "F1 the ALERT names the reason, the seam file and the repo" \
   "$(grep -c "tool-missing.*mcp/tools/batch-failure.mjs" "$C/h/logs/ALERTS.log") $(grep -c "$R" "$C/h/logs/ALERTS.log")" "1 1"
@@ -294,21 +307,60 @@ cat "$S1/stalls.jsonl" > "$C/records.jsonl"; n=$(fold "$C" "$C/records.jsonl")
 check "F3b alert-line fails: count 1, rc 0, no marker" \
   "$n $(cat "$C/fold.rc") $(ls "$C/h/state/unblock-seam-alert/" 2>/dev/null | wc -l | tr -d ' ')" "1 0 0"
 
+
+# ---------------------------------------------------------------- A1-A4
+# 2026-11-28: on project-3 every batch read answered tool-error:github_http_404
+# (8 drafts, 8 cards, 5 "NEEDS OPERATOR" alerts), on cromford 31 answered 401.
+# The same read with a valid token passed. A 401, 403 or 404 on a draft that
+# the closed list just returned is a refused token: one record per repo and
+# cause, and the other drafts are still read.
+lane() { unread "$1" | jq -sc 'map([.input, .reason, (.lane_defect // "absent"), .drafts, .subject_kind, .seam_file])'; }
+C=$(mkcase a1) || exit 1; seed "$C" '.bf_mode["9002"] = "error:github_http_404"'; collect "$C"
+check "A1 one lane-defect record for the refused token, no per-draft record" "$(lane "$C")" \
+  '[["batch_failure:9002","token-refused:github_http_404",true,[9002],"lane","mcp/tools/batch-failure.mjs"]]'
+check "A1 the other drafts are still read (3 tool calls)" "$(calls "$C")" "3"
+check "A1 the subject has no draft number (one card key per repo)" \
+  "$(unread "$C" | jq -r .subject)" "queue:$R:batch_failure"
+A1="$C"
+C=$(mkcase a2) || exit 1
+seed "$C" '.bf_mode = {"9001": "error:github_http_401", "9002": "error:github_http_401", "9003": "error:github_http_401"}'; collect "$C"
+check "A2 401 for 3 drafts: one record with all 3" "$(lane "$C")" \
+  '[["batch_failure:9001","token-refused:github_http_401",true,[9001,9002,9003],"lane","mcp/tools/batch-failure.mjs"]]'
+check "A2 3 tool calls" "$(calls "$C")" "3"
+C=$(mkcase a3) || exit 1; seed "$C" '.bf_mode["9001"] = "error:github_http_403"'; collect "$C"
+check "A3 403 is a refused token too" "$(unread "$C" | jq -sc 'map([.reason, .lane_defect, .drafts])')" \
+  '[["token-refused:github_http_403",true,[9001]]]'
+C=$(mkcase a4) || exit 1
+seed "$C" '.bf_mode = {"9001": "error:github_http_401", "9003": "error:github_http_404"}'; collect "$C"
+check "A4 one record per cause" "$(unread "$C" | jq -sc 'map([.reason, .drafts]) | sort')" \
+  '[["token-refused:github_http_401",[9001]],["token-refused:github_http_404",[9003]]]'
+
+# ---------------------------------------------------------------- A5
+C=$(mkcase a5) || exit 1
+unread "$A1" > "$C/records.jsonl"; n=$(fold "$C" "$C/records.jsonl")
+check "A5 fold: 1 removed, 0 records left, 1 ALERT" "$n $(wc -l < "$C/records.jsonl" | tr -d ' ') $(alerts "$C")" "1 0 1"
+check "A5 the ALERT names the token, the HTTP code and the mint command" \
+  "$(grep -c "GitHub refused the token.*HTTP 404.*bin/gh-token.sh --read $R" "$C/h/logs/ALERTS.log")" "1"
+check "A5 the marker is keyed by project and cause" \
+  "$(ls "$C/h/state/unblock-seam-alert/" 2>/dev/null)" "cromford-token-refused_github_http_404"
+
 # ---------------------------------------------------------------- F4
-C=$(mkcase f4) || exit 1; seed "$C"; rm -f "$C/h/mcp/tools/batch-failure.mjs"
-for S in bin/unblock.sh bin/fleet-conf.sh bin/jobs-client.sh; do
+# tickrun <case dir>: one bin/unblock.sh tick in shadow on the case fixture; sets TL to the tick line.
+tickrun() {
+  local C="$1" S TNOW
+  for S in bin/unblock.sh bin/fleet-conf.sh bin/jobs-client.sh; do
   ( cd "$SRC" && scratch_install_closure "$S" "$C/h" ) >/dev/null || no "F4 setup: closure $S"
-done
-mkdir -p "$C/h/catalog/unblock-rules.d" "$C/col" "$C/h/env"
-cp "$RULES"/*.json "$C/h/catalog/unblock-rules.d/"
-# scratch-closure-allow: places the already-installed queue collector into the UNBLOCK_COLLECTORS_DIR seam the tick reads; the closure itself comes from scratch_install_closure above
-cp "$C/h/bin/lib/unblock/collectors/queue.sh" "$C/col/queue.sh"
-: > "$C/h/env/global.env"
-printf 'cromford example-org/cromford - - 3 hub 192.0.2.10\n' > "$C/h/fleet.conf"
-TNOW=$(date -u -d "$NOW" +%s)
-jq -nc --argjson fa "$TNOW" '{fetched_at: $fa, values: {"unblock.project.cromford.mode": "shadow", "unblock.enabled": "1"}, seeded: {}}' \
+  done
+  mkdir -p "$C/h/catalog/unblock-rules.d" "$C/col" "$C/h/env"
+  cp "$RULES"/*.json "$C/h/catalog/unblock-rules.d/"
+  # scratch-closure-allow: places the already-installed queue collector into the UNBLOCK_COLLECTORS_DIR seam the tick reads; the closure itself comes from scratch_install_closure above
+  cp "$C/h/bin/lib/unblock/collectors/queue.sh" "$C/col/queue.sh"
+  : > "$C/h/env/global.env"
+  printf 'cromford example-org/cromford - - 3 hub 192.0.2.10\n' > "$C/h/fleet.conf"
+  TNOW=$(date -u -d "$NOW" +%s)
+  jq -nc --argjson fa "$TNOW" '{fetched_at: $fa, values: {"unblock.project.cromford.mode": "shadow", "unblock.enabled": "1"}, seeded: {}}' \
   > "$C/h/state/settings-cache.json"
-cat > "$C/fx.sh" <<'SH'
+  cat > "$C/fx.sh" <<'SH'
 setting_get() {
   case "$1" in unblock.enabled) printf 1; return 0 ;; esac
   return 2
@@ -327,19 +379,31 @@ vd_standing() { return 1; }
 mc_attempt_has() { return 1; }
 mc_requeued_mark() { return 0; }
 SH
-: > "$C/jobs.log"; : > "$C/model.log"
-printf '#!/bin/bash\necho "model $*" >> "%s"\n' "$C/model.log" > "$C/bin/claude"; chmod +x "$C/bin/claude"
-( env -i PATH="$C/bin:$PATH" HOME="$C" HARNESS="$C/h" CONSOLE_URL=http://192.0.2.10 GH_FX="$C/fx.json" GH_LOG="$C/gh.log" \
+  : > "$C/jobs.log"; : > "$C/model.log"
+  printf '#!/bin/bash\necho "model $*" >> "%s"\n' "$C/model.log" > "$C/bin/claude"; chmod +x "$C/bin/claude"
+  ( env -i PATH="$C/bin:$PATH" HOME="$C" HARNESS="$C/h" CONSOLE_URL=http://192.0.2.10 GH_FX="$C/fx.json" GH_LOG="$C/gh.log" \
     BF_LOG="$C/bf.log" JOBS_LOG="$C/jobs.log" GH_ETAG=0 TMPDIR="$C" UNBLOCK_NOW="$TNOW" UB_NOW="$TNOW" \
     UNBLOCK_FIXTURE="$C/fx.sh" UNBLOCK_COLLECTORS_DIR="$C/col" HARNESS_TEST_SANDBOX=1 LANE_GATE_DISABLE=1 \
     LANE_GATE_NOW="$TNOW" LANE_GATE_CACHE_S=60 UNBLOCK_TIMED=1 JOBS_URL= HARNESS_SECRET= \
     bash "$C/h/bin/unblock.sh" tick --project cromford ) > "$C/tick.out" 2>&1
-TL=$(grep ' tick cromford mode=' "$C/h/logs/unblock.log" 2>/dev/null | tail -n1)
+  TL=$(grep ' tick cromford mode=' "$C/h/logs/unblock.log" 2>/dev/null | tail -n1)
+}
+C=$(mkcase f4) || exit 1; seed "$C"; rm -f "$C/h/mcp/tools/batch-failure.mjs"
+tickrun "$C"
 case "$TL" in *" seam_defect=1"*) ok "F4 tick line carries seam_defect=1" ;; *) no "F4 tick line carries seam_defect=1" "$TL $(head -c 600 "$C/tick.out")" ;; esac
 case "$TL" in *" records=0 "*) ok "F4 the folded record is not counted" ;; *) no "F4 the folded record is not counted" "$TL" ;; esac
 check "F4 no claim for a batch_failure subject (no card)" "$(grep -c 'batch_failure' "$C/jobs.log")" "0"
 check "F4 one ALERT line naming tool-missing" "$(grep -c 'tool-missing' "$C/h/logs/ALERTS.log")" "1"
 check "F4 0 model calls" "$(wc -l < "$C/model.log" | tr -d ' ')" "0"
+
+# ---------------------------------------------------------------- A6
+C=$(mkcase a6) || exit 1
+seed "$C" '.bf_mode = {"9001": "error:github_http_404", "9002": "error:github_http_404", "9003": "error:github_http_404"}'
+tickrun "$C"
+case "$TL" in *" seam_defect=1"*) ok "A6 tick line carries seam_defect=1" ;; *) no "A6 tick line carries seam_defect=1" "$TL $(head -c 600 "$C/tick.out")" ;; esac
+check "A6 no claim for a batch_failure subject (no card per draft)" "$(grep -c 'batch_failure' "$C/jobs.log")" "0"
+check "A6 one ALERT line for the refused token" "$(grep -c 'GitHub refused the token' "$C/h/logs/ALERTS.log")" "1"
+check "A6 0 model calls" "$(wc -l < "$C/model.log" | tr -d ' ')" "0"
 
 # ---------------------------------------------------------------- F5
 KF="$SRC/catalog/lanes.d/unblock.knobs.d/UNBLOCK_SEAM_ALERT_WINDOW_H.json"

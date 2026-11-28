@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_MAX_MESSAGES_TICK",
+  "read_in": "bin/lib/flow-agent/gates.sh",
+  "type": "int",
+  "default": 5,
+  "min": 1,
+  "max": 100,
+  "unit": "messages",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.3. Most escalation messages (lane-alert warn, id flow-esc-<key12>) one flow-agent pass sends; past it a capped ticket logs escalation=deferred. Code fallback FA_MAX_MESSAGES_TICK_DEFAULT (5)."
+}

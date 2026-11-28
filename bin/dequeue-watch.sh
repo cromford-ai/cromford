@@ -24,23 +24,28 @@
 # first, bin/lib/ph-pr-record.sh), dqw_classify, dqw_llm_classify on an
 # unclassified dequeue with FAIL lines, dqw_event_state, dqw_act, dqw_watchdog →
 # dqw_mainred_recheck and dqw_gather_resolve → in observe mode,
-# observe_report_tick (bin/lib/observe-report.sh). The whole tick runs under
+# observe_report_tick (bin/lib/observe-report.sh). dqw_act gets the gathered
+# attribution in its ctx (BH-9557): a culprit gets a fix round, an unknown
+# cause is requeued alone once and its second red on that head is the cause.
+# The whole tick runs under
 # `timeout 240` in a child; when the timeout kills it, this wrapper writes
 # ` tick timed-out` in its place (BH-3859).
 #
 # Summary line, one per tick, in logs/dequeue-watch.log:
-#   <ts> tick projects=<n> dequeued=<n> recorded=<n> acted=<n> would=<n> owned=<n> unread=<n> stale=<n> skipped=<n>[ page-cut][ err=<word,...>]
+#   <ts> tick projects=<n> dequeued=<n> recorded=<n> acted=<n> would=<n> owned=<n> unread=<n> stale=<n> skipped=<n>[ killed=<n>][ page-cut][ err=<word,...>]
 #   <ts> off | disabled | locked | gh-budget | lib-missing <names> | tick timed-out
 # acted= counts only real actions (act mode 1, a side effect started); would=
 # the WOULD_ lines of observe mode; owned= a claim another row already held;
 # unread= a fix-round count or claim that could not be read. skipped= is every
-# PR gather skipped, its already-owned skips included.
+# PR gather skipped, its already-owned skips included. killed= (BH-9557, only
+# when > 0) the actions a DEQUEUE_WATCH_ACT_<KIND> kill flag at 0 stopped.
 # Per-PR detail lines (stale-event, event-record-failed, already-owned, WOULD_*)
 # go to the same file.
 #
 # OFF: settings row / flags/dequeue-watch-off (lane_switch), flags/lane-off-dequeue-watch
-# (bin/harness-ctl.sh off dequeue-watch), or DEQUEUE_WATCH=0. Ships
-# observe-only (DEQUEUE_WATCH_ACT=0, BH-3859): after DEQUEUE_WATCH_OBSERVE_TICKS
+# (bin/harness-ctl.sh off dequeue-watch), or DEQUEUE_WATCH=0. Acts by default
+# (BH-9557, DEQUEUE_WATCH_ACT=1; no shadow phase). An operator's
+# DEQUEUE_WATCH_ACT=0 is observe mode (BH-3859): after DEQUEUE_WATCH_OBSERVE_TICKS
 # full observe ticks it posts ONE warn (observe-report:dequeue-watch) with what
 # it would have done and the command that lets it act; it never flips itself.
 # Registry: catalog/lanes.d/dequeue-watch.json. Notes:
@@ -110,6 +115,25 @@ dqw_now() {
 
 if lane_switch dequeue-watch-off file; then summary off; exit 0; fi
 [ "${DEQUEUE_WATCH:-1}" = 0 ] && { summary disabled; exit 0; }
+# BH-9557: the lane acts by default, so it never acts on a settings read
+# failure. With no settings answer and no cached copy on this box
+# (_lg_settings_state none, or lane-gate not loaded) an operator's
+# DEQUEUE_WATCH_ACT=0 or DEQUEUE_WATCH_ACT_<KIND>=0 row cannot be seen: the
+# tick observes (claims `observe`, logs WOULD_<ACTION>, the watchdog still
+# pages), raises ONE warn dqw-settings-unread and its summary says
+# err=settings-unread; it counts no observe-report tick. A DEQUEUE_WATCH_ACT
+# already in env is an explicit choice and is kept. A dispatch passes the mark
+# to its project runs.
+if [ -z "${DEQUEUE_WATCH_ACT:-}" ]; then
+  _dqw_st=none
+  declare -F _lg_settings_state >/dev/null && _dqw_st=$(_lg_settings_state 2>/dev/null || printf none)
+  if [ "$_dqw_st" = none ]; then
+    DQW_SETTINGS_UNREAD=1 DEQUEUE_WATCH_ACT=0
+    export DQW_SETTINGS_UNREAD DEQUEUE_WATCH_ACT
+    warn dqw-settings-unread "dequeue-watch could not read its settings (no worker answer and no cached copy), so it cannot see a kill row. It observes only until the settings read works."
+  fi
+  unset _dqw_st
+fi
 if [ "$RUN_MODE" = dispatch ]; then
   if ! command -v pl_lane_dispatch >/dev/null 2>&1; then
     echo "$(date -u +%FT%TZ) dequeue-watch dispatch: bin/lib/project-lanes.sh is not loaded — no project run started"
@@ -134,7 +158,7 @@ if [ "$RUN_MODE" = dispatch ]; then
   # Ship dark (BH-3859): a dispatch is one observe tick, whatever its project count.
   # shellcheck disable=SC1091
   [ -r "$SELF/lib/observe-report.sh" ] && . "$SELF/lib/observe-report.sh" 2>/dev/null
-  if [ "$rc" = 0 ] && [ "${DEQUEUE_WATCH_ACT:-0}" != 1 ] && declare -F observe_report_tick >/dev/null; then
+  if [ "$rc" = 0 ] && [ "${DEQUEUE_WATCH_ACT:-1}" != 1 ] && [ -z "${DQW_SETTINGS_UNREAD:-}" ] && declare -F observe_report_tick >/dev/null; then
     OBS="${DEQUEUE_WATCH_OBSERVE_TICKS:-12}"
     if ! [[ "$OBS" =~ ^[0-9]+$ ]] || [ "$OBS" -lt 1 ]; then
       note "DEQUEUE_WATCH_OBSERVE_TICKS='$OBS' is not a positive integer, using 12"
@@ -212,8 +236,9 @@ export DQW_TMP
 trap 'rm -rf "$DQW_TMP"' EXIT
 CAP="${DEQUEUE_WATCH_PR_CAP:-20}"
 [[ "$CAP" =~ ^[0-9]+$ ]] && [ "$CAP" -ge 1 ] || CAP=20
-NP=0 ND=0 NR=0 NA=0 NW=0 NO=0 NU=0 NS=0 NK=0 CUT="" ERR=""
+NP=0 ND=0 NR=0 NA=0 NW=0 NO=0 NU=0 NS=0 NK=0 NKL=0 CUT="" ERR=""
 err() { case ",$ERR," in *",$1,"*) ;; *) ERR="${ERR:+$ERR,}$1" ;; esac; }
+[ -n "${DQW_SETTINGS_UNREAD:-}" ] && err settings-unread
 
 # pr_tick <P> <slug> <num> — one dequeued PR, gather to act.
 pr_tick() {
@@ -238,15 +263,16 @@ pr_tick() {
     brief=$(dqw_brief "$cls" "$rid" "${suites%% *}" "$dir/parsed" "$run_url")
     [ -s "$dir/parsed" ] || brief="$brief"$'\n'"$(sed -E 's/^/- /; s/([0-9a-f]{12})[0-9a-f]{28,}/\1/g' "$dir/fail")"
     ctx=$(jq -nc --arg rid "$rid" --arg s "${suites%% *}" --rawfile fl "$dir/fail" --arg hint "$hint" --arg b "$brief" \
-      --arg run "$run" --arg ru "$run_url" --arg d "$draft" --arg ref "$ref" --arg v "$verdict" \
+      --arg run "$run" --arg ru "$run_url" --arg d "$draft" --arg ref "$ref" --arg v "$verdict" --arg a "$attr" \
       '{rule_id: $rid, suite: $s, fail_lines: $fl, hint: $hint, brief: $b, run_id: $run, run_url: $ru,
-        draft: $d, head_ref: $ref, verdict_word: $v}')
+        draft: $d, head_ref: $ref, verdict_word: $v, attribution: $a}')
     dqw_act "$P" "$slug" "$num" "$url" "$head" "$cls" "$ctx"
     case "$DQW_A_OUTCOME" in
       acted) NA=$((NA + 1)) ;;
       would) NW=$((NW + 1)) ;;
       owned) NO=$((NO + 1)) ;;
       unread) NU=$((NU + 1)) ;;
+      killed) NKL=$((NKL + 1)) ;;
     esac
   else
     NK=$((NK + 1))
@@ -295,10 +321,10 @@ while read -r P SLUG; do
   dqw_gather_resolve "$P" "$SLUG" "$NUMS"
 done <<<"$PROJECTS"
 
-summary "tick projects=$NP dequeued=$ND recorded=$NR acted=$NA would=$NW owned=$NO unread=$NU stale=$NS skipped=$NK$CUT${ERR:+ err=$ERR}${ONLY_P:+ project=$ONLY_P}"
+summary "tick projects=$NP dequeued=$ND recorded=$NR acted=$NA would=$NW owned=$NO unread=$NU stale=$NS skipped=$NK$( [ "$NKL" -gt 0 ] && printf ' killed=%s' "$NKL")$CUT${ERR:+ err=$ERR}${ONLY_P:+ project=$ONLY_P}"
 # Ship dark (BH-3859): every full observe tick counts toward the one report. A
 # project run is not a tick of its own: its dispatch counted it.
-if [ "$RUN_MODE" = fleet ] && [ "${DEQUEUE_WATCH_ACT:-0}" != 1 ] && declare -F observe_report_tick >/dev/null; then
+if [ "$RUN_MODE" = fleet ] && [ "${DEQUEUE_WATCH_ACT:-1}" != 1 ] && [ -z "${DQW_SETTINGS_UNREAD:-}" ] && declare -F observe_report_tick >/dev/null; then
   OBS="${DEQUEUE_WATCH_OBSERVE_TICKS:-12}"
   if ! [[ "$OBS" =~ ^[0-9]+$ ]] || [ "$OBS" -lt 1 ]; then
     note "DEQUEUE_WATCH_OBSERVE_TICKS='$OBS' is not a positive integer, using 12"

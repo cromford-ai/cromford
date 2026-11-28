@@ -1,0 +1,11 @@
+{
+  "env": "MC_MAIN_RED_SUITE_WINDOW_S",
+  "read_in": "bin/merge-conductor.d/bh-9919-main-red-suite-hold.sh",
+  "type": "int",
+  "default": 7200,
+  "min": 0,
+  "max": 86400,
+  "unit": "s",
+  "zero_means": null,
+  "note": "BH-9919: when the main tip has no prime evidence of its own, the main-red suite hold reads the newest primed sha whose .primed is younger than this many seconds. The default is the value of CI_BATCH_RED_MAINRED_WINDOW_S, so the hold and the red-batch cause report read one definition of red on main (the prime runs hourly). 0 = only the exact main tip counts. Not a whole number reads as 7200. Per-project row: lane.merge-conductor.<project>.mc_main_red_suite_window_s."
+}

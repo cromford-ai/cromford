@@ -1,0 +1,10 @@
+{
+  "env": "CRG_ONCE_KEEP_DAYS",
+  "type": "int",
+  "default": 14,
+  "min": 1,
+  "max": 365,
+  "unit": "days",
+  "read_in": "bin/lib/mc/rerun-gate.sh",
+  "note": "BH-10008: retention of the shared re-run once file (state/ci-rerun-gate/once.txt, the fallback when the jobs worker does not answer the ledger claim): lines older than this are dropped on each write. By then GitHub's run_attempt refuses a second re-run anyway."
+}

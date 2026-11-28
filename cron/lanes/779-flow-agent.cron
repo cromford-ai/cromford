@@ -1,0 +1,12 @@
+# ── FLOW AGENT LANE (BH-9924) ───────────────────────────────────────────────
+# Every 10 minutes the hub asks bin/flow-agent.sh tick, per project, whether a
+# pass is due (flow_trigger: pool under-use, a ready ticket not queued, a key
+# skipped on 3 pool ticks; a 20 min floor). A pass names why each waiting
+# ticket waits and takes at most one bounded action per cause (act mode only;
+# every project but project-3 runs log mode). The hub lease gates it; timeout
+# 540 keeps one tick inside its 10 min slot.
+# Off: flags/lane-off-flow-agent (bin/harness-ctl.sh off flow-agent "<reason>"), or the
+# settings row flow_agent.enabled = 0.
+# @hub-lanes
+*/10 * * * * /root/harness/bin/hub-lease.sh check && timeout 540 /root/harness/bin/flow-agent.sh tick >> /root/harness/logs/flow-agent-cron.log 2>&1
+# @hub-lanes

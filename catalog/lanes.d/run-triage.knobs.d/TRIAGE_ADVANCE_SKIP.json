@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_ADVANCE_SKIP",
+  "read_in": "bin/lib/triage-advance-skip.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-10303: 1 = on an in-app tick, inapp_released_lines (bin/lib/rt/scope.sh) skips bin/merged-ticket-advance.sh and bin/decompose-parent-close.sh when the board fingerprint (state/<p>.gate.pending, else gate.json), the CLOSED/MERGED rows of state/<p>.prstates and this project's state/postmerge-qa-done.txt lines are the same as on the last call in which that lane passed its own cooldown. TRIAGE_ADVANCE_MAX_GAP_MIN bounds the skip. 0 = both lanes run on every call, as before. Code fallback 1 in tas_due."
+}

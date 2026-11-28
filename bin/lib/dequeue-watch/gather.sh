@@ -131,7 +131,7 @@ dqw_gather_pr() {
   # over. Unread list → go on, the claim in dqw_act is the dedupe of record.
   evcls=$(printf '%s' "$ev" | jq -r '.row.class // "" | strings' 2>/dev/null)
   if [ -n "$evcls" ]; then
-    own=0; [ "${DEQUEUE_WATCH_ACT:-0}" = 1 ] && own=1
+    own=0; [ "${DEQUEUE_WATCH_ACT:-1}" = 1 ] && own=1
     if word=$(dqw_actions_list "$slug" "$num" "$head" 2>/dev/null \
               | jq -er --arg c "$evcls" --argjson act "$own" \
                   '[.rows[] | select(.status != "failed" and (.class == $c or (($c == "bystander" or $c == "flake") and .class == "stale-status"))

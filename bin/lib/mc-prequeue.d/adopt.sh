@@ -56,11 +56,14 @@ pq_adopt_run() {
   r=$(pq_find_run "$slug" "$(pq_run_title "$num" "$head" "$main")") || return 1
   read -r id st at <<<"$r"
   [[ "$id" =~ ^[0-9]+$ ]] && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -gt 0 ] || return 1
+  # BH-9919: a could-not-run retry adopts only a run created after the record.
+  [ "$at" -ge "${PQ_CNR_FLOOR:-0}" ] || return 1
   lk="$MC_H/locks/prequeue-${slug//\//_}-$num-$head.lock"
   mkdir -p "${lk%/*}" 2>/dev/null; { : >> "$lk"; } 2>/dev/null || return 1
   (
     flock -n 9 || exit 3
-    [ -n "$(pq_cache_get "$path")" ] && exit 3
+    [ -n "$(pq_cache_get "$path")" ] && ! pq_cnr_stale "$path" && exit 3
+    pq_cnr_rearm "$path"
     pq_cache_put "$path" pending "$at" "$id" "" || exit 4
     exit 0
   ) 9>"$lk" || rc=$?

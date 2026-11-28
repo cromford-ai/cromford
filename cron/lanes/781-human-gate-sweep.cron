@@ -1,0 +1,13 @@
+# @hub-lanes
+
+# ── HUMAN GATE SWEEP LANE (BH-9581) ──
+# Every 15 minutes at :07/:22/:37/:52. Applies the default of an open
+# DEFAULTABLE human gate past its deadline (once: a status move in the jobs
+# D1), posts one "No reply by" comment on the ticket as the App, then runs
+# the gate's release seam (bin/lib/human-gate.sh hg_release). An irreversible
+# gate is never defaulted. Also reads a person's ANSWER: comment on the
+# ticket and answers the gate. Kill flag: settings row
+# human_gate.default.enabled. One summary line per tick in
+# logs/human-gate-sweep.log.
+# Off: flags/lane-off-human-gate-sweep (bin/harness-ctl.sh off human-gate-sweep).
+7,22,37,52 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/human-gate-sweep.sh >> /root/harness/logs/human-gate-sweep-cron.log 2>&1

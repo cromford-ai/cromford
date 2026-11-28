@@ -1,0 +1,9 @@
+{
+  "env": "CRG_DET_STEP_RE",
+  "type": "string",
+  "default": "(lint|rules|ratchet|test|spec|typecheck|type-check|tsc|build|compile|shellcheck|eslint|prettier|format|vitest|jest|pytest|playwright|e2e|cypress|check|verify|audit|plan-diff|closure|determinism|schema|migrat|syntax|bash -n|render)",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/lib/mc/rerun-gate.sh",
+  "note": "BH-10008: case-insensitive ERE over a failed step name that is not an infra step. A match is a DETERMINISTIC failure: zero re-runs on the same head. A step that matches neither list is unknown (one re-run). Empty = the code fallback in bin/lib/mc/rerun-gate.sh (the same value)."
+}

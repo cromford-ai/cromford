@@ -412,6 +412,16 @@ _ub_fix_round() {
   rec=$(printf '%s' "$_UB_ARGS" | jq -c --arg k "$_UB_KEY" --arg pr "$_UB_PR" --arg head "$_UB_HEAD" \
     --arg r "$_UB_RULE" --arg c "$_UB_CLASS" \
     '{unblock: {decision_key: $k, pr: ($pr | tonumber), head: $head, rule_id: $r, class: $c, brief: (.brief // "")}}')
+  # BH-10236: count the round BEFORE it goes out. The collectors' fix-round limit
+  # counts pr_attempts rows of kind `fixround`; a round this writer starts had
+  # none until its runner recorded one, and a new head gives a new decision key.
+  # The row is unique for (PR, kind, head), so a second write is a no-op. Loaded
+  # and refused = no round (a round that cannot be counted is a round with no
+  # limit). Not loaded = as before.
+  if declare -F pr_attempt_put >/dev/null && [ -n "${_UB_SLUG:-}" ] \
+     && ! pr_attempt_put "$_UB_SLUG" "$_UB_PR" fixround "$_UB_HEAD" >/dev/null 2>&1; then
+    _ub_out failed attempt-row-not-written; return 0
+  fi
   if out=$(fix_round_enqueue "$_UB_P" "unblock-$_UB_PR-${_UB_HEAD:0:12}-$_UB_RULE" "$box" 0 "$rec" \
              "$_UB_P" "unblock-$_UB_PR-${_UB_HEAD:0:12}" unblock "$_UB_URL" - "$(_ub_arg ticket | grep . || echo -)" 2>/dev/null); then
     if printf '%s' "$out" | jq -e '.duplicate == true' >/dev/null 2>&1; then _ub_out done duplicate
@@ -691,12 +701,29 @@ _ub_ask_text() {
     "$1" "$_UB_P" "$2" "$3" "$4" "$1" "$1"
 }
 
+# _ub_gate_text <gate block> <card id> — the card text when the ask is a human
+# gate (BH-9581): the 5-field block, then the reply line.
+_ub_gate_text() {
+  printf '%s\nReply `Tackler %s 1` to plan it again, or `Tackler %s hold` to keep it parked.' "$1" "$2" "$2"
+}
+
+# _ub_gate <ticket key> <question> — the human gate of this ask (lane tackler,
+# bin/lib/human-gate.sh hg_ask): the 5-field block on stdout, or nothing (the
+# kill flag human_gate.format.enabled is 0, no jobs client, a failed write).
+_ub_gate() {
+  local lib; lib="$(_ub_root)/bin/lib/human-gate.sh"
+  command -v hg_ask >/dev/null 2>&1 || { [ -r "$lib" ] && . "$lib"; } || return 0
+  hg_ask "$_UB_P" "$1" tackler tackler "$_UB_P $1 is plan_blocked. The plan asked: $2" \
+    "plan again: I answered on the thread" "the planner stopped and needs an answer on the issue thread" \
+    -- "hold: keep it parked" 2>/dev/null || return 0
+}
+
 # ask (BH-8736, U14-ASK): one deterministic card, no model call. The question
 # is scrubbed, then cut first so the text stays at most UNBLOCK_CARD_MAX
 # (card.sh, 900) chars. The card is sent before the outcome: escalated only on
 # lane-alert rc 0.
 _ub_ask() {
-  local key q age id text card dl ttl keep max="${UNBLOCK_CARD_MAX:-900}"
+  local key q age id text card dl ttl keep gate ql max="${UNBLOCK_CARD_MAX:-900}"
   key=$(_ub_arg key); age=$(_ub_arg age_min)
   [[ "$age" =~ ^[0-9]+([.][0-9]+)?$ ]] || age="?"
   id=$(unblock_card_id "$_UB_KEY")
@@ -704,11 +731,23 @@ _ub_ask() {
   q=$(printf '%s' "$q" | tr '\r\n\t' '   ' | unblock_card_scrub) || { _ub_out failed card-scrub-failed; return 0; }
   ttl="${UNBLOCK_CARD_TTL_H:-72}"; [[ $ttl =~ ^[1-9][0-9]{0,4}$ ]] || ttl=72
   dl=$(jq -nr --argjson t "$(( $(_ub_now) + ttl * 3600 ))" '$t | todate')
-  text=$(_ub_ask_text "$id" "$key" "$age" "$q")
-  if [ "${#text}" -gt "$max" ]; then
-    keep=$(( ${#q} - (${#text} - max) - 3 )); [ "$keep" -ge 0 ] || keep=0
-    q="${q:0:$keep}..."
+  gate=$(_ub_gate "$key" "$q")
+  if [ -n "$gate" ]; then
+    # The same rule as the plain text: the question is cut first.
+    text=$(_ub_gate_text "$gate" "$id")
+    if [ "${#text}" -gt "$max" ]; then
+      ql=$(head -1 <<<"$gate")
+      keep=$(( ${#ql} - (${#text} - max) - 3 )); [ "$keep" -ge 10 ] || keep=10
+      gate="${ql:0:$keep}..."$'\n'"$(tail -n +2 <<<"$gate")"
+      text=$(_ub_gate_text "$gate" "$id")
+    fi
+  else
     text=$(_ub_ask_text "$id" "$key" "$age" "$q")
+    if [ "${#text}" -gt "$max" ]; then
+      keep=$(( ${#q} - (${#text} - max) - 3 )); [ "$keep" -ge 0 ] || keep=0
+      q="${q:0:$keep}..."
+      text=$(_ub_ask_text "$id" "$key" "$age" "$q")
+    fi
   fi
   [ "${#text}" -le "$max" ] || { _ub_out failed card-invalid; return 0; }
   card=$(jq -nc --arg id "$id" --arg k "$_UB_KEY" --arg s "$_UB_P:$key" --arg q "$q" --arg dl "$dl" \

@@ -147,6 +147,7 @@ if [ "$VERB" = run ]; then
 fi
 
 # tick
+# project-loop-ok: the hub runs only the projects fleet.conf puts on this box (--projects-on-box), and pl_dispatch starts every fleet project with no box filter; the lock is per project (locks/flow-agent-<p>.lock), not global; a project with trigger=none costs a few state-file reads, and the cron timeout 540 bounds the whole tick inside its 10 min slot.
 if [ -n "$P" ]; then PROJECTS="$P"
 else PROJECTS=$(FLEET_CONF="${FLEET_CONF:-$H/fleet.conf}" "$H/bin/fleet-conf.sh" --projects-on-box "${BOX_NAME:-$(hostname -s 2>/dev/null || hostname)}" 2>/dev/null) || { say "could-not-run fleet-conf"; exit 0; }
 fi

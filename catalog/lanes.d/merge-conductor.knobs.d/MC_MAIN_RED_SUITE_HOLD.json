@@ -1,0 +1,11 @@
+{
+  "env": "MC_MAIN_RED_SUITE_HOLD",
+  "read_in": "bin/merge-conductor.d/bh-9919-main-red-suite-hold.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9919: 1 = a READY cromford PR is not enqueued while a suite its batch would select (bin/test-impact.sh select in batch mode on its changed files) is red on the main tip, by the hub prime's evidence (state/selection-gate/baseline/<sha>/, prime.tsv). The fragment wraps pq_gate: a proceed becomes a hold (ready-why prequeue-pending, why main-red-suite: ...), so pr_worker's READY arm and the ejected-head requeue (ec_requeue_gate) both hold. One MAIN_RED_SUITE_HOLD line per (PR, head, main) and one MAIN_RED_SUITE_QUEUE_HELD line per (repo, main). A green pre-queue verdict on the head and that main that ran the suite, the fix-main-red label, or a tests-only diff lets it go on. Missing evidence never holds. 0 = off. Not a whole number reads as 1. Rollback: the row to 0. Per-project row: lane.merge-conductor.<project>.mc_main_red_suite_hold."
+}

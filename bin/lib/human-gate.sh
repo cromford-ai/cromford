@@ -25,6 +25,15 @@
 #     hgr_<lane> <repo> <key> <answer>. rc 2 bad lane, rc 3 no lane file or
 #     the file defines no hgr_<lane>.
 #
+#   hg_release_allowed <lane> <default answer> <answer>
+#     the release guard every lane file calls first (BH-9581). The answer
+#     source is HG_ANSWERED_BY (reply | console | default) and the gate reason
+#     HG_REASON, both from the environment. rc 1: the answer is the default
+#     (case and outer space ignored) or `hold`, so nothing is released. rc 0:
+#     release (a person answered, or the default of a defaultable reason).
+#     rc 4 + one stderr line: refused (an irreversible or unknown reason on
+#     the default, or no HG_ANSWERED_BY).
+#
 # The jobs client is HG_JOBS_CLIENT, else $HARNESS/bin/jobs-client.sh. With no
 # root and no HG_JOBS_CLIENT a read is "no answer" and a write is rc 1.
 
@@ -125,4 +134,17 @@ hg_release() {
   . "$lf" || { echo "hg_release: $lane: lane file did not load" >&2; return 3; }
   declare -F "$fn" >/dev/null || { echo "hg_release: $lane: lane file defines no $fn" >&2; return 3; }
   "$fn" "$@"
+}
+
+hg_release_allowed() {
+  local lane="${1:-}" def a
+  def=$(_hg_one "${2:-}" | tr '[:upper:]' '[:lower:]'); a=$(_hg_one "${3:-}" | tr '[:upper:]' '[:lower:]')
+  if [ "$a" = "$def" ] || [ "$a" = hold ]; then return 1; fi
+  case "${HG_ANSWERED_BY:-}" in
+    reply|console) return 0 ;;
+    default) [ "$(hg_class "${HG_REASON:-}")" = defaultable ] && return 0
+             echo "hg_release: $lane: refused: reason '${HG_REASON:-}' is irreversible; a default never releases it" >&2; return 4 ;;
+  esac
+  echo "hg_release: $lane: refused: no HG_ANSWERED_BY (reply | console | default)" >&2
+  return 4
 }

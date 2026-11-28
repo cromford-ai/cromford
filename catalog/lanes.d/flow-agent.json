@@ -1,0 +1,23 @@
+{
+  "id": "flow-agent",
+  "name": "Flow agent (why ready work waits: cause codes, one bounded action per cause)",
+  "scope": "hub",
+  "script": "bin/flow-agent.sh",
+  "cadence": "*/10 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-flow-agent",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/flow-agent.log"
+  }
+}

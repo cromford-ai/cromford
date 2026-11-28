@@ -45,7 +45,8 @@ LED="$H/state/gh-rest-ledger"
   gh_ledger_append rest GET repos/o/r/issues/5 200 1
   GH_REST_QUOTA_RESOURCE=graphql gh_ledger_append gh POST graphql 200 1
 )
-[ "$(cat "$LED"/*.tsv | awk -F'\t' '{print NF}' | sort -u)" = 15 ] && ok || bad "V1-0: the real writer writes 15 columns"
+# SPEC CHANGE (BH-10352): 15 -> 16, column 16 `reason` appended at the END.
+[ "$(cat "$LED"/*.tsv | awk -F'\t' '{print NF}' | sort -u)" = 16 ] && ok || bad "V1-0: the real writer writes 16 columns"
 bash "$REPO/bin/gh-budget-report.sh" --local --json --merged 1 > "$T/j" 2> "$T/e"; rc=$?
 [ "$rc" = 0 ] && ok || bad "V1a: rc 0, got $rc: $(cat "$T/e")"
 [ "$(jq -r '.totals.rest_calls' "$T/j")" = 3 ] && ok || bad "V1b: rest_calls counts requests only (304 + 2x200 = 3), got $(jq -c .totals "$T/j")"

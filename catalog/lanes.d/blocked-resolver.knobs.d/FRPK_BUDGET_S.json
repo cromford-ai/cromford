@@ -1,0 +1,11 @@
+{
+  "env": "FRPK_BUDGET_S",
+  "type": "int",
+  "default": 300,
+  "min": 0,
+  "max": 1800,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-10018-fixround-pack.sh",
+  "note": "BH-10018: the bound on the rules pack a fix round runs once, first, on the head it pushes (also capped by the verify budget left). The pack took 82 s when it passed on the small box; inside ci-local's 900 s budget it died at 39-56 s. A red pack refuses the push; a run past this bound is could-not-run, recorded, never a refusal. 0 = the fix round does not run the pack (ci-local runs it, as before)."
+}

@@ -57,7 +57,8 @@ test('(b) pr_open -> building by conductor: 409 wrong_owner, no event', { skip: 
   const r = await move(DB, { project: P, ticket_key: 'BH-2', to_phase: 'building', actor: 'conductor', reason: 'r' });
   assert.equal(r.status, 409);
   assert.equal(r.body.error, 'wrong_owner');
-  assert.deepEqual(r.body.owners, ['pool']);
+  // building is owned by pool and, since BH-8732, by resolver (its rebuild-fresh).
+  assert.deepEqual(r.body.owners, ['pool', 'resolver']);
   assert.equal(eventsOf(db, 'BH-2').length, 0);
   assert.equal(rowOf(db, 'BH-2').phase, 'pr_open');
 });

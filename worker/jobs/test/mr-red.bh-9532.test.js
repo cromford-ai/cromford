@@ -82,8 +82,10 @@ test('BH-9532 Mr Red routes and schema', async (t) => {
     const sql = readFileSync(FRAG, 'utf8').split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
     assert.ok(/CREATE TABLE IF NOT EXISTS mr_red_actions/.test(sql));
     assert.equal(/\b(DROP|ALTER|DELETE)\b/i.test(sql), false);
-    assert.equal(readdirSync(new URL('../src/routes/retention.d/', import.meta.url)).some((f) => f.includes('mr-red')), false,
-      'retention is BH-9532.4 (#9543), not this slice');
+    // TEST-CHANGE (BH-9543): was "no mr-red retention fragment". BH-9532.4 ships the retention rule in its own fragment; this
+    // C0 fragment still adds none.
+    assert.deepEqual(readdirSync(new URL('../src/routes/retention.d/', import.meta.url)).filter((f) => f.includes('mr-red')),
+      ['bh-9532-mr-red.js'], 'retention is BH-9532.4 (#9543), in its own fragment');
   });
 
   await t.test('post-replay: the same payload twice is one row', async () => {

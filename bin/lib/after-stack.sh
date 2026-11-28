@@ -49,7 +49,7 @@ _as_get() {
     # shellcheck source=bin/lib/gh-rest.sh
     . "${BASH_SOURCE[0]%/*}/gh-rest.sh" 2>/dev/null || return 2
   fi
-  gh_rest GET "$1" 2>/dev/null || return 2
+  GH_REASON="${GH_REASON:-}" gh_rest GET "$1" 2>/dev/null || return 2
 }
 
 # _as_fake <slug> <id> — the seam row; rc as as_pr_ready.

@@ -124,9 +124,13 @@ ps_tree_landed() {
 # ps_cap_fire <stage> -> rc 0 when the build is capped (RESULT written; the
 # caller exits 3). rc 1 when the checkpoint did not land: no CAPPED.
 ps_cap_fire() {
-  local stage="${1:-unknown}" u c rc=0 head="" wip=0 pub=no
+  local stage="${1:-unknown}" u c rc=0 head="" wip=0 pub=no before="" sig=""
   u=$(ps_uptime); c=$(ps_cap_s)
+  # BH-9778: the cap signature and the hand-over note (soft: no lib, no lines).
+  command -v pcf_sig_line >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/pool-cap-forward.sh" 2>/dev/null || true
+  command -v chn_note >/dev/null 2>&1 || . "$HARNESS/bin/lib/cap-handover-note.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/cap-handover-note.sh" 2>/dev/null || true
   if [ -n "${WT:-}" ] && [ -n "${BRANCH:-}" ] && git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then
+    before=$(git -C "$WT" rev-parse -q --verify HEAD 2>/dev/null)
     "$HARNESS/bin/lane-checkpoint.sh" "$BUILD" "$WT" "$BRANCH" cap >/dev/null 2>&1 || rc=$?
     if [ "$rc" != 0 ]; then
       echo "$(STAMP) [$PROJECT/$KEY] SOFT CAP reached (${u:-?}s of ${c:-?}s) but the checkpoint did not land (rc $rc) — not capped, the build goes on" >> "$BUILD/pipeline.log"
@@ -138,6 +142,7 @@ ps_cap_fire() {
     fi
     head=$(git -C "$WT" rev-parse --short=12 HEAD 2>/dev/null)
     wip=$(git -C "$WT" log --format=%s "$BASE..HEAD" 2>/dev/null | grep -c '^wip: checkpoint ')
+    command -v pcf_sig_line >/dev/null 2>&1 && sig=$(pcf_sig_line "$stage" "${c:-0}" "$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null)" "$(pcf_progress "$WT" "$BASE" "$before" "${u:-}")")
   fi
   [ "$stage" != plan ] && ps_plan_publish && pub=yes
   {
@@ -147,7 +152,9 @@ ps_cap_fire() {
     echo "- branch: ${BRANCH:-none}${head:+ at $head} (${wip} wip checkpoint commit(s), pushed)"
     echo "- plan published for the next machine: $pub"
     echo "- build dir on this machine: $(basename "$BUILD")"
+    [ -z "$sig" ] || echo "$sig"
     echo
+    command -v chn_note >/dev/null 2>&1 && { chn_note "$BUILD"; echo; }
     echo "Last pipeline lines:"
     tail -5 "$BUILD/pipeline.log" 2>/dev/null | sed 's/^/    /'
   } > "$BUILD/brief.md"

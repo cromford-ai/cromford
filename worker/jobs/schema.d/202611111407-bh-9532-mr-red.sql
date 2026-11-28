@@ -43,7 +43,6 @@ CREATE INDEX IF NOT EXISTS ix_mr_red_actions_state ON mr_red_actions(state, gree
 CREATE INDEX IF NOT EXISTS ix_mr_red_actions_repo ON mr_red_actions(repo, created_at DESC, id DESC);
 -- The UNIQUE on action_key (sqlite_autoindex_mr_red_actions_1) serves the
 -- POST replay read and the PATCH lookup.
--- no-retention: mr_red_actions the retention rule (terminal rows past retention.mr_red_actions.days, dry-run first) ships in BH-9532.4 (#9543), which deletes this line when it adds the rule
 
 -- Mr Red on the staff roster. Its items reach it only through
 -- bin/staff/mr-red.sh: bin/staff/mr-red-collect.sh prints nothing unless

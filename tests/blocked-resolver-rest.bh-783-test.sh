@@ -42,6 +42,8 @@ mkdir -p "$H/bin/lib" "$H/logs" "$H/state" "$H/flags" "$H/locks" "$H/env" "$H/bu
 cp "$DIR/bin/blocked-resolver.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/project-of.sh" \
    "$DIR/bin/box-for.sh" "$H/bin/"
 cp "$DIR/bin/alert-line.sh" "$H/bin/"
+# TEST-CHANGE (BH-10008): rung 1 asks the re-run gate, a resolver fragment.
+mkdir -p "$H/bin/blocked-resolver.d" && cp "$DIR/bin/blocked-resolver.d/bh-10008-rerun-gate.sh" "$H/bin/blocked-resolver.d/"
 # BH-1176: the lane sources bin/lib/br/ and REFUSES the tick when a module is
 # missing, so the modules travel with the copy. One helper, one edit when the
 # split moves again.
@@ -128,6 +130,8 @@ case "\$*" in
       SEND "\$(ST comments 200)" "\$(cat "$T/pr-comments.json" 2>/dev/null)" ;;
   *"-X GET"*"search/issues"*)
       SEND "\$(ST search 200)" "\$(cat "$T/search.json" 2>/dev/null)" ;;
+  *"-X GET"*"/actions/runs/"*"/jobs"*)      # TEST-CHANGE (BH-10008): the re-run gate's jobs read
+      SEND "\$(ST jobs 200)" "\$(cat "$T/runjobs.json" 2>/dev/null)" ;;
   *"-X POST"*"rerun-failed-jobs"*)
       printf '%s\n' "\$*" >> "$T/reruns.txt"
       SEND "\$(ST rerun 201)" '{}' ;;
@@ -567,6 +571,10 @@ mc_rebase() { printf '%s' "$BRHEAD"; return 0; }
 EOF
 printf '77\n' > "$T/failedruns"
 printf 'the job log\n' > "$T/joblog"
+# TEST-CHANGE (BH-10008): bin/lib/mc/rerun-gate.sh re-runs only an infra red,
+# once per (run, head). Run 77 failed on an infra step, so the rung may re-run
+# it; tests/ci-rerun-gate.bh-10008-test.sh pins the deterministic refusal.
+printf '{"total_count":1,"jobs":[{"name":"ci","conclusion":"failure","head_sha":"%s","run_attempt":1,"steps":[{"name":"infra: apt-get install","conclusion":"failure"}]}]}' "$BRHEAD" > "$T/runjobs.json"
 RESET; CLRST; PR 9 open ticket/TK-9 'TK-9: a thing' "$BRHEAD"
 ROW "o/tproj#9" "red-twice: still red after a re-run" "$U"
 RUN
@@ -576,6 +584,9 @@ RUN
 grep -q 'rerun-failed-jobs' "$T/gh-argv.log" && ok || bad "the re-run must use the REST rerun-failed-jobs endpoint"
 # ... and the same rung when GitHub refuses the re-run: nothing spent at all.
 RESET; CLRST; PR 9 open ticket/TK-9 'TK-9: a thing' "$BRHEAD"
+# TEST-CHANGE (BH-10008): a run the case above did not re-run (run 78): run 77
+# was re-run once on this head, and the gate refuses it a second time.
+printf '78\n' > "$T/failedruns"
 SETST rerun 403
 ROW "o/tproj#9" "red-twice: still red after a re-run" "$U"
 RUN
@@ -584,6 +595,10 @@ RUN
 grep -q 'UNVERIFIABLE' "$LOG" && ok || bad "the refused re-run must say UNVERIFIABLE (log: $(tail -3 "$LOG"))"
 grep -q 'mechanical-failed' "$H/state/blocked-resolver/tproj/tproj-TK-9.json" 2>/dev/null \
   && bad "a re-run that was never dispatched must not be recorded as a failed rung" || ok
+# TEST-CHANGE (BH-10008): the refused POST gave the gate's claim back, so the
+# next tick may re-run run 78; the one re-run was not used.
+grep -q "#78@" "$H/state/ci-rerun-gate/once.txt" 2>/dev/null \
+  && bad "a re-run GitHub refused must give the gate's claim back (once.txt: $(cat "$H/state/ci-rerun-gate/once.txt"))" || ok
 CLRST
 
 # ============================================================================

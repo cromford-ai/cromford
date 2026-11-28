@@ -1,0 +1,9 @@
+{
+  "env": "FA_BOARD_TRUNCATED",
+  "read_in": "bin/flow-agent.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "note": "Not a knob: 1 when flow_collect (bin/lib/flow-agent/collect.sh) filled every flow_agent.issue_list_pages page; bin/flow-agent.sh reads ${FA_BOARD_TRUNCATED:-0} for its board-truncated line. NOT settable from the control plane.",
+  "settable": false
+}

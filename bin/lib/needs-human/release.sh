@@ -16,6 +16,12 @@
 #     body's first 40 lines; rc 0. No hold or no release: nothing, rc 0.
 #     Unreadable (bad slug/issue, no gh_rest, non-zero read, non-array page,
 #     more than 1000 comments): nothing, rc 2 — never invented evidence.
+#     A GATE ANSWER'S DONE (BH-9581) counts too: a Bot comment whose first line
+#     starts with HUMAN-STEP-DONE:, that carries `<!-- hg-done:g-<n> -->`, and
+#     whose author is an App in HARNESS_SELF_APPS (bin/lib/harness-self.sh
+#     hs_ours). hgr_needs_human posts it for a person's console or thread
+#     answer. The list is read only when the thread holds `hg-done:`. Any
+#     other bot comment, a third-party bot's tagged done included, never counts.
 #   nh_prompt_release_note <slug> <issue>
 #     The review-prompt tail: a blank line, the release sentence, the evidence.
 #     Nothing when there is no evidence. Always rc 0.
@@ -45,11 +51,26 @@ _nh_rel_thread() { # _nh_rel_thread <slug> <issue>
 }
 
 nh_release_evidence() { # nh_release_evidence <slug> <issue>
-  local thread
+  local thread apps='[]' selfdef='def hs_ours($apps): false;'
   thread=$(_nh_rel_thread "${1:-}" "${2:-}") || return 2
+  # Our own Apps, read only on a thread that holds a gate answer's tag. The
+  # source runs in THIS shell so HARNESS_SELF_JQ_DEF reaches the jq below.
+  case "$thread" in
+    *hg-done:*)
+      if ! command -v harness_self_apps_json >/dev/null 2>&1; then
+        # shellcheck source=bin/lib/harness-self.sh
+        . "${BASH_SOURCE[0]%/*}/../harness-self.sh" >/dev/null 2>&1 || true
+      fi
+      if command -v harness_self_apps_json >/dev/null 2>&1 && [ -n "${HARNESS_SELF_JQ_DEF:-}" ]; then
+        apps=$(harness_self_apps_json 2>/dev/null)
+        printf '%s' "$apps" | jq -e 'type=="array"' >/dev/null 2>&1 || apps='[]'
+        [ "$apps" = '[]' ] || selfdef=$HARNESS_SELF_JQ_DEF
+      fi ;;
+  esac
   # Oldest first, rebuilt from created_at (REST pages arrive in any order): a
   # non-ISO timestamp sorts OLDEST, and the REST index breaks same-second ties.
-  printf '%s\n' "$thread" | jq -r --arg mark "${NH_MARKER_PREFIX:-NEEDS-HUMAN:}" --arg done "${NH_DONE_PREFIX:-HUMAN-STEP-DONE:}" '
+  printf '%s\n' "$thread" | jq -r --arg mark "${NH_MARKER_PREFIX:-NEEDS-HUMAN:}" --arg done "${NH_DONE_PREFIX:-HUMAN-STEP-DONE:}" \
+      --arg hgdone '<!--[ \t]*hg-done:g-[0-9]+[ \t]*-->' --argjson selfapps "$apps" "$selfdef"'
     [ to_entries[] | select((.value | type) == "object")
       | ((.value.body // "") | tostring | gsub("\r"; "")) as $b
       | { b: $b, i: .key,
@@ -57,12 +78,13 @@ nh_release_evidence() { # nh_release_evidence <slug> <issue>
           url: ((.value.html_url // "") | tostring),
           who: (((.value.user // {}).login // "") | tostring),
           bot: ((((.value.user // {}).type // "") | tostring | ascii_downcase) == "bot"),
+          ours: (.value | hs_ours($selfapps)),
           first: ([ $b | split("\n")[] | sub("^[ \t]+"; "") | select(length > 0) ] | first // "") }
       | . + { k: (if (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) then .at else "" end) }
     ] | sort_by([.k, .i]) as $s
     | ([ range(0; $s | length) | select($s[.].first | startswith($mark)) ] | last) as $m
     | if $m == null then empty else
-        [ $s[($m + 1):][] | select(.bot | not)
+        [ $s[($m + 1):][] | select((.bot | not) or (.ours and (.first | startswith($done)) and (.b | test($hgdone))))
           | select((.first | startswith($done))
                    or ((.first | test("^##[ \t]+Hub probe\\b.*\\bPASS\\b")) and (.first | test("\\bFAIL\\b") | not))) ]
         | last // empty

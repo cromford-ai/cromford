@@ -78,8 +78,10 @@ case "${SG_MAXF:-}" in ''|*[!0-9]*) SG_MAXF=30; SG_SRC=default ;; esac
 # A FUNCTION since BH-657 (when a repair pass re-measured the plan; that pass is
 # gone since BH-5292, the function stayed). Everything downstream reads it off
 # the file on disk rather than off a session's claim about what it wrote.
+# BH-9778: psl_run here too, so this block runs alone (the size-gate suites extract it).
+command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }
 SG_MEASURE() {
-  SG_OUT=$(SIZE_LIMITS_SRC="$SG_SRC" "$HARNESS/bin/size-gate.sh" "$BUILD/plan.md" "$SG_MAXL" "$SG_MAXF" "$BUILD/planned-files.txt" 2>&1)
+  SG_OUT=$(psl_run size-gate -- env SIZE_LIMITS_SRC="$SG_SRC" "$HARNESS/bin/size-gate.sh" "$BUILD/plan.md" "$SG_MAXL" "$SG_MAXF" "$BUILD/planned-files.txt" 2>&1)
   SG_RC=$?
   printf '%s\n' "$SG_OUT" > "$BUILD/size-gate.txt"
   SG_VERDICT=$(sed -n 's/^SIZE_VERDICT:[[:space:]]*//p' "$BUILD/size-gate.txt" 2>/dev/null | tail -1)

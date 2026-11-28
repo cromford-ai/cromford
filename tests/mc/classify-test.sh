@@ -673,12 +673,21 @@ exit 0
 EOF
 chmod +x "$T/fakebin/gh"
 rm -f "$T/pushed"; : > "$T/reruns7.txt"; : > "$T/gh-writes.txt"
+# TEST-CHANGE (BH-10008): an earlier case re-ran run 901 on head H1; the gate's
+# once-claims start empty here.
+rm -rf "$T/h/state/ci-rerun-gate"
 rm -f "$T/h/state/merge-conductor/stuck"/* 2>/dev/null
 run_tick env MC_MERGE_SETTLE=0 MC_MERGE_TREE=0 MC_DETACHED_REBASE=0
 [ "$(state_of 'example-org/demo-os#61')" = WAIT_CI ] \
   && ok || bad "the FIRST red on a head must be WAIT_CI, not a park (got $(state_of 'example-org/demo-os#61'))"
-[ "$(grep -c 'run rerun 901 --failed' "$T/reruns7.txt")" = 2 ] \
-  && ok || bad "each red PR must buy exactly one rerun of its failed runs (got '$(cat "$T/reruns7.txt")')"
+# TEST-CHANGE (BH-10008): PRs 61 and 62 sit on the SAME head H1 and the stub
+# gives both the SAME run 901. One run on one head is re-run at most once,
+# whichever PR asks first (the re-run gate's once-claim); the other PR's ladder
+# is refused with class once and logs why.
+[ "$(grep -c 'run rerun 901 --failed' "$T/reruns7.txt")" = 1 ] \
+  && ok || bad "run 901 on H1 must be re-run exactly once across both PRs (got '$(cat "$T/reruns7.txt")')"
+grep -q 'run 901 on .* not re-run (BH-10008): this run was already re-run once on this head' "$T/h/logs/merge-conductor.log" \
+  && ok || bad "the second PR's ladder must log that run 901 was already re-run once"
 grep -q 'demo-os#61.*red ladder rung 1' "$T/h/logs/merge-conductor.log" \
   && ok || bad "the rerun must be logged as the ladder's rung 1"
 grep -qE "^cirerun example-org/demo-os#61 $H1 [0-9]+$" "$T/h/state/merge-conductor/attempts.txt" \

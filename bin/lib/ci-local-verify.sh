@@ -31,7 +31,7 @@
 #                                                product repo)
 #                           off            rc 4  cl_on says 0
 #   cl_findings <out>     <out>/findings.txt, at most 40 lines.
-#   cl_verify_lines <wt> <base> <out>
+#   cl_verify_lines <wt> <base> <out> [args...]  (args go to bin/ci-local.sh, e.g. --skip-rules-pack, BH-10018)
 #                         The fix-round verify block: `== ci-local ==`, the
 #                         findings when red, then `CI_LOCAL_EXIT: 1` (red),
 #                         `CI_LOCAL_EXIT: 0` (clean) or `CI_LOCAL_EXIT: <word>`.
@@ -116,8 +116,9 @@ cl_findings() {
 
 cl_verify_lines() {
   local wt="${1:-}" base="${2:-}" out="${3:-}" w
+  shift 3 2>/dev/null || set --
   echo "== ci-local =="
-  w=$(cl_run "$wt/bin/ci-local.sh" "$wt" "$base" "$out")
+  w=$(cl_run "$wt/bin/ci-local.sh" "$wt" "$base" "$out" "$@")
   case "$w" in
     red)   cl_findings "$out"; echo "CI_LOCAL_EXIT: 1" ;;
     clean) echo "CI_LOCAL_EXIT: 0" ;;

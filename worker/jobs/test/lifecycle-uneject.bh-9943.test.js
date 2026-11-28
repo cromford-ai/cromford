@@ -9,7 +9,8 @@
 //   (b) the same move by resolver and by pool: 409 wrong_owner, no event
 //   (c) plan_blocked -> pr_open by lifecycle: 409 illegal_transition
 //   (d) plan_blocked -> planned by resolver: 409 wrong_owner
-//   (e) abandoned -> pr_open by lifecycle: 409 illegal_transition
+//   (e) abandoned -> pr_open by lifecycle: 409 wrong_owner (BH-8732: the edge
+//       exists for the close hook's reopen undo, owner pr-records only)
 //   (f) lifecycleCheck answers the same as the route for (a) to (e)
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -88,12 +89,14 @@ test('(d) plan_blocked -> planned by resolver: 409 wrong_owner', { skip: SKIP },
   assert.equal(eventsOf(db, 'BH-4').length, 0);
 });
 
-test('(e) abandoned -> pr_open by lifecycle stays illegal', { skip: SKIP }, async () => {
+test('(e) abandoned -> pr_open by lifecycle stays refused', { skip: SKIP }, async () => {
   const { db, DB } = await fresh();
   seedRow(db, 'BH-5', 'abandoned');
   const r = await move(DB, { project: P, ticket_key: 'BH-5', to_phase: 'pr_open', actor: 'lifecycle', reason: REASON });
   assert.equal(r.status, 409);
-  assert.equal(r.body.error, 'illegal_transition');
+  // BH-8732: the edge is the close hook's reopen undo, pr-records only.
+  assert.equal(r.body.error, 'wrong_owner');
+  assert.deepEqual(r.body.owners, ['pr-records']);
   assert.equal(r.body.current, 'abandoned');
   assert.equal(eventsOf(db, 'BH-5').length, 0);
 });
@@ -104,5 +107,5 @@ test('(f) lifecycleCheck answers as the route does', () => {
   assert.equal(lifecycleCheck('ejected', 'pr_open', 'pool').error, 'wrong_owner');
   assert.equal(lifecycleCheck('plan_blocked', 'pr_open', 'lifecycle').error, 'illegal_transition');
   assert.equal(lifecycleCheck('plan_blocked', 'planned', 'resolver').error, 'wrong_owner');
-  assert.equal(lifecycleCheck('abandoned', 'pr_open', 'lifecycle').error, 'illegal_transition');
+  assert.equal(lifecycleCheck('abandoned', 'pr_open', 'lifecycle').error, 'wrong_owner');
 });

@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_SHARD_PREP_TIMEOUT_S",
+  "read_in": "bin/lib/triage-shards-lib.sh",
+  "type": "int",
+  "default": 300,
+  "min": 0,
+  "max": 3600,
+  "unit": "seconds",
+  "zero_means": "unlimited",
+  "note": "BH-10267 follow-up: the longest time one batch of prepare workers of a triage tick may run (bin/lib/rt/shards.sh). A worker over the limit is stopped with its child processes; its ticket is left in scope and offered again on the next tick, and the tick logs `prepare step ran over <N>s and was stopped`. 0 = no limit (the tick waits for each worker, as before this knob). Code fallback 300 in triage_shard_prep_timeout; text that is not a number is 300. Per-project row: lane.run-triage.<project>.triage_shard_prep_timeout_s."
+}

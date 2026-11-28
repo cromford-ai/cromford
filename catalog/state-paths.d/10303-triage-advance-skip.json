@@ -1,0 +1,3 @@
+[
+    {"path": "triage-advance-skip", "class": "box-local", "authority": "the in-app advance skip stamps (BH-10303)", "note": "state/triage-advance-skip/<project>.<lane> (lane merged-advance or parent-close): `<epoch>\\t<sha256>`, the time and the board + closed-PR fingerprint of that lane's last real run, written tmp+mv by tas_run (bin/lib/triage-advance-skip.sh) and read by tas_due. A watermark of the box-local cooldown marks state/merged-advance-<p>.last and state/parent-close-<p>.last it pairs with. Two files per in-app project, overwritten in place, no growth, no retention job. Losing them costs one extra run of each lane. Machine-local, never carried"}
+]

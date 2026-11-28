@@ -655,7 +655,7 @@ pr_record_head_commit_time() {
     return 75
   fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/pr-record.XXXXXX") || return 75
-  gh_rest GET "repos/$lr/commits/$head" > "$tmp" || grc=$?
+  GH_REASON="record-miss:$reason" gh_rest GET "repos/$lr/commits/$head" > "$tmp" || grc=$?
   if [ "$grc" = 0 ]; then
     at=$(jq -r '.commit.committer.date | strings | sub("\\.[0-9]+Z$"; "Z")
                 | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' "$tmp" 2>/dev/null)
@@ -676,7 +676,7 @@ pr_record_head_commit_time() {
 }
 
 pr_record_files() {
-  local repo="${1:-}" n="${2:-}" head="${3:-}" outf="${4:-}" lr row rc=0 reason grc=0 put=skipped p=0 c=100 raw page fields
+  local repo="${1:-}" n="${2:-}" head="${3:-}" outf="${4:-}" lr row rc=0 reason why grc=0 put=skipped p=0 c=100 raw page fields
   _prr_args_ok "$repo" "$n" && _prr_sha_ok "$head" && [ -n "$outf" ] || return 2
   : > "$outf" || return 2
   lr=$(_prr_lower "$repo"); head=$(_prr_lower "$head")
@@ -694,12 +694,15 @@ pr_record_files() {
     _prr_log "files $lr#$n reason=$reason gh_rc=75 pages=0 put=skipped (gh-rest.sh did not load)"
     return 75
   fi
+  # No list for this head is a first-seen head (BH-10352); any other miss is
+  # a record miss with its word.
+  case "$reason" in none|sha) why=first-seen ;; *) why="record-miss:$reason" ;; esac
   raw=$(mktemp "${TMPDIR:-/tmp}/pr-record.XXXXXX") || return 75
   page=$(mktemp "${TMPDIR:-/tmp}/pr-record.XXXXXX") || { rm -f "$raw"; return 75; }
   # 30 pages of 100 is GitHub's own 3,000-file cap on pulls/<n>/files.
   while [ "$grc" = 0 ] && [ "$c" -ge 100 ] && [ "$p" -lt 30 ]; do
     p=$((p + 1))
-    gh_rest GET "repos/$lr/pulls/$n/files" -F per_page=100 -F "page=$p" > "$page" || grc=$?
+    GH_REASON="$why" gh_rest GET "repos/$lr/pulls/$n/files" -F per_page=100 -F "page=$p" > "$page" || grc=$?
     [ "$grc" = 0 ] || break
     c=$(jq -r 'if type == "array" then length else error("not a list") end' "$page" 2>/dev/null) || { grc=75; break; }
     jq -r '.[].filename | strings' "$page" >> "$raw" 2>/dev/null || { grc=75; break; }
@@ -755,7 +758,7 @@ _prr_map() {
 }
 
 pr_record_get() {
-  local repo="${1:-}" n="${2:-}" lr f out row="" reason="" age max tmp grc=0 mapped put=skipped
+  local repo="${1:-}" n="${2:-}" lr f out row="" reason="" age max tmp grc=0 mapped put=skipped why
   _prr_args_ok "$repo" "$n" || return 2
   shift 2
   local want=("$@")
@@ -792,7 +795,11 @@ pr_record_get() {
     return 75
   fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/pr-record.XXXXXX") || return 75
-  gh_rest GET "repos/$lr/pulls/$n" > "$tmp" || grc=$?
+  # The read's reason (BH-10352): the miss word, except a forced-fresh read
+  # (PR_RECORD_FRESH=1, not a record miss) keeps the caller's reason when set.
+  why="record-miss:$reason"
+  [ "$reason" = fresh ] && [ -n "${GH_REASON:-}" ] && why=$GH_REASON
+  GH_REASON="$why" gh_rest GET "repos/$lr/pulls/$n" > "$tmp" || grc=$?
   if [ "$grc" = 0 ]; then
     mapped=$(_prr_map < "$tmp")
     [ -n "$mapped" ] || grc=75

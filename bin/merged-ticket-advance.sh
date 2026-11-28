@@ -466,7 +466,7 @@ BIDS=$(jq -r '(.boards? // .) | .[]?.id' "$TMP/boards.json" 2>/dev/null) || BIDS
 if [ "$KEYPR" = 1 ] && [ -n "$SLUG" ] && _ma_gh_ready; then
   kp=1
   while [ "$kp" -le "$KPAGES" ]; do
-    gh_rest GET "repos/$SLUG/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=$kp" > "$TMP/closed.json" 2>/dev/null || break
+    GH_REASON=record-miss:key-pr-scan gh_rest GET "repos/$SLUG/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=$kp" > "$TMP/closed.json" 2>/dev/null || break
     mka_key_prs < "$TMP/closed.json" >> "$TMP/keyprs.tsv" || break
     [ "$(jq 'length' "$TMP/closed.json" 2>/dev/null)" = 100 ] || break
     kp=$((kp + 1))

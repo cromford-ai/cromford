@@ -32,6 +32,9 @@
 #   A15  a sweep whose workflow-runs read fails is partial: it holds the
 #        interval but writes no sweeps.tsv row, so 8 days of such sweeps raise
 #        nothing; the same 8 days with the runs read working do raise
+#   B1   (BH-10352) every GitHub read of a sweep tick writes ledger column 16
+#        `backstop`: the open list, the workflow runs, the status rotation and
+#        the pulls/<n> read of a PR that left the open list
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/prr-sweep.bh-9939-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
@@ -486,6 +489,19 @@ a15_days ok
 [ "$(cnt . "$S/state/prr-sweep/sweeps.tsv")" = 8 ] && ok || bad "A15 control: 8 completed sweeps are 8 rows: $(cnt . "$S/state/prr-sweep/sweeps.tsv")"
 sweep -- raise
 [ "$(cat "$T/settings-writes.txt")" = "$KEY=120" ] && ok || bad "A15 control: 8 completed days with 0 fixes do raise: '$OUT' / $(cat "$T/settings-writes.txt")"
+
+# ---- B1 (BH-10352): every read of a tick is tagged `backstop` in the ledger -----------
+fresh; seed b1 4
+ghl b1 'map(select(.number != 4))'
+jq -nc --arg h "$(sha 4)" '{number: 4, state: "closed", merged_at: "2026-11-26T11:00:00Z", draft: false, head: {ref: "ticket/t-4", sha: $h}, base: {ref: "main", sha: ("b" * 40)}, labels: []}' > "$T/gh/o_b1/pr-4.json"
+sweep -- project "$PROJ"
+[ "$RC" = 0 ] && ok || bad "B1 tick rc $RC: $(head -5 "$T/err")"
+B1ROWS=$(cat "$S"/state/gh-rest-ledger/*.tsv 2>/dev/null | awk -F'\t' '$4 == "GET"')
+for b1p in '/pulls$' 'actions/runs' 'commits/SHA/status' '/pulls/N$'; do
+  [ "$(awk -F'\t' -v p="$b1p" '$5 ~ p' <<<"$B1ROWS" | grep -c .)" -ge 1 ] && ok || bad "B1 the tick ledgered no '$b1p' read: $B1ROWS"
+done
+B1BAD=$(awk -F'\t' 'NF != 16 || $16 != "backstop"' <<<"$B1ROWS")
+[ -n "$B1ROWS" ] && [ -z "$B1BAD" ] && ok || bad "B1 every GET row of the tick is 16 columns with reason backstop; not: ${B1BAD:-<no rows>}"
 
 echo "prr-sweep.bh-9939: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

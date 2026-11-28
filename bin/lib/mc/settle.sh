@@ -363,6 +363,133 @@ mc_state_event_put() {
   return 0
 }
 
+# --- Human gates of the conductor (BH-9581, BH-9559 part B) -----------------
+# A park that only a person can lift asks its question as a human gate
+# (bin/lib/human-gate.sh hg_ask): one human_gates row (lane conductor) with a
+# recommended answer, reasons, a default and a deadline. The 5-field block goes
+# to a note file, and merge-conductor.sh appends it to the page text through
+# mc_human_gate_note. The asks: NEEDS_HUMAN_VERDICT (reason nhv) and
+# BLOCKED_HUMAN whose reason word (the text before the first ':' or ' ') is in
+# MC_HUMAN_GATE_REASONS. Every default is "keep the PR parked", so a default
+# never releases a PR. Doc: docs/human-gates/conductor.md.
+MC_HUMAN_GATE_REASONS="provenance tightened migration-gated verdict-contradiction hotfix-migration-hold"
+mc_human_gate_file() { printf '%s/human-gates/%s' "$MC_STATE_DIR" "${1//[^A-Za-z0-9._-]/_}"; }
+
+# mc_human_gate_reason <state> <why> — the gate reason on stdout; rc 1 = no ask.
+mc_human_gate_reason() {
+  local w
+  if [ "$1" = NEEDS_HUMAN_VERDICT ]; then echo nhv; return 0; fi
+  [ "$1" = BLOCKED_HUMAN ] || return 1
+  w="${2%%[: ]*}"
+  case " $MC_HUMAN_GATE_REASONS " in *" $w "*) [ -n "$w" ] && { echo "$w"; return 0; } ;; esac
+  return 1
+}
+
+# mc_human_gate_ask <key> <state> <why> <head> <url> [<prev-state> <prev-why>]
+#   On a state change: asks the gate (see above) and writes the note file, or
+#   removes the note file when the new state asks nothing. When the PR had a
+#   gate it first closes the PR's open conductor gates of any other reason
+#   (POST /api/human-gates/close, keep_reason = the new reason): the park was
+#   lifted, moved to another reason, merged or closed, so the old question is
+#   no longer open (BH-9581 review). "Had a gate" is read from the conductor's
+#   own row (the previous state and reason ask a gate), from the note file, or
+#   from a close-pending file. The row is the source of truth: a note file the
+#   14-day GC removed does not leave the gate open. A close that gets no answer
+#   writes the close-pending file <note>.close (key TAB keep_reason), and
+#   mc_human_gate_retry sends it again on every tick until the worker answers.
+#   Writes nothing to stdout. rc is not read by the caller.
+mc_human_gate_ask() {
+  local key="$1" state="$2" why="$3" prev="${6:-}" prevwhy="${7:-}" reason slug num f q rec r1 r2 out lib had=0
+  f=$(mc_human_gate_file "$key")
+  [ -e "$f" ] && had=1
+  [ -e "$f.close" ] && had=1
+  [ -n "$prev" ] && mc_human_gate_reason "$prev" "$prevwhy" >/dev/null && had=1
+  reason=$(mc_human_gate_reason "$state" "$why") || reason=""
+  [ -n "$reason" ] || [ "$had" = 1 ] || { rm -f "$f" 2>/dev/null; return 0; }
+  case "$key" in */*#[0-9]*) slug="${key%#*}"; num="${key##*#}" ;; *) rm -f "$f" 2>/dev/null; return 0 ;; esac
+  lib="${BASH_SOURCE[0]%/*}/../human-gate.sh"
+  if ! command -v hg_ask >/dev/null 2>&1 && ! . "$lib" 2>/dev/null; then
+    [ "$had" = 1 ] && mc_human_gate_close_pending "$key" "$reason"
+    rm -f "$f" 2>/dev/null; return 1
+  fi
+  [ "$had" = 1 ] && mc_human_gate_close "$key" "$reason" "the PR moved to $state"
+  rm -f "$f" 2>/dev/null
+  [ -n "$reason" ] || return 0
+  case "$reason" in
+    migration-gated)
+      q="PR #$num ($slug) is parked: migration-gated. Is its migration applied to prod?"
+      rec="Apply the migration to prod; the park lifts when the apply is recorded"
+      r1="the PR reads a table or column that prod does not have yet"; r2="a merge before the apply breaks prod" ;;
+    hotfix-migration-hold)
+      q="PR #$num ($slug) is parked: hotfix-migration-hold. Do you release the held migration?"
+      rec="Read the migration and apply it; the park lifts when the apply is recorded"
+      r1="a hotfix that carries a migration does not land without a person"; r2="" ;;
+    provenance)
+      q="PR #$num ($slug) is parked: provenance. Do you trust the commits on its head?"
+      rec="Read the commits on the head, then re-review it"
+      r1="the head has commits the harness did not write"; r2="" ;;
+    tightened)
+      q="PR #$num ($slug) is parked: tightened. Do you release it under the tighter check?"
+      rec="Read the tightened check and fix the head or re-review it"
+      r1="a rule became stricter after the review"; r2="" ;;
+    verdict-contradiction)
+      q="PR #$num ($slug) is parked: verdict-contradiction. Which verdict stands?"
+      rec="Re-review the head and post one verdict"
+      r1="two verdicts on this PR disagree"; r2="the conductor does not pick one" ;;
+    nhv)
+      q="PR #$num ($slug) needs a human verdict. Do you approve its head?"
+      rec="Read the review, then post your verdict"
+      r1="the lead verdict for this head is held for a person"; r2="" ;;
+  esac
+  local -a rs=("$r1"); [ -n "$r2" ] && rs+=("$r2")
+  out=$(hg_ask "$slug" "PR-$num" conductor "$reason" "$q" "$rec" "${rs[@]}" -- "keep the PR parked" 2>/dev/null) || return 1
+  [ -n "$out" ] || return 0
+  mkdir -p "${f%/*}" 2>/dev/null || return 1
+  printf '%s' "$out" | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }' > "$f"
+}
+
+# mc_human_gate_close <key> <keep-reason> <why> — POST /api/human-gates/close for
+#   the PR's open conductor gates except <keep-reason>. The close-pending file
+#   goes away only when the worker answers 2xx; else it is (re)written. The
+#   close is idempotent (changed 0 when nothing is open). rc 0 = closed.
+mc_human_gate_close() {
+  local key="$1" kr="$2" w="$3" c f
+  f=$(mc_human_gate_file "$key").close
+  if c=$(_hg_client 2>/dev/null) && "$c" human-gate-close "$(jq -nc --arg r "${key%#*}" --arg k "PR-${key##*#}" --arg w "$w" --arg kr "$kr" \
+      '{repo: $r, key: $k, lane: "conductor", why: $w, keep_reason: $kr}')" >/dev/null 2>&1; then
+    rm -f "$f" 2>/dev/null; return 0
+  fi
+  mc_human_gate_close_pending "$key" "$kr"; return 1
+}
+mc_human_gate_close_pending() {
+  local f; f=$(mc_human_gate_file "$1").close
+  mkdir -p "${f%/*}" 2>/dev/null && printf '%s\t%s\n' "$1" "$2" > "$f"
+  return 0
+}
+
+# mc_human_gate_retry — every tick (mc_handoff_gc): sends each close-pending
+#   file again. Normally there is none, so it costs no call.
+mc_human_gate_retry() {
+  local d="$MC_STATE_DIR/human-gates" p k kr lib
+  [ -d "$d" ] || return 0
+  compgen -G "$d/*.close" >/dev/null || return 0
+  lib="${BASH_SOURCE[0]%/*}/../human-gate.sh"
+  command -v _hg_client >/dev/null 2>&1 || . "$lib" 2>/dev/null || return 0
+  for p in "$d"/*.close; do
+    IFS=$'\t' read -r k kr < "$p" 2>/dev/null || continue
+    case "$k" in */*#[0-9]*) ;; *) rm -f "$p"; continue ;; esac
+    mc_human_gate_close "$k" "$kr" "retry: the park ended" >/dev/null 2>&1 || true
+  done
+  return 0
+}
+
+# mc_human_gate_note <key> — " | <block>" when the note file exists, else nothing.
+mc_human_gate_note() {
+  local f; f=$(mc_human_gate_file "$1")
+  [ -s "$f" ] && printf ' | %s' "$(head -1 "$f")"
+  return 0
+}
+
 # mc_transition <key> <new-state> <reason> <head> <reviewed> <url> <verdict> <mstate> <record>
 #   Compares with the row; on a change: ONE log line, since=now, alerted reset,
 #   file + ledger written. On no change: refresh head/reviewed only. Prints the
@@ -383,12 +510,29 @@ mc_transition() {
     if [ "$new" = BLOCKED_HUMAN ] && mc_handoff_owns "$why"; then
       mc_handoff_record "$key" "$head" "$why" "$url"
     fi
+    # THE HUMAN GATE IS ASKED WHERE THE PARK IS MADE (BH-9581), for the same
+    # reason as the hand-off above. It writes one human_gates row and the page
+    # note; it never changes a state, a row, `alerted` or the hand-off record.
+    ( mc_human_gate_ask "$key" "$new" "$why" "$head" "$url" "$prev" "$(cut -f7 <<<"$row")" ) >/dev/null 2>&1 || true
     # A failed rebase or a RED_TWICE starts the resolver in this tick (BH-7241).
     [ "${MC_FIX_NOW_ON:-0}" = 1 ] && command -v mst_fix_now_on_park >/dev/null 2>&1 && mst_fix_now_on_park "$key" "$new" "$why" "$head" "$url"
   else
     [ -n "$since" ] || since=$(mc_now)
     local prevwhy prevhead; prevwhy=$(cut -f7 <<<"$row"); prevhead=$(cut -f4 <<<"$row")
     mc_row_put "$key" "$new" "$since" "$head" "$rev" "${alerted:--}" "$why" "$url"
+    # A PARK THAT HOLDS KEEPS ITS GATE NOTE FRESH, and a re-reason off a gated
+    # reason closes the gate (BH-9581 review). The touch keeps the note out of
+    # mc_handoff_gc's 14-day sweep while the park lasts. A re-reason onto a
+    # gated reason asks nothing (a same-state refresh is not a park).
+    local _hgo _hgn; _hgo=$(mc_human_gate_reason "$new" "$prevwhy") || _hgo=""
+    if [ -n "$_hgo" ]; then
+      _hgn=$(mc_human_gate_reason "$new" "$why") || _hgn=""
+      if [ "$_hgn" = "$_hgo" ]; then
+        _hgo=$(mc_human_gate_file "$key"); [ -e "$_hgo" ] && touch "$_hgo" 2>/dev/null
+      else
+        ( mc_human_gate_ask "$key" "$new" "" "$head" "$url" "$new" "$prevwhy" ) >/dev/null 2>&1 || true
+      fi
+    fi
     # THE LEDGER MIRROR FOLLOWS A RE-REASON OR A NEW HEAD (BH-8735). The infra
     # collector reads parks from it, so a park re-reasoned in or out of a
     # branch-park reason, or a park whose head moved, must not stay stale there.

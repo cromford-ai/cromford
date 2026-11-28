@@ -9,7 +9,7 @@ REPO="/root/repos/$PROJECT"
 LOG="$HARNESS/logs/$PROJECT.log"
 ALERTS="$HARNESS/logs/ALERTS.log"
 PROMPT_FILE="$HARNESS/prompts/$PROJECT.md"
-STAMP="$(date -u '+%Y-%m-%d %H:%M:%SZ')"
+STAMP="$(date -u '+%Y-%m-%d %H:%M:%SZ')"; TICK_T0="${EPOCHREALTIME-}"  # BH-10303: the TICK-STEPS clock starts here (a bash 5 builtin, not a knob)
 
 mkdir -p "$HARNESS/logs" "$HARNESS/locks"
 
@@ -197,9 +197,11 @@ if [ -e "$HARNESS/state/triage-lock-leak-$PROJECT" ]; then
   rm -f "$HARNESS/state/triage-lock-leak-$PROJECT"
 fi
 # <<< tick lock holder
+tick_steps_begin "$PROJECT" "$TICK_T0"  # BH-10303: one TICK-STEPS line per locked tick, on every exit (bin/lib/tick-steps.sh via bin/lib/rt/gate.sh)
 
 # Stage: bin/lib/rt/staging.sh — bring finished builds onto this box before the gate.
 rt_stage
+tick_step remote_results
 
 # Stage: bin/lib/rt/gate.sh — reconcile, announce hotfixes, then the cost gate.
 rt_gate
@@ -336,7 +338,9 @@ SCOPE_N=full
 GATE_REASON="${GATE_DECISION#RUN }"
 
 # Stage: bin/lib/rt/scope.sh — board_section() and this tick's scope arms.
+tick_step claim
 rt_scope
+tick_step scope
 # Scoped-effort tiering (the operator 2026-08-21): queue/sweep ticks are the mechanical
 # tick types (same reasoning that already routes results-sweep to the light
 # claude model above) AND now carry a small deterministic scope instead of full
@@ -369,6 +373,7 @@ fi
 rt_shards
 # Stage: bin/lib/rt/launch.sh — the single-session agent call and its close-out.
 rt_launch
+tick_step session
 
 # $13 (cost_usd), not $NF: the row grew seven columns on 2026-09-14 and $NF is
 # now run_id. A position that moves is not a column.

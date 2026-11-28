@@ -75,6 +75,7 @@ fi
 PC_VERDICT=could-not-run; PC_HITS=0; PC_RESOLVED=0; PC_UNRES=""; PC_NH=""
 # shellcheck source=bin/lib/plan-collisions.sh
 command -v pc_note >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/plan-collisions.sh" ] && . "$HARNESS/bin/lib/plan-collisions.sh" 2>/dev/null; }
+command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }  # BH-9778
 if ! command -v pc_note >/dev/null 2>&1 || [ ! -x "$HARNESS/bin/plan-collisions.sh" ]; then
   echo "$(STAMP) [$PROJECT/$KEY] design collisions: lib missing on $(hostname) — not checked verdict=could-not-run" >> "$BUILD/pipeline.log"
 else
@@ -88,7 +89,7 @@ else
   fi
   PC_SLUG="${GH_AUTH_SLUG:-}"
   [ -n "$PC_SLUG" ] || PC_SLUG=$(git remote get-url origin 2>/dev/null | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
-  PC_SUMMARY=$("$HARNESS/bin/plan-collisions.sh" --plan "$BUILD/plan.md" --repo . --base "$PC_BASE" \
+  PC_SUMMARY=$(psl_run design-collisions --rc 3 -- "$HARNESS/bin/plan-collisions.sh" --plan "$BUILD/plan.md" --repo . --base "$PC_BASE" \
     --main "origin/$BASE" --slug "$PC_SLUG" --self-branch "$BRANCH" --self-key "$KEY" --stack-base "$BASE" \
     --project "$PROJECT" --out "$BUILD/collisions.txt" 2>>"$BUILD/pipeline.log"); PC_RC=$?
   PC_CHECK() { # sets PC_RESOLVED PC_UNRES PC_NH over the listed collisions

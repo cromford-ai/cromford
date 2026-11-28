@@ -455,7 +455,8 @@ OUT=$(run x-os)
 [ "$(cposts)/$(mposts)" = 1/1 ] && ok || bad "E1: the production comment is posted, then the move (got $(calls))"
 case "$(body1)" in *"This is merged and production is serving it"*) ok ;; *) bad "E1: the posted comment is the production one (got '$(body1)')" ;; esac
 [ "$(field_of 501 status)" = done ] && ok || bad "E1: status done (got $(field_of 501 status))"
-[ "$(post_f idem 1)" = "advance-x-os-501-$(tsago 30)-live-comment" ] && ok || bad "E1: the production comment has its own idempotency key (got $(post_f idem 1))"
+# the stamp comes from the build's own name: a second clock read can fall in the next minute
+[ "$(post_f idem 1)" = "advance-x-os-501-${bn##*-}-live-comment" ] && ok || bad "E1: the production comment has its own idempotency key (got $(post_f idem 1))"
 # E1b: a second run adds no second production comment
 OUT=$(run x-os)
 [ "$(ncomments 501)" = 2 ] && ok || bad "E1b: two comments in the thread, no third (got $(ncomments 501))"

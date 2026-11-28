@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_ACT_TIMEOUT_S",
+  "read_in": "bin/lib/flow-agent/arms/waits_behind_green_pr.sh",
+  "type": "int",
+  "default": 300,
+  "min": 10,
+  "max": 540,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.6. The timeout of the stacked bin/launch-fastpath.sh run the waits_behind_green_pr arm starts. 124 is outcome failed (timeout). Code fallback FA_ACT_TIMEOUT_S_DEFAULT (300)."
+}

@@ -1,0 +1,17 @@
+{
+  "id": "human-gate-sweep",
+  "name": "Human-gate sweep (defaults at the deadline, ticket replies)",
+  "scope": "hub",
+  "script": "bin/human-gate-sweep.sh",
+  "cadence": "7,22,37,52 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-human-gate-sweep",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": []
+}

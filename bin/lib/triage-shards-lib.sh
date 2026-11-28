@@ -97,6 +97,18 @@ triage_shard_concurrency() {
   printf '%s\n' "$v"
 }
 
+# triage_shard_prep_timeout [harness] -> seconds one batch of prepare workers may
+#   run (BH-10267 follow-up). DEFAULT 300, 0 = no limit, top 3600. Text that is
+#   not a number reads as 300. Row: lane.run-triage[.<project>].triage_shard_prep_timeout_s.
+triage_shard_prep_timeout() {
+  local v; v=$(_tsh_env "${1:-${HARNESS:-${H:-}}}" TRIAGE_SHARD_PREP_TIMEOUT_S 300)
+  case "$v" in ''|*[!0-9]*) v=300 ;; esac
+  [ "${#v}" -gt 5 ] && v=3600
+  v=$((10#$v))
+  [ "$v" -gt 3600 ] && v=3600
+  printf '%s\n' "$v"
+}
+
 # triage_shard_mem_slots <n> [harness] [meminfo] -> "<n for this tick>\t<free MB>"
 #   The free-memory guard (BH-10267). Each shard is one agent session, and a
 #   box has 16 GB: the number for this tick is at most MemAvailable divided by

@@ -1,0 +1,12 @@
+{
+  "env": "POOL_CAP_SIG_KEEP",
+  "type": "int",
+  "default": 8,
+  "min": 2,
+  "max": 50,
+  "unit": "rows",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-9778. How many cap-signature rows the reap keeps per key in state/pool-cap-sigs/<p>/<KEY>.cap-sigs (TSV: epoch stage cap tree progress after_s alerted). The per-key spawn cap is lower, so 8 rows hold a key's whole cap history. Per-project row `lane.fly-pool.<project>.pool_cap_sig_keep`."
+}

@@ -346,7 +346,8 @@ C=$(mkcase c9) || exit 1
 ids=$( export HARNESS="$C/h" UNBLOCK_CITES_FILE="$C/cites.json"
   . "$HARNESS/bin/lib/unblock/rules.sh" || exit 9
   # TEST-CHANGE (BH-8736): the U14-* lifecycle rules are pinned by tests/unblock-lifecycle.bh-8736-test.sh.
-  ub_rules_load "$RULES" | jq -r 'map(.id | select(startswith("U13-") or startswith("U14-") | not)) | join(" ")' )  # BH-8390: tests/unblock-rules-u13.bh-8390-test.sh pins U13-*
+  # TEST-CHANGE (BH-10236): the U15-* owed rules are pinned by tests/unblock-owed-rules.bh-10236-test.sh.
+  ub_rules_load "$RULES" | jq -r 'map(.id | select(startswith("U13-") or startswith("U14-") or startswith("U15-") | not)) | join(" ")' )  # BH-8390: tests/unblock-rules-u13.bh-8390-test.sh pins U13-*
 check "C9 shipped rules load in priority order" "$ids" "U1-batch-culprit U2-bystander-requeue U3-dead-shard-requeue U4-standing-approval U6 U5 U7 U11 U8 U9 U10 U12"
 
 # ---------------------------------------------------------------- C10

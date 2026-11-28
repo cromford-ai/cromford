@@ -90,7 +90,7 @@ _cca_pr() {
   # ETag on (the gh_rest default): la_decide asks this on every decision, and
   # an unchanged PR answers 304, which GitHub does not count against the rate
   # limit. A label or body edit changes the ETag, so the answer is never stale.
-  gh_rest GET "repos/$1/pulls/$2" > "$f" 2>/dev/null || grc=$?
+  GH_REASON=record-miss:cc-authority gh_rest GET "repos/$1/pulls/$2" > "$f" 2>/dev/null || grc=$?
   if [ "$grc" != 0 ] || ! jq -e 'type == "object" and ((.head.sha // "") | type == "string" and length > 0)
         and ((.labels // []) | type == "array")' "$f" >/dev/null 2>&1; then
     rm -f "$f"; return 2

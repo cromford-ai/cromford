@@ -1,0 +1,9 @@
+{
+  "env": "CRG_INFRA_STEP_RE",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/lib/mc/rerun-gate.sh",
+  "note": "BH-10008: case-insensitive ERE over a failed step name. A failed job whose failed steps all match is an INFRA failure (one re-run). Empty (the default) = the code fallback CRG_INFRA_STEP_RE_DEFAULT in bin/lib/mc/rerun-gate.sh (an `infra:` prefix, Set up job, Initialize containers, checkout, setup-<tool>, cache, docker login or pull). The fallback is not repeated here because a knob default must carry a value, not shell text."
+}

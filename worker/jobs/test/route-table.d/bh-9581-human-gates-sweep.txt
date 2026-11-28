@@ -1,0 +1,4 @@
+# HUMAN GATE SWEEP (BH-9581): default an open defaultable gate at its
+# deadline; mark its ticket comment posted.
+POST /api/human-gates/sweep
+POST /api/human-gates/comment-posted

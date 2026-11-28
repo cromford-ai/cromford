@@ -6,17 +6,22 @@
 # tests/dequeue-watch.bh-3719-test.sh does (see that file and the fixture header
 # for the stubs and the ordered $F/requests.log).
 #
-#   D1      no DEQUEUE_WATCH_ACT in env -> WOULD_FIX_ROUND, no action, acted=0 would=1
-#   D1-seed the schema seeds the knob at 0 (OR IGNORE), the registry defaults agree
-#   D2      DEQUEUE_WATCH_OBSERVE_TICKS=3 -> one observe report after tick 3, none
+#   D1      no DEQUEUE_WATCH_ACT in env -> it ACTS (BH-9557: no shadow phase),
+#           acted=1 would=0, no WOULD_ line; D1-obs: an operator's
+#           DEQUEUE_WATCH_ACT=0 -> WOULD_FIX_ROUND, no action, acted=0 would=1;
+#           D1-outage: no settings answer and no cache -> observe, one warn
+#           dqw-settings-unread, err=settings-unread (never act on a read failure)
+#   D1-seed the 0002 seed (0, OR IGNORE) is moved to 1 by the BH-9557 fragment
+#           only while it is still the seed's; the registry default is 1
+#   D2      DEQUEUE_WATCH_ACT=0, DEQUEUE_WATCH_OBSERVE_TICKS=3 -> one observe report after tick 3, none
 #           after tick 5, never a settings write; D2-act: ACT=1 keeps no counter
-#   D3      DEQUEUE_WATCH_OBSERVE_TICKS=abc -> a note, 12, the tick still counted
+#   D3      DEQUEUE_WATCH_ACT=0, DEQUEUE_WATCH_OBSERVE_TICKS=abc -> a note, 12, the tick still counted
 #   O1      same head, a new run failing another class -> gathered, classified, claimed
 #   O2      ... with that claim unread past the window -> paged, NOT resolved off run 5001's
 #           row; tick 3 (run 5002 classified, no row of its class) gathers and claims it
 #   O3      the same run again -> already-owned (rule-break/fix-round, run 5001), no reads
-#   O4      dark, the same run again -> the observe row owns it, no reads
-#   O5      dark tick, then DEQUEUE_WATCH_ACT=1 -> the observe row is taken over
+#   O4      dark (DEQUEUE_WATCH_ACT=0), the same run again -> the observe row owns it, no reads
+#   O5      dark tick (DEQUEUE_WATCH_ACT=0), then DEQUEUE_WATCH_ACT=1 -> the observe row is taken over
 #   O6      run classified bystander + a live stale-status row -> already-owned
 #           (stale-status/lead-request), no reads; O6-neg: bystander + only a
 #           rule-break row -> not owned, gathered again
@@ -105,6 +110,9 @@ base() {       # base <case> — PR 101 of a batch of one, a rule break on run 5
   files 101 "$FX/pr-files-101.json"
   echo MERGE > "$F/verdict"
   echo '{"statuses":[{"context":"lead-verdict","state":"success"}]}' | rest "repos/$SLUG/commits/$HEAD/status"
+  # BH-9557: a settings answer this tick with no operator row, so the lane runs
+  # on its defaults. With no answer and no cache it must not act (D1-outage).
+  jq -n --argjson fa "$(date -u +%s)" '{fetched_at: $fa, values: {}, seeded: {}}' > "$H/state/settings-cache.json"
 }
 # run5002 <age_s> — PR 101's newest payload is run 5002 on the SAME head,
 # failing a semantic test (a different class from run 5001's rule break).
@@ -133,30 +141,54 @@ run_lane() {
 }
 reports() { grep -c -- '--id observe-report:dequeue-watch' "$REQ" 2>/dev/null || true; }
 
-# ── D1: no knob in env -> observe only ───────────────────────────────────────
+# ── D1: no knob in env -> it acts (BH-9557) ──────────────────────────────────
 base D1
 run_lane
+eq "fix-round POSTs with no knob" "$(cnt 'JOBS POST /api/fix-rounds')" 1
+eq "WOULD_ lines with no knob" "$(grep -c WOULD_ "$LOG")" 0
+eq "fix-round claims" "$(grep -F 'actions/claim' "$REQ" | grep -cF '"action":"fix-round"')" 1
+lastsum | grep -qE ' acted=1 would=0 ' && ok || bad "summary '$(lastsum)' should say acted=1 would=0"
+
+# ── D1-outage: no settings answer and no cache -> it does not act (BH-9557) ──
+base D1-outage
+scratch_rm "$H/state" || exit 1
+mkdir -p "$H/state/merge-conductor"
+run_lane
+eq "fix-round POSTs on a settings outage" "$(cnt 'JOBS POST /api/fix-rounds')" 0
+has "observe on a settings outage" WOULD_FIX_ROUND
+eq "settings-unread warns" "$(cnt 'SCRIPT lane-alert.sh --severity warn --id dqw-settings-unread dequeue-watch')" 1
+lastsum | grep -qE ' acted=0 would=1 .*err=settings-unread' && ok || bad "summary '$(lastsum)' should say acted=0 would=1 err=settings-unread"
+
+# ── D1-obs: an operator's 0 -> observe only ──────────────────────────────────
+base D1-obs
+run_lane DEQUEUE_WATCH_ACT=0
 has "observe" WOULD_FIX_ROUND
 eq "fix-round POSTs" "$(cnt 'JOBS POST /api/fix-rounds')" 0
 eq "requeues" "$(cnt 'FN mc_requeue_mergify')" 0
 eq "observe claims" "$(grep -F 'actions/claim' "$REQ" | grep -cF '"action":"observe"')" 1
 lastsum | grep -qE ' acted=0 would=1 ' && ok || bad "summary '$(lastsum)' should say acted=0 would=1"
 
-# ── D1-seed: the knob ships at 0 in the schema seed and the registry ─────────
+# ── D1-seed: BH-9557 moves the untouched seed to 1; the registry agrees ──────
+# The 0002 seed row stays '0' (fragments are not rewritten); the BH-9557
+# fragment's guarded upsert moves it only while actor is 'seed' and value '0'.
+# tests/mc/dequeue-requeue.bh-9557-test.sh R-SEED applies both in SQLite.
 CASE=D1-seed
 seeds=$(grep -E "^INSERT OR IGNORE INTO settings" -A1 "$DIR/worker/jobs/schema.sql" | grep -F "'lane.dequeue-watch.dequeue_watch_act'")
-eq "dequeue_watch_act seeds (INSERT OR IGNORE)" "$(printf '%s' "$seeds" | grep -c .)" 1
-eq "dequeue_watch_act mentions in schema.sql" "$(grep -cF "'lane.dequeue-watch.dequeue_watch_act'" "$DIR/worker/jobs/schema.sql")" 1
-grep -qF "('lane.dequeue-watch.dequeue_watch_act','0'," <<<"$seeds" && ok || bad "the seed value is not '0': $seeds"
+eq "dequeue_watch_act seeds (INSERT OR IGNORE)" "$(printf '%s' "$seeds" | grep -c .)" 2
+eq "dequeue_watch_act mentions in schema.sql" "$(grep -cF "'lane.dequeue-watch.dequeue_watch_act'" "$DIR/worker/jobs/schema.sql")" 2
+grep -qF "('lane.dequeue-watch.dequeue_watch_act','0'," <<<"$seeds" && ok || bad "the 0002 seed value is not '0': $seeds"
+grep -qF "('lane.dequeue-watch.dequeue_watch_act','1'," <<<"$seeds" && ok || bad "no BH-9557 seed at '1': $seeds"
+grep -A2 -F "('lane.dequeue-watch.dequeue_watch_act','1'," "$DIR/worker/jobs/schema.sql" | grep -qF "WHERE settings.actor = 'seed' AND settings.value = '0';" \
+  && ok || bad "the BH-9557 upsert is not guarded to an untouched seed row"
 REG="$DIR/catalog/lanes.d/dequeue-watch.json"
-eq "registry DEQUEUE_WATCH_ACT default" "$(jq -r '.knobs[] | select(.env == "DEQUEUE_WATCH_ACT") | .default' "$REG")" 0
+eq "registry DEQUEUE_WATCH_ACT default" "$(jq -r '.knobs[] | select(.env == "DEQUEUE_WATCH_ACT") | .default' "$REG")" 1
 eq "registry DEQUEUE_WATCH_OBSERVE_TICKS default" "$(jq -r '.knobs[] | select(.env == "DEQUEUE_WATCH_OBSERVE_TICKS") | .default' "$REG")" 12
 eq "registry DEQUEUE_WATCH_TICK_TIMEOUT_S settable" "$(jq -r '.knobs[] | select(.env == "DEQUEUE_WATCH_TICK_TIMEOUT_S") | .settable' "$REG")" false
 
 # ── D2: one observe report after N ticks, never a second, never a flip ────────
 base D2
 for i in 1 2 3 4 5; do
-  run_lane DEQUEUE_WATCH_OBSERVE_TICKS=3
+  run_lane DEQUEUE_WATCH_ACT=0 DEQUEUE_WATCH_OBSERVE_TICKS=3
   case "$i" in
     1|2) eq "reports after tick $i" "$(reports)" 0 ;;
     3)   eq "reports after tick 3" "$(reports)" 1 ;;
@@ -178,7 +210,7 @@ eq "reports from an acting tick" "$(reports)" 0
 
 # ── D3: a junk tick count falls back to 12, says so, and still counts ───────
 base D3
-run_lane DEQUEUE_WATCH_OBSERVE_TICKS=abc
+run_lane DEQUEUE_WATCH_ACT=0 DEQUEUE_WATCH_OBSERVE_TICKS=abc
 has "junk knob" "DEQUEUE_WATCH_OBSERVE_TICKS='abc' is not a positive integer, using 12"
 eq "observe ticks counted" "$(jq -r .ticks "$H/state/observe-report/dequeue-watch.json" 2>/dev/null)" 1
 eq "reports on tick 1 of 12" "$(reports)" 0
@@ -224,16 +256,16 @@ eq "tick 2 pull-files reads" "$(cnt '/files?per_page=100')" 0
 
 # ── O4: dark, the same run again -> the observe row owns it, nothing re-read ─
 base O4
-run_lane
+run_lane DEQUEUE_WATCH_ACT=0
 : > "$REQ"
-run_lane
+run_lane DEQUEUE_WATCH_ACT=0
 has "dark same run" "already-owned (rule-break/observe, run 5001)"
 eq "dark tick 2 claims" "$(cnt 'actions/claim')" 0
 eq "dark tick 2 pull-files reads" "$(cnt '/files?per_page=100')" 0
 
 # ── O5: flipped to 1 -> the observe row is NOT owning; the lane takes it over ─
 base O5
-run_lane
+run_lane DEQUEUE_WATCH_ACT=0
 : > "$REQ"
 run_lane DEQUEUE_WATCH_ACT=1
 has "flip" "observe row taken over for fix-round"

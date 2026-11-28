@@ -3,6 +3,19 @@
 # (the driver keeps its inline copy until BH-479.4); defines functions only,
 # nothing runs on source. rt_gate_consume is real from BH-479.0 — shards and
 # launch both need it, so it lives in the contract.
+
+# BH-10303: the TICK-STEPS clock (bin/lib/tick-steps.sh). This stage file is the
+# one the driver gets it from, so it is sourced here, at source time; it defines
+# functions only. No lib on the box = no-op marks and no line.
+# shellcheck source=bin/lib/tick-steps.sh
+for _RTG_P in "$(dirname "${BASH_SOURCE[0]}")/../tick-steps.sh" ${HARNESS:+"$HARNESS/bin/lib/tick-steps.sh"}; do
+  # shellcheck source=/dev/null
+  [ -r "$_RTG_P" ] && { . "$_RTG_P"; break; }
+done
+unset _RTG_P
+declare -F tick_steps_begin >/dev/null 2>&1 || tick_steps_begin() { :; }
+declare -F tick_step >/dev/null 2>&1 || tick_step() { :; }
+
 rt_gate() {
 # HOTFIX INTAKE FIRST (BH-7117): open ai-build + hotfix issues are offered to
 # bin/launch-fastpath.sh before the reconciler, the cost gate and every SKIP or
@@ -49,12 +62,14 @@ command -v triage_hot_intake >/dev/null 2>&1 && triage_hot_intake
 [ -x "$HARNESS/bin/gate-release.sh" ] && "$HARNESS/bin/gate-release.sh" "$PROJECT" >/dev/null 2>&1 || true
 
 rt_gate_pat_note_alert
+tick_step gate  # BH-10303: the free pre-gate work ends here
 # Deterministic gate (cost lever): skip the LLM session when nothing changed.
 # Fail-open — any gate uncertainty runs the session.
 GATE_DECISION=$("$HARNESS/bin/triage-gate.sh" "$PROJECT" 2>>"$ALERTS" || echo "RUN gate-error")
 # Starved-ready alarm (BH-3970): free, deterministic, on every tick before a SKIP
 # exits — a ready ticket nothing owns is exactly what a no-change tick hides.
 [ -r "$HARNESS/bin/lib/starved-ready.sh" ] && ( . "$HARNESS/bin/lib/starved-ready.sh" && starved_ready_check "$HARNESS" "$PROJECT" ) >/dev/null 2>&1 || true
+tick_step board_read  # BH-10303: triage-gate.sh + starved-ready
 # >>> triage preconditions (P2, 2026-09-25) — health + per-project throttle,
 # bin/lib/triage-throttle.sh. The gate's answer feeds the board-fetch streak on
 # EVERY tick (a SKIP no-change is a board read that worked), and a RUN that

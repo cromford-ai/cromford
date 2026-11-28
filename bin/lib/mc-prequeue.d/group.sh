@@ -146,7 +146,7 @@ pq_group_join() {
   w=$(pq_knob MC_PREQUEUE_GIT_LOCK_WAIT_S)
   out=$( {
     flock -n 9 || exit 3
-    [ -n "$(pq_cache_get "$path")" ] && exit 3
+    [ -n "$(pq_cache_get "$path")" ] && ! pq_cnr_stale "$path" && exit 3
     flock -w "$w" 8 || exit 3
     max=$(pq_knob MC_PREQUEUE_GROUP_MAX); tick="${MC_TICK_ID:--}"; g=""; n=0
     share=$(pq_knob MC_PREQUEUE_GROUP_SHARE_S); now=$(date +%s)
@@ -253,8 +253,11 @@ pq_group_flush() {
       printf '%s\n' "${mem[@]}" | cut -d' ' -f1,2 | _pq_gwrite "${f%.open}.refused" "refused $oat $tk $m" && rm -f "$f"
       mc_log "PREQUEUE group-refused $slug main=${m:0:12} group=$gid n=${#mem[@]} prs=$prs"
       if [ -x "$MC_H/bin/lane-alert.sh" ]; then
+        # BH-9919: the members' could-not-run records hold them (MC_PREQUEUE_CNR_HOLD).
+        gt="enqueued without it, the batch is the backstop"
+        declare -F pq_cnr_word >/dev/null && [ "$(pq_cnr_word)" = hold ] && gt="held, not queue-ready; asked again when main moves"
         "$MC_H/bin/lane-alert.sh" --severity warn merge-conductor \
-          "$slug prequeue group $gid on main ${m:0:12} could not be dispatched (group-dispatch-refused) for $prs: enqueued without it, the batch is the backstop" >/dev/null 2>&1 || true
+          "$slug prequeue group $gid on main ${m:0:12} could not be dispatched (group-dispatch-refused) for $prs: $gt" >/dev/null 2>&1 || true
       fi
     done
     exit 0

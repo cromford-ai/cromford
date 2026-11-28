@@ -138,7 +138,7 @@ trk_gh_issue_page() {
 # 1 on a bad slug or page number.
 trk_gh_open_issue_page() {
   [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] || return 1
-  gh_rest GET "repos/$TRK_SLUG/issues" -f state=open -F per_page=100 -F "page=$1"
+  GH_REASON=backstop gh_rest GET "repos/$TRK_SLUG/issues" -f state=open -F per_page=100 -F "page=$1"
 }
 
 # trk_gh_comments_page <n> <page> — one raw page (per_page=100) of issue <n>'s
@@ -148,6 +148,16 @@ trk_gh_open_issue_page() {
 trk_gh_comments_page() {
   _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || return 1
   gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?per_page=100&page=$2"
+}
+
+# trk_gh_comments_since <n> <since-iso> — one raw page (per_page=100) of issue
+# <n>'s comments made or edited at or after <since-iso> (GitHub's own `since`
+# filter), exactly as gh_rest answers it, for bin/human-gate-sweep.sh's reply
+# and done-step reads (BH-9581). rc as gh_rest; 1 on a bad slug, number or
+# timestamp.
+trk_gh_comments_since() {
+  _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[0-9][0-9TZ:.+-]*$ ]] || return 1
+  gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?since=$2&per_page=100"
 }
 
 # trk_gh_search_issues <q> — one raw page (per_page=100) of GET search/issues

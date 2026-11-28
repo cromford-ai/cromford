@@ -1,0 +1,12 @@
+# tests/mc/expected-map.d/BH-9581.tsv — BH-9581 (BH-9559 part B): the
+# conductor asks a human gate where a park is made. mc_transition (settle)
+# calls mc_human_gate_ask; the file, reason, close, close-pending, retry and
+# note helpers live beside it in settle.sh. origin=lib because all seven are
+# new module functions.
+settle	mc_human_gate_file	lib
+settle	mc_human_gate_reason	lib
+settle	mc_human_gate_ask	lib
+settle	mc_human_gate_close	lib
+settle	mc_human_gate_close_pending	lib
+settle	mc_human_gate_retry	lib
+settle	mc_human_gate_note	lib

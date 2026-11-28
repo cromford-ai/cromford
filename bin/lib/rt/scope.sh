@@ -87,7 +87,18 @@ for _RTS_P in "$(dirname "${BASH_SOURCE[0]}")/../inapp-deps.sh" ${_RTS_R:+"$_RTS
   # shellcheck source=/dev/null
   [ -r "$_RTS_P" ] && { . "$_RTS_P"; break; }
 done
+unset _RTS_P
+# BH-10303: the in-app advance skip (tas_run). No lib = both lanes run on every
+# call, exactly as before. tick_step is bin/lib/tick-steps.sh's mark, sourced by
+# bin/lib/rt/gate.sh; a caller that sources this file alone gets the no-op.
+# shellcheck source=bin/lib/triage-advance-skip.sh
+for _RTS_P in "$(dirname "${BASH_SOURCE[0]}")/../triage-advance-skip.sh" ${_RTS_R:+"$_RTS_R/bin/lib/triage-advance-skip.sh"}; do
+  # shellcheck source=/dev/null
+  [ -r "$_RTS_P" ] && { . "$_RTS_P"; break; }
+done
 unset _RTS_P _RTS_R
+declare -F tas_run >/dev/null 2>&1 || tas_run() { shift 2; TAS_RAN=1; "$@"; }
+declare -F tick_step >/dev/null 2>&1 || tick_step() { :; }
 command -v rq_lines >/dev/null 2>&1 || rq_lines() {
   local r="${1:-${HARNESS:-${H:-}}}"
   [ -n "$r" ] || return 0
@@ -136,9 +147,22 @@ inapp_released_lines() {
   # child reaching `done` lets the parent close below in this same tick. Its
   # stdout is dropped: the moves are board changes the next fingerprint carries,
   # and the lane writes its own MERGED_ADVANCE line. Silent with no in-app env.
-  [ -x "$HARNESS/bin/merged-ticket-advance.sh" ] && "$HARNESS/bin/merged-ticket-advance.sh" "$PROJECT" --cooled >/dev/null 2>&1 || true
+  # BH-10303: each lane goes through tas_run (bin/lib/triage-advance-skip.sh),
+  # which skips it when the board fingerprint and the closed-PR list are those
+  # of its last real run. A skipped lane leaves no TICK-STEPS field.
+  tick_step scope
+  if [ -x "$HARNESS/bin/merged-ticket-advance.sh" ]; then
+    TAS_RAN=1
+    tas_run merged-advance "$HARNESS/state/merged-advance-$PROJECT.last" \
+      "$HARNESS/bin/merged-ticket-advance.sh" "$PROJECT" --cooled >/dev/null 2>&1 || true
+    [ "$TAS_RAN" = 1 ] && tick_step merged_ticket_advance
+  fi
   if [ -x "$HARNESS/bin/decompose-parent-close.sh" ]; then
-    closed=$("$HARNESS/bin/decompose-parent-close.sh" "$PROJECT" --cooled 2>/dev/null) || closed=""
+    # A subshell: the mark is made inside it (it appends to the marks file) and
+    # the subshell exits with the lane's rc, so `|| closed=""` reads as before.
+    closed=$(tas_run parent-close "$HARNESS/state/parent-close-$PROJECT.last" \
+               "$HARNESS/bin/decompose-parent-close.sh" "$PROJECT" --cooled 2>/dev/null
+             _rc=$?; [ "$TAS_RAN" = 1 ] && tick_step parent_close; exit "$_rc") || closed=""
     closed=$(printf '%s' "$closed" | tr '\n' ' ' | sed 's/  */ /g; s/ *$//')
     # NOT scope. The status move it made is a board change the NEXT fingerprint
     # diff carries; what belongs here is this tick's own record that it happened.
@@ -348,6 +372,7 @@ Launch rule: launch the WAVE 1 keys whose own gating conditions hold, first. Do 
   fi
 fi
 # <<< overlap schedule feed
+tick_step overlap_schedule  # BH-10303 TICK-STEPS boundary (bin/lib/tick-steps.sh)
 
 case "$GATE_REASON" in
   board-changed|event-wake|split-ready|gate-reoffer|inapp-deps-ready)

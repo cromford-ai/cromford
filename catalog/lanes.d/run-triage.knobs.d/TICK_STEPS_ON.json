@@ -1,0 +1,11 @@
+{
+  "env": "TICK_STEPS_ON",
+  "read_in": "bin/lib/tick-steps.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-10303: 1 = every triage tick that took the project lock writes one line to logs/<project>.log: `TICK-STEPS <project> total=<s> <step>=<s> ... rest=<s>`, one field per step that ran, in the order it first ran, seconds with one decimal; the fields sum to total. 0 = no line, no marks file. Code fallback 1 in tick_steps_begin. Per-project row: lane.run-triage.<project>.tick_steps_on."
+}

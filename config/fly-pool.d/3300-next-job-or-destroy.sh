@@ -497,7 +497,7 @@ pool_job_stamp_done() {
 # POOL_SPAWN_CAP_PER_KEY. The row's reason names the cap, never GATE_RED or
 # EXECUTE_EMPTY.
 pool_stage_reoffer() {
-  local word stage="" brief="" meta why
+  local word stage="" brief="" meta why PCF_DIRECTIVE="" PCF_ACTION=""
   case "$RLINE" in
     "PLANNED stage=plan"*) word=PLANNED; stage=execute ;;
     # A cap after the plan re-offers as execute: pool-stage.sh published the
@@ -518,6 +518,10 @@ pool_stage_reoffer() {
     local bb="${POOL_CAP_BRIEF_BYTES:-1500}"; [[ "$bb" =~ ^[0-9]+$ ]] || bb=1500
     brief=$(head -c "$bb" "$LOCAL/brief.md" 2>/dev/null)
     why="cap: $(head -1 "$LOCAL/RESULT" | head -c 100)"
+    # BH-9778: a round with no new work goes forward (fragment 3350). The
+    # directive leads cap_brief, outside the byte cut.
+    command -v pool_cap_forward >/dev/null 2>&1 && pool_cap_forward "$RLINE" "$LOCAL/brief.md"
+    [ -z "$PCF_DIRECTIVE" ] || brief="$PCF_DIRECTIVE"$'\n'"$brief"
   else
     command -v pool_spawn_cap_unrecord >/dev/null 2>&1 && pool_spawn_cap_unrecord "$KEY" "${SPAWNCAPTS:-}"
     why="stage hand-off: plan done on $MID, re-offered as execute"
@@ -544,6 +548,7 @@ pool_stage_reoffer() {
       say "$word $KEY: the queue file was not written (queue_row_job_file failed) — the row is requeued"
     fi
     say "$word $KEY on $MID: $why — requeued, attempt $ATT, deferrals ${DEFC:-0} and deaths ${DTHS:-0} unchanged"
+    [ -z "${PCF_DIRECTIVE:-}" ] || say "CAP FORWARD $KEY: no new work since the round before — the head goes to the gate stage, no execute round offered"
     "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$P" --arg k "$KEY" --arg r "$(head -c 120 "$LOCAL/RESULT")" --arg s "pool_$(printf '%s' "$word" | tr '[:upper:]' '[:lower:]')" '{kind:"build",project:$p,ticket_key:$k,stage:$s,detail:$r}')" >/dev/null 2>&1 || true
   else
     say "$word $KEY on $MID: abandoned by an operator, not requeued"
@@ -551,3 +556,4 @@ pool_stage_reoffer() {
   return 0
 }
 # <<< pool stage hand-off and soft cap
+

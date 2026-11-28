@@ -227,11 +227,19 @@ done
 if [ -n "$BASEREF" ]; then
   B="$T/base"; mkdir -p "$B/bin"
   git -C "$DIR" show "$BASEREF:bin/check-migration-appliable.sh" > "$B/bin/check-migration-appliable.sh" && chmod +x "$B/bin/check-migration-appliable.sh"
+  # The base classifier sources bin/lib/contract-change.sh (and its siblings)
+  # from beside itself, as the real one does (BH-10605). Copied alone it
+  # prints no contract-change hint. A lib absent at the base ref is skipped.
+  mkdir -p "$B/bin/lib"
+  for l in contract-change.sh migrations-glob.sh migration-files.sh migrate-ts-ddl.sh; do
+    git -C "$DIR" cat-file -e "$BASEREF:bin/lib/$l" 2>/dev/null && git -C "$DIR" show "$BASEREF:bin/lib/$l" > "$B/bin/lib/$l"
+  done
   # BH-9929 adds one `<file>: contract-change: ...` hint line after a FLAGGED
   # non-additive statement (no FLAGGED word, same rc). Until the base
   # classifier carries that hint, the hint lines are compared on their own
-  # (below) and left out of the byte comparison. Once the base has the hint,
-  # the comparison is full bytes again.
+  # (below) and left out of the byte comparison. Once the base has the hint
+  # (its lib is installed above), the hint lines are in both outputs and the
+  # comparison is full bytes.
   BASE_HINT=0; grep -q 'cc_hint' "$B/bin/check-migration-appliable.sh" && BASE_HINT=1
   for f in "$S"/*.sql ALL; do
     if [ "$f" = ALL ]; then set -- "$S"/*.sql; else set -- "$f"; fi

@@ -18,7 +18,7 @@
 #        members dispatch per head next
 #   G6   an open group of another tick: abandoned, 0 dispatch
 #   G7   the group dispatch is refused: each member could-not-run alerted,
-#        exactly 1 alert, .refused; each member proceeds next
+#        exactly 1 alert, .refused; each member holds next (BH-9919)
 #   G8   one gate job concluded failure: that head could-not-run (1 alert),
 #        the other 4 keep their verdicts
 #   G9   MC_PREQUEUE_GROUP_MAX=2, 5 heads: 3 group runs of 2, 2 and 1
@@ -249,7 +249,8 @@ done
   || bad "G7: exactly 1 alert naming the group and its PRs ($(cat "$C/alerts"))"
 [ "$(ls "$C/state/prequeue/groups/"*.refused 2>/dev/null | wc -l)" = 1 ] && ok || bad "G7: a .refused file ($(ls "$C/state/prequeue/groups/"))"
 grep -q 'PREQUEUE group-dispatch' "$C/log" && bad "G7: no group-dispatch line on a refusal" || ok
-[ "$(awk '{print $2}' "$C/words2" | sort -u)" = proceed ] && ok || bad "G7: each member proceeds next ($(cat "$C/words2"))"
+# TEST-CHANGE (BH-9919): a could-not-run record is not a pass, so each member holds next.
+[ "$(awk '{print $2}' "$C/words2" | sort -u)" = hold ] && ok || bad "G7: each member holds next ($(cat "$C/words2"))"
 [ "$(nperhead "$C")" = 0 ] && ok || bad "G7: no per-head dispatch after the refusal ($(cat "$C/gh.log"))"
 
 # ============================================================================
@@ -259,7 +260,8 @@ grep -q 'PREQUEUE group-dispatch' "$C/log" && bad "G7: no group-dispatch line on
 g2_land "$T/g8" 8 904
 ( TICK=t2 load g8 8; for i in 1 2 3 4 5; do gate $((100 + i)) "$(hd 8 "$i")"; done > "$C/words2" )
 C="$T/g8"
-[ "$(cat "$C/words2" | tr '\n' '|')" = "101 proceed |102 proceed |103 red tests/x.sh|104 proceed |105 proceed |" ] && ok || bad "G8: #104 proceeds (could-not-run), the rest keep theirs ($(tr '\n' '|' < "$C/words2"))"
+# TEST-CHANGE (BH-9919): #104's could-not-run holds; the rest keep theirs.
+[ "$(cat "$C/words2" | tr '\n' '|')" = "101 proceed |102 proceed |103 red tests/x.sh|104 hold |105 proceed |" ] && ok || bad "G8: #104 holds (could-not-run), the rest keep theirs ($(tr '\n' '|' < "$C/words2"))"
 case "$(entry "$C" 104 "$(hd 8 4)")" in "could-not-run "*" annotation-count-0 alerted"*) ok ;; *) bad "G8: #104 could-not-run annotation-count-0 (got '$(entry "$C" 104 "$(hd 8 4)")')" ;; esac
 [ "$(grep -c . "$C/alerts")" = 1 ] && grep -q "#104 prequeue gate could-not-run on head $(hd 8 4 | cut -c1-12)" "$C/alerts" && ok || bad "G8: one alert, for #104 ($(cat "$C/alerts"))"
 [ "$(grep -c '/annotations' "$C/reads")" = 4 ] && ok || bad "G8: a failed job's annotations are not read ($(grep -c /annotations "$C/reads"))"
@@ -420,7 +422,8 @@ ann "$C" 902 "green main=$(mn 99) head=$(hd 15 2) suites="
 ann "$C" 903 "green main=$M head=$(hd 15 3) suites=" "red main=$M head=$(hd 15 3) suites=tests/c.sh"
 ann "$C" 904 "red main=$M head=$(hd 15 4) suites="
 ( TICK=t3 load g15 15; for i in 1 2 3 4; do gate $((100 + i)) "$(hd 15 "$i")"; done > "$C/words2" )
-[ "$(cat "$C/words2" | tr '\n' '|')" = "101 proceed |102 proceed |103 proceed |104 proceed |" ] && ok || bad "G15: no red is cross-assigned ($(tr '\n' '|' < "$C/words2"))"
+# TEST-CHANGE (BH-9919): #102-#104 are could-not-run, which holds; #101 keeps its green.
+[ "$(cat "$C/words2" | tr '\n' '|')" = "101 proceed |102 hold |103 hold |104 hold |" ] && ok || bad "G15: no red is cross-assigned ($(tr '\n' '|' < "$C/words2"))"
 case "$(entry "$C" 101 "$(hd 15 1)")" in "green "*) ok ;; *) bad "G15: #101 keeps its own green, the unknown head's red is ignored (got '$(entry "$C" 101 "$(hd 15 1)")')" ;; esac
 case "$(entry "$C" 102 "$(hd 15 2)")" in "could-not-run "*" stale-main alerted"*) ok ;; *) bad "G15: #102 main mismatch (got '$(entry "$C" 102 "$(hd 15 2)")')" ;; esac
 case "$(entry "$C" 103 "$(hd 15 3)")" in "could-not-run "*" annotation-count-2 alerted"*) ok ;; *) bad "G15: #103 two verdicts (got '$(entry "$C" 103 "$(hd 15 3)")')" ;; esac

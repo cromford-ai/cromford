@@ -1,0 +1,54 @@
+{
+  "libs": [
+    {
+      "id": "plan-steps",
+      "file": "bin/lib/plan-step-limit.sh",
+      "note": "BH-9778 item 4. The time limit of each deterministic step of the plan stage: psl_run (bin/lib/plan-step-limit.sh) runs the step under `timeout -k <PSL_KILL_GRACE_S> <limit>`, writes one `STAGE-TIMING plan.<step>` line, and at the limit writes one pipeline line that names the step and the limit and returns the step's fail-open rc (design collisions: 3 = not checked; plan gate: 124 = no repair; size gate: 124 = not-recorded). bin/lib/rb/plan.sh calls it at the three call sites. 0 = no limit. Applied by psl_run with lib_env_apply plan-steps <project>. Note: docs/notes/2026-11-24-BH-9778-cap-forward.md.",
+      "knobs": [
+        {
+          "env": "PSL_COLLISIONS_S",
+          "type": "int",
+          "default": 900,
+          "min": 0,
+          "max": 14400,
+          "unit": "seconds",
+          "zero_means": "unlimited",
+          "required": true,
+          "note": "The limit of the design-collisions step (bin/plan-collisions.sh). After BH-9944 a run takes minutes; BH-7921's ran 3 h to 4 h 20 min before it. At the limit the step answers rc 3, the existing `not checked` path. Row lib.plan-steps.<project>.psl_collisions_s."
+        },
+        {
+          "env": "PSL_PLAN_GATE_S",
+          "type": "int",
+          "default": 300,
+          "min": 0,
+          "max": 3600,
+          "unit": "seconds",
+          "zero_means": "unlimited",
+          "required": true,
+          "note": "The limit of the plan gate (bin/plan-gate.sh, a local parse of plan.md that runs in seconds). At the limit PG_RC is 124: no repair pass, no refusal. Row lib.plan-steps.<project>.psl_plan_gate_s."
+        },
+        {
+          "env": "PSL_SIZE_GATE_S",
+          "type": "int",
+          "default": 300,
+          "min": 0,
+          "max": 3600,
+          "unit": "seconds",
+          "zero_means": "unlimited",
+          "required": true,
+          "note": "The limit of the size gate (bin/size-gate.sh, a local parse that runs in seconds). At the limit SG_RC is 124: the existing `not-recorded` path. Row lib.plan-steps.<project>.psl_size_gate_s."
+        },
+        {
+          "env": "PSL_KILL_GRACE_S",
+          "type": "int",
+          "default": 10,
+          "min": 1,
+          "max": 300,
+          "unit": "seconds",
+          "required": true,
+          "note": "The grace between the TERM and the KILL when a plan step hits its limit (timeout -k). A step that ignores TERM ends this many seconds after its limit. The code fallback is 10. Row lib.plan-steps.<project>.psl_kill_grace_s."
+        }
+      ]
+    }
+  ]
+}

@@ -382,6 +382,22 @@ newcase a19f; echo box-fixture-2 > "$HARNESS/stub/box"
 out=$(unset -f fix_round_enqueue; ub_act "$(mk fix_round '{"brief":"b"}')" >/dev/null 2>&1; echo "$UB_ACT_OUTCOME $UB_ACT_DETAIL")
 [ "$out" = "failed fix-round-libs-not-loaded" ] && ok || bad "A19f: got '$out'"
 
+# BH-10236: a fix round that goes out is counted. The row (kind `fixround`, the
+# kind the collectors count) is written BEFORE the enqueue; when the row cannot
+# be written, no fix round goes out, so the limit in the rules always counts.
+newcase a19g; echo box-fixture-2 > "$HARNESS/stub/box"
+out=$(pr_attempt_put() { echo "pr_attempt_put $*" >> "$CALLS"; return 0; }
+      ub_act "$(mk fix_round '{"brief":"b"}')" >/dev/null 2>&1; echo "$UB_ACT_OUTCOME $UB_ACT_DETAIL")
+[ "$out" = "done queued job-fixture-1" ] && ok || bad "A19g: got '$out'"
+[ "$(grep '^pr_attempt_put \|^fix_round_enqueue ' "$CALLS" | cut -d' ' -f1 | tr '\n' ' ')" = "pr_attempt_put fix_round_enqueue " ] \
+  && ok || bad "A19g: the attempt row must be written first, then the enqueue: $(cat "$CALLS")"
+grep -qx "pr_attempt_put $SLUG 42 fixround $H42" "$CALLS" && ok || bad "A19g: the row must be <slug> 42 fixround <head>: $(grep '^pr_attempt_put' "$CALLS")"
+newcase a19h; echo box-fixture-2 > "$HARNESS/stub/box"
+out=$(pr_attempt_put() { echo "pr_attempt_put $*" >> "$CALLS"; return 1; }
+      ub_act "$(mk fix_round '{"brief":"b"}')" >/dev/null 2>&1; echo "$UB_ACT_OUTCOME $UB_ACT_DETAIL")
+[ "$out" = "failed attempt-row-not-written" ] && ok || bad "A19h: a fix round that cannot be counted must not go out, got '$out'"
+grep -q '^fix_round_enqueue ' "$CALLS" && bad "A19h: no enqueue without the attempt row" || ok
+
 # ── A20: lead_rerequest ─────────────────────────────────────────────────────
 # TEST-CHANGE BH-8512: a reset is the whole re-request now. The request after
 # it answered 409 on UNIQUE(repo, pr, head_sha) and dropped the notes, so it is

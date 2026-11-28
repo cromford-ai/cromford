@@ -2,7 +2,7 @@
 # bin/gh-ledger-report.sh — BH-4477: which caller spends this box's GitHub REST
 # requests, on which endpoint shape, over the last N hours or minutes.
 #
-#   bin/gh-ledger-report.sh [--last <N>h|<N>m] [--top <N>] [--dir <path>] [--per-merged-pr [--by-repo [--fleet]]]
+#   bin/gh-ledger-report.sh [--last <N>h|<N>m] [--top <N>] [--dir <path>] [--per-merged-pr [--by-repo [--fleet]] | --by-reason]
 #
 #   --last  the window, ending now (default 1h). <N> is a positive integer.
 #   --top   ranked rows to print (default 10, 0 = all). TOTAL always sums all.
@@ -10,6 +10,7 @@
 #   --per-merged-pr  add one line: counted requests / PRs merged in the window.
 #   --by-repo  then one per_merged_pr_repo= line per registry repo.
 #   --fleet    count from the fleet table (D1), not this box's hour files.
+#   --by-reason  spent reads (GET, counted) per lane and reason (column 16).
 #
 # WHY. the operator's 2026-10-04 diagnosis of the hub's gh api volume was done by hand
 # over state/gh-rest-ledger/2026-10-04T19.tsv. bin/gh-quota-report.sh shows the
@@ -26,6 +27,13 @@
 # cache, 000s that never reached GitHub). Rows with fewer than 7 columns are
 # torn appends and are skipped. A swept hour file (older than 48h) is simply
 # absent, so the header names how many hour files were actually read.
+#
+# --by-reason (BH-10352). After the header, `BY_REASON  spent_reads=<n>
+# per_hour=<n>` and `RANK  SPENT  LANE  REASON` rows: GET rows with counted 1
+# in the window, grouped by lane ($2) and reason ($16). `event:<kind>:<id>`
+# folds to `event:<kind>`, so a group is a class, not one wake. A row written
+# before column 16 existed groups as `-`, never as `none`. Not combinable with
+# --per-merged-pr (rc 2).
 #
 # Reads files only: no API call without --per-merged-pr, no write. GH_LEDGER_REPORT_NOW (an epoch) pins
 # the clock for tests.
@@ -79,10 +87,10 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 
 usage() {
-  sed -n '5,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '5,13p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-LAST=1h TOP=10 DIR="" PER_MERGED=0 BY_REPO=0 FLEET=0
+LAST=1h TOP=10 DIR="" PER_MERGED=0 BY_REPO=0 FLEET=0 BY_REASON=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --last) [ $# -ge 2 ] || { usage; exit 2; }; LAST="$2"; shift 2 ;;
@@ -91,12 +99,14 @@ while [ $# -gt 0 ]; do
     --per-merged-pr) PER_MERGED=1; shift ;;
     --by-repo) BY_REPO=1; shift ;;
     --fleet) FLEET=1; shift ;;
+    --by-reason) BY_REASON=1; shift ;;
     -h|--help) usage 2>&1; exit 0 ;;
     *) usage; exit 2 ;;
   esac
 done
 DIR="${DIR:-$H/state/gh-rest-ledger}"
-if { [ "$BY_REPO" = 1 ] && [ "$PER_MERGED" != 1 ]; } || { [ "$FLEET" = 1 ] && [ "$BY_REPO" != 1 ]; }; then
+if { [ "$BY_REPO" = 1 ] && [ "$PER_MERGED" != 1 ]; } || { [ "$FLEET" = 1 ] && [ "$BY_REPO" != 1 ]; } \
+   || { [ "$BY_REASON" = 1 ] && [ "$PER_MERGED" = 1 ]; }; then
   usage; exit 2
 fi
 
@@ -305,6 +315,31 @@ for (( h = SINCE / 3600 * 3600; h <= NOW; h += 3600 )); do
 done
 
 echo "gh-ledger-report: $DIR window $since_iso..$now_iso ($LAST) — ${#files[@]} hour file(s)"
+
+# --by-reason (BH-10352): spent reads per lane x reason, then exit.
+if [ "$BY_REASON" = 1 ]; then
+  rgroups=""
+  if [ "${#files[@]}" -gt 0 ]; then
+    rgroups=$(awk -F'\t' -v since="$since_iso" -v now="$now_iso" '
+      NF >= 7 && $1 >= since && $1 <= now && $4 == "GET" && $7 == "1" {
+        r = (NF >= 16 && $16 != "") ? $16 : "-"
+        if (r ~ /^event:[^:]+:/) sub(/:[^:]*$/, "", r)
+        spent[$2 "\t" r]++
+      }
+      END { for (k in spent) printf "%d\t%s\n", spent[k], k }
+    ' "${files[@]}" | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 -k3,3)
+  fi
+  if [ -z "$rgroups" ]; then echo "no spent reads in window"; exit 0; fi
+  printf '%s\n' "$rgroups" | awk -F'\t' -v window="$WINDOW" -v top="$TOP" '
+    { s[NR] = $1; who[NR] = $2; why[NR] = $3; t += $1 }
+    END {
+      printf "BY_REASON  spent_reads=%d  per_hour=%d\n", t, int(t * 3600 / window)
+      printf "%4s  %5s  %-30s  %s\n", "RANK", "SPENT", "LANE", "REASON"
+      for (i = 1; i <= NR && (top == 0 || i <= top); i++)
+        printf "%4d  %5d  %-30s  %s\n", i, s[i], who[i], why[i]
+    }'
+  exit 0
+fi
 
 # One line per caller x endpoint: calls TAB counted TAB caller TAB endpoint,
 # sorted calls desc, then caller, then endpoint, so ties never reorder. A

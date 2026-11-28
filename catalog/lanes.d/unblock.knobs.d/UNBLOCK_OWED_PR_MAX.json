@@ -1,0 +1,12 @@
+{
+  "env": "UNBLOCK_OWED_PR_MAX",
+  "read_in": "bin/lib/unblock/collectors/owed.sh",
+  "type": "int",
+  "default": 30,
+  "min": 1,
+  "max": 100,
+  "unit": "PRs",
+  "zero_means": null,
+  "note": "BH-10236: the open, non-draft fleet PRs outside the queue that the owed collector reads per repo per tick (5 GitHub reads each; there is no skip yet for a PR that did not change). Past it the records carry truncated true. A bad value is the code fallback 30.",
+  "settable": true
+}

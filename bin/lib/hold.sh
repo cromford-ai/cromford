@@ -167,12 +167,45 @@ HOLD_LEAD_RE='\A[ \t\r\n]*(?:HOLD[ \t]*(?:[:—–]|-(?![A-Za-z0-9]))|(?i:hold)[
 #   heading, DIRECTLY over the marker (lifted-by-human-step <at>), or the lift
 #   vocabulary above (RESUME, UNHOLD …: lifted-by-comment). A done lifts only
 #   the marker: a person's HOLD or ABANDON under it still stands, and a done
-#   with no marker beneath it says nothing. A bot's done never releases.
+#   with no marker beneath it says nothing. A bot's done never releases,
+#   except a gate answer's tagged done from our own App (BH-9581, below).
 #   Only comments are read for either: a title or a body describing the
 #   feature quotes both words all the time.
 HOLD_NEEDS_HUMAN_RE='(?m)^NEEDS-HUMAN:[ \t]*\S'
 HOLD_HUMAN_DONE_RE='(?m)^(HUMAN-STEP-DONE:|##[ \t]+Hub probe\b.*\bPASS\b)'
 HOLD_NH_TAG_RE='<!--[ \t]*nh-fp:[0-9a-f]+[ \t]*-->'
+# A GATE ANSWER'S DONE (BH-9581). A person who answers a needs-human gate
+# `done: <what>` on the console or the thread makes hgr_needs_human
+# (bin/lib/human-gate-release.d/needs-human.sh) post ONE comment as the App:
+# first line `HUMAN-STEP-DONE: <what>`, last line `<!-- hg-done:g-<id> -->`.
+# That bot comment is heard as a done ONLY when all three hold: the comment
+# OPENS with `HUMAN-STEP-DONE:`, it carries this tag, and its author is an App
+# in HARNESS_SELF_APPS (bin/lib/harness-self.sh hs_ours). A third-party bot, an
+# untagged App done or a quoted done stays dropped, as every other bot comment
+# is. An empty list hears none (fail closed). The list is read only when the
+# thread holds the text `hg-done:`, so an ordinary thread costs nothing.
+HOLD_HG_DONE_TAG_RE='<!--[ \t]*hg-done:g-[0-9]+[ \t]*-->'
+HOLD_HG_DONE_FIRST_RE='\A[ \t\r\n]*HUMAN-STEP-DONE:'
+export HOLD_HG_DONE_TAG_RE HOLD_HG_DONE_FIRST_RE
+
+# hold__self_load <comments-json>: when the thread holds `hg-done:`, source
+# bin/lib/harness-self.sh once per shell (in THIS shell, never in a $( )
+# subshell, so HARNESS_SELF_JQ_DEF reaches the caller) and set HOLD__APPS to
+# the HARNESS_SELF_APPS JSON array. Otherwise, or when it does not load,
+# HOLD__APPS is `[]`.
+hold__self_load() {
+  HOLD__APPS='[]'
+  case "${1:-}" in *hg-done:*) ;; *) return 0 ;; esac
+  if ! command -v harness_self_apps_json >/dev/null 2>&1; then
+    # shellcheck source=bin/lib/harness-self.sh
+    . "${BASH_SOURCE[0]%/*}/harness-self.sh" >/dev/null 2>&1 || return 0
+  fi
+  command -v harness_self_apps_json >/dev/null 2>&1 || return 0
+  HOLD__APPS=$(harness_self_apps_json 2>/dev/null)
+  printf '%s' "$HOLD__APPS" | jq -e 'type=="array"' >/dev/null 2>&1 || HOLD__APPS='[]'
+}
+# The jq def of hs_ours when harness-self.sh did not load: nothing is ours.
+HOLD__NOT_OURS_DEF='def hs_ours($apps): false;'
 # A PERSON HAS TAKEN THE FIX (BH-5125). On 2026-10-07 triage skipped #5022 four
 # ticks running with "fix round … is already in progress (orchestrator/operator)":
 # the operator had posted a narrowing comment, which was DIRECTION for the next agent
@@ -315,7 +348,7 @@ HOLD__JQ_DEFS='
 #   ABSENT IS NOT CLEAR (D11). An issue object that does not parse, or that
 #   carries no `state` at all, is UNREADABLE — never defaulted into an answer.
 hold_classify() {
-  local ij cj out
+  local ij cj out apps selfdef
   ij=$(hold__read "${1:-}")
   cj=$(hold__read "${2:-}")
   [ -n "$cj" ] || cj='[]'
@@ -325,6 +358,9 @@ hold_classify() {
     || { printf 'unreadable\tthe issue json carries no state field\n'; return 2; }
   printf '%s' "$cj" | jq -e 'type=="array"' >/dev/null 2>&1 \
     || { printf 'unreadable\tthe comments json did not parse as an array\n'; return 2; }
+  hold__self_load "$cj"; apps=$HOLD__APPS
+  selfdef=${HARNESS_SELF_JQ_DEF:-$HOLD__NOT_OURS_DEF}
+  [ "$apps" = '[]' ] && selfdef=$HOLD__NOT_OURS_DEF
   # BOTH DOCUMENTS RIDE IN ON STDIN, and that is not a style choice. A thread is
   # unbounded — every what-shipped and adjudication comment this harness posts is
   # 1–3 KB — and `jq --argjson c "$cj"` puts the whole array in ARGV, which Linux
@@ -340,9 +376,14 @@ hold_classify() {
         --arg lead "$HOLD_LIFT_LEAD_RE" --arg holdlead "$HOLD_LEAD_RE" --arg mark "$HOLD_AMBIGUOUS_MARK" \
         --arg nh "$HOLD_NEEDS_HUMAN_RE" --arg hf "$HOLD_HUMAN_FIX_RE" --arg done "$HOLD_HUMAN_DONE_RE" \
         --arg gl "$HOLD_GOLIVE_RE" \
-        --arg nhtag "$HOLD_NH_TAG_RE" "$HOLD__JQ_DEFS"'
+        --arg nhtag "$HOLD_NH_TAG_RE" --arg hgdone "$HOLD_HG_DONE_TAG_RE" --arg hgfirst "$HOLD_HG_DONE_FIRST_RE" \
+        --argjson selfapps "$apps" "$selfdef$HOLD__JQ_DEFS"'
     input as $i
     | input as $c
+    # The REST indexes of the comments our own Apps wrote (BH-9581). Empty on
+    # an ordinary thread ($selfapps is [] unless the thread holds hg-done:).
+    | [ ($c | to_entries[]) | select((.value | type) == "object")
+        | select(.value | hs_ours($selfapps)) | .key ] as $oursi
     | (($i.state // "") | ascii_downcase) as $state
     | [ ($i.labels // [])[] | if type == "object" then (.name // "") else tostring end ] as $labels
     | if $state != "open" then "held\t" + $state
@@ -354,13 +395,15 @@ hold_classify() {
       elif ($labels | index("ai-build")) == null then "held\tlabel-absent"
       else
         # NEWEST FIRST, our own note skipped (thread, HOLD__JQ_DEFS). A bot is
-        # heard only for the tagged marker the placer writes (BH-3443), so the filter
+        # heard only for the tagged marker the placer writes (BH-3443) and for a
+        # gate answer tagged done from our own App (BH-9581), so the filter
         # runs after decide: every other bot comment is dropped, as before — a
         # human-fix from a bot included (BH-5125: only a person takes a fix).
         ( thread($c)
             | map(. + { d: (.body | decide) })
             | map(select(.d != "none"))
-            | map(select((.bot | not) or (.d == "needs-human" and (.body | test($nhtag))) or (.d == "golive" and (.body | test($nhtag))))) ) as $dsall
+            | map(select((.bot | not) or (.d == "needs-human" and (.body | test($nhtag))) or (.d == "golive" and (.body | test($nhtag)))
+                         or (.d == "done" and (.body | test($hgfirst)) and (.body | test($hgdone)) and (.i as $x | $oursi | index($x)) != null))) ) as $dsall
         # THE GO-LIVE STEP IS TRANSPARENT TO THE DECISION (BH-7123 wave B): the
         # thread decides as if its go-live markers were not there ($ds), and only
         # a CLEAR answer is then re-worded to name the newest open step

@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── HUMAN GATE REASK LANE (BH-9581) ──
+# Hourly at :13. Gives each HOLD and undated parked item a human gate with a
+# review date (settings row human_gate.hold_review_days), and at that date
+# asks again once with one ticket comment. It never removes a label. Kill
+# flag: settings row human_gate.reask.enabled. One summary line per tick in
+# logs/human-gate-reask.log.
+# Off: flags/lane-off-human-gate-reask (bin/harness-ctl.sh off human-gate-reask).
+13 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/human-gate-reask.sh >> /root/harness/logs/human-gate-reask-cron.log 2>&1

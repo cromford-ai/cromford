@@ -183,7 +183,7 @@ issue_record_sync() {
   p=0
   while [ "$p" -lt "$pmax" ]; do
     p=$((p + 1))
-    rc=0; gh_rest GET "repos/$repo/issues?state=all&since=$since&sort=updated&direction=asc&per_page=100&page=$p" > "$d/p$p" 2>/dev/null || rc=$?
+    rc=0; GH_REASON=backstop gh_rest GET "repos/$repo/issues?state=all&since=$since&sort=updated&direction=asc&per_page=100&page=$p" > "$d/p$p" 2>/dev/null || rc=$?
     if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$d/p$p" >/dev/null 2>&1; then
       _irr_log "sync $lr due=1 pages=$p items=0 complete=0 rc=${rc/#0/1}"
       rm -rf "$d"; return 1

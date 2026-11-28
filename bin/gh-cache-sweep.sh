@@ -129,7 +129,7 @@ read_list() {
   while [ "$k" -le "$MAXP" ]; do
     rc=0
     REQS=$((REQS + 1))
-    gh_rest GET "$base&page=$k" > "$WORK/page" || rc=$?
+    GH_REASON=backstop gh_rest GET "$base&page=$k" > "$WORK/page" || rc=$?
     if [ "$rc" != 0 ]; then WHY="status=$GH_REST_STATUS reason=${GH_REST_REASON:-rc$rc} page=$k"; return 1; fi
     n=$(jq -e 'if type == "array" then length else error("not an array") end' "$WORK/page" 2>/dev/null) \
       || { WHY="status=$GH_REST_STATUS reason=not-an-array page=$k"; return 1; }

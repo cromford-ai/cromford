@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_MAX_TICKETS",
+  "read_in": "bin/lib/flow-agent/common.sh",
+  "type": "int",
+  "default": 50,
+  "min": 1,
+  "max": 1000,
+  "unit": "tickets",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.3. The per-pass bound on gate evaluations (past it: held:max-tickets) and on the per-ticket reads of flow_trigger and each collect.d collector (past it: the field is unread). Code fallback FA_MAX_TICKETS_DEFAULT (50) in common.sh, with the same value named in trigger.sh and collect.d/*.sh."
+}

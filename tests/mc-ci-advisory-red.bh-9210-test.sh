@@ -97,9 +97,11 @@ EOF
 chmod +x "$A/fakebin/gh"
 PATH="$A/fakebin:$PATH"
 
+export CRG_ONCE_FILE="$A/crg-once.txt"   # TEST-CHANGE (BH-10008): the re-run gate's fallback claim file
 reset() {
   scratch_rm "$FX"; mkdir -p "$FX"; printf 'ci\ne2e-ratchet\n' > "$FX/req"; echo mergify > "$FX/provider"
   : > "$MC_LOG"; rm -f "$LEDGER"; : > "$MC_ATTEMPTS"
+  rm -f "$CRG_ONCE_FILE"   # TEST-CHANGE (BH-10008): the cases re-use run 101 on one head; the gate's once-claim starts empty
   unset MC_CI_ADVISORY_RED MC_CI_JOBS_PAGES_MAX MC_CI_ADVISORY_KEEP_D
 }
 WORD=""

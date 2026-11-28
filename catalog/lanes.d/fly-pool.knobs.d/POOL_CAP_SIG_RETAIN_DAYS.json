@@ -1,0 +1,12 @@
+{
+  "env": "POOL_CAP_SIG_RETAIN_DAYS",
+  "type": "int",
+  "default": 14,
+  "min": 1,
+  "max": 90,
+  "unit": "days",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-9778. The retention of the cap-signature store: rows older than this many days are dropped before each decision (an old round is not a repeat), and a state/pool/<p>/*.cap-sigs file untouched for this many days is deleted by the next capped reap, with one say line that counts them. Per-project row `lane.fly-pool.<project>.pool_cap_sig_retain_days`."
+}

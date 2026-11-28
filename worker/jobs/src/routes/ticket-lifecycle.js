@@ -22,6 +22,17 @@
 // `question` is accepted only with to_phase plan_blocked; every other move
 // clears it to NULL.
 //
+// MERGED AND CLOSED NEED A MERGED PR (BH-8732). A move to merged or closed is
+// 409 {error: "no_merged_pr", current, to, pr} and writes nothing unless `pr`
+// names a pr_records row with state merged whose head_ref names this ticket
+// with the merge conductor's grammar (mergedHeadNames: ticket/<key>,
+// ticket/<key>-r<n>, fix/<key>-..., any `<prefix>/<key>[-...]`) or is a train
+// branch (batch/...). The read is one statement (READ_MERGED_SQL), so a warm
+// move stays 3 statements. It runs after the legality and owner checks, so an
+// illegal move answers as before. lifecycleMove is the one move function: the
+// route, the PR close hook (lib/pr-close-lifecycle.js) and every other
+// in-worker caller go through it.
+//
 // STUCK. One statement per phase that has a threshold, all in one batch. A
 // settings row `lifecycle.stuck.<phase>_min` that is a whole number >= 0 wins;
 // any other value is the code default (lib/lifecycle.js STUCK_DEFAULT_MIN). A
@@ -59,6 +70,31 @@ const HISTORY_LIMIT_DEFAULT = 200;
 const PHASES = new Set(LIFECYCLE_PHASES);
 
 const READ_SQL = "SELECT phase FROM build_queue WHERE project = ?1 AND ticket_key = ?2";
+// ?1 project ?2 ticket_key ?3 pr. The subquery lists the head_ref of every
+// merged pr_records row with that number (one per repo at most), newline
+// joined; mergedHeadNames decides in JS. It is a seek on idx_pr_records_number;
+// `+state` keeps it off the (state, ...) index, which reads every merged PR
+// (test X1 of test/pr-close-lifecycle.bh-8732.test.js).
+export const READ_MERGED_SQL =
+  `SELECT phase, (SELECT group_concat(head_ref, char(10)) FROM pr_records WHERE number = ?3 AND +state = 'merged') AS merged_heads
+   FROM build_queue WHERE project = ?1 AND ticket_key = ?2`;
+// true when one of the newline-joined merged head_refs is a train branch
+// (batch/...) or names this ticket the way the merge conductor does
+// (bin/lib/mc/rebase.sh mc_ticket_of_branch): the last path segment, upper
+// case, is the key or starts with `<key>-`. So ticket/bh-1, ticket/bh-1-r3,
+// ticket/bh-1-mac, fix/bh-1-gh-identity and hotfix/bh-1 name BH-1;
+// ticket/bh-10 and ticket/bh-1.2 do not.
+export function mergedHeadNames(heads, key) {
+  const k = String(key).toUpperCase();
+  for (const h of String(heads ?? "").split("\n")) {
+    if (h === "") continue;
+    if (h.startsWith("batch/")) return true;
+    const seg = h.slice(h.lastIndexOf("/") + 1).toUpperCase();
+    if (seg === k || seg.startsWith(`${k}-`)) return true;
+  }
+  return false;
+}
+const NEEDS_MERGED_PR = new Set(["merged", "closed"]);
 // ?1 project ?2 ticket_key ?3 to ?4 actor ?5 reason ?6 pr ?7 at ?8 the phase read
 export const EVENT_SQL =
   `INSERT INTO ticket_events (project, ticket_key, from_phase, to_phase, actor, reason, pr, at)
@@ -102,6 +138,40 @@ export function stuckThresholds(byKey) {
   return out;
 }
 
+// lifecycleMove(env, t, {project, ticket_key, to, actor, reason, pr, question})
+// -> {status, body}: the answer of POST /api/lifecycle/transition for fields
+// the caller has already checked. A D1 error throws (the route's d1Guarded
+// answers it; the close hook catches it).
+export async function lifecycleMove(env, t, { project, ticket_key: key, to, actor, reason, pr = null, question = null }) {
+  await Promise.all([ensureColumns(env, "build_queue"), ensureTable(env, TABLE)]);
+  const needPr = NEEDS_MERGED_PR.has(to);
+  const row = needPr
+    ? await env.DB.prepare(READ_MERGED_SQL).bind(project, key, pr).first()
+    : await env.DB.prepare(READ_SQL).bind(project, key).first();
+  if (!row) return { status: 404, body: { error: "no_row", project, ticket_key: key } };
+  const from = row.phase ?? null;
+  const chk = lifecycleCheck(from ?? "", to, actor);
+  if (!chk.ok) {
+    const { ok: _ok, ...why } = chk;
+    return { status: 409, body: { ...why, current: from, to } };
+  }
+  if (needPr && !(pr !== null && mergedHeadNames(row.merged_heads, key))) {
+    return { status: 409, body: { error: "no_merged_pr", current: from, to, pr } };
+  }
+  const [ins] = await env.DB.batch([
+    env.DB.prepare(EVENT_SQL).bind(project, key, to, actor, reason, pr, t, from),
+    env.DB.prepare(PHASE_SQL).bind(project, key, to, actor, t, from, question),
+  ]);
+  if (changesOf(ins) !== 1) {
+    const now = await env.DB.prepare(READ_SQL).bind(project, key).first();
+    return { status: 409, body: { error: "stale", current: now ? now.phase ?? null : null, to } };
+  }
+  return {
+    status: 200,
+    body: { ok: true, project, ticket_key: key, from, to, event_id: Number(ins.meta.last_row_id), phase_at: t },
+  };
+}
+
 export const routes = [
   // ── POST /api/lifecycle/transition — move one ticket's phase ───────────────
   [
@@ -118,29 +188,10 @@ export const routes = [
       const question = b.question ?? null;
       if (question !== null && (typeof question !== "string" || question.length > QUESTION_MAX
         || b.to_phase !== "plan_blocked")) return bad("question");
-      const { project, ticket_key: key, to_phase: to, actor } = b;
+      const { project, ticket_key, to_phase: to, actor, reason } = b;
       return d1Guarded(TABLE, async () => {
-        await Promise.all([ensureColumns(env, "build_queue"), ensureTable(env, TABLE)]);
-        const row = await env.DB.prepare(READ_SQL).bind(project, key).first();
-        if (!row) return json(404, { error: "no_row", project, ticket_key: key });
-        const from = row.phase ?? null;
-        const chk = lifecycleCheck(from ?? "", to, actor);
-        if (!chk.ok) {
-          const { ok: _ok, ...why } = chk;
-          return json(409, { ...why, current: from, to });
-        }
-        const [ins] = await env.DB.batch([
-          env.DB.prepare(EVENT_SQL).bind(project, key, to, actor, b.reason, pr, t, from),
-          env.DB.prepare(PHASE_SQL).bind(project, key, to, actor, t, from, question),
-        ]);
-        if (changesOf(ins) !== 1) {
-          const now = await env.DB.prepare(READ_SQL).bind(project, key).first();
-          return json(409, { error: "stale", current: now ? now.phase ?? null : null, to });
-        }
-        return json(200, {
-          ok: true, project, ticket_key: key, from, to,
-          event_id: Number(ins.meta.last_row_id), phase_at: t,
-        });
+        const r = await lifecycleMove(env, t, { project, ticket_key, to, actor, reason, pr, question });
+        return json(r.status, r.body);
       });
     },
   ],

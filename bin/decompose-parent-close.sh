@@ -145,6 +145,37 @@ fi
 # posted twice, and the thread itself is the only place that fact is recorded.
 PC_MARKER="parts of this one are in, so I am closing it."
 
+# The once-ledger and the cursor state (BH-10303). Defined here, above the
+# in-app lane, because that lane returns before the GitHub lane's own source of
+# bin/jobs-client.sh. jobs-client.sh EXITS the shell that sources it without its
+# modules, so this source is guarded on lib/jobs/req.sh.
+# shellcheck source=bin/jobs-client.sh
+[ -r "$HARNESS/bin/jobs-client.sh" ] && [ -r "$HARNESS/bin/lib/jobs/req.sh" ] && . "$HARNESS/bin/jobs-client.sh" 2>/dev/null
+pc_state_get() { # pc_state_get <kind> <key> <file> -> the stored value, D1 first
+  local v
+  # </dev/null: the skip loop below reads its file on stdin.
+  if command -v job_ledger_get >/dev/null 2>&1 && v=$(job_ledger_get "$1" "$2" 2>/dev/null </dev/null); then
+    printf '%s\n' "$v"; return 0
+  fi
+  cat "$3" 2>/dev/null
+}
+pc_state_put() { # pc_state_put <kind> <key> <file> <value> -> D1 row, then the file
+  command -v job_ledger_put >/dev/null 2>&1 && job_ledger_put "$1" "$2" "$4" >/dev/null 2>&1 </dev/null
+  mkdir -p "$(dirname "$3")" 2>/dev/null || true
+  printf '%s\n' "$4" > "$3" 2>/dev/null || true
+}
+
+# The settings rows win over the env (catalog/lanes.d/_lib.parent-close.json).
+# shellcheck source=bin/lib/lane-gate.sh
+[ -r "$SELF/lib/lane-gate.sh" ] && . "$SELF/lib/lane-gate.sh" 2>/dev/null
+command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply parent-close "$PROJECT" 2>/dev/null
+# THE SEEN LEDGER (BH-10303). An in-app parent this lane closed, or whose move
+# answered 409, is not tried again until its board list entry changes. Code
+# fallback 1; row lib.parent-close PARENT_CLOSE_SEEN
+# (catalog/lanes.d/_lib.parent-close.json). 0 = no read, no write.
+PC_SEEN="${PARENT_CLOSE_SEEN:-1}"
+case "$PC_SEEN" in 0) : ;; *) PC_SEEN=1 ;; esac
+
 # >>> inapp parent close
 # Every request this lane makes, in two places, so the auth header and the
 # 20-second ceiling are stated once. </dev/null because the candidate loop below
@@ -193,8 +224,23 @@ _pc_pr() {
   return 0
 }
 
+# _pc_list_done <childIds> <childStatuses> -> rc 0 when every child is done in
+# the LIST. The cheap refusal: it costs no request.
+_pc_list_done() {
+  local st
+  [ -n "$1" ] || return 1
+  for st in $2; do [ "$st" = done ] || return 1; done
+  return 0
+}
+# _pc_row_hash <parentId> <parentKey> <parentStatus> <childIds> <childStatuses>
+# -> sha256 of the parent's board entry. NOT updatedAt: our own move bumps it,
+# and the next tick would retry the same move (BH-10303).
+_pc_row_hash() {
+  printf '%s\t%s\t%s\t%s\t%s' "$1" "$2" "$3" "$4" "$5" | sha256sum 2>/dev/null | cut -c1-64
+}
+
 inapp_lane() {
-  local bp bvar tmp bids bid n rc max examined
+  local bp bvar tmp bids bid n rc max examined h
   bp=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" board_prefix 2>/dev/null) || bp=""
   [ -n "$bp" ] && [ "$bp" != "-" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
@@ -242,31 +288,42 @@ inapp_lane() {
                      and $rep != "" and $rep != "null" and $rep != "system") | not)
            | [ (.id | tostring), (.key // (.id | tostring)),
                ([ .children[] | (.id | tostring) ] | join(" ")),
-               ([ .children[] | ((.status // "") | ascii_downcase) ] | join(" ")) ]
+               ([ .children[] | ((.status // "") | ascii_downcase) ] | join(" ")),
+               ((.status // "") | ascii_downcase) ]
            | @tsv' "$tmp/list-$n.json" 2>/dev/null >> "$tmp/cands.tsv"
   done <<<"$bids"
 
   max="${PARENT_CLOSE_MAX:-10}"
   case "$max" in ''|*[!0-9]*) max=10 ;; esac
   examined=0
-  while IFS="$(printf '\t')" read -r pid pkey ckids cstats; do
+  while IFS="$(printf '\t')" read -r pid pkey ckids cstats pstat; do
     [ -n "$pid" ] || continue
     [ "$examined" -lt "$max" ] || break
-    _inapp_close_one "$tmp" "$pid" "$pkey" "$ckids" "$cstats" && examined=$((examined + 1))
+    # A parent held in the seen ledger costs no request and does not spend
+    # PARENT_CLOSE_MAX. Only a row past the cheap refusal reads the ledger.
+    h=""
+    if [ "$PC_SEEN" = 1 ] && _pc_list_done "$ckids" "$cstats"; then
+      h=$(_pc_row_hash "$pid" "$pkey" "$pstat" "$ckids" "$cstats")
+      if [ -n "$h" ] && [ "$(pc_state_get parent-close-seen "$PROJECT#$pid" \
+             "$HARNESS/state/parent-close-seen-$PROJECT-$pid")" = "$h" ]; then
+        continue
+      fi
+    fi
+    _inapp_close_one "$tmp" "$pid" "$pkey" "$ckids" "$cstats" "$h" && examined=$((examined + 1))
   done < "$tmp/cands.tsv"
   rm -rf "$tmp"
   return 0
 }
 
-# _inapp_close_one <tmpdir> <parentId> <parentKey> <childIds> <childStatuses>
+# _inapp_close_one <tmpdir> <parentId> <parentKey> <childIds> <childStatuses> [rowHash]
 #   rc 0 = a lookup was spent on this parent (that is what PARENT_CLOSE_MAX
 #   bounds, exactly as the GitHub lane bounds `parent_state` calls).
+#   rowHash non-empty = record it in the seen ledger on a landed move or a 409.
 _inapp_close_one() {
-  local tmp="$1" pid="$2" pkey="$3" ckids="$4" cstats="$5"
-  local st cid chttp cst ckey ctitle cpr lines nk phttp pst already body mhttp rep to
+  local tmp="$1" pid="$2" pkey="$3" ckids="$4" cstats="$5" rowh="${6:-}"
+  local cid chttp cst ckey ctitle cpr lines nk phttp pst already body mhttp rep to
   # The cheap refusal first: every child done in the LIST costs no request.
-  for st in $cstats; do [ "$st" = done ] || return 1; done
-  [ -n "$ckids" ] || return 1
+  _pc_list_done "$ckids" "$cstats" || return 1
 
   # …then the expensive one. A child's own record has to be READABLE and has to
   # AGREE. HTTP 500, a 404, a status the list and the record disagree about:
@@ -337,10 +394,19 @@ _inapp_close_one() {
   # failure wearing a success's clothes.
   case "$mhttp" in
     2??) if jq -e --arg to "$to" '[.. | strings] | index($to)' "$tmp/resp.json" >/dev/null 2>&1; then
+           [ -n "$rowh" ] && pc_state_put parent-close-seen "$PROJECT#$pid" \
+             "$HARNESS/state/parent-close-seen-$PROJECT-$pid" "$rowh"
            PC_LOG "PARENT_CLOSED $pkey (moved to $to) — every child of the split is done"
            # The key goes to stdout ONLY when the move really landed.
            printf '%s\n' "$pkey"
            return 0
+         fi ;;
+    # A 409 is the board refusing this move for this entry. Held in the seen
+    # ledger until the entry changes, so it is not re-sent on every tick.
+    409) if [ -n "$rowh" ]; then
+           pc_state_put parent-close-seen "$PROJECT#$pid" \
+             "$HARNESS/state/parent-close-seen-$PROJECT-$pid" "$rowh"
+           PC_LOG "PARENT_CLOSE_HELD $pkey (move answered 409; held until its board entry changes)"
          fi ;;
   esac
   PC_LOG "PARENT_CLOSE_FAILED $pkey — the close comment is on the thread but the move did not land (HTTP $mhttp)"
@@ -419,23 +485,11 @@ printf '%s' "$PRS"    > "$TMP/prs.json"
 # stopped. Every write also lands in the file, and a read the DB cannot answer
 # (outage, no secret, no row yet) is answered from the file: losing both costs
 # one repeated log line or one restart of the rotation, never an action.
+# pc_state_get / pc_state_put are defined above the in-app lane (BH-10303).
 # shellcheck source=bin/jobs-client.sh
 [ -r "$HARNESS/bin/jobs-client.sh" ] && . "$HARNESS/bin/jobs-client.sh" 2>/dev/null
 # shellcheck source=bin/lib/comment-mark.sh
 [ -r "$HARNESS/bin/lib/comment-mark.sh" ] && . "$HARNESS/bin/lib/comment-mark.sh"
-pc_state_get() { # pc_state_get <kind> <key> <file> -> the stored value, D1 first
-  local v
-  # </dev/null: the skip loop below reads its file on stdin.
-  if command -v job_ledger_get >/dev/null 2>&1 && v=$(job_ledger_get "$1" "$2" 2>/dev/null </dev/null); then
-    printf '%s\n' "$v"; return 0
-  fi
-  cat "$3" 2>/dev/null
-}
-pc_state_put() { # pc_state_put <kind> <key> <file> <value> -> D1 row, then the file
-  command -v job_ledger_put >/dev/null 2>&1 && job_ledger_put "$1" "$2" "$4" >/dev/null 2>&1 </dev/null
-  mkdir -p "$(dirname "$3")" 2>/dev/null || true
-  printf '%s\n' "$4" > "$3" 2>/dev/null || true
-}
 
 # A dry run neither reads nor moves the cursor: it starts from the lowest parent.
 PC_CURSOR=""; CUR_FILE="$HARNESS/state/parent-close-cursor-$PROJECT"; CUR_OLD=""

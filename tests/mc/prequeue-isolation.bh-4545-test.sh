@@ -169,12 +169,17 @@ tick MC_STICKY_HANDOFF=0; tick MC_STICKY_HANDOFF=0
 [ "$(grep -c "$K41 PREQUEUE_RED" "$MCLOG")" = 1 ] && ok || bad "E1b one PREQUEUE_RED line per (PR, head, main) (got $(grep -c "$K41 PREQUEUE_RED" "$MCLOG"))"
 
 # ============================================================================
-# E2. Every non-red verdict proceeds: enqueued, never parked.
+# E2. Every non-red verdict but could-not-run proceeds: enqueued, never parked.
+# TEST-CHANGE (BH-9919): a cached could-not-run is not a pass. It left this
+# loop: held, not enqueued, never parked (MC_PREQUEUE_CNR_HOLD, default 1).
 # ============================================================================
-for st in green no-selection conflict could-not-run; do
+for st in green no-selection conflict; do
   reset; put "$SLUG" 41 "$H1" "$M" "$st" tests/a.sh; tick
   enqueued "E2 $st"
 done
+reset; put "$SLUG" 41 "$H1" "$M" could-not-run tests/a.sh; tick
+[ "$(enq)" = 0 ] && ok || bad "E2 could-not-run: held, not enqueued (argv: $(cat "$T/c-enq.txt"))"
+[ "$(state41)" != BLOCKED_HUMAN ] && ok || bad "E2 could-not-run: never parked (reason '$(reason41)')"
 
 # ============================================================================
 # E3. A red that is not this key, or not a known word, never parks.

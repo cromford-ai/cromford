@@ -12,8 +12,11 @@
 # Only a run that concluded success AND carries exactly one annotation that
 # parses with PQ_VERDICT_RE AND names this head and this main becomes a verdict.
 # Everything else is could-not-run: written with `alerted` in one atomic write,
-# then one warn alert, then proceed. The tracer never asks the hook again about
-# a could-not-run key, so the alert fires once per (head, main).
+# then one warn alert, then hold (BH-9919, knob MC_PREQUEUE_CNR_HOLD, default 1:
+# a could-not-run record is not a pass; 0 = proceed, the rule before). The
+# tracer never asks the hook again about a could-not-run key, so the alert
+# fires once per (head, main), and the tracer holds that key on every later
+# tick. The next main is a new key and a new run.
 #
 # A repo without the workflow proceeds silently (one probe per repo per tick).
 # The root is MC_H; without it nothing is written and the answer is proceed.
@@ -36,7 +39,8 @@
 # or a compare that cannot be read: the candidate is skipped with one
 # `PREQUEUE reuse ... -> stale-commits behind=<n|unreadable> k=<K>` line, and
 # with no other candidate the head is dispatched again and held. A red parks at
-# any distance, as before.
+# any distance, as before. An older main's could-not-run is never a candidate
+# while MC_PREQUEUE_CNR_HOLD is on (BH-9919): it proves nothing for this main.
 #
 # BEFORE A NEW RUN (BH-6924). On a miss that no fresh rule answered, a run any
 # worker dispatched for this exact key is adopted (mc-prequeue.d/adopt.sh), and
@@ -97,19 +101,22 @@ pq_dispatch() {
   mkdir -p "${lk%/*}" 2>/dev/null; { : >> "$lk"; } 2>/dev/null || return 4
   (
     flock -n 9 || exit 3
-    [ -n "$(pq_cache_get "$path")" ] && exit 3
+    [ -n "$(pq_cache_get "$path")" ] && ! pq_cnr_stale "$path" && exit 3
     # BH-8152: the same title already has a run on this main: read it, never pay again.
     if [ -z "$suites" ] && declare -F pq_main_run_find >/dev/null; then
       local r="" rrc=0 rid rst rat
       r=$(pq_main_run_find "$slug" "$(pq_run_title "$num" "$head" "$main")" fresh) || rrc=$?
       read -r rid rst _ rat <<<"$r"
-      if [ "$rrc" = 0 ] && [[ "$rid" =~ ^[0-9]+$ ]] && [[ "$rat" =~ ^[0-9]+$ ]] && [ "$rat" -gt 0 ]; then
+      # BH-9919: a could-not-run retry never takes the run that failed (PQ_CNR_FLOOR).
+      if [ "$rrc" = 0 ] && [[ "$rid" =~ ^[0-9]+$ ]] && [[ "$rat" =~ ^[0-9]+$ ]] && [ "$rat" -gt 0 ] && [ "$rat" -ge "${PQ_CNR_FLOOR:-0}" ]; then
+        pq_cnr_rearm "$path"
         pq_cache_put "$path" pending "$rat" "$rid" "" || exit 4
         mc_log "PREQUEUE dedup #$num head=${head:0:12} main=${main:0:12} run=$rid status=$rst -> no-dispatch"
         exit 3
       fi
       [ "$rrc" = 75 ] && mc_log "PREQUEUE dedup #$num head=${head:0:12} main=${main:0:12} -> read-failed, dispatched"
     fi
+    pq_cnr_rearm "$path"
     pq_cache_put "$path" pending "$now" - "" || exit 4
     mc_use_token "$slug"
     args=(-f "pr=$num" -f "head=$head" -f "main=$main"); [ -n "$suites" ] && args+=(-f "suites=$suites")
@@ -149,10 +156,15 @@ pq_read_run() {
   local slug="$1" t="$2" path="${3:-}" raw="" id st concl jid msgs='[]' n v
   local head main num why fail timing
   # BH-8152: the runs of the title's main first; the 30 newest on a miss.
-  declare -F pq_main_run_find >/dev/null && read -r id st concl _ <<<"$(pq_main_run_find "$slug" "$t")"
+  # BH-9919: PQ_RUN_FLOOR (a could-not-run retry, pq_settle) skips runs
+  # created before it: the run that failed is never read again.
+  local ca fl="${PQ_RUN_FLOOR:-0}"; [[ "$fl" =~ ^[0-9]+$ ]] || fl=0
+  declare -F pq_main_run_find >/dev/null && read -r id st concl ca <<<"$(pq_main_run_find "$slug" "$t")"
+  [ -n "${id:-}" ] && [ "$fl" -gt 0 ] && { [[ "${ca:-}" =~ ^[0-9]+$ ]] && [ "$ca" -ge "$fl" ] || id=""; }
   if [ -z "${id:-}" ]; then
     mc_rest_var raw gh_rest GET "repos/$slug/actions/workflows/$PQ_WF/runs?event=workflow_dispatch&per_page=30" || return 75
-    read -r id st concl <<<"$(jq -r --arg t "$t" '[.workflow_runs[]? | select(.display_title == $t)]
+    read -r id st concl <<<"$(jq -r --arg t "$t" --argjson f "$fl" '[.workflow_runs[]? | select(.display_title == $t)
+      | select(((.created_at // "") | (try fromdateiso8601 catch 0)) >= $f)]
       | sort_by(.created_at) | last // empty | "\(.id) \(.status) \(.conclusion // "-")"' <<<"$raw" 2>/dev/null)"
   fi
   [ -n "$id" ] && [ "$st" = completed ] || return 0
@@ -183,13 +195,21 @@ pq_read_run() {
   echo "$st $id $raw${concl:+ $concl}"
 }
 
-# pq_alert <slug> <num> <url> <head> <main> <why> — the one warn alert for a
-#   could-not-run key. Only ever called right after the write that set alerted.
+# pq_alert <slug> <num> <url> <head> <main> <why> [word] — the one warn alert
+#   for a could-not-run key. Only ever called right after the write that set
+#   alerted. <word> is `hold` when the caller holds the head (BH-9919); any
+#   other value says it was enqueued without the gate.
 pq_alert() {
+  local tail=": enqueued without it, the batch is the backstop"
+  [ "${7:-}" = hold ] && tail=": held, not queue-ready; asked again when main moves"
   [ -x "$MC_H/bin/lane-alert.sh" ] || { mc_log "$1#$2 prequeue gate could-not-run ($6), no lane-alert.sh to say so"; return 0; }
   "$MC_H/bin/lane-alert.sh" --severity warn merge-conductor \
-    "$1#$2 prequeue gate could-not-run on head ${4:0:12} main ${5:0:12} ($6): enqueued without it, the batch is the backstop: $3" >/dev/null 2>&1 || true
+    "$1#$2 prequeue gate could-not-run on head ${4:0:12} main ${5:0:12} ($6)$tail: $3" >/dev/null 2>&1 || true
 }
+
+# pq_cnr_word — `hold` while MC_PREQUEUE_CNR_HOLD is on (BH-9919), else `proceed`.
+# fallback 1: settings row lane.merge-conductor[.<project>].mc_prequeue_cnr_hold (catalog/lanes.d/merge-conductor.knobs.d/MC_PREQUEUE_CNR_HOLD.json); unset or not a whole number reads "" here, which is not 0, so on
+pq_cnr_word() { if [ "$(pq_knob MC_PREQUEUE_CNR_HOLD)" != 0 ]; then echo hold; else echo proceed; fi; }
 
 # pq_settle <slug> <num> <url> <head> <main> <path> <dispatched_at> — one
 #   pending entry to its word, in _pq_word (red also sets PQ_SUITES, PQ_MAIN).
@@ -201,6 +221,7 @@ pq_settle() {
   if [ -r "$path.group" ] && declare -F pq_group_read >/dev/null; then
     line=$(pq_group_read "$slug" "$num" "$head" "$main" "$path")
   else
+    local PQ_RUN_FLOOR=0; [ -r "$path.cnrfloor" ] && read -r PQ_RUN_FLOOR < "$path.cnrfloor"
     line=$(pq_read_run "$slug" "$(pq_run_title "$num" "$head" "$main")" "$path")
   fi
   # BH-7029: a read the call budget killed is no answer and no deadline: hold.
@@ -215,7 +236,12 @@ pq_settle() {
   _pq_word=proceed
   if [ "$v" = could-not-run ]; then
     why="${why:-unknown}"; [ "$id" != - ] && why="$why, run $id"
-    if pq_cache_put "$path" could-not-run "$at" "${why%%,*}" "" alerted; then pq_alert "$slug" "$num" "$url" "$head" "$main" "$why"
+    # BH-9919: a could-not-run record is not a pass. The hold is decided
+    # before the write; the write, its alerted flag and the one alert are as
+    # before.
+    _pq_word=$(pq_cnr_word)
+    [ "$_pq_word" = hold ] && PQ_WHY=$(pq_cnr_why "$head" "$main" "${why%%,*}")
+    if pq_cache_put "$path" could-not-run "$at" "${why%%,*}" "" alerted; then pq_alert "$slug" "$num" "$url" "$head" "$main" "$why" "$_pq_word"
     else mc_log "$slug#$num prequeue: could not record could-not-run for ${head:0:8} on main ${main:0:12} ($why)"; fi
     return 0
   fi
@@ -393,7 +419,10 @@ pq_resolve() {
   pq_over && { echo hold; return 0; }
   case "$_pq_wf" in
     no) echo proceed; return 0 ;;
-    unknown) mc_log "$slug#$num prequeue: the $PQ_WF probe was unreadable, enqueued without the gate this tick"; echo proceed; return 0 ;;
+    # BH-9919: a stale could-not-run retry keeps its hold (PQ_CNR_FLOOR).
+    unknown) if [ "${PQ_CNR_FLOOR:-0}" -gt 0 ] 2>/dev/null; then
+        PQ_WHY=$(pq_cnr_why "$head" "$main" retry-probe-unreadable); echo hold; return 0; fi
+      mc_log "$slug#$num prequeue: the $PQ_WF probe was unreadable, enqueued without the gate this tick"; echo proceed; return 0 ;;
   esac
   read -r st at _ <<<"$(pq_cache_get "$path")"
   if [ "$st" = pending ]; then pq_call settle pq_settle "$slug" "$num" "$url" "$head" "$main" "$path" "$at"; echo "$_pq_word"; return 0; fi
@@ -407,6 +436,8 @@ pq_resolve() {
   done
   PQ_MAIN="$keep_main"; PQ_SUITES="$keep_suites"
   now=$(date +%s); fresh=$(pq_knob MC_PREQUEUE_FRESH_S); reuse=$(pq_knob MC_PREQUEUE_REUSE)
+  # BH-9919: an older main's could-not-run is no candidate while the hold is on.
+  local cnr=could-not-run; [ "$(pq_cnr_word)" = hold ] && cnr=none
   # best: the newest verdict inside FRESH_S by dispatch time (the rule before
   # BH-5572). rbest: the newest inside FRESH_S by the time it was read (mtime).
   for f in "$pre"*; do
@@ -418,13 +449,13 @@ pq_resolve() {
     if [ $((now - at)) -lt "$fresh" ]; then
       case "$st" in
         pending) sib="$m" ;;
-        green|red|no-selection|conflict|could-not-run)
+        green|red|no-selection|conflict|"$cnr")
           [ "$at" -gt "$bat" ] && pq_fresh_ok "$slug" "$num" "$head" "$m" "$main" "$((now - at))" "$st" \
             && { bat="$at"; best="$st $rest"; bm="$m"; } ;;
       esac
     fi
     [ "$reuse" != 0 ] || continue
-    case "$st" in green|red|no-selection|conflict|could-not-run) ;; *) continue ;; esac
+    case "$st" in green|red|no-selection|conflict|"$cnr") ;; *) continue ;; esac
     vt=$(stat -c %Y "$f" 2>/dev/null); case "$vt" in ''|*[!0-9]*) continue ;; esac
     age=$((now - vt)); [ "$age" -ge 0 ] && [ "$age" -lt "$fresh" ] || continue
     [ "$vt" -gt "$rvt" ] && pq_fresh_ok "$slug" "$num" "$head" "$m" "$main" "$age" "$st" \
@@ -503,7 +534,13 @@ pq_resolve() {
     124) PQ_WHY="prequeue call budget passed before the dispatch"; echo hold ;;
     0) PQ_WHY="$PQ_WF dispatched for main ${main:0:12}; its verdict is read on a later tick"; echo hold ;;
     3) PQ_WHY="prequeue dispatch for ${head:0:8} is in another worker's hands"; echo hold ;;
-    1) pq_alert "$slug" "$num" "$url" "$head" "$main" dispatch-refused; echo proceed ;;
-    *) pq_alert "$slug" "$num" "$url" "$head" "$main" cache-unwritable; echo proceed ;;
+    # BH-9919: the refusal is recorded could-not-run, which is not a pass.
+    1) veto=$(pq_cnr_word)
+       [ "$veto" = hold ] && PQ_WHY=$(pq_cnr_why "$head" "$main" dispatch-refused)
+       pq_alert "$slug" "$num" "$url" "$head" "$main" dispatch-refused "$veto"; echo "$veto" ;;
+    *) if [ "${PQ_CNR_FLOOR:-0}" -gt 0 ] 2>/dev/null; then
+         # BH-9919: a stale could-not-run retry keeps its hold; the record stays.
+         PQ_WHY=$(pq_cnr_why "$head" "$main" retry-cache-unwritable); echo hold
+       else pq_alert "$slug" "$num" "$url" "$head" "$main" cache-unwritable; echo proceed; fi ;;
   esac
 }

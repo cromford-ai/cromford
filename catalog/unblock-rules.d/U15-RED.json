@@ -1,0 +1,18 @@
+{
+  "id": "U15-RED",
+  "priority": 153,
+  "family": "owed",
+  "class": "fix-round",
+  "cites": ["G4", "G13", "G16"],
+  "match": {
+    "kind": "pr-owed",
+    "all": [
+      ".owed == \"red\"",
+      "(.fixrounds | type) == \"number\" and .fixrounds < .fixround_max"
+    ]
+  },
+  "judge": null,
+  "action": {"name": "fix_round", "args": {"pr": ".pr", "head": ".head", "brief": ".brief"}},
+  "key": ["repo", "pr", "head", "id"],
+  "note": "BH-10236. An open fleet PR outside the queue is red on its head, and the branch is level with its base or took it UNBLOCK_OWED_UPDATE_MAX times. One fix round on that head, with the failing check names in the brief. Past fixround_max, or with fix rounds unread, the record goes to U12."
+}

@@ -14,8 +14,11 @@
 #   L6 a lib is missing   L7 list unread            L8 PR cap
 #   A1 batch-of-one rule break -> one fix round, tick 2 nothing (A1-count)
 #   A2 bystander requeue (bisect, diff-touch, A2b no verdict, A2c mark present,
-#      A2-unknown member files unread, A2-vd verdicts unread)
-#   A3 scanner-fp brief   A4 unclassified hold      A5 LLM stamp before call
+#      A2-unknown member files unread -> no bystander requeue, the one solo
+#      try instead (BH-9557), A2-vd verdicts unread)
+#   A3 scanner-fp brief   A4 unclassified culprit -> fix round (BH-9557; was a hold),
+#      A4-unknown unclassified, cause unknown -> one solo requeue (BH-9557)
+#   A5 LLM stamp before call
 #   A6 unowned page (A6b owned, A6c left the list)  A7 flake
 #   A8 main red wait, then requeue                  A9 stale event
 #   A10 no GraphQL across every run
@@ -258,8 +261,14 @@ eq "requeues with the mark present" "$(cnt 'FN mc_requeue_mergify')" 0
 base A2-unknown; batch3 runs-batch3.json
 files 101 "$FX/pr-files-101-none.json"   # 102 and 103 unread
 run_lane
-eq "requeues with member files unread" "$(cnt 'FN mc_requeue_mergify')" 0
+# BH-9557: an unknown cause is never a bystander requeue; it is the one solo
+# try on this head (no config/mergify conf in this scratch tree, so the try is
+# a plain requeue noted no-solo-queue), and the action row says so.
 eq "event attribution" "$(ev .attribution)" unknown
+eq "requeues with member files unread (the one solo try)" "$(cnt 'FN mc_requeue_mergify')" 1
+eq "fix-round POSTs with member files unread" "$(cnt 'JOBS POST /api/fix-rounds')" 0
+eq "the requeue's row" "$(cat "$F/db/actions/"* | jq -sr 'map(select(.pr == 101)) | .[0] | "\(.class) \(.action) \(.note)"')" \
+  "rule-break requeue solo run=5003 no-solo-queue: requeued"
 
 base A2-vd; batch3 runs-batch3-bisect-green.json
 run_lane VERDICTS_FAIL=1
@@ -274,16 +283,33 @@ eq "fix-round POSTs" "$(wc -l < "$T/a3.txt")" 1
 grep -qF 'Class: scanner-fp' "$T/a3.txt" && ok || bad "the brief does not say Class: scanner-fp"
 grep -qF 'Never add an allowlist entry' "$T/a3.txt" && ok || bad "the brief does not carry the no-allowlist hint"
 
-# ── A4: unclassified, no LLM -> hold + one critical line; tick 2 nothing ──────
+# ── A4: unclassified, batch of one (culprit), no LLM -> one fix round ────────
+# BH-9557: an unclassified dequeue this PR caused gets a fix round with the
+# unclassified hint (before, it was always held); tick 2 nothing.
 base A4; cilog "$FX/log-empty.txt" 5001
 run_lane DEQUEUE_WATCH_LLM=0
-eq "holds" "$(cnt 'SCRIPT needs-human-hold.sh')" 1
-eq "critical hold lines" "$(cnt 'SCRIPT lane-alert.sh --severity critical --id dqw-hold:proj:101:unclassified')" 1
+eq "event attribution" "$(ev .attribution)" culprit
+eq "fix-round POSTs" "$(cnt 'JOBS POST /api/fix-rounds')" 1
+fixrounds | grep -qF '"cap_key":"dqw-101-'"$H12"'-unclassified"' && ok || bad "the fix round is not for class unclassified: $(fixrounds | head -c 400)"
+eq "holds" "$(cnt 'SCRIPT needs-human-hold.sh')" 0
 eq "agent calls with the LLM off" "$(cnt 'SCRIPT agent-call.sh')" 0
 : > "$REQ"
 run_lane DEQUEUE_WATCH_LLM=0
+eq "tick 2 fix-round POSTs" "$(cnt 'JOBS POST /api/fix-rounds')" 0
 eq "tick 2 holds" "$(cnt 'SCRIPT needs-human-hold.sh')" 0
-eq "tick 2 critical lines" "$(cnt '--severity critical --id dqw-hold:')" 0
+
+# ── A4-unknown: unclassified, cause unknown -> one solo try; tick 2 nothing ───
+base A4-unknown; batch3 runs-batch3.json; cilog "$FX/log-empty.txt" 5003
+files 101 "$FX/pr-files-101-none.json"   # 102 and 103 unread
+run_lane DEQUEUE_WATCH_LLM=0
+eq "event class/attribution" "$(ev '.class + "/" + .attribution')" unclassified/unknown
+eq "requeues (the one solo try)" "$(cnt 'FN mc_requeue_mergify')" 1
+eq "holds" "$(cnt 'SCRIPT needs-human-hold.sh')" 0
+eq "fix-round POSTs" "$(cnt 'JOBS POST /api/fix-rounds')" 0
+: > "$REQ"
+run_lane DEQUEUE_WATCH_LLM=0
+eq "tick 2 requeues" "$(cnt 'FN mc_requeue_mergify')" 0
+eq "tick 2 holds" "$(cnt 'SCRIPT needs-human-hold.sh')" 0
 
 # ── A5: the rules leave it unclassified with FAIL lines -> stamp, then call ───
 base A5

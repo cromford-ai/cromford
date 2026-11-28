@@ -1,0 +1,5 @@
+# MR RED CHARGES (BH-9543, BH-9532.4 of #9532): the outcome judge's charges per
+# UTC day, and the Actions panel read of /staff/mr-red (server sort, keyset
+# cursor, evidence clipped to the drawer). Bearer-gated.
+GET /api/mr-red/charges
+GET /api/mr-red/table

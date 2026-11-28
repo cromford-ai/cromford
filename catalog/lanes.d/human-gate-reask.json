@@ -1,0 +1,17 @@
+{
+  "id": "human-gate-reask",
+  "name": "Human-gate review dates (HOLD and undated parked)",
+  "scope": "hub",
+  "script": "bin/human-gate-reask.sh",
+  "cadence": "13 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-human-gate-reask",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": []
+}

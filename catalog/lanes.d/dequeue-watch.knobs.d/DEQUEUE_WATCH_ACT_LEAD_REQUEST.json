@@ -1,0 +1,12 @@
+{
+  "env": "DEQUEUE_WATCH_ACT_LEAD_REQUEST",
+  "read_in": "bin/lib/dequeue-watch/act.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-9557 kill flag, default 1 (on). 0 stops the lead-verdict request for a PR with no standing verdict: dequeue-watch claims nothing for it, logs KILLED_LEAD_REQUEST and raises one warn dqw-kill:lead-request; the unowned watchdog still pages the head. Every other action kind and every merge gate is unchanged. A value that is not 0 or 1 reads as 1 (logged)."
+}

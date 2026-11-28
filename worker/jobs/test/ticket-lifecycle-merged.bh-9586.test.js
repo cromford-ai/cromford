@@ -10,6 +10,8 @@
 //       one ticket_events row from ejected to merged, phase merged; a second
 //       identical move: 409 illegal_transition (merged is terminal), no event
 //   W3  in_queue -> merged by conductor is unchanged (200)
+// Since BH-8732 a move to merged needs a merged pr_records row for the PR it
+// names, on the ticket's branch, so W2 and W3 seed that row first.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
@@ -27,7 +29,14 @@ const move = (DB, body) => worker.fetch(new Request('https://jobs.test/api/lifec
 async function fresh() {
   const o = await openDb();
   await ensureColumns({ DB: d1(o.db) }, 'build_queue');
+  await ensureColumns({ DB: d1(o.db) }, 'pr_records');
   return o;
+}
+// The merged PR record the webhook writes on a merge (BH-8732).
+function seedMergedPr(db, number, headRef) {
+  db.prepare(`INSERT INTO pr_records (repo, number, head_ref, state, merged_at, fields_at, last_source, created_at, refreshed_at)
+    VALUES ('example-org/cromford', ?, ?, 'merged', '2026-11-12T06:00:00Z', '{}', 'fleet', '2026-11-12T06:00:00Z', '2026-11-12T06:00:00Z')`)
+    .run(number, headRef);
 }
 function seedRow(db, project, key, phase) {
   db.prepare(`INSERT INTO build_queue (project, ticket_key, status, enqueued_at, updated_at, phase, phase_at, phase_actor)
@@ -51,6 +60,7 @@ test('W2 the route moves an ejected ticket to merged once', { skip: SKIP }, asyn
   const { db, DB } = await fresh();
   const P = 'w2-bh-9586';
   seedRow(db, P, 'BH-9460', 'ejected');
+  seedMergedPr(db, 9508, 'ticket/bh-9460');
   const body = { project: P, ticket_key: 'BH-9460', to_phase: 'merged', actor: 'lifecycle', reason: 'U14-MERGED settle', pr: 9508 };
   const r = await move(DB, body);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -68,7 +78,8 @@ test('W3 in_queue -> merged by conductor is unchanged', { skip: SKIP }, async ()
   const { db, DB } = await fresh();
   const P = 'w3-bh-9586';
   seedRow(db, P, 'BH-9461', 'in_queue');
-  const r = await move(DB, { project: P, ticket_key: 'BH-9461', to_phase: 'merged', actor: 'conductor', reason: 'merged' });
+  seedMergedPr(db, 9509, 'ticket/bh-9461');
+  const r = await move(DB, { project: P, ticket_key: 'BH-9461', to_phase: 'merged', actor: 'conductor', reason: 'merged', pr: 9509 });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(phaseOf(db, P, 'BH-9461').phase, 'merged');
 });

@@ -1,0 +1,11 @@
+{
+  "env": "CRG_RERUN_DELAY_S",
+  "type": "int",
+  "default": 60,
+  "min": 0,
+  "max": 3600,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/rerun-gate.sh",
+  "note": "BH-10008: the one re-run the gate allows for an infra or unknown CI failure is not immediate. It waits this many seconds, plus the spread (CRG_RERUN_SPREAD_S), after the run's last job completed. Before that the gate answers wait and the lane asks again on its next tick. 0 = no base wait."
+}

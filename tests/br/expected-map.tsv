@@ -24,6 +24,8 @@ record	br_save	mod
 record	br_rows_count	mod
 record	br_cap_rows	mod
 record	br_row_closed	mod
+record	_br_lifecycle_api	mod
+record	br_phase_set	mod
 record	br_set_flag	mod
 record	br_push_field	mod
 record	br_has_field_value	mod

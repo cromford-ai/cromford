@@ -43,6 +43,11 @@ HOLD_STAGE_CHECK plan
 # plan that saw the comment. EXECUTE runs under that plan (keep, revert,
 # finish), so no diff ships unless an execute session ran under a plan that
 # cites the comment. The marker becomes .done after a good execute result.
+# BH-9778: the hub forwarded a soft-capped round with no new work; the brief's first line names the tree (bin/lib/pool-cap-forward.sh).
+command -v pcf_handover_due >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || pcf_handover_due() { return 1; }
+if pcf_handover_due "${RB_CAP_BRIEF_FILE:-}"; then
+  echo "$(STAMP) [$PROJECT/$KEY] EXECUTE checkpoint hit — branch already carries commits" >> "$BUILD/pipeline.log"
+else
 if [ -z "${CKPT_START_POINT:-}" ] && ! git diff --quiet "$BASE"...HEAD 2>/dev/null && [ "$(CKPT_NONWIP_COUNT)" -gt 0 ] && [ ! -e "$BUILD/replan-on-branch" ]; then
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE checkpoint hit — branch already carries commits" >> "$BUILD/pipeline.log"
 else
@@ -268,6 +273,7 @@ CKPT_SQUASH_WIP || CKPT_SQUASH_REFUSED execute
 if [ -e "$BUILD/replan-on-branch" ]; then mv -f "$BUILD/replan-on-branch" "$BUILD/replan-on-branch.done"; fi
 # <<< execute result
 fi  # end EXECUTE checkpoint
+fi  # end BH-9778 hand-over
 
 } # end rb_execute
 

@@ -1692,7 +1692,8 @@ fi
 # PLAN_GATE_HOTSPOTS: the hotlist the render above wrote (absent = unread).
 # The gate reports a hotspot the plan names outside `## Shared files`; it never
 # changes PG_RC (plan-contract §11).
-PG_RUN() { PLAN_GATE_PERF="${PLAN_GATE_PERF:-0}" PLAN_GATE_HOTSPOTS="$BUILD/hotspots.txt" PLAN_GATE_TICKET="$BUILD/ticket-meta.json" "$HARNESS/bin/plan-gate.sh" "$BUILD/plan.md" > "$BUILD/plan-gate.txt" 2>&1; }
+command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }  # BH-9778 plan step limits
+PG_RUN() { if command -v psl_run >/dev/null 2>&1; then set -- psl_run plan-gate --; else set --; fi; "$@" env PLAN_GATE_PERF="${PLAN_GATE_PERF:-0}" PLAN_GATE_HOTSPOTS="$BUILD/hotspots.txt" PLAN_GATE_TICKET="$BUILD/ticket-meta.json" "$HARNESS/bin/plan-gate.sh" "$BUILD/plan.md" > "$BUILD/plan-gate.txt" 2>&1; }
 PG_RUN; PG_RC=$?
 if [ "$PG_RC" = 2 ]; then
   # ONE repair pass, exactly as before — the plan's substance is usually fine
@@ -1809,6 +1810,7 @@ fi
 PC_VERDICT=could-not-run; PC_HITS=0; PC_RESOLVED=0; PC_UNRES=""; PC_NH=""
 # shellcheck source=bin/lib/plan-collisions.sh
 command -v pc_note >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/plan-collisions.sh" ] && . "$HARNESS/bin/lib/plan-collisions.sh" 2>/dev/null; }
+command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }  # BH-9778
 if ! command -v pc_note >/dev/null 2>&1 || [ ! -x "$HARNESS/bin/plan-collisions.sh" ]; then
   echo "$(STAMP) [$PROJECT/$KEY] design collisions: lib missing on $(hostname) — not checked verdict=could-not-run" >> "$BUILD/pipeline.log"
 else
@@ -1822,7 +1824,7 @@ else
   fi
   PC_SLUG="${GH_AUTH_SLUG:-}"
   [ -n "$PC_SLUG" ] || PC_SLUG=$(git remote get-url origin 2>/dev/null | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
-  PC_SUMMARY=$("$HARNESS/bin/plan-collisions.sh" --plan "$BUILD/plan.md" --repo . --base "$PC_BASE" \
+  PC_SUMMARY=$(psl_run design-collisions --rc 3 -- "$HARNESS/bin/plan-collisions.sh" --plan "$BUILD/plan.md" --repo . --base "$PC_BASE" \
     --main "origin/$BASE" --slug "$PC_SLUG" --self-branch "$BRANCH" --self-key "$KEY" --stack-base "$BASE" \
     --project "$PROJECT" --out "$BUILD/collisions.txt" 2>>"$BUILD/pipeline.log"); PC_RC=$?
   PC_CHECK() { # sets PC_RESOLVED PC_UNRES PC_NH over the listed collisions
@@ -2148,8 +2150,10 @@ case "${SG_MAXF:-}" in ''|*[!0-9]*) SG_MAXF=30; SG_SRC=default ;; esac
 # A FUNCTION since BH-657 (when a repair pass re-measured the plan; that pass is
 # gone since BH-5292, the function stayed). Everything downstream reads it off
 # the file on disk rather than off a session's claim about what it wrote.
+# BH-9778: psl_run here too, so this block runs alone (the size-gate suites extract it).
+command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }
 SG_MEASURE() {
-  SG_OUT=$(SIZE_LIMITS_SRC="$SG_SRC" "$HARNESS/bin/size-gate.sh" "$BUILD/plan.md" "$SG_MAXL" "$SG_MAXF" "$BUILD/planned-files.txt" 2>&1)
+  SG_OUT=$(psl_run size-gate -- env SIZE_LIMITS_SRC="$SG_SRC" "$HARNESS/bin/size-gate.sh" "$BUILD/plan.md" "$SG_MAXL" "$SG_MAXF" "$BUILD/planned-files.txt" 2>&1)
   SG_RC=$?
   printf '%s\n' "$SG_OUT" > "$BUILD/size-gate.txt"
   SG_VERDICT=$(sed -n 's/^SIZE_VERDICT:[[:space:]]*//p' "$BUILD/size-gate.txt" 2>/dev/null | tail -1)

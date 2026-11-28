@@ -1462,6 +1462,7 @@ pr_worker() {
               # rebuild has to go on; the ticket is left OPEN so the next
               # triage tick picks it up.
               RCONF=$(printf '%s' "$RSOUT" | tr '\n' ' ')
+              declare -F mc_phase_rebuilding >/dev/null 2>&1 && mc_phase_rebuilding "$P" "$BR" "$URL"   # BH-8732: building before the close
               if mc_close_for_rebuild "$SLUG" "$NUM" \
                    "$(printf 'Closing this one for a rebuild. The PR it was stacked on (%s) was closed without merging and rebuilt as %s, and replaying this change onto %s conflicts in files this PR owns: %s. The ticket stays open, so the next build starts fresh against %s.' "${PARURL:-the parent}" "${RURL:-the rebuild}" "$RNEWBASE" "$RCONF" "$RNEWBASE")"; then
                 mc_attempt_put "restack $KEY $HEAD"
@@ -2019,7 +2020,7 @@ pr_worker() {
   # BH-3630: the verdict and CI word of a provenance park, in the page's own
   # words, for bin/blocked-resolver.sh (removed in any other state).
   mc_prov_detail_put "$KEY" "$STATE" "$WHY" "$HEAD" "$VERDICT" "$CIWORD"
-  mc_budget_check "$KEY" "$STATE" "$SINCE" "$URL" "$WHY (verdict=$VERDICT ci=$CIWORD mergeState=$MSTATE mode=$MODE)"
+  mc_budget_check "$KEY" "$STATE" "$SINCE" "$URL" "$WHY (verdict=$VERDICT ci=$CIWORD mergeState=$MSTATE mode=$MODE)$(mc_human_gate_note "$KEY")"
   # ---- the stuck-state detector (2026-09-15) ------------------------------
   # The backstop under every state in the table: a PR that has not moved in
   # longer than its TTL says so ONCE per (PR, state, head) and, where a

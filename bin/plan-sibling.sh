@@ -291,7 +291,7 @@ if [ "$MODE" = inflight ]; then
     [ -n "$pm_cache" ] && [ -s "$pm_cache" ] && { printf '%s\n' "$pm_cache"; return 0; }
     if [ -z "$fj" ]; then
       fj="$TMPD/fm.json"
-      gh_rest GET "repos/$SLUG/pulls/$prn/files" -F per_page=100 > "$fj" || rc=$?
+      GH_REASON=record-miss:files-cache gh_rest GET "repos/$SLUG/pulls/$prn/files" -F per_page=100 > "$fj" || rc=$?
       [ "$rc" = 0 ] && [ "$(jq 'type' "$fj" 2>/dev/null)" = '"array"' ] || { printf -- '-\n'; return 0; }
     fi
     jq -r '.[] | select((.filename // "") | endswith(".prisma")) | if (.patch // "") == "" then "@@MISSING@@" else .patch end' "$fj" \

@@ -1,0 +1,18 @@
+{
+  "id": "U15-CR",
+  "priority": 150,
+  "family": "owed",
+  "class": "fix-round",
+  "cites": ["G4", "G13"],
+  "match": {
+    "kind": "pr-owed",
+    "all": [
+      ".owed == \"changes-requested\"",
+      "(.fixrounds | type) == \"number\" and .fixrounds < .fixround_max"
+    ]
+  },
+  "judge": null,
+  "action": {"name": "fix_round", "args": {"pr": ".pr", "head": ".head", "brief": ".brief"}},
+  "key": ["repo", "pr", "head", "id"],
+  "note": "BH-10236. An open fleet PR outside the queue has a CHANGES_REQUESTED review on its current head, by a person who can write to the repo, and no fix round answers it. One fix round on that head, with the review in the brief, while the PR has had fewer than fixround_max. A PR past that count goes to U12: one card, the alert for a PR that keeps coming back to this state. Fix rounds unread (null) is unknown and goes to U12."
+}

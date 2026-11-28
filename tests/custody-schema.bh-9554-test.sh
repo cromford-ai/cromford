@@ -28,6 +28,9 @@ set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 # shellcheck source=tests/lib/custody-fixture.bh-9554.sh
 . "$(dirname "$0")/lib/custody-fixture.bh-9554.sh" || exit 1
+# shellcheck source=tests/lib/worker-catalogs.sh
+. "$CF_REPO/tests/lib/worker-catalogs.sh" || exit 1
+worker_catalogs "$CF_REPO" || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
 bad() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }

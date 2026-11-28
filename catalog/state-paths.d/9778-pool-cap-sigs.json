@@ -1,0 +1,3 @@
+[
+    {"path": "pool-cap-sigs", "class": "box-local", "authority": "the pool reap's cap-signature history per key (BH-9778)", "note": "state/pool-cap-sigs/<p>/<KEY>.cap-sigs: TSV, one row per soft-capped round (epoch stage cap tree progress after_s alerted), written and read only by pool_cap_forward (config/fly-pool.d/3350-bh-9778-cap-forward.sh) on this hub's tick. It decides whether a capped round with no new work goes forward and alerts once per repeat; it is not a pool row, so it is not under state/pool/. Each write keeps the newest POOL_CAP_SIG_KEEP rows and drops rows older than POOL_CAP_SIG_RETAIN_DAYS; a file untouched that long is deleted. Losing it costs one more identical execute round before the forward. Machine-local, never carried"}
+]

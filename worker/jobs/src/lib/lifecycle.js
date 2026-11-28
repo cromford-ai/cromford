@@ -11,7 +11,16 @@
 // THE KEY "" IS "NO PHASE YET": a build_queue row whose phase IS NULL (every
 // row before this slice). A self-transition is never legal; a retrying caller
 // reads the 409's `current == to` as "already done". merged and closed are
-// terminal: no way out.
+// terminal: no way out. A move INTO merged or closed also needs a merged PR
+// record (routes/ticket-lifecycle.js lifecycleMove, BH-8732).
+//
+// BH-8732 (slice 2) adds: "" -> abandoned (a pre-lifecycle row whose PR closed
+// unmerged), pr_open -> building (the resolver's rebuild-fresh; the pool's
+// rebuild needs the same edge), ejected -> building (the resolver's
+// rebuild-fresh of a PR the conductor ejected to BLOCKED_HUMAN: resolver only),
+// abandoned -> pr_open (the close hook undoing
+// its own abandon when the PR reopens, lib/pr-close-lifecycle.js) and the
+// actor `reconcile` (bin/lifecycle-backfill.sh).
 
 export const LIFECYCLE_PHASES = [
   "triaged", "planned", "plan_blocked", "building", "pr_open",
@@ -21,7 +30,7 @@ export const LIFECYCLE_TERMINAL = new Set(["merged", "closed"]);
 
 // from -> the phases it may move to.
 export const LIFECYCLE_TRANSITIONS = {
-  "":           ["triaged", "planned", "building", "closed"],
+  "":           ["triaged", "planned", "building", "abandoned", "closed"],
   triaged:      ["planned", "plan_blocked", "building", "closed"],
   planned:      ["building", "plan_blocked", "closed"],
   plan_blocked: ["triaged", "planned", "closed"],
@@ -30,36 +39,43 @@ export const LIFECYCLE_TRANSITIONS = {
   // the rebuild can reach plan_blocked or pr_open again. Owner: pool.
   pr_open:      ["building", "in_queue", "merged", "abandoned", "closed"],
   in_queue:     ["merged", "ejected", "closed"],
-  ejected:      ["in_queue", "pr_open", "merged", "abandoned", "closed"],
-  // merged: the PR landed while the ticket sat ejected (BH-9586, U14-MERGED).
-  // Owner: lifecycle, through the re-entry rule below.
-  abandoned:    ["triaged", "planned", "closed"],
+  // ejected -> building: the resolver's rebuild-fresh (BH-8732, resolver only).
+  // ejected -> merged: the PR landed while the ticket sat ejected (BH-9586,
+  // U14-MERGED). Owner: lifecycle, through the re-entry rule below.
+  ejected:      ["in_queue", "pr_open", "building", "merged", "abandoned", "closed"],
+  // abandoned -> pr_open: the close hook undoes its own abandon (BH-8732).
+  abandoned:    ["triaged", "planned", "pr_open", "closed"],
   merged:       [],
   closed:       [],
 };
 
 // to -> the actors that own a move INTO that phase.
 export const LIFECYCLE_OWNERS = {
-  triaged:      ["triage"],
+  triaged:      ["triage", "reconcile"],
   planned:      ["pool"],
   plan_blocked: ["pool"],
-  building:     ["pool"],
+  building:     ["pool", "resolver"],
   pr_open:      ["pool"],
   in_queue:     ["conductor"],
   ejected:      ["conductor"],
   merged:       ["conductor"],
-  abandoned:    ["pr-records", "resolver"],
-  closed:       ["board"],
+  abandoned:    ["pr-records", "resolver", "reconcile"],
+  closed:       ["board", "reconcile"],
 };
-export const LIFECYCLE_ACTORS = new Set(["triage", "pool", "conductor", "pr-records", "resolver", "board", "lifecycle"]);
+export const LIFECYCLE_ACTORS = new Set(["triage", "pool", "conductor", "pr-records", "resolver", "board", "lifecycle", "reconcile"]);
 
 // RE-ENTRY. A move out of plan_blocked, abandoned or ejected is the lifecycle
 // agent's (Tackler, the operator's answer on the ticket), unless it goes to abandoned
-// or closed: those keep their own owners.
+// or closed: those keep their own owners. abandoned -> pr_open is the close
+// hook's undo when the PR reopens (BH-8732): pr-records only. ejected ->
+// building is the resolver's rebuild-fresh (BH-8732): resolver only, so the
+// close hook sees `building` and does not abandon the ticket being rebuilt.
 const REENTRY_FROM = new Set(["plan_blocked", "abandoned", "ejected"]);
 const REENTRY_KEEP = new Set(["abandoned", "closed"]);
 
 export function lifecycleOwners(from, to) {
+  if (from === "abandoned" && to === "pr_open") return ["pr-records"];
+  if (from === "ejected" && to === "building") return ["resolver"];
   if (REENTRY_FROM.has(from) && !REENTRY_KEEP.has(to)) return ["lifecycle"];
   return LIFECYCLE_OWNERS[to] || [];
 }

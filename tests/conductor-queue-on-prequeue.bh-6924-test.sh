@@ -20,7 +20,7 @@
 #   Q5  the run with the exact title is in_progress: held, no dispatch, the
 #       entry is `pending <the run's created epoch> <run id>`
 #   Q6  that run is older than MC_PREQUEUE_DEADLINE_S and still in progress:
-#       could-not-run, one warn alert over two ticks, enqueued
+#       could-not-run, one warn alert over two ticks, held (BH-9919)
 #
 # Driven, not grepped: every case runs bin/merge-conductor.sh WHOLE in a
 # scratch tree with the real tracer, dispatch.sh and adopt.sh. GitHub is a stub;
@@ -281,7 +281,9 @@ green_ann 9105 "$HNEW"; : > "$T/c-enq.txt"; tick
 reset "$HNEW"; run 9106 41 "$HNEW" in_progress - 3000; tick
 [ "$(ndisp)" = 0 ] && ok || bad "Q6: no dispatch (got $(cat "$T/dispatch.txt"))"
 case "$(entry)" in "could-not-run $((NOW - 3000)) deadline alerted"*) ok ;; *) bad "Q6: could-not-run alerted (got '$(entry)')" ;; esac
-[ "$(enq)" -ge 1 ] && ok || bad "Q6: proceeds, enqueued (state '$(state)'; log $(pqlog))"
+# TEST-CHANGE (BH-9919): a could-not-run record is not a pass: held, not
+# enqueued. The one-alert and no-dispatch assertions stay.
+[ "$(enq)" = 0 ] && [ "$(whykind)" = prequeue-pending ] && ok || bad "Q6: held, not enqueued (enq $(enq); why $(why); log $(pqlog))"
 reset_keep_alerts=$(nalerts)
 : > "$T/c-enq.txt"; scratch_rm "$MCD/pr-state.tsv"; : > "$ROWS"; tick
 [ "$reset_keep_alerts" = 1 ] && [ "$(nalerts)" = 1 ] && ok || bad "Q6: one warn alert over two ticks (first $reset_keep_alerts, after $(nalerts))"

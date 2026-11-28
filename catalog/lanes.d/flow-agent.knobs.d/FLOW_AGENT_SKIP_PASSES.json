@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_SKIP_PASSES",
+  "read_in": "bin/lib/flow-agent/trigger.sh",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 100,
+  "unit": "passes",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.2. A key the pool skipped (class waits_for, spawn_cap, env_bundle, quota or other) on this many distinct pool ticks starts a flow-agent pass (trigger skips). A key absent from a tick resets to 0. Code fallback FA_SKIP_PASSES_DEFAULT (3)."
+}

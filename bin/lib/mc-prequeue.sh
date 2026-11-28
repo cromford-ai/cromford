@@ -6,7 +6,8 @@
 # asks pq_gate. It answers one word, sets PQ_VERDICT to it, and sets PQ_MAIN,
 # PQ_WHY and PQ_SUITES:
 #   proceed  enqueue as before (gate off, a non-red verdict, or no verdict)
-#   hold     leave the row READY this tick; PQ_WHY says why (main tip unreadable)
+#   hold     leave the row READY this tick; PQ_WHY says why (main tip
+#            unreadable, a pending run, or a could-not-run record, BH-9919)
 #   red      park the row prequeue-red; PQ_SUITES names at least one suite
 #   rebase   a reused green whose head conflicts with current main (BH-5572);
 #            PQ_WHY names the paths, the row goes to NEEDS_REBASE. Also a
@@ -21,8 +22,10 @@
 # THE STORE. One file per (PR, head, main tip), one line each:
 #   $MC_STATE_DIR/prequeue/<owner_repo>_<num>_<head>_<main>[_<fp>]
 #   <state> <dispatched_at> <run_id|-> [alerted] <suites, comma-joined>
-# state is green|no-selection|conflict|could-not-run|pending|red. Any other word
-# proceeds, and so does a red that names no suite: nothing parks unnamed.
+# state is green|no-selection|conflict|could-not-run|pending|red. A
+# could-not-run holds (BH-9919, knob MC_PREQUEUE_CNR_HOLD below): it is not a
+# pass. Any other word proceeds, and so does a red that names no suite:
+# nothing parks unnamed.
 #
 # THE HOOKS. Nothing in this file writes a verdict. Siblings drop a file into
 # bin/lib/mc-prequeue.d/ that defines pq_resolve <slug> <num> <url> <head>
@@ -71,6 +74,15 @@
 # main a reused non-red verdict's main may be (mc-prequeue.d/dispatch.sh).
 # MC_PREQUEUE_TRACE (BH-6335) 1 asks the gate to run its suites under the trace
 # (mc-prequeue.d/learned.sh).
+# MC_PREQUEUE_CNR_HOLD (BH-9919, default 1, 0 = off; row
+# lane.merge-conductor.mc_prequeue_cnr_hold, fragment
+# catalog/lanes.d/merge-conductor.knobs.d/MC_PREQUEUE_CNR_HOLD.json) 1 makes a
+# could-not-run record for (PR, head, main) a hold, not a proceed: the head is
+# not queue-ready, and the next main is a new key and a new run. The resolver
+# (mc-prequeue.d/dispatch.sh) never answers proceed on one and never reuses an
+# older main's one. Rollback: the row to 0. Its default is NOT in
+# PQ_KNOB_DEFAULTS on purpose: that list is shared (BH-10022 conflicted on it),
+# and pq_knob reads an unset knob as "", which is not 0, so on.
 # MC_PREQUEUE_IMPACT_REUSE (BH-6924) 1 reuses an older main's green verdict when
 # the main move misses the PR's impact set; MC_PREQUEUE_IMPACT_MAX_S bounds the
 # age of that verdict (mc-prequeue.d/impact-reuse.sh).
@@ -110,6 +122,42 @@ pq_knob() {
   else v="${!n:-}"; fi
   case "$v" in ''|*[!0-9]*) v="$d" ;; esac
   printf '%s' "$v"
+}
+
+# pq_cnr_why <head> <main> <why> — PQ_WHY of a could-not-run hold (BH-9919).
+pq_cnr_why() {
+  printf 'prequeue gate could not run on head %s main %s (%s): not queue-ready; asked again when main moves' \
+    "${1:0:8}" "${2:0:12}" "${3:-unknown}"
+}
+
+# pq_cnr_stale <path> — rc 0 when the entry is a could-not-run the hold
+#   (MC_PREQUEUE_CNR_HOLD) keeps, written MC_PREQUEUE_CNR_RETRY_S or more ago
+#   (file mtime: a deadline record's dispatch time is old at birth). The gate
+#   and the dispatch then ask again for the same (PR, head, main): a hold on an
+#   unmoved main (an Actions outage) never lasts for good. 0 = never retry.
+#   Sets _pq_cnr_mt (the record's mtime): the gate makes it PQ_CNR_FLOOR, and
+#   adopt and the dispatch dedup never take a run created before it (the run
+#   that failed), so the retry pays for a new run.
+# fallback 1800: settings row lane.merge-conductor[.<project>].mc_prequeue_cnr_retry_s (catalog/lanes.d/merge-conductor.knobs.d/MC_PREQUEUE_CNR_RETRY_S.json); not in PQ_KNOB_DEFAULTS for the reason MC_PREQUEUE_CNR_HOLD is not.
+pq_cnr_stale() {
+  local f="${1:-}" r st mt
+  read -r st _ <<<"$(pq_cache_get "$f")"
+  [ "$st" = could-not-run ] && [ "$(pq_knob MC_PREQUEUE_CNR_HOLD)" != 0 ] || return 1
+  r=$(pq_knob MC_PREQUEUE_CNR_RETRY_S); [ -n "$r" ] || r=1800
+  [ "$r" -gt 0 ] || return 1
+  mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null); case "$mt" in ''|*[!0-9]*) return 1 ;; esac
+  [ $(( $(date +%s) - mt )) -ge "$r" ] || return 1
+  _pq_cnr_mt="$mt"
+}
+
+# pq_cnr_rearm <path> — a stale could-not-run retry (PQ_CNR_FLOOR > 0) is
+#   about to replace that entry: drop its old group sidecar (settle would read
+#   the old group's could-not-run again) and keep the floor next to it
+#   (<path>.cnrfloor), so settle never reads the run that failed (pq_read_run).
+pq_cnr_rearm() {
+  [ "${PQ_CNR_FLOOR:-0}" -gt 0 ] 2>/dev/null && [ -n "${1:-}" ] || return 0
+  rm -f "$1.group" 2>/dev/null
+  printf '%s\n' "$PQ_CNR_FLOOR" > "$1.cnrfloor" 2>/dev/null || true
 }
 
 # pq_key <slug> <num> <head> <main> [fp] -> the cache path for that key.
@@ -197,8 +245,23 @@ _pq_gate_record() {
   return 0
 }
 
-# pq_gate <slug> <num> <url> <head> <pbase> — see THE CONTRACT above.
+# pq_gate <slug> <num> <url> <head> <pbase> — see THE CONTRACT above. The
+# verdict is _pq_gate_verdict's. THE AFTER HOOK (BH-9919): when a conductor
+# fragment defines pq_gate_after <slug> <num> <url> <head> <pbase>, the gate
+# asks it once after the verdict; it may change PQ_VERDICT and PQ_WHY. The
+# gate then echoes PQ_VERDICT and keeps the verdict's rc. No hook: the verdict
+# answers as it is. (A fragment must not redefine pq_gate, BH-7453.)
 pq_gate() {
+  declare -F pq_gate_after >/dev/null || { _pq_gate_verdict "$@"; return; }
+  local rc=0
+  _pq_gate_verdict "$@" >/dev/null || rc=$?
+  pq_gate_after "$@"
+  echo "$PQ_VERDICT"
+  return "$rc"
+}
+
+# _pq_gate_verdict <slug> <num> <url> <head> <pbase> — the verdict itself.
+_pq_gate_verdict() {
   local slug="${1:-}" num="${2:-}" url="${3:-}" head="${4:-}" pbase="${5:-}" raw="" rc=0 path line st rest b
   # THE GIT LOCK WAIT (BH-7376): every mc_git_locked call under this gate
   # (pq_restamp, pq_merge_test) waits at most this long for the project's git
@@ -308,10 +371,20 @@ pq_gate() {
   export PQ_PATH="$path"
   line=$(pq_cache_get "$path")
   read -r st _ _ rest <<<"$line"
+  # A could-not-run past its retry age is asked again, as a miss (pq_cnr_stale).
+  PQ_CNR_FLOOR=0
+  [ "$st" = could-not-run ] && pq_cnr_stale "$path" && { st=""; PQ_CNR_FLOOR="$_pq_cnr_mt"; }
   case "$st" in
     red)
       rest="${rest#alerted}"; rest=$(tr -s ' ' ',' <<<"${rest# }"); PQ_SUITES="${rest%,}"
       [ -n "$PQ_SUITES" ] && PQ_VERDICT=red ;;
+    could-not-run)
+      # BH-9919: a could-not-run record is not a pass (MC_PREQUEUE_CNR_HOLD).
+      # fallback 1: settings row lane.merge-conductor[.<project>].mc_prequeue_cnr_hold (catalog/lanes.d/merge-conductor.knobs.d/MC_PREQUEUE_CNR_HOLD.json); unset or not a whole number reads "" here, which is not 0, so on
+      if [ "$(pq_knob MC_PREQUEUE_CNR_HOLD)" != 0 ]; then
+        read -r _ _ rest _ <<<"$line"
+        PQ_VERDICT=hold; PQ_WHY=$(pq_cnr_why "$head" "$PQ_MAIN" "$rest")
+      fi ;;
     ''|pending)
       if declare -F pq_resolve >/dev/null; then
         # The hook runs ONCE, in this shell, so the PQ_* it sets survive; its

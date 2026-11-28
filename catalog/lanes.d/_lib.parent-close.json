@@ -1,0 +1,21 @@
+{
+  "libs": [
+    {
+      "id": "parent-close",
+      "file": "bin/decompose-parent-close.sh",
+      "note": "BH-10303: the knobs of bin/decompose-parent-close.sh that bind every caller (bin/lib/rt/scope.sh inapp_released_lines, bin/wake-loop.sh, bin/split-watchdog.sh, bin/untriaged-wake.sh). Resolved at call time with lib_env_apply parent-close <project>; tests/parent-close-seen.bh-10303-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "PARENT_CLOSE_SEEN",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "zero_means": "off",
+          "required": false,
+          "note": "The in-app parent-close seen ledger. 1 = a parent this lane closed, or whose move answered HTTP 409, is not tried again until its board list entry (id, key, own status, child ids, child statuses; not updatedAt) changes. A held parent costs no request and does not spend PARENT_CLOSE_MAX. Ledger kind parent-close-seen, key <project>#<parentId> in the jobs DB ledgers table, file fallback state/parent-close-seen-<project>-<parentId>. 0 = off: no read, no write, every candidate is tried on every pass as before. Read as ${PARENT_CLOSE_SEEN:-1}."
+        }
+      ]
+    }
+  ]
+}

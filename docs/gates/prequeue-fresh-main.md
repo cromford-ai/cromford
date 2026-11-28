@@ -71,11 +71,16 @@ script alone defaults to 0. The row write needs the base run
 2. `bin/flaky-tier.sh` step 4b (hub, daily) files ONE `ai-build` repair
    ticket `[suite-quarantine] <suite>` per row with no `repair_issue`. An open
    issue with the marker `<!-- harness-suite-quarantine: <suite> -->` is
-   reused. At most `SUITE_QUARANTINE_MAX_NEW` (default 3) new tickets per tick.
+   reused. An open nightly ticket for the suite (marker
+   `<!-- harness-nightly-red:<suite> -->`) is reused first (BH-10649).
+   At most `SUITE_QUARANTINE_MAX_NEW` (default 3) new tickets per tick.
    The ticket comes first, the row link second.
+   Before that, step 4b opens rows from the nightly (BH-10649, `sqh_nightly`,
+   see below).
 3. `bin/flaky-tier.sh` step 6 projects the active rows into `CI_QUARANTINE`,
    with the flaky rows. `bin/ci-plan.sh` batch mode drops them through its
-   `--quarantine` path. A protected suite is never projected.
+   `--quarantine` path. A protected suite, and a suite whose file name holds
+   `ratchet` or `lint`, is never projected.
 4. `bin/flaky-tier.sh` step 5b releases a row when the newest cached scheduled
    nightly run that is newer than the row, on a sha other than
    `main_sha_red`, has the suite green. The next projection drops it.
@@ -84,6 +89,28 @@ script alone defaults to 0. The row write needs the base run
 
 `SUITE_QUARANTINE_ACT=0` skips steps 4b and 5b. `--dry-run` and
 `FLAKY_TIER_ACT=0` write nothing.
+
+### The nightly source (BH-10649)
+
+`bin/flaky-tier.sh` step 4b first calls `sqh_nightly`
+(`bin/lib/suite-quarantine-hub.sh`). It reads the newest scheduled nightly run
+on main (N) and the run listed before it (P), through the nightly cache. A
+suite gets an active row, linked to its nightly ticket, when all of these are
+true:
+
+- it is red in N;
+- it is not protected, and its file name holds neither `ratchet` nor `lint`;
+- it has an open issue with `<!-- harness-nightly-red:<suite> -->`
+  (`bin/nightly-ticket.sh`); the lowest number is the ticket;
+- no path changed in P..N reaches it: the suite itself, or a path that
+  `bin/test-impact.sh select --map-only` maps to it (the always-run set
+  included) in the checkout `${REPOS_ROOT:-/root/repos}/<repo>`.
+
+More than `SUITE_QUARANTINE_MAX_NEW` such suites in one tick writes none. A
+read it cannot make (the run listing, the cache, the issue list, the range,
+the select) writes none. The row carries `main_sha_red` = N's sha, so step 5b
+releases it on the next green nightly. `SUITE_QUARANTINE_NIGHTLY=0` turns the
+source off.
 
 ## gate.txt lines
 
@@ -109,4 +136,5 @@ read. `bin/lib/selection-gate.sh` adds ` quarantined=<n>` to its log line.
 | `SELECTION_GATE_QUARANTINE_MAX_NEW` | fly-pool | 3 |
 | `SUITE_QUARANTINE_MAX_NEW` | flaky-tier | 3 |
 | `SUITE_QUARANTINE_ACT` | flaky-tier | 1 |
+| `SUITE_QUARANTINE_NIGHTLY` | flaky-tier | 1 |
 | `suite_quarantine.retention_days` | settings row | 60 |

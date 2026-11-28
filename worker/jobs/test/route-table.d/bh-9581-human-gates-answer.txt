@@ -1,0 +1,6 @@
+# HUMAN GATE DIGEST AND ANSWER (BH-9581): the open gates for the digest; a
+# person's answer from a ticket reply or the console; close a gate whose
+# cause went away.
+GET /api/human-gates/open
+POST /api/human-gates/answer
+POST /api/human-gates/close

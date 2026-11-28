@@ -778,6 +778,9 @@ mc_job_running() {
 #   stay at their reset values. With no number (every caller but the
 #   conductor's ci-read step), or when a lib does not load, the read is
 #   _mc_ci_state_github, the body below, unchanged. Call it as a plain command.
+#   BH-10291: a 2xx actions/runs read also keeps its raw body in
+#   MC_CI_RUNS_BODY (+ _SLUG, _SHA, _TICK) for mc_ci_flake_runs; every entry
+#   resets them, so a record answer leaves them empty.
 mc_ci_state() {
   local slug="$1" sha="$2" n="${3:-}" f w
   if ! [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] || ! _mc_ci_prr_load; then
@@ -786,6 +789,7 @@ mc_ci_state() {
   MC_CI_READ_WHY=""; MC_CI_READ_HELD=0
   MC_HEAD_COMMIT_TS=""; MC_HEAD_COMMIT_SHA=""; MC_CI_RUNS=""; MC_CI_RUNS_SHA=""
   MC_CI_ADVISORY=""; MC_CI_RED_CHECKS=""; MC_CI_RED_RUN_IDS=""; MC_CI_REQ_APPLIED=0; MC_CI_REQ_SHA=""
+  MC_CI_RUNS_BODY=""; MC_CI_RUNS_BODY_SLUG=""; MC_CI_RUNS_BODY_SHA=""; MC_CI_RUNS_BODY_TICK=""
   f=$(mktemp "${TMPDIR:-/tmp}/mc-ci.XXXXXX") || { _mc_ci_state_github "$slug" "$sha"; return 0; }
   prr_read merge-conductor "$slug#$n@${sha:0:12}" "$f" mc_ci_record mc_ci_github mc_ci_norm "$slug" "$sha" "$n" >/dev/null
   w=$(head -1 "$f" 2>/dev/null); rm -f "$f"
@@ -815,12 +819,15 @@ _mc_ci_state_github() {
   MC_CI_READ_WHY=""; MC_CI_READ_HELD=0
   MC_HEAD_COMMIT_TS=""; MC_HEAD_COMMIT_SHA=""; MC_CI_RUNS=""; MC_CI_RUNS_SHA=""
   MC_CI_ADVISORY=""; MC_CI_RED_CHECKS=""; MC_CI_RED_RUN_IDS=""; MC_CI_REQ_APPLIED=0; MC_CI_REQ_SHA=""
+  MC_CI_RUNS_BODY=""; MC_CI_RUNS_BODY_SLUG=""; MC_CI_RUNS_BODY_SHA=""; MC_CI_RUNS_BODY_TICK=""
   GH_REST_TIMEOUT_S=$(mc_ci_read_timeout_s); [ "$GH_REST_TIMEOUT_S" -gt 0 ] || GH_REST_TIMEOUT_S=
   GH_REST_STATUS=; GH_REST_REASON=
   mc_rest_var runs gh_rest GET "repos/$slug/actions/runs?head_sha=$sha&per_page=50" || {
     MC_CI_READ_WHY="HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON}"
     [ "$MC_CI_READ_WHY" != "${MC_CI_READ_WHY% timeout}" ] && MC_CI_READ_HELD=1
     echo unavailable; return 0; }
+  # BH-10291: keep the 2xx body for mc_ci_flake_runs (same slug, sha and tick).
+  MC_CI_RUNS_BODY="$runs"; MC_CI_RUNS_BODY_SLUG="$slug"; MC_CI_RUNS_BODY_SHA="$sha"; MC_CI_RUNS_BODY_TICK="${MC_TICK_DIR:-}"
   MC_HEAD_COMMIT_TS=$(jq -r --arg s "$sha" '[.workflow_runs[]? | select((.head_sha // $s) == $s)
                               | .head_commit.timestamp // empty | fromdateiso8601? // empty] | max // empty' <<<"$runs" 2>/dev/null) || MC_HEAD_COMMIT_TS=""
   case "$MC_HEAD_COMMIT_TS" in ''|*[!0-9]*) MC_HEAD_COMMIT_TS="" ;; *) MC_HEAD_COMMIT_SHA="$sha" ;; esac
@@ -884,6 +891,15 @@ mc_probe_read_timeout_s() { local s="${MC_PR_PROBE_READ_TIMEOUT_S:-20}"; [[ "$s"
 #   reading of a 500, and it buys no rerun. Same for a run whose cancellation
 #   was superseded by a success on a later attempt — latest wins, so it is not
 #   a flake and nothing is re-run.
+#
+#   ONE READ PER HEAD PER TICK (BH-10291). The GitHub path does not GET the
+#   page again when _mc_ci_state_github read it for the same slug and sha in
+#   the same conductor tick: MC_CI_RUNS_BODY (the raw 2xx body) with
+#   MC_CI_RUNS_BODY_SLUG, _SHA and _TICK (MC_TICK_DIR at the read). Both
+#   _mc_ci_state_github and mc_ci_state reset the four at entry, so a failed
+#   read, a record answer or another row's head never serves. Outside a tick
+#   (MC_TICK_DIR empty) nothing is reused. No time bound, so no knob: the
+#   bound is the tick dir.
 mc_ci_flake_runs() {
   local slug="$1" sha="$2" n="${3:-}" runs GH_REST_TIMEOUT_S f
   # BH-9938 C1: with the PR number, the read goes through prr_read and the
@@ -900,7 +916,14 @@ mc_ci_flake_runs() {
   fi
   # BH-6346: the same bound as mc_ci_state; a cut read is "no flake evidence".
   GH_REST_TIMEOUT_S=$(mc_ci_read_timeout_s); [ "$GH_REST_TIMEOUT_S" -gt 0 ] || GH_REST_TIMEOUT_S=
-  mc_rest_var runs gh_rest GET "repos/$slug/actions/runs?head_sha=$sha&per_page=50" || return 0
+  # BH-10291: the CI read of this row already read this page in this tick.
+  if [ -n "${MC_CI_RUNS_BODY:-}" ] && [ -n "${MC_CI_RUNS_BODY_TICK:-}" ] \
+     && [ "$MC_CI_RUNS_BODY_TICK" = "${MC_TICK_DIR:-}" ] \
+     && [ "${MC_CI_RUNS_BODY_SLUG:-}" = "$slug" ] && [ "${MC_CI_RUNS_BODY_SHA:-}" = "$sha" ]; then
+    runs=$MC_CI_RUNS_BODY
+  else
+    mc_rest_var runs gh_rest GET "repos/$slug/actions/runs?head_sha=$sha&per_page=50" || return 0
+  fi
   runs=$(jq -r '[.workflow_runs[]? | {i: ((.id // "") | tostring),
                               n: ((.name // .workflow_id // "?") | tostring),
                               t: ((.run_started_at // .created_at) // ""),
@@ -2071,6 +2094,11 @@ mc_handoff_gc() {
     [ -d "$f" ] || continue
     find "$f" -maxdepth 1 -type f -mtime +14 -delete 2>/dev/null
   done
+  # Human-gate files (BH-9581): a pending close is sent again first; a note
+  # file is touched every tick its park holds, so one older than 14 days is a
+  # PR the conductor no longer sees. A close-pending file is never aged out.
+  command -v mc_human_gate_retry >/dev/null 2>&1 && mc_human_gate_retry
+  [ -d "$MC_STATE_DIR/human-gates" ] && find "$MC_STATE_DIR/human-gates" -maxdepth 1 -type f ! -name '*.close' -mtime +14 -delete 2>/dev/null
   return 0
 }
 
@@ -2609,7 +2637,7 @@ mc_discount() {
 #   run's own conclusion flips — which is what makes the next tick's mc_ci_state
 #   see green without any special case there.
 mc_flake_rerun() {
-  local slug="$1" key="$2" head="$3" runs names id path name rsha n=0
+  local slug="$1" key="$2" head="$3" runs names id path name rsha n=0 gated="" fl
   command -v flaky_all_known >/dev/null 2>&1 || return 1
   mc_attempt_has "flakererun $key $head" 2>/dev/null && return 1
   # ONE RERUN PER HEAD, WHOEVER BOUGHT IT (2026-09-15). The red ladder re-runs
@@ -2630,17 +2658,32 @@ mc_flake_rerun() {
   # red pays no extra read here; rc 1 counts the strike and mc_red_rerun, next,
   # stands down on its own check.
   mc_head_still "$slug" "$key" "$head" rerun || return 1
-  # Recorded BEFORE the dispatch: a rerun we tried and could not send must not
-  # become a rerun we try again every five minutes.
-  mc_attempt_put "flakererun $key $head"
-  mc_rerun_record "$key" "$head"
+  # BH-10008: the known-flake re-run goes through the same gate as every other
+  # re-run, with the flake ledger's names as its explicit, logged permission
+  # (`known-flake:<names>`): once per (run, head) across every lane, after the
+  # delay. No run allowed now = no forgiveness; the red counts as before.
+  # shellcheck source=bin/lib/mc/rerun-gate.sh
+  command -v crg_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/rerun-gate.sh" 2>/dev/null
+  command -v crg_check >/dev/null 2>&1 || return 1
+  fl="known-flake:$(printf '%s' "$names" | tr '\n' ';')"
   while IFS='|' read -r id path name rsha; do
     [ -n "$id" ] || continue
     # BH-3804: a run listed for another sha is never re-run. An empty rsha (a
     # lib that prints three fields) leans on the list's own head_sha= filter.
     [ -n "$rsha" ] && [ "$rsha" != "$head" ] && { mc_log "$key run $id is on ${rsha:0:8}, not the PR head ${head:0:8} — not re-run"; continue; }
-    gh run rerun "$id" --failed -R "$slug" >/dev/null 2>&1 && n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    if crg_check "$slug" "$id" "$head" flake-rerun "$fl"; then gated="$gated$id"$'\n'
+    else mc_log "$key known-flake run $id on ${head:0:8} not re-run now (BH-10008): $CRG_WHY"; fi
   done <<<"$runs"
+  [ -n "$gated" ] || return 1
+  # Recorded BEFORE the dispatch: a rerun we tried and could not send must not
+  # become a rerun we try again every five minutes.
+  mc_attempt_put "flakererun $key $head"
+  mc_rerun_record "$key" "$head"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if gh run rerun "$id" --failed -R "$slug" >/dev/null 2>&1; then n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    else command -v crg_release >/dev/null 2>&1 && crg_release "$slug" "$id" "$head" flake-rerun; fi
+  done <<<"$gated"
   if [ "$n" -eq 0 ]; then
     mc_log "$key red on ${head:0:8} is a known flake but no rerun could be dispatched — counting it as a red"
     return 1
@@ -2771,17 +2814,33 @@ mc_head_still() {
 #   dispatch, for mc_red_rerun's reason: a rerun we tried and could not send
 #   must not be retried every five minutes.
 mc_flake_kick() {
-  local slug="$1" key="$2" head="$3" runs="$4" id name rsha n=0 names
+  local slug="$1" key="$2" head="$3" runs="$4" id name rsha n=0 names gated="" grc waits=0
   [ -n "$runs" ] || return 1
   [ -n "$(mc_rerun_mark "$key" "$head")" ] && return 1
   mc_head_still "$slug" "$key" "$head" rerun || return 1
   names=$(cut -d'|' -f2 <<<"$runs" | tr '\n' ';' | sed 's/;$//')
-  mc_rerun_record "$key" "$head"
+  # BH-10008: the same gate as every re-run (once per (run, head) across the
+  # lanes, after the delay). A run that must wait spends nothing; a refused
+  # run (already re-run, or not infra after all) spends the rung.
+  # shellcheck source=bin/lib/mc/rerun-gate.sh
+  command -v crg_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/rerun-gate.sh" 2>/dev/null
   while IFS='|' read -r id name rsha; do
     [ -n "$id" ] || continue
     [ -n "$rsha" ] && [ "$rsha" != "$head" ] && { mc_log "$key run $id is on ${rsha:0:8}, not the PR head ${head:0:8} — not re-run"; continue; }
-    gh run rerun "$id" -R "$slug" >/dev/null 2>&1 && n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    grc=1; command -v crg_check >/dev/null 2>&1 && { crg_check "$slug" "$id" "$head" flake-kick; grc=$?; }
+    case "$grc" in
+      0) gated="$gated$id"$'\n' ;;
+      2) waits=1; mc_log "$key run $id on ${head:0:8}: re-run not yet (BH-10008): $CRG_WHY" ;;
+      *) mc_log "$key run $id on ${head:0:8} not re-run (BH-10008): ${CRG_WHY:-the re-run gate bin/lib/mc/rerun-gate.sh is not loaded}" ;;
+    esac
   done <<<"$runs"
+  [ -z "$gated" ] && [ "$waits" = 1 ] && return 1
+  mc_rerun_record "$key" "$head"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if gh run rerun "$id" -R "$slug" >/dev/null 2>&1; then n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    else command -v crg_release >/dev/null 2>&1 && crg_release "$slug" "$id" "$head" flake-kick; fi
+  done <<<"$gated"
   if [ "$n" -eq 0 ]; then
     mc_log "$key CI_FLAKE_RERUN dispatched nothing on ${head:0:8} ($names) — gh refused every run; the rung still moves, and the next flake on this head alerts"
     return 1
@@ -2816,7 +2875,7 @@ mc_red_rung() {
 #   dispatch that sent NOTHING says so in the log and the ladder still moves on
 #   — nothing else is going to re-run that head, and RED_TWICE is an owner.
 mc_red_rerun() {
-  local slug="$1" key="$2" head="$3" runs id path name rsha n=0
+  local slug="$1" key="$2" head="$3" runs id path name rsha n=0 gated="" grc waits=0
   [ "${MC_RED_RERUN:-1}" != 0 ] || return 1
   [ -n "$(mc_rerun_mark "$key" "$head")" ] && return 1
   # A tree without bin/lib/flaky.sh cannot NAME the failed runs, so there is
@@ -2853,14 +2912,43 @@ mc_red_rerun() {
   # rerun and no mark for either sha (project-4 #1815: a rerun of the old head's
   # run cancelled the new head's through the repo's cancel-in-progress group).
   mc_head_still "$slug" "$key" "$head" rerun || return 1
-  mc_rerun_record "$key" "$head"
+  # BH-10008: a run is re-run only when bin/lib/mc/rerun-gate.sh calls its
+  # failure infra (runner, setup, timeout, no failed step), once per (run,
+  # head). A lint, rules, ratchet, test, typecheck or build red cannot change
+  # on this head, so it is refused with a log line, and the rung is spent at
+  # once: the mark is back-dated one settle window, so this red is RED_TWICE
+  # now and bin/blocked-resolver.sh owns it, with no rerun in between. An
+  # allowed run that is not yet due (crg_check rc 2, the delay and spread)
+  # spends nothing and is asked again next tick.
+  # shellcheck source=bin/lib/mc/rerun-gate.sh
+  command -v crg_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/rerun-gate.sh" 2>/dev/null
   while IFS='|' read -r id path name rsha; do
     [ -n "$id" ] || continue
     # BH-3804: a run listed for another sha is never re-run. An empty rsha (a
     # lib that prints three fields) leans on the list's own head_sha= filter.
     [ -n "$rsha" ] && [ "$rsha" != "$head" ] && { mc_log "$key run $id is on ${rsha:0:8}, not the PR head ${head:0:8} — not re-run"; continue; }
-    gh run rerun "$id" --failed -R "$slug" >/dev/null 2>&1 && n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    grc=1; command -v crg_check >/dev/null 2>&1 && { crg_check "$slug" "$id" "$head" red-ladder; grc=$?; }
+    case "$grc" in
+      0) gated="$gated$id"$'\n' ;;
+      2) waits=1; mc_log "$key run $id on ${head:0:8}: re-run not yet (BH-10008): $CRG_WHY" ;;
+      *) mc_log "$key run $id on ${head:0:8} not re-run (BH-10008): ${CRG_WHY:-the re-run gate bin/lib/mc/rerun-gate.sh is not loaded}"
+         [ "${CRG_STRANDED:-0}" = 1 ] && command -v mc_alert >/dev/null 2>&1 && mc_alert "$key" RED_TWICE \
+           "CI run $id on ${head:0:8} failed on infra again after its one re-run (BH-10008): $CRG_WHY — no lane re-runs it; re-run it by hand or push a new head" ;;
+    esac
   done <<<"$runs"
+  # A run that must WAIT spends nothing: no mark, the next tick asks again.
+  if [ -z "$gated" ] && [ "$waits" = 1 ]; then return 1; fi
+  if [ -z "$gated" ]; then
+    mc_attempt_put "cirerun $key $head $(( $(mc_now) - ${MC_RED_RERUN_SETTLE_SECS:-300} ))"
+    mc_log "$key red on ${head:0:8}: no failed run may be re-run (BH-10008) — the rung is spent, this head is RED_TWICE"
+    return 1
+  fi
+  mc_rerun_record "$key" "$head"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if gh run rerun "$id" --failed -R "$slug" >/dev/null 2>&1; then n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    else command -v crg_release >/dev/null 2>&1 && crg_release "$slug" "$id" "$head" red-ladder; fi
+  done <<<"$gated"
   if [ "$n" -eq 0 ]; then
     mc_log "$key red on ${head:0:8}: no rerun could be dispatched (gh refused every failed run) — the next red on this head is RED_TWICE"
     return 1

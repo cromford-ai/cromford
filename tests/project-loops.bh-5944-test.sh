@@ -277,7 +277,8 @@ cp "$H/fleet.conf" "$T/fleet50.conf"
 printf 'p1 o/p1 - - 2 box-p1 192.0.2.1\np2 o/p2 - - 2 box-p2 192.0.2.2\np3 o/p3 - - 2 box-p3 192.0.2.3\n' > "$H/fleet.conf"
 scratch_rm "$H/state/observe-report" || exit 1
 : > "$H/logs/dequeue-watch.log"
-bash "$H/bin/dequeue-watch.sh" --dispatch > "$T/dqw2.out" 2>&1
+# The observe counter exists only in observe mode; BH-9557 made act the default.
+DEQUEUE_WATCH_ACT=0 bash "$H/bin/dequeue-watch.sh" --dispatch > "$T/dqw2.out" 2>&1
 check "D-dqw2 the dispatch started 3 runs: $(cat "$T/dqw2.out")" "grep -q 'started 3 project run(s)' '$T/dqw2.out'"
 waitfor "[ \$(grep -c ' tick .*project=' '$H/logs/dequeue-watch.log') -ge 3 ]" 300
 settle dequeue-watch

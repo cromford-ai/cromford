@@ -29,6 +29,7 @@ import { activityRows, mergePages, heartbeatText, tickHref } from '../lib/staff-
 import { AgentChat } from './staff/agent-chat.js';
 import { AgentLearning } from './staff/agent-learning.js';
 import { AgentBoxWatch, BOX_WATCH_AGENT } from './staff/agent-box-watch.js';
+import { AgentMrRed, MR_RED_AGENT } from './staff/agent-mr-red.js';
 import { StaffMetrics, AgentMetric } from './staff/staff-metrics.js';
 import { metricAgentOf } from '../lib/staff-scores.js';
 import { spendCell, spendFacts } from '../lib/staff-spend.js';
@@ -408,6 +409,7 @@ export function AgentDetailView({ agent, roster, findings, activity, older = nul
       <//>
       <${Section} title="OPEN FINDINGS">${body}<//>
       ${name === BOX_WATCH_AGENT ? html`<${AgentBoxWatch}/>` : null}
+      ${name === MR_RED_AGENT ? html`<${AgentMrRed}/>` : null}
       <${Learning} agent=${name} row=${row || null} onChanged=${onAgentChanged}/>
     </div>`;
 }

@@ -1,0 +1,12 @@
+{
+  "env": "DEQUEUE_WATCH_ACT_HOLD",
+  "read_in": "bin/lib/dequeue-watch/act.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-9557 kill flag, default 1 (on). 0 stops the needs-human hold past DEQUEUE_WATCH_FIX_ROUNDS or for a DEQUEUE_WATCH_HOLD_CLASSES class: dequeue-watch claims nothing for it, logs KILLED_HOLD and raises one warn dqw-kill:hold; the unowned watchdog still pages the head. Every other action kind and every merge gate is unchanged. A value that is not 0 or 1 reads as 1 (logged)."
+}

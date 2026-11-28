@@ -19,8 +19,10 @@
 #       the planner block writes no file and no row; pb_notice posts the cq text
 #   F6  hg_class: the decision table (unknown, case, near miss, empty, outage)
 #   F7  hg_release plan -> bin/queue-line-put.sh gets the key and the answer
-#   F8  hg_release conductor (placeholder) -> rc 3; a bad lane -> rc 2
-#   F9  the seams and the docs: placeholders, stubs, links
+#   F8  hg_release conductor | tackler | needs-human with no HG_ANSWERED_BY ->
+#       rc 4 (BH-9581 filled them); a bad lane -> rc 2, no lane file -> rc 3
+#   F9  the seams (one hgr_<lane> each, behind the release guard) and the
+#       docs: stubs, links
 #   F10 the worker is down -> hg_ask rc 1, nothing printed; no human-gates.md
 #
 # Run from anywhere (exit 0 = pass).
@@ -261,11 +263,15 @@ hg_release plan "$P" BH-123 "yes, per client" 2>"$T/err"; RC=$?
 [ "$(cat "$T/qlp.log")" = "cromford BH-123 123 M feature human-gate answer (plan): yes, per client" ] && ok \
   || bad "F7: queue-line-put got [$(cat "$T/qlp.log")]"
 
-# ══ F8 hg_release on a placeholder and a bad lane ═════════════════════════════
-hg_release conductor "$P" BH-123 yes 2>"$T/err"; RC=$?
-[ "$RC" = 3 ] && [ "$(grep -c . "$T/err")" = 1 ] && grep -q 'defines no hgr_conductor' "$T/err" && ok || bad "F8: conductor rc $RC [$(cat "$T/err")]"
-hg_release needs-human "$P" BH-123 yes 2>/dev/null; RC=$?
-[ "$RC" = 3 ] && ok || bad "F8: needs-human rc $RC, want 3"
+# ══ F8 hg_release with no answer source, and a bad lane ═══════════════════════
+# BH-9581 filled the conductor/tackler/needs-human seams (they were rc-3
+# placeholders here). Without HG_ANSWERED_BY each one refuses, fail-closed,
+# rc 4 with one stderr line and no call; tests/human-gate-format-lanes.bh-9559-test.sh
+# pins what they do.
+for l in conductor tackler needs-human; do
+  hg_release "$l" "$P" BH-123 yes 2>"$T/err"; RC=$?
+  [ "$RC" = 4 ] && [ "$(grep -c . "$T/err")" = 1 ] && grep -q "hg_release: $l: refused: no HG_ANSWERED_BY" "$T/err" && ok || bad "F8: $l rc $RC [$(cat "$T/err")]"
+done
 hg_release Bad/lane "$P" BH-123 yes 2>/dev/null; RC=$?
 [ "$RC" = 2 ] && ok || bad "F8: a bad lane rc $RC, want 2"
 hg_release no-such-lane "$P" BH-123 yes 2>/dev/null; RC=$?
@@ -274,8 +280,8 @@ hg_release no-such-lane "$P" BH-123 yes 2>/dev/null; RC=$?
 # ══ F9 the seams and the docs ═════════════════════════════════════════════════
 for f in conductor tackler needs-human; do
   p="$DIR/bin/lib/human-gate-release.d/$f.sh"
-  [ "$(wc -l < "$p")" = 2 ] && grep -q '^# owner: BH-9559.2' "$p" && ok || bad "F9: $p is not the 2-line placeholder"
-  grep -qE '^[a-z_]+ *\(\)' "$p" && bad "F9: $p defines a function" || ok
+  [ "$(grep -oE '^[a-z_]+ *\(\)' "$p" | tr -d ' ()')" = "hgr_${f//-/_}" ] && ok || bad "F9: $p does not define exactly hgr_${f//-/_} (BH-9581)"
+  grep -q 'hg_release_allowed' "$p" && ok || bad "F9: $p does not call the release guard hg_release_allowed"
 done
 for s in human-gates/conductor.md:BH-9559.2 human-gates/defaults.md:BH-9559.3 human-gates/digest-and-replies.md:BH-9559.4 \
          human-gates/review-dates.md:BH-9559.5 gates/prequeue-fresh-main.md:BH-9559.8 gates/builder-topred.md:BH-9559.9; do

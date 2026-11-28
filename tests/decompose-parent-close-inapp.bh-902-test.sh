@@ -112,6 +112,7 @@ chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 reset() {
   rm -f "$T/POSTS.jsonl" "$T/POST_CODE" "$T"/rec-*.json "$T"/rec-*.code "$T/err.txt"
   scratch_rm "$H/logs"; scratch_rm "$H/builds"; mkdir -p "$H/logs"
+  rm -f "$H"/state/parent-close-seen-*   # BH-10303: each case starts with an empty seen ledger
   : > "$T/POSTS.jsonl"
   cp "$FIX/boards-cap.json" "$T/boards.json"
   cp "$ENVSRC" "$H/env/x-os.env"

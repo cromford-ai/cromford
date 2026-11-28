@@ -62,7 +62,7 @@ while read -r project slug; do
   p=1
   while :; do
     rc=0
-    gh_rest GET "repos/$slug/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=$p" > "$W/pulls" < /dev/null || rc=$?
+    GH_REASON=backstop gh_rest GET "repos/$slug/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=$p" > "$W/pulls" < /dev/null || rc=$?
     [ "$rc" = 0 ] && jq -e 'type == "array"' "$W/pulls" >/dev/null 2>&1 || exit 75
     jq -c --arg c "$CUT" '.[] | select(.user.login == "mergify[bot]"
         and ((.head.ref // "") | startswith("mergify/merge-queue/"))
@@ -85,7 +85,7 @@ while read -r project slug; do
       : > "$W/runs.l"; rp=1; gone=0
       while :; do
         rc=0
-        gh_rest GET "repos/$slug/commits/$sha/check-runs?filter=latest&per_page=100&page=$rp" > "$W/r" < /dev/null || rc=$?
+        GH_REASON=backstop gh_rest GET "repos/$slug/commits/$sha/check-runs?filter=latest&per_page=100&page=$rp" > "$W/r" < /dev/null || rc=$?
         [ "$rc" = 44 ] && { gone=1; break; }
         [ "$rc" = 0 ] && jq -e '.check_runs | type == "array"' "$W/r" >/dev/null 2>&1 || exit 75
         jq -c '.check_runs[]' "$W/r" >> "$W/runs.l"

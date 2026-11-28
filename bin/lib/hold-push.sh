@@ -282,10 +282,10 @@ hold_push_queue_guard() {
   if [ "$rc" = 0 ]; then
     q="repos/$slug/pulls?head=${slug%%/*}:$enc&state=open&per_page=10"
     if command -v gh_rest >/dev/null 2>&1; then
-      gh_rest GET "$q" > "$t" 2>/dev/null || rc=$?
+      GH_REASON=record-miss:pre-push-queue gh_rest GET "$q" > "$t" 2>/dev/null || rc=$?
     elif [ -r "$d/gh-rest.sh" ]; then
       # shellcheck source=bin/lib/gh-rest.sh
-      ( . "$d/gh-rest.sh" 2>/dev/null && gh_rest GET "$q" ) > "$t" 2>/dev/null || rc=$?
+      ( . "$d/gh-rest.sh" 2>/dev/null && GH_REASON=record-miss:pre-push-queue gh_rest GET "$q" ) > "$t" 2>/dev/null || rc=$?
     else
       rc=127
     fi

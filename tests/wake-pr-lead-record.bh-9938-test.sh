@@ -32,6 +32,12 @@
 #       other 2 are over the cap (no GitHub read).
 #   W7  step off: today's read, 0 record GETs.
 #   W8  the seam file is absent: today's inline read, 0 record GETs.
+#   E1  (BH-10352) step off, PR 7711 rung by wake ids 4711 then 4712: one
+#       pulls/<n> read, its ledger column 16 is event:pr:4711 (first id kept).
+#   E2  (BH-10352) the seam file is absent (inline read): event:pr:<id>; step
+#       record with a stale record: the miss wins, record-miss:stale.
+#   E3  (BH-10352 review) the ring's child process (the jobs request that
+#       queues lead-review) sees no GH_REASON: the event reason is not exported.
 #   W16 (BH-9938 C1) no GH_SOURCE and no row (step shadow): 3 pr wakes make
 #       at most 1 settings read of lane.wake-loop.gh_source.
 # M1-M2 at the end are the D1 self-check on a mutated seam.
@@ -59,7 +65,7 @@ fresh() {
   scratch_rm "$H"
   mkdir -p "$H/bin/lib/jobs" "$H/env" "$H/logs" "$H/locks" "$H/state/wcs" "$H/flags" "$H/calls"
   rm -rf "$T/gh" "$T/rec"; mkdir -p "$T/gh" "$T/rec"
-  : > "$T/gh.log"; : > "$T/lane.log"; : > "$T/rec.log"; : > "$T/set.log"
+  : > "$T/gh.log"; : > "$T/lane.log"; : > "$T/rec.log"; : > "$T/set.log"; : > "$T/ring-env.log"
   printf '{"settings":[]}' > "$T/settings.json"
   printf 'HARNESS_SECRET=s\nJOBS_URL=https://jobs.test\nLEAD_REVIEW_AUTO_REPOS="example-org/cromford"\n' \
     > "$H/env/global.env"
@@ -89,6 +95,7 @@ path="/${url#*://*/}"
 case "$method $path" in
   "POST /api/wakes/lane")
     printf '%s\n' "$body" >> "$T9938/lane.log"
+    printf '%s\n' "${GH_REASON-<unset>}" >> "$T9938/ring-env.log"
     W="${WCS_WAKES:?}"
     jq -c --argjson b "$body" '.wakes += [{id: (((.wakes | map(.id) | max) // 0) + 1),
         repo: $b.repo, kind: $b.kind, key: ($b.key | tostring), event: ("lane:" + $b.kind),
@@ -398,7 +405,45 @@ case_W16() { # no GH_SOURCE and no row (the default, shadow): 3 pr wakes make at
   [ "$(rec_n)" = 3 ] || { echo "W16 step shadow must read the record for each PR: $(rec_n)"; return 1; }
 }
 
-for c in S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S11 W1 W2 W3 W3b W4 W5 W6 W7 W8 W9 W16; do check "case_$c"; done
+# ── BH-10352: the read carries the wake row's id as its reason ──────────────
+# led_reasons <path-class regex> — column 16 of the ledger GET rows whose path class matches.
+led_reasons() { cat "$H"/state/gh-rest-ledger/*.tsv 2>/dev/null | awk -F'\t' -v p="$1" '$4 == "GET" && $5 ~ p { print (NF >= 16 ? $16 : "<" NF " columns>") }' | tr '\n' ' '; }
+case_E1() { # off: two wakes for one PR, the first id is the read's reason
+  local b
+  fresh; export GH_SOURCE=off
+  b=$(head40 bbb 7711); pr 7711 open false "$b"
+  wakes "$(W 4711 $BH pr 7711 pull_request.synchronize)" "$(W 4712 $BH pr 7711 pull_request.synchronize)"
+  run_as $BOX || { echo "E1 loop rc $RC: $(LOG)"; return 1; }
+  [ "$(gh_n)" = 1 ] || { echo "E1 gh $(gh_n): $(cat "$T/gh.log")"; return 1; }
+  [ "$(led_reasons 'pulls/N$')" = "event:pr:4711 " ] || { echo "E1 ledger reasons '$(led_reasons 'pulls/N$')'"; return 1; }
+}
+case_E2() { # inline read: event:pr:<id>; step record miss: record-miss:<why> wins
+  local b
+  fresh; export GH_SOURCE=record
+  rm -f "$H/bin/lib/prr-shadow.d/wake-loop.sh"
+  b=$(head40 bbb 7721); pr 7721 open false "$b"
+  wakes "$(W 4721 $BH pr 7721 pull_request.opened)"
+  run_as $BOX
+  [ "$(led_reasons 'pulls/N$')" = "event:pr:4721 " ] || { echo "E2 inline ledger reasons '$(led_reasons 'pulls/N$')'"; return 1; }
+  fresh; export GH_SOURCE=record
+  b=$(head40 bbb 7722); rec 7722 '"open"' 0 "\"$(head40 aaa 7722)\"" 901; pr 7722 open false "$b"
+  wakes "$(W 4722 $BH pr 7722 pull_request.synchronize)"
+  run_as $BOX
+  [ "$(led_reasons 'pulls/N$')" = "record-miss:stale " ] || { echo "E2 record-miss ledger reasons '$(led_reasons 'pulls/N$')'"; return 1; }
+}
+
+case_E3() { # the ring's child process (the jobs request) inherits no GH_REASON
+  local b
+  fresh; export GH_SOURCE=off
+  b=$(head40 bbb 7731); pr 7731 open false "$b"
+  wakes "$(W 4731 $BH pr 7731 pull_request.synchronize)"
+  run_as $BOX || { echo "E3 loop rc $RC: $(LOG)"; return 1; }
+  [ "$(led_reasons 'pulls/N$')" = "event:pr:4731 " ] || { echo "E3 ledger reasons '$(led_reasons 'pulls/N$')'"; return 1; }
+  [ "$(lanes_n)" = 1 ] || { echo "E3 rings $(lanes_n): $(LOG)"; return 1; }
+  [ "$(sort -u "$T/ring-env.log" | tr '\n' ' ')" = "<unset> " ] || { echo "E3 the ring child saw GH_REASON '$(tr '\n' ' ' < "$T/ring-env.log")'"; return 1; }
+}
+
+for c in S1 S2 S3 S4 S5 S6 S7 S8 S9 S10 S11 W1 W2 W3 W3b W4 W5 W6 W7 W8 W9 W16 E1 E2 E3; do check "case_$c"; done
 
 # ── D1: mutate the installed seam, and the case that pins it must go red ────
 SEAM_SRC="$DIR/bin/lib/prr-shadow.d/wake-loop.sh"

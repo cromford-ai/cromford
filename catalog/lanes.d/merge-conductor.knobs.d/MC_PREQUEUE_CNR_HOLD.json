@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_CNR_HOLD",
+  "read_in": "bin/lib/mc-prequeue.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9919: 1 = a pre-queue gate record could-not-run for (PR, head, main) is not a pass. The gate answers hold, the row stays READY and is not enqueued, and the one warn alert per key says held, not queue-ready. An older main's could-not-run is never reused. The next main is a new key and a new run. 0 = the rule before: could-not-run proceeds and the batch is the backstop. Rollback: the row to 0. Per-project row: lane.merge-conductor.<project>.mc_prequeue_cnr_hold."
+}

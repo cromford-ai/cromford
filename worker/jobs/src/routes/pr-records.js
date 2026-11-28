@@ -12,6 +12,9 @@
 //   number). Per field: the value is replaced when no time is stored for it
 //   or the stored time is <= at; else it is kept, and the field is in `stale`.
 //   refreshed_at only moves forward. 200 {row, applied, stale}.
+//   BH-8732: a write that applies and CHANGES `state` to closed or open also
+//   runs the PR close hook (lib/pr-close-lifecycle.js) and the answer adds `lifecycle`
+//   {action, ...}. The hook never throws; the record write stands either way.
 //
 // GET /api/pr-records?repo=&number=
 //   200 {row, age_s}. row is null when the PR has no record (200, so "absent"
@@ -55,6 +58,7 @@ import { ensureColumns, ensureTable } from "../lib/core.js";
 import { settingsRows } from "../lib/settings-cache.js";
 import { CLAIM_GUARD_SQL } from "../lib/webhook-receiver.js";
 import { fieldValues } from "../lib/pr-record-fields.js";
+import { prStateLifecycle } from "../lib/pr-close-lifecycle.js";
 
 const SHA_RE = /^[0-9a-f]{40}$/;
 const WORD_RE = /^[a-z_]{1,32}$/;
@@ -157,6 +161,9 @@ const JSON_FIELDS = ["labels", "checks", "reviews", "fields_at", "statuses", "me
 export const NULLABLE_FIELDS = ["mergeable_state"];
 
 export const GET_SQL = "SELECT * FROM pr_records WHERE repo = ?1 AND number = ?2";
+// BH-8732: the stored state before a write that carries `state` (the close
+// hook's transition check). ux_pr_records_repo_number.
+export const PREV_STATE_SQL = "SELECT state FROM pr_records WHERE repo = ?1 AND number = ?2";
 
 // BH-8452: the list read. The keys a list reader gets (created_at and
 // updated_at are GitHub's times, stored as pr_created_at / pr_updated_at).
@@ -335,13 +342,29 @@ export const routes = [
       const c = checkPut(body, t);
       if (c.error) return json(400, c.field ? { error: c.error, field: c.field } : { error: c.error });
       const names = Object.keys(c.fields);
-      const r = await env.DB.prepare(upsertSql(names))
-        .bind(c.repo, c.number, c.at, c.source, ...names.map((f) => c.fields[f])).first();
+      const upsert = env.DB.prepare(upsertSql(names))
+        .bind(c.repo, c.number, c.at, c.source, ...names.map((f) => c.fields[f]));
+      // BH-8732: a write that carries `state` reads the stored state before
+      // the upsert and the row after it, in one batch (one transaction), so
+      // the close hook acts only on a real change. Every other write stays
+      // one statement.
+      let r, prev = null;
+      if (names.includes("state")) {
+        const [before, , after] = await env.DB.batch([
+          env.DB.prepare(PREV_STATE_SQL).bind(c.repo, c.number), upsert, env.DB.prepare(GET_SQL).bind(c.repo, c.number),
+        ]);
+        prev = (before && before.results && before.results[0] && before.results[0].state) ?? null;
+        r = after && after.results && after.results[0];
+      } else {
+        r = await upsert.first();
+      }
       if (!r) return json(503, { error: "pr_records: the row did not read back" });
       const row = outRow(r);
       const applied = names.filter((f) => row.fields_at && row.fields_at[f] === c.at);
       const stale = names.filter((f) => !applied.includes(f));
-      return json(200, { row, applied, stale });
+      if (!names.includes("state")) return json(200, { row, applied, stale });
+      const lifecycle = await prStateLifecycle(env, t, row, c.at, c.source, prev);
+      return json(200, { row, applied, stale, lifecycle });
     }),
   ],
   [

@@ -1,0 +1,9 @@
+{
+  "env": "FA_TRUNCATED",
+  "read_in": "bin/flow-agent.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "note": "Not a knob: the count of open tickets past flow_agent.waiting_max that flow_collect (bin/lib/flow-agent/collect.sh) sets; bin/flow-agent.sh reads ${FA_TRUNCATED:-0} into its summary line. NOT settable from the control plane.",
+  "settable": false
+}

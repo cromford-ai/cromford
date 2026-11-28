@@ -280,6 +280,9 @@ mkdir -p "$MH/bin/lib" "$MH/logs" "$MH/state/merge-conductor" "$MH/state/build-q
 for f in bin/blocked-resolver.sh bin/fleet-conf.sh bin/project-of.sh bin/box-for.sh; do
   scratch_install_closure "$f" "$MH" >/dev/null || { echo "FAIL: closure install ($f)"; exit 1; }
 done
+# TEST-CHANGE (BH-10008): rung 1 asks the re-run gate, a resolver fragment the
+# source-line closure cannot follow (the lane globs bin/blocked-resolver.d/).
+scratch_install_closure bin/blocked-resolver.d/bh-10008-rerun-gate.sh "$MH" >/dev/null || { echo "FAIL: closure install (bh-10008 fragment)"; exit 1; }
 [ -f "$MH/bin/lib/br-main-merge.sh" ] && [ -f "$MH/bin/lib/main-merge-need.sh" ] && ok \
   || bad "M: bin/blocked-resolver.sh must source bin/lib/br-main-merge.sh (and it bin/lib/main-merge-need.sh)"
 printf 'tproj o/tproj - - 2 box-tproj 192.0.2.9\n' > "$MH/fleet.conf"

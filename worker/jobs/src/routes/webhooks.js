@@ -19,7 +19,7 @@ import {
 } from "../lib/tracker-webhooks.js";
 import { mapMergeQueueDelivery } from "../lib/merge-queue-intake.js";
 import { recordGithubGate } from "../lib/pr-gate-intake.js";
-import { recordPrRecord, prRecordStmts } from "../lib/pr-record-intake.js";
+import { recordPrRecord, prRecordStmts, prCloseAfterWake } from "../lib/pr-record-intake.js";
 import { recordIssueRecord, issueRecordStmts } from "../lib/issue-record-intake.js";
 import {
   bodyCapOf, readCappedBody, receiverKnobs, selfSenderOf, selfAppOf, deadLetterStmt,
@@ -196,9 +196,12 @@ async function githubDelivery(env, t, event, raw, deliveryId) {
     records = await prRecordStmts(env, t, event, payload, { deliveryId, claim });
     records = [...records, ...await issueRecordStmts(env, t, event, payload, { deliveryId, claim })];
   }
-  return json(200, await recordWake(env, t, {
+  const out = await recordWake(env, t, {
     vendor: "github", deliveryId, repo, kind: w.kind, key: w.key, ev, keepS, extra: mq, claim, records,
-  }));
+  });
+  // BH-8732: the PR close hook, after the batch committed. Never throws.
+  if (inBatch) await prCloseAfterWake(env, t, event, payload);
+  return json(200, out);
 }
 
 // The dead letter of a GitHub delivery (BH-9934). No delivery id: a

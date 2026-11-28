@@ -1,0 +1,12 @@
+{
+  "env": "FLOW_AGENT_TIMER_MIN",
+  "read_in": "bin/lib/flow-agent/trigger.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9924.2. The timer floor of the flow agent: a tick runs no pass on a project while state/flow-agent/<p>/last-pass is younger than this, except for an event trigger. Read by flow_trigger as ${FLOW_AGENT_TIMER_MIN}; code fallback FA_TIMER_MIN_DEFAULT (20). Not a whole number is the fallback."
+}

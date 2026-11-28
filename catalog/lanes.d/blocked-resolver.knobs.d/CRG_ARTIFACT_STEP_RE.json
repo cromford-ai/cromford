@@ -1,0 +1,9 @@
+{
+  "env": "CRG_ARTIFACT_STEP_RE",
+  "read_in": "bin/lib/mc/rerun-gate.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10008: case-insensitive ERE over a failed step name. A match is an ARTIFACT failure: the step downloads or unpacks the artifact an earlier job made, and an expired artifact never comes back, so the gate allows zero re-runs and says the artifact is gone (project-6 run 44899429399, 'Unpack the build', 34 re-runs). Empty (the default) = the code fallback CRG_ARTIFACT_STEP_RE_DEFAULT in bin/lib/mc/rerun-gate.sh."
+}

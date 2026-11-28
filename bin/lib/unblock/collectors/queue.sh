@@ -49,7 +49,7 @@
 #       when the whole diff was read and every signal is decidable, else
 #       null), owners (the listed PRs that own a signal), owner_count,
 #       trace_own_new, fix_brief, ticket (BH-<n> from ticket/bh-<n>),
-#       fixrounds (pr_attempt_count kind fixrounds, null unread) and
+#       fixrounds (pr_attempt_count kind fixround, null unread) and
 #       fixround_max (UNBLOCK_FIXROUND_MAX). Per listed PR it reads
 #       pulls/<n> and pulls/<n>/files (with the patches), and greps the hub
 #       checkout's copy of each failing suite for the PR's file names.
@@ -98,6 +98,15 @@
 #      lane_defect:true, seam_file:"mcp/tools/batch-failure.mjs",
 #      drafts:[...]}. The tick folds it into one ALERT
 #     (bin/lib/unblock/seam-defect.sh), never a card per draft.
+#     A REFUSED TOKEN (2026-11-28): per-draft reason tool-error:github_http_401,
+#     _403 or _404. The closed list just returned that draft, so GitHub did
+#     not lose it: it refused the token of this read (401 = not valid, 403 or
+#     404 = it can not see the repo). The other drafts are still read. After
+#     the drafts loop ONE record per cause is printed, with the same shape as
+#     the lane-defect record: reason "token-refused:github_http_<code>",
+#     input "batch_failure:<first refused draft>", lane_defect:true, drafts.
+#     project-3 had 8 cards and 5 "NEEDS OPERATOR" alerts for 8 passed batches that
+#     day; cromford had 31 such reads with 401.
 #   ubq_drop_own < JSONL
 #     Drops every record that carries a `<!-- tackler:` marker in any string,
 #     or a `staff:` label: the agent never acts on its own trail.
@@ -238,6 +247,14 @@ process.stdout.write(JSON.stringify(sc));
 # collector folds them into one lane-defect record, never one per draft.
 _UBQ_LANE_DEFECTS=" no-harness-root tool-missing node-missing module-missing console-url-missing github-token-missing "
 _ubq_lane_defect() { case "$_UBQ_LANE_DEFECTS" in *" $1 "*) return 0 ;; esac; return 1; }
+# _ubq_token_refused <reason>: prints 401, 403 or 404 and returns 0 when the
+# reason is GitHub's refusal of the read's token; rc 1 for any other reason.
+_ubq_token_refused() {
+  case "${1:-}" in
+    tool-error:github_http_401|tool-error:github_http_403|tool-error:github_http_404) printf '%s' "${1##*_}" ;;
+    *) return 1 ;;
+  esac
+}
 
 ubq_batch_failure() {
   local h tool out err tok code rc=0
@@ -315,6 +332,26 @@ _ubq_seam_record() {
       subject: ("queue:" + $r + ":batch_failure"), reason: $why, lane_defect: true,
       seam_file: "mcp/tools/batch-failure.mjs", drafts: $drafts}'
 }
+# _ubq_refused_records <project> <slug>: ONE record per HTTP code for the
+# drafts whose read GitHub refused (_UBQ_REFUSED entries "<code> <draft>").
+# The record has the lane-defect shape, so the tick folds it into one ALERT
+# per project and cause per window (bin/lib/unblock/seam-defect.sh).
+_ubq_refused_records() {
+  local code e list first
+  for code in 401 403 404; do
+    list=()
+    for e in "${_UBQ_REFUSED[@]+"${_UBQ_REFUSED[@]}"}"; do
+      [ "${e%% *}" = "$code" ] && list+=("${e#* }")
+    done
+    [ "${#list[@]}" -gt 0 ] || continue
+    first=${list[0]}
+    jq -nc --arg p "$1" --arg r "$2" --arg i "batch_failure:$first" --arg why "token-refused:github_http_$code" \
+      --argjson drafts "$(printf '%s\n' "${list[@]}" | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')" \
+      '{kind: "queue-unreadable", project: $p, repo: $r, input: $i, subject_kind: "lane",
+        subject: ("queue:" + $r + ":batch_failure"), reason: $why, lane_defect: true,
+        seam_file: "mcp/tools/batch-failure.mjs", drafts: $drafts}'
+  done
+}
 # _ubq_unreadable_pr <project> <slug> <input> <num>: the same marker for one
 # PR (subject_kind pr), so a read that failed is a stall record, never silence.
 _ubq_unreadable_pr() {
@@ -333,6 +370,9 @@ _ubq_ejected() { # _ubq_ejected <project> <slug> <tmpdir> <draft json>
     if _ubq_lane_defect "${UBQ_BF_REASON:-}"; then
       _UBQ_SEAM_DEAD=$UBQ_BF_REASON _UBQ_SEAM_FIRST=$draft
       _UBQ_SEAM_DRAFTS+=("$draft")
+    elif _ubq_token_refused "${UBQ_BF_REASON:-}" >/dev/null; then
+      # no card for this draft: one record per cause after the loop
+      _UBQ_REFUSED+=("$(_ubq_token_refused "$UBQ_BF_REASON") $draft")
     else
       _ubq_unreadable "$proj" "$slug" "batch_failure:$draft" "${UBQ_BF_REASON:-unknown}"
     fi
@@ -416,11 +456,12 @@ _ubq_ejected() { # _ubq_ejected <project> <slug> <tmpdir> <draft json>
 }
 
 # _ubq_fixrounds <slug> <num>: the PR's fix rounds across every head
-# (pr_attempt_count, kind fixrounds), or null when not loaded or unread.
+# (pr_attempt_count, kind fixround: the kind bin/lib/br/record.sh writes; the
+# worker matches it exactly), or null when not loaded or unread.
 _ubq_fixrounds() {
   local n rc=0
   type pr_attempt_count >/dev/null 2>&1 || { echo null; return; }
-  n=$(pr_attempt_count "$1" "$2" fixrounds 2>/dev/null) || rc=$?
+  n=$(pr_attempt_count "$1" "$2" fixround 2>/dev/null) || rc=$?
   case "$rc:$n" in 0:[0-9]*|2:[0-9]*) echo "$n" ;; *) echo null ;; esac
 }
 
@@ -723,12 +764,13 @@ ub_collect_queue() {
   d=$(mktemp -d "${TMPDIR:-/tmp}/ubq.XXXXXX") || return 1
   declare -F ubp_prepare >/dev/null && ubp_prepare
   {
-    _UBQ_SEAM_DEAD="" _UBQ_SEAM_FIRST=""; _UBQ_SEAM_DRAFTS=()
+    _UBQ_SEAM_DEAD="" _UBQ_SEAM_FIRST=""; _UBQ_SEAM_DRAFTS=(); _UBQ_REFUSED=()
     if ubq_batch_drafts "$slug" "$d" > "$d/drafts.jsonl"; then
       while IFS= read -r dj; do
         [ -n "$dj" ] && _ubq_ejected "$proj" "$slug" "$d" "$dj"
       done < "$d/drafts.jsonl"
       [ -n "$_UBQ_SEAM_DEAD" ] && _ubq_seam_record "$proj" "$slug"
+      [ "${#_UBQ_REFUSED[@]}" -gt 0 ] && _ubq_refused_records "$proj" "$slug"
     else
       _ubq_unreadable "$proj" "$slug" closed-pulls
     fi

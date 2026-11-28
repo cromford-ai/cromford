@@ -1,0 +1,11 @@
+{
+  "env": "POOL_CAP_FORWARD",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-9778. 1: a soft-capped execute round with no new work (progress none, the tree of the round before, or a repeat stage+cap+tree) is not offered as another execute round; the re-offer's cap_brief starts with `cap-forward: gate tree=<tree>` and the next machine skips EXECUTE when its adopted head has that tree (pool_cap_forward, fragment 3350). 0 = off: every capped round is offered as before BH-9778; the cap signature rows are still recorded and the repeat alert is still written. Per-project row `lane.fly-pool.<project>.pool_cap_forward`."
+}

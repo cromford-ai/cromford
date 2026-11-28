@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_ADVANCE_MAX_GAP_MIN",
+  "read_in": "bin/lib/triage-advance-skip.sh",
+  "type": "int",
+  "default": 30,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "note": "BH-10303: the longest time between two real runs of merged-ticket-advance or the parent close on an in-app project while TRIAGE_ADVANCE_SKIP holds them. A lane whose last real run is this many minutes old or older runs even on an unchanged fingerprint. Code fallback 30 in tas_due; a value that is not a positive integer is 30."
+}
