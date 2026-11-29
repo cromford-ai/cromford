@@ -395,9 +395,15 @@ PYR
   [ "$TRIAGE_DISPATCH" = 1 ] || trap triage_spool_reconcile EXIT
 fi
 # <<< brake ledger
+# BH-10669: a failed claim or brake read still falls back to local files, and
+# now raises one jobs-read alert an hour per box. No lib = a no-op that only
+# drops the status file.
+. "$HARNESS/bin/lib/jobs/read-note.sh" 2>/dev/null || true
+declare -F jobs_read_check >/dev/null 2>&1 || jobs_read_check() { [ -z "${4:-}" ] || rm -f "$4" 2>/dev/null; return 0; }
+JRN_ST="${TMPDIR:-/tmp}/jobs-read.$$.at"
 
 if [ "$TRIAGE_DISPATCH" = 1 ] && [ "$ALERTS_DB" = 1 ]; then
-  CLAIM=$(alert_claim alert-triage quarantined 0 200); CRC=$?
+  CLAIM=$(JOBS_STATUS_FILE="$JRN_ST" alert_claim alert-triage quarantined 0 200); CRC=$?; jobs_read_check alert-triage alert_claim "$CRC" "$JRN_ST"
   if [ "$CRC" -eq 0 ]; then
     # A row in the table is the table's: the hub's own grab drains its local
     # quarantine and leaves out the entries the claim already handed us. The
@@ -805,13 +811,13 @@ PYU
 # no file at all) when the flag is off; a failed read contributes nothing.
 if [ "$TRIAGE_BRAKE_DB" = 1 ]; then
   DBFAMS=$(mktemp)
-  BROWS=$(alert_families alert-triage 21600 triaged); BRC=$?
+  BROWS=$(JOBS_STATUS_FILE="$JRN_ST" alert_families alert-triage 21600 triaged); BRC=$?; jobs_read_check alert-triage alert_families "$BRC" "$JRN_ST"
   if [ "$BRC" -eq 0 ]; then
     printf '%s\n' "$BROWS" | awk -F'\t' 'NF >= 2 {print $1 "\t" $2}' >> "$DBFAMS"
   else
     brake_warn families-read "$BRC"
   fi
-  BROWS=$(BRAKE_NOW="$TRIAGE_NOW" brake_read triage-family 604800); BRC=$?
+  BROWS=$(JOBS_STATUS_FILE="$JRN_ST" BRAKE_NOW="$TRIAGE_NOW" brake_read triage-family 604800); BRC=$?; jobs_read_check alert-triage family_brake "$BRC" "$JRN_ST"
   if [ "$BRC" -eq 0 ]; then
     grep -q '^#truncated' <<<"$BROWS" && echo "$(STAMP) triage brake-ledger: brake:triage-family read is truncated — the rows it returned still brake" >> "$LOG"
     printf '%s\n' "$BROWS" | awk -F'\t' 'NF >= 2 && $1 !~ /^#/ {print $1 "\t" $2}' >> "$DBFAMS"

@@ -225,8 +225,10 @@ reset
 SROW=$(grep ',testproj,triage,claude,' "$T/logs/cost.csv" 2>/dev/null | tail -1)
 [ "$(awk -F, '{print NF}' <<<"$SROW")" = 26 ] && ok || bad "T9e: the shard's row is not 26 wide: $SROW"
 [ "$(awk -F, '{print $20}' <<<"$SROW")" = "$KEY" ] && ok || bad "T9e: the shard's row ticket (\$20) is not $KEY: $SROW"
-[ "$(awk -F, '{print $26}' <<<"$SROW")" = "$KEY:$STAMPFP" ] && ok \
-  || bad "T9e: the shard's row guard_fp (\$26) is not $KEY:$STAMPFP: $SROW"
+# BH-10763: the shard binds the model into the call fp hex; the stamp keeps $STAMPFP.
+CALLFP=$(printf '%s\nmodel=%s\n' "$STAMPFP" claude-fable-5-1 | sha256sum | cut -c1-16)
+[ "$(awk -F, '{print $26}' <<<"$SROW")" = "$KEY:$CALLFP" ] && ok \
+  || bad "T9e: the shard's row guard_fp (\$26) is not $KEY:$CALLFP: $SROW"
 
 echo "cost-row-identity.bh-2666: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

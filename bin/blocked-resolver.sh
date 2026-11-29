@@ -6038,6 +6038,7 @@ $live$brief"
   command -v brvb_budget >/dev/null 2>&1 && brvb_budget
   {
     command -v frpk_verify_lines >/dev/null 2>&1 && frpk_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.rules-pack" "$(brvb_left 2>/dev/null || echo 1800)"   # BH-10018: the pack once, first (the bh-10018-fixround-pack fragment)
+    command -v frfl_verify_lines >/dev/null 2>&1 && frfl_verify_lines "$wt" "$ST/$p/$ck.fast-lints" "$(brvb_left 2>/dev/null || echo 1800)" "$out"   # BH-10756: the pre-push fast lints, then the FRFL_REQUIRED could-not-run refusal
     echo "== typecheck =="
     if grep -q '"typecheck"' "$wt/package.json" 2>/dev/null; then
       vleft=$(brvb_left 2>/dev/null || echo 1800)
@@ -6078,7 +6079,7 @@ $live$brief"
   # BH-9906: a step that timed out (agent rc 0) is not a red round: no baseline, no rung, the agent's commit kept.
   [ "$rc" = 0 ] && command -v brvb_is_timeout >/dev/null 2>&1 && brvb_is_timeout "$out" && { brvb_verify_timeout_exit "$p" "$ck" "$rkey" "$reason" "$url" "${head:-}" "$out"; return 0; }
   command -v brvb_forget >/dev/null 2>&1 && brvb_forget "$p" "$ck"   # BH-9906: a verification that ran to its end (green or red) uses up the agent record; only a timeout keeps it
-  grep -qE '^(TYPECHECK|UNIT|CLOSURE_LINT)_EXIT: [1-9]|^RULES_PACK_EXIT: [1-9]|SELECTION_GATE_EXIT: 1' "$out" && vrc=1
+  grep -qE '^(TYPECHECK|UNIT|CLOSURE_LINT)_EXIT: [1-9]|^RULES_PACK_EXIT: [1-9]|^FAST_LINTS_EXIT: [1-9]|^REQUIRED_COULD_NOT_RUN: |SELECTION_GATE_EXIT: 1' "$out" && vrc=1
   command -v brlad_vb_rescore >/dev/null 2>&1 && [ "$vrc" = 1 ] && [ "$rc" = 0 ] && brlad_vb_rescore "$p" "$ck" "$wt" "$out" "origin/${mref:-main}" && vrc=0   # BH-9437: red on main too
   grep -q '^CI_LOCAL_EXIT: 1' "$out" && { vrc=1; say "$p/$rkey [$reason]: the CI lint steps are red on the round's head ($(grep -c '^CI-LOCAL ' "$out") finding line(s), see $out) — not pushed"; }
   grep -q '^CLOSURE_LINT_EXIT: 1' "$out" && say "$p/$rkey [$reason]: the scratch-closure lint is red on the round's head ($(frcl_findings "$frcl_dir" | grep -c .) finding line(s), see $out) — not pushed"

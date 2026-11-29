@@ -1,0 +1,11 @@
+{
+  "env": "FRFL_BUDGET_S",
+  "type": "int",
+  "default": 300,
+  "min": 0,
+  "max": 1800,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-10756-fixround-fastlints.sh",
+  "note": "BH-10756: the bound on the pre-push fast lints (bin/fast-lints.sh --run --set catalog/prepush-fast-lints.d) a fix round runs right after the rules pack, on the head it pushes (also capped by the verify budget left). The same bound as FRPK_BUDGET_S and as the pre-push gate's own component cap. A red set refuses the push; a run past this bound is could-not-run, and refuses the push when FRFL_REQUIRED names fast-lints. 0 = the fix round does not run the set (skipped, never a refusal)."
+}

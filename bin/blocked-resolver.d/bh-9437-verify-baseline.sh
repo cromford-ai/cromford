@@ -95,7 +95,7 @@ brlad_vb_rescore() {
   # same budget only repeats the timeout. The round answers verify-timeout.
   grep -qE '^(TYPECHECK|UNIT)_EXIT: 124$|^VERIFY_TIMEOUT: ' "$out" && return 1
   # The other checks already read the diff against origin/main: their red is this branch's.
-  grep -qE '^CLOSURE_LINT_EXIT: [1-9]|SELECTION_GATE_EXIT: 1|^CI_LOCAL_EXIT: 1|^RULES_PACK_EXIT: 1|^UNRESOLVED_PATHS|^AUTHOR_' "$out" && return 1   # RULES_PACK: BH-10018
+  grep -qE '^CLOSURE_LINT_EXIT: [1-9]|SELECTION_GATE_EXIT: 1|^CI_LOCAL_EXIT: 1|^RULES_PACK_EXIT: 1|^FAST_LINTS_EXIT: 1|^REQUIRED_COULD_NOT_RUN: |^UNRESOLVED_PATHS|^AUTHOR_' "$out" && return 1   # RULES_PACK: BH-10018; FAST_LINTS, REQUIRED: BH-10756
   grep -qE '^TYPECHECK_EXIT: [1-9]' "$out" && steps="typecheck"
   grep -qE '^UNIT_EXIT: [1-9]' "$out" && steps="$steps unit"
   [ -n "$steps" ] || return 1

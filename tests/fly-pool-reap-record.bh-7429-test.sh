@@ -16,6 +16,7 @@
 #   A6 worker down -> ssh + one line     A7 skipped files, started / stopped
 #   A8 a miss on a stopped machine: the BH-2643 row path is unchanged
 #   A9 knob 0: no record read at all     A10 an RB- key: no record read
+#   A13 (BH-8742) the record path's cost.csv holds the machine's Fly row
 # BH7429_MEASURE=1 prints the before/after METRIC lines (5 ticks each).
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
@@ -195,6 +196,22 @@ done
 grep -q "since=$(date -u -d "@$((SPAWN_EPOCH-60))" '+%Y-%m-%dT%H:%M:%SZ')" "$T/jobs.calls" \
   && ok || bad "A1 the GET is bounded by spawned_at less 60 s: $(grep GET "$T/jobs.calls")"
 ls -d "$T/tmp"/pool-record.* >/dev/null 2>&1 && bad "A1 stage dirs left in TMPDIR: $(ls "$T/tmp")" || ok
+# ── A13 (BH-8742) the record path bills the machine: one Fly row per build ─
+for k in BH-1:m1 BH-2:m2; do
+  d=$(bdir "${k%%:*}")
+  if [ -n "$d" ]; then
+    got=$(python3 - "$d/cost.csv" "pool-project-5-${k##*:}" <<'PY'
+import csv, sys, os
+p, host = sys.argv[1], sys.argv[2]
+r = list(csv.DictReader(open(p))) if os.path.exists(p) else []
+print(sum(1 for x in r if x.get("row_source") == "fly-machine" and x.get("host") == host))
+PY
+)
+    [ "$got" = 1 ] && ok || bad "A13 ${k%%:*}: $got fly-machine rows for host pool-project-5-${k##*:} in the record path's cost.csv (want 1): $(cat "$d/cost.csv" 2>/dev/null | head -5)"
+  else
+    bad "A13 ${k%%:*}: no build dir"
+  fi
+done
 
 # ── A2 a record and a STOPPED machine: files written, no ssh, not a death ──
 reset_state

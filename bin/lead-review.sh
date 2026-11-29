@@ -708,7 +708,7 @@ review_one() {
   local capr="" capo capf ctitle clabels
   local resets mreset since f what fields="" bfp bchg rsn gpaid bmode="" bline="" ldp_rc="" dbytes ldp_why nprod ldp_mode ldp_find
   local lunread=0 lspent=""
-  local lpv=0 lpk="" lprc imode="" imodel ire ckl imm wlnotes="" rlcap="" rlgl=0 rlgo bires="" bimode=off birw=0 biline="" biwhy=""
+  local lpv=0 lpk="" lprc imode="" imodel ire ckl imm wlnotes="" rlcap="" rlv="" rlrc=0 rlgl=0 rlgo bires="" bimode=off birw=0 biline="" biwhy=""
   local dpres="" dpmode=off dprw=0 dpline=""
   # BH-5873: the mode the gates chose (full|delta|replay). Nothing reads it yet;
   # child 2 of #5870 (delta and replay) does.
@@ -1346,8 +1346,12 @@ review_one() {
   # network read, so fd 7 and 8 are closed for it.
   rlcap=""
   if [[ "$dsn" =~ (^|[[:space:];])review-level:cap-reached([[:space:];]|$) ]]; then rlcap=scope
-  elif command -v job_ledger_get >/dev/null 2>&1 \
-       && [ "$(job_ledger_get review_cap "$repo#$pr@$sha" 2>/dev/null 7>&- 8>&- </dev/null)" = cap-reached ]; then rlcap=ledger
+  elif command -v job_ledger_get >/dev/null 2>&1; then
+    # BH-10669: a failed read still reads as "not capped", and now raises one
+    # jobs-read alert an hour per box (libs.d jobs-read-note fragment).
+    rlv=$(JOBS_STATUS_FILE="$WT.capread" job_ledger_get review_cap "$repo#$pr@$sha" 2>/dev/null 7>&- 8>&- </dev/null); rlrc=$?
+    if command -v jobs_read_check >/dev/null 2>&1; then jobs_read_check lead-review review_cap "$rlrc" "$WT.capread" 7>&- 8>&-; else rm -f "$WT.capread"; fi
+    [ "$rlv" = cap-reached ] && rlcap=ledger
   fi
   [ -z "$rlcap" ] || log "$key: notes-only re-review (the fix-round cap is spent, $rlcap): every finding without an ALWAYS-BLOCK class is a NOTE"
   # <<< cap-reached re-review

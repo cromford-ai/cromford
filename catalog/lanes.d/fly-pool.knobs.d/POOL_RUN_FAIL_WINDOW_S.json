@@ -1,0 +1,11 @@
+{
+  "env": "POOL_RUN_FAIL_WINDOW_S",
+  "type": "int",
+  "default": 600,
+  "min": 1,
+  "max": 86400,
+  "unit": "seconds",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742. The window for POOL_RUN_FAIL_ALERT_N, and the age past which a line of state/pool-marks/<p>/_run-fails.tsv is pruned. A non-number or 0 = 600 (10 minutes, the ticket value)."
+}

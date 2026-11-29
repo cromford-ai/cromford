@@ -30,6 +30,8 @@ command -v python3 >/dev/null 2>&1 || { echo "triage-park: python3 missing, cann
 P=project-4
 K=TK-2117
 FP=0123456789abcdef
+# BH-10763: the shard binds the model into the call fp hex; the stamp keeps $FP.
+CFP=$(printf '%s\nmodel=%s\n' "$FP" claude-fable-5-1 | sha256sum | cut -c1-16)
 S="$T/h"; FX="$T/fx"
 mkdir -p "$S/bin/lib/rt" "$S/logs" "$S/locks" "$S/state/triage-shards/$P" "$S/env" "$FX"
 scratch_install_closure bin/triage-shard.sh "$S" >/dev/null || exit 1
@@ -75,10 +77,10 @@ STUB
 chmod +x "$S/bin/"*.sh
 printf 'TICK SCOPE (triage shard)\n\nWhat moved for TK-2117:\nOn the board:\nboard: TK-2117 changed\n' > "$S/prompt.txt"
 FPF="$S/state/triage-shards/$P/$K.fp"
-MARK="$S/state/triage-park/$P/$K.$FP"
+MARK="$S/state/triage-park/$P/$K.$CFP"
 
 cg() { # cg <refused_since_reset> [fp] — the call-guard roll-up for this key
-  jq -n --arg fp "${2:-$K:$FP}" --argjson r "$1" \
+  jq -n --arg fp "${2:-$K:$CFP}" --argjson r "$1" \
     '{rows:[{project:"project-4",stage:"triage-shard",fp:"TK-1:ffffffffffffffff",paid:2,refused:9,refused_since_reset:9},
             {project:"project-4",stage:"triage-shard",fp:$fp,paid:2,refused:$r,refused_since_reset:$r}]}' > "$FX/cg.json"
 }

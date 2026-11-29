@@ -134,7 +134,8 @@ _jobs_not_configured() {
 #
 # JOBS_STATUS_FILE (BH-5463): a caller that reads through a `$( )` loses
 # JOBS_HTTP. When it sets this path, the request overwrites the file with one
-# word: http=<code>, curl_rc=<n>, no-secret or no-url. Unset = no write.
+# word: http=<code>, curl_rc=<n>, no-secret, no-url or not-json (BH-10669: a
+# 2xx whose body is not JSON, see _jobs_not_json). Unset = no write.
 #
 # JOBS_BODY_FILE (BH-6433): the same opt-in for the payload. When set, the
 # request empties the file first and, on an answer, writes the first 200 bytes
@@ -142,6 +143,19 @@ _jobs_not_configured() {
 # word: bin/model-prices-sync.sh reads it with head -c 64.
 JOBS_HTTP=""
 JOBS_BODY=""
+# _jobs_not_json <path> <payload> — rc 0 when a 2xx payload is NOT JSON
+# (BH-10669). A proxy or an edge error page can answer 200 with HTML, and a
+# caller that reads rc 0 as "the worker answered" then decides on nothing. It
+# is a first-byte shape check, no fork (a jq per call breaks the BH-7432 pool
+# fork budget). Not checked: an empty body (a 204, and many suite stubs) and a
+# `format=csv` path (the two CSV exports). JSON starts with { [ " - 0-9 t f n.
+_jobs_not_json() {
+  local p="${2#"${2%%[![:space:]]*}"}"
+  case "$1" in *format=csv*) return 1 ;; esac
+  [ -n "$p" ] || return 1
+  case "${p:0:1}" in '{'|'['|'"'|-|[0-9]|t|f|n) return 1 ;; esac
+  return 0
+}
 # _jobs_curl <method> <path> <body> <body-arg> — one HTTP attempt; prints the
 # payload, a newline and the status code. Both _jobs_req retry loops and
 # _jobs_req_file call it.
@@ -219,7 +233,11 @@ _jobs_req() { # _jobs_req <method> <path> [json-body]
   { [ -z "${JOBS_BODY_FILE:-}" ] || head -c 200 < <(printf '%s' "$payload") > "$JOBS_BODY_FILE"; } 2>/dev/null
   [ "$ctr" = 1 ] && call_trace_put jobs "$method $path" "$JOBS_HTTP" "$ct0"
   case "$JOBS_HTTP" in
-    2*) printf '%s' "$payload"; return 0 ;;
+    2*) if _jobs_not_json "$path" "$payload"; then
+          { [ -z "${JOBS_STATUS_FILE:-}" ] || echo not-json > "$JOBS_STATUS_FILE"; } 2>/dev/null
+          _jobs_log "$method $path http=$JOBS_HTTP$retried body is not JSON ${payload:0:200}"; return 1
+        fi
+        printf '%s' "$payload"; return 0 ;;
     409) printf '%s' "$payload"; return 9 ;;
     # 404 is a real answer (ledger miss, unknown job), not an outage — do not
     # burn the daily ALERTS flag on "this PR is not in the table yet".
@@ -250,7 +268,10 @@ _jobs_req_file() {
   local payload="${out%$'\n'*}"
   JOBS_BODY="$payload"
   case "$JOBS_HTTP" in
-    2*) printf '%s' "$payload"; return 0 ;;
+    2*) if _jobs_not_json "$path" "$payload"; then
+          _jobs_log "$method $path http=$JOBS_HTTP body is not JSON ${payload:0:200}"; return 1
+        fi
+        printf '%s' "$payload"; return 0 ;;
     409) printf '%s' "$payload"; return 9 ;;
     404) return 2 ;;
     *)  _jobs_log "$method $path http=$JOBS_HTTP $(printf '%s' "$payload" | head -c 200)"; return 1 ;;

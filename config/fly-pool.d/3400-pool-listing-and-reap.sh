@@ -305,11 +305,9 @@ for MF in "$POOL"/*.json; do
       if [ -n "$RBROWF" ] && [ -s "$RBROWF" ]; then cp "$RBROWF" "$LOCAL/RESULT"; else echo "$RES" > "$LOCAL/RESULT"; fi
       [ -z "$RBROWF" ] || rm -f "$RBROWF"
       echo "pool-result row" > "$LOCAL/result-source"
-      # The machine's Fly seconds, ended at its stop time (BH-7719). Braced and
-      # "|| true", as the record arm below, so the cost-row suite's pins (B3a,
-      # B3c) still name the ssh arm's pair.
-      pool_fly_cost_row || true
-      push_pool_cost_rows "$LOCAL" "pool-${P}-${MID}"
+      # The machine's Fly seconds, ended at its stop time (BH-7719).
+      pool_fly_cost_row
+      push_pool_cost_rows "$LOCAL" "pool-$P-$MID"
       case "$(head -1 "$LOCAL/RESULT")" in
         PLAN_BLOCKED*) say "held $KEY: PLAN_BLOCKED from the pool-result row — not requeued; the stranded watch re-offers it only after a person answers" ;;
       esac
@@ -321,11 +319,9 @@ for MF in "$POOL"/*.json; do
         || say "build record for $KEY: a staged file could not be moved into $LOCAL"
       read -r RECN RECM RECABS <<<"$RECSUM"
       say "record for $KEY taken from the jobs API (${RECN:-0} files, ${RECM:-0} skipped${RECABS:+; not on the hub: $RECABS})"
-      # The bill, as the ssh arm below does. Written with "|| true" and braces so
-      # the cost-row suite's one-call-above-the-push pin (B3a, B3c) still names
-      # the ssh arm's pair, the first full-form push line in this file.
-      pool_fly_cost_row || true
-      push_pool_cost_rows "$LOCAL" "pool-${P}-${MID}"
+      # The bill, as the ssh arm below does (BH-8742: pinned by B3a/B3c).
+      pool_fly_cost_row
+      push_pool_cost_rows "$LOCAL" "pool-$P-$MID"
       [ -s "$LOCAL/RESULT" ] || echo "$RES" > "$LOCAL/RESULT"
       echo "build record" > "$LOCAL/result-source"
       RECSTAMP=1
@@ -1440,8 +1436,8 @@ for MF in "$POOL"/*.json; do
     # Its own name, not $LOCAL: $LOCAL is a $HARNESS build dir everywhere else.
     if DCOST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pool-dead-cost.XXXXXX" 2>/dev/null); then
       LOCAL="$DCOST_DIR"
-      pool_fly_cost_row || true
-      push_pool_cost_rows "$LOCAL" "pool-${P}-${MID}"
+      pool_fly_cost_row
+      push_pool_cost_rows "$LOCAL" "pool-$P-$MID"
       case "$DCOST_DIR" in */pool-dead-cost.*) rm -rf -- "$DCOST_DIR" ;; esac
     else
       say "fly cost row: skipped:no-temp-dir $MID $KEY"

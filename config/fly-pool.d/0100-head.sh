@@ -279,8 +279,31 @@ hotfix_first() {
   local rest=()
   for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
   [ "${#rest[@]}" -gt 0 ] || return 0
-  if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"
-  else printf '%s\n' "${rest[@]}"; fi
+  # BH-8742: then rotated to the row the last budget stop left (pool_walk_rotate,
+  # optional for the same reason as pur_order).
+  { if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"
+    else printf '%s\n' "${rest[@]}"; fi; } \
+    | if command -v pool_walk_rotate >/dev/null 2>&1; then pool_walk_rotate; else cat; fi
+}
+# pool_walk_rotate (BH-8742, #7436 item 4): stdin = the ordinary rows in walk
+# order. When $PMARKS/_walk-start names one of them (the row a tick budget
+# stop left undecided, written by the spawn walk), print from that row to the
+# end, then the rows before it. A slow head row then cannot use the whole
+# budget on every tick. No marker, a stale name or knob POOL_WALK_ROTATE=0
+# (catalog/lanes.d/fly-pool.knobs.d/POOL_WALK_ROTATE.json, fallback 1) =
+# the input unchanged.
+pool_walk_rotate() {
+  local rows=() start="" i at=-1
+  mapfile -t rows
+  [ "${#rows[@]}" -gt 0 ] || return 0
+  if [ "${POOL_WALK_ROTATE:-1}" != 0 ] && [ -n "${PMARKS:-}" ] && [ -s "${PMARKS:-}/_walk-start" ]; then
+    start=$(head -1 "$PMARKS/_walk-start" 2>/dev/null)
+    [ -n "$start" ] && for i in "${!rows[@]}"; do
+      [ "${rows[$i]##*/}" = "$start" ] && { at=$i; break; }
+    done
+  fi
+  if [ "$at" -gt 0 ]; then printf '%s\n' "${rows[@]:at}" "${rows[@]:0:at}"
+  else printf '%s\n' "${rows[@]}"; fi
 }
 # Start the flyctl agent with fd 8 CLOSED: an agent auto-spawned by `machine
 # exec` inside the locked section inherits fd 8 and holds the lock forever
@@ -766,6 +789,26 @@ case "${POOL_GH_READ_TIMEOUT_S:-}" in ''|*[!0-9]*) POOL_GH_READ_TIMEOUT_S=20 ;; 
 case "${POOL_TICK_BUDGET_S:-}" in ''|*[!0-9]*) POOL_TICK_BUDGET_S=600 ;; esac
 [ "$POOL_GH_READ_TIMEOUT_S" -le 300 ] || POOL_GH_READ_TIMEOUT_S=300
 [ "$POOL_TICK_BUDGET_S" -le 86400 ] || POOL_TICK_BUDGET_S=86400
+# BH-8742 (#7436 item 3): `timeout N gh` sent only TERM, and a gh that ignores
+# TERM held the pool lock past the cut. pool_gh_kill_args sets the global
+# POOL_GH_READ_KILL_ARGS=(-k <n>) that pool_rest_read and hold__gh put in
+# front of the limit. Knob POOL_GH_READ_KILL_AFTER_S
+# (catalog/lanes.d/fly-pool.knobs.d/POOL_GH_READ_KILL_AFTER_S.json), fallback
+# 5, 0 = off, over 60 = 5. Set only when `timeout -k 1 5 true` exits 0, so a
+# `timeout` that does not take -k keeps today's argv.
+pool_gh_kill_args() {
+  local k="${POOL_GH_READ_KILL_AFTER_S:-5}"
+  POOL_GH_READ_KILL_ARGS=()
+  case "$k" in
+    ''|*[!0-9]*) say "POOL_GH_READ_KILL_AFTER_S='$k' is not a number of seconds — using 5"; k=5 ;;
+  esac
+  if [ "$k" -gt 60 ]; then say "POOL_GH_READ_KILL_AFTER_S=$k is over 60 — using 5"; k=5; fi
+  [ "$k" -gt 0 ] || return 0
+  command -v timeout >/dev/null 2>&1 && timeout -k 1 5 true >/dev/null 2>&1 || return 0
+  POOL_GH_READ_KILL_ARGS=(-k "$k")
+  return 0
+}
+pool_gh_kill_args
 # BH-7942: POOL_HOLD_READ_TIMEOUT_S (45, a lane knob) cuts every HOLD read: the
 # ai-build listing pages, an issue GET and a comments read. 0 = no cut.
 case "${POOL_HOLD_READ_TIMEOUT_S:-}" in
@@ -931,7 +974,7 @@ pool_rest_read() { # pool_rest_read <api-path> [token] -> line 1 = HTTP code (em
   # was cut" from "no status line" (an empty line 1).
   local _to=() _lim="${POOL_GH_READ_TIMEOUT_S:-20}" _rc=0
   case "$_lim" in ''|*[!0-9]*) _lim=20 ;; esac
-  if [ "$_lim" -gt 0 ] && command -v timeout >/dev/null 2>&1; then _to=(timeout "$_lim"); fi
+  if [ "$_lim" -gt 0 ] && command -v timeout >/dev/null 2>&1; then _to=(timeout ${POOL_GH_READ_KILL_ARGS[@]+"${POOL_GH_READ_KILL_ARGS[@]}"} "$_lim"); fi
   if [ -n "$_tok" ]; then _raw=$(GH_TOKEN="$_tok" "${_to[@]}" gh api -i "$_path" 2>/dev/null); _rc=$?
   else _raw=$("${_to[@]}" gh api -i "$_path" 2>/dev/null); _rc=$?; fi
   if [ "$_rc" = 124 ] || [ "$_rc" = 137 ]; then printf 'TIMEOUT\n'; return 0; fi

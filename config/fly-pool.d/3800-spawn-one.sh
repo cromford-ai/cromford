@@ -441,6 +441,8 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # flyctl's stderr goes to a file in $TMP (removed with it on every exit), so a
   # failed launch logs why. /dev/null when $TMP is gone, so the call still runs.
   local FLYERR=/dev/null; [ -d "${TMP:-}" ] && FLYERR="$TMP/fly-run.err"
+  # BH-8742: flyctl's rc, written from inside the pipe (the pipe drops it).
+  local FLYRC=/dev/null FLYRC_V=""; [ -d "${TMP:-}" ] && FLYRC="$TMP/fly-run.rc"
   # BH-8640: row lane.fly-pool.<project>.rootfs_gb adds --rootfs-size <GB>;
   # 0, no row or no lib = no flag, the Fly default rootfs.
   local PRFS_GB=0 PRFS_WHY=""; local -a PRFS_ARGS=()
@@ -452,12 +454,14 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   local BOOT_SHA="" ; local -a SHA_ARGS=()
   if [ "$PULL" = 1 ]; then BOOT_SHA="${POOL_PULL_SHA:-}"; else BOOT_SHA="${HARNESS_TARBALL_SHA:-}"; fi
   [[ "$BOOT_SHA" =~ ^[0-9a-f]{40}$ ]] && SHA_ARGS=(--metadata "harness_sha=$BOOT_SHA") || BOOT_SHA=""
-  MID=$(timeout 180 "$FLY" machine run "$IMAGE" -a "$APP" --detach --vm-size "$PVM_SIZE" --vm-memory "$PVM_MEM" ${PRFS_ARGS[@]+"${PRFS_ARGS[@]}"} \
-        -e PROJECT="$P" -e POOL_MODE=1 -e HARNESS_CHECKOUT=/data/harness -e WARMUP_WAIT_S="$WW" ${PULL_ARGS[@]+"${PULL_ARGS[@]}"} ${SHA_ARGS[@]+"${SHA_ARGS[@]}"} 2>"$FLYERR" | grep -i 'machine id' | grep -oE "[0-9a-f]{14}" | head -1)
+  MID=$( { timeout 180 "$FLY" machine run "$IMAGE" -a "$APP" --detach --vm-size "$PVM_SIZE" --vm-memory "$PVM_MEM" ${PRFS_ARGS[@]+"${PRFS_ARGS[@]}"} \
+        -e PROJECT="$P" -e POOL_MODE=1 -e HARNESS_CHECKOUT=/data/harness -e WARMUP_WAIT_S="$WW" ${PULL_ARGS[@]+"${PULL_ARGS[@]}"} ${SHA_ARGS[@]+"${SHA_ARGS[@]}"} 2>"$FLYERR"; echo $? > "$FLYRC"; } | grep -i 'machine id' | grep -oE "[0-9a-f]{14}" | head -1)
   # EVERY EXIT FROM HERE DOWN HANDS THE ROW BACK (see pool_unclaim): the claim is
   # already won, and under the flag a claim nobody releases is a key stranded in
   # flight for the stale-claim sweep's six hours.
   [ -n "$MID" ] || { say "machine run FAILED for $KEY — job stays queued$(fly_err_reason "$FLYERR")"
+                     [ "$FLYRC" = /dev/null ] || FLYRC_V=$(head -1 "$FLYRC" 2>/dev/null)
+                     fly_run_fail_note "$KEY" "$FLYERR" "${FLYRC_V:-?}"
                      rm -rf "$TMP"; rm -f "$TB"
                      command -v pool_account_release >/dev/null 2>&1 && pool_account_release "$LEASE_ID"
                      pool_spawn_cap_unrecord "$KEY" "$SPAWNCAPTS"
@@ -494,22 +498,38 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # when the clock does not advance. The wait is therefore bounded by the
   # budget plus one try's timeout, not by the budget alone. Any other sync
   # error fails at once, as before.
+  # TRANSIENT RETRY (BH-8742, comment 6565721794). After the boot wait, a
+  # rate-limited, connection-reset or timeout error (pool_sync_transient) is
+  # retried with a doubling backoff from POOL_SYNC_RETRY_BASE_S (knob, 5 s),
+  # up to POOL_SYNC_RETRY_TRIES tries in all (knob, 3; 1 = no retry), each
+  # with a 120 s sftp timeout. Each retry is logged with its reason.
   SYNC_OK=1
   local SYNCERR=/dev/null; [ -d "${TMP:-}" ] && SYNCERR="$TMP/fly-sftp.err"
   local SBW="${POOL_SYNC_BOOT_WAIT_S:-90}"; case "$SBW" in ''|*[!0-9]*) SBW=90 ;; esac
   local SBW_STEP=$(( (SBW + 8) / 9 ))
   local SBW_T0 SBW_WAITED=0 SBW_LEFT SBW_TO=120 SBW_N=1 SBW_MAX=1; SBW_T0=$(date +%s)
   [ "$SBW_STEP" -gt 0 ] && SBW_MAX=$(( SBW / SBW_STEP + 1 ))
+  # Knobs POOL_SYNC_RETRY_TRIES / POOL_SYNC_RETRY_BASE_S
+  # (catalog/lanes.d/fly-pool.knobs.d/), fallbacks 3 and 5.
+  local SYNC_RC=0 STR_CLS="" STR_N=1 STR_MAX="${POOL_SYNC_RETRY_TRIES:-3}" STR_D="${POOL_SYNC_RETRY_BASE_S:-5}"
+  case "$STR_MAX" in ''|*[!0-9]*|0) STR_MAX=3 ;; esac
+  case "$STR_D" in ''|*[!0-9]*) STR_D=5 ;; esac
   while :; do
-    SYNC_OK=1
-    timeout "$SBW_TO" "$FLY" ssh sftp put -a "$APP" --machine "$MID" "$TB" /run/harness/.hsync.tgz >/dev/null 2>"$SYNCERR" || SYNC_OK=0
+    SYNC_OK=1; SYNC_RC=0
+    timeout "$SBW_TO" "$FLY" ssh sftp put -a "$APP" --machine "$MID" "$TB" /run/harness/.hsync.tgz >/dev/null 2>"$SYNCERR" || { SYNC_RC=$?; SYNC_OK=0; }
     [ "$SYNC_OK" = 1 ] && break
     SBW_WAITED=$(( $(date +%s) - SBW_T0 )); SBW_LEFT=$(( SBW - SBW_WAITED ))
-    [ "$SBW_N" -lt "$SBW_MAX" ] && [ "$SBW_LEFT" -gt "$SBW_STEP" ] && [ "$SYNCERR" != /dev/null ] \
-      && grep -q "is not started" "$SYNCERR" 2>/dev/null || break
-    say "$MID: not started yet (${SBW_WAITED}s of ${SBW}s, try $SBW_N of $SBW_MAX) — harness sync retry for $KEY"
-    sleep "$SBW_STEP"; SBW_N=$(( SBW_N + 1 ))
-    SBW_TO=$(( SBW_LEFT - SBW_STEP )); [ "$SBW_TO" -ge "$SBW_STEP" ] || SBW_TO=$SBW_STEP; [ "$SBW_TO" -le 120 ] || SBW_TO=120
+    if [ "$SBW_N" -lt "$SBW_MAX" ] && [ "$SBW_LEFT" -gt "$SBW_STEP" ] && [ "$SYNCERR" != /dev/null ] \
+       && grep -q "is not started" "$SYNCERR" 2>/dev/null; then
+      say "$MID: not started yet (${SBW_WAITED}s of ${SBW}s, try $SBW_N of $SBW_MAX) — harness sync retry for $KEY"
+      sleep "$SBW_STEP"; SBW_N=$(( SBW_N + 1 ))
+      SBW_TO=$(( SBW_LEFT - SBW_STEP )); [ "$SBW_TO" -ge "$SBW_STEP" ] || SBW_TO=$SBW_STEP; [ "$SBW_TO" -le 120 ] || SBW_TO=120
+      continue
+    fi
+    STR_CLS=$(pool_sync_transient "$SYNCERR" "$SYNC_RC")
+    [ -n "$STR_CLS" ] && [ "$STR_N" -lt "$STR_MAX" ] || break
+    say "$MID: harness sync try $STR_N of $STR_MAX failed ($STR_CLS) — retry for $KEY in ${STR_D}s$(fly_err_reason "$SYNCERR")"
+    sleep "$STR_D"; STR_D=$(( STR_D * 2 )); STR_N=$(( STR_N + 1 )); SBW_TO=120
   done
   if [ "$SYNC_OK" = 1 ]; then
     mexec "$MID" "mkdir -p /data/harness && tar xzf /run/harness/.hsync.tgz -C /data/harness && mkdir -p /data/harness/logs /data/harness/state /data/harness/locks /data/harness/builds && rm -f /run/harness/.hsync.tgz" >/dev/null || SYNC_OK=0

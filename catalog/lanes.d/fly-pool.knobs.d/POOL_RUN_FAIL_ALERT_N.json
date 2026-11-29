@@ -1,0 +1,12 @@
+{
+  "env": "POOL_RUN_FAIL_ALERT_N",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 100,
+  "unit": "count",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742. A Fly `machine run` failure of class capacity or quota counted this many times in POOL_RUN_FAIL_WINDOW_S writes one ALERTS line (id pool-fly-run-<class>-<project>), at most once per class per window. 0 = no alert (failures are still counted)."
+}

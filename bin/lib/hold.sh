@@ -487,9 +487,11 @@ hold__arm() {
 #   this needs. Two calls per gated decision, and nothing is written anywhere.
 # hold__gh <args> (BH-7421): gh with the pool's per-read cut when
 # POOL_GH_READ_TIMEOUT_S is a positive number; plain gh otherwise (other callers).
+# BH-8742: the pool's POOL_GH_READ_KILL_ARGS (-k <n>) go in front of the limit
+# when set; unset (every other caller) = today's argv.
 hold__gh() {
   case "${POOL_GH_READ_TIMEOUT_S:-}" in ''|0|*[!0-9]*) gh "$@" ;; *)
-    if command -v timeout >/dev/null 2>&1; then timeout "$POOL_GH_READ_TIMEOUT_S" gh "$@"; else gh "$@"; fi ;; esac
+    if command -v timeout >/dev/null 2>&1; then timeout ${POOL_GH_READ_KILL_ARGS[@]+"${POOL_GH_READ_KILL_ARGS[@]}"} "$POOL_GH_READ_TIMEOUT_S" gh "$@"; else gh "$@"; fi ;; esac
 }
 hold_check() {
   local slug="${1:-}" n="${2:-}" ij errf err rc

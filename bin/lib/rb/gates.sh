@@ -1733,10 +1733,20 @@ _job_finish() { # EXIT hook: close the claim with the verdict the RESULT file ca
 }
 . "$RB_GATES_D/issue-created-at.sh"
 if command -v job_open >/dev/null 2>&1; then
+  # BH-10669: a failed claim read still continues (the `*)` arm below), and now
+  # raises one jobs-read alert an hour per box (bin/lib/jobs/read-note.sh).
+  # This block runs alone under `set -u` with only the pipeline's identity
+  # vars set (tests/claim-rules-test.sh, tests/run-build-issue-stamp-test.sh),
+  # so HARNESS is guarded. The status file is set around the claim, not as a
+  # prefix inside it, so the `JOB_CLAIM=$(job_open` anchor stays.
+  declare -F jobs_read_check >/dev/null 2>&1 || { [ -z "${HARNESS:-}" ] || . "$HARNESS/bin/lib/jobs/read-note.sh" 2>/dev/null; } || :
+  _jc_sf="${JOBS_STATUS_FILE:-}"; JOBS_STATUS_FILE="$BUILD/.jobs-claim.status"
   JOB_CLAIM=$(job_open "$PROJECT" "$KEY" build plan "plan/$PROJECT/${RUNNER_PLAN:-claude}" \
     "$(jq -nc --arg b "$(basename "$BUILD")" --arg t "$TICKET" '{build:$b,ticket_id:$t}' 2>/dev/null)" \
     "${ISSUE_CREATED_AT:-}")
-  case "$?" in
+  _jc_rc=$?; JOBS_STATUS_FILE="$_jc_sf"
+  command -v jobs_read_check >/dev/null 2>&1 && jobs_read_check run-build job_open "$_jc_rc" "$BUILD/.jobs-claim.status"
+  case "$_jc_rc" in
     0) JOB_ID="$JOB_CLAIM"; export JOB_ID; trap _job_finish EXIT
 # >>> job json id
        # The ledger row this build just claimed, recorded beside the lane

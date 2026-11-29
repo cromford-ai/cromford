@@ -1,0 +1,11 @@
+{
+  "env": "POOL_RUN_ERR_CHARS",
+  "type": "int",
+  "default": 300,
+  "min": 1,
+  "max": 4000,
+  "unit": "characters",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742. How many characters of flyctl's stderr the `machine run error detail for <KEY>` line keeps: all non-empty lines joined, redacted, then cut to this many from the START. A non-number or 0 = 300."
+}

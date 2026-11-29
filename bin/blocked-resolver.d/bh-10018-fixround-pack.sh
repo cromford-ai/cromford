@@ -36,9 +36,10 @@
 #   printed (a component that skipped without judging, issue #10040).
 #   FRPK_RAN=1 when the pack was started (red, clean or could-not-run), so the
 #   caller runs ci-local with --skip-rules-pack and the pack runs once.
-#   The caller refuses the push on 1 only. A could-not-run is recorded in
+#   The caller refuses the push on 1. A could-not-run is recorded in
 #   fix-verify.txt and in one countable resolver log line
-#   (`FIXROUND-PACK-COULD-NOT-RUN`), and refuses nothing.
+#   (`FIXROUND-PACK-COULD-NOT-RUN`), and refuses the push when FRFL_REQUIRED
+#   names rules-pack (BH-10756, bh-10756-fixround-fastlints.sh; the default).
 #   Findings of a red round stay in <out-dir>/findings.txt for the next brief
 #   (frpk_brief); a clean, skipped or could-not-run round removes them.
 #   A red pack is an earlier red step for the verify tail (brvb_tail_skip in
@@ -85,7 +86,7 @@ frpk_verify_lines() {
   if [ "$rc" = 0 ]; then echo "RULES_PACK_EXIT: 0"; return 0; fi
   tail -n 3 "$od/stdout" 2>/dev/null
   echo "RULES_PACK_EXIT: could-not-run (rc $rc, ${s}s)"
-  declare -F say >/dev/null 2>&1 && say "FIXROUND-PACK-COULD-NOT-RUN wt=${wt##*/} rc=$rc ${s}s bound=${b}s (BH-10018; recorded, not a refusal)"
+  declare -F say >/dev/null 2>&1 && say "FIXROUND-PACK-COULD-NOT-RUN wt=${wt##*/} rc=$rc ${s}s bound=${b}s (BH-10018; a refusal when FRFL_REQUIRED names rules-pack, BH-10756)"
   return 0
 }
 
@@ -94,9 +95,10 @@ frpk_brief() {
   printf '\n\nTHE RULES PACK WAS RED ON THE LAST ROUND (bin/rules-pack.sh, the pack CI'"'"'s lint job runs). The harness runs it again after you and will not push while it is red. Reproduce it with `bin/rules-pack.sh --runner local --base origin/main --skip determinism`. Fix what each line names; if a line names a plan (plan-diff-bind), update the plan'"'"'s `## Files to touch`:\n%s' "$(head -40 "$1/findings.txt")"
 }
 
-# frpk_round_brief <out-dir> <p> <ck> — the round's brief tail: the red pack of the last round (frpk_brief), then the last failed round's verify (BH-9437).
+# frpk_round_brief <out-dir> <p> <ck> — the round's brief tail: the red pack of the last round (frpk_brief), its red pre-push fast lints (frfl_brief, BH-10756, from the sibling <ck>.fast-lints dir), then the last failed round's verify (BH-9437).
 frpk_round_brief() {
   frpk_brief "${1:-}"
+  declare -F frfl_brief >/dev/null 2>&1 && frfl_brief "${1%.rules-pack}.fast-lints"   # BH-10756: the red pre-push fast lints of the last round
   declare -F brlad_prev_verify_brief >/dev/null 2>&1 && brlad_prev_verify_brief "${2:-}" "${3:-}"
   return 0
 }

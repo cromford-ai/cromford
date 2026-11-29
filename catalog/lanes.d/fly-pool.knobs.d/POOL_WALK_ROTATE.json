@@ -1,0 +1,12 @@
+{
+  "env": "POOL_WALK_ROTATE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "flag",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742 (#7436 item 4). 1 = the spawn walk starts its ordinary rows at the row the last tick budget stop left undecided (state/pool-marks/<p>/_walk-start). Hotfix, RB/RR/LR/CP/OG/FXR and dispatched rows stay first. 0 = the old order."
+}

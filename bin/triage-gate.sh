@@ -150,6 +150,17 @@ for _P in "$(dirname "$0")/lib/triage-gate-ledger.sh" "$HARNESS/bin/lib/triage-g
   # shellcheck source=/dev/null
   [ -r "$_P" ] && { . "$_P"; break; }
 done
+# BH-10669: a failed ledger or board read still answers RUN, and now raises one
+# jobs-read alert an hour per box. No lib = a no-op that only drops the status file.
+for _P in "$(dirname "$0")/lib/jobs/read-note.sh" "$HARNESS/bin/lib/jobs/read-note.sh"; do
+  # shellcheck source=/dev/null
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+declare -F jobs_read_check >/dev/null 2>&1 || {
+  jobs_read_check() { [ -z "${4:-}" ] || rm -f "$4" 2>/dev/null; return 0; }
+  jobs_read_failed_note() { return 0; }; jobs_read_recovered() { return 0; }
+}
+JRN_ST="${TMPDIR:-/tmp}/jobs-read.$$.tgl"
 # BH-7803: the remote-results cursor (.since, .handled/<job>.job) with its
 # ledger rows, for section 3b. No lib = the file reads below.
 for _P in "$(dirname "$0")/lib/rr-cursor.sh" "$HARNESS/bin/lib/rr-cursor.sh"; do
@@ -1261,14 +1272,18 @@ case "$LAST" in ''|*[!0-9]*) LAST=0;; esac
 # written back. Any other answer (no row, flag off, outage, malformed row, a
 # board that moved) is today's RUN, and no fetch is made without a row.
 if [ ! -s "$GATE" ]; then
-  tgl_read_gate "$HARNESS" "$PROJECT" || { echo "RUN no-gate-state"; exit 0; }
-  FP=$(fetch_fingerprint) || { echo "RUN gate-fetch-failed"; exit 0; }
+  JOBS_STATUS_FILE="$JRN_ST" tgl_read_gate "$HARNESS" "$PROJECT"; TRC=$?
+  jobs_read_check triage triage_gate_ledger "$TRC" "$JRN_ST"
+  [ "$TRC" = 0 ] || { echo "RUN no-gate-state"; exit 0; }
+  FP=$(fetch_fingerprint) || { jobs_read_failed_note triage board_fingerprint fetch-failed; echo "RUN gate-fetch-failed"; exit 0; }
+  jobs_read_recovered triage board_fingerprint
   tgl_hydrate_gate "$HARNESS" "$PROJECT" "$FP" "$TGL_SHA" || { echo "RUN no-gate-state"; exit 0; }
   skip_out "no-change ($(jq '[to_entries[] | select(.key != "meta") | .value | length] | add' <<<"$FP" 2>/dev/null || echo '?') tickets, gate restored from ledger)"
   exit 0
 fi
 # 6. board diff
-FP=$(fetch_fingerprint) || { echo "RUN gate-fetch-failed"; exit 0; }
+FP=$(fetch_fingerprint) || { jobs_read_failed_note triage board_fingerprint fetch-failed; echo "RUN gate-fetch-failed"; exit 0; }
+jobs_read_recovered triage board_fingerprint
 put_pending "$FP"
 if [ "$(printf '%s' "$FP" | sha256sum | cut -d' ' -f1)" = "$(sha256sum < "$GATE" | cut -d' ' -f1)" ]; then
   drop_pending

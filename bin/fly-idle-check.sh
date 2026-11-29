@@ -183,7 +183,10 @@ queue_read() {
   command -v _jobs_req >/dev/null 2>&1 || { QSTATE="unread(no jobs-client)"; return; }
   [ -n "${HARNESS_SECRET:-}" ] && [ -n "${JOBS_URL:-}" ] || { QSTATE="unread(not configured)"; return; }
   JOBS_ALERT=0 _jobs_req GET "/api/queue?status=claimed&limit=500" > "$WORK/q.json" 2>/dev/null \
-    || { QSTATE="unread(http ${JOBS_HTTP:-000})"; return; }
+    || { case "${JOBS_HTTP:-}" in # BH-10669: _jobs_req refuses a 2xx that is not JSON
+           2*) QSTATE="unread(unparseable)" ;;
+           *)  QSTATE="unread(http ${JOBS_HTTP:-000})" ;;
+         esac; return; }
   jq -e '.queue | type == "array"' "$WORK/q.json" >/dev/null 2>&1 || { QSTATE="unread(unparseable)"; return; }
   jq -r '.queue[]?.machine // empty' "$WORK/q.json" > "$WORK/claimed.txt" 2>/dev/null
   n=$(jq '.queue | length' "$WORK/q.json" 2>/dev/null)

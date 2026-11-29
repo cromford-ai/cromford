@@ -1,0 +1,12 @@
+{
+  "env": "POOL_GH_READ_KILL_AFTER_S",
+  "type": "int",
+  "default": 5,
+  "min": 0,
+  "max": 60,
+  "unit": "seconds",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742 (#7436 item 3). Grace in seconds after POOL_GH_READ_TIMEOUT_S before `timeout -k` sends KILL to a pool GitHub read (pool_rest_read, hold__gh). A gh that ignores TERM held the pool lock past the cut. Used only when `timeout -k 1 5 true` exits 0 on this box. A non-number or a value over 60 = 5. 0 = no -k, as before."
+}

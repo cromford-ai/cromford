@@ -1,0 +1,11 @@
+{
+  "env": "POOL_SYNC_RETRY_TRIES",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 10,
+  "unit": "count",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742 (comment 6565721794). Total tries of the harness sftp copy when it fails with a transient error (rate-limited, connection-reset, timeout), after the boot wait. 1 = no retry. A non-number or 0 = 3."
+}

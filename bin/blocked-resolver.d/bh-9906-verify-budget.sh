@@ -52,7 +52,8 @@
 #       must not run: `<STEP>_EXIT: skipped (an earlier verify step is red: <line>)`
 #       when <verify-out> already holds `CI_LOCAL_EXIT: 1`,
 #       `CLOSURE_LINT_EXIT: [1-9]` or `RULES_PACK_EXIT: 1` (BH-10018: the pack
-#       runs first, outside ci-local) (each refuses the push and no rescore
+#       runs first, outside ci-local), `FAST_LINTS_EXIT: 1` or
+#       `REQUIRED_COULD_NOT_RUN: ` (BH-10756) (each refuses the push and no rescore
 #       lifts it), else `VERIFY_TIMEOUT: <step>` when the budget is spent. rc 1:
 #       the step runs. On 2026-11-26 cromford rounds ran the gate after a
 #       red ci-local, under its own 7200 s knob, until the 6600 s round bound.
@@ -81,7 +82,7 @@ brvb_spent() {
 
 brvb_tail_skip() {
   local step="$1" out="$2" red word
-  red=$(grep -m1 -E '^CI_LOCAL_EXIT: 1|^CLOSURE_LINT_EXIT: [1-9]|^RULES_PACK_EXIT: 1' "$out" 2>/dev/null)
+  red=$(grep -m1 -E '^CI_LOCAL_EXIT: 1|^CLOSURE_LINT_EXIT: [1-9]|^RULES_PACK_EXIT: 1|^FAST_LINTS_EXIT: 1|^REQUIRED_COULD_NOT_RUN: ' "$out" 2>/dev/null)
   if [ -n "$red" ]; then
     case "$step" in selection-gate) word=SELECTION_GATE ;; repro) word=REPRO ;; *) word=$(printf '%s' "$step" | tr 'a-z-' 'A-Z_') ;; esac
     echo "${word}_EXIT: skipped (an earlier verify step is red: $red)"

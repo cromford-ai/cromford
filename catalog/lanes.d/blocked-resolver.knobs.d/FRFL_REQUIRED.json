@@ -1,0 +1,8 @@
+{
+  "env": "FRFL_REQUIRED",
+  "read_in": "bin/blocked-resolver.d/bh-10756-fixround-fastlints.sh",
+  "type": "string",
+  "default": "rules-pack,fast-lints",
+  "required": false,
+  "note": "BH-10756: the fix-round verify components whose could-not-run refuses the push, split on commas and spaces. Known ids: rules-pack (RULES_PACK_EXIT), fast-lints (FAST_LINTS_EXIT). A refused round prints REQUIRED_COULD_NOT_RUN: <id> (<exit line>) in fix-verify.txt and uses one round of the fix-round cap. skipped (no gate in the repo, or a budget knob 0) never refuses. Empty = no could-not-run refuses (the BH-10018 behavior). An unknown id prints one REQUIRED_NOTE line and is ignored."
+}

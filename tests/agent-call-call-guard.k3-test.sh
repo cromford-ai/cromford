@@ -392,7 +392,9 @@ shard() { # shard <mode>
     bash "$S/bin/triage-shard.sh" testproj TK-1 "$S/prompt.txt" >/dev/null 2>&1 )
 }
 shard ok
-[ "$(cat "$T/shard.sink")" = "fp=TK-1:0123456789abcdef stage=triage-shard ticket=TK-1" ] && ok \
+# BH-10763: the call fp hex is the stamp bound to the model, not the bare stamp.
+CFP12=$(printf '%s\nmodel=%s\n' 0123456789abcdef claude-fable-5-1 | sha256sum | cut -c1-16)
+[ "$(cat "$T/shard.sink")" = "fp=TK-1:$CFP12 stage=triage-shard ticket=TK-1" ] && ok \
   || bad "12a the shard handed agent-call '$(cat "$T/shard.sink")'"
 shard refused
 grep -q 'triage shard exited rc=74' "$S/logs/ALERTS.log" && bad "12b a call-guard refusal paged as a dead shard" || ok

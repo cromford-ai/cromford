@@ -1,0 +1,11 @@
+{
+  "env": "POOL_SYNC_RETRY_BASE_S",
+  "type": "int",
+  "default": 5,
+  "min": 0,
+  "max": 120,
+  "unit": "seconds",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742 (comment 6565721794). The first backoff before a transient harness-sync retry; each next backoff doubles. With 3 tries the added wait is 5 + 10 s plus the retries' 120 s sftp timeouts."
+}

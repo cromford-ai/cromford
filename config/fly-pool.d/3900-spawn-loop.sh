@@ -28,8 +28,9 @@ TICK_KEYS=" "
 QUAR=()
 # BH-7421: the budget clock starts at the row walk, not at the lock: a long reap
 # phase must not leave the walk no time. The first row is always decided. Rows
-# walk oldest first, so a slow head row can use the budget on every tick; the
-# budget stops the tick, it does not reorder the queue.
+# walk oldest first. A budget stop writes the row it left undecided to
+# $PMARKS/_walk-start, and the next walk starts at that row (BH-8742,
+# pool_walk_rotate), so a slow head row cannot use the budget on every tick.
 # The bulk read only when a row can spawn this tick: a free budget slot or a
 # hotfix exemption. A full pool makes no PR read, as before the bulk read.
 if [ "$BUDGET" -gt 0 ] 2>/dev/null || [ "${HOTFIX_EXTRA:-0}" -gt 0 ] 2>/dev/null; then
@@ -94,6 +95,7 @@ PDC_SEEN=0; PDC_FIRST=0
 _POOL_RB_N=0; _POOL_RB_WAIT=""; _POOL_RB_MAX=0
 command -v pool_rb_max_per_tick >/dev/null 2>&1 && _POOL_RB_MAX=$(pool_rb_max_per_tick)
 POOL_TICK_T0=$(date +%s)
+WALK_STOP_JF=""
 for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   case "$JF" in *.failed.json) continue;; esac
   # BH-7475: the same stop rule at each queued row; the tail below still waits.
@@ -187,7 +189,7 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
       RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;;
       *) if [ "$PDC_BUDGET_N" -ge 1 ] && pool_tick_budget_spent; then
            [ -n "${_POOL_BUDGET_SAID:-}" ] || say "tick budget of ${POOL_TICK_BUDGET_S:-600}s spent for $P: no more rows are decided this tick, the lock is released at the end"
-           _POOL_BUDGET_SAID=1; PDC_STOP=budget; PDC_SEEN=$((PDC_SEEN - 1)); break
+           _POOL_BUDGET_SAID=1; PDC_STOP=budget; PDC_SEEN=$((PDC_SEEN - 1)); WALK_STOP_JF="$JF"; break
          fi ;;
     esac
     pdc_start "$JF_HOT" "$JF" "$KEY" "$TICKET" "$ATT" "$SDTH" "$SSB"
@@ -199,7 +201,7 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   fi
   if ! pool_spawn_decision "$JF" "$KEY" "$TICKET"; then
     # BH-7421: a spent tick budget ends the walk, so the lock is released.
-    [ -n "${_POOL_BUDGET_SAID:-}" ] && break
+    [ -n "${_POOL_BUDGET_SAID:-}" ] && { WALK_STOP_JF="$JF"; break; }
     continue
   fi
   pool_walk_spawn "$JF_HOT" "$JF" "$KEY" "$TICKET" "$ATT" "$SDTH" "$SSB"
@@ -212,6 +214,18 @@ if [ "$PDC_ON" = 1 ]; then
   [ "$PDC_LEFT" -gt 0 ] && [ -z "$PDC_STOP" ] && PDC_STOP=cap
   pdc_walk_line "$PDC_LEFT"
   pdc_cleanup
+fi
+# BH-8742: the row a budget stop left undecided starts the next walk
+# (pool_walk_rotate in hotfix_first). A walk with no budget stop clears it.
+if [ -n "$WALK_STOP_JF" ]; then
+  if mkdir -p "$PMARKS" 2>/dev/null && printf '%s\n' "$(basename "$WALK_STOP_JF")" > "$PMARKS/_walk-start.tmp.$$" \
+     && mv -f "$PMARKS/_walk-start.tmp.$$" "$PMARKS/_walk-start"; then
+    say "tick budget stop: the next walk starts at $(basename "$WALK_STOP_JF")"
+  else
+    rm -f "$PMARKS/_walk-start.tmp.$$" 2>/dev/null
+  fi
+else
+  rm -f "$PMARKS/_walk-start" 2>/dev/null
 fi
 # BH-8915: one line, only when the launch limit held a row. NOT "pool $P: ...".
 pll_held_line

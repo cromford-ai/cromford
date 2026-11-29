@@ -264,6 +264,13 @@ CG_FP=""
 if command -v triage_shard_fp_file >/dev/null 2>&1; then
   CG_FP=$(head -1 "$(triage_shard_fp_file "$HARNESS" "$PROJECT" "$KEY")" 2>/dev/null | tr -dc '0-9a-f')
 fi
+# BH-10763: the model is a real input of the call. The stamp (triage_shard_fp)
+# holds the board state only, so a model-route change inside the ledger window
+# replayed the old model's answer. The hash keeps the value 16 hex, so the park
+# helpers below read it with no change. No stamp, no caller fp (unchanged).
+if [ -n "$CG_FP" ] && [ -n "${SHARD_MODEL:-}" ]; then
+  CG_FP=$(printf '%s\nmodel=%s\n' "$CG_FP" "$SHARD_MODEL" | sha256sum | cut -c1-16)
+fi
 # THE UNTRUSTED-INPUT RULE (BH-4491) leads the prompt: the shard fetches its
 # ticket's thread itself. It goes into a sibling file, so the dispatcher's file
 # is left exactly as it wrote it; a box without the lib sends that file as is.

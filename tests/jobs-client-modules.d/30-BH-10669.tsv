@@ -1,0 +1,2 @@
+# tests/jobs-client-modules.d/30-BH-10669.tsv — the not-JSON check of a 2xx answer in the transport (BH-10669).
+req	_jobs_not_json

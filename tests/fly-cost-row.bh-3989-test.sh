@@ -180,13 +180,23 @@ else
   eq "B3b csv unchanged" "$before" "$(md5sum < "$LOCAL/cost.csv")"
 fi
 
-# B3a: the call sits directly above the live-machine push of the build's rows.
-prev=$(grep -B1 'push_pool_cost_rows "\$LOCAL" "pool-\$P-\$MID"' "$POOLSH" | head -1 | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-if [ -z "$prev" ]; then bad "B3a: push_pool_cost_rows call not found in $POOLSH"
-else eq "B3a line above push" pool_fly_cost_row "$prev"; fi
-# B3c: exactly one call in the pool, none in the dispatcher.
-eq "B3c pool calls" 1 "$(grep -c '^[[:space:]]*pool_fly_cost_row[[:space:]]*$' "$POOLSH")"
+# B3a: the call sits directly above EVERY push of a reaped machine's rows
+# (BH-8742: one per reap arm: the row, record, ssh and dead-machine arms).
+pushes=$(grep -n 'push_pool_cost_rows "\$LOCAL" "pool-\$P-\$MID"' "$POOLSH" | cut -d: -f1)
+if [ -z "$pushes" ]; then bad "B3a: push_pool_cost_rows call not found in $POOLSH"
+else
+  for ln in $pushes; do
+    prev=$(sed -n "$((ln-1))p" "$POOLSH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    eq "B3a line above push at $ln" pool_fly_cost_row "$prev"
+  done
+fi
+# B3c: one plain call per reap arm (4) and 4 such pushes; none in the dispatcher.
+eq "B3c pool calls" 4 "$(grep -c '^[[:space:]]*pool_fly_cost_row[[:space:]]*$' "$POOLSH")"
+eq "B3c pool pushes" 4 "$(grep -c 'push_pool_cost_rows "\$LOCAL" "pool-\$P-\$MID"' "$POOLSH")"
 eq "B3c dispatch calls" 0 "$(grep -c 'pool_fly_cost_row' "$DISPATCH")"
+# B3d: no spelling that dodges B3a/B3c is left (BH-8742).
+eq "B3d no 'pool_fly_cost_row ||'" 0 "$(grep -c 'pool_fly_cost_row[[:space:]]*||' "$POOLSH")"
+eq "B3d no braced push" 0 "$(grep -c 'push_pool_cost_rows "\$LOCAL" "pool-\${P}-\${MID}"' "$POOLSH")"
 
 echo "fly-cost-row: $pass passed, $fail failed"
 [ "$fail" = 0 ]

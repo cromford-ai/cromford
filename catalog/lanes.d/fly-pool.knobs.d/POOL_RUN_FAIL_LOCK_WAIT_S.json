@@ -1,0 +1,11 @@
+{
+  "env": "POOL_RUN_FAIL_LOCK_WAIT_S",
+  "type": "int",
+  "default": 5,
+  "min": 0,
+  "max": 60,
+  "unit": "seconds",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-8742. How long a failed spawn waits for the flock on state/pool-marks/<p>/_run-fails.lock before it skips the count (one say line, no alert). The critical section is a short file rewrite."
+}

@@ -279,8 +279,31 @@ hotfix_first() {
   local rest=()
   for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
   [ "${#rest[@]}" -gt 0 ] || return 0
-  if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"
-  else printf '%s\n' "${rest[@]}"; fi
+  # BH-8742: then rotated to the row the last budget stop left (pool_walk_rotate,
+  # optional for the same reason as pur_order).
+  { if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"
+    else printf '%s\n' "${rest[@]}"; fi; } \
+    | if command -v pool_walk_rotate >/dev/null 2>&1; then pool_walk_rotate; else cat; fi
+}
+# pool_walk_rotate (BH-8742, #7436 item 4): stdin = the ordinary rows in walk
+# order. When $PMARKS/_walk-start names one of them (the row a tick budget
+# stop left undecided, written by the spawn walk), print from that row to the
+# end, then the rows before it. A slow head row then cannot use the whole
+# budget on every tick. No marker, a stale name or knob POOL_WALK_ROTATE=0
+# (catalog/lanes.d/fly-pool.knobs.d/POOL_WALK_ROTATE.json, fallback 1) =
+# the input unchanged.
+pool_walk_rotate() {
+  local rows=() start="" i at=-1
+  mapfile -t rows
+  [ "${#rows[@]}" -gt 0 ] || return 0
+  if [ "${POOL_WALK_ROTATE:-1}" != 0 ] && [ -n "${PMARKS:-}" ] && [ -s "${PMARKS:-}/_walk-start" ]; then
+    start=$(head -1 "$PMARKS/_walk-start" 2>/dev/null)
+    [ -n "$start" ] && for i in "${!rows[@]}"; do
+      [ "${rows[$i]##*/}" = "$start" ] && { at=$i; break; }
+    done
+  fi
+  if [ "$at" -gt 0 ]; then printf '%s\n' "${rows[@]:at}" "${rows[@]:0:at}"
+  else printf '%s\n' "${rows[@]}"; fi
 }
 # Start the flyctl agent with fd 8 CLOSED: an agent auto-spawned by `machine
 # exec` inside the locked section inherits fd 8 and holds the lock forever
@@ -766,6 +789,26 @@ case "${POOL_GH_READ_TIMEOUT_S:-}" in ''|*[!0-9]*) POOL_GH_READ_TIMEOUT_S=20 ;; 
 case "${POOL_TICK_BUDGET_S:-}" in ''|*[!0-9]*) POOL_TICK_BUDGET_S=600 ;; esac
 [ "$POOL_GH_READ_TIMEOUT_S" -le 300 ] || POOL_GH_READ_TIMEOUT_S=300
 [ "$POOL_TICK_BUDGET_S" -le 86400 ] || POOL_TICK_BUDGET_S=86400
+# BH-8742 (#7436 item 3): `timeout N gh` sent only TERM, and a gh that ignores
+# TERM held the pool lock past the cut. pool_gh_kill_args sets the global
+# POOL_GH_READ_KILL_ARGS=(-k <n>) that pool_rest_read and hold__gh put in
+# front of the limit. Knob POOL_GH_READ_KILL_AFTER_S
+# (catalog/lanes.d/fly-pool.knobs.d/POOL_GH_READ_KILL_AFTER_S.json), fallback
+# 5, 0 = off, over 60 = 5. Set only when `timeout -k 1 5 true` exits 0, so a
+# `timeout` that does not take -k keeps today's argv.
+pool_gh_kill_args() {
+  local k="${POOL_GH_READ_KILL_AFTER_S:-5}"
+  POOL_GH_READ_KILL_ARGS=()
+  case "$k" in
+    ''|*[!0-9]*) say "POOL_GH_READ_KILL_AFTER_S='$k' is not a number of seconds — using 5"; k=5 ;;
+  esac
+  if [ "$k" -gt 60 ]; then say "POOL_GH_READ_KILL_AFTER_S=$k is over 60 — using 5"; k=5; fi
+  [ "$k" -gt 0 ] || return 0
+  command -v timeout >/dev/null 2>&1 && timeout -k 1 5 true >/dev/null 2>&1 || return 0
+  POOL_GH_READ_KILL_ARGS=(-k "$k")
+  return 0
+}
+pool_gh_kill_args
 # BH-7942: POOL_HOLD_READ_TIMEOUT_S (45, a lane knob) cuts every HOLD read: the
 # ai-build listing pages, an issue GET and a comments read. 0 = no cut.
 case "${POOL_HOLD_READ_TIMEOUT_S:-}" in
@@ -931,7 +974,7 @@ pool_rest_read() { # pool_rest_read <api-path> [token] -> line 1 = HTTP code (em
   # was cut" from "no status line" (an empty line 1).
   local _to=() _lim="${POOL_GH_READ_TIMEOUT_S:-20}" _rc=0
   case "$_lim" in ''|*[!0-9]*) _lim=20 ;; esac
-  if [ "$_lim" -gt 0 ] && command -v timeout >/dev/null 2>&1; then _to=(timeout "$_lim"); fi
+  if [ "$_lim" -gt 0 ] && command -v timeout >/dev/null 2>&1; then _to=(timeout ${POOL_GH_READ_KILL_ARGS[@]+"${POOL_GH_READ_KILL_ARGS[@]}"} "$_lim"); fi
   if [ -n "$_tok" ]; then _raw=$(GH_TOKEN="$_tok" "${_to[@]}" gh api -i "$_path" 2>/dev/null); _rc=$?
   else _raw=$("${_to[@]}" gh api -i "$_path" 2>/dev/null); _rc=$?; fi
   if [ "$_rc" = 124 ] || [ "$_rc" = 137 ]; then printf 'TIMEOUT\n'; return 0; fi
@@ -2730,6 +2773,123 @@ fly_err_reason() {
 }
 # <<< fly error reason
 
+# >>> fly run failure detail (BH-8742)
+# A failed `machine run` logged only the LAST stderr line, cut at 200 chars,
+# with no rc and no class, so a capacity or quota wall looked like any other
+# failure and nothing paged on it. The detail line adds the rc, a class and
+# the START of stderr; capacity and quota failures are counted per class in
+# a box-local window and alert once when they repeat.
+
+# fly_err_head <errfile> [chars] -> the start of stderr on one line: every
+# non-empty line joined with a space, control characters removed, redacted
+# with the fly_err_reason rules, THEN cut (a token across the cut never leaks
+# a prefix). Limit: knob POOL_RUN_ERR_CHARS
+# (catalog/lanes.d/fly-pool.knobs.d/POOL_RUN_ERR_CHARS.json), fallback 300.
+fly_err_head() {
+  local n="${2:-300}" h
+  case "$n" in ''|*[!0-9]*|0) n=300 ;; esac
+  [ -n "${1:-}" ] && [ -f "$1" ] && [ -r "$1" ] || { printf '(stderr not captured)'; return 0; }
+  h=$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tr '\n' ' ' | tr -d '\000-\037' \
+      | sed -E -e 's#FlyV1 .*#FlyV1 <redacted>#' \
+               -e 's#([Bb]earer) [^[:space:]]+#\1 <redacted>#g' \
+               -e 's#gh[pousr]_[A-Za-z0-9_.-]{20,}#<redacted>#g' \
+               -e 's#github_pat_[A-Za-z0-9_]{22,}#<redacted>#g' \
+               -e 's#[A-Za-z0-9+/=_-]{40,}#<redacted>#g' \
+               -e 's#[[:space:]]+$##' \
+      | cut -c1-"$n")
+  [ -n "$h" ] || h="(flyctl printed nothing)"
+  printf '%s' "$h"
+}
+
+# fly_run_fail_class <errfile> <rc> -> capacity | quota | api | other.
+# First match wins, case-insensitive. "rate limit" is never a quota wall: it
+# is taken out of the text before the quota check.
+fly_run_fail_class() {
+  local t="" rc="${2:-}"
+  [ -n "${1:-}" ] && [ -f "$1" ] && [ -r "$1" ] && t=$(tr '\n' ' ' < "$1" 2>/dev/null)
+  if grep -Eqi 'insufficient (resources|memory|cpu|capacity)|no capacity|capacity (is )?(not )?available|not enough capacity|could not reserve resource|no (hosts|workers) available' <<<"$t"; then
+    echo capacity
+  elif sed -E 's/rate[ -]?limit(ed|s)?( (reached|exceeded))?//Ig' <<<"$t" \
+       | grep -Eqi 'quota|(machine|machines|cpu|cpus|memory|vm|org|organization)[a-z ]{0,20} limit|limit (reached|exceeded)|maximum number of machines|too many machines'; then
+    echo quota
+  elif [ "$rc" = 124 ] || [ "$rc" = 137 ] \
+       || grep -Eqi 'timed out|timeout|deadline exceeded|(^|[^0-9])5[0-9]{2}([^0-9]|$)|internal server error|bad gateway|service unavailable|rate limit|too many requests|(^|[^0-9])429([^0-9]|$)|connection reset|connection refused' <<<"$t"; then
+    echo api
+  else
+    echo other
+  fi
+}
+
+# fly_run_fail_note <key> <errfile> <rc>: one detail line for a failed
+# `machine run`; a capacity or quota failure is also counted. Returns 0.
+fly_run_fail_note() {
+  local key="${1:-}" ef="${2:-}" rc="${3:-}" cls head live
+  case "$rc" in ''|*[!0-9]*) rc='?' ;; esac
+  cls=$(fly_run_fail_class "$ef" "$rc")
+  # Knob POOL_RUN_ERR_CHARS (fly-pool.knobs.d/POOL_RUN_ERR_CHARS.json), fallback 300.
+  head=$(fly_err_head "$ef" "${POOL_RUN_ERR_CHARS:-300}")
+  # Live machines = the machine records, as the pool's "$POOL"/*.json glob
+  # sees them: dotfiles (.sweep.json) are not machines.
+  live=$(find "${POOL:-/nonexistent}" -maxdepth 1 -type f -name '*.json' ! -name '.*' 2>/dev/null | wc -l | tr -d ' ')
+  say "machine run error detail for $key: rc=$rc class=$cls live=${live:-0} :: $head"
+  case "$cls" in capacity|quota) fly_run_fail_count "$key" "$cls" "${live:-0}" "$head" ;; esac
+  return 0
+}
+
+# fly_run_fail_count <key> <class> <live> <head>: add one line to
+# $PMARKS/_run-fails.tsv (<epoch>\t<class>, pruned to the window on every
+# write), and alert once per class per window when the class count reaches
+# the threshold. The stamp is written before the send: a lost send is one
+# lost alert, never a repeat. Knobs (catalog/lanes.d/fly-pool.knobs.d/):
+# POOL_RUN_FAIL_WINDOW_S (600), POOL_RUN_FAIL_ALERT_N (3, 0 = off),
+# POOL_RUN_FAIL_LOCK_WAIT_S (5). Returns 0.
+fly_run_fail_count() {
+  local key="$1" cls="$2" live="$3" head="$4" win n wt now res cnt fire msg
+  [ -n "${PMARKS:-}" ] || return 0
+  win="${POOL_RUN_FAIL_WINDOW_S:-600}"; case "$win" in ''|*[!0-9]*|0) win=600 ;; esac
+  n="${POOL_RUN_FAIL_ALERT_N:-3}"; case "$n" in ''|*[!0-9]*) n=3 ;; esac
+  wt="${POOL_RUN_FAIL_LOCK_WAIT_S:-5}"; case "$wt" in ''|*[!0-9]*) wt=5 ;; esac
+  mkdir -p "$PMARKS" 2>/dev/null || return 0
+  now=$(date +%s)
+  res=$( (
+    flock -w "$wt" 9 || { echo busy; exit 0; }
+    tsv="$PMARKS/_run-fails.tsv"; tmp="$tsv.tmp.$BASHPID"; stamp="$PMARKS/_run-fails.$cls.alerted"
+    { [ -f "$tsv" ] && awk -F'\t' -v c=$((now - win)) '$1 ~ /^[0-9]+$/ && $1 + 0 > c' "$tsv"
+      printf '%s\t%s\n' "$now" "$cls"; } > "$tmp" && mv -f "$tmp" "$tsv" || { rm -f "$tmp"; echo busy; exit 0; }
+    k=$(awk -F'\t' -v c="$cls" '$2 == c' "$tsv" | wc -l | tr -d ' ')
+    f=0
+    if [ "$n" -gt 0 ] && [ "$k" -ge "$n" ]; then
+      last=$(head -1 "$stamp" 2>/dev/null)
+      if ! [[ "$last" =~ ^[0-9]+$ ]] || [ "$last" -le $((now - win)) ]; then
+        printf '%s\n' "$now" > "$stamp" && f=1
+      fi
+    fi
+    echo "$k $f"
+  ) 9>"$PMARKS/_run-fails.lock" )
+  if [ "$res" = busy ] || [ -z "$res" ]; then
+    say "machine run failure count skipped for $key: lock busy"; return 0
+  fi
+  read -r cnt fire <<<"$res"
+  [ "$fire" = 1 ] || return 0
+  msg="[pool/$P] Fly machine run failed $cnt times in ${win}s with class $cls (live machines: $live). Last error: $head"
+  say "$msg"
+  HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" --project "$P" --id "pool-fly-run-$cls-$P" "$msg" >/dev/null 2>&1 || true
+  return 0
+}
+
+# pool_sync_transient <errfile> <rc> -> rate-limited | connection-reset |
+# timeout, or nothing: the harness sftp errors worth a retry (comment
+# 6565721794 on BH-8742). Anything else prints nothing.
+pool_sync_transient() {
+  local t=""
+  [ -n "${1:-}" ] && [ -f "$1" ] && [ -r "$1" ] && t=$(tr '\n' ' ' < "$1" 2>/dev/null)
+  if grep -Eqi 'rate[ -]?limit|too many requests|(^|[^0-9])429([^0-9]|$)' <<<"$t"; then echo rate-limited
+  elif grep -Eqi 'connection reset|reset by peer|econnreset' <<<"$t"; then echo connection-reset
+  elif [ "${2:-}" = 124 ] || [ "${2:-}" = 137 ] || grep -Eqi 'timed out|timeout|deadline exceeded' <<<"$t"; then echo timeout
+  fi
+  return 0
+}
+# <<< fly run failure detail
 # >>> machine destroy (BH-660)
 # EVERY DESTROY ANSWERS FOR ITSELF (BH-660). Until now all six destroy sites in
 # this file were `timeout 60 "$FLY" machine destroy … >/dev/null 2>&1` with the
@@ -4529,11 +4689,9 @@ for MF in "$POOL"/*.json; do
       if [ -n "$RBROWF" ] && [ -s "$RBROWF" ]; then cp "$RBROWF" "$LOCAL/RESULT"; else echo "$RES" > "$LOCAL/RESULT"; fi
       [ -z "$RBROWF" ] || rm -f "$RBROWF"
       echo "pool-result row" > "$LOCAL/result-source"
-      # The machine's Fly seconds, ended at its stop time (BH-7719). Braced and
-      # "|| true", as the record arm below, so the cost-row suite's pins (B3a,
-      # B3c) still name the ssh arm's pair.
-      pool_fly_cost_row || true
-      push_pool_cost_rows "$LOCAL" "pool-${P}-${MID}"
+      # The machine's Fly seconds, ended at its stop time (BH-7719).
+      pool_fly_cost_row
+      push_pool_cost_rows "$LOCAL" "pool-$P-$MID"
       case "$(head -1 "$LOCAL/RESULT")" in
         PLAN_BLOCKED*) say "held $KEY: PLAN_BLOCKED from the pool-result row — not requeued; the stranded watch re-offers it only after a person answers" ;;
       esac
@@ -4545,11 +4703,9 @@ for MF in "$POOL"/*.json; do
         || say "build record for $KEY: a staged file could not be moved into $LOCAL"
       read -r RECN RECM RECABS <<<"$RECSUM"
       say "record for $KEY taken from the jobs API (${RECN:-0} files, ${RECM:-0} skipped${RECABS:+; not on the hub: $RECABS})"
-      # The bill, as the ssh arm below does. Written with "|| true" and braces so
-      # the cost-row suite's one-call-above-the-push pin (B3a, B3c) still names
-      # the ssh arm's pair, the first full-form push line in this file.
-      pool_fly_cost_row || true
-      push_pool_cost_rows "$LOCAL" "pool-${P}-${MID}"
+      # The bill, as the ssh arm below does (BH-8742: pinned by B3a/B3c).
+      pool_fly_cost_row
+      push_pool_cost_rows "$LOCAL" "pool-$P-$MID"
       [ -s "$LOCAL/RESULT" ] || echo "$RES" > "$LOCAL/RESULT"
       echo "build record" > "$LOCAL/result-source"
       RECSTAMP=1
@@ -5664,8 +5820,8 @@ for MF in "$POOL"/*.json; do
     # Its own name, not $LOCAL: $LOCAL is a $HARNESS build dir everywhere else.
     if DCOST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pool-dead-cost.XXXXXX" 2>/dev/null); then
       LOCAL="$DCOST_DIR"
-      pool_fly_cost_row || true
-      push_pool_cost_rows "$LOCAL" "pool-${P}-${MID}"
+      pool_fly_cost_row
+      push_pool_cost_rows "$LOCAL" "pool-$P-$MID"
       case "$DCOST_DIR" in */pool-dead-cost.*) rm -rf -- "$DCOST_DIR" ;; esac
     else
       say "fly cost row: skipped:no-temp-dir $MID $KEY"
@@ -6794,6 +6950,8 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # flyctl's stderr goes to a file in $TMP (removed with it on every exit), so a
   # failed launch logs why. /dev/null when $TMP is gone, so the call still runs.
   local FLYERR=/dev/null; [ -d "${TMP:-}" ] && FLYERR="$TMP/fly-run.err"
+  # BH-8742: flyctl's rc, written from inside the pipe (the pipe drops it).
+  local FLYRC=/dev/null FLYRC_V=""; [ -d "${TMP:-}" ] && FLYRC="$TMP/fly-run.rc"
   # BH-8640: row lane.fly-pool.<project>.rootfs_gb adds --rootfs-size <GB>;
   # 0, no row or no lib = no flag, the Fly default rootfs.
   local PRFS_GB=0 PRFS_WHY=""; local -a PRFS_ARGS=()
@@ -6805,12 +6963,14 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   local BOOT_SHA="" ; local -a SHA_ARGS=()
   if [ "$PULL" = 1 ]; then BOOT_SHA="${POOL_PULL_SHA:-}"; else BOOT_SHA="${HARNESS_TARBALL_SHA:-}"; fi
   [[ "$BOOT_SHA" =~ ^[0-9a-f]{40}$ ]] && SHA_ARGS=(--metadata "harness_sha=$BOOT_SHA") || BOOT_SHA=""
-  MID=$(timeout 180 "$FLY" machine run "$IMAGE" -a "$APP" --detach --vm-size "$PVM_SIZE" --vm-memory "$PVM_MEM" ${PRFS_ARGS[@]+"${PRFS_ARGS[@]}"} \
-        -e PROJECT="$P" -e POOL_MODE=1 -e HARNESS_CHECKOUT=/data/harness -e WARMUP_WAIT_S="$WW" ${PULL_ARGS[@]+"${PULL_ARGS[@]}"} ${SHA_ARGS[@]+"${SHA_ARGS[@]}"} 2>"$FLYERR" | grep -i 'machine id' | grep -oE "[0-9a-f]{14}" | head -1)
+  MID=$( { timeout 180 "$FLY" machine run "$IMAGE" -a "$APP" --detach --vm-size "$PVM_SIZE" --vm-memory "$PVM_MEM" ${PRFS_ARGS[@]+"${PRFS_ARGS[@]}"} \
+        -e PROJECT="$P" -e POOL_MODE=1 -e HARNESS_CHECKOUT=/data/harness -e WARMUP_WAIT_S="$WW" ${PULL_ARGS[@]+"${PULL_ARGS[@]}"} ${SHA_ARGS[@]+"${SHA_ARGS[@]}"} 2>"$FLYERR"; echo $? > "$FLYRC"; } | grep -i 'machine id' | grep -oE "[0-9a-f]{14}" | head -1)
   # EVERY EXIT FROM HERE DOWN HANDS THE ROW BACK (see pool_unclaim): the claim is
   # already won, and under the flag a claim nobody releases is a key stranded in
   # flight for the stale-claim sweep's six hours.
   [ -n "$MID" ] || { say "machine run FAILED for $KEY — job stays queued$(fly_err_reason "$FLYERR")"
+                     [ "$FLYRC" = /dev/null ] || FLYRC_V=$(head -1 "$FLYRC" 2>/dev/null)
+                     fly_run_fail_note "$KEY" "$FLYERR" "${FLYRC_V:-?}"
                      rm -rf "$TMP"; rm -f "$TB"
                      command -v pool_account_release >/dev/null 2>&1 && pool_account_release "$LEASE_ID"
                      pool_spawn_cap_unrecord "$KEY" "$SPAWNCAPTS"
@@ -6847,22 +7007,38 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # when the clock does not advance. The wait is therefore bounded by the
   # budget plus one try's timeout, not by the budget alone. Any other sync
   # error fails at once, as before.
+  # TRANSIENT RETRY (BH-8742, comment 6565721794). After the boot wait, a
+  # rate-limited, connection-reset or timeout error (pool_sync_transient) is
+  # retried with a doubling backoff from POOL_SYNC_RETRY_BASE_S (knob, 5 s),
+  # up to POOL_SYNC_RETRY_TRIES tries in all (knob, 3; 1 = no retry), each
+  # with a 120 s sftp timeout. Each retry is logged with its reason.
   SYNC_OK=1
   local SYNCERR=/dev/null; [ -d "${TMP:-}" ] && SYNCERR="$TMP/fly-sftp.err"
   local SBW="${POOL_SYNC_BOOT_WAIT_S:-90}"; case "$SBW" in ''|*[!0-9]*) SBW=90 ;; esac
   local SBW_STEP=$(( (SBW + 8) / 9 ))
   local SBW_T0 SBW_WAITED=0 SBW_LEFT SBW_TO=120 SBW_N=1 SBW_MAX=1; SBW_T0=$(date +%s)
   [ "$SBW_STEP" -gt 0 ] && SBW_MAX=$(( SBW / SBW_STEP + 1 ))
+  # Knobs POOL_SYNC_RETRY_TRIES / POOL_SYNC_RETRY_BASE_S
+  # (catalog/lanes.d/fly-pool.knobs.d/), fallbacks 3 and 5.
+  local SYNC_RC=0 STR_CLS="" STR_N=1 STR_MAX="${POOL_SYNC_RETRY_TRIES:-3}" STR_D="${POOL_SYNC_RETRY_BASE_S:-5}"
+  case "$STR_MAX" in ''|*[!0-9]*|0) STR_MAX=3 ;; esac
+  case "$STR_D" in ''|*[!0-9]*) STR_D=5 ;; esac
   while :; do
-    SYNC_OK=1
-    timeout "$SBW_TO" "$FLY" ssh sftp put -a "$APP" --machine "$MID" "$TB" /run/harness/.hsync.tgz >/dev/null 2>"$SYNCERR" || SYNC_OK=0
+    SYNC_OK=1; SYNC_RC=0
+    timeout "$SBW_TO" "$FLY" ssh sftp put -a "$APP" --machine "$MID" "$TB" /run/harness/.hsync.tgz >/dev/null 2>"$SYNCERR" || { SYNC_RC=$?; SYNC_OK=0; }
     [ "$SYNC_OK" = 1 ] && break
     SBW_WAITED=$(( $(date +%s) - SBW_T0 )); SBW_LEFT=$(( SBW - SBW_WAITED ))
-    [ "$SBW_N" -lt "$SBW_MAX" ] && [ "$SBW_LEFT" -gt "$SBW_STEP" ] && [ "$SYNCERR" != /dev/null ] \
-      && grep -q "is not started" "$SYNCERR" 2>/dev/null || break
-    say "$MID: not started yet (${SBW_WAITED}s of ${SBW}s, try $SBW_N of $SBW_MAX) — harness sync retry for $KEY"
-    sleep "$SBW_STEP"; SBW_N=$(( SBW_N + 1 ))
-    SBW_TO=$(( SBW_LEFT - SBW_STEP )); [ "$SBW_TO" -ge "$SBW_STEP" ] || SBW_TO=$SBW_STEP; [ "$SBW_TO" -le 120 ] || SBW_TO=120
+    if [ "$SBW_N" -lt "$SBW_MAX" ] && [ "$SBW_LEFT" -gt "$SBW_STEP" ] && [ "$SYNCERR" != /dev/null ] \
+       && grep -q "is not started" "$SYNCERR" 2>/dev/null; then
+      say "$MID: not started yet (${SBW_WAITED}s of ${SBW}s, try $SBW_N of $SBW_MAX) — harness sync retry for $KEY"
+      sleep "$SBW_STEP"; SBW_N=$(( SBW_N + 1 ))
+      SBW_TO=$(( SBW_LEFT - SBW_STEP )); [ "$SBW_TO" -ge "$SBW_STEP" ] || SBW_TO=$SBW_STEP; [ "$SBW_TO" -le 120 ] || SBW_TO=120
+      continue
+    fi
+    STR_CLS=$(pool_sync_transient "$SYNCERR" "$SYNC_RC")
+    [ -n "$STR_CLS" ] && [ "$STR_N" -lt "$STR_MAX" ] || break
+    say "$MID: harness sync try $STR_N of $STR_MAX failed ($STR_CLS) — retry for $KEY in ${STR_D}s$(fly_err_reason "$SYNCERR")"
+    sleep "$STR_D"; STR_D=$(( STR_D * 2 )); STR_N=$(( STR_N + 1 )); SBW_TO=120
   done
   if [ "$SYNC_OK" = 1 ]; then
     mexec "$MID" "mkdir -p /data/harness && tar xzf /run/harness/.hsync.tgz -C /data/harness && mkdir -p /data/harness/logs /data/harness/state /data/harness/locks /data/harness/builds && rm -f /run/harness/.hsync.tgz" >/dev/null || SYNC_OK=0
@@ -7057,8 +7233,9 @@ TICK_KEYS=" "
 QUAR=()
 # BH-7421: the budget clock starts at the row walk, not at the lock: a long reap
 # phase must not leave the walk no time. The first row is always decided. Rows
-# walk oldest first, so a slow head row can use the budget on every tick; the
-# budget stops the tick, it does not reorder the queue.
+# walk oldest first. A budget stop writes the row it left undecided to
+# $PMARKS/_walk-start, and the next walk starts at that row (BH-8742,
+# pool_walk_rotate), so a slow head row cannot use the budget on every tick.
 # The bulk read only when a row can spawn this tick: a free budget slot or a
 # hotfix exemption. A full pool makes no PR read, as before the bulk read.
 if [ "$BUDGET" -gt 0 ] 2>/dev/null || [ "${HOTFIX_EXTRA:-0}" -gt 0 ] 2>/dev/null; then
@@ -7123,6 +7300,7 @@ PDC_SEEN=0; PDC_FIRST=0
 _POOL_RB_N=0; _POOL_RB_WAIT=""; _POOL_RB_MAX=0
 command -v pool_rb_max_per_tick >/dev/null 2>&1 && _POOL_RB_MAX=$(pool_rb_max_per_tick)
 POOL_TICK_T0=$(date +%s)
+WALK_STOP_JF=""
 for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   case "$JF" in *.failed.json) continue;; esac
   # BH-7475: the same stop rule at each queued row; the tail below still waits.
@@ -7216,7 +7394,7 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
       RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;;
       *) if [ "$PDC_BUDGET_N" -ge 1 ] && pool_tick_budget_spent; then
            [ -n "${_POOL_BUDGET_SAID:-}" ] || say "tick budget of ${POOL_TICK_BUDGET_S:-600}s spent for $P: no more rows are decided this tick, the lock is released at the end"
-           _POOL_BUDGET_SAID=1; PDC_STOP=budget; PDC_SEEN=$((PDC_SEEN - 1)); break
+           _POOL_BUDGET_SAID=1; PDC_STOP=budget; PDC_SEEN=$((PDC_SEEN - 1)); WALK_STOP_JF="$JF"; break
          fi ;;
     esac
     pdc_start "$JF_HOT" "$JF" "$KEY" "$TICKET" "$ATT" "$SDTH" "$SSB"
@@ -7228,7 +7406,7 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   fi
   if ! pool_spawn_decision "$JF" "$KEY" "$TICKET"; then
     # BH-7421: a spent tick budget ends the walk, so the lock is released.
-    [ -n "${_POOL_BUDGET_SAID:-}" ] && break
+    [ -n "${_POOL_BUDGET_SAID:-}" ] && { WALK_STOP_JF="$JF"; break; }
     continue
   fi
   pool_walk_spawn "$JF_HOT" "$JF" "$KEY" "$TICKET" "$ATT" "$SDTH" "$SSB"
@@ -7241,6 +7419,18 @@ if [ "$PDC_ON" = 1 ]; then
   [ "$PDC_LEFT" -gt 0 ] && [ -z "$PDC_STOP" ] && PDC_STOP=cap
   pdc_walk_line "$PDC_LEFT"
   pdc_cleanup
+fi
+# BH-8742: the row a budget stop left undecided starts the next walk
+# (pool_walk_rotate in hotfix_first). A walk with no budget stop clears it.
+if [ -n "$WALK_STOP_JF" ]; then
+  if mkdir -p "$PMARKS" 2>/dev/null && printf '%s\n' "$(basename "$WALK_STOP_JF")" > "$PMARKS/_walk-start.tmp.$$" \
+     && mv -f "$PMARKS/_walk-start.tmp.$$" "$PMARKS/_walk-start"; then
+    say "tick budget stop: the next walk starts at $(basename "$WALK_STOP_JF")"
+  else
+    rm -f "$PMARKS/_walk-start.tmp.$$" 2>/dev/null
+  fi
+else
+  rm -f "$PMARKS/_walk-start" 2>/dev/null
 fi
 # BH-8915: one line, only when the launch limit held a row. NOT "pool $P: ...".
 pll_held_line
