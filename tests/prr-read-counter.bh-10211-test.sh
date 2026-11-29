@@ -171,7 +171,7 @@ prr_count_add "bad-$U" nonsense; rc=$?
 # ---- sandbox root (the trace-safety HIT of 2026-11-27) -------------------------
 # R1: HARNESS is a scratch dir: a counted read writes only under it, and the
 #     checkout's logs/prr-count does not change.
-snap() { find "$DIR/logs/prr-count" -type f 2>/dev/null | LC_ALL=C sort; }
+snap() { ( shopt -s globstar dotglob nullglob; for p in "$DIR"/logs/prr-count/**; do [ -f "$p" ] && [ ! -L "$p" ] && printf '%s\n' "$p"; done ) | LC_ALL=C sort; }
 co_before=$(snap)
 L="sbx-$U"
 REC_RC=0 REC_OUT="$A" GH_OUT="$A" run "$L" shadow

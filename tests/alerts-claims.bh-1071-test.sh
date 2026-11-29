@@ -225,12 +225,11 @@ echo '{"alerts":[]}' > "$T/console.json"
 # ---------- 0a. the fixture really is one family, and the escalation is not ---
 # Everything in c3 is meaningless if the markers collapse or fail to collapse,
 # and a bad fixture fails in a shape that looks exactly like a code bug.
-FKEY=$(PYTHONPATH="$DIR/bin" python3 -c 'import sys
+FKEY=$(python3 "$DIR/bin/alert_family.py" family "$L1")
+SAME=$(python3 -c 'import sys
+sys.path.insert(0, sys.argv.pop(1).rpartition("/")[0])
 from alert_family import family
-print(family(sys.argv[1]))' "$L1")
-SAME=$(PYTHONPATH="$DIR/bin" python3 -c 'import sys
-from alert_family import family
-print(len({family(a) for a in sys.argv[1:4]}), len({family(a) for a in sys.argv[1:5]}))' "$L1" "$L2" "$L3" "$LESC")
+print(len({family(a) for a in sys.argv[1:4]}), len({family(a) for a in sys.argv[1:5]}))' "$DIR/bin/alert_family.py" "$L1" "$L2" "$L3" "$LESC")
 [ "$SAME" = "1 2" ] && ok || bad "fixture: L1/L2/L3 must be ONE family and the escalation a second (got '$SAME')"
 
 # ============================ c0 — the flag is absent ========================

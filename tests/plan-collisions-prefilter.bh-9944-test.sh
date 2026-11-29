@@ -28,6 +28,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/plan-collisions-prefilter.bh-9944-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -37,13 +38,8 @@ H="$T/h"
 mkdir -p "$H/bin/lib" "$H/logs" "$T/fakebin" "$T/calls"
 scratch_install_closure bin/plan-collisions.sh "$H" >/dev/null || bad "P0: closure install failed for bin/plan-collisions.sh"
 
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$CALLS/gh"
-printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n'
-cat "$PULLS"
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${CALLS}/gh'
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n' --cat '${PULLS}'
 export CALLS="$T/calls" PULLS="$T/pulls.json" GH_ETAG=0 HARNESS="$H"
 
 # ── the git fixture ──────────────────────────────────────────────────────────

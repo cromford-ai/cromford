@@ -58,8 +58,8 @@ done
 # now live (BH-479). The driver refuses to run without them, so a fixture that
 # copies only the driver tests nothing (tests/triage-shards-test.sh precedent).
 mkdir -p "$H/bin/lib/rt"
-for s in "$DIR"/bin/lib/rt/*.sh; do
-  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"
+for rtf in "$DIR"/bin/lib/rt/*.sh; do
+  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"
 done
 # the real decision-makers. lock-hygiene.sh is the lib under test; it is copied
 # when it exists so this file also runs at the merge base, where it does not.

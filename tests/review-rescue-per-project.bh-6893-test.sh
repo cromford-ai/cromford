@@ -37,6 +37,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -63,15 +64,10 @@ cp "$DIR/catalog/lanes.d/_lib.json" "$BASE/catalog/lanes.d/" || { echo "setup: c
 
 # --- stubs --------------------------------------------------------------------
 # gh: every issue is closed; everything else answers nothing. One line per call.
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "$STUB/gh-calls.log"
-case "$*" in
-  *"-i -X GET"*"/issues/"*"/comments"*) printf 'HTTP/2 200\r\n\r\n[]' ;;
-  *"-i -X GET"*"/issues/"*) printf 'HTTP/2 200\r\n\r\n{"state":"closed"}' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log '${STUB}/gh-calls.log' --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-i -X GET"*"/issues/"*"/comments"*' --printf 'HTTP/2 200\r\n\r\n[]'
+ghfake_route "$T/fakebin/gh" '*"-i -X GET"*"/issues/"*' --printf 'HTTP/2 200\r\n\r\n{"state":"closed"}'
+ghfake_route "$T/fakebin/gh" '*'
 # curl: the jobs worker in the jobs-client wire shape (body, newline, status).
 # Every request is one line "METHOD URL BODY" in $STUB/req.txt.
 cat > "$T/fakebin/curl" <<'EOF'

@@ -18,6 +18,7 @@
 # Run from anywhere: tests/gh-list-bridge.bh-1585-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -25,17 +26,11 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 command -v jq >/dev/null || { echo "jq missing — skipping"; exit 0; }
 
 mkdir -p "$T/fakebin" "$T/nogh"
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-case "$*" in
-  *v3.diff*) printf 'HTTP/1.1 200 OK\r\n\r\n+++ b/src/x.ts\n' ;;
-  *"pr list -R o/r --state open --author operator"*)
-    echo '[{"number":41,"url":"https://github.com/o/r/pull/41","headRefOid":"h41","headRefName":"b","isDraft":false,"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING","state":"OPEN","baseRefName":"main"}]' ;;
-  *"pr list"*) echo '[]' ;;
-  *) echo "" ;;
-esac
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" '*v3.diff*' --printf 'HTTP/1.1 200 OK\r\n\r\n+++ b/src/x.ts\n'
+ghfake_route "$T/fakebin/gh" '*"pr list -R o/r --state open --author operator"*' --out '[{"number":41,"url":"https://github.com/o/r/pull/41","headRefOid":"h41","headRefName":"b","isDraft":false,"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING","state":"OPEN","baseRefName":"main"}]'
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 # The "real gh" a runner may have: outside the scratch root the bridge trusts.
 FOREIGN="$T/foreign"; mkdir -p "$FOREIGN"
 printf '#!/bin/bash\necho ran >> "%s/foreign-ran"\nprintf "HTTP/1.1 200 OK\\r\\n\\r\\nREAL\\n"\n' "$T" > "$FOREIGN/gh"; chmod +x "$FOREIGN/gh"

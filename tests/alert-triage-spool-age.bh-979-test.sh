@@ -35,10 +35,10 @@ mkdir -p "$H/bin" "$H/logs" "$H/state" "$H/locks" "$H/flags" "$H/env" "$T/stub" 
 : > "$H/env/global.env"
 
 # the scripts under test, with only their harness root repointed
-for s in alert-triage.sh triage-spool-retire.sh; do
-  sed "s|/root/harness|$H|g" "$DIR/bin/$s" > "$H/bin/$s"; chmod +x "$H/bin/$s"
+for bs in alert-triage.sh triage-spool-retire.sh; do
+  sed "s|/root/harness|$H|g" "$DIR/bin/$bs" > "$H/bin/$bs"; chmod +x "$H/bin/$bs"
 done
-for s in triage-map.sh fleet-conf.sh box-for.sh alert_family.py; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
+for bs in triage-map.sh fleet-conf.sh box-for.sh alert_family.py; do ln -sf "$DIR/bin/$bs" "$H/bin/$bs"; done
 export FLEET_CONF="$DIR/fleet.conf"
 triage_tick_setup "$H" || exit 1
 
@@ -321,7 +321,7 @@ print(next(l["context_kill_tokens"] for l in d["lanes"] if l.get("lane")=="alert
 # names a PR that really is MERGED or CLOSED — that is WHY they were raised — so
 # "every named PR reads terminal" retires them on their first tick, at age 0,
 # before any session or escalation. These four are the exact texts of
-# merge-conductor-lib.sh:5252, merge-conductor.sh:314, merge-conductor.sh:2880
+# the conductor library (line 5252), merge-conductor.sh:314, merge-conductor.sh:2880
 # and blocked-resolver.sh:711, each with the url it really carries and each PR
 # answering terminal, which is the condition round 1's fixture (no url) never
 # reached. The GUARD-CONTROL line is the counter-assertion: an ordinary alert
@@ -514,7 +514,7 @@ case "$OUT13B" in *"stale=1"*) ok ;; *) bad "13: and it still answers MERGED fro
 #                                    "migration:example-org/project-4#1677" is an
 #                                    owner-qualified reference in a ROUTING key,
 #                                    while the human text has only "#1677")
-#   merge-conductor-lib.sh:5163      conductor: <slug> READY — … merged directly
+#   conductor library, line 5163     conductor: <slug> READY — … merged directly
 #                                    (degraded) …   (a NON-terminal state word,
 #                                    so round 2's denylist never saw it)
 #   hb-alert relays of a MERGED PR line

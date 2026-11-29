@@ -32,6 +32,7 @@
 # Run from anywhere: tests/mc-tick-sweeps.bh-7879-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 TS="$DIR/bin/lib/mc/tick-scope.sh"
 DRV="$DIR/bin/merge-conductor.sh"
@@ -150,11 +151,8 @@ scratch_install_closure bin/fleet-conf.sh "$HD" >/dev/null || exit 1
 [ -r "$HD/bin/merge-conductor.sh" ] || { echo "FAIL: the closure did not install bin/merge-conductor.sh"; exit 1; }
 cp "$HD/bin/merge-conductor.sh" "$T/driver.pristine" || exit 1
 printf 'fx example-org/fx https://fx.example /api/board 2 local\n' > "$HD/fleet.conf"
-cat > "$HD/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_SINK"
-exit 0
-SH
+ghfake_install "$HD/fakebin/gh" --log '${GH_SINK}'
+ghfake_route "$HD/fakebin/gh" '*' --rc 0
 printf '#!/bin/bash\nprintf "{}\\n404\\n"\n' > "$HD/fakebin/curl"
 printf '#!/bin/bash\nexit 0\n' > "$HD/fakebin/git"
 # The stub detector logs through the conductor log, so its call is ordered

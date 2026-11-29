@@ -18,6 +18,7 @@
 # Run from anywhere: tests/load-project-newline-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -28,15 +29,10 @@ REAL_GIT=$(command -v git); export REAL_GIT
 
 # ── stubs: gh, and the network verbs of git ─────────────────────────────────
 mkdir -p "$T/stub"
-cat > "$T/stub/gh" <<'STUB'
-#!/bin/bash
-case "$*" in
-  *defaultBranchRef.name*) echo main ;;
-  "repo view"*)            echo "{}" ;;
-  *)                       echo "[]" ;;
-esac
-exit 0
-STUB
+ghfake_install "$T/stub/gh" --then-rc 0
+ghfake_route "$T/stub/gh" '*defaultBranchRef.name*' --out main
+ghfake_route "$T/stub/gh" '"repo view"*' --out '{}'
+ghfake_route "$T/stub/gh" '*' --out '[]'
 cat > "$T/stub/git" <<'STUB'
 #!/bin/bash
 # Only pull/push/fetch are faked: everything else is the REAL git against the

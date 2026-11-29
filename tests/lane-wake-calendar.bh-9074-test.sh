@@ -35,6 +35,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # The worker imports the git-ignored catalogs (lanes.json, llm-sites.json).
 . "$DIR/tests/lib/worker-catalogs.sh" || exit 1
@@ -64,11 +65,8 @@ for a in "\$@"; do
 done
 exec "$REAL_CURL" "\$@"
 SH
-cat > "$T/netbin/gh" <<SH
-#!/bin/bash
-printf 'gh %s\n' "\$*" >> "$T/net.log"
-exit 7
-SH
+ghfake_install "$T/netbin/gh" --log "${T}/net.log" --log-format 'gh %s\n'
+ghfake_route "$T/netbin/gh" '*' --rc 7
 chmod +x "$T/netbin/curl" "$T/netbin/gh"
 : > "$T/net.log"
 

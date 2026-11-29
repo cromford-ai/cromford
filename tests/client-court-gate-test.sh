@@ -8,6 +8,7 @@
 # are fail-open OK per the gate contract.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$T/bin" "$T/bin/lib" "$T/env" "$T/state" "$T/logs" "$T/flags" "$T/prompts"
@@ -113,12 +114,8 @@ chmod +x "$T/bin/curl"
 
 # board-closeout.sh calls gh only on GitHub-Issues boards; x-os is in-app, so
 # this should never run. Provide a loud fail-if-called stub.
-cat > "$T/bin/gh" <<'EOC'
-#!/bin/bash
-echo "gh-called-unexpectedly" >&2
-exit 99
-EOC
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh"
+ghfake_route "$T/bin/gh" '*' --err gh-called-unexpectedly --rc 99
 
 # Builder-direct guard: board-closeout.sh sources this and checks if direct
 # close-out is enabled. We enable it so the guard can refuse to post.

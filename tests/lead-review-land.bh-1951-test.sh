@@ -16,6 +16,7 @@
 # TEST-CHANGE BH-4140: globs come from the DB, not the TSV
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -98,19 +99,12 @@ printf '%s\n%s' "\$out" "\$code"
 EOF
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$T/log/ssh" > "$T/fakebin/ssh"
 # BH-3348: GitHub for post's head check (PR 41 is at $SHA) and the status POST.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  # TEST-CHANGE: BH-3547 — the lane now posts a BLOCK's findings as a PR review
-  # before the stamp, so the fixture's GitHub answers the reviews read and post.
-  # Above the pulls/41 arm, which would otherwise match the reviews path too.
-  *"-X GET repos/"*"/pulls/41/reviews"*) printf 'HTTP/1.1 200 OK\r\n\r\n[]\n' ;;
-  *"-X POST repos/"*"/pulls/41/reviews"*) printf 'HTTP/1.1 200 OK\r\n\r\n{"id":1}\n' ;;
-  *"-X GET repos/"*"/pulls/41"*) printf 'HTTP/1.1 200 OK\r\n\r\n{"head":{"sha":"$SHA"}}\n' ;;
-  *"-X POST repos/"*"/statuses/"*) printf 'HTTP/1.1 201 Created\r\n\r\n{"id":1}\n' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/pulls/41/reviews"*' --printf 'HTTP/1.1 200 OK\r\n\r\n[]\n'
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/pulls/41/reviews"*' --printf 'HTTP/1.1 200 OK\r\n\r\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/pulls/41"*' --printf "HTTP/1.1 200 OK\\r\\n\\r\\n{\"head\":{\"sha\":\"${SHA}\"}}\\n"
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/statuses/"*' --printf 'HTTP/1.1 201 Created\r\n\r\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*'
 chmod +x "$T/fakebin/curl" "$T/fakebin/ssh" "$T/fakebin/gh"
 
 export PATH="$T/fakebin:$PATH" HARNESS="$H" HARNESS_SECRET=test-secret JOBS_URL=https://jobs.test \

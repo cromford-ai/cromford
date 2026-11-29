@@ -39,19 +39,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 # that used to carry this list is DELETED by this slice (that deletion is what
 # makes tests/env-path-test.sh scan these files for real), so reading it back
 # would make this suite pass by reading nothing.
-PORT_B="orc-job.sh orchestrate.sh orchestrator-burn.sh orphan-reconcile.sh
-outcome-metrics.sh pipeline-health.sh poll-commands.sh lib/pool-account.sh
-pool-cap.sh post-proposal.sh postmerge-qa.sh pr-owner-sweep.sh product-cmd.sh
-push-proposal-assets.sh qa-clerk-ban.sh qa-session.sh quota-poll.sh
-quota-status.sh rebase-train-ahead.sh rebase-train.sh reconcile-prs.sh
-reopen-metrics.sh review-autopilot.sh review-prs.sh review-rescue.sh
-review-tighten.sh rule-miner.sh run-build.sh run-decompose.sh run-preplan.sh
-run-product.sh run-triage.sh runner-bench.sh security-scan.sh
-stale-owed-tickets.sh sweep-stale-builds.sh tg-media.sh tickets-snapshot-push.sh
-transcript-scrub.sh triage-gate.sh triage-map.sh triage-shard.sh tts-say.sh
-unblocked-children.sh untriaged-sweep.sh vendor-spend-pull.sh verify-claims.sh
-wake-loop.sh watchdog-ping.sh watchdog-poll.sh watchdog-responder.sh
-with-job.sh"
+PORT_B=(orc-job.sh orchestrate.sh orchestrator-burn.sh orphan-reconcile.sh outcome-metrics.sh pipeline-health.sh poll-commands.sh lib/pool-account.sh pool-cap.sh post-proposal.sh postmerge-qa.sh pr-owner-sweep.sh product-cmd.sh push-proposal-assets.sh qa-clerk-ban.sh qa-session.sh quota-poll.sh quota-status.sh rebase-train-ahead.sh rebase-train.sh reconcile-prs.sh reopen-metrics.sh review-autopilot.sh review-prs.sh review-rescue.sh review-tighten.sh rule-miner.sh run-build.sh run-decompose.sh run-preplan.sh run-product.sh run-triage.sh runner-bench.sh security-scan.sh stale-owed-tickets.sh sweep-stale-builds.sh tg-media.sh tickets-snapshot-push.sh transcript-scrub.sh triage-gate.sh triage-map.sh triage-shard.sh tts-say.sh unblocked-children.sh untriaged-sweep.sh vendor-spend-pull.sh verify-claims.sh wake-loop.sh watchdog-ping.sh watchdog-poll.sh watchdog-responder.sh with-job.sh)
 
 ETC_VALUE=from-etc-secret-value
 OVERRIDE_VALUE=from-override-value
@@ -148,7 +136,7 @@ GOT=$(env -u HARNESS_ENV_DIR -u POOL_CAP_MAX -u POOL_AUTOSCALE \
 
 # ══ 6. every ported file still parses ══════════════════════════════════════
 SYNTAX_BAD=0
-for b in $PORT_B; do
+for b in "${PORT_B[@]}"; do
   f="$DIR/bin/$b"
   [ -f "$f" ] || { bad "ported file missing: bin/$b"; SYNTAX_BAD=1; continue; }
   bash -n "$f" || { bad "bash -n failed: bin/$b"; SYNTAX_BAD=1; }
@@ -159,10 +147,7 @@ done
 # The port touches 52 lanes. These nine are the ones whose fixtures actually
 # execute a ported script (copied alone, or in place against a scratch root), so
 # a broken line shape shows up here as a red suite rather than at 03:00 on a box.
-for s in transcript-scrub-test.sh transcript-push-test.sh transcript-cost-test.sh \
-         remediator-agent-test.sh pipeline-health-detectors-test.sh \
-         pool-cap-refusal-test.sh sweep-stale-builds-test.sh \
-         run-decompose-issues-test.sh queued-fly-custody-test.sh; do
+for s in transcript-scrub-test.sh transcript-push-test.sh transcript-cost-test.sh remediator-agent-test.sh pipeline-health-detectors-test.sh pool-cap-refusal-test.sh sweep-stale-builds-test.sh run-decompose-issues-test.sh queued-fly-custody-test.sh; do
   # -u SCRATCH: tests/lib/scratch.sh removes the tree named by an inherited
   # SCRATCH before making its own, so a child suite would delete THIS suite's $T.
   # -u JOB_ID: a harness build lane exports it, and transcript-push-test.sh has a

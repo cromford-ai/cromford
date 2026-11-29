@@ -62,7 +62,7 @@ for f in "${ROUTE_SEAMS[@]}"; do
   fam=$(basename "$f" .js)
   n=$(node --input-type=module -e "const m = await import('file://$f'); process.stdout.write(String(Array.isArray(m.routes) ? m.routes.length : -1));" 2>"$T/err")
   [ "$n" = 0 ] && ok || bad "S2 $fam: routes is not an empty list (got [$n] $(cat "$T/err"))"
-  frag=$(find "$REPO/worker/jobs/test/route-table.d" -name "*-$fam.txt" | wc -l)
+  frag=$(shopt -s globstar dotglob nullglob; for p in "$REPO"/worker/jobs/test/route-table.d/**/*-"$fam".txt; do printf '%s\n' "$p"; done | wc -l)
   [ "$frag" -eq 0 ] && ok || bad "S2 $fam has a route-table fragment; a seam mounts nothing"
 done
 
@@ -78,7 +78,7 @@ done
 # S4
 jq -e '.wired == true and .switch.name == "lane-off-board-intake" and .script == "bin/hosted-board-intake.sh" and (.cadence | test("no cron line"))' "$LANE" >/dev/null \
   && ok || bad "S4 the lane fragment is not the unscheduled, gated board-intake lane"
-[ -z "$(find "$REPO/cron" -name '*board-intake*' 2>/dev/null)" ] && ok || bad "S4 a cron fragment schedules board-intake"
+[ -z "$(shopt -s globstar dotglob nullglob; for p in "$REPO"/cron/**/*board-intake*; do printf '%s\n' "$p"; done)" ] && ok || bad "S4 a cron fragment schedules board-intake"
 [ -x "$REPO/bin/hosted-board-intake.sh" ] && ok || bad "S4 bin/hosted-board-intake.sh is not executable"
 H="$T/h"; mkdir -p "$H/flags" "$H/logs" "$H/state" "$H/catalog"
 ( cd "$REPO" && scratch_install_closure bin/hosted-board-intake.sh "$H" ) >/dev/null || bad "S4 cannot install the lane closure"

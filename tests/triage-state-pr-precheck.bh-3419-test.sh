@@ -163,7 +163,7 @@ HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --root "$DIR" --write >"$T/lb.o
 H="$T/h"; P=project-5; SLUG=example-org/project-5
 mkdir -p "$H/bin/lib/jobs" "$H/bin/lib/rt" "$H/state" "$H/logs" "$H/locks" "$H/flags" "$H/env" "$H/prompts" "$H/builds" \
          "$H/catalog" "$T/gbin" "$T/fx/issues" "$T/fx/reviews" "$T/fx/lead" "$T/calls"
-for s in fleet-conf.sh triage-signal.py triage-state.py; do cp "$DIR/bin/$s" "$H/bin/$s"; done
+for bs in fleet-conf.sh triage-signal.py triage-state.py; do cp "$DIR/bin/$bs" "$H/bin/$bs"; done
 cp "$DIR/bin/triage-state-pr.py" "$H/bin/triage-state-pr.py"
 cp "$DIR/bin/triage-gate.sh" "$H/bin/triage-gate.real.sh"
 cp "$DIR"/bin/lib/*.sh "$H/bin/lib/"

@@ -17,6 +17,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/rule-adopt.bh-3715-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/rendered.sh" || exit 1
 PASS=0; FAIL=0
@@ -317,16 +318,10 @@ reset; lintpr 900 "$SHA"; lintpr 903 "$S2" rules/mined-20260929-lint; ( unset RU
 # over a fake gh that logs label and comment POSTs; la_decide answers rc 1.
 cp "$H/bin/lib/merge-conductor-lib.sh" "$T/mc-stub.sh"
 mkdir -p "$T/o3bin"
-cat > "$T/o3bin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/log/o3gh"
-case "\$*" in
-  *"api -X POST repos/"*"/labels"*) printf '%s\n' "\$*" >> "$T/log/o3labels" ;;
-  *"api -X POST repos/"*"/comments"*) printf '%s\n' "\$*" >> "$T/log/o3comments" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/o3bin/gh"
+ghfake_install "$T/o3bin/gh" --log "${T}/log/o3gh" --then-rc 0
+ghfake_route "$T/o3bin/gh" '*"api -X POST repos/"*"/labels"*' --log "${T}/log/o3labels" '%s\n'
+ghfake_route "$T/o3bin/gh" '*"api -X POST repos/"*"/comments"*' --log "${T}/log/o3comments" '%s\n'
+ghfake_route "$T/o3bin/gh" '*'
 cat > "$H/bin/lib/merge-conductor-lib.sh" <<EOF
 . "$DIR/bin/lib/merge-conductor-lib.sh"
 . "$H/bin/lib/verdicts.sh"; . "$H/bin/lib/gh-rest.sh"; . "$H/bin/lib/gh-pr-list.sh"

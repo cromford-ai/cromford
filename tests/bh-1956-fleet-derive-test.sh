@@ -16,6 +16,7 @@
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
@@ -54,14 +55,9 @@ case "\$url" in
 esac
 exit 0
 EOF
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"--state open"*) cat "$T/open-prs.json" ;;
-  *) echo '[]' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"--state open"*' --cat "${T}/open-prs.json"
+ghfake_route "$T/fakebin/gh" '*' --out '[]'
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 
 # Hermetic: nothing from the caller's environment (a real *_APP_BASE, a real

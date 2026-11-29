@@ -54,6 +54,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/discovery-daily.bh-9795-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "discovery-daily: jq is required"; exit 1; }
 
@@ -139,11 +140,8 @@ if [ -n "$out" ]; then printf '%s' "$body" > "$out"; else printf '%s' "$body"; f
 printf '%s' "$code"
 exit 0
 SH
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf 'gh %s\n' "$*" >> "$FXT/realgh.log"
-exit 1
-SH
+ghfake_install "$T/fakebin/gh" --log '${FXT}/realgh.log' --log-format 'gh %s\n'
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 
 cat > "$T/fixture.sh" <<'SH'

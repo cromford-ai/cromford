@@ -14,6 +14,7 @@
 #   HARNESS_TEST_SANDBOX=1 tests/flag-row-kill-switch.bh-1629-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -35,11 +36,8 @@ case "$METHOD $URL" in
   *) printf '{}\n404\n' ;;
 esac
 EOF
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_CALLS"
-exit 1
-EOF
+ghfake_install "$T/fakebin/gh" --log '${GH_CALLS}'
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 cat > "$T/fakebin/git" <<'EOF'
 #!/bin/bash
 printf 'git %s\n' "$*" >> "$GH_CALLS"

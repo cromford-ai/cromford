@@ -21,6 +21,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/lane-wake-gate.bh-9072-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/worker-catalogs.sh" || exit 1
@@ -157,11 +158,8 @@ esac
 printf 'curl %s\n' "$url" >> "$FXT/net.log"
 exit 7
 SH
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf 'gh %s\n' "$*" >> "$FXT/net.log"
-exit 7
-SH
+ghfake_install "$T/fakebin/gh" --log '${FXT}/net.log' --log-format 'gh %s\n'
+ghfake_route "$T/fakebin/gh" '*' --rc 7
 chmod +x "$H/bin/agent-call.sh" "$H/bin/alert-line.sh" "$H/bin/archie-tg-send.sh" "$T/fakebin/curl" "$T/fakebin/gh"
 : > "$T/net.log"
 export HARNESS="$H" PATH="$T/fakebin:$PATH" JOBS_URL=https://jobs.test HARNESS_SECRET=tok-fixture-bh9072 \

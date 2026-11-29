@@ -59,8 +59,7 @@ printf '#!/bin/sh\nexit 0\n' > "$H/bin/alerts-groom.sh"; chmod +x "$H/bin/alerts
 # The real libraries, exactly as tests/alerts-claims.bh-1071-test.sh links them:
 # jobs-client.sh is a shim whose modules resolve off BASH_SOURCE, so bin/lib/jobs
 # is copied next to the symlink or the client refuses to half-load.
-for s in jobs-client.sh triage-map.sh fleet-conf.sh box-for.sh project-of.sh alert_family.py \
-         triage-spool-retire.sh gh-pr-state.sh; do
+for s in jobs-client.sh triage-map.sh fleet-conf.sh box-for.sh project-of.sh alert_family.py triage-spool-retire.sh gh-pr-state.sh; do
   [ -e "$DIR/bin/$s" ] && ln -sf "$DIR/bin/$s" "$H/bin/$s"
 done
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
@@ -197,9 +196,7 @@ COND="[orchestrator/merge-conductor] conductor: example-org/project-5#11 STUCK â
 OTHER="[pipeline-health] the alpha subsystem is unhappy: 3 builds stuck"
 
 # family() of a line, through the SAME implementation the lanes use.
-fam() { PYTHONPATH="$DIR/bin" python3 -c 'import sys
-from alert_family import family
-print(family(sys.argv[1]))' "$1"; }
+fam() { python3 "$DIR/bin/alert_family.py" family "$1"; }
 CONDFAM=$(fam "$COND")
 has_fam() { python3 -c 'import json,sys
 d=json.load(open(sys.argv[1]))

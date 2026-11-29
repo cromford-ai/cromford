@@ -17,6 +17,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/readiness-spec-trace.bh-6485-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 RR="$DIR/bin/readiness-report.sh"
 FIX="$DIR/tests/fixtures/readiness"
@@ -31,18 +32,11 @@ REPO="$T/repo"; mkdir -p "$REPO"; cp -R "$FIX/b-ready/." "$REPO/"
 git -C "$REPO" init -q
 git -C "$REPO" remote add origin https://github.com/acme/x.git
 
-cat > "$T/bin/gh" <<STUB
-#!/bin/bash
-echo "gh \$*" >> "$T/gh-log"
-case "\$*" in
-  *"issues?state=open&labels=ai-build"*) cat "$T/gh/issues" 2>/dev/null; exit "\$(cat "$T/gh/issues.rc" 2>/dev/null || echo 0)" ;;
-  *label*) echo "ai-build" ;;
-  *"--jq .default_branch"*) echo main ;;
-  *) echo '[]' ;;
-esac
-exit 0
-STUB
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log "${T}/gh-log" --log-format 'gh %s\n' --then-rc 0
+ghfake_route "$T/bin/gh" '*"issues?state=open&labels=ai-build"*' --cat-q "${T}/gh/issues" --rc-file "${T}/gh/issues.rc" 0
+ghfake_route "$T/bin/gh" '*label*' --out ai-build
+ghfake_route "$T/bin/gh" '*"--jq .default_branch"*' --out main
+ghfake_route "$T/bin/gh" '*' --out '[]'
 
 issues() { # issues <json|FAIL>
   rm -f "$T/gh"/*

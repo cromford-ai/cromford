@@ -37,6 +37,7 @@
 # Run from anywhere: bash tests/review-rescue.bh-858-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # ONE clock read for the whole file (bin/test-determinism-lint.sh).
 NOW=$(date -u +%s)
@@ -62,11 +63,8 @@ exec "$@"
 EOF
 # A `gh` that answers nothing: the backfill must call it ZERO times, and the
 # candidate walk in case (i) needs it to be harmless.
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "$STUBHUB/gh-calls.log"
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log '${STUBHUB}/gh-calls.log'
+ghfake_route "$T/fakebin/gh" '*' --rc 0
 # The stub worker. Every request is recorded, so "exactly one PUT" is an
 # assertion about traffic.
 cat > "$T/fakebin/curl" <<'EOF'

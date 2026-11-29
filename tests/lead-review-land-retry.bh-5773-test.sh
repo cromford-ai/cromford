@@ -19,6 +19,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-land-retry.bh-5773-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -91,17 +92,12 @@ esac
 printf '%s\n%s' "$out" "$code"
 EOF
 sed -i "s#@T@#$T#g" "$T/fakebin/curl"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/log/gh"
-case "\$*" in
-  *"-X GET repos/"*"/reviews"*) printf 'HTTP/1.1 200 OK\r\n\r\n[]\n' ;;
-  *"-X POST repos/"*"/reviews"*) printf 'HTTP/1.1 200 OK\r\n\r\n{"id":1}\n' ;;
-  *"-X GET repos/"*"/pulls/"*) printf 'HTTP/1.1 200 OK\r\n\r\n{"head":{"sha":"$SHA"}}\n' ;;
-  *"-X POST repos/"*"/statuses/"*) printf 'HTTP/1.1 201 Created\r\n\r\n{"id":1}\n' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log "${T}/log/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/reviews"*' --printf 'HTTP/1.1 200 OK\r\n\r\n[]\n'
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/reviews"*' --printf 'HTTP/1.1 200 OK\r\n\r\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/pulls/"*' --printf "HTTP/1.1 200 OK\\r\\n\\r\\n{\"head\":{\"sha\":\"${SHA}\"}}\\n"
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/statuses/"*' --printf 'HTTP/1.1 201 Created\r\n\r\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*'
 printf '#!/bin/bash\nprintf "%%s\\n" "$1" >> "%s"\nexit 0\n' "$T/log/sleep" > "$T/fakebin/sleep"
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$T/log/alerts" > "$H/bin/lane-alert.sh"
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh" "$T/fakebin/sleep" "$H/bin/lane-alert.sh"

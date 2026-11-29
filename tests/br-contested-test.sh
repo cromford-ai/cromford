@@ -746,9 +746,9 @@ AGED=$(grep -nE 'br_close_pr|br_abandon |br_hold_abandon |br_rebuild_fresh ' "$D
 # built for, and that is the event `Closes #n` would have fired anyway — it runs
 # only after the merge lands, off the merged PR's own build key, and never off a
 # clock. A PR, though, is closed in exactly one lane.
-for f in merge-conductor.sh merge-sweep.sh jobs-watchdog.sh pipeline-health.sh unblocked-children.sh; do
-  HITS=$(grep -nE 'gh pr close' "$DIR/bin/$f" 2>/dev/null | grep -vE '^[0-9]+:\s*#' || true)
-  [ -z "$HITS" ] && ok || bad "bin/$f must not close a PR at all — closes belong to the resolver's event ladder: $HITS"
+for bf in merge-conductor.sh merge-sweep.sh jobs-watchdog.sh pipeline-health.sh unblocked-children.sh; do
+  HITS=$(grep -nE 'gh pr close' "$DIR/bin/$bf" 2>/dev/null | grep -vE '^[0-9]+:\s*#' || true)
+  [ -z "$HITS" ] && ok || bad "bin/$bf must not close a PR at all — closes belong to the resolver's event ladder: $HITS"
 done
 
 echo "br-contested-test: $PASS passed, $FAIL failed"

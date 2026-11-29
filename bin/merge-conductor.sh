@@ -946,7 +946,7 @@ pr_worker() {
     # file is its own lock, the way mc_count_file is; fd 9 is opened by the
     # SUBSHELL only, so the PR lock pr_worker holds on fd 9 is untouched.
     IDVLINE=$(
-      ( flock 9 2>/dev/null
+      ( std_lock_fd 9 mc-idv || exit $?
         if [ ! -s "$IDVF" ]; then
           IFS=$'\t' read -r IDPST IDPJSON <<<"$(gh_branch_protection "$SLUG" "$BASEREF")"
           if [ "$IDPST" = ok ]; then
@@ -958,6 +958,13 @@ pr_worker() {
           fi
         fi
         cat "$IDVF" ) 9>>"$IDVF" 2>/dev/null )
+    IDVRC=$?
+    # A refused lock (std_lock_fd rc 75/69) is "not settled this tick": an empty
+    # verdict, never read as `identity`, and the next tick asks again.
+    case "$IDVRC" in
+      75|69) IDVLINE=""
+             mc_log "$KEY identity verdict: lock mc-idv refused (rc $IDVRC) — not settled this tick" ;;
+    esac
     IFS=$'\t' read -r IDV IDWORD IDLIST <<<"$IDVLINE"
     if [ "$IDV" = identity ]; then
       MC_IDENTITY_BLOCKED=1; MC_IDENTITY_WORD="$IDWORD"
@@ -967,7 +974,7 @@ pr_worker() {
       # the only one in MC_ATTEMPTS that is not keyed by PR, so it is the only
       # one two workers can race for. Same lock file mc_attempt_clear takes.
       IDDAY=$(date -u +%Y%m%d)
-      IDOWN=$( ( flock 9 2>/dev/null
+      IDOWN=$( ( std_lock_fd 9 mc-attempts || exit $?
         grep -qxF "identityalert $SLUG $MC_IDENTITY_WORD $IDDAY" "$MC_ATTEMPTS" 2>/dev/null && exit 0
         echo "identityalert $SLUG $MC_IDENTITY_WORD $IDDAY" >> "$MC_ATTEMPTS"; printf 1
       ) 9>>"$MC_ATTEMPTS.lock" 2>/dev/null )

@@ -84,8 +84,8 @@ cp "$H/bin/real-run-triage.sh" "$H/bin/run-triage.sh"
 cp "$H/bin/real-triage-shard.sh" "$H/bin/triage-shard.sh"
 chmod +x "$H/bin/run-triage.sh" "$H/bin/triage-shard.sh"
 mkdir -p "$H/bin/lib/rt"
-for s in "$DIR"/bin/lib/rt/*.sh; do
-  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"
+for rtf in "$DIR"/bin/lib/rt/*.sh; do
+  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"
 done
 cp "$DIR/bin/lib/triage-shards-lib.sh" "$H/bin/lib/triage-shards-lib.sh"
 # The shared gh libraries the PR-state refresh goes through, real and unmodified:
@@ -367,10 +367,10 @@ gatefp() { # gatefp -> the fingerprint for K, exactly as the dispatcher takes it
 gaterun() { HARNESS="$H" PATH="$H/bin:$PATH" "$H/bin/real-triage-gate.sh" "$P" 2>/dev/null; }
 qfplines() { grep -c . "$H/state/$P.queuefp" 2>/dev/null | tr -d ' ' || true; }
 backdate() { # backdate <seconds> — age the gate's own stamp without touching the hash
-  local f="$H/state/$P.queuefp" h s v
+  local f="$H/state/$P.queuefp" h st v
   [ -s "$f" ] || return 0
-  h=$(sed -n 1p "$f"); s=$(sed -n 2p "$f"); v=$(sed -n 3p "$f")
-  printf '%s\n%s\n' "$h" "$(( s - $1 ))" > "$f"
+  h=$(sed -n 1p "$f"); st=$(sed -n 2p "$f"); v=$(sed -n 3p "$f")
+  printf '%s\n%s\n' "$h" "$(( st - $1 ))" > "$f"
   [ -n "$v" ] && printf '%s\n' "$v" >> "$f"
   return 0
 }

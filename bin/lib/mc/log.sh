@@ -499,12 +499,14 @@ mc_hold_flush_one() {
     case "$kind" in
       STUCK)  [ -n "$mark" ] && { mkdir -p "$MC_STUCK_DIR" 2>/dev/null; : > "$MC_STUCK_DIR/$mark"; } ;;
       BUDGET) [ -n "$mark" ] && { mc_row_put "$key" "$rst" "$rsince" "$rhead" \
-                "$(cut -f5 <<<"$row")" "$mark_rec" "$why" "$(cut -f8 <<<"$row")"
+                "$(cut -f5 <<<"$row")" "$mark_rec" "$why" "$(cut -f8 <<<"$row")" \
+                && {
                 # An alert mark appends its state event (BH-1387): file row, then
                 # event. No ledgers row here, so flag off stays byte for byte.
+                # BH-10658: no event row for a mark a refused lock did not store.
                 command -v mc_state_event_put >/dev/null 2>&1 && mc_state_event_put "$key" "$rst" \
                   "$(date -u -d "@$rsince" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$rsince")" \
-                  "$rhead" "$(cut -f5 <<<"$row")" "$why" "$(cut -f8 <<<"$row")" "$mark_rec"; } ;;
+                  "$rhead" "$(cut -f5 <<<"$row")" "$why" "$(cut -f8 <<<"$row")" "$mark_rec"; }; } ;;
     esac
     mc_log "$key $kind flushed: paged (held since $first under mode=$mode)"
   else
@@ -813,7 +815,8 @@ mc_budget_check() {
     [ -n "$claimfirst" ] && mc_resolver_claim_mark "$key" paged
     [ -n "$claimstale" ] && mc_resolver_claim_mark "$key" stale
   fi
-  mc_row_put "$key" "$st" "$since" "$(cut -f4 <<<"$row")" "$(cut -f5 <<<"$row")" "$mark" "$(cut -f7 <<<"$row")" "$url"
+  # BH-10658: a refused row lock stores no mark, so no ledger row claims one.
+  mc_row_put "$key" "$st" "$since" "$(cut -f4 <<<"$row")" "$(cut -f5 <<<"$row")" "$mark" "$(cut -f7 <<<"$row")" "$url" || return $?
   mc_ledger_put "$key" "$st" "$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$since")" \
     "$(cut -f4 <<<"$row")" "$(cut -f5 <<<"$row")" "-" "-" "$(cut -f7 <<<"$row")" "-" "$url" "$mark"
 }

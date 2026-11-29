@@ -43,6 +43,7 @@
 # Run from anywhere: bash tests/rebase-on-pool-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
 # this bridge answers those reads from the GraphQL list this stub describes.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
@@ -135,27 +136,17 @@ chmod +x "$T/fakebin/curl"
 echo up > "$T/queue-mode"
 
 # --- the fake gh: PR 21 is open and DIRTY, which classifies as NEEDS_REBASE ---
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"pr merge"*|*"pr review"*|*"issue close"*|*"pr close"*) printf '%s\n' "\$*" >> "$T/gh-writes.txt"; exit 1 ;;
-  *"auth token"*) echo faketoken ;;
-  *"pr list -R $SLUG --state open"*)
-    cat <<'J'
-[{"number":21,"url":"$URL21","headRefOid":"$H1","headRefName":"ticket/TK-21","isDraft":false,"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING","state":"OPEN"}]
-J
-    ;;
-  *"pr list"*) echo "[]" ;;
-  *"actions/runs"*) printf 'completed|success\n' ;;
-  *"pr view"*"--json body"*) echo "plain body" ;;
-  *"pr diff"*) printf '+++ b/src/x.ts\n+const a = 1;\n' ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"pr review"*|*"issue close"*|*"pr close"*' --log "${T}/gh-writes.txt" '%s\n' --rc 1
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" "*\"pr list -R ${SLUG} --state open\"*" --outn "[{\"number\":21,\"url\":\"${URL21}\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/TK-21\",\"isDraft\":false,\"mergeStateStatus\":\"DIRTY\",\"mergeable\":\"CONFLICTING\",\"state\":\"OPEN\"}]
+"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*"actions/runs"*' --printf 'completed|success\n'
+ghfake_route "$T/fakebin/gh" '*"pr view"*"--json body"*' --out 'plain body'
+ghfake_route "$T/fakebin/gh" '*"pr diff"*' --printf '+++ b/src/x.ts\n+const a = 1;\n'
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 : > "$T/gh-calls.txt"; : > "$T/gh-writes.txt"
 
 # PR 21's build record. It carries NO verdict by default: an approved head that

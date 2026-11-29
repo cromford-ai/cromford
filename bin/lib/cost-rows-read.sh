@@ -44,6 +44,8 @@
 #
 #   cost_rows_db_enabled                       — is the DB read armed?
 #   cost_rows_fetch <out> [since] [until] [box] — write a COST_ROW_HDR csv
+#   cost_rows_per_run <out> <since> <until>    — write the per-run token JSON
+#                                                (BH-10694, ?per=run_id)
 #
 # TWO SIDE FILES, BECAUSE A CALLER THAT ALSO HOLDS FILES HAS TO MERGE THEM.
 # cost_rows_fetch writes, beside <out>:
@@ -337,4 +339,48 @@ if tally_path:
         pass
 print(len(rows), oldest)
 PYEOF
+}
+
+# cost_rows_per_run <out-json> <since-iso> <until-iso> (BH-10694)
+#
+# Writes <out-json>: the answer of GET /api/metrics/cost-breakdown?per=run_id
+# for the window, one object with `.per == "run_id"` and `.groups`, one row per
+# project and stage (runs, runs_unkeyed, runs_no_tokens, input_toks_p50,
+# input_toks_p90, calls_p50, input_toks, calls). The medians are taken by the
+# worker after its hot and archive answers merge per run.
+# rc 0 with the file written whole (<out>.tmp, then mv). rc 1 on a DB read that
+# is off, no client, a failed GET or an off-contract body: one log line, and no
+# <out> at all, never a half file.
+cost_rows_per_run() {
+  local out="${1:-}" since="${2:-}" until="${3:-}"
+  if [ -z "$out" ] || [ -z "$since" ] || [ -z "$until" ]; then
+    _cost_rows_log "cost_rows_per_run needs <out> <since> <until>"
+    return 1
+  fi
+  rm -f "$out" "$out.tmp" 2>/dev/null
+  if ! cost_rows_db_enabled; then
+    _cost_rows_log "per-run read skipped: the DB read is switched off (cost-rows-from-db-off)"
+    return 1
+  fi
+  if ! _cost_rows_client; then
+    _cost_rows_log "bin/jobs-client.sh is missing — cannot read the per-run token answer"
+    return 1
+  fi
+  local q resp
+  q=$(jq -rn --arg s "$since" --arg u "$until" \
+    '"/api/metrics/cost-breakdown?per=run_id&since=\($s|@uri)&until=\($u|@uri)"') || return 1
+  if ! resp=$(_jobs_req GET "$q" 2>/dev/null); then
+    _cost_rows_log "GET $q failed (http=${JOBS_HTTP:-none}) — no per-run token answer"
+    return 1
+  fi
+  if ! printf '%s' "$resp" | jq -e 'type == "object" and .per == "run_id" and (.groups | type) == "array"' >/dev/null 2>&1; then
+    _cost_rows_log "off-contract per-run answer for $q (want .per == \"run_id\" and .groups an array)"
+    return 1
+  fi
+  if ! printf '%s\n' "$resp" > "$out.tmp" || ! mv -f "$out.tmp" "$out"; then
+    rm -f "$out.tmp" 2>/dev/null
+    _cost_rows_log "could not write $out"
+    return 1
+  fi
+  return 0
 }

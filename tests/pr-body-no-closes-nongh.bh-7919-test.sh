@@ -17,6 +17,7 @@
 # bin/jobs-client.sh; gh is a stub that logs. No network.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/rb-all.sh" || exit 1
 PASS=0; FAIL=0
@@ -49,16 +50,9 @@ awk '/^# >>> merge note fn/{f=1;next} /^# <<< merge note fn/{exit} f' "$RB_ALL" 
 [ -s "$T/mergenote.sh" ] && ok || bad "could not extract the merge note functions"
 ( cd "$T/repo" && git init -q -b main && git config user.email t@example.com && git config user.name t \
   && echo one > a.txt && git add -A && git -c commit.gpgsign=false commit -qm "CRO-12: the subject" ) >/dev/null 2>&1
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_SINK"
-case "$*" in
-  *"-X POST"*comments*) printf 'HTTP/2.0 201 Created\nx-stub: 1\n\n{"id":1}\n' ;;
-  *) printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n{"state":"closed"}\n' ;;
-esac
-exit 0
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${GH_SINK}' --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-X POST"*comments*' --printf 'HTTP/2.0 201 Created\nx-stub: 1\n\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n{"state":"closed"}\n'
 printf '#!/bin/bash\nprintf "## Evidence\\n\\n| check | result |\\n|---|---|\\n| suite | HARNESS_EXIT: 0 |\\n"\n' > "$H/bin/evidence-summary.sh"
 chmod +x "$H/bin/evidence-summary.sh"
 ev_refuted() {

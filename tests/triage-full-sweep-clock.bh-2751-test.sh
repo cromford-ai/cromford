@@ -56,8 +56,8 @@ mkfixture() { # mkfixture <root> — a scratch harness running the REAL run-tria
     sed -e "s|/root/harness|$h|g" -e "s|/root/repos|$T/repos|g" "$DIR/bin/$s" > "$h/bin/$s"
     chmod +x "$h/bin/$s"
   done
-  for s in "$DIR"/bin/lib/rt/*.sh; do
-    sed -e "s|/root/harness|$h|g" -e "s|/root/repos|$T/repos|g" "$s" > "$h/bin/lib/rt/$(basename "$s")"
+  for rtf in "$DIR"/bin/lib/rt/*.sh; do
+    sed -e "s|/root/harness|$h|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$h/bin/lib/rt/$(basename "$rtf")"
   done
   cp "$DIR/bin/lib/triage-shards-lib.sh" "$h/bin/lib/triage-shards-lib.sh"
   for s in fleet-conf.sh project-of.sh decision-log.sh queue-line-drop.sh; do

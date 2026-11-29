@@ -40,6 +40,7 @@
 # Run from anywhere: bash tests/review-rescue-reaped-box.bh-4437-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/verdict-fixture.sh" || exit 1
 vpf_export || exit 1
@@ -65,14 +66,9 @@ done
 exec "$@"
 EOF
 # The stub gh: `pr list --search` answers $STUBHUB/prlist.out (empty = no PR).
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "$STUBHUB/gh-calls.log"
-case "$*" in
-  *"pr list"*"--search"*) cat "$STUBHUB/prlist.out" 2>/dev/null ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log '${STUBHUB}/gh-calls.log' --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr list"*"--search"*' --cat-q '${STUBHUB}/prlist.out'
+ghfake_route "$T/fakebin/gh" '*'
 # The stub worker. Feeds per kind, per-job artifacts, and the plan_md transcript.
 cat > "$T/fakebin/curl" <<'EOF'
 #!/bin/bash

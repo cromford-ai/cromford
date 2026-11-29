@@ -34,6 +34,11 @@
 # check and the limit the scan resolved, so a matrix job whose limit fell back
 # to MC_CI_TIMEOUT_DEFAULT_MIN names that default.
 
+# std_lock_fd (BH-10658) takes every lock below. The mc loader defines it; a
+# caller that sources this file alone gets it from bin/lib/std/lock.sh here.
+# shellcheck source=bin/lib/std/lock.sh
+command -v std_lock_fd >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/std/lock.sh" ] && . "${BASH_SOURCE[0]%/*}/std/lock.sh"; }
+
 # cit_firing <slug> <check> <wfpath> <T> <key> — rc 0 when the check fires on
 #   the repo. Sets CIT_HIT/CIT_OF (X of the last Y runs when the history read
 #   succeeded and had runs, else the open-PR count and ""), CIT_PRS (`#n` list,
@@ -79,7 +84,7 @@ cit_firing() {
     mkdir -p "$MC_TICK_DIR" 2>/dev/null
     f="$MC_TICK_DIR/$(mc_safe_name "${MC_TICK_ID:-notick}").cit-hist-$(mc_safe_name "$slug")-$(mc_safe_name "$wfbase")"
     line=$(
-      ( flock 9 2>/dev/null
+      ( std_lock_fd 9 cit-hist || exit $?
         if [ ! -s "$f" ]; then
           local hj xy
           if mc_rest_var hj gh_rest GET "repos/$slug/actions/workflows/$wfbase/runs?status=completed&per_page=$MC_CI_TIMEOUT_HISTORY_N" \
@@ -96,7 +101,9 @@ cit_firing() {
             printf 'ERR\n' > "$f"
           fi
         fi
-        cat "$f" ) 9>>"$f" 2>/dev/null )
+        cat "$f" ) 9>>"$f" 2>/dev/null ) || line=""
+    # A refused lock (rc 75/69) leaves line empty: the case below clears x and
+    # y, the same branch as an unreadable history (ERR). Never a number.
     IFS=$'\t' read -r x y <<<"$line"
   fi
   case "$x:$y" in
@@ -118,7 +125,7 @@ cit_alert_once() {
   local slug="$1" key="$2" url="${3:-}" day ck own on npr prw dur="" xf=""
   day=$(date -u -d "@$(mc_now)" +%Y%m%d)
   ck=$(printf '%s' "$CIT_CHECK" | cksum | cut -d' ' -f1)
-  own=$( ( flock 9 2>/dev/null
+  own=$( ( std_lock_fd 9 mc-attempts || exit $?
     grep -qxF "citimeout $slug $ck $day" "$MC_ATTEMPTS" 2>/dev/null && exit 0
     echo "citimeout $slug $ck $day" >> "$MC_ATTEMPTS"; printf 1
   ) 9>>"$MC_ATTEMPTS.lock" 2>/dev/null )
@@ -131,7 +138,7 @@ cit_alert_once() {
   [ -n "${CIT_FIRING_TSV:-}" ] || return 0
   [ -n "$CIT_OF" ] && xf=$CIT_HIT
   mkdir -p "$(dirname "$CIT_FIRING_TSV")" 2>/dev/null || return 0
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 cit-firing || exit $?
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(mc_now)" "$day" "$slug" "$CIT_CHECK" "$CIT_WF" "$CIT_T" \
       "${xf:--}" "${CIT_OF:--}" "$CIT_P50" "$CIT_P90" "$CIT_PRS" >> "$CIT_FIRING_TSV"
   ) 9>>"$CIT_FIRING_TSV.lock" 2>/dev/null

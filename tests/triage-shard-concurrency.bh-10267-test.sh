@@ -32,7 +32,7 @@ for s in run-triage.sh triage-shard.sh; do
   sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$DIR/bin/$s" > "$H/bin/$s"
   chmod +x "$H/bin/$s"
 done
-mkdir -p "$H/bin/lib/rt"; for s in "$DIR"/bin/lib/rt/*.sh; do sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"; done
+mkdir -p "$H/bin/lib/rt"; for rtf in "$DIR"/bin/lib/rt/*.sh; do sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"; done
 # the real decision-makers
 # scratch-closure-allow: the scratch tree of tests/triage-shards-test.sh, on purpose: the shard library is the one real lib, and each other lib is absent so its guard is off
 cp "$DIR/bin/lib/triage-shards-lib.sh" "$H/bin/lib/triage-shards-lib.sh"

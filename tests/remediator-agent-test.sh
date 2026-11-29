@@ -17,6 +17,7 @@
 # Run from anywhere: tests/remediator-agent-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE BH-6052: the day stamp below is read by the code and again here; never straddle 00:00Z.
 . "$(dirname "$0")/lib/day-boundary.sh" || exit 1
 clear_boundary 86400 30 || exit 1
@@ -387,13 +388,9 @@ reset; agent_off
 cp "$DIR/bin/check-migration-prs.sh" "$T/bin/"
 cp "$DIR/fleet.conf" "$T/fleet.conf" 2>/dev/null || true
 cp "$DIR/bin/fleet-conf.sh" "$T/bin/"  # BH-4080: the lane reads each repo slug from fleet.conf through it
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-# only project-3 has a merged migration PR in this fixture
-case "$*" in *project-3*) printf '229\tadd finance tables\t0006_finance.sql\n' ;; esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*project-3*' --printf '229\tadd finance tables\t0006_finance.sql\n'
+ghfake_route "$T/fakebin/gh" '*'
 : > "$T/logs/ALERTS.log"; : > "$T/logs/migrations.log"
 rm -f "$T/state/migration-prs-alerted.txt"
 HARNESS="$T" PATH="$T/fakebin:$T/bin:$PATH" bash "$T/bin/check-migration-prs.sh"

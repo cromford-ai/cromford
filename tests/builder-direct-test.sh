@@ -18,6 +18,7 @@
 # Run from anywhere: tests/builder-direct-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -212,15 +213,9 @@ printf '#!/bin/bash\necho board-token\n' > "$T/h/bin/internal-token-for.sh"
 chmod +x "$T/h/bin/internal-token-for.sh"
 # (BH-781) bin/board-closeout.sh's issues lane posts through
 # bin/lib/gh-rest.sh, so the stub answers in that library's wire shape.
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf 'gh %s\n' "$*" >> "$GH_SINK"
-case "$*" in
-  *" -i "*) printf 'HTTP/2.0 201 Created\nx-stub: 1\n\n{"id":1}\n' ;;
-esac
-exit 0
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${GH_SINK}' --log-format 'gh %s\n' --then-rc 0
+ghfake_route "$T/fakebin/gh" '*" -i "*' --printf 'HTTP/2.0 201 Created\nx-stub: 1\n\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*'
 # A board stub that records what it was asked to write, and can refuse.
 cat > "$T/fakebin/curl" <<'STUB'
 #!/bin/bash

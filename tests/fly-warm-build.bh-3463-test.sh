@@ -22,6 +22,7 @@
 # Run from anywhere: tests/fly-warm-build.bh-3463-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -121,10 +122,8 @@ setting_get() {
 EOF
 printf '#!/bin/bash\n[ "$1" = --version ] && echo "2.1.280 (Claude Code)"\n' > "$T/stub/claude"
 printf '#!/bin/bash\n[ "$1" = --version ] && echo "codex-cli 0.153.4"\n' > "$T/stub/codex"
-cat > "$T/stub/gh" <<'EOF'
-#!/bin/bash
-exit 0
-EOF
+ghfake_install "$T/stub/gh"
+ghfake_route "$T/stub/gh" '*' --rc 0
 cat > "$T/stub/fly" <<'EOF'
 #!/bin/bash
 case "$1 ${2:-}" in

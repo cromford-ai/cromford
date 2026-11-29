@@ -28,6 +28,7 @@
 # Run from anywhere: tests/ms-split-layout.bh-5242-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SWEEP="$DIR/bin/merge-sweep.sh"
 MSD="$DIR/bin/lib/ms"
@@ -185,11 +186,8 @@ cp -rL "$DIR/bin/lib/ms" "$H6/bin/lib/" || exit 1
 cp -rL "$DIR/bin/lib/ms" "$T/ms.pristine" || exit 1
 for stub in notify.sh heartbeat.sh; do printf '#!/bin/bash\nexit 0\n' > "$H6/bin/$stub"; chmod +x "$H6/bin/$stub"; done
 printf '#!/bin/bash\nexit 0\n' > "$H6/bin/fleet-conf.sh"; chmod +x "$H6/bin/fleet-conf.sh"
-cat > "$H6/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_SINK"
-exit 0
-SH
+ghfake_install "$H6/fakebin/gh" --log '${GH_SINK}'
+ghfake_route "$H6/fakebin/gh" '*' --rc 0
 printf '#!/bin/bash\nprintf "{}\\n404\\n"\n' > "$H6/fakebin/curl"
 chmod +x "$H6/fakebin/gh" "$H6/fakebin/curl"
 canary() { echo "echo ms-canary >> '$T/canary'" >> "$H6/bin/lib/ms/terminal.sh"; }

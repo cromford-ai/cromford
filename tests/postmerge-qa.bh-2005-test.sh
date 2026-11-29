@@ -19,6 +19,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/postmerge-qa.bh-2005-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # BH-1941: the script under test resolves its vendor base URL through
 # endpoint_url (env, else the registry default); this sandbox composes no
 # registry, so the env carries today's URL — the registry default itself.
@@ -56,16 +57,11 @@ new_harness() { # new_harness <with-lib: 1|0>
   # The prompt is the agent-call's LAST argument.
   printf '#!/bin/bash\nprintf "%%s" "${!#}" > "%s/prompt.txt"\nexit 0\n' "$T" > "$T/bin/agent-call.sh"
   chmod +x "$T/bin/agent-call.sh"
-  cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"pr view"*state,mergeCommit*) printf 'MERGED\t%s\t-\n' "$SHA_A" ;;
-  *"deployments/"*"/statuses"*)  echo success ;;
-  *deployments*)                 echo 99 ;;
-esac
-exit 0
-EOF
-  chmod +x "$T/fakebin/gh"
+  ghfake_install "$T/fakebin/gh" --then-rc 0
+  ghfake_route "$T/fakebin/gh" '*"pr view"*state,mergeCommit*' --printf 'MERGED\t%s\t-\n' --with "${SHA_A}"
+  ghfake_route "$T/fakebin/gh" '*"deployments/"*"/statuses"*' --out success
+  ghfake_route "$T/fakebin/gh" '*deployments*' --out 99
+  ghfake_route "$T/fakebin/gh" '*'
   cat > "$T/fakebin/curl" <<'EOF'
 #!/bin/bash
 URL="${!#}"

@@ -34,6 +34,7 @@
 # Run from anywhere: tests/triage-gate-fingerprint-deps.bh-899-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 FIX="$DIR/tests/fixtures/triage-gate-dependencies"
@@ -124,13 +125,8 @@ EOC
 chmod +x "$T/bin/curl"
 
 # gh is never legitimate on an in-app board; make a call loud AND recorded.
-cat > "$T/bin/gh" <<EOC
-#!/bin/bash
-echo gh-called-unexpectedly >&2
-touch "$T/gh-called"
-exit 99
-EOC
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh"
+ghfake_route "$T/bin/gh" '*' --err gh-called-unexpectedly --touch "${T}/gh-called" --rc 99
 
 export HARNESS="$T"
 export PATH="$T/bin:$PATH"

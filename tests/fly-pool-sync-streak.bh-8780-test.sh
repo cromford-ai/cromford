@@ -158,7 +158,7 @@ u "$H" pss_note fail project-5 BH-1 m x; u "$H" pss_note bogus project-5 BH-1 m;
 [ "$(grep -c 'pool-sync-streak.sh' "$DIR/config/fly-pool.d/0100-head.sh")" = 2 ] \
   && [ "$(grep -c '^\[ -r "\$HARNESS/bin/lib/pool-sync-streak.sh" \] && \. ' "$DIR/config/fly-pool.d/0100-head.sh")" = 1 ] && ok \
   || bad "S1: 0100-head.sh must source bin/lib/pool-sync-streak.sh once"
-S1F=$(find "$DIR/config/fly-pool.d" -name '*-bh-8780-*' 2>/dev/null)
+S1F=$(shopt -s globstar dotglob nullglob; for p in "$DIR"/config/fly-pool.d/**/*-bh-8780-*; do printf '%s\n' "$p"; done)
 [ -z "$S1F" ] && ok || bad "S1: no ticket fragment for BH-8780 (the lib is sourced from 0100-head.sh): $S1F"
 
 # ══ DRIVEN ═══════════════════════════════════════════════════════════════════

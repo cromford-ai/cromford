@@ -24,6 +24,7 @@
 # Run from anywhere: tests/merge-queue-red-guard.bh-6428-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -57,12 +58,8 @@ LATER=2026-10-13T07:30:00Z
 #   enq        the queued row's enqueued_at
 #   norest     present = gh_pr_merge_rest undefined (the gh pr merge rung)
 mkdir -p "$T/f" "$T/bin"
-cat > "$T/bin/gh" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GHCALLS"
-exit 0
-EOF
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log '${GHCALLS}'
+ghfake_route "$T/bin/gh" '*' --rc 0
 reset_fixture() {
   rm -f "$T/f"/*
   printf '%s' "$H216" > "$T/f/head"; printf '%s' "$H216" > "$T/f/hb"

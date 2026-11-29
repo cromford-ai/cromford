@@ -41,6 +41,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$REPO/tests/lib/gh-budget-worker.bh-6974.mjs"
 PASS=0; FAIL=0
@@ -71,21 +72,15 @@ printf 'HARNESS_SECRET=fixture-harness-secret\n' > "$H/env/global.env"
 
 # ---- the stub gh ---------------------------------------------------------------
 GHT="$T/ghfx"; mkdir -p "$GHT" "$T/bin"; export GHT
-cat > "$T/bin/gh" <<STUB
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh.log"
-case "\$*" in
-  "api -i repos/"*"/labels/"*) printf 'HTTP/2 200\r\nserver: x\r\n\r\n{}'; exit 0 ;;
-  "api repos/"*"/pulls/"*) exit 1 ;;
-  "pr merge"*) exit 0 ;;
-  "pr comment"*) cat "$GHT/prcomment"; exit 0 ;;
-  "api -X POST "*"/comments"*) cat "$GHT/comment"; exit 0 ;;
-  "api -X POST "*"/labels"*|"api -X DELETE "*"/labels/"*) cat "$GHT/labels"; exit 0 ;;
-  "api -X PATCH "*"/pulls/"*) cat "$GHT/pull"; exit 0 ;;
-esac
-exit 1
-STUB
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log "${T}/gh.log" --then-rc 1
+ghfake_route "$T/bin/gh" '"api -i repos/"*"/labels/"*' --printf 'HTTP/2 200\r\nserver: x\r\n\r\n{}' --rc 0
+ghfake_route "$T/bin/gh" '"api repos/"*"/pulls/"*' --rc 1
+ghfake_route "$T/bin/gh" '"pr merge"*' --rc 0
+ghfake_route "$T/bin/gh" '"pr comment"*' --cat "${GHT}/prcomment" --rc 0
+ghfake_route "$T/bin/gh" '"api -X POST "*"/comments"*' --cat "${GHT}/comment" --rc 0
+ghfake_route "$T/bin/gh" '"api -X POST "*"/labels"*|"api -X DELETE "*"/labels/"*' --cat "${GHT}/labels" --rc 0
+ghfake_route "$T/bin/gh" '"api -X PATCH "*"/pulls/"*' --cat "${GHT}/pull" --rc 0
+ghfake_route "$T/bin/gh" '*'
 PATH="$T/bin:$PATH"
 
 # ---- the worker ----------------------------------------------------------------

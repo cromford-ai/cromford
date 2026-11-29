@@ -18,6 +18,7 @@
 # Run from anywhere: tests/mc-full-tick-window.bh-6518-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 TS="$DIR/bin/lib/mc/tick-scope.sh"
 PASS=0; FAIL=0
@@ -96,11 +97,8 @@ scratch_install_closure bin/alert-line.sh "$HD" >/dev/null || exit 1
 cp "$HD/bin/merge-conductor.sh" "$T/driver.pristine" || exit 1
 # An empty fleet: the tick parses, logs, and has no project to touch.
 : > "$HD/fleet.conf"
-cat > "$HD/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_SINK"
-exit 0
-SH
+ghfake_install "$HD/fakebin/gh" --log '${GH_SINK}'
+ghfake_route "$HD/fakebin/gh" '*' --rc 0
 printf '#!/bin/bash\nprintf "{}\\n404\\n"\n' > "$HD/fakebin/curl"
 chmod +x "$HD/fakebin/gh" "$HD/fakebin/curl"
 resetd() { : > "$HD/logs/merge-conductor.log"; : > "$HD/logs/ALERTS.log"; : > "$T/gh.txt"

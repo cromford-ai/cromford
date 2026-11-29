@@ -149,8 +149,7 @@ grep -q 'parked for the blocked-resolver' "$T/pool-queue.txt" && ok || bad "the 
 # CODE, not prose: a comment explaining what the old wording was, and the
 # backward-compatible matcher that still RECOGNISES rows carrying it, are both
 # correct. What must be gone is any line that WRITES one of these words.
-for f in blocked-resolver.sh merge-conductor.sh merge-sweep.sh fly-pool.sh jobs-watchdog.sh \
-         review-rescue.sh rebase-train.sh lib/resume-dead.sh; do
+for f in blocked-resolver.sh merge-conductor.sh merge-sweep.sh fly-pool.sh jobs-watchdog.sh review-rescue.sh rebase-train.sh lib/resume-dead.sh; do
   HITS=$(grep -nE "parked for a human|needs a human|merge by hand|resolve by hand|review by hand|enqueue by hand|needs a human rebase" "$DIR/bin/$f" 2>/dev/null \
          | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE '^[0-9]+:[[:space:]]*case ' || true)
   [ -z "$HITS" ] && ok || bad "bin/$f still WRITES a park-for-a-human string: $HITS"

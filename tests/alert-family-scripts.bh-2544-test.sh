@@ -100,7 +100,7 @@ mkline() { # mkline <akey> <text> [extra-json-object] — one quarantine line
     "$(jq -nc --arg a "$1" --arg l "$2" --argjson x "${3:-{\}}" '{kind:"fleet_alert",project:"fleet",akey:$a,line:$l} + $x')"
 }
 # The family key the lane itself computes, never a typed one (D4).
-fam() { (cd "$DIR/bin" && python3 -c 'import sys; from alert_family import family; print(family(sys.argv[1]))' "$1"); }
+fam() { python3 "$DIR/bin/alert_family.py" family "$1"; }
 rows() { printf '{"rows":%s,"as_of":"2026-09-28T09:00:00Z"}' "$1" > "$T/rows.json"; }
 row() { # row <id> <kind> <match> <verify> [on_clear] [on_repro] [priority] [enabled]
   jq -nc --arg id "$1" --arg k "$2" --arg m "$3" --arg v "$4" --arg c "${5:-settle}" --arg r "${6:-model}" \

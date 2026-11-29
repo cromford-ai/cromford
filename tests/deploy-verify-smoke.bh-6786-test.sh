@@ -20,6 +20,7 @@
 # Run from anywhere: bash tests/deploy-verify-smoke.bh-6786-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -96,17 +97,11 @@ printf 'tproj o/tproj %s - 2 box-t 192.0.2.9\n' "$BASE" > "$H/fleet.conf"
 : > "$H/env/global.env"; : > "$H/env/tproj.env"
 
 # gh: the deployments API is readable and the production deployment succeeded.
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *deployments/*statuses*) echo success ;;
-  *deployments/77*) echo "" ;;
-  *deployments*) echo '[{"id":77,"environment":"production","created_at":"2026-10-15T00:00:00Z"}]' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*deployments/*statuses*' --out success
+ghfake_route "$T/fakebin/gh" '*deployments/77*' --out ''
+ghfake_route "$T/fakebin/gh" '*deployments*' --out '[{"id":77,"environment":"production","created_at":"2026-10-15T00:00:00Z"}]'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 
 RESET() {
   : > "$T/build/pipeline.log"; : > "$H/logs/ALERTS.log"; : > "$T/beat.txt"; : > "$T/req.log"; : > "$T/keys.txt"

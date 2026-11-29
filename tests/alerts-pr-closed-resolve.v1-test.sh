@@ -18,6 +18,7 @@
 # Run from anywhere: tests/alerts-pr-closed-resolve.v1-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -46,14 +47,9 @@ case "\$url" in
   *) echo '{}' ;;
 esac
 STUB
-cat > "$T/stub/gh" <<STUB
-#!/bin/bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in
-  *project-9/pull/789*|*project-4/pull/1756*) echo MERGED ;;
-  *) echo OPEN ;;
-esac
-STUB
+ghfake_install "$T/stub/gh" --log "${T}/gh.log"
+ghfake_route "$T/stub/gh" '*project-9/pull/789*|*project-4/pull/1756*' --out MERGED
+ghfake_route "$T/stub/gh" '*' --out OPEN
 chmod +x "$T/stub/curl" "$T/stub/gh"
 reset() { rm -f "$T/posts.jsonl" "$T/gh.log" "$T/curl.log"; : > "$T/logs/alerts-groom.log"; }
 

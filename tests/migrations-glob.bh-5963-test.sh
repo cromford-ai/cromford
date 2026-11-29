@@ -18,6 +18,7 @@
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -106,16 +107,11 @@ OUT=$( ( HARNESS="$T/nowhere"; H=""; . "$LIB"; mg_glob project-6-os; printf 'SRC
 # ============================================================================
 # hotfix-migrate.sh, driven through hm_main against a scratch repo
 # ============================================================================
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  "api repos/"*"/issues/"*"/comments"*) echo 4242; exit 0 ;;
-  "api repos/"*) echo 1; exit 0 ;;
-  "pr checks"*) printf 'build\tpass\t1s\n'; exit 0 ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '"api repos/"*"/issues/"*"/comments"*' --out 4242 --rc 0
+ghfake_route "$T/fakebin/gh" '"api repos/"*' --out 1 --rc 0
+ghfake_route "$T/fakebin/gh" '"pr checks"*' --printf 'build\tpass\t1s\n' --rc 0
+ghfake_route "$T/fakebin/gh" '*'
 
 mkwt() { # mkwt <dir> <added-path>...
   local d="$1" f; shift

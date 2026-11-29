@@ -34,6 +34,7 @@
 # is a stub that records its argv).
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -270,11 +271,8 @@ REG="$T/lanes.json"
 "$DIR/bin/lanes-build.sh" --root "$DIR" --to "$REG" >/dev/null 2>&1 || bad "P0 lanes-build could not compose the registry"
 mkdir -p "$H/state"
 jq -nc '{fetched_at:1700000000, values:{"lib.contract-change.project-3.contract_change_enabled":"1"}, seeded:{}}' > "$H/state/settings-cache.json"
-cat > "$H/fakebin/gh" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_SINK"
-EOF
-chmod +x "$H/fakebin/gh"
+ghfake_install "$H/fakebin/gh" --log '${GH_SINK}'
+ghfake_route "$H/fakebin/gh" '*'
 cat > "$H/bin/lib/contract-change-record.sh" <<'EOF'
 cc_record() { printf '%s\n' "$*" >> "$REC_SINK"; }
 EOF

@@ -9,6 +9,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/risk-tier-replay.bh-7041-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -47,16 +48,9 @@ $(lpp_curl_case m url body)
 esac
 printf '%s\n%s' "\$out" "\$code"
 EOF
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/log/gh"
-case "\$*" in
-  *"api rate_limit"*)
-    echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) printf 'HTTP/2 500\r\n\r\n{"message":"boom"}\n' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log "${T}/log/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/2 500\r\n\r\n{"message":"boom"}\n'
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 export PATH="$T/fakebin:$PATH" HARNESS="$H" HARNESS_SECRET=test-secret JOBS_URL=https://jobs.test \
   JOBS_RETRIES=0 TMPDIR="$T/tmp" GH_ETAG=0

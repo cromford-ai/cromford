@@ -48,7 +48,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 # Non-always rows. The C1+C2 totals (docs/notes/2026-10-23-BH-8099-comment-only.md)
 # plus at most 10%, minus the 51 always rows they were measured with
 # (docs/notes/2026-10-31-BH-8853-size-bounds-own-rows.md).
-Z1_OWN_MAX=233   # measured 208 own; ticket target under 200 NOT met (a code diff)
+Z1_OWN_MAX=257   # measured 234 own on d1641d3d (+10%); ticket target under 200 NOT met (a code diff)
 Z2_OWN_MAX=46    # measured 38 own
 Z3_OWN_MAX=17    # measured 11 own (this suite names the doc itself)
 

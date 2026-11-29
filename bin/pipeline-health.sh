@@ -324,6 +324,7 @@ if [ "$PH_ALL" = 1 ]; then
   # sections run still never delays the cron run.
   # Only a HELD lock skips: flock -E 75 answers 75 for that and nothing else, so
   # a box where flock is missing or fails runs, as the shared lock above does.
+  # Any detached launch from this script must close fd 7 (7>&-), or it keeps this lock and every later full run skips.
   exec 7>"$H/locks/pipeline-health-full.lock"
   flock -n -E 75 7 2>/dev/null; _ph_frc=$?
   [ "$_ph_frc" = 75 ] && { echo "$(STAMP) full run skipped, another full run is in flight" >> "$H/logs/pipeline-health.log"; exit 0; }

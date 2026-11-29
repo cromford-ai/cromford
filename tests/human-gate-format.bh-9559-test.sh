@@ -28,6 +28,7 @@
 # Run from anywhere (exit 0 = pass).
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -110,11 +111,8 @@ printf '%s %s\n' "$M" "${URL#https://jobs.test}" >> "$HG_T/req.log"
 [ -e "$HG_T/outage" ] && exit 7
 exec flock "$HG_DB.lock" node "$HG_T/drv.mjs" "$M" "$URL" "$BODY"
 STUB
-cat >"$T/fakebin/gh" <<'STUB'
-#!/bin/bash
-printf '%s\n' "$*" >> "$HG_T/gh.log"
-exit 99
-STUB
+ghfake_install "$T/fakebin/gh" --log '${HG_T}/gh.log'
+ghfake_route "$T/fakebin/gh" '*' --rc 99
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 : > "$T/req.log"; : > "$T/gh.log"
 

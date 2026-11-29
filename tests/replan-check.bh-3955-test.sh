@@ -26,6 +26,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/replan-check.bh-3955-test.sh  (0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/rb-all.sh" || exit 1
@@ -115,11 +116,8 @@ cat > "$H/bin/alert-line.sh" <<'SH'
 while [ $# -gt 0 ]; do case "$1" in --severity|--id|--project) shift 2 ;; *) break ;; esac; done
 printf '%s\n' "$*" >> "$HARNESS/logs/ALERTS.log"
 SH
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-echo "gh $*" >> "$GH_DIRECT"
-exit 1
-SH
+ghfake_install "$T/fakebin/gh" --log '${GH_DIRECT}' --log-format 'gh %s\n'
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 chmod +x "$H/bin/"*.sh "$T/fakebin/gh"
 export PATH="$T/fakebin:$PATH"
 export FIX="$T/fix" GH_REC="$T/gh.rec" MR_REC="$T/mr.rec" LEDGER="$T/ledger" THC_REC="$T/thc.rec"

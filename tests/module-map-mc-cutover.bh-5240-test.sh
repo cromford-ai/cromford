@@ -69,7 +69,8 @@ shim 'shopt -s extdebug; declare -F mc_slug_of_url | cut -d" " -f3; for f in $(d
 # block-ci.sh is the shim's own optional sibling, sourced after the modules.
 # spawn-remote.sh (BH-6888) is another optional sibling of the shim.
 # review-block-park.sh (BH-9260) is one more, sourced after block-ci.sh.
-[ "$(sed -n 2p <<<"$OUT")" = "block-ci classify locks log module-map queue rebase review-block-park settle spawn-remote " ] && ok \
+# std-lock.sh (BH-10658) is load.sh's symlink to ../std/lock.sh (std_lock_fd).
+[ "$(sed -n 2p <<<"$OUT")" = "block-ci classify locks log module-map queue rebase review-block-park settle spawn-remote std-lock " ] && ok \
   || bad "CU-1 mc files that define functions: '$(sed -n 2p <<<"$OUT")'"
 grep -qx CONTINUED <<<"$OUT" && ok || bad "CU-1 the caller must continue after a clean load"
 fakes

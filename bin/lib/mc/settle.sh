@@ -64,14 +64,17 @@ mc_row_field() { # mc_row_field <key> <n>
 # the re-review cap file and the log are append-only, and every other file the
 # tick touches is keyed by project, repo or PR.
 mc_row_put() { # mc_row_put <key> <state> <since> <head> <reviewed> <alerted> <reason> <url>
-  local key="$1" tmp
+  local key="$1" tmp rc
   tmp=$(mktemp) || return 1
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rows || exit $?
     awk -F'\t' -v k="$key" '$1!=k' "$MC_ROWS" > "$tmp" 2>/dev/null
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" >> "$tmp"
     mv -f "$tmp" "$MC_ROWS"
   ) 9>>"$MC_ROWS.lock" 2>/dev/null
+  rc=$?
   rm -f "$tmp"
+  # BH-10658: the lock rc (75/69 when std_lock_fd refused, the row not written).
+  return "$rc"
 }
 # --- Rehydrate: an EMPTY row file, rebuilt from D1 (BH-435) ------------------
 # Every transition has been mirrored to `ledgers(kind=pr_state)` since phase 2
@@ -167,14 +170,17 @@ mc_rows_rehydrate_view() {
     rm -f "$tmp"
     return 0
   fi
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rows || exit $?
     [ -s "$MC_ROWS" ] && exit 9
     mv -f "$tmp" "$MC_ROWS" || exit 1
   ) 9>>"$MC_ROWS.lock" 2>/dev/null
-  case $? in 0) wrote=1 ;; esac
+  rc=$?; [ "$rc" = 0 ] && wrote=1
   rm -f "$tmp"
   if [ "$wrote" = 1 ]; then
     mc_log "rehydrated $n pr-state rows from the pr_state view (skipped=$skipped)"
+  elif [ "$rc" = 75 ] || [ "$rc" = 69 ]; then
+    # BH-10658: std_lock_fd refused the lock; nothing was written.
+    mc_log "pr-state rehydrate: lock mc-rows refused (rc $rc) — dropped $n row(s); the next mc_init retries"
   else
     mc_log "pr-state rehydrate: another lane filled pr-state.tsv first — dropped $n row(s)"
   fi
@@ -195,7 +201,7 @@ mc_rows_merge() {
   local view="$1" n="$2" out stats rc
   out=$(mktemp "$MC_STATE_DIR/pr-state.merge.XXXXXX") || return 0
   stats=$(
-    ( flock 9 2>/dev/null
+    ( std_lock_fd 9 mc-rows || exit $?
       awk -F'\t' -v OFS='\t' '
         function k(x,  i) { i = index(x, "#"); return tolower(substr(x, 1, i - 1)) substr(x, i) }
         NR == FNR { v[k($1)] = $0; order[++nv] = k($1); next }
@@ -314,14 +320,17 @@ mc_rows_rehydrate() {
   # conductor and bin/blocked-resolver.sh both reach mc_init on the hub: both
   # may fetch, only the first to take the lock writes, and the second drops its
   # copy rather than overwriting rows that are already being used.
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rows || exit $?
     [ -s "$MC_ROWS" ] && exit 9
     mv -f "$tmp" "$MC_ROWS" || exit 1
   ) 9>>"$MC_ROWS.lock" 2>/dev/null
-  case $? in 0) wrote=1 ;; esac
+  rc=$?; [ "$rc" = 0 ] && wrote=1
   rm -f "$tmp"
   if [ "$wrote" = 1 ]; then
     mc_log "rehydrated $n pr-state rows from D1 (skipped=$skipped, truncated=$truncated)"
+  elif [ "$rc" = 75 ] || [ "$rc" = 69 ]; then
+    # BH-10658: std_lock_fd refused the lock; nothing was written.
+    mc_log "pr-state rehydrate: lock mc-rows refused (rc $rc) — dropped $n row(s); the next mc_init retries"
   else
     mc_log "pr-state rehydrate: another lane filled pr-state.tsv first — dropped $n row(s)"
   fi
@@ -496,13 +505,16 @@ mc_human_gate_note() {
 #   state's `since` epoch either way so the caller can age it.
 mc_transition() {
   local key="$1" new="$2" why="$3" head="$4" rev="$5" url="$6" v="$7" ms="$8" rec="$9"
-  local row prev since alerted
+  local row prev since alerted rc
   row=$(mc_row_get "$key")
   prev=$(cut -f2 <<<"$row"); since=$(cut -f3 <<<"$row"); alerted=$(cut -f6 <<<"$row")
   if [ "$prev" != "$new" ]; then
     since=$(mc_now); alerted="-"
     mc_log "$key ${prev:--} -> $new head=${head:0:8} reviewed=${rev:0:8} merge=${ms:--} reason=$why"
-    mc_row_put "$key" "$new" "$since" "$head" "$rev" "$alerted" "$why" "$url"
+    # BH-10658: a refused row lock is "not done in this tick": no ledger, no
+    # hand-off, no fix-now. The next tick sees the old row and transitions again.
+    mc_row_put "$key" "$new" "$since" "$head" "$rev" "$alerted" "$why" "$url" \
+      || { rc=$?; mc_log "$key row write refused (rc $rc) — no ledger/hand-off/gate write this tick"; printf '%s' "$since"; return "$rc"; }
     mc_ledger_put "$key" "$new" "$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$since")" \
       "$head" "$rev" "$v" "$ms" "$why" "${rec:--}" "$url" "$alerted"
     # THE HAND-OFF IS RECORDED WHERE THE PARK IS MADE, so every one of the seven
@@ -519,7 +531,8 @@ mc_transition() {
   else
     [ -n "$since" ] || since=$(mc_now)
     local prevwhy prevhead; prevwhy=$(cut -f7 <<<"$row"); prevhead=$(cut -f4 <<<"$row")
-    mc_row_put "$key" "$new" "$since" "$head" "$rev" "${alerted:--}" "$why" "$url"
+    mc_row_put "$key" "$new" "$since" "$head" "$rev" "${alerted:--}" "$why" "$url" \
+      || { rc=$?; mc_log "$key row write refused (rc $rc) — no ledger/hand-off/gate write this tick"; printf '%s' "$since"; return "$rc"; }
     # A PARK THAT HOLDS KEEPS ITS GATE NOTE FRESH, and a re-reason off a gated
     # reason closes the gate (BH-9581 review). The touch keeps the note out of
     # mc_handoff_gc's 14-day sweep while the park lasts. A re-reason onto a

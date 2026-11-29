@@ -3,7 +3,7 @@
 # switches in five scripts read through lane_switch (bin/lib/lane-switch.sh), so
 # a `switch.<name>[.<box>]` settings row settles them before flags/<name> does.
 #
-# Every case runs the REAL script from $DIR/bin against a scratch HARNESS built
+# Every case runs the REAL script from bin/ against a scratch HARNESS built
 # by tests/lib/switch-fixture.sh (stub settings worker), with record-and-fail
 # gh/curl/claude on PATH and every run under `timeout`. The observable is a
 # lock the script takes right after the switch, or, where there is none, a
@@ -106,16 +106,16 @@ fresh() {
   mkdir -p "$H/flags" "$H/locks" "$H/logs"
   : > "$CALLS"; unset UNREACHABLE
 }
-# run <trace> <script> [args] — the real script, xtraced; the trace names each line
+# run <trace> <script path> [args] — the real script, xtraced; the trace names each line
 # `+<file>:<LINENO>:` so a sourced library's line numbers never count as the
 # script's. BASH_ENV sets PS4 because bash ignores an inherited PS4 as root.
 run() {
-  local trace="$1" s="$2"; shift 2
-  BASH_ENV="$T/.ps4" timeout 60 bash -x "$DIR/bin/$s" "$@" > "$T/run.out" 2> "$trace"
+  local trace="$1" sp="$2"; shift 2
+  BASH_ENV="$T/.ps4" timeout 60 bash -x "$sp" "$@" > "$T/run.out" 2> "$trace"
 }
-# swline <script> <name> — the last non-comment line of <script> reading <name>.
+# swline <script path> <name> — the last non-comment line of <script> reading <name>.
 swline() {
-  grep -n -- "$2" "$DIR/bin/$1" | grep -vE '^[0-9]+:[[:space:]]*#' | tail -1 | cut -d: -f1
+  grep -n -- "$2" "$1" | grep -vE '^[0-9]+:[[:space:]]*#' | tail -1 | cut -d: -f1
 }
 # past <trace> <script> <line> — rc 0 when the trace ran a line of <script>
 # after <line>, rc 1 when it did not.
@@ -131,41 +131,41 @@ nowrite() {
 
 # --- S1: responder-disabled -------------------------------------------------------
 fresh; swf_rows switch.responder-disabled=1
-run "$T/s1a" watchdog-responder.sh x-os; eq "S1a row 1 no file rc" "$?" "0"
+run "$T/s1a" "$DIR/bin/watchdog-responder.sh" x-os; eq "S1a row 1 no file rc" "$?" "0"
 eq "S1a row 1 no file: no watchdog-responder-x-os.lock" "$(lock watchdog-responder-x-os.lock)" "absent"
 nowrite S1a
 fresh; swf_rows switch.responder-disabled.hub-1=0; swf_flag responder-disabled
-run "$T/s1b" watchdog-responder.sh x-os
+run "$T/s1b" "$DIR/bin/watchdog-responder.sh" x-os
 eq "S1b box row 0 + file: watchdog-responder-x-os.lock taken" "$(lock watchdog-responder-x-os.lock)" "held"
 eq "S1b the file is logged as ignored" "$(ign responder-disabled)" "1"
 nowrite S1b
 fresh; swf_rows; swf_flag responder-disabled
-run "$T/s1c" watchdog-responder.sh x-os; eq "S1c no row + file rc" "$?" "0"
+run "$T/s1c" "$DIR/bin/watchdog-responder.sh" x-os; eq "S1c no row + file rc" "$?" "0"
 eq "S1c no row + file: no watchdog-responder-x-os.lock" "$(lock watchdog-responder-x-os.lock)" "absent"
 nowrite S1c
 
 # --- S2: responder-prefetch-off ------------------------------------------------------
-PF=$(swline watchdog-responder.sh responder-prefetch-off)
+PF=$(swline "$DIR/bin/watchdog-responder.sh" responder-prefetch-off)
 pf_off() { grep -qE "^\++watchdog-responder.sh:$PF: PREFETCH=0$" "$1" && echo off || echo on; }
 fresh; swf_rows switch.responder-prefetch-off=1
-run "$T/s2a" watchdog-responder.sh x-os
+run "$T/s2a" "$DIR/bin/watchdog-responder.sh" x-os
 eq "S2a row 1 no file: PREFETCH=0" "$(pf_off "$T/s2a")" "off"
 past "$T/s2a" watchdog-responder.sh "$PF"; eq "S2a the run went on past the prefetch switch" "$?" "0"
 nowrite S2a
 fresh; swf_rows switch.responder-prefetch-off=0; swf_flag responder-prefetch-off
-run "$T/s2b" watchdog-responder.sh x-os
+run "$T/s2b" "$DIR/bin/watchdog-responder.sh" x-os
 eq "S2b row 0 + file: PREFETCH stays 1" "$(pf_off "$T/s2b")" "on"
 past "$T/s2b" watchdog-responder.sh "$PF"; eq "S2b the run reached the prefetch switch" "$?" "0"
 eq "S2b the file is logged as ignored" "$(ign responder-prefetch-off)" "1"
 nowrite S2b
 fresh; swf_rows; swf_flag responder-prefetch-off
-run "$T/s2c" watchdog-responder.sh x-os
+run "$T/s2c" "$DIR/bin/watchdog-responder.sh" x-os
 eq "S2c no row + file: PREFETCH=0" "$(pf_off "$T/s2c")" "off"
 nowrite S2c
 
 # --- X1: both responder switches, one GET ---------------------------------------
 fresh; swf_rows
-run "$T/x1" watchdog-responder.sh x-os
+run "$T/x1" "$DIR/bin/watchdog-responder.sh" x-os
 eq "X1 watchdog-responder-x-os.lock taken with no row and no file" "$(lock watchdog-responder-x-os.lock)" "held"
 eq "X1 both switches read through lane_switch" \
   "$(grep -cE '^\++watchdog-responder.sh:[0-9]+: lane_switch responder-(disabled|prefetch-off)$' "$T/x1")" "2"
@@ -173,69 +173,69 @@ eq "X1 one GET /api/settings for the whole run" "$(swf_gets)" "1"
 nowrite X1
 
 # --- S3: review-rescue-disabled -----------------------------------------------------
-RR=$(swline review-rescue.sh review-rescue-disabled)
+RR=$(swline "$DIR/bin/review-rescue.sh" review-rescue-disabled)
 fresh; swf_rows switch.review-rescue-disabled=1
-run "$T/s3a" review-rescue.sh; eq "S3a row 1 no file rc" "$?" "0"
+run "$T/s3a" "$DIR/bin/review-rescue.sh"; eq "S3a row 1 no file rc" "$?" "0"
 past "$T/s3a" review-rescue.sh "$RR"; eq "S3a row 1: stops at the switch" "$?" "1"
 nowrite S3a
 fresh; swf_rows switch.review-rescue-disabled=0; swf_flag review-rescue-disabled
-run "$T/s3b" review-rescue.sh
+run "$T/s3b" "$DIR/bin/review-rescue.sh"
 past "$T/s3b" review-rescue.sh "$RR"; eq "S3b row 0 + file: runs past the switch" "$?" "0"
 eq "S3b the file is logged as ignored" "$(ign review-rescue-disabled)" "1"
 nowrite S3b
 fresh; swf_rows; swf_flag review-rescue-disabled
-run "$T/s3c" review-rescue.sh; eq "S3c no row + file rc" "$?" "0"
+run "$T/s3c" "$DIR/bin/review-rescue.sh"; eq "S3c no row + file rc" "$?" "0"
 past "$T/s3c" review-rescue.sh "$RR"; eq "S3c no row + file: stops at the switch" "$?" "1"
 nowrite S3c
 
 # --- S4: review-tighten-disabled ---------------------------------------------------
 fresh; swf_rows switch.review-tighten-disabled=1
-run "$T/s4a" review-tighten.sh; eq "S4a row 1 no file rc" "$?" "0"
+run "$T/s4a" "$DIR/bin/review-tighten.sh"; eq "S4a row 1 no file rc" "$?" "0"
 eq "S4a row 1 no file: no review-tighten.lock" "$(lock review-tighten.lock)" "absent"
 nowrite S4a
 fresh; swf_rows switch.review-tighten-disabled.hub-1=0; swf_flag review-tighten-disabled
-run "$T/s4b" review-tighten.sh
+run "$T/s4b" "$DIR/bin/review-tighten.sh"
 eq "S4b box row 0 + file: review-tighten.lock taken" "$(lock review-tighten.lock)" "held"
 eq "S4b the file is logged as ignored" "$(ign review-tighten-disabled)" "1"
 nowrite S4b
 fresh; swf_rows; swf_flag review-tighten-disabled
-run "$T/s4c" review-tighten.sh; eq "S4c no row + file rc" "$?" "0"
+run "$T/s4c" "$DIR/bin/review-tighten.sh"; eq "S4c no row + file rc" "$?" "0"
 eq "S4c no row + file: no review-tighten.lock" "$(lock review-tighten.lock)" "absent"
 nowrite S4c
 
 # --- S5: rule-miner-disabled -------------------------------------------------------
 fresh; swf_rows switch.rule-miner-disabled=1
-run "$T/s5a" rule-miner.sh; eq "S5a row 1 no file rc" "$?" "0"
+run "$T/s5a" "$DIR/bin/rule-miner.sh"; eq "S5a row 1 no file rc" "$?" "0"
 eq "S5a row 1 no file: no rule-miner.lock" "$(lock rule-miner.lock)" "absent"
 nowrite S5a
 fresh; swf_rows switch.rule-miner-disabled=0; swf_flag rule-miner-disabled
-run "$T/s5b" rule-miner.sh
+run "$T/s5b" "$DIR/bin/rule-miner.sh"
 eq "S5b row 0 + file: rule-miner.lock taken" "$(lock rule-miner.lock)" "held"
 eq "S5b the file is logged as ignored" "$(ign rule-miner-disabled)" "1"
 nowrite S5b
 fresh; swf_rows; swf_flag rule-miner-disabled
-run "$T/s5c" rule-miner.sh; eq "S5c no row + file rc" "$?" "0"
+run "$T/s5c" "$DIR/bin/rule-miner.sh"; eq "S5c no row + file rc" "$?" "0"
 eq "S5c no row + file: no rule-miner.lock" "$(lock rule-miner.lock)" "absent"
 nowrite S5c
 
 # --- S6: rebase-train-off, and automerge-disabled left alone -----------------------
-RT=$(swline rebase-train-ahead.sh rebase-train-off)
-AM=$(swline rebase-train-ahead.sh automerge-disabled)
+RT=$(swline "$DIR/bin/rebase-train-ahead.sh" rebase-train-off)
+AM=$(swline "$DIR/bin/rebase-train-ahead.sh" automerge-disabled)
 fresh; swf_rows switch.rebase-train-off=1
-run "$T/s6a" rebase-train-ahead.sh; eq "S6a row 1 no file rc" "$?" "0"
+run "$T/s6a" "$DIR/bin/rebase-train-ahead.sh"; eq "S6a row 1 no file rc" "$?" "0"
 past "$T/s6a" rebase-train-ahead.sh "$RT"; eq "S6a row 1: stops at the switch" "$?" "1"
 nowrite S6a
 fresh; swf_rows switch.rebase-train-off=0; swf_flag rebase-train-off
-run "$T/s6b" rebase-train-ahead.sh
+run "$T/s6b" "$DIR/bin/rebase-train-ahead.sh"
 past "$T/s6b" rebase-train-ahead.sh "$AM"; eq "S6b row 0 + file: runs past the automerge check" "$?" "0"
 eq "S6b the file is logged as ignored" "$(ign rebase-train-off)" "1"
 nowrite S6b
 fresh; swf_rows; swf_flag rebase-train-off
-run "$T/s6c" rebase-train-ahead.sh; eq "S6c no row + file rc" "$?" "0"
+run "$T/s6c" "$DIR/bin/rebase-train-ahead.sh"; eq "S6c no row + file rc" "$?" "0"
 past "$T/s6c" rebase-train-ahead.sh "$RT"; eq "S6c no row + file: stops at the switch" "$?" "1"
 nowrite S6c
 fresh; swf_rows switch.automerge-disabled=0; swf_flag automerge-disabled
-run "$T/s6d" rebase-train-ahead.sh; eq "S6d automerge-disabled file rc" "$?" "0"
+run "$T/s6d" "$DIR/bin/rebase-train-ahead.sh"; eq "S6d automerge-disabled file rc" "$?" "0"
 past "$T/s6d" rebase-train-ahead.sh "$RT"; eq "S6d passes the rebase-train switch" "$?" "0"
 past "$T/s6d" rebase-train-ahead.sh "$AM"; eq "S6d a switch.automerge-disabled=0 row does not beat its file" "$?" "1"
 nowrite S6d
@@ -246,18 +246,18 @@ for row in "switch.rule-miner-disabled=2" "switch.rule-miner-disabled=yes please
            "switch.rule-miner-disabled.otherbox=1" "switch.rule-miner-disabled-x=1" \
            "seed:switch.rule-miner-disabled=maybe"; do
   fresh; swf_rows "$row"
-  run "$T/n1" rule-miner.sh
+  run "$T/n1" "$DIR/bin/rule-miner.sh"
   eq "N1 '$row' with no file is NOT on" "$(lock rule-miner.lock)" "held"
   nowrite "N1 $row"
 done
 # Outage with a warm cache of row 1: the cache answers, NOT off.
 fresh; swf_rows switch.rule-miner-disabled=1
-run "$T/n1w" rule-miner.sh
-UNREACHABLE=1 LANE_GATE_NOW=$((LANE_GATE_NOW + 3600)) run "$T/n1o" rule-miner.sh
+run "$T/n1w" "$DIR/bin/rule-miner.sh"
+UNREACHABLE=1 LANE_GATE_NOW=$((LANE_GATE_NOW + 3600)) run "$T/n1o" "$DIR/bin/rule-miner.sh"
 eq "N1 outage, cached row 1: still off" "$(lock rule-miner.lock)" "absent"
 # Outage, no cache, file present: the file answers, NOT off.
 fresh; swf_rows; swf_flag rule-miner-disabled
-UNREACHABLE=1 run "$T/n1f" rule-miner.sh
+UNREACHABLE=1 run "$T/n1f" "$DIR/bin/rule-miner.sh"
 eq "N1 outage, no cache, file present: still off" "$(lock rule-miner.lock)" "absent"
 nowrite N1-outage
 

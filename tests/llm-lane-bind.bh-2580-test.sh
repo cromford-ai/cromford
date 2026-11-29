@@ -22,6 +22,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/llm-lane-bind.bh-2580-test.sh
 set -u
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 PASS=0; FAIL=0
@@ -91,11 +92,9 @@ EOF
 cat > "$H/bin/jobs-client.sh" <<'EOF'
 setting_get() { return 2; }
 EOF
-cat > "$P/gh" <<'EOF'
-#!/bin/bash
-case "$*" in *"/pulls?state=open&head="*) printf 'HTTP/1.1 200 OK\r\n\r\n[]\n' ;; esac
-exit 0
-EOF
+ghfake_install "$P/gh" --then-rc 0
+ghfake_route "$P/gh" '*"/pulls?state=open&head="*' --printf 'HTTP/1.1 200 OK\r\n\r\n[]\n'
+ghfake_route "$P/gh" '*'
 chmod +x "$H/bin/"*.sh "$P/gh"
 git init -q --bare -b main "$B/project-3.git"
 git init -q -b main "$R/project-3"

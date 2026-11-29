@@ -20,6 +20,7 @@
 # Run from anywhere: tests/review-rescue.bh-118-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=tests/lib/verdict-fixture.sh
 . "$(dirname "$0")/lib/verdict-fixture.sh" || exit 1
@@ -62,17 +63,12 @@ exec "$@"
 EOF
 chmod +x "$T/fakebin/flock" "$T/fakebin/timeout"
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"pr create"*)        echo "$PRURL"; exit 0 ;;
-  *"pr list"*"--head"*) : ;;
-  *"issue view"*)       echo OPEN ;;
-  *"pr list"*)          : ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr create"*' --out "${PRURL}" --rc 0
+ghfake_route "$T/fakebin/gh" '*"pr list"*"--head"*' --true
+ghfake_route "$T/fakebin/gh" '*"issue view"*' --out OPEN
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --true
+ghfake_route "$T/fakebin/gh" '*'
 export PATH="$T/fakebin:$PATH"
 
 # The stub reviewer. $T/agent-mode picks what it does:

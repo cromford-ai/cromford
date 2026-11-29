@@ -28,6 +28,7 @@
 # No network, no LLM. One clock anchor (NOW), everything derived from it.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -69,10 +70,8 @@ cat > "$H/bin/beat.sh" <<'SH'
 #!/bin/bash
 echo "$1" >> "$SINK_DIR/beat"
 SH
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$SINK_DIR/gh"; echo "https://github.com/org/repo/pull/1"
-SH
+ghfake_install "$T/fakebin/gh" --log '${SINK_DIR}/gh'
+ghfake_route "$T/fakebin/gh" '*' --out https://github.com/org/repo/pull/1
 # flock is Linux-only; the train's per-box slot lock is not what this suite is
 # about — the CLAIM is the cross-box guard, and that is what is driven.
 cat > "$T/fakebin/flock" <<'SH'

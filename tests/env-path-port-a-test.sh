@@ -117,19 +117,9 @@ grep -q 'Bearer fixture-migration-token' "$T/ag-s.log" && ok \
 # 4. Every file in this slice still parses. A missing file is a failure, not a
 #    skip — the list is the slice, written out so a dropped port is loud.
 # ---------------------------------------------------------------------------
-SLICE="account-capacity.sh account-pick.sh alert-flush.sh alert-triage.sh alerts-groom.sh
-alerts-medic.sh apply-migrations.sh beat.sh blocked-resolver.sh board-invariants.sh
-box-chat.sh cap-loss-detector.sh capture-ticket-shape.sh check-migration-prs.sh
-claude-auth-check.sh cli-update.sh cli-version-check.sh clock-sync.sh cost-readout.sh
-cost-reconcile.sh cost-report.sh cost-rollup.sh cost-rows-push.sh decompose-parent-close.sh
-deploy-request.sh deploy-train.sh deploy-verify.sh dora-digest.sh draft-proposal.sh
-extra-usage-track.sh file-health-ticket.sh flaky-detect.sh flaky-quarantine.sh
-fleet-propagate.sh fleet-status-push.sh gh-token.sh harness-sync.sh healthcheck.sh
-jobs-client.sh jobs-watchdog.sh lander.sh lane-alert.sh lane-probe.sh load-project.sh
-locks-mint-digest.sh main-red-detector.sh merge-conductor.sh merge-queue.sh merge-sweep.sh
-migration-autopilot.sh collaborator-5-watch.sh"
+SLICE=(account-capacity.sh account-pick.sh alert-flush.sh alert-triage.sh alerts-groom.sh alerts-medic.sh apply-migrations.sh beat.sh blocked-resolver.sh board-invariants.sh box-chat.sh cap-loss-detector.sh capture-ticket-shape.sh check-migration-prs.sh claude-auth-check.sh cli-update.sh cli-version-check.sh clock-sync.sh cost-readout.sh cost-reconcile.sh cost-report.sh cost-rollup.sh cost-rows-push.sh decompose-parent-close.sh deploy-request.sh deploy-train.sh deploy-verify.sh dora-digest.sh draft-proposal.sh extra-usage-track.sh file-health-ticket.sh flaky-detect.sh flaky-quarantine.sh fleet-propagate.sh fleet-status-push.sh gh-token.sh harness-sync.sh healthcheck.sh jobs-client.sh jobs-watchdog.sh lander.sh lane-alert.sh lane-probe.sh load-project.sh locks-mint-digest.sh main-red-detector.sh merge-conductor.sh merge-queue.sh merge-sweep.sh migration-autopilot.sh collaborator-5-watch.sh)
 N=0
-for b in $SLICE; do
+for b in "${SLICE[@]}"; do
   N=$((N+1))
   if [ -f "$DIR/bin/$b" ]; then
     bash -n "$DIR/bin/$b" 2>/dev/null && ok || bad "4: bash -n failed on bin/$b"

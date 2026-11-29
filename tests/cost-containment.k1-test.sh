@@ -38,6 +38,7 @@
 # Run from anywhere: tests/cost-containment.k1-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=tests/lib/rendered.sh
 . "$(dirname "$0")/lib/rendered.sh" || exit 1
@@ -341,11 +342,8 @@ awk '/^# >>> merged pr counts/{f=1;next} /^# <<< merged pr counts/{exit} f' "$DI
 [ -s "$T/merged.sh" ] && ok || bad "H: could not extract the merged pr counts block"
 mkdir -p "$T/h/cd" "$T/hstub"
 printf 'p1 Acme/p1 - - 1\n' > "$T/h/fleet.conf"
-cat > "$T/hstub/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$QLOG"; echo '{"total_count": 3}'
-SH
-chmod +x "$T/hstub/gh"
+ghfake_install "$T/hstub/gh" --log '${QLOG}'
+ghfake_route "$T/hstub/gh" '*' --out '{"total_count": 3}'
 ( export QLOG="$T/queries.txt" PATH="$T/hstub:$PATH" H="$T/h" CD="$T/h/cd" HARNESS_PR_AUTHORS_RESOLVED=operator
   bash -c '. "$0"' "$T/merged.sh" ) >/dev/null 2>&1
 [ "$(wc -l < "$T/queries.txt" 2>/dev/null | tr -d ' ')" = 2 ] && ! grep -q 'created:' "$T/queries.txt" \

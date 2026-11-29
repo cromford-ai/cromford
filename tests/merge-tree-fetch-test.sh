@@ -36,6 +36,7 @@
 # Run from anywhere: tests/merge-tree-fetch-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -96,12 +97,9 @@ mkdir -p "$T/h/bin/lib" "$T/h/logs" "$T/h/state" "$T/h/locks" "$T/h/env" "$T/h/t
 cp "$DIR/bin/lib/merge-conductor-lib.sh" "$T/h/bin/lib/"
 mkdir -p "$T/h/bin/lib/mc" && cp "$DIR"/bin/lib/mc/*.sh "$T/h/bin/lib/mc/"
 : > "$T/h/env/global.env"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in *"auth token"*) echo faketoken ;; *) echo "" ;; esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 
 # shellcheck source=/dev/null

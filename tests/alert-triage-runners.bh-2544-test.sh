@@ -77,7 +77,7 @@ printf '#!/bin/sh\nshift\nexec "$@"\n' > "$T/stub/timeout"; chmod +x "$T/stub/ti
 
 NOW=1790467200
 RAW=$(printf 'hub\t%s\t{"kind":"fleet_alert","project":"fleet","akey":"orclane:bh2570","line":"the widget subsystem is unhappy"}' "$((NOW - 600))")
-FKEY=$(cd "$DIR/bin" && python3 -c 'import sys; from alert_family import family; print(family(sys.argv[1]))' "$RAW")
+FKEY=$(python3 "$DIR/bin/alert_family.py" family "$RAW")
 [ -n "$FKEY" ] || { echo "FAIL: could not compute the fixture's family key"; exit 1; }
 PRE=$((NOW - 7 * 3600))   # seen 7h ago: past the 6h brake, so the family is FLOOR tier
 

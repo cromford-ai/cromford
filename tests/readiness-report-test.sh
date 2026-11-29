@@ -26,6 +26,7 @@
 # Run from anywhere: bash tests/readiness-report-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 RR="$DIR/bin/readiness-report.sh"
 FIX="$DIR/tests/fixtures/readiness"
@@ -476,12 +477,8 @@ case "$(det c3 tests.green)" in *"timed out after 1s"*) ok ;; *) bad "C3: the de
 rm -f "$T/bin/npm"
 
 # ---------- D. the gh-backed probes fail OPEN -------------------------------
-cat > "$T/bin/gh" <<STUB
-#!/bin/bash
-echo "gh \$*" >> "$T/gh-log"
-exit 1
-STUB
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log "${T}/gh-log" --log-format 'gh %s\n'
+ghfake_route "$T/bin/gh" '*' --rc 1
 GHR=$(mk d1 b-ready)
 git -C "$GHR" init -q
 git -C "$GHR" remote add origin https://github.com/acme/x.git
@@ -499,17 +496,10 @@ PATH="$T/bin:$PATH" report d2 "$GHR" --no-run
 [ -s "$T/gh-log" ] && ok || bad "D2: with a remote and gh on PATH the probe must be attempted"
 [ "$(lvl d2)" = 4 ] && ok || bad "D2: an unknown must not cost the repo a level (got $(lvl d2))"
 
-cat > "$T/bin/gh" <<STUB
-#!/bin/bash
-echo "gh \$*" >> "$T/gh-log"
-case "\$*" in
-  *protection*) echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
-  *label*)      echo "ai-build" ;;
-  *)            echo "main" ;;
-esac
-exit 0
-STUB
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log "${T}/gh-log" --log-format 'gh %s\n' --then-rc 0
+ghfake_route "$T/bin/gh" '*protection*' --err 'gh: Branch not protected (HTTP 404)' --rc 1
+ghfake_route "$T/bin/gh" '*label*' --out ai-build
+ghfake_route "$T/bin/gh" '*' --out main
 rm -f "$T/gh-log"
 PATH="$T/bin:$PATH" report d3 "$GHR" --no-run
 [ "$(st d3 ci.branch_protection)" = fail ] \
@@ -522,17 +512,10 @@ PATH="$T/bin:$PATH" report d3 "$GHR" --no-run
 # level for the state of the machine running the report — the same fail-open
 # rule D2 asserts for a gh that cannot answer at all. Only the phrase GitHub
 # uses for the real answer, "Branch not protected", is a fail.
-cat > "$T/bin/gh" <<STUB
-#!/bin/bash
-echo "gh \$*" >> "$T/gh-log"
-case "\$*" in
-  *protection*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
-  *label*)      echo "ai-build" ;;
-  *)            echo "main" ;;
-esac
-exit 0
-STUB
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log "${T}/gh-log" --log-format 'gh %s\n' --then-rc 0
+ghfake_route "$T/bin/gh" '*protection*' --err 'gh: Not Found (HTTP 404)' --rc 1
+ghfake_route "$T/bin/gh" '*label*' --out ai-build
+ghfake_route "$T/bin/gh" '*' --out main
 rm -f "$T/gh-log"
 PATH="$T/bin:$PATH" report d4 "$GHR" --no-run
 [ "$(st d4 ci.branch_protection)" = unknown ] \

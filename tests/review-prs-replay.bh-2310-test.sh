@@ -16,6 +16,7 @@
 #   A5  no checkout on this box: nothing can be proved, the review is bought
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 RP="$DIR/bin/review-prs.sh"
@@ -31,22 +32,18 @@ NUM=42
 STATE="$T/h/state/$PROJECT.pr-reviews.json"
 mkdir -p "$T/fakebin"
 
-cat > "$T/fakebin/gh" <<'STUB'
-#!/bin/bash
-case "$*" in
-  *"pr list"*) cat "$TEST_ROOT/prs.tsv" ;;
-  *"pr diff"*"name-only"*) printf 'f.txt\n' ;;
-  *"pr diff"*) printf 'diff --git a/f.txt b/f.txt\n+line 10 CHANGED BY PR\n' ;;
-  *"pr view"*"state,mergeStateStatus"*) printf '{"state":"OPEN","mergeStateStatus":"BLOCKED"}\n' ;;
-  *"pr view"*"comments,reviews"*) printf '{"comments":[],"reviews":[]}\n' ;;
-  *"pr view"*"body"*) printf '{"body":"test body"}\n' ;;
-  *"pr review"*|*"pr comment"*) printf '%s\n' "$*" >> "$TEST_ROOT/gh-writes.log" ;;
-  *"pr merge"*) : ;;
-  *actions/runs*) printf '{"s":"completed","c":"success","n":"CI"}\n' ;;
-  *"api"*) : ;;
-esac
-exit 0
-STUB
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --cat '${TEST_ROOT}/prs.tsv'
+ghfake_route "$T/fakebin/gh" '*"pr diff"*"name-only"*' --printf 'f.txt\n'
+ghfake_route "$T/fakebin/gh" '*"pr diff"*' --printf 'diff --git a/f.txt b/f.txt\n+line 10 CHANGED BY PR\n'
+ghfake_route "$T/fakebin/gh" '*"pr view"*"state,mergeStateStatus"*' --printf '{"state":"OPEN","mergeStateStatus":"BLOCKED"}\n'
+ghfake_route "$T/fakebin/gh" '*"pr view"*"comments,reviews"*' --printf '{"comments":[],"reviews":[]}\n'
+ghfake_route "$T/fakebin/gh" '*"pr view"*"body"*' --printf '{"body":"test body"}\n'
+ghfake_route "$T/fakebin/gh" '*"pr review"*|*"pr comment"*' --log '${TEST_ROOT}/gh-writes.log' '%s\n'
+ghfake_route "$T/fakebin/gh" '*"pr merge"*' --true
+ghfake_route "$T/fakebin/gh" '*actions/runs*' --printf '{"s":"completed","c":"success","n":"CI"}\n'
+ghfake_route "$T/fakebin/gh" '*"api"*' --true
+ghfake_route "$T/fakebin/gh" '*'
 cat > "$T/fakebin/agent-call.sh" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >> "$TEST_ROOT/agent-calls.log"

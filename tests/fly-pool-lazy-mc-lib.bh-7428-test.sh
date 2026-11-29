@@ -33,6 +33,7 @@
 # Run from anywhere: bash tests/fly-pool-lazy-mc-lib.bh-7428-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRC="${FP_LAZY_SRC:-$DIR}"
 PASS=0; FAIL=0
@@ -75,14 +76,9 @@ case "$*" in
 esac
 exit 0
 STUB
-cat > "$T/fakebin/gh" <<'STUB'
-#!/bin/bash
-case " $* " in
-  *" -i "*) printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n{"state":"open","merged":false}\n' ;;
-  *)        printf '{"state":"open","merged":false}\n' ;;
-esac
-exit 0
-STUB
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" --padded '*" -i "*' --printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n{"state":"open","merged":false}\n'
+ghfake_route "$T/fakebin/gh" --padded '*' --printf '{"state":"open","merged":false}\n'
 cat > "$T/fakebin/curl" <<'STUB'
 #!/bin/bash
 URL="${!#}"; BODY=""; M=GET

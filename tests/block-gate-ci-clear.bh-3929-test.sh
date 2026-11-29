@@ -19,6 +19,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/block-gate-ci-clear.bh-3929-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -45,18 +46,11 @@ VERDICT: BLOCK'
 # ── bg_scan's own reads: `gh api <path> --paginate -q …`, answered from files
 # holding exactly what -q prints (bg_read's TSV). The CR-standing read
 # (`gh api -X GET …reviews?per_page=100`) matches nothing and gets "".
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-cli.log"
-case "\$*" in
-  "api repos/$SLUG/issues/$NUM/comments "*) cat "$T/prcomments" 2>/dev/null ;;
-  "api repos/$SLUG/pulls/$NUM/reviews "*)   cat "$T/reviews" 2>/dev/null ;;
-  "api repos/$SLUG/pulls/$NUM/commits"*)    echo "$T_HEAD" ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-cli.log" --then-rc 0
+ghfake_route "$T/fakebin/gh" "\"api repos/${SLUG}/issues/${NUM}/comments \"*" --cat-q "${T}/prcomments"
+ghfake_route "$T/fakebin/gh" "\"api repos/${SLUG}/pulls/${NUM}/reviews \"*" --cat-q "${T}/reviews"
+ghfake_route "$T/fakebin/gh" "\"api repos/${SLUG}/pulls/${NUM}/commits\"*" --out "${T_HEAD}"
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 
 # ── the libraries under test, and the real mc_head_still behind them ─────────

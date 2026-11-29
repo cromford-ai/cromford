@@ -35,8 +35,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -119,9 +119,9 @@ tests/hub-probe-tracker-envelope.bh-7968-test.sh:generic-api-key:85
 tests/hub-probe-tracker-envelope.bh-7968-test.sh:generic-api-key:203
 tests/hub-probe-tracker-test.bh-7936-test.sh:generic-api-key:51
 tests/hub-probe-tracker-test.bh-7936-test.sh:generic-api-key:214
-tests/human-gate-format.bh-9559-test.sh:generic-api-key:89
-tests/human-gate-format.bh-9559-test.sh:generic-api-key:133
-tests/human-gate-format.bh-9559-test.sh:generic-api-key:138
+tests/human-gate-format.bh-9559-test.sh:generic-api-key:90
+tests/human-gate-format.bh-9559-test.sh:generic-api-key:131
+tests/human-gate-format.bh-9559-test.sh:generic-api-key:136
 tests/jobs-client-secret-sources.bh-7188-test.sh:generic-api-key:12
 tests/lane-ports-linear.bh-8451-test.sh:generic-api-key:38
 tests/lane-ports-linear.bh-8451-test.sh:generic-api-key:173
@@ -131,7 +131,7 @@ tests/lane-run-agent-clis.bh-6260-test.sh:generic-api-key:116
 tests/lane-run-image.bh-7516-test.sh:generic-api-key:196
 tests/lane-run-image.bh-7516-test.sh:generic-api-key:210
 tests/lane-run-image.bh-7516-test.sh:generic-api-key:210
-tests/lane-wake-gate.bh-9072-test.sh:generic-api-key:167
+tests/lane-wake-gate.bh-9072-test.sh:generic-api-key:165
 tests/lane-wake-map.bh-9073-test.sh:generic-api-key:311
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:38
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:114
@@ -147,7 +147,7 @@ tests/lib/human-gate-harness.sh:generic-api-key:134
 tests/lib/onboarding-worker.bh-7949.mjs:generic-api-key:32
 tests/lib/otp-worker.bh-7732.mjs:generic-api-key:31
 tests/lib/tracker-jira-stub.sh:generic-api-key:38
-tests/load-project-db.bh-5650-test.sh:curl-auth-header:111
+tests/load-project-db.bh-5650-test.sh:curl-auth-header:107
 tests/main-red-pr-pair.bh-9890-test.sh:generic-api-key:373
 tests/main-red-state-rows.bh-4156-test.sh:generic-api-key:59
 tests/mc-batch-prefetch.bh-4156-test.sh:generic-api-key:53
@@ -168,10 +168,10 @@ tests/onboard-ready-facts.bh-8744-test.sh:generic-api-key:122
 tests/onboard-ready-facts.bh-8744-test.sh:generic-api-key:122
 tests/onboard-ready-facts.bh-8744-test.sh:generic-api-key:122
 tests/onboard-ready-facts.bh-8744-test.sh:generic-api-key:123
-tests/onboard-run-box.bh-7975-test.sh:generic-api-key:143
-tests/onboard-run-box.bh-7975-test.sh:generic-api-key:194
-tests/onboard-run-box.bh-7975-test.sh:curl-auth-header:234
-tests/onboard-run-box.bh-7975-test.sh:curl-auth-header:237
+tests/onboard-run-box.bh-7975-test.sh:generic-api-key:144
+tests/onboard-run-box.bh-7975-test.sh:generic-api-key:193
+tests/onboard-run-box.bh-7975-test.sh:curl-auth-header:233
+tests/onboard-run-box.bh-7975-test.sh:curl-auth-header:236
 tests/onboard-run-vendor-budget.bh-7934-test.sh:generic-api-key:57
 tests/onboard-run.bh-7934-test.sh:generic-api-key:76
 tests/openrouter-audit.bh-4001-test.sh:generic-api-key:21
@@ -180,8 +180,8 @@ tests/owner-approvals-chat.bh-9262-test.sh:generic-api-key:137
 tests/plan-blocked-notice.bh-7116-test.sh:generic-api-key:39
 tests/plan-blocked-repeat.bh-7719-test.sh:generic-api-key:38
 tests/plan-contract-seams.bh-6384-test.sh:generic-api-key:161
-tests/pm-flesh.bh-7260-test.sh:generic-api-key:182
-tests/pm-groom.bh-7261-test.sh:generic-api-key:189
+tests/pm-flesh.bh-7260-test.sh:generic-api-key:180
+tests/pm-groom.bh-7261-test.sh:generic-api-key:187
 tests/pm-tg-buttons.bh-8650-test.sh:generic-api-key:402
 tests/pool-tick-gate-counts.bh-9258-test.sh:generic-api-key:50
 tests/pool-tick-gate-counts.bh-9258-test.sh:generic-api-key:60
@@ -218,8 +218,8 @@ tests/state-backup-lowpri.bh-6173-test.sh:generic-api-key:120
 tests/state-restore-standby.bh-401-test.sh:generic-api-key:50
 tests/ticket-status-comment.bh-9503-test.sh:generic-api-key:228
 tests/tracker-contract-test.sh:generic-api-key:21
-tests/tracker-create-search.bh-7922-test.sh:generic-api-key:41
-tests/tracker-linear.bh-4077-test.sh:generic-api-key:36
+tests/tracker-create-search.bh-7922-test.sh:generic-api-key:42
+tests/tracker-linear.bh-4077-test.sh:generic-api-key:37
 tests/tracker-list-filters.bh-7920-test.sh:generic-api-key:34
 tests/tracker-list-filters.bh-7920-test.sh:generic-api-key:41
 tests/tracker-port.bh-4075-test.sh:generic-api-key:33
@@ -248,6 +248,7 @@ worker/jobs/test/br-attempts.bh-7801.test.js:generic-api-key:17
 worker/jobs/test/break-it-daily.bh-10593.test.js:generic-api-key:23
 worker/jobs/test/claude-cli-smoke.bh-9911.test.js:generic-api-key:23
 worker/jobs/test/conductor-state.bh-4156.test.js:generic-api-key:16
+worker/jobs/test/cost-breakdown-per-run-explain.bh-10694.test.js:generic-api-key:18
 worker/jobs/test/cross-request-promise.bh-9850.test.js:generic-api-key:41
 worker/jobs/test/d1-load.bh-9657.test.js:generic-api-key:35
 worker/jobs/test/docker-pool-results.bh-7348.test.js:generic-api-key:15
@@ -310,6 +311,7 @@ worker/jobs/test/review-counts.bh-9154.test.js:generic-api-key:30
 worker/jobs/test/review-tiers.bh-6969.test.js:generic-api-key:25
 worker/jobs/test/route-keyed.bh-5788.test.js:generic-api-key:130
 worker/jobs/test/route-registry.bh-4607.test.js:generic-api-key:161
+worker/jobs/test/routes/cost-breakdown-per-run.bh-10694.test.js:generic-api-key:15
 worker/jobs/test/routes/cost.test.js:generic-api-key:136
 worker/jobs/test/scheduler-ready.bh-6979.test.js:generic-api-key:19
 worker/jobs/test/scheduler.bh-6978.test.js:generic-api-key:19

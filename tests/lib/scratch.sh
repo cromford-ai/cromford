@@ -81,6 +81,11 @@ unset LOCKS_URL LOCKS_TOKEN
 # global.env, and an ambient COST_ROWS_BOX outranks a fixture's state/box-id.
 export JOBS_URL=
 unset HARNESS_SECRET COST_ROWS_BOX
+# BH-4112: a box session carries the live OPENROUTER_API_KEY, and a pool builder
+# exports the running build's JOB_ID. The real bin/agent-call.sh then GETs
+# openrouter.ai/api/v1/key with that key and heartbeats /api/jobs/<live id> on
+# any JOBS_URL a suite set. A suite that needs either sets it after sourcing this.
+unset OPENROUTER_API_KEY JOB_ID
 # BH-8079: an UNSET PROJECT_21_BASE_URL is https://project-21.example (bin/project-21-check.sh),
 # and every build-lane suite that reaches the pr stage would send its scratch
 # lockfiles there. EMPTY is "not configured": no request, the check reports

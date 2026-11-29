@@ -34,6 +34,7 @@
 # Run from anywhere: bash tests/gh-pat-charge-alert-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE BH-6052: the day stamp below is read by the code and again here; never straddle 00:00Z.
 . "$(dirname "$0")/lib/day-boundary.sh" || exit 1
 clear_boundary 86400 33 || exit 1
@@ -82,11 +83,8 @@ esac
 printf '\n%s' "$code"
 SH
 # `gh` must never run: any invocation is recorded and fails the J section.
-cat > "$T/fake/gh" <<'SH'
-#!/bin/bash
-printf 'gh %s\n' "$*" >> "$STUB_DIR/req/gh.calls"
-exit 1
-SH
+ghfake_install "$T/fake/gh" --log '${STUB_DIR}/req/gh.calls' --log-format 'gh %s\n'
+ghfake_route "$T/fake/gh" '*' --rc 1
 chmod +x "$T/fake/curl" "$T/fake/gh"
 
 # row <box> <lane> <meter> <resource> <path_class> <calls> <counted> — one D1 row

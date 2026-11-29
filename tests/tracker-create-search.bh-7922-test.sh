@@ -31,6 +31,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/tracker-create-search.bh-7922-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/tracker-contract-c13.bh-7922.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "jq missing — skipping"; exit 0; }
@@ -185,11 +186,8 @@ echo "OFFBASE $m $url" >> "$S/offbase"
 [ -n "$fmt" ] && printf '000'
 exit 7
 SH
-cat > "$T/stub/gh" <<'SH'
-#!/bin/bash
-echo "gh $*" >> "$TS_ST/stray-gh"
-exit 1
-SH
+ghfake_install "$T/stub/gh" --log '${TS_ST}/stray-gh' --log-format 'gh %s\n'
+ghfake_route "$T/stub/gh" '*' --rc 1
 chmod +x "$T/stub/curl" "$T/stub/gh"
 
 # ---- the GitHub fake: gh_rest, before the adapter loads -----------------------

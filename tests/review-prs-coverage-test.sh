@@ -12,6 +12,7 @@
 # and locks/.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
 # this bridge answers those reads from the GraphQL list this stub describes.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
@@ -28,12 +29,8 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 mkdir -p "$T/fakebin"
 # Empty PR list, rc 0: every lane under test stops at "nothing to review".
 # It records its argv so a test can ask WHICH repo the lane went to.
-cat > "$T/fakebin/gh" <<'STUB'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_LOG"
-exit 0
-STUB
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${GH_LOG}'
+ghfake_route "$T/fakebin/gh" '*' --rc 0
 
 export GH_LOG="$T/gh-calls.log"
 

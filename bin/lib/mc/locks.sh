@@ -300,7 +300,7 @@ mc_tick_eject_note() { mkdir -p "$MC_TICK_DIR" 2>/dev/null; echo "$2 $3" >> "$(m
 mc_tick_ejected_now() { grep -qxF "$2 $3" "$(mc_tick_eject_file "$1")" 2>/dev/null; }
 mc_count_inc() { # mc_count_inc <project> <name> -> the new value
   local f; f=$(mc_count_file "$1"); mkdir -p "$MC_TICK_DIR" 2>/dev/null
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-count || exit $?
     local n; n=$(_mc_count_read "$f" "$2"); n=$((n+1))
     _mc_count_set "$f" "$2" "$n"; printf '%s' "$n"
   ) 9>>"$f" 2>/dev/null
@@ -379,7 +379,7 @@ mc_tick_budget_take() {
   case "$lim" in ''|*[!0-9]*) lim=0 ;; esac
   [ "$lim" -gt 0 ] || return 1
   f=$(mc_count_file "$p"); mkdir -p "$MC_TICK_DIR" 2>/dev/null
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-count || exit $?
     local n; n=$(_mc_count_read "$f" "budget-$k")
     [ "$n" -lt "$lim" ] || exit 1
     _mc_count_set "$f" "budget-$k" "$((n+1))"
@@ -391,7 +391,7 @@ mc_tick_budget_take() {
 #   rebase it never ran.
 mc_tick_budget_give() {
   local f; f=$(mc_count_file "$1"); [ -f "$f" ] || return 0
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-count || exit $?
     local n; n=$(_mc_count_read "$f" "budget-$2")
     [ "$n" -gt 0 ] && _mc_count_set "$f" "budget-$2" "$((n-1))"
   ) 9>>"$f" 2>/dev/null
@@ -1175,7 +1175,7 @@ mc_lane_epoch() {
   if [ "${prev:-}" != "$cur" ]; then
     n=$(( n + 1 ))
     mkdir -p "$MC_RR_DIR" 2>/dev/null
-    ( flock 9 2>/dev/null; printf '%s %s\n' "$n" "$cur" > "$f" ) 9>>"$MC_RR_DIR/.lock" 2>/dev/null
+    ( std_lock_fd 9 mc-rr-dir || exit $?; printf '%s %s\n' "$n" "$cur" > "$f" ) 9>>"$MC_RR_DIR/.lock" 2>/dev/null
   fi
   printf '%s' "$n"
 }
@@ -1208,12 +1208,16 @@ mc_attempt_clear() {
   local tmp k repo num kind sha rc
   if [ -s "$MC_ATTEMPTS" ]; then
     tmp=$(mktemp) || return 1
-    ( flock 9 2>/dev/null
+    ( std_lock_fd 9 mc-attempts || exit $?
       grep -vxF "$1 $2 $3" "$MC_ATTEMPTS" > "$tmp" 2>/dev/null
       [ -s "$tmp" ] || grep -qxF "$1 $2 $3" "$MC_ATTEMPTS" || { rm -f "$tmp"; exit 0; }
       mv -f "$tmp" "$MC_ATTEMPTS"
     ) 9>>"$MC_ATTEMPTS.lock" 2>/dev/null
+    rc=$?
     rm -f "$tmp"
+    # BH-10658: a refused lock (75/69) clears nothing, so the memo and the row
+    # stay too — never a half clear. The stuck arm clears again next tick.
+    [ "$rc" = 0 ] || return "$rc"
   fi
   # BH-4156: the PR leaves this tick's memo BEFORE the row is deleted, so no
   # later read in the tick can answer "attempted" from the memo. The stamp does
@@ -1399,14 +1403,14 @@ hotfix_pending_write() { # hotfix_pending_write <project> <num>...
   mkdir -p "$MC_TICK_DIR" 2>/dev/null
   # Rewritten in place under its own flock on fd 6, like the counter file: fds
   # 7, 8 and 9 are the git, merge and per-PR locks, and a settle forks children.
-  ( flock 6 2>/dev/null; printf '%s\n' "$@" > "$f" ) 6>>"$f" 2>/dev/null
-  return 0
+  ( std_lock_fd 6 mc-hotfix || exit $?; printf '%s\n' "$@" > "$f" ) 6>>"$f" 2>/dev/null
+  # BH-10658: the lock rc. No caller reads it; the next tick rewrites the list.
 }
 
 # hotfix_pending_drop — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
 hotfix_pending_drop() { # hotfix_pending_drop <project> <num> — its worker is done
   local f; f=$(hotfix_pending_file "$1"); [ -f "$f" ] || return 0
-  ( flock 6 2>/dev/null
+  ( std_lock_fd 6 mc-hotfix || exit $?
     local rest; rest=$(grep -vxF -- "$2" "$f" 2>/dev/null)
     if [ -n "$rest" ]; then printf '%s\n' "$rest" > "$f"; else : > "$f"; fi
   ) 6>>"$f" 2>/dev/null

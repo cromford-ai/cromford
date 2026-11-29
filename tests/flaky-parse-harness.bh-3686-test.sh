@@ -14,6 +14,7 @@
 # Run from anywhere: tests/flaky-parse-harness.bh-3686-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -102,15 +103,10 @@ want=$(printf 'queue > drains under load\ntests/a-test.sh\ntests/b-test.sh')
 # E — flaky_run_tests, the production entry, with gh stubbed
 # ===========================================================================
 mkdir -p "$T/fakebin"
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-case "$*" in
-  "run view "*"--log-failed"*) cat "$GH_LOG" ;;
-  *"actions/runs/"*"/jobs"*) echo "shard-2" ;;
-  *) exit 1 ;;
-esac
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" '"run view "*"--log-failed"*' --cat '${GH_LOG}'
+ghfake_route "$T/fakebin/gh" '*"actions/runs/"*"/jobs"*' --out shard-2
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 printf '%s--- tests/a-test.sh rc=1 3s\nshard-2\tRun tests\t2026-09-30T01:02:03.4567891Z FAIL: something\n' "$PFX" > "$T/red.log"
 got=$(PATH="$T/fakebin:$PATH" GH_LOG="$T/red.log" flaky_run_tests owner/repo 101)
 [ "$got" = "tests/a-test.sh" ] && ok || bad "E flaky_run_tests must name tests/a-test.sh, not job:<shard>, got [$got]"

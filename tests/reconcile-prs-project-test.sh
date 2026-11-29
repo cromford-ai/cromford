@@ -16,6 +16,7 @@
 # Run from anywhere: tests/reconcile-prs-project-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -74,12 +75,8 @@ chmod +x "$T/fakebin/curl"
 # now, never `gh pr view` — this answers the REST shape gh_rest sends
 # (`gh api -i -X GET repos/<slug>/pulls/<num>`) with all three PRs MERGED, the
 # same fact the old stub gave every one of them.
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-printf 'HTTP/2.0 200 Status\r\n\r\n{"state":"closed","closed_at":"2026-09-10T12:00:00Z","merged_at":"2026-09-10T12:00:00Z","merge_commit_sha":"deadbeefcafe"}'
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/2.0 200 Status\r\n\r\n{"state":"closed","closed_at":"2026-09-10T12:00:00Z","merged_at":"2026-09-10T12:00:00Z","merge_commit_sha":"deadbeefcafe"}' --rc 0
 
 : > "$T/beats.txt"; : > "$T/deploys.txt"
 ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \

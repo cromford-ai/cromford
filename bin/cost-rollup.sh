@@ -532,6 +532,21 @@ else
 fi
 # <<< live cost block
 
+# >>> gh calls per merged pr (BH-9595)
+# One grouped gh_ledger read: REST calls per repo over 7 days (cache rows are
+# excluded by the route). A failed or wrong-shape read leaves the file empty,
+# and python writes gh_calls_per_merged_pr_7d = null for every project: never 0.
+GHC_F=$(mktemp)
+GHC_SINCE=$(date -u -d '7 days ago' '+%Y-%m-%dT%H')
+if command -v _jobs_req >/dev/null 2>&1 \
+   && _jobs_req GET "/api/metrics/gh-ledger?since=$GHC_SINCE&group=repo" > "$GHC_F" 2>/dev/null \
+   && jq -e '(.rows|type=="array") and (.truncated|type=="boolean")' "$GHC_F" >/dev/null 2>&1; then :
+else
+  echo "$(STAMP) cost-rollup: /api/metrics/gh-ledger unreadable (http=${JOBS_HTTP:-none}) — gh_calls_per_merged_pr_7d null, not zero" >> "$H/logs/agent-rules.log"
+  : > "$GHC_F"
+fi
+# <<< gh calls per merged pr (BH-9595)
+
 # ── Final-bill dedup ledger: rows, not stamped.json (BH-4158) ───────────────
 # "Has this PR had its Final AI bill comment?" is the ledgers row
 # cost-final-bill/<PR URL>: pending = claimed, outcome unknown; stamped = gh
@@ -614,7 +629,7 @@ fi
 # <<< final bill ledger (BH-4158)
 
 PYERR=$(mktemp)
-COST_ROLLUP_BOR_TSV="$BOR_TSV" COST_ROLLUP_LIVE="$LIVE_F" COST_ROLLUP_RPU="$RPU_F" COST_STAMPED_KEYS="$FB_KEYS" COST_RETRY_ROWS="$FB_RETRY" COST_STAMPED_UNKNOWN="$FB_UNKNOWN" python3 - "$H" "$CD" 2>"$PYERR" <<'PY'
+COST_ROLLUP_BOR_TSV="$BOR_TSV" COST_ROLLUP_LIVE="$LIVE_F" COST_ROLLUP_GH_CALLS="$GHC_F" COST_ROLLUP_RPU="$RPU_F" COST_STAMPED_KEYS="$FB_KEYS" COST_RETRY_ROWS="$FB_RETRY" COST_STAMPED_UNKNOWN="$FB_UNKNOWN" python3 - "$H" "$CD" 2>"$PYERR" <<'PY'
 import csv, json, glob, os, re, sys, datetime, subprocess
 H, CD = sys.argv[1], sys.argv[2]
 now = datetime.datetime.utcnow()
@@ -1535,6 +1550,39 @@ for p in sorted(set(list(s7) + list(s30))):
         s1.get(p, {}), s7.get(p, {}), s30.get(p, {}),
         merged.get(p), (reopen.get(p) or {}).get("reopens_14d"),
         merged_24h.get(p), merged_token.get(p, "default"))
+# >>> gh calls per merged pr (BH-9595)
+# The 7d REST calls of the project's repo (fleet.conf slug, matched
+# case-insensitively: the ledger holds both spellings) per merged PR. None when
+# the read was unreadable or truncated (a capped sum is not the count), and
+# when merged_prs_7d is 0 or unknown.
+def gh_calls_per_pr(path, fleet_conf):
+    try:
+        d = json.load(open(path)) if path and os.path.getsize(path) else None
+    except Exception:
+        d = None
+    if not isinstance(d, dict) or not isinstance(d.get("rows"), list) or d.get("truncated") is not False:
+        return None
+    by_repo = {}
+    for r in d["rows"]:
+        if isinstance(r, dict) and isinstance(r.get("repo"), str):
+            k = r["repo"].lower()
+            by_repo[k] = by_repo.get(k, 0) + (_cnt(r.get("calls")) or 0)
+    slugs = {}
+    try:
+        for line in open(fleet_conf):
+            f = line.split()
+            if len(f) >= 2 and not f[0].startswith("#") and f[1] != "-":
+                slugs[f[0]] = f[1].lower()
+    except OSError:
+        pass
+    return {p: by_repo.get(s, 0) for p, s in slugs.items()}
+_ghc = gh_calls_per_pr(os.environ.get("COST_ROLLUP_GH_CALLS", ""), f"{H}/fleet.conf")
+for p, v in summary["projects"].items():
+    _m = v.get("merged_prs_7d")
+    _c = _ghc.get(p) if _ghc is not None else None
+    v["gh_calls_per_merged_pr_7d"] = (
+        round(_c / _m) if _c is not None and isinstance(_m, int) and _m > 0 else None)
+# <<< gh calls per merged pr (BH-9595)
 # Fleet totals. cost_24h/cost_7d per project stay exactly as they were — the UI
 # reads them and they remain NOTIONAL — and everything here is additive.
 # $/PR two ways, published for the console's cost panel and the daily digest.
@@ -2022,10 +2070,10 @@ if [ "$PYRC" -ne 0 ]; then
   echo "$(STAMP) cost-rollup: python rollup FAILED rc=$PYRC — summary.json NOT regenerated, snapshot NOT pushed. ${ERRTAIL}" >> "$H/logs/agent-rules.log"
   FLAG="$H/flags/alerted-cost-rollup-crash-$(date -u +%Y%m%d)"
   [ -f "$FLAG" ] || { touch "$FLAG"; HARNESS="$H" "$H/bin/alert-line.sh" "[cost-rollup] rollup CRASHED (rc=$PYRC) — the dashboard is serving a STALE cost snapshot. ${ERRTAIL}"; }
-  rm -f "$PYERR" "$BOR_TSV" "$LIVE_F" "$FB_KEYS" "$FB_RETRY"
+  rm -f "$PYERR" "$BOR_TSV" "$LIVE_F" "$GHC_F" "$FB_KEYS" "$FB_RETRY"
   exit 1
 fi
-rm -f "$PYERR" "$BOR_TSV" "$LIVE_F" "$FB_KEYS" "$FB_RETRY"
+rm -f "$PYERR" "$BOR_TSV" "$LIVE_F" "$GHC_F" "$FB_KEYS" "$FB_RETRY"
 
 # ── LIVENESS: the lane says when it last succeeded (2026-09-15) ──────────────
 # The rollup logs one line per run into logs/agent-rules.log and nothing reads

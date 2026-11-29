@@ -20,6 +20,7 @@
 #   C4 a second reap of the same job writes no second row
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
@@ -47,14 +48,9 @@ printf '#!/bin/bash\nshift; exec "$@"\n' > "$T/fakebin/timeout"
 printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/flock"
 printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/sleep"
 # gh: the PR verify gate's REST read answers the PR open.
-cat > "$T/fakebin/gh" <<'GH'
-#!/bin/bash
-case "$*" in
-  *"/pulls/"*) printf 'HTTP/2.0 200 OK\r\n\r\n{"state":"open","merged_at":null}\n' ;;
-  *) printf 'HTTP/2.0 200 OK\r\n\r\n{}\n' ;;
-esac
-exit 0
-GH
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"/pulls/"*' --printf 'HTTP/2.0 200 OK\r\n\r\n{"state":"open","merged_at":null}\n'
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/2.0 200 OK\r\n\r\n{}\n'
 chmod +x "$H/bin"/*.sh "$T/fakebin"/*
 
 # Fly: the listing is $T/listing; ssh reaches nothing (the machine is

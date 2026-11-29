@@ -99,7 +99,7 @@ use_real()  { cp "$REAL_LIB" "$H/bin/lib/triage-close.sh"; cp "$REAL_RUNNER" "$H
 NOW=1790467200   # 2026-09-26T22:40:00Z
 RAW=$(printf 'hub\t%s\t{"kind":"fleet_alert","project":"fleet","akey":"orclane:bh2544","line":"the widget subsystem is unhappy"}' "$((NOW - 3600))")
 # The family key the lane itself will compute, never a typed one (D4).
-FKEY=$(cd "$DIR/bin" && python3 -c 'import sys; from alert_family import family; print(family(sys.argv[1]))' "$RAW")
+FKEY=$(python3 "$DIR/bin/alert_family.py" family "$RAW")
 [ -n "$FKEY" ] || { echo "FAIL: could not compute the fixture's family key"; exit 1; }
 
 reset() {
@@ -245,7 +245,7 @@ if not rows: errs.append("no seed rows")
 if once != rows: errs.append(f"second apply changed the rows ({len(once)} -> {len(rows)})")
 if kept: errs.append(f"second apply overwrote {kept} operator-edited rows")
 errs += [f"{i}: verify {v!r} has no executable {d}/{v}.sh" for i, v in rows if v and not os.access(os.path.join(d, v + ".sh"), os.X_OK)]
-errs += [f"orphan {d}/{s}.sh: no seed row names it" for s in sorted(on_disk - named)]
+errs += [f"orphan {d}/{sn}.sh: no seed row names it" for sn in sorted(on_disk - named)]
 open(sys.argv[3], "w").write(f"{','.join(cols)}|{'idx_alert_family_scripts_enabled_priority' in idx}|{val[0] if val else None}|{bad}|{'; '.join(errs) or 'rows-ok'}\n")
 PY2
 [ "$(cat "$T/schema.out" 2>/dev/null)" = "id,match_kind,match,verify,on_clear,on_repro,enabled,priority,note,actor,updated_at|True|claude,fireworks|1|rows-ok" ] \

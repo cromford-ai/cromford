@@ -965,10 +965,9 @@ f_harness() {
   local X; X=$(mktemp -d "$F/h-XXXXXX")
   mkdir -p "$X/bin/lib" "$X/fakebin" "$X/env" "$X/logs" "$X/locks" "$X/state" "$X/flags" \
            "$X/builds" "$X/clerk" "$X/repo"
-  local f
-  for f in postmerge-qa.sh qa-unbanned.sh qa-clerk-ban.sh qa-account.sh fleet-conf.sh \
-           prod-url.sh findings-log.sh alert_family.py; do
-    cp "$DIR/bin/$f" "$X/bin/$f"; chmod +x "$X/bin/$f"
+  local bf
+  for bf in postmerge-qa.sh qa-unbanned.sh qa-clerk-ban.sh qa-account.sh fleet-conf.sh prod-url.sh findings-log.sh alert_family.py; do
+    cp "$DIR/bin/$bf" "$X/bin/$bf"; chmod +x "$X/bin/$bf"
   done
   copy_jobs_client "$X/bin"; chmod +x "$X/bin/jobs-client.sh"
   cp "$DIR/bin/lib/env-path.sh" "$X/bin/lib/"

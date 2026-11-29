@@ -21,6 +21,7 @@
 # Run from anywhere: tests/resolver-pr-read-failed-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -37,24 +38,14 @@ TOK=tok_ONLY_0001
 # it away (`2>/dev/null`). `pulls/1694` is the same failure shaped as gh's other
 # habit: rc 0 with an empty body. `pulls/8888` is a PR that WAS read and whose
 # head repo is gone, so jq interpolates a null branch.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh.txt"
-case "\$*" in
-  *"api repos/example-org/project-5/pulls/1696"*)
-      echo "API rate limit already exceeded for user ID 2220366." >&2
-      echo "gh: try again later" >&2; exit 1 ;;
-  *"api repos/example-org/project-5/pulls/1694"*) exit 0 ;;
-  *"api repos/example-org/project-5/pulls/8888"*)
-      echo "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef null"; exit 0 ;;
-  *"api repos/example-org/project-5/pulls/1677"*)
-      echo "aaaabbbbccccddddeeeeffff00001111deadbeef ticket/TK-1669"; exit 0 ;;
-  "api repos/"*) echo "API rate limit already exceeded for user ID 2220366." >&2; exit 1 ;;
-  "auth token") echo "$TOK"; exit 0 ;;
-  *) echo ""; exit 0 ;;
-esac
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh.txt"
+ghfake_route "$T/fakebin/gh" '*"api repos/example-org/project-5/pulls/1696"*' --err 'API rate limit already exceeded for user ID 2220366.' --err 'gh: try again later' --rc 1
+ghfake_route "$T/fakebin/gh" '*"api repos/example-org/project-5/pulls/1694"*' --rc 0
+ghfake_route "$T/fakebin/gh" '*"api repos/example-org/project-5/pulls/8888"*' --out 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef null' --rc 0
+ghfake_route "$T/fakebin/gh" '*"api repos/example-org/project-5/pulls/1677"*' --out 'aaaabbbbccccddddeeeeffff00001111deadbeef ticket/TK-1669' --rc 0
+ghfake_route "$T/fakebin/gh" '"api repos/"*' --err 'API rate limit already exceeded for user ID 2220366.' --rc 1
+ghfake_route "$T/fakebin/gh" '"auth token"' --out "${TOK}" --rc 0
+ghfake_route "$T/fakebin/gh" '*' --out '' --rc 0
 export PATH="$T/fakebin:$PATH"
 export GH_TOKEN="$TOK"
 

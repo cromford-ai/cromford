@@ -22,6 +22,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/wake-loop-conductor-owed.bh-3453-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/wake-claim-stub.sh" || exit 1
 PASS=0; FAIL=0
@@ -57,15 +58,9 @@ wcs_install "$T/h/bin"
 wcs_identity "$T/h/bin" || { echo "wcs_identity failed"; exit 1; }
 unset WAKE_CLAIM_LIMIT HUB_BOX_NAME CLAIM_ALL COOL_MODE CLAIM_MODE CURSOR_PUT_MODE CURSOR_GET_MODE \
       WAKE_CONDUCTOR_PER_TICK WAKE_CONDUCTOR_KEYED WAKE_COOLDOWN_S WAKE_LOOP_CYCLES
-cat > "$T/h/bin/gh" <<'SH'
-#!/bin/bash
-case "$*" in
-  *"api rate_limit"*) printf '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}\n' ;;
-  *) echo "" ;;
-esac
-exit 0
-SH
-chmod +x "$T/h/bin/gh"
+ghfake_install "$T/h/bin/gh" --then-rc 0
+ghfake_route "$T/h/bin/gh" '*"api rate_limit"*' --printf '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}\n'
+ghfake_route "$T/h/bin/gh" '*' --out ''
 
 SHA40=3f1a9c0d5e7b2a4f6c8e0d1b3a5f7c9e1d3b5a70
 OWED="$T/h/state/wake-conductor-owed"

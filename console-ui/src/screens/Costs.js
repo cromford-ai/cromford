@@ -196,6 +196,19 @@ const ANCHORED_LEGEND = [
 
 export const AnchoredLegend = () => html`<${Legend} items=${ANCHORED_LEGEND}/>`;
 
+// BH-9595: GitHub REST calls per merged PR over 7 days, from summary.json
+// (bin/cost-rollup.sh). 0 merged PRs is n/a (no ratio exists); null is
+// unknown (the ledger read failed or was capped), never 0.
+export const ghCallsPerMergedPrColumn = {
+  key: 'gh_calls_per_merged_pr_7d', label: 'GH CALLS / MERGED PR · 7D',
+  sort: (r) => r.gh_calls_per_merged_pr_7d, align: 'right',
+  cell: (r) => r.merged_prs_7d === 0
+    ? html`<span class="na" title="no merged PRs in 7 days, so there is no ratio">n/a</span>`
+    : r.gh_calls_per_merged_pr_7d === null || r.gh_calls_per_merged_pr_7d === undefined
+      ? html`<span class="na" title="not reported — unknown, not zero">—</span>`
+      : html`<span class="num">${fmtNum(r.gh_calls_per_merged_pr_7d, { decimals: 0 })}</span>`
+};
+
 // Real dollars. The rules here are not stylistic: a cost readout is believed,
 // so a figure we do not have must never render as $0.00, a fleet total is
 // whatever the API sent rather than a client-side sum that silently drops the
@@ -258,6 +271,7 @@ export function SpendSection({ costs }) {
         ? html`<span class="na">—</span>`
         : html`<span class="num">${r.merged_prs_7d}</span>`
     },
+    ghCallsPerMergedPrColumn,
     {
       key: 'triage_share_7d', label: 'TRIAGE SHARE · 7D', unit: '% of spend', sort: (r) => r.triage_share_7d, align: 'right',
       cell: (r) => html`<span style="color:var(--soft)">${fmtShare(r.triage_share_7d)}</span>`

@@ -264,9 +264,9 @@ done
 # lib/resume-dead.sh is where resume-dead-builds.sh's pass lives since BH-1031
 # (state→DB slice 6 folded it into the jobs watchdog); the slot question it asks
 # is the same one, in its new home.
-for s in lib/rt/scope.sh lib/rt/shards.sh prompt-eval.sh alerts-medic.sh lib/resume-dead.sh; do
-  grep -q 'free-slots' "$DIR/bin/$s" \
-    && ok || bad "bin/$s still decides slots without free-slots.sh"
+for bs in lib/rt/scope.sh lib/rt/shards.sh prompt-eval.sh alerts-medic.sh lib/resume-dead.sh; do
+  grep -q 'free-slots' "$DIR/bin/$bs" \
+    && ok || bad "bin/$bs still decides slots without free-slots.sh"
 done
 # run-build.sh keeps count-builds.sh: its wip gate is a COUNT, and it is reached
 # only on the local path (a fly build has already returned QUEUED_FLY above it).

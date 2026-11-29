@@ -1,0 +1,15 @@
+{
+ "ticket": "BH-10694",
+ "note": "GET /api/metrics/cost-breakdown?per=run_id reads cost_rows grouped by project, stage and run_id over the caller's window, on the hot store and the archive (readHistory + mergeGroups), then takes the per-run medians. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/cost-breakdown.js",
+   "line_hint": 99,
+   "match": "MAX(ts) AS last_ts FROM cost_rows WHERE ${where.join(\" AND \")} GROUP BY 1, 2, 3 LIMIT ?",
+   "table": "cost_rows",
+   "window": "caller since/until",
+   "class": "wide",
+   "status": "ported"
+  }
+ ]
+}

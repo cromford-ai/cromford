@@ -167,7 +167,7 @@ D=$(dig inapp "$A/v.json"); RC=$?
 # ═══ B — the REAL gate's --signal mode ══════════════════════════════════════
 G="$T/g"
 mkdir -p "$G/bin/lib" "$G/env" "$G/state" "$G/logs" "$G/fixture" "$T/gbin"
-for s in triage-gate.sh fleet-conf.sh triage-signal.py; do cp "$DIR/bin/$s" "$G/bin/$s"; done
+for bs in triage-gate.sh fleet-conf.sh triage-signal.py; do cp "$DIR/bin/$bs" "$G/bin/$bs"; done
 for s in board-creds.sh internal-token.sh gh-rest.sh gh-rest-var.sh gate-self-comments.sh harness-self.sh env-path.sh deployment.sh; do
   [ -r "$DIR/bin/lib/$s" ] && cp "$DIR/bin/lib/$s" "$G/bin/lib/$s"
 done
@@ -269,11 +269,11 @@ mkdir -p "$H/bin/lib/rt" "$H/logs" "$H/state" "$H/locks" "$H/env" "$H/flags" "$H
 : > "$H/env/global.env"
 export FLEET_CONF="$DIR/fleet.conf"
 for p in project-5 project-1; do echo "SOP for $p. Fetch the thread. Do the work." > "$H/prompts/$p.md"; done
-for s in run-triage.sh triage-shard.sh; do
-  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$DIR/bin/$s" > "$H/bin/$s"; chmod +x "$H/bin/$s"
+for bs in run-triage.sh triage-shard.sh; do
+  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$DIR/bin/$bs" > "$H/bin/$bs"; chmod +x "$H/bin/$bs"
 done
-for s in "$DIR"/bin/lib/rt/*.sh; do
-  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"
+for rtf in "$DIR"/bin/lib/rt/*.sh; do
+  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"
 done
 cp "$DIR/bin/lib/triage-shards-lib.sh" "$H/bin/lib/triage-shards-lib.sh"
 cp "$SIGLIB" "$H/bin/lib/triage-signal.sh" 2>/dev/null
@@ -284,7 +284,7 @@ done
 # BH-2604: the empty-allowlist alert goes through the real bin/lane-alert.sh
 sed -e "s|/root/harness|$H|g" -e "s|/root/orchestrator|$T/orc|g" "$DIR/bin/lane-alert.sh" > "$H/bin/lane-alert.sh"; chmod +x "$H/bin/lane-alert.sh"
 cp "$DIR/bin/alert_family.py" "$H/bin/alert_family.py"
-for s in fleet-conf.sh project-of.sh decision-log.sh queue-line-drop.sh; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
+for bs in fleet-conf.sh project-of.sh decision-log.sh queue-line-drop.sh; do ln -sf "$DIR/bin/$bs" "$H/bin/$bs"; done
 printf '#!/bin/sh\necho box-project-5-1\n' > "$H/bin/box-name.sh"; chmod +x "$H/bin/box-name.sh"
 # The gate stub: --signal pipes this ticket's thread fixture into the REAL
 # bin/triage-signal.py; every other mode behaves like the BH-1015 suite's stub.

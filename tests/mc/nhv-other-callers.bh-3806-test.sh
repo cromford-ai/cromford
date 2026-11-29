@@ -27,6 +27,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/../lib/scratch.sh" || exit 1
+. "$(dirname "$0")/../lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/../.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -43,16 +44,10 @@ CMD="bin/lead-verdict.sh post $SLUG 31 $HEAD1 MERGE --source human"
 
 # ── the lib world for O1/O2/O6 ──────────────────────────────────────────────
 O="$T/o"; mkdir -p "$O/h/bin/lib" "$O/h/logs" "$O/h/state" "$O/bin"
-cat > "$O/bin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$O/gh-calls"
-case "\$*" in
-  *"api -X POST repos/"*"/labels"*) printf '%s\n' "\$*" >> "$O/labels" ;;
-  *"api -X POST repos/"*"/comments"*) printf '%s\n' "\$*" >> "$O/comments" ;;
-esac
-exit 0
-EOF
-chmod +x "$O/bin/gh"
+ghfake_install "$O/bin/gh" --log "${O}/gh-calls" --then-rc 0
+ghfake_route "$O/bin/gh" '*"api -X POST repos/"*"/labels"*' --log "${O}/labels" '%s\n'
+ghfake_route "$O/bin/gh" '*"api -X POST repos/"*"/comments"*' --log "${O}/comments" '%s\n'
+ghfake_route "$O/bin/gh" '*'
 cat > "$O/stubs.sh" <<EOF
 la_decide() { printf '%s\n' "\$*" >> "$O/la"; LA_REASON="$PROT"; return "\$(cat "$O/la-rc")"; }
 la_human_needed() { printf '%s\n' "\$*" >> "$O/lhn"; return 0; }

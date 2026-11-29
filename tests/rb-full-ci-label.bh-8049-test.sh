@@ -19,6 +19,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/rb-full-ci-label.bh-8049-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -55,14 +56,9 @@ out=""; while [ \$# -gt 0 ]; do [ "\$1" = --github-output ] && out="\$2"; shift;
 [ -n "\$out" ] && echo lane=full >> "\$out"
 exit 0
 EOF
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"-X POST repos/"*"/labels"*) printf '%s\n' "\$*" >> "$T/posts.txt"; echo '[]' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/labels"*' --log "${T}/posts.txt" '%s\n' --out '[]'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 chmod +x "$T/fakebin/node" "$T/fakebin/gh"
 export PATH="$T/fakebin:$PATH"
 LIB="$T/h/bin/lib/rb-full-ci-label.sh"

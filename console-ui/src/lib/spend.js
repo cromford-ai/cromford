@@ -144,6 +144,7 @@ export function spendRows(costs) {
     cost_30d: r.unavailable || !isNum(r.cost_30d) ? null : Number(r.cost_30d),
     cost_per_merged_pr_7d: r.unavailable || !isNum(r.cost_per_merged_pr_7d) ? null : Number(r.cost_per_merged_pr_7d),
     merged_prs_7d: r.unavailable || !isNum(r.merged_prs_7d) ? null : Number(r.merged_prs_7d),
+    gh_calls_per_merged_pr_7d: r.unavailable || !isNum(r.gh_calls_per_merged_pr_7d) ? null : Number(r.gh_calls_per_merged_pr_7d),
     triage_share_7d: r.unavailable || !isNum(r.triage_share_7d) ? null : Number(r.triage_share_7d),
     unpriced_calls_7d: r.unavailable || !isNum(r.unpriced_calls_7d) ? null : Number(r.unpriced_calls_7d),
     cash_cost_7d: r.unavailable || !isNum(r.cash_cost_7d) ? null : Number(r.cash_cost_7d),

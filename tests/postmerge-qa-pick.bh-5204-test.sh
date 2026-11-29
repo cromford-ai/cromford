@@ -10,6 +10,7 @@
 # ticket's four-role fixture, built in the suite.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 export ENDPOINT_CLERK=https://api.clerk.com
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -44,16 +45,11 @@ case "${2:-}" in
 esac
 EOF
   chmod +x "$T/bin/beat.sh" "$T/bin/agent-call.sh" "$T/bin/qa-account.sh"
-  cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-echo "$*" >> "$GH_SINK"
-case "$*" in
-  *"pr view"*state,mergeCommit*) printf '%s\t%s\n' MERGED deadbeefcafe1234 ;;
-  *"deployments/"*"/statuses"*)  echo success ;;
-  *deployments*)                 echo 99 ;;
-esac
-exit 0
-EOF
+  ghfake_install "$T/fakebin/gh" --log '${GH_SINK}' --then-rc 0
+  ghfake_route "$T/fakebin/gh" '*"pr view"*state,mergeCommit*' --printf '%s\t%s\n' --with MERGED --with deadbeefcafe1234
+  ghfake_route "$T/fakebin/gh" '*"deployments/"*"/statuses"*' --out success
+  ghfake_route "$T/fakebin/gh" '*deployments*' --out 99
+  ghfake_route "$T/fakebin/gh" '*'
   cat > "$T/fakebin/curl" <<'EOF'
 #!/bin/bash
 URL="${!#}"

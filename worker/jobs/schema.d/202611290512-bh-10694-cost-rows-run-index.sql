@@ -1,0 +1,33 @@
+-- ── BH-10694: the per-run read of GET /api/metrics/cost-breakdown ──────────
+-- No table. One index on cost_rows and one settings seed row.
+-- Query it serves (src/routes/cost-breakdown.js statements().perRun):
+--   SELECT NULLIF(TRIM(project),'') AS project, NULLIF(TRIM(stage),'') AS stage,
+--          NULLIF(TRIM(run_id),'') AS run_id, COUNT(*) AS calls,
+--          SUM(input_toks) AS input_toks, MAX(ts) AS last_ts
+--     FROM cost_rows WHERE ts >= ? AND ts <= ? [AND <filter>]
+--    GROUP BY 1, 2, 3 LIMIT ?
+-- No index served project, stage, ts with run_id. idx_cost_rows_ts_run holds
+-- every column the read touches, so the unfiltered read never visits the table.
+-- A project= or stage= filter uses the project index or the stage index
+-- (SEARCH) as before. The stage index is added by ensureColumns
+-- (src/lib/core.d), never named in schema.sql (#2473).
+-- EXPLAIN QUERY PLAN at 200,000 seeded rows over 30 days, 7-day window
+-- (worker/jobs/test/cost-breakdown-per-run-explain.bh-10694.test.js):
+--   unfiltered  SEARCH cost_rows USING COVERING INDEX idx_cost_rows_ts_run (ts>? AND ts<?)
+--               | USE TEMP B-TREE FOR GROUP BY
+--   project=    SEARCH cost_rows USING INDEX idx_cost_rows_project_ts (project=? AND ts>? AND ts<?)
+--               | USE TEMP B-TREE FOR GROUP BY
+--   stage=      SEARCH cost_rows USING INDEX <the stage index> (stage=? AND ts>? AND ts<?)
+--               | USE TEMP B-TREE FOR GROUP BY
+-- The cost-hourly R and E reads keep idx_cost_rows_ts (they read cost_usd,
+-- which this index does not hold); the same test pins that.
+-- Rows: cost_rows holds 95,272 hot rows (2026-10-14); 200,000 to 400,000 hot
+-- in 12 months. Retention: the index rides the cost_rows archive rule
+-- (cost_rows.archive, retention.d/bh-6774-cost-rows.js): an archived row
+-- leaves the hot table and this index with it.
+-- D1 (SQLite), not Supabase: no RLS applies. IF NOT EXISTS and INSERT OR
+-- IGNORE only, so a re-apply through bin/harness-sync.sh is a no-op.
+CREATE INDEX IF NOT EXISTS idx_cost_rows_ts_run ON cost_rows(ts, project, stage, run_id, input_toks);
+-- INSERT OR IGNORE: an operator's row survives a re-apply.
+INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES
+  ('cost_breakdown.per_run_cap','20000','BH-10694: the most per-run groups one store answers for GET /api/metrics/cost-breakdown?per=run_id; more sets truncated','seed','2026-11-28T17:29:00Z');

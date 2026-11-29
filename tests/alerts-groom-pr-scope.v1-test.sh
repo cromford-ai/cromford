@@ -18,6 +18,7 @@
 # Run from anywhere: tests/alerts-groom-pr-scope.v1-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -54,15 +55,10 @@ case "\$url" in
 esac
 STUB
 # PR states: 10/11/12/13/20 MERGED, 21 CLOSED (unmerged), 789 on project-9 MERGED.
-cat > "$T/stub/gh" <<STUB
-#!/bin/bash
-echo "\$*" >> "$T/gh.log"
-case "\$*" in
-  *pull/21\ *|*pull/21) echo CLOSED ;;
-  *pull/10*|*pull/11*|*pull/12*|*pull/13*|*pull/20*|*pull/22*|*project-9/pull/789*|*project-4/pull/1756*) echo MERGED ;;
-  *) echo OPEN ;;
-esac
-STUB
+ghfake_install "$T/stub/gh" --log "${T}/gh.log"
+ghfake_route "$T/stub/gh" '*pull/21\ *|*pull/21' --out CLOSED
+ghfake_route "$T/stub/gh" '*pull/10*|*pull/11*|*pull/12*|*pull/13*|*pull/20*|*pull/22*|*project-9/pull/789*|*project-4/pull/1756*' --out MERGED
+ghfake_route "$T/stub/gh" '*' --out OPEN
 chmod +x "$T/stub/curl" "$T/stub/gh"
 
 U=https://github.com/example-org/project-4/pull

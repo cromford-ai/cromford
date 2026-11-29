@@ -26,6 +26,7 @@
 # Run from anywhere: tests/pr-dep-gate-contract-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -51,19 +52,11 @@ cp "$DIR/bin/lib/pr-dep-gate.sh" "$T/h/bin/lib/" 2>/dev/null
 # emptied and held every READY row on the hub for four ticks. `pr view` keeps a
 # branch here only so a regression to it fails loudly rather than reading an
 # empty body and passing.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"issues/"*)  printf 'open -\n' ;;
-  *"/pulls/"*)  printf 'Depends on #609 (PR #612)\n' ;;
-  *"pr view"*)
-    echo 'GraphQL: API rate limit already exceeded for installation ID 161623167' >&2
-    exit 1 ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"issues/"*' --printf 'open -\n'
+ghfake_route "$T/fakebin/gh" '*"/pulls/"*' --printf 'Depends on #609 (PR #612)\n'
+ghfake_route "$T/fakebin/gh" '*"pr view"*' --err 'GraphQL: API rate limit already exceeded for installation ID 161623167' --rc 1
+ghfake_route "$T/fakebin/gh" '*'
 export PATH="$T/fakebin:$PATH"
 
 BODY_OPEN=$(printf 'Some change.\nDepends on #609 (PR #612) for tests/lib/scratch.sh.\n')

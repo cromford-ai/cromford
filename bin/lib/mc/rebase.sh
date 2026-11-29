@@ -949,7 +949,7 @@ mc_pool_rebase_enqueue() {
   # The lock covers the jq + mv and nothing else; the HTTP call below sits
   # outside it, because a short critical section is a dedupe and a long one is
   # a queue.
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rb-dir || exit $?
     mc_rb_write "$jf" pool 0 "$started" 0 - "$head" - "$out" || exit 1
   ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
   wrc=$?
@@ -1041,9 +1041,10 @@ mc_pool_rebase_apply() {
   # pushed nothing. A clean no-op: the job file of this head goes, so no tick
   # reads a result, and the row is classified again from GitHub next tick.
   if [ "$word" = REBASE_SKIPPED ]; then
-    ( flock 9 2>/dev/null
+    ( std_lock_fd 9 mc-rb-dir || exit $?
       rm -f "$jf" "${jf%.json}.out"
-    ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
+    ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null \
+      || { local lrc=$?; mc_log "$project $key pool rebase SKIPPED: lock mc-rb-dir refused (rc $lrc) — job file left, applied again later"; return "$lrc"; }
     if [ -n "$url" ] && [ -n "$head" ]; then
       type job_ledger_put >/dev/null 2>&1 && \
         job_ledger_put rebase "$url@$head" SKIPPED "$(printf '%.200s' "$first")" >/dev/null 2>&1 || true
@@ -1091,7 +1092,7 @@ mc_pool_rebase_apply() {
   # writes them in: `done` is the flag that makes a tick read the output, so it
   # is written last.
   printf '%s' "$outtext" > "$out" 2>/dev/null
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rb-dir "${STD_LOCK_RESULT_TIMEOUT_S:-300}" || exit $?
     mc_rb_write "$jf" done 0 "$started" "$(mc_now)" "$rc" "$head" "$new" "$out" || exit 1
   ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
   wrc=$?
@@ -1161,7 +1162,7 @@ mc_pool_rebase_fail() {
       ????????????????????????????????????????) [ -z "${head//[0-9a-f]/}" ] || head="" ;;
       *) head="" ;;
     esac
-    ( flock 9 2>/dev/null
+    ( std_lock_fd 9 mc-rb-dir || exit $?
       mc_rb_fail "$f" || exit 1
     ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
     [ "$(mc_rr_field "$f" status)" = failed ] || continue
@@ -1252,7 +1253,7 @@ mc_pool_rereview_apply() {
   jf=$(mc_rr_file "$slug" "$num" "$head"); out="${jf%.json}.out"; now=$(mc_now)
   # Under the same lock the detached job and the spawn take. `done` is written
   # last, after the .out file it points at, as mc_rereview_run orders them.
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rr-dir "${STD_LOCK_RESULT_TIMEOUT_S:-300}" || exit $?
     [ "$(mc_rr_field "$jf" status)" = done ] && exit 4
     case "$word" in
       REREVIEWED)
@@ -1309,7 +1310,7 @@ mc_pool_rereview_fail() {
   case "$rev" in -) : ;; *) { [ "${#rev}" = 40 ] && [ -z "${rev//[0-9a-f]/}" ]; } || rev=- ;; esac
   mkdir -p "$MC_RR_DIR" 2>/dev/null || return 1
   jf=$(mc_rr_file "$slug" "$num" "$head"); out="${jf%.json}.out"; now=$(mc_now)
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rr-dir || exit $?
     [ "$(mc_rr_field "$jf" status)" = done ] && exit 4
     mc_rr_write "$jf" lane-failed 0 "$now" "$now" - "$head" "$rev" "$out" "$why" || exit 1
   ) 9>>"$MC_RR_DIR/.lock" 2>/dev/null
@@ -3421,7 +3422,7 @@ mc_rereview_spawn() {
     mc_remote_rereview_spawn "$slug" "$num" "$project" "$rev" "$head" "$rrr"
     return
   fi
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rr-dir || exit $?
     [ "${MC_REREVIEW_PARALLEL:-0}" -eq 0 ] || [ "$(mc_rr_running)" -lt "${MC_REREVIEW_PARALLEL:-0}" ] || exit 3
     mc_rr_write "$jf" running 0 "$(mc_now)" 0 - "$head" "$rev" "$out" || exit 1
   ) 9>>"$MC_RR_DIR/.lock" 2>/dev/null
@@ -3437,10 +3438,11 @@ mc_rereview_spawn() {
   pid=$!
   # Only while it is still `running`: a fast job may already have written its
   # verdict, and clobbering that with a pid would throw the review away.
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rr-dir || exit $?
     [ "$(mc_rr_field "$jf" status)" = running ] && mc_rr_write "$jf" running "$pid" \
       "$(mc_rr_field "$jf" started_at)" 0 - "$head" "$rev" "$out"
   ) 9>>"$MC_RR_DIR/.lock" 2>/dev/null
+  case $? in 75|69) mc_log "$slug#$num re-review pid stamp refused (lock mc-rr-dir): job file stays pid 0 and reads running for MC_RR_GRACE" ;; esac
   return 0
 }
 
@@ -3453,7 +3455,7 @@ mc_rereview_run() {
   started=$(mc_rr_field "$jf" started_at); case "$started" in ''|-|null) started=$(mc_now) ;; esac
   v=$(mc_rereview "$slug" "$num" "$project" "$url" "$rev" "$head" "$rec" "$out"); rc=$?
   { [ "$rc" -eq 2 ] || [ "$rc" -eq 3 ]; } && why=$(head -1 "$out.lanefail" 2>/dev/null || true)
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rr-dir "${STD_LOCK_RESULT_TIMEOUT_S:-300}" || exit $?
     if [ "$rc" -eq 0 ] && [ -n "$v" ]; then
       mc_rr_write "$jf" done "$$" "$started" "$(mc_now)" "$v" "$head" "$rev" "$out"
       mc_log "$slug#$num detached re-review finished: $v on ${head:0:8}"
@@ -3511,6 +3513,12 @@ mc_rereview_run() {
       mc_log "$slug#$num detached re-review produced NO verdict on ${head:0:8}"
     fi
   ) 9>>"$MC_RR_DIR/.lock" 2>/dev/null
+  # BH-10658: a refused lock (75/69) wrote nothing. The verdict stays in $out,
+  # the job file is not marked done, and no `rrjob … done` row is recorded.
+  case $? in
+    75|69) mc_log "$slug#$num detached re-review: lock mc-rr-dir refused — verdict ${v:-none} on ${head:0:8} kept in $out, job file not marked done"
+           return 0 ;;
+  esac
   # A VERDICT IS TERMINAL (BH-2358): `rrjob … done`, file and row, so a lost job
   # file never buys this head again. Only a verdict: lane-failed, deferred and
   # failed are retried by design. In a subshell, because the job does not source
@@ -3750,7 +3758,7 @@ mc_rebase_spawn() {
     mc_log "$slug#$num rebase of ${head:0:8} already finished (rbjob row), job file gone — not relaunched"
     return 4
   fi
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rb-dir || exit $?
     [ "$cap" -eq 0 ] || [ "$(mc_rb_running)" -lt "$cap" ] || exit 3
     mc_rb_write "$jf" running 0 "$(mc_now)" 0 - "$head" - "$out" || exit 1
   ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
@@ -3768,10 +3776,11 @@ mc_rebase_spawn() {
   pid=$!
   # Only while it is still `running`: a fast job may already have written its
   # result, and clobbering that with a pid would throw the rebase away.
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rb-dir || exit $?
     [ "$(mc_rr_field "$jf" status)" = running ] && mc_rb_write "$jf" running "$pid" \
       "$(mc_rr_field "$jf" started_at)" 0 - "$head" - "$out"
   ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
+  case $? in 75|69) mc_log "$slug#$num rebase pid stamp refused (lock mc-rb-dir): job file stays pid 0 and reads running for MC_RR_GRACE" ;; esac
   return 0
 }
 
@@ -3802,9 +3811,14 @@ mc_rebase_run() {
   # stdout is the new head on 0 and 5 and the CONFLICTING FILE LIST on 1, so
   # only the first two shapes are recorded as a head.
   case "$rc" in 0|5) new="$o" ;; esac
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-rb-dir "${STD_LOCK_RESULT_TIMEOUT_S:-300}" || exit $?
     mc_rb_write "$jf" done "$$" "$started" "$(mc_now)" "$rc" "$head" "$new" "$out"
   ) 9>>"$MC_RB_DIR/.lock" 2>/dev/null
+  # BH-10658: a refused lock (75/69) wrote no `done`, so no row says done either.
+  case $? in
+    75|69) mc_log "$slug#$num detached rebase of ${head:0:8}: lock mc-rb-dir refused — rc=$rc kept in $out, job file not marked done"
+           return 0 ;;
+  esac
   # The job file says done, so the row does too (BH-2358).
   mc_rows_twin_on && mc_attempt_put "rbjob $slug#$num $head done"
   mc_log "$slug#$num detached rebase of ${head:0:8} finished rc=$rc${new:+ -> ${new:0:8}}"
@@ -3857,17 +3871,18 @@ mc_dv_spawn() {
   fi
   mkdir -p "$MC_DV_DIR" 2>/dev/null || return 1
   jf=$(mc_dv_file "$project" "$sha"); out="${jf%.json}.out"
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-dv-dir || exit $?
     mc_dv_write "$jf" running 0 "$(mc_now)" 0 - "$project" "$sha" "$build" "$out" || exit 1
   ) 9>>"$MC_DV_DIR/.lock" 2>/dev/null || return 1
   setsid nohup env PATH="$MC_RR_PATH" HARNESS="$MC_H" bash -c \
     '. "$1/bin/lib/merge-conductor-lib.sh"; mc_dv_run "$2" "$3" "$4" "$5" "$6" "$7"' \
     _ "$MC_H" "$project" "$slug" "$sha" "$build" "$jf" "$out" >/dev/null 2>&1 9>&- 8>&- 7>&- &
   pid=$!
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-dv-dir || exit $?
     [ "$(mc_rr_field "$jf" status)" = running ] && mc_dv_write "$jf" running "$pid" \
       "$(mc_rr_field "$jf" started_at)" 0 - "$project" "$sha" "$build" "$out"
   ) 9>>"$MC_DV_DIR/.lock" 2>/dev/null
+  case $? in 75|69) mc_log "$project deploy-verify pid stamp refused (lock mc-dv-dir) for ${sha:0:8}: job file stays pid 0 and reads running for MC_RR_GRACE" ;; esac
   return 0
 }
 
@@ -3883,9 +3898,12 @@ mc_dv_run() {
   type gh_repo_use_token >/dev/null 2>&1 && gh_repo_use_token "$slug" >/dev/null 2>&1
   started=$(mc_rr_field "$jf" started_at); case "$started" in ''|-|null) started=$(mc_now) ;; esac
   MC_DV_INLINE=1 "$MC_H/bin/deploy-request.sh" "$project" "$slug" "$sha" "$build" >> "$out" 2>&1; rc=$?
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-dv-dir "${STD_LOCK_RESULT_TIMEOUT_S:-300}" || exit $?
     mc_dv_write "$jf" done "$$" "$started" "$(mc_now)" "$rc" "$project" "$sha" "$build" "$out"
   ) 9>>"$MC_DV_DIR/.lock" 2>/dev/null
+  case $? in
+    75|69) mc_log "$project deploy-verify of ${sha:0:8}: lock mc-dv-dir refused — rc=$rc kept in $out, job file not marked done" ;;
+  esac
 }
 
 # mc_dv_reap — the ONLY thing a tick does with this lane: read finished jobs,

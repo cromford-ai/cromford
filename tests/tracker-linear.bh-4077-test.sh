@@ -29,6 +29,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/tracker-linear.bh-4077-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/tracker-contract.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "jq missing — skipping"; exit 0; }
@@ -142,11 +143,8 @@ esac
 reply 400 '{"errors":[{"message":"unknown operation","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}'
 SH
 # ---- gh: L-P2 must never reach it ----------------------------------------------
-cat > "$T/stub/gh" <<'SH'
-#!/bin/bash
-echo "gh $*" >> "$TL_STATE/gh.log"
-exit 1
-SH
+ghfake_install "$T/stub/gh" --log '${TL_STATE}/gh.log' --log-format 'gh %s\n'
+ghfake_route "$T/stub/gh" '*' --rc 1
 chmod +x "$T/stub/curl" "$T/stub/gh"
 
 # ---- setup and stub hooks -----------------------------------------------------

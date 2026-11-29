@@ -39,38 +39,38 @@ SP=catalog/state-paths.json
 #   frag:  both sides already on fragments, both edit the same fragment line
 #   mirror: the branch deletes + ignores state-paths.json, main edits it
 mkrepo() {
-  local R="$1" br="$2" mode="$3"
-  scratch_rm "$R" || return 1
-  mkdir -p "$R/catalog/state-paths.d"
-  git -C "$R" init -q -b main
-  git -C "$R" config user.email t@fixture.test; git -C "$R" config user.name t; git -C "$R" config commit.gpgsign false
-  printf 'node_modules/\n' > "$R/.gitignore"
+  local r="$1" br="$2" mode="$3"
+  scratch_rm "$r" || return 1
+  mkdir -p "$r/catalog/state-paths.d"
+  git -C "$r" init -q -b main
+  git -C "$r" config user.email t@fixture.test; git -C "$r" config user.name t; git -C "$r" config commit.gpgsign false
+  printf 'node_modules/\n' > "$r/.gitignore"
   if [ "$mode" = frag ]; then
-    printf '{"path":"state/a","class":"x"}\n' > "$R/catalog/state-paths.d/0001-a.json"
-    printf '%s\n' "$SP" >> "$R/.gitignore"
+    printf '{"path":"state/a","class":"x"}\n' > "$r/catalog/state-paths.d/0001-a.json"
+    printf '%s\n' "$SP" >> "$r/.gitignore"
   else
-    printf '[\n  {"path":"state/a","class":"x"}\n]\n' > "$R/$SP"
+    printf '[\n  {"path":"state/a","class":"x"}\n]\n' > "$r/$SP"
   fi
-  git -C "$R" add -A; git -C "$R" commit -qm base
-  git -C "$R" checkout -q -b "$br"
+  git -C "$r" add -A; git -C "$r" commit -qm base
+  git -C "$r" checkout -q -b "$br"
   case "$mode" in
-    stale)  printf '[\n  {"path":"state/a","class":"x"},\n  {"path":"state/b","class":"y"}\n]\n' > "$R/$SP"
-            git -C "$R" add -A ;;
-    frag)   printf '{"path":"state/a","class":"branch"}\n' > "$R/catalog/state-paths.d/0001-a.json"; git -C "$R" add -A ;;
-    mirror) git -C "$R" rm -q "$SP"; printf '%s\n' "$SP" >> "$R/.gitignore"; git -C "$R" add -A ;;
+    stale)  printf '[\n  {"path":"state/a","class":"x"},\n  {"path":"state/b","class":"y"}\n]\n' > "$r/$SP"
+            git -C "$r" add -A ;;
+    frag)   printf '{"path":"state/a","class":"branch"}\n' > "$r/catalog/state-paths.d/0001-a.json"; git -C "$r" add -A ;;
+    mirror) git -C "$r" rm -q "$SP"; printf '%s\n' "$SP" >> "$r/.gitignore"; git -C "$r" add -A ;;
   esac
-  git -C "$R" commit -qm branch
-  git -C "$R" checkout -q main
+  git -C "$r" commit -qm branch
+  git -C "$r" checkout -q main
   case "$mode" in
-    stale)  git -C "$R" rm -q "$SP"; printf '%s\n' "$SP" >> "$R/.gitignore"
-            printf '{"path":"state/a","class":"x"}\n' > "$R/catalog/state-paths.d/0001-a.json"
-            printf '{"path":"state/c","class":"z"}\n' > "$R/catalog/state-paths.d/0002-c.json"
-            git -C "$R" add -A ;;
-    frag)   printf '{"path":"state/a","class":"main"}\n' > "$R/catalog/state-paths.d/0001-a.json"; git -C "$R" add -A ;;
-    mirror) printf '[\n  {"path":"state/a","class":"main-edit"}\n]\n' > "$R/$SP"; git -C "$R" add -A ;;
+    stale)  git -C "$r" rm -q "$SP"; printf '%s\n' "$SP" >> "$r/.gitignore"
+            printf '{"path":"state/a","class":"x"}\n' > "$r/catalog/state-paths.d/0001-a.json"
+            printf '{"path":"state/c","class":"z"}\n' > "$r/catalog/state-paths.d/0002-c.json"
+            git -C "$r" add -A ;;
+    frag)   printf '{"path":"state/a","class":"main"}\n' > "$r/catalog/state-paths.d/0001-a.json"; git -C "$r" add -A ;;
+    mirror) printf '[\n  {"path":"state/a","class":"main-edit"}\n]\n' > "$r/$SP"; git -C "$r" add -A ;;
   esac
-  git -C "$R" commit -qm main
-  git -C "$R" checkout -q "$br"
+  git -C "$r" commit -qm main
+  git -C "$r" checkout -q "$br"
 }
 no_human() { # no_human <tag> — nothing in the conductor log or stdout sends it to a person
   if grep -Eq 'BLOCKED_HUMAN|conflict-unresolvable' "$MCLOG" 2>/dev/null || grep -Eq 'BLOCKED_HUMAN|conflict-unresolvable' <<<"$OUT"; then

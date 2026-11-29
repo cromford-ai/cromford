@@ -58,12 +58,24 @@ const money = (key, label, get) => ({
   cell: (r) => html`<span class="num">${fmtUsd(get(r))}</span>`
 });
 
-const countColumns = [
+// BH-10694: a token sum column. A null sum (no row in the group reported
+// tokens) is a dash, never 0; the sort reads the raw number.
+const tokens = (key, label, field) => ({
+  key, label, align: 'right', sort: (r) => r[field] ?? null,
+  cell: (r) => (r[field] === null || r[field] === undefined
+    ? html`<span class="na">—</span>` : html`<span class="num">${fmtNum(r[field])}</span>`)
+});
+
+export const countColumns = [
   { key: 'usd', label: '$', align: 'right', sort: (r) => r.usd, cell: (r) => html`<span class="num">${r.usdText}</span>` },
   money('cash', 'CASH $', (r) => r.cash_usd ?? null),
   money('equiv', 'API-EQUIV $', (r) => r.equiv_usd ?? null),
   { key: 'calls', label: 'CALLS', align: 'right', sort: (r) => r.calls, cell: (r) => r.calls ?? '—' },
-  { key: 'unpriced', label: 'UNPRICED', align: 'right', sort: (r) => r.unpriced, cell: (r) => r.unpriced ?? '—' }
+  { key: 'unpriced', label: 'UNPRICED', align: 'right', sort: (r) => r.unpriced, cell: (r) => r.unpriced ?? '—' },
+  tokens('in_tok', 'IN TOK', 'input_toks'),
+  tokens('out_tok', 'OUT TOK', 'output_toks'),
+  tokens('cache_read', 'CACHE READ', 'cache_read'),
+  tokens('cache_write', 'CACHE WRITE', 'cache_write')
 ];
 
 const DIM_HEAD = { project: 'PROJECT', stage: 'STAGE', runner: 'RUNNER', model: 'MODEL', billing_mode: 'BILLING', ticket: 'TICKET' };

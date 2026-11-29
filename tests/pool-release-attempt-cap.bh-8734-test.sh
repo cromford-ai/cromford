@@ -29,6 +29,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/pool-release-attempt-cap.bh-8734-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -93,15 +94,9 @@ case "$*" in
 esac
 exit 0
 STUB
-cat > "$T/fakebin/gh" <<'STUB'
-#!/bin/bash
-echo "gh $*" >> "$GH_SINK"
-case " $* " in
-  *" -i "*) printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n{"state":"open","merged_at":null}\n' ;;
-  *)        printf '{"state":"open","merged_at":null}\n' ;;
-esac
-exit 0
-STUB
+ghfake_install "$T/fakebin/gh" --log '${GH_SINK}' --log-format 'gh %s\n' --then-rc 0
+ghfake_route "$T/fakebin/gh" --padded '*" -i "*' --printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n{"state":"open","merged_at":null}\n'
+ghfake_route "$T/fakebin/gh" --padded '*' --printf '{"state":"open","merged_at":null}\n'
 chmod +x "$T/fakebin"/*
 
 pool() { # pool <key> <ticket-id> <result-text> [apply-rc]

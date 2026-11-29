@@ -516,7 +516,10 @@ test('R4: with ARCHIVE unbound each ported route answers from the hot store as b
   {
     const b = await ok(t, { DB: d1(s.all) }, `/api/metrics/cost-breakdown?group=project&since=${since}`);
     assert.equal(b.archive, 'unbound');
-    assert.deepEqual(b.groups, s.all.prepare(OLD_GROUPS).all(since, NOW).map((r) => ({ ...r })));
+    // TEST-CHANGE (BH-10694): each group also carries the 4 token sums now;
+    // the earlier fields still equal the pre-change SQL, value for value.
+    const earlier = ({ input_toks, output_toks, cache_read, cache_write, ...g }) => g;
+    assert.deepEqual(b.groups.map(earlier), s.all.prepare(OLD_GROUPS).all(since, NOW).map((r) => ({ ...r })));
     const tot = s.all.prepare(`SELECT ${OLD_AGG} FROM cost_rows WHERE ts >= ?1 AND ts <= ?2`).get(since, NOW);
     sameTotal(b.total, tot, 'unbound total');
   }

@@ -1286,12 +1286,13 @@ _mc_claim_write() {
   local key="$1" prog="$2" f tmp; shift 2
   mkdir -p "$MC_RESOLVER_CLAIM_DIR" 2>/dev/null || return 0
   f=$(mc_resolver_claim_file "$key")
-  ( flock 9 2>/dev/null
+  ( std_lock_fd 9 mc-claim || exit $?
     tmp=$(mktemp "$MC_RESOLVER_CLAIM_DIR/.claim.XXXXXX" 2>/dev/null) || exit 0
     awk -F'\t' -v OFS='\t' "$@" "$prog" "$f" > "$tmp" 2>/dev/null </dev/null
     if [ -s "$tmp" ]; then mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"; else rm -f "$tmp"; fi
   ) 9>>"$MC_RESOLVER_CLAIM_DIR/.lock" 2>/dev/null
-  return 0
+  # BH-10658: the lock rc (75/69 = not written). No caller reads it; the claim
+  # is written again on the next list.
 }
 
 # mc_resolver_claim <key> <head> <reason> — claim this park for the resolver.

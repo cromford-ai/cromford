@@ -17,6 +17,7 @@
 #   M1-M3  mutants without the new filter turn C1, P1 and G1 red
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -198,16 +199,10 @@ scratch_install_closure bin/lib/gh-pr-list.sh "$GH" >/dev/null || bad "closure i
 printf 'proj example-org/proj https://proj.example /api/board 0 local -\n' > "$GH/fleet.conf"
 printf '_jobs_req() { cat "%s"; }\n' "$T/ledger.json" > "$GH/bin/jobs-client.sh"
 echo '{"jobs":[{"kind":"build","ticket_id":"AB-2"}]}' > "$T/ledger.json"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *"/pulls?"*|*"/files"*) printf 'HTTP/2.0 200\r\n\r\n[]\n' ;;
-  *"pr list"*) echo '[]' ;;
-  *) echo '' ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"/pulls?"*|*"/files"*' --printf 'HTTP/2.0 200\r\n\r\n[]\n'
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 setplan() { local k="$1"; shift; mkdir -p "$GH/plans/proj-$k"; printf '%s\n' "$@" > "$GH/plans/proj-$k/planned-files.txt"; }
 gr() { # gr <script> -> RC OUT
   scratch_rm "$GH/state/overlap-guard"

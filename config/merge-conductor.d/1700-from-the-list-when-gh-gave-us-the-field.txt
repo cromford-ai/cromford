@@ -1,3 +1,19 @@
+        # From the list when gh gave us the field; otherwise ONE read per PR,
+        # and only for a PR in a merge state where the queue can be holding it
+        # (inq_matters). Asking it for every open PR on the repo was one API
+        # call per PR per tick to learn `false` about a DIRTY head.
+        if [ "$INQ_IN_LIST" = 1 ]; then [ "${RAWINQ:-false}" = true ] && MC_INQUEUE=1
+        # NO LIST FIELD AND NO REST FIELD EITHER (BH-784): a row THIS conductor
+        # put in QUEUED stays queued. mc_inqueue now answers `unknown` -> false
+        # for a native-queue PR, so without this the row would classify READY and
+        # be re-enqueued every tick — two strikes and the PR is BLOCKED_AGENT for
+        # a queue that was holding it correctly. The opposite error (a genuinely
+        # ejected PR sitting QUEUED until the settle pass or a hand moves it) is
+        # the cheaper one, and neither arises on a gh that carries the field —
+        # 2.97 does, so this is the shim path only. Also one read fewer.
+        elif [ "${PREV:-}" = QUEUED ]; then MC_INQUEUE=1
+        elif inq_matters "$MSTATE" "${PREV:-}"; then mc_inqueue "$URL" && MC_INQUEUE=1; fi ;;
+      mergify)
         # Our own label is NOT enough on its own — after an rc-3 enqueue it is
         # deliberately left on a PR the queue never took. mc_mergify_inqueue
         # wants Mergify's own label, or a row already QUEUED, or a check run;

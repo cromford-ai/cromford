@@ -41,6 +41,7 @@
 #   HARNESS_TEST_SANDBOX=1 tests/lander-fixture-modules.bh-1330-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -88,11 +89,8 @@ build_h() { # build_h <case dir> <label>
   printf 'HARNESS_SECRET=test-secret\nJOBS_URL=https://jobs.test\n' > "$H/env/global.env"
   # The gh stub records every call and answers the head query with NOTHING, so
   # the lane stops at its own empty-head guard right after the source lines.
-  cat > "$C/fakebin/gh" <<'GH'
-#!/bin/bash
-printf 'GH %s\n' "$*" >> "$GH_SINK"
-exit 0
-GH
+  ghfake_install "$C/fakebin/gh" --log '${GH_SINK}' --log-format 'GH %s\n'
+  ghfake_route "$C/fakebin/gh" '*' --rc 0
   # git is a recorder that must never be reached: a worktree in these cases
   # would mean the lane ran past the guard. curl IS reached with a client on the
   # box: the kill switches read through flag_active (BH-1370), so it answers as

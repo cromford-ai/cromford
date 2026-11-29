@@ -18,6 +18,7 @@
 # Run from anywhere: tests/rebase-on-pool-contract-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -58,15 +59,10 @@ case "\$SUB" in
 esac
 EOF
 chmod +x "$T/fakebin/git"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  "api repos/$SLUG -q .id") exit 0 ;;
-  "auth token") echo "$TOK"; exit 0 ;;
-  *) exit 1 ;;
-esac
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" "\"api repos/${SLUG} -q .id\"" --rc 0
+ghfake_route "$T/fakebin/gh" '"auth token"' --out "${TOK}" --rc 0
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/flock"; chmod +x "$T/fakebin/flock"
 printf '#!/bin/bash\nexit 0\n' > "$T/h/bin/beat.sh"; chmod +x "$T/h/bin/beat.sh"
 export PATH="$T/fakebin:$PATH"

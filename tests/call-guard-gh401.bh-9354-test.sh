@@ -16,6 +16,7 @@
 # Run from anywhere: bash tests/call-guard-gh401.bh-9354-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -28,11 +29,8 @@ for s in bin/gh-session/gh bin/lib/gh-session-token.sh bin/lib/call-guard.sh bin
 done
 # every mint fails, every credential is refused, no env/gh-pat
 printf '#!/bin/bash\nexit 1\n' > "$H/bin/gh-token.sh"; chmod +x "$H/bin/gh-token.sh"
-cat > "$T/real/gh" <<'STUB'
-#!/bin/bash
-echo '{"message":"Bad credentials"}'; echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1
-STUB
-chmod +x "$T/real/gh"
+ghfake_install "$T/real/gh"
+ghfake_route "$T/real/gh" '*' --out '{"message":"Bad credentials"}' --err 'gh: Bad credentials (HTTP 401)' --rc 1
 TOK="ghs_fixturesessiontoken000000000000000"
 
 export HARNESS="$H" TMPDIR="$T/tmp" JOBS_URL="http://jobs.test" AGENT_CALL_FP="BH-1:thfixture:m000000000000"

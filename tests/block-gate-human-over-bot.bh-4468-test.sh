@@ -22,6 +22,7 @@
 # Run from anywhere: tests/block-gate-human-over-bot.bh-4468-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -43,21 +44,14 @@ ROW_MERGE=$'MERGE\thuman\t576\t2026-10-04T19:50:00Z\t-\toperator'
 # GRAPHQL IS A HARD FAILURE: any `--json`/`pr view` read exits 1. The reviews
 # STATE read (`-X GET …/reviews`, bg_cr_standing) falls through to the empty
 # answer — no CHANGES_REQUESTED — and the text read answers the reviews file.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"--json"*|"pr view"*|*" pr view "*|*" issue view "*) exit 1 ;;
-  *"pr comment"*) exit 0 ;;
-  *".[].body"*) exit 0 ;;
-  *"api repos/$SLUG/issues/$PR/comments"*) cat "$T/prcomments" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/pulls/$PR/reviews"*)   cat "$T/reviews" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/pulls/$PR/commits"*)   cat "$T/commits" 2>/dev/null; exit 0 ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"--json"*|"pr view"*|*" pr view "*|*" issue view "*' --rc 1
+ghfake_route "$T/fakebin/gh" '*"pr comment"*' --rc 0
+ghfake_route "$T/fakebin/gh" '*".[].body"*' --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/issues/${PR}/comments\"*" --cat-q "${T}/prcomments" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/pulls/${PR}/reviews\"*" --cat-q "${T}/reviews" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/pulls/${PR}/commits\"*" --cat-q "${T}/commits" --rc 0
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 # shellcheck source=/dev/null
 . "$DIR/bin/lib/block-gate.sh" || { echo "cannot source bin/lib/block-gate.sh"; exit 1; }

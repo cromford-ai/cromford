@@ -40,6 +40,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # The jobs worker imports the git-ignored catalogs (BH-6452, BH-6540).
 . "$DIR/tests/lib/worker-catalogs.sh" || exit 1
@@ -117,10 +118,8 @@ esac
 exit 0
 EOF
 # The vendor budget: gh is never called; curl reaches 127.0.0.1 only.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-echo "gh \$*" >> "$T/vendor.log"; exit 1
-EOF
+ghfake_install "$T/fakebin/gh" --log "${T}/vendor.log" --log-format 'gh %s\n'
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
 for a in "\$@"; do

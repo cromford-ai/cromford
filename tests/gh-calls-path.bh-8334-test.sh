@@ -18,6 +18,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/gh-calls-path.bh-8334-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -28,12 +29,8 @@ mkdir -p "$T/h/logs" "$T/bin/lib" "$T/fakebin"
 for L in bin/lib/gh-limit-logger.sh bin/lib/gh-quota.sh bin/lib/gh-rest.sh; do
   scratch_install_closure "$L" "$T" >/dev/null || { echo "FAIL: closure install of $L"; exit 1; }
 done
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf 'HTTP/1.1 200 OK\r\n\r\n{"ok":true}\n'
-exit 0
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/1.1 200 OK\r\n\r\n{"ok":true}\n' --rc 0
 # A real lane file: the caller name is $0's basename. Each argument line of
 # $T/argv is one call, split on tabs.
 cat > "$T/demo-lane.sh" <<'SH'

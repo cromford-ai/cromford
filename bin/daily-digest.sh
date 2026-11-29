@@ -10,6 +10,8 @@
 #   GET /api/metrics/approve-then-block (worker/jobs/src/routes/approve-then-block.js, BH-9501)
 #   GET /api/metrics/break-it       (worker/jobs/src/routes/break-it-daily.js, BH-10593)
 #   GET /api/metrics/human-verdict-auth (worker/jobs/src/routes/human-verdict-auth-daily.js, BH-10595)
+#   GET /api/metrics/cost-breakdown?per=run_id (worker/jobs/src/routes/cost-breakdown.js,
+#                                   BH-10694, through bin/lib/cost-rows-read.sh cost_rows_per_run)
 #   dd_summary / dd_render          (bin/lib/daily-digest-{summary,render}.sh)
 #
 # THE RUN, in this order. Steps 1-4 happen before any request of its own.
@@ -48,6 +50,13 @@
 #      same way. It never makes the day not empty;
 #   7g. GET /api/metrics/human-verdict-auth?day=<D> (BH-10595) merged as
 #      .human_verdict_auth, the same way. It never makes the day not empty;
+#   7h. (BH-10694) only when the UTC weekday of D (date +%u) is
+#      DAILY_DIGEST_TOKENS_WEEKDAY (default 1 = Monday, 0 = off):
+#      cost_rows_per_run reads the 7 days that end with D and the 7 days
+#      before, merged as .tokens_per_run {ok, since, until, truncated, rows:
+#      [{project, stage, p50, prev_p50, change_pct}]}. Any read failure is
+#      {ok:false} and one note line, never an alert. It never makes the day
+#      not empty and does not count against DAILY_DIGEST_READ_MAX;
 #   8. write state/daily-digest/<D>.json; dd_summary rc 0 hands its file to
 #      dd_render, anything else hands `-`. dd_render non-zero or blank: one
 #      warn `daily-digest-render:<D>` a day, summary ` render-failed`, exit
@@ -97,6 +106,7 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/lib/daily-digest-render.sh" 2>/dev/null || true
   . "$SELF/lib/daily-digest-summary.sh" 2>/dev/null || true
   . "$SELF/lib/archie.sh" 2>/dev/null || true
+  . "$SELF/lib/cost-rows-read.sh" 2>/dev/null || true
 }
 command -v archie_sign >/dev/null 2>&1 || archie_sign() { printf '%s\n' "$1"; }
 # The suite's seam. Sandbox only, and settable:false in the registry.
@@ -333,6 +343,36 @@ else
   merged=$(jq -c --slurpfile b "$TMP/hva.json" '.human_verdict_auth = $b[0]' <<<"$body") && body=$merged
 fi
 # <<< human-verdict-auth (BH-10595)
+# >>> tokens-per-run (BH-10694)
+# Once a week: the median input tokens per run, per project and stage, over the
+# 7 days that end with D, against the 7 days before. 1 (Monday) is the
+# fallback of the settings row DAILY_DIGEST_TOKENS_WEEKDAY
+# (catalog/lanes.d/daily-digest.knobs.d/DAILY_DIGEST_TOKENS_WEEKDAY.json).
+TPR_DAY=$(knob_int DAILY_DIGEST_TOKENS_WEEKDAY "${DAILY_DIGEST_TOKENS_WEEKDAY:-1}" 1 0 7)
+# Every day below is NOW minus whole days (D is NOW - 1 day), never a date -d
+# of a string.
+if [ "$TPR_DAY" != 0 ] && [ "$(date -u -d "@$((NOW - 86400))" +%u)" = "$TPR_DAY" ]; then
+  TPR_SINCE="$(date -u -d "@$((NOW - 7 * 86400))" +%F)T00:00:00Z"; TPR_UNTIL="${D}T23:59:59.999Z"
+  TPR_PSINCE="$(date -u -d "@$((NOW - 14 * 86400))" +%F)T00:00:00Z"; TPR_PUNTIL="$(date -u -d "@$((NOW - 8 * 86400))" +%F)T23:59:59.999Z"
+  if command -v cost_rows_per_run >/dev/null 2>&1 \
+     && cost_rows_per_run "$TMP/tpr-cur.json" "$TPR_SINCE" "$TPR_UNTIL" \
+     && cost_rows_per_run "$TMP/tpr-prev.json" "$TPR_PSINCE" "$TPR_PUNTIL"; then
+    jq -c --slurpfile p "$TMP/tpr-prev.json" --arg s "$TPR_SINCE" --arg u "$TPR_UNTIL" '
+      ($p[0].groups | map({key: ([.project, .stage] | tojson), value: .input_toks_p50}) | from_entries) as $prev
+      | {ok: true, since: $s, until: $u, truncated: ((.truncated == true) or ($p[0].truncated == true)),
+         rows: [.groups[] | ($prev[[.project, .stage] | tojson]) as $pp
+           | {project, stage, p50: .input_toks_p50, prev_p50: $pp,
+              change_pct: (if .input_toks_p50 == null or $pp == null or $pp == 0 then null
+                           else ((.input_toks_p50 - $pp) * 100 / $pp | round) end)}]}' \
+      "$TMP/tpr-cur.json" > "$TMP/tpr.json" \
+      || jq -nc '{ok: false, error: "could not merge the per-run answers"}' > "$TMP/tpr.json"
+  else
+    note "tokens-per-run: the per-run read for $TPR_PSINCE..$TPR_UNTIL failed (see logs/agent-rules.log [cost-rows-read]); the table is n/a in $D"
+    jq -nc --arg e "per-run read failed (http=${JOBS_HTTP:-none})" '{ok: false, error: $e}' > "$TMP/tpr.json"
+  fi
+  merged=$(jq -c --slurpfile t "$TMP/tpr.json" '.tokens_per_run = $t[0]' <<<"$body") && body=$merged
+fi
+# <<< tokens-per-run (BH-10694)
 [ "$(jq -r '.empty == true' <<<"$body")" = true ] && EMPTY=1
 if ! { printf '%s\n' "$body" > "$SD/.$D.json.tmp" && mv -f "$SD/.$D.json.tmp" "$SD/$D.json"; }; then
   alert_once render "daily-digest: could not write state/daily-digest/$D.json. Nothing sent."

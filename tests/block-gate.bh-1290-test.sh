@@ -38,6 +38,7 @@
 # Run from anywhere: tests/block-gate.bh-1290-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -121,17 +122,11 @@ HEAD=aaaaaaaa1111
 T_HEAD_OLD=2026-09-17T18:40:00Z
 T_BLOCK=2026-09-17T18:47:00Z
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"api repos/$SLUG/issues/$PR/comments"*) cat "$T/prcomments" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/pulls/$PR/reviews"*)   cat "$T/reviews" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/pulls/$PR/commits"*)   cat "$T/commits" 2>/dev/null; exit 0 ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/issues/${PR}/comments\"*" --cat-q "${T}/prcomments" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/pulls/${PR}/reviews\"*" --cat-q "${T}/reviews" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/pulls/${PR}/commits\"*" --cat-q "${T}/commits" --rc 0
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }

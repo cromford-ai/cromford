@@ -21,6 +21,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/ci-batch-red-week.bh-8062-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -45,15 +46,9 @@ cat > "$HH/bin/lib/gh-repo-token.sh" <<'SH'
 gh_repo_use_token() { return 0; }
 SH
 # The fake gh: an empty harness-ci.yml run list, anything else exits 1.
-cat > "$T/path/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$HARNESS/calls.txt"
-case "$*" in
-  *actions/workflows/harness-ci.yml/runs*) echo '{"total_count":0,"workflow_runs":[]}' ;;
-  *) exit 1 ;;
-esac
-SH
-chmod +x "$T/path/gh"
+ghfake_install "$T/path/gh" --log '${HARNESS}/calls.txt'
+ghfake_route "$T/path/gh" '*actions/workflows/harness-ci.yml/runs*' --out '{"total_count":0,"workflow_runs":[]}'
+ghfake_route "$T/path/gh" '*' --rc 1
 scratch_install_closure bin/ci-batch-red-report.sh "$HH" >/dev/null \
   || { echo "FAIL: cannot install the lane closure (bin/ci-batch-red-report.sh)"; echo "ci-batch-red-week: 0 passed, 1 failed"; exit 1; }
 [ -f "$DIR/bin/ci-batch-red-report.sh" ] || bad "setup: bin/ci-batch-red-report.sh is missing"

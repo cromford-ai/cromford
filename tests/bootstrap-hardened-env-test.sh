@@ -20,6 +20,7 @@
 # Run from anywhere: tests/bootstrap-hardened-env-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -48,10 +49,8 @@ cat > "$T/bin/claude" <<'STUB'
 echo "1.0.0 (Claude Code)"
 exit 0
 STUB
-cat > "$T/bin/gh" <<'STUB'
-#!/bin/bash
-exit 0
-STUB
+ghfake_install "$T/bin/gh"
+ghfake_route "$T/bin/gh" '*' --rc 0
 # chattr must NEVER be called: the flag comes off and goes back on through
 # harden-state.sh or not at all. A call here is a failure, logged and refused.
 cat > "$T/bin/chattr" <<'STUB'

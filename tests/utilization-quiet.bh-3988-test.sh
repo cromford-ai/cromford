@@ -29,6 +29,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/utilization-quiet.bh-3988-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -118,11 +119,8 @@ case "${1:-}" in
      esac ;;
 esac
 SH
-cat > "$T/stub/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$HARNESS/gh.txt"
-exit 1
-SH
+ghfake_install "$T/stub/gh" --log '${HARNESS}/gh.txt'
+ghfake_route "$T/stub/gh" '*' --rc 1
 cat > "$T/stub/curl" <<SH
 #!/bin/bash
 M=GET; U=""

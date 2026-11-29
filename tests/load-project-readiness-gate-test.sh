@@ -19,6 +19,7 @@
 # Run from anywhere: bash tests/load-project-readiness-gate-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LP="$DIR/bin/load-project.sh"
 FIX="$DIR/tests/fixtures/readiness"
@@ -34,13 +35,8 @@ B="$T/b-ready"; mkdir -p "$B"; cp -R "$FIX/b-ready/." "$B/"
 # Every gh call is recorded and refused: reaching gh at all is the failure this
 # suite is about, and a stub that succeeded would let the script run on into the
 # steps that write.
-cat > "$T/bin/gh" <<STUB
-#!/bin/bash
-touch "$T/gh-called"
-echo "gh \$*" >> "$T/gh-log"
-exit 1
-STUB
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh"
+ghfake_route "$T/bin/gh" '*' --touch "${T}/gh-called" --log "${T}/gh-log" 'gh %s\n' --rc 1
 
 # ---------- F1. the real script refuses, and refuses early ------------------
 rm -f "$T/gh-called" "$T/gh-log"

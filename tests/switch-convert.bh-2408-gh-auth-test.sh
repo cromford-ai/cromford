@@ -23,6 +23,7 @@
 # Run from anywhere: tests/switch-convert.bh-2408-gh-auth-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/switch-convert-fixture.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -62,11 +63,9 @@ esac
 SH
 # gh: `auth token` says "not logged in" (exit 1, triage-map's probe) and
 # `api repos/...` answers (gh-token.sh's PAT fallback checks the PAT sees it).
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-case "$*" in api\ repos/*) exit 0 ;; esac
-exit 1
-SH
+ghfake_install "$T/fakebin/gh" --then-rc 1
+ghfake_route "$T/fakebin/gh" 'api\ repos/*' --rc 0
+ghfake_route "$T/fakebin/gh" '*'
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 export CURL_LOG="$T/curl.log"
 

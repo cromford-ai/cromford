@@ -35,6 +35,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/test-impact-workflow.bh-6688-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 CLASSIFY="$DIR/bin/test-impact-workflow.sh"
 WF=.github/workflows/harness-ci.yml
@@ -134,10 +135,8 @@ IMP=$(grep '^impact:' <<<"$OUT" | tail -1)
 grep -qxF tests/ci-apt-update.bh-2128-test.sh <<<"$OUT" && ok || bad "W7 the tests-shard list holds the readers of $WF: $IMP"
 
 # W8 — the planner, as the merge-queue batch's plan job runs it.
-cat > "$T/gh" <<'EOF'
-#!/bin/bash
-echo '{"number":11,"labels":[{"name":"ai-build"}]}'
-EOF
+ghfake_install "$T/gh"
+ghfake_route "$T/gh" '*' --out '{"number":11,"labels":[{"name":"ai-build"}]}'
 chmod +x "$T/gh"; : > "$T/notiers.tsv"
 gplan() {
   git -C "$G" checkout -q "$1"; rm -f "$T/go"

@@ -15,6 +15,7 @@
 # Run from anywhere: tests/triage-gate-contested-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -35,12 +36,8 @@ ln -sf "$DIR/bin/fleet-conf.sh" "$H/bin/fleet-conf.sh"
 
 # A gh that cannot reach the network and leaves a marker if anything calls it:
 # the contested block is local files only (case 11).
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-: > "$T/gh-called"
-exit 1
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" '*' --truncate "${T}/gh-called" --rc 1
 export PATH="$T/fakebin:$PATH"
 
 printf '%s' '{"7":"TK-7","TK-7":"7","5":"TK-5","TK-5":"5","8":"TK-8","TK-8":"8","9":"TK-9","TK-9":"9","13":"TK-13","TK-13":"13"}' > "$H/state/tproj.keymap.json"

@@ -15,6 +15,7 @@
 # No network, no LLM.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -60,12 +61,8 @@ gh_rest_pr_list_var() { # <var> <slug> <state> <owner:branch> <limit>
   printf -v "$1" '%s' "$(jq -c --arg br "$br" '[.[] | select(.head.ref == $br)]' "$HARNESS/fx/pulls.json")"
 }
 SH
-cat > "$T/stub/gh" <<SH
-#!/bin/bash
-echo "\$*" >> "$T/gh-called"
-exit 99
-SH
-chmod +x "$T/stub/gh"
+ghfake_install "$T/stub/gh" --log "${T}/gh-called"
+ghfake_route "$T/stub/gh" '*' --rc 99
 export PATH="$T/stub:$PATH"
 
 scratch_install_closure bin/plan-sibling.sh "$H" >/dev/null || bad "closure install: bin/plan-sibling.sh"

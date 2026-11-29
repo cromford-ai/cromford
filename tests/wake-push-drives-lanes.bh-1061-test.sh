@@ -11,6 +11,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/wake-push-drives-lanes.bh-1061-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -114,12 +115,8 @@ SH
 chmod +x "$T/bin/crontab"
 
 # gh is never called by the push class, but the loop's closed_diff may call it.
-cat > "$T/bin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$HARNESS/calls/gh"
-echo '[]'
-SH
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log '${HARNESS}/calls/gh'
+ghfake_route "$T/bin/gh" '*' --out '[]'
 
 # setsid makes launches synchronous so the test can assert immediately.
 cat > "$T/bin/setsid" <<'SH'

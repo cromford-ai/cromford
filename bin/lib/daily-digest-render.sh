@@ -46,6 +46,12 @@
 #     it from GET /api/metrics/approve-then-block): `blocked b of c PRs (p%)`
 #     and up to max-items repos by cohort, `no in-build APPROVE` on a cohort
 #     of 0; ok:false is n/a;
+#   - `Input tokens per run, 7 days` (BH-10694) follows it only when the JSON
+#     has a .tokens_per_run key (bin/daily-digest.sh merges it once a week,
+#     on DAILY_DIGEST_TOKENS_WEEKDAY): one line per project and stage, the
+#     median input tokens per run and the change against the week before
+#     (`new` when that week had no runs), cut at max-items; `(partial)` when
+#     the route cut a list; ok:false is n/a;
 #   - lead precision comes from the named file only: `-` or an unreadable file
 #     is `n/a (no precision run for <D>)`, never an older file;
 #   - the spot-check sample is lrl_spotcheck's (bin/lead-review-land.sh), and
@@ -288,6 +294,17 @@ dd_render() {
          (if .auth.lead_token > 0 then
             cut([.lead_token_by_reviewer[]? | "  \(.reviewer | s) \(.repo | s) \(.n | num) \($c)/"]; null; false; "/")
           else empty end)
+       end) else empty end),
+
+      # Input tokens per run (BH-10694): only when the lane merged .tokens_per_run
+      (if has("tokens_per_run") then (.tokens_per_run | if .ok != true then failed("Input tokens per run, 7 days"; "/costs")
+       elif (.rows | length) == 0 then "Input tokens per run, 7 days to \(.until[0:10] | s): no runs \($c)/costs"
+       else
+        "Input tokens per run, 7 days to \(.until[0:10] | s)\(if .truncated == true then " (partial)" else "" end): median per project and stage, change vs the week before \($c)/costs",
+        cut([.rows[] | "  \(.project // "(no project)" | s) · \(.stage // "(no stage)" | s)  median \(.p50 | num)  (\(
+              if .prev_p50 == null then "new" elif .change_pct == null then "n/a"
+              elif .change_pct > 0 then "+\(.change_pct)% vs the week before" else "\(.change_pct)% vs the week before" end)) \($c)/costs"];
+            (.rows | length); false; "/costs")
        end) else empty end)
   ' "$json"
 }

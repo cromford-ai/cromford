@@ -1532,8 +1532,8 @@ br_handoff_rows() {
 # ONE PROCESS PER CALL, NOT TWO PER LINE (BH-6044). The age test used to fork
 # `date -d` for every matching line — 4,013 lines on 2026-10-11, in each of the
 # 13 project runs. A stamp is `YYYY-MM-DD HH:MM:SS` UTC, so it orders as a
-# string: the cutoff is rendered ONCE in that shape and awk compares. A stamp
-# that is not a valid time of day is dropped, as the failed `date -d` dropped it.
+# string: the cutoff is rendered ONCE and awk compares. Only month 01-12, day
+# 01-31 and hour 00-23 pass; a day such as 02-30 passes and still compares right.
 br_handoff_lines() {
   local f="$H/logs/merge-conductor.log" cutoff cutstr
   [ -s "$f" ] || return 0
@@ -1544,7 +1544,7 @@ br_handoff_lines() {
     | sed -nE 's#^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8})Z ([^ ]+) (BLOCKED_AGENT|RED_TWICE) ([^ :]+).*(https://github\.com/[^ ]+)$#\1\t\2\t\4\t\5#p' \
     | awk -F'\t' -v c="$cutstr" '
         $2 == "" || $4 == "" { next }
-        $1 !~ /^[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9]:[0-5][0-9]$/ { next }
+        $1 !~ /^[0-9][0-9][0-9][0-9]-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/ { next }
         $1 < c { next }
         { last[$2] = $2 "\t" $3 "\t" $4 }
         END { for (k in last) print last[k] }'

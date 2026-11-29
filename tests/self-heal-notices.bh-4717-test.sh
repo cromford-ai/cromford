@@ -22,6 +22,7 @@
 #       form (`Self-healed: n/a (read failed: <err>) <console>/alerts`); no key, no line.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -135,15 +136,11 @@ cat > "$T/fakebin/timeout" <<'EOF'
 while [ $# -gt 0 ]; do case "$1" in -k) shift 2 ;; -*) shift ;; [0-9]*) shift; break ;; *) break ;; esac; done
 exec "$@"
 EOF
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"pr create"*) echo "$PRURL"; exit 0 ;;
-  *"-i -X GET"*"/issues/"*"/comments"*) printf 'HTTP/2 200\r\n\r\n[]' ;;
-  *"-i -X GET"*"/issues/"*) printf 'HTTP/2 200\r\n\r\n{"state":"open"}' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr create"*' --out "${PRURL}" --rc 0
+ghfake_route "$T/fakebin/gh" '*"-i -X GET"*"/issues/"*"/comments"*' --printf 'HTTP/2 200\r\n\r\n[]'
+ghfake_route "$T/fakebin/gh" '*"-i -X GET"*"/issues/"*' --printf 'HTTP/2 200\r\n\r\n{"state":"open"}'
+ghfake_route "$T/fakebin/gh" '*'
 chmod +x "$T/fakebin/flock" "$T/fakebin/timeout" "$T/fakebin/gh"
 export PATH="$T/fakebin:$PATH"
 printf '#!/bin/bash\nexit 0\n' > "$H/bin/agent-call.sh"; chmod +x "$H/bin/agent-call.sh"

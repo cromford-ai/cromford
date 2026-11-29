@@ -6,7 +6,8 @@
 # the tick ended on tick-budget with rungs=0/100.
 #
 #   R1  BR_RUNG_MAX_SECS=2, grace 1, a rung that sleeps 300 s: the whole tick
-#       ends inside `timeout 60`, the log names reason=rung-bound, the profile
+#       ends inside the run timeout (BRRB_TEST_RUN_TIMEOUT, default 240 s,
+#       under the 300 s slow rung), the log names reason=rung-bound, the profile
 #       row records rc 124, prof says rung_bound=1, and the second candidate ran
 #   R4  (in R1) a child the rung put in another session (setsid) survives
 #   R5  (in R1) the key locks are free after the kill
@@ -36,6 +37,17 @@ command -v jq >/dev/null || { echo "jq missing — skipping"; exit 0; }
 command -v setsid >/dev/null || { echo "setsid missing — skipping"; exit 0; }
 
 NOW=$(date -u +%s)
+
+# The wall-clock bound of one driver run (BH-10904). On a loaded gate host the
+# driver needs about 25 s to start before its first rung, so a fixed 60 s bound
+# went red with main correct. The bound must stay below SLOW_SECS=300 (R1):
+# at 300 or more an unbounded slow rung would also end inside the timeout, and
+# R1 could not see THE BUG. So the guard accepts only an integer from 30 to 290.
+RUN_TO="${BRRB_TEST_RUN_TIMEOUT:-240}"
+if ! [[ "$RUN_TO" =~ ^[0-9]+$ ]] || [ "$RUN_TO" -lt 30 ] || [ "$RUN_TO" -gt 290 ]; then
+  echo "setup: BRRB_TEST_RUN_TIMEOUT='$RUN_TO' must be an integer from 30 to 290 (under the 300 s slow rung)"
+  exit 1
+fi
 
 H="$T/h"
 mkdir -p "$H/bin/lib" "$H/logs" "$H/state" "$H/flags" "$H/locks" "$H/env" "$H/builds" \
@@ -129,7 +141,7 @@ RUNGS="$T/rungs.txt"; KIDS="$T/kids.txt"
 BRENV=()
 RUN() { ( HARNESS="$H" FLEET_CONF="$H/fleet.conf" REPOS_ROOT="$T/repos" RUNGS="$RUNGS" KIDS="$KIDS" \
            BR_SSH="$T/fakebin/br-ssh" env ${BRENV[*]:+"${BRENV[@]}"} \
-           timeout 60 bash "$H/bin/blocked-resolver.sh" "$@" >>"$T/run.log" 2>&1 ); RUNRC=$?; }
+           timeout "$RUN_TO" bash "$H/bin/blocked-resolver.sh" "$@" >>"$T/run.log" 2>&1 ); RUNRC=$?; }
 LASTPROF() { grep ' prof: ' "$LOGF" | tail -1 | sed -E 's/^[0-9-]+ [0-9:]+Z //'; }
 PFIELD() { LASTPROF | sed -nE "s/.*(^| )$1=([^ ]*).*/\2/p"; }
 PROFROWS() { cat "$ST"/profile/p1.*.tsv 2>/dev/null; }
@@ -153,7 +165,7 @@ done
 CLEAN
 BRENV+=(BR_RUNG_MAX_SECS=2 BR_RUNG_KILL_GRACE_SECS=1 SLOW_SECS=300 SETSID_PID="$T/setsid.pid")
 RUN p1
-[ "$RUNRC" != 124 ] && ok || bad "R1: THE BUG: the tick did not end inside timeout 60 (the slow rung was not bounded)"
+[ "$RUNRC" != 124 ] && ok || bad "R1: THE BUG: the tick did not end inside timeout $RUN_TO (the slow rung was not bounded)"
 grep -q 'reason=rung-bound' "$LOGF" && ok || bad "R1: the log names reason=rung-bound (log: $(grep -E 'rung|tick:' "$LOGF" | tail -3))"
 grep -q 'the rung ran past BR_RUNG_MAX_SECS=2' "$LOGF" && ok || bad "R1: the line names the knob and its value"
 [ "$(grep -c . "$RUNGS")" = 2 ] && ok || bad "R1: the second candidate's rung ran ($(grep -c . "$RUNGS") rungs: $(tr '\n' ' ' < "$RUNGS"))"

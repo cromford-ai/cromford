@@ -24,6 +24,7 @@
 # Run from anywhere: tests/hotfix-seen-standalone.bh-637-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -47,14 +48,9 @@ chmod +x "$T/bin/beat.sh"
 export GH_ARGS="$T/gh-args.txt"; : > "$GH_ARGS"
 # (BH-781) The listing goes through bin/lib/gh-rest.sh, so the stub answers in
 # the wire shape that library reads: a status line, a blank line, the body.
-cat > "$T/bin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$GH_ARGS"
-case "$*" in
-  *"/issues"*) printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n'; cat "$HARNESS/issues.json" ;;
-esac
-SH
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log '${GH_ARGS}'
+ghfake_route "$T/bin/gh" '*"/issues"*' --printf 'HTTP/2.0 200 OK\nx-stub: 1\n\n' --cat '${HARNESS}/issues.json'
+ghfake_route "$T/bin/gh" '*'
 
 cat > "$T/fleet.conf" <<'CONF'
 proj  example-org/proj   -  -  0 local -

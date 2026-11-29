@@ -1,3 +1,17 @@
+      # ONE page per (repo, identity, day) across every worker of the repo, so
+      # the check and the append are one critical section too — this marker is
+      # the only one in MC_ATTEMPTS that is not keyed by PR, so it is the only
+      # one two workers can race for. Same lock file mc_attempt_clear takes.
+      IDDAY=$(date -u +%Y%m%d)
+      IDOWN=$( ( std_lock_fd 9 mc-attempts || exit $?
+        grep -qxF "identityalert $SLUG $MC_IDENTITY_WORD $IDDAY" "$MC_ATTEMPTS" 2>/dev/null && exit 0
+        echo "identityalert $SLUG $MC_IDENTITY_WORD $IDDAY" >> "$MC_ATTEMPTS"; printf 1
+      ) 9>>"$MC_ATTEMPTS.lock" 2>/dev/null )
+      if [ "$IDOWN" = 1 ]; then
+        mc_alert "$KEY" WAIT_CI "IDENTITY_NOT_PERMITTED $SLUG $MC_IDENTITY_WORD — add it to repos/$SLUG/branches/$BASEREF/protection/restrictions (a repo admin; this box cannot). Every approved PR on $SLUG is held until then: $URL"
+      fi
+    fi
+  fi
   # <<< identity block
   MC_FLAKE=""; MC_CI_FLAKE=0; MC_FLAKE_RUNG=0; MC_CI_TIMEOUT_FIRING=0; MC_CI_TIMEOUT_CHECK=""; MC_CI_TIMEOUT_T=""; CIT_RUNS_LEFT=""; CIT_SKIP_RUNG=0
   if [ "$MC_IDENTITY_BLOCKED" != 1 ] && [ "$MSTATE" != DIRTY ] && [ "$MGABLE" != CONFLICTING ]; then
@@ -50,19 +64,3 @@
   if [ "$QUEUE" = 1 ]; then
     case "$PROVIDER" in
       github)
-        # From the list when gh gave us the field; otherwise ONE read per PR,
-        # and only for a PR in a merge state where the queue can be holding it
-        # (inq_matters). Asking it for every open PR on the repo was one API
-        # call per PR per tick to learn `false` about a DIRTY head.
-        if [ "$INQ_IN_LIST" = 1 ]; then [ "${RAWINQ:-false}" = true ] && MC_INQUEUE=1
-        # NO LIST FIELD AND NO REST FIELD EITHER (BH-784): a row THIS conductor
-        # put in QUEUED stays queued. mc_inqueue now answers `unknown` -> false
-        # for a native-queue PR, so without this the row would classify READY and
-        # be re-enqueued every tick — two strikes and the PR is BLOCKED_AGENT for
-        # a queue that was holding it correctly. The opposite error (a genuinely
-        # ejected PR sitting QUEUED until the settle pass or a hand moves it) is
-        # the cheaper one, and neither arises on a gh that carries the field —
-        # 2.97 does, so this is the shim path only. Also one read fewer.
-        elif [ "${PREV:-}" = QUEUED ]; then MC_INQUEUE=1
-        elif inq_matters "$MSTATE" "${PREV:-}"; then mc_inqueue "$URL" && MC_INQUEUE=1; fi ;;
-      mergify)

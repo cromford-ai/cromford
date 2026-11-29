@@ -22,22 +22,26 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/;
 const GROUP_CAP = 500;
 const ROWS_MAX = 500;
 const ROWS_DEFAULT = 200;
+// BH-10694: the most per-run groups one store may answer for per=run_id. The
+// settings row cost_breakdown.per_run_cap is the knob; this is its fallback.
+const PER_RUN_CAP_KEY = "cost_breakdown.per_run_cap";
+const PER_RUN_CAP_DEFAULT = 20000;
 
 // The aggregate columns. One line of literals, so the sql-command-injection
 // check can vouch for every use (its shape (a), BH-4501).
-const AGG_COLS = ["COUNT(*) AS calls", "SUM(cost_usd) AS usd", "SUM(CASE WHEN billing_mode='metered' THEN COALESCE(cost_usd,0) ELSE 0 END) AS cash_usd", "SUM(CASE WHEN billing_mode='subscription' THEN COALESCE(cost_usd,0) ELSE 0 END) AS equiv_usd", "SUM(cost_usd IS NULL) AS unpriced_calls"];
+const AGG_COLS = ["COUNT(*) AS calls", "SUM(cost_usd) AS usd", "SUM(CASE WHEN billing_mode='metered' THEN COALESCE(cost_usd,0) ELSE 0 END) AS cash_usd", "SUM(CASE WHEN billing_mode='subscription' THEN COALESCE(cost_usd,0) ELSE 0 END) AS equiv_usd", "SUM(cost_usd IS NULL) AS unpriced_calls", "SUM(input_toks) AS input_toks", "SUM(output_toks) AS output_toks", "SUM(cache_read) AS cache_read", "SUM(cache_write) AS cache_write"];
 // For the ticket grouping the bare run_id/job_id/project come from the row
 // holding MAX(ts): SQLite's documented bare-column rule for a query with
 // exactly one min()/max() aggregate (D1 is SQLite). That is what lets a
 // ticket link to its newest build or job.
 const LAST_COLS = ", run_id AS last_run_id, job_id AS last_job_id, project AS last_project";
 // How two stores' AGG_COLS rows combine (lib/archive-read.js mergeAggregate).
-const AGG_SPEC = { calls: "sum", usd: "sum", cash_usd: "sum", equiv_usd: "sum", unpriced_calls: "sum" };
+const AGG_SPEC = { calls: "sum", usd: "sum", cash_usd: "sum", equiv_usd: "sum", unpriced_calls: "sum", input_toks: "sum", output_toks: "sum", cache_read: "sum", cache_write: "sum" };
 const desc = (a, b) => (a < b ? 1 : a > b ? -1 : 0);
 // SQLite's ORDER BY for TEXT: NULL first, then by code unit.
 const asc = (a, b) => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
 
-// statements(q, since, until, group, limit) — the three reads and their binds.
+// statements(q, since, until, group, limit, perCap) — the four reads and their binds.
 // The SQL text is literals only: each filter clause and each grouped column is
 // a literal picked by a switch on a DIMS key (`group` is checked against DIMS
 // before this runs). Every value the caller sends is an anonymous `?` bind, in
@@ -47,8 +51,10 @@ const asc = (a, b) => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? 
 // drills down through exactly that clause. `total` is a second statement, so
 // the total is exact even when the groups are capped. No comment line may sit
 // between `where = []` and its last use: the check reads comment lines as
-// unseen lines and stops vouching for the array.
-function statements(q, since, until, group, limit) {
+// unseen lines and stops vouching for the array. `perRun` (BH-10694) is one
+// row per project, stage and run_id; perRunSummary turns the merged rows into
+// one row per project and stage.
+function statements(q, since, until, group, limit, perCap) {
   const binds = [since, until];
   const where = [];
   where.push("ts >= ?", "ts <= ?");
@@ -89,7 +95,66 @@ function statements(q, since, until, group, limit) {
       binds: [...binds, GROUP_CAP],
     },
     total: { sql: `SELECT ${AGG_COLS.join(", ")} FROM cost_rows WHERE ${where.join(" AND ")}`, binds },
+    perRun: {
+      sql: `SELECT NULLIF(TRIM(project),'') AS project, NULLIF(TRIM(stage),'') AS stage, NULLIF(TRIM(run_id),'') AS run_id, COUNT(*) AS calls, SUM(input_toks) AS input_toks, MAX(ts) AS last_ts FROM cost_rows WHERE ${where.join(" AND ")} GROUP BY 1, 2, 3 LIMIT ?`,
+      binds: [...binds, perCap],
+    },
   };
+}
+
+// ── Tokens per run (BH-10694) ─────────────────────────────────────────────
+// perRunSummary(rows) — the pure half of per=run_id. `rows` are the per-run
+// rows AFTER the hot and archive answers merged (a run split over both stores
+// is one row), so each median is a median of whole runs, never of store sums.
+// Out: one row per project and stage.
+//   runs            keyed runs (run_id not NULL, '' or blank).
+//   runs_unkeyed    the CALLS with no run_id: they cannot form a run, so they
+//                   are counted, not dropped, and are in no median.
+//   runs_no_tokens  keyed runs whose input_toks are all NULL. They count in
+//                   runs and calls_p50, never in the token median (absent is
+//                   not zero).
+//   input_toks_p50, calls_p50  the median: the middle value, or the mean of
+//                   the two middle values rounded to an integer. n = 0: null.
+//   input_toks_p90  nearest rank: the sorted value at ceil(0.9 * n) - 1.
+//   input_toks, calls  the sums over every row of the group, unkeyed included.
+// Sorted by input_toks_p50 desc (null last), then project, then stage.
+const median = (v) => (v.length === 0 ? null : v.length % 2
+  ? v[(v.length - 1) / 2] : Math.round((v[v.length / 2 - 1] + v[v.length / 2]) / 2));
+const nearestRank = (v, p) => (v.length === 0 ? null : v[Math.ceil(p * v.length) - 1]);
+export function perRunSummary(rows) {
+  const by = new Map();
+  for (const r of rows || []) {
+    const project = r.project ?? null, stage = r.stage ?? null;
+    const k = JSON.stringify([project, stage]);
+    if (!by.has(k)) by.set(k, { project, stage, toks: [], calls: [], unkeyed: 0, noTok: 0, inSum: null, callSum: 0 });
+    const g = by.get(k);
+    const calls = Number(r.calls) || 0;
+    const tok = r.input_toks === null || r.input_toks === undefined ? null : Number(r.input_toks);
+    g.callSum += calls;
+    if (tok !== null) g.inSum = (g.inSum ?? 0) + tok;
+    if (r.run_id === null || r.run_id === undefined) { g.unkeyed += calls; continue; }
+    g.calls.push(calls);
+    if (tok === null) g.noTok += 1;
+    else g.toks.push(tok);
+  }
+  const num = (a, b) => a - b;
+  return [...by.values()].map((g) => {
+    const toks = g.toks.sort(num), calls = g.calls.sort(num);
+    return {
+      project: g.project, stage: g.stage, runs: calls.length, runs_unkeyed: g.unkeyed, runs_no_tokens: g.noTok,
+      input_toks_p50: median(toks), input_toks_p90: nearestRank(toks, 0.9), calls_p50: median(calls),
+      input_toks: g.inSum, calls: g.callSum,
+    };
+  }).sort((a, b) => (a.input_toks_p50 === b.input_toks_p50 ? 0 : a.input_toks_p50 === null ? 1 : b.input_toks_p50 === null ? -1 : b.input_toks_p50 - a.input_toks_p50)
+    || asc(a.project, b.project) || asc(a.stage, b.stage));
+}
+
+// The cap knob, from the memoized settings snapshot. Not a positive integer:
+// the fallback PER_RUN_CAP_DEFAULT (the row is cost_breakdown.per_run_cap).
+async function perRunCap(env) {
+  const row = (await settingsRows(env)).byKey.get(PER_RUN_CAP_KEY);
+  const v = row ? String(row.value).trim() : "";
+  return /^[1-9]\d{0,8}$/.test(v) ? Number(v) : PER_RUN_CAP_DEFAULT;
 }
 
 // ── The day's CASH line (BH-9068) ─────────────────────────────────────────
@@ -240,7 +305,16 @@ export const routes = [
       if (!ISO_RE.test(since)) return json(400, { error: "since must be an ISO UTC timestamp" });
       if (!ISO_RE.test(until)) return json(400, { error: "until must be an ISO UTC timestamp" });
 
-      const groupRaw = str(q.get("group"), 64) || "project";
+      // per=run_id (BH-10694): exact match only; it groups by project,stage.
+      const perRun = q.has("per");
+      if (perRun) {
+        if (q.get("per") !== "run_id") return json(400, { error: "per must be run_id" });
+        if (q.has("group") && q.get("group") !== "project,stage") {
+          return json(400, { error: "per=run_id groups by project,stage" });
+        }
+      }
+
+      const groupRaw = perRun ? "project,stage" : str(q.get("group"), 64) || "project";
       const rowsMode = groupRaw === "rows";
       const group = rowsMode ? [] : groupRaw.split(",");
       if (!rowsMode) {
@@ -259,10 +333,32 @@ export const routes = [
         }
       }
 
-      const st = statements(q, since, until, group, limit);
+      // The cap is a bind of the per-run read, so the settings read comes first.
+      const perCap = perRun ? await perRunCap(env) : PER_RUN_CAP_DEFAULT;
+      const st = statements(q, since, until, group, limit, perCap);
       const { filters } = st;
 
       await ensureColumns(env, "cost_rows");
+
+      if (perRun) {
+        // Each store groups its own rows by run; the runs merge here, and only
+        // then are the medians taken. A row in both stores counts twice in a
+        // sum, as in the default branch: an aggregate cannot dedupe.
+        const h = await readHistory(env, { table: "cost_rows", since, now: t, hot: st.perRun });
+        const hotRows = h.hot.results || [], archRows = h.archive && (h.archive.results || []);
+        const merged = mergeGroups(hotRows, archRows, {
+          by: ["project", "stage", "run_id"], spec: { calls: "sum", input_toks: "sum", last_ts: "max" },
+          pickBy: "last_ts", limit: perCap,
+          compare: (a, b) => asc(a.project, b.project) || asc(a.stage, b.stage) || asc(a.run_id, b.run_id),
+        });
+        const groups = perRunSummary(merged.rows);
+        const total = { runs: 0, runs_unkeyed: 0, runs_no_tokens: 0, calls: 0 };
+        for (const g of groups) for (const k of Object.keys(total)) total[k] += g[k];
+        return json(200, {
+          since, until, per: "run_id", group, filters, groups, total,
+          truncated: merged.truncated, archive: h.state, as_of: t,
+        });
+      }
 
       // A range older than the hot store reads the archive too (BH-6779); a
       // row in both stores (box, row_hash) appears once.
@@ -304,6 +400,9 @@ export const routes = [
           usd: total.usd ?? null,
           cash_usd: total.cash_usd ?? 0, equiv_usd: total.equiv_usd ?? 0,
           calls: total.calls ?? 0, unpriced_calls: total.unpriced_calls ?? 0,
+          // A NULL token sum stays null: no row in the window reported tokens.
+          input_toks: total.input_toks ?? null, output_toks: total.output_toks ?? null,
+          cache_read: total.cache_read ?? null, cache_write: total.cache_write ?? null,
         },
         groups, truncated: merged.truncated, archive, as_of: t,
         ...(cash ? { cash } : {}),

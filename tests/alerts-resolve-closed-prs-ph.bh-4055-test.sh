@@ -14,6 +14,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/alerts-resolve-closed-prs-ph.bh-4055-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -43,10 +44,8 @@ case "\$url" in
   *) echo '{}' ;;
 esac
 STUB
-cat > "$T/stub/gh" <<STUB
-#!/bin/bash
-echo "\$*" >> "$T/gh.log"; exit 1
-STUB
+ghfake_install "$T/stub/gh" --log "${T}/gh.log"
+ghfake_route "$T/stub/gh" '*' --rc 1
 chmod +x "$T/stub/curl" "$T/stub/gh"
 
 # The leadunqueued line exactly as bin/pipeline-health.sh section 13d words it.

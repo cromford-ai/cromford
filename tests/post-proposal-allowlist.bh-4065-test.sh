@@ -22,6 +22,7 @@
 # Run from anywhere: tests/post-proposal-allowlist.bh-4065-test.sh (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -98,15 +99,9 @@ echo "net $URL" >> "$STUB_T/net.log"
 exit 7
 CURL
 # GitHub: every call logged; an issue create answers 201 with a number.
-cat > "$T/stub/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$STUB_T/gh.calls"
-case "$*" in
-  *"-X POST repos/"*"/issues"*)
-    printf 'HTTP/2.0 201 Created\r\n\r\n{"number":77,"html_url":"https://github.com/x/y/issues/77"}\n' ;;
-  *) printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n' ;;
-esac
-SH
+ghfake_install "$T/stub/gh" --log '${STUB_T}/gh.calls'
+ghfake_route "$T/stub/gh" '*"-X POST repos/"*"/issues"*' --printf 'HTTP/2.0 201 Created\r\n\r\n{"number":77,"html_url":"https://github.com/x/y/issues/77"}\n'
+ghfake_route "$T/stub/gh" '*' --printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n'
 chmod +x "$T/stub/curl" "$T/stub/gh"
 export STUB_T="$T"
 

@@ -43,6 +43,7 @@
 # (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # BH-3223: scratch.sh blanks JOBS_URL; this suite's fake curl answers a worker URL.
 export JOBS_URL=https://jobs.invalid
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
@@ -217,25 +218,14 @@ B6="$T/h/builds/demo-os-TK-61-202609190001"; mkdir -p "$B6"
 echo "PR_CREATED https://github.com/example-org/demo-os/pull/61" > "$B6/RESULT"
 printf 'findings\nTIER: 2\nVERDICT: APPROVE\n' > "$B6/review.md"
 echo "$H1" > "$B6/reviewed-sha"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"pr merge"*|*"push"*|*"pr comment"*|*"issue close"*|*"issue comment"*|*"pr review"*|*"pr edit"*|*"api -X PATCH"*)
-    echo "WRITE VERB IN OBSERVE MODE: \$*" >> "$T/gh-writes.txt"; exit 1 ;;
-  *"pr list -R example-org/demo-os --state open"*)
-    echo '[{"number":61,"url":"https://github.com/example-org/demo-os/pull/61","headRefOid":"$H1","headRefName":"ticket/TK-61","isDraft":false,"mergeStateStatus":"BLOCKED","mergeable":"MERGEABLE","state":"OPEN","labels":[],"baseRefName":"main"}]' ;;
-  *"pr list"*) echo "[]" ;;
-  # The flake read and the CI read ask the same URL and differ only in their -q
-  # (mc_ci_flake_runs selects cancelled/timed_out). No flake here: this PR is
-  # BLOCKED with every run it has green, which is the identity shape today.
-  *'select(.s == "completed"'*) echo "" ;;
-  *"actions/runs?head_sha=$H1"*) printf 'completed|success\n' ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"push"*|*"pr comment"*|*"issue close"*|*"issue comment"*|*"pr review"*|*"pr edit"*|*"api -X PATCH"*' --log "${T}/gh-writes.txt" 'WRITE VERB IN OBSERVE MODE: %s\n' --rc 1
+ghfake_route "$T/fakebin/gh" '*"pr list -R example-org/demo-os --state open"*' --out "[{\"number\":61,\"url\":\"https://github.com/example-org/demo-os/pull/61\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/TK-61\",\"isDraft\":false,\"mergeStateStatus\":\"BLOCKED\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\",\"labels\":[],\"baseRefName\":\"main\"}]"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*'\''select(.s == "completed"'\''*' --out ''
+ghfake_route "$T/fakebin/gh" "*\"actions/runs?head_sha=${H1}\"*" --printf 'completed|success\n'
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 # Everything the tick asks the worker still 404s (the fail-open direction the
 # rest of this suite relies on) EXCEPT the two held-page verbs BH-1201 added:
 # under observe the conductor now HOLDS its two age pages instead of sending

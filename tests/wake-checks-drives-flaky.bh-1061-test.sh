@@ -9,6 +9,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/wake-checks-drives-flaky.bh-1061-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/wake-claim-stub.sh" || exit 1
 PASS=0; FAIL=0
@@ -84,12 +85,8 @@ echo "$*" >> "$HARNESS/calls/ssh"
 SH
 chmod +x "$T/bin/ssh"
 
-cat > "$T/bin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$HARNESS/calls/gh"
-echo '[]'
-SH
-chmod +x "$T/bin/gh"
+ghfake_install "$T/bin/gh" --log '${HARNESS}/calls/gh'
+ghfake_route "$T/bin/gh" '*' --out '[]'
 
 cat > "$T/bin/setsid" <<'SH'
 #!/bin/bash
@@ -189,12 +186,8 @@ old=$(date +%s); before=$old; printf '%s' "$(( old - 3600 ))" > "$T/state/wake-r
 mkdir -p "$T/fleet.conf.stub"
 printf 'project-3 example-org/project-3 https://project-3.example /api/board 2 box-project-3-2\n' > "$T/fleet.conf"
 # Make a fake gh that records calls and a fake fleet-conf.
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$HARNESS/calls/gh-api"
-echo '[]'
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${HARNESS}/calls/gh-api'
+ghfake_route "$T/fakebin/gh" '*' --out '[]'
 cat > "$T/fakebin/fleet-conf.sh" <<'SH'
 #!/bin/bash
 [ "$1" = "--projects" ] && { echo project-3; exit 0; }
@@ -216,12 +209,8 @@ touch "$T/flags/wake-lanes-flaky"
 mkdir -p "$T/state/wake-ran" "$T/logs"
 old=$(date +%s); before=$old; printf '%s' "$(( old - 3600 ))" > "$T/state/wake-ran/flaky-detect-project-3"
 printf 'project-3 example-org/project-3 https://project-3.example /api/board 2 box-project-3-2\n' > "$T/fleet.conf"
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$HARNESS/calls/gh-api"
-echo '[]'
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${HARNESS}/calls/gh-api'
+ghfake_route "$T/fakebin/gh" '*' --out '[]'
 cat > "$T/fakebin/fleet-conf.sh" <<'SH'
 #!/bin/bash
 [ "$1" = "--projects" ] && { echo project-3; exit 0; }

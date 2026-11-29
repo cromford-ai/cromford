@@ -33,6 +33,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/pool-rebase-result-row.bh-7656-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -213,12 +214,8 @@ printf '#!/bin/bash\nexit 0\n'            > "$T/fakebin/sleep"
 printf '#!/bin/bash\nshift; exec "$@"\n'  > "$T/fakebin/timeout"
 printf '#!/bin/bash\necho "ssh $*" >> "$SSH_SINK"\nexit 0\n' > "$T/fakebin/ssh"
 printf '#!/bin/bash\necho "scp $*" >> "$SSH_SINK"\nexit 0\n' > "$T/fakebin/scp"
-cat > "$T/fakebin/gh" <<'STUB'
-#!/bin/bash
-echo "gh $*" >> "$GH_SINK"
-printf 'HTTP/2.0 200 OK\n\n{"state":"open","merged_at":null}\n'
-exit 0
-STUB
+ghfake_install "$T/fakebin/gh" --log '${GH_SINK}' --log-format 'gh %s\n'
+ghfake_route "$T/fakebin/gh" '*' --printf 'HTTP/2.0 200 OK\n\n{"state":"open","merged_at":null}\n' --rc 0
 # The machine: listed in $MSTATE_FIX; ssh answers the RESULT fixture only when
 # it is non-empty (a stopped machine answers nothing). Every argv recorded.
 cat > "$T/fakebin/fly" <<'STUB'

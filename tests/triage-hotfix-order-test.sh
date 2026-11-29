@@ -59,7 +59,7 @@ done
 # — without these the RT_STAGE loop hits its own "TRIAGE STAGE MISSING" refusal
 # for every stage and the tick renders no prompt at all, exactly like a box
 # whose bin/ half-synced.
-mkdir -p "$H/bin/lib/rt"; for s in "$DIR"/bin/lib/rt/*.sh; do sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"; done
+mkdir -p "$H/bin/lib/rt"; for rtf in "$DIR"/bin/lib/rt/*.sh; do sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"; done
 # THE CONTROL SCRIPT: main's copy of the same file, repointed the same way. It
 # is what "byte-identical to today's prompt" is measured against — a control
 # built from the branch under test could only ever prove the feature agrees

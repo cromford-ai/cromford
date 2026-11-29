@@ -1,0 +1,11 @@
+{
+  "env": "DAILY_DIGEST_TOKENS_WEEKDAY",
+  "read_in": "bin/daily-digest.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 7,
+  "zero_means": "off",
+  "note": "BH-10694: the UTC weekday of the digest day (1 = Monday .. 7 = Sunday, date +%u) on which the digest adds the table 'Input tokens per run, 7 days' (median input tokens per run per project and stage, against the 7 days before), read through GET /api/metrics/cost-breakdown?per=run_id. 0 = off. Read by bin/daily-digest.sh as ${DAILY_DIGEST_TOKENS_WEEKDAY:-1}; outside 0..7 is one warn line and the default.",
+  "settable": true
+}

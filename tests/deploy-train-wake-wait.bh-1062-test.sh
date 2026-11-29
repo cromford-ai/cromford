@@ -12,6 +12,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/deploy-train-wake-wait.bh-1062-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 export HARNESS="$T" TRAIN_POLLS=3 TRAIN_POLL_SECS=6
 PASS=0; FAIL=0
@@ -45,10 +46,8 @@ case "$*" in
   *)      date +%s.%N >> "$HARNESS/calls/version"; printf '{"sha":"%s"}' "$(cat "$HARNESS/live")" ;;
 esac
 SH
-cat > "$T/bin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$HARNESS/calls/gh"; echo "https://github.com/org/repo/pull/1"
-SH
+ghfake_install "$T/bin/gh" --log '${HARNESS}/calls/gh'
+ghfake_route "$T/bin/gh" '*' --out https://github.com/org/repo/pull/1
 # flock is Linux-only; the train's slot lock is not under test here.
 cat > "$T/bin/flock" <<'SH'
 #!/bin/bash

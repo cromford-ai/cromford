@@ -30,6 +30,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/onboard-run-box.bh-7975-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT="$DIR/bin/onboard-run.sh"
 PASS=0; FAIL=0
@@ -165,10 +166,8 @@ S
 #!/bin/bash
 echo not-the-box
 S
-  cat > "$T/stub/gh" <<'S'
-#!/bin/bash
-exit 0
-S
+  ghfake_install "$T/stub/gh"
+  ghfake_route "$T/stub/gh" '*' --rc 0
   printf '#!/bin/bash\nexit 0\n' > "$T/stub/obx-sleep"
   chmod +x "$H/bin/"*.sh "$T/stub/"*
   : > "$T/srv.log"; : > "$T/srv.port"; : > "$T/r5.alerts"; : > "$T/r5.ssh"; : > "$T/r5.reg"

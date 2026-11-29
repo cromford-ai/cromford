@@ -147,7 +147,7 @@ case_root k
 OUT=$(HARNESS="$root" PRR_COUNT_NOW=$NOW "$CHK" --all 2>&1); RC=$?
 # The lane list is the knob files on this tree (7 at the ticket, 12 since
 # BH-10157, BH-10158 and BH-10218 added gh_source lanes).
-NL=$(find "$DIR/catalog/lanes.d" -path '*.knobs.d/GH_SOURCE.json' | wc -l)
+NL=$(shopt -s globstar dotglob nullglob; for p in "$DIR"/catalog/lanes.d/**/*.knobs.d/GH_SOURCE.json; do printf '%s\n' "$p"; done | wc -l)
 [ "$NL" -ge 7 ] && ok || bad "--all: want 7 or more GH_SOURCE knob files, got $NL"
 [ "$(grep -c 'NOT READY' <<<"$OUT")" = "$NL" ] && ok || bad "--all: want $NL lane lines: $OUT"
 for l in dequeue-watch main-red-pr-pair merge-conductor pipeline-health pr-state-reconcile tickets-snapshot-push wake-loop; do

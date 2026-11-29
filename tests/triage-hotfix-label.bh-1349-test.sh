@@ -64,8 +64,8 @@ for s in run-triage.sh triage-shard.sh; do
   chmod +x "$H/bin/$s"
 done
 # bin/run-triage.sh's stage bodies (BH-479) live in bin/lib/rt/*.sh, not inline.
-for s in "$DIR"/bin/lib/rt/*.sh; do
-  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"
+for rtf in "$DIR"/bin/lib/rt/*.sh; do
+  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"
 done
 # the real decision-makers — stubbing any of these would test the stub
 cp "$DIR/bin/lib/triage-shards-lib.sh" "$DIR/bin/lib/hotfix-lib.sh" "$DIR/bin/lib/gh-budget.sh" \

@@ -19,6 +19,7 @@
 # Run from anywhere: tests/triage-signal.bh-2604-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE BH-6052: the day stamp below is read by the code and again here; never straddle 00:00Z.
 . "$(dirname "$0")/lib/day-boundary.sh" || exit 1
 clear_boundary 86400 78 || exit 1
@@ -145,8 +146,8 @@ for p in project-5 project-1; do echo "SOP for $p. Fetch the thread. Do the work
 for s in run-triage.sh triage-shard.sh lane-alert.sh; do
   sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" -e "s|/root/orchestrator|$T/orc|g" "$DIR/bin/$s" > "$H/bin/$s"; chmod +x "$H/bin/$s"
 done
-for s in "$DIR"/bin/lib/rt/*.sh; do
-  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$s" > "$H/bin/lib/rt/$(basename "$s")"
+for rtf in "$DIR"/bin/lib/rt/*.sh; do
+  sed -e "s|/root/harness|$H|g" -e "s|/root/repos|$T/repos|g" "$rtf" > "$H/bin/lib/rt/$(basename "$rtf")"
 done
 cp "$DIR/bin/lib/triage-shards-lib.sh" "$H/bin/lib/triage-shards-lib.sh"
 cp "$SIGLIB" "$H/bin/lib/triage-signal.sh"
@@ -198,14 +199,9 @@ STUB
 chmod +x "$H/bin/gate-diff.sh"
 printf '#!/bin/sh\nexit 0\n' > "$H/bin/unblocked-children.sh"; chmod +x "$H/bin/unblocked-children.sh"
 printf '#!/bin/sh\necho "CONTRACT: end with DECISION lines."\n' > "$H/bin/triage-contract.sh"; chmod +x "$H/bin/triage-contract.sh"
-cat > "$H/bin/gh" <<'STUB'
-#!/bin/bash
-case "$*" in
-  *rate_limit*) echo '{"resources":{"core":{"remaining":4000,"limit":5000,"reset":0},"graphql":{"remaining":4000,"limit":5000,"reset":0}}}'; exit 0 ;;
-esac
-exit 1
-STUB
-chmod +x "$H/bin/gh"
+ghfake_install "$H/bin/gh" --then-rc 1
+ghfake_route "$H/bin/gh" '*rate_limit*' --out '{"resources":{"core":{"remaining":4000,"limit":5000,"reset":0},"graphql":{"remaining":4000,"limit":5000,"reset":0}}}' --rc 0
+ghfake_route "$H/bin/gh" '*'
 cat > "$H/bin/agent-call.sh" <<'STUB'
 #!/bin/bash
 D="${CALLDIR:?}"

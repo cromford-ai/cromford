@@ -14,6 +14,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/wake-classes-hook.bh-1034-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/wake-claim-stub.sh" || exit 1
 PASS=0; FAIL=0
@@ -110,11 +111,8 @@ cat > "$T/bin/crontab" <<'SH'
 cat "$HARNESS/crontab.out"
 SH
 # gh: no closed issues, no unblocked children.
-cat > "$T/bin/gh" <<'SH'
-#!/bin/bash
-echo "$*" >> "$HARNESS/calls/gh"
-echo '[]'
-SH
+ghfake_install "$T/bin/gh" --log '${HARNESS}/calls/gh'
+ghfake_route "$T/bin/gh" '*' --out '[]'
 cat > "$T/bin/setsid" <<'SH'
 #!/bin/bash
 exec "$@"

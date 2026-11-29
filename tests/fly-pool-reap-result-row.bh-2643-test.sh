@@ -15,6 +15,7 @@
 # from that one value so the suite does not flake on calendar drift.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
@@ -45,10 +46,8 @@ printf '#!/bin/bash\nmkdir -p "$2"; : > "$2/global.env"; : > "$2/$1.env"; exit 0
 printf '#!/bin/bash\nshift; exec "$@"\n' > "$T/fakebin/timeout"
 printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/flock"
 printf '#!/bin/bash\nexit 0\n' > "$T/fakebin/sleep"
-cat > "$T/fakebin/gh" <<'GH'
-#!/bin/bash
-exit 0
-GH
+ghfake_install "$T/fakebin/gh"
+ghfake_route "$T/fakebin/gh" '*' --rc 0
 chmod +x "$H/bin/beat.sh" "$H/bin/result-prefix-ok.sh" "$H/bin/fly-envbundle.sh" "$T/fakebin"/*
 
 # Fly: m1 is listed STOPPED; ssh reaches nothing (a stopped machine); every
