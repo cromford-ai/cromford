@@ -22,7 +22,7 @@
 #                     builds, or no LOCKS_URL / LOCKS_TOKEN.
 #   any other rc      spawn with one line. An outage or an unknown answer is
 #                     never a skip: a lock-service blip must not stop the pool.
-#   an RB-*/RR-*/LR-*/CP-*/FXR-* key, or no tl_acquire to load: spawn.
+#   an RB-*/RR-*/LR-*/CP-*/OG-*/FXR-* key, or no tl_acquire to load: spawn.
 #
 # pool_bundle_token_fp <global.env> — the first 8 hex of the sha256 of the
 # value of the LAST CLAUDE_CODE_OAUTH_TOKEN line (the builder sources the file,
@@ -36,7 +36,7 @@
 pool_ticket_lock_gate() {
   local key="${1:-}" r st holder rc=0
   [ -n "$key" ] || return 0
-  case "$key" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) return 0 ;; esac
+  case "$key" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) return 0 ;; esac
   r="${HARNESS:-${H:-}}"
   if ! command -v tl_acquire >/dev/null 2>&1 && [ -n "$r" ] && [ -r "$r/bin/lib/ticket-lock.sh" ]; then
     # shellcheck source=bin/lib/ticket-lock.sh

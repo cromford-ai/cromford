@@ -1,0 +1,9 @@
+{
+  "env": "DISK_CLEAN_PCT",
+  "type": "int",
+  "default": null,
+  "zero_means": null,
+  "read_in": "bin/disk-clean.sh",
+  "note": "BH-10264: a test seam. When set, bin/disk-clean.sh and bin/disk-clean-full.sh read this root disk % instead of df, so a test can simulate a full disk. Registered so it is visible; NOT settable from the control plane, and production never sets it.",
+  "settable": false
+}

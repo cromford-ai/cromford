@@ -708,7 +708,7 @@ review_one() {
   local capr="" capo capf ctitle clabels
   local resets mreset since f what fields="" bfp bchg rsn gpaid bmode="" bline="" ldp_rc="" dbytes ldp_why nprod ldp_mode ldp_find
   local lunread=0 lspent=""
-  local lpv=0 lpk="" lprc imode="" imodel ire ckl imm wlnotes="" rlcap="" rlgl=0 rlgo bires="" bimode=off birw=0 biline=""
+  local lpv=0 lpk="" lprc imode="" imodel ire ckl imm wlnotes="" rlcap="" rlgl=0 rlgo bires="" bimode=off birw=0 biline="" biwhy=""
   local dpres="" dpmode=off dprw=0 dpline=""
   # BH-5873: the mode the gates chose (full|delta|replay). Nothing reads it yet;
   # child 2 of #5870 (delta and replay) does.
@@ -1589,9 +1589,9 @@ review_one() {
   bires=""; bimode=off; birw=0; printf '%s\n' "$body" > "$WT.bibody"
   command -v bi_review >/dev/null 2>&1 && read -r bires bimode birw < <(bi_review "$repo" "$pr" "$sha" "$project" "$WT" \
     "$base" "$dsn" "$title" "$out" "$((DEADLINE - SECONDS))" "$WT.issue" "$WT.bibody")
-  bires="${bires:-skipped:nolib}"; log "$key: break-it: $bires (mode ${bimode:-off})"
+  bires="${bires:-skipped:nolib}"; command -v lr_bi_why >/dev/null 2>&1 && biwhy=$(lr_bi_why "$bires" "$WT.bi"); log "$key: break-it: $bires (mode ${bimode:-off}${biwhy:+, why $biwhy})"
   [ "$birw" = 1 ] && verdict=$(lr_verdict "$out")
-  case "$bires" in skipped:*) ;; *) biline="- break-it (BH-6970): $bires (mode $bimode)"$'\n' ;; esac
+  case "$bires" in skipped:*) ;; *) biline="- break-it (BH-6970): $bires (mode $bimode${biwhy:+; why: $biwhy})"$'\n' ;; esac
   # <<< break-it
   # BH-7123: the review level cap, after the re-review downgrade and before the
   # outcome cap (BH-8338: an INCONCLUSIVE claim adds a NOTE below, or a BLOCK

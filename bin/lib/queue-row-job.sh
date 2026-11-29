@@ -33,7 +33,7 @@
 queue_row_job_file() {
   local project="${1:-}" dest="${2:-}" key="${3:-}" ticket="${4:-}" attempt="${5:-}" meta="${6:-}"
   local h="${HARNESS:-/root/harness}" tag="${QRJ_TAG:-fly-dispatch/${1:-}}"
-  local ts def sb hf fs rb bad bf bv dth tmp brs cb kd rr="" lr="" cp="" fx="" st="" cbr=""
+  local ts def sb hf fs rb bad bf bv dth tmp brs cb kd rr="" lr="" cp="" fx="" og="" st="" cbr=""
   [ -n "$project" ] && [ -n "$dest" ] && [ -n "$key" ] || return 1
   ts=$(date -u '+%Y-%m-%d %H:%M:%SZ')
   case "${ticket:-}" in -) ticket="" ;; esac
@@ -144,6 +144,15 @@ queue_row_job_file() {
     console_preview:*)    _qrj_cp_refuse "$project" "$key" key "$h" "$tag"; return 3 ;;
     *:CP-*)               _qrj_cp_refuse "$project" "$key" kind "$h" "$tag"; return 3 ;;
   esac
+  # `onboard_gate` (BH-10544): the onboarding builder gate of one project,
+  # `OG-<yyyymmddhhmmss>`, queued by bin/onboard-canary.sh. The same both-ways
+  # rule: the meta on another key, or an OG- key without it (no meta, or any
+  # other kind), would be dispatched as an ordinary build.
+  case "$kd:$key" in
+    onboard_gate:OG-*) og=$(_qrj_onboard_gate "$meta" "$key") || { _qrj_og_refuse "$project" "$key" "$og" "$h" "$tag"; return 3; } ;;
+    onboard_gate:*)    _qrj_og_refuse "$project" "$key" key "$h" "$tag"; return 3 ;;
+    *:OG-*)            _qrj_og_refuse "$project" "$key" kind "$h" "$tag"; return 3 ;;
+  esac
   if [ "$kd" = rebase ]; then
     rb=$(printf '%s' "$meta" | jq -c 'select(type=="object") | if (.rebase|type)=="object" then (.rebase + {kind:"rebase"}) else . end' 2>/dev/null)
     bad=""
@@ -182,7 +191,7 @@ queue_row_job_file() {
   tmp="$(dirname "$dest")/.$(basename "$dest").db"
   jq -nc --arg t "$ticket" --arg k "$key" --argjson a "$attempt" --argjson d "$def" \
      --arg ts "$ts" --arg sb "${sb:-}" --arg hf "${hf:-false}" --arg rb "${rb:-}" \
-     --arg dx "${dth:-}" --arg fs "${fs:-false}" --arg rbd "${brs:-false}" --arg cb "${cb:-}" --arg rr "${rr:-}" --arg lr "${lr:-}" --arg cp "${cp:-}" --arg fx "${fx:-}" \
+     --arg dx "${dth:-}" --arg fs "${fs:-false}" --arg rbd "${brs:-false}" --arg cb "${cb:-}" --arg rr "${rr:-}" --arg lr "${lr:-}" --arg cp "${cp:-}" --arg fx "${fx:-}" --arg og "${og:-}" \
      --arg st "${st:-}" --arg cbr "${cbr:-}" \
        '{ticket_id:$t,key:$k,attempt:$a,deferrals:$d,enqueued_at:$ts,source:"db"}
         + (if $st == "" then {} else {stage:$st} end)
@@ -197,6 +206,7 @@ queue_row_job_file() {
         + (if $lr == "" then {} else {leadreview:($lr|fromjson)} end)
         + (if $cp == "" then {} else {console_preview:($cp|fromjson)} end)
         + (if $fx == "" then {} else {fixround:($fx|fromjson)} end)
+        + (if $og == "" then {} else {onboard_gate:($og|fromjson)} end)
         + (if $dx == "" then {} else {deaths:($dx|tonumber)} end)' > "$tmp" \
     && mv "$tmp" "$dest" && return 0
   rm -f "$tmp"
@@ -359,6 +369,38 @@ _qrj_cp_refuse() {
   msg="[$tag] $key: this row's console preview meta is unusable (field '$bad') — the row is closed FAILED and NO queue file was written, because a console preview row that lost its console_preview object is dispatched as an ordinary build. Fix the producer (bin/console-preview-deploy.sh fly_one)."
   [ -x "$h/bin/alert-line.sh" ] && HARNESS="$h" "$h/bin/alert-line.sh" "$msg"
   printf '%s: console preview meta rejected (field %s) — row closed failed, no queue file written\n' "$key" "'$bad'"
+}
+
+# _qrj_onboard_gate <meta> <key> — the normalised `onboard_gate` object
+#   (BH-10544), or rc 1 with the name of the first bad field on stdout. Only
+#   the documented fields are carried: `slug` owner/repo, `requested_at` epoch
+#   seconds. The key must be OG-<yyyymmddhhmmss> (14 digits). The machine body
+#   (bin/lib/onboard-gate-job.sh) reads none of them to reach git: it clones
+#   the machine's own warm clone, so the object is the row's identity.
+_qrj_onboard_gate() {
+  local m="${1:-}" key="${2:-}" o v
+  o=$(printf '%s' "$m" | jq -c 'select(type=="object")
+        | {slug:(.slug // "" | tostring), requested_at:(.requested_at // "" | tostring)}' 2>/dev/null)
+  [ -n "$o" ] || { printf 'meta'; return 1; }
+  v=$(printf '%s' "$o" | jq -r '.slug' 2>/dev/null)
+  [[ "$v" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { printf 'slug'; return 1; }
+  v=$(printf '%s' "$o" | jq -r '.requested_at' 2>/dev/null)
+  [[ "$v" =~ ^[0-9]{1,12}$ ]] || { printf 'requested_at'; return 1; }
+  [[ "$key" =~ ^OG-[0-9]{14}$ ]] || { printf 'key'; return 1; }
+  printf '%s' "$o" | jq -c '{kind:"onboard_gate"} + . + {requested_at:(.requested_at|tonumber)}' 2>/dev/null
+}
+
+# _qrj_og_refuse <project> <key> <field> <harness> <tag> — the rc 3 path for an
+#   onboard gate row: closed `failed`, ONE alert, no queue file, and the
+#   one-line `say` text on stdout. The hub (bin/onboard-canary.sh --tick) reads
+#   the failed row as `could-not-run` pool:failed and alerts it by name.
+_qrj_og_refuse() {
+  local project="$1" key="$2" bad="${3:-meta}" h="$4" tag="$5" msg
+  command -v queue_done >/dev/null 2>&1 \
+    && { queue_done "$project" "$key" failed "onboard gate meta rejected ($bad)" >/dev/null 2>&1 || true; }
+  msg="[$tag] $key: this row's onboard gate meta is unusable (field '$bad') — the row is closed FAILED and NO queue file was written, because an onboard gate row that lost its onboard_gate object is dispatched as an ordinary build. Fix the producer (bin/onboard-canary.sh bg_tick)."
+  [ -x "$h/bin/alert-line.sh" ] && HARNESS="$h" "$h/bin/alert-line.sh" "$msg"
+  printf '%s: onboard gate meta rejected (field %s) — row closed failed, no queue file written\n' "$key" "'$bad'"
 }
 
 # _qrj_fixround <meta> <key> <project> — the normalised `fixround` object

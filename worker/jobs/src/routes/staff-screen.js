@@ -28,6 +28,14 @@
 // capped at FINDINGS_MAX with `truncated` set when the cap cut the list.
 // GET /api/staff/finding?id= is one finding with every column.
 //
+// BH-9395: each listed finding also carries its seen row (seen_count,
+// first_seen_at, last_checked_at; null when it has none) and its open state
+// row (state on|off, severity, state_at = when that state began; null when no
+// state row exists yet). Still one statement: each LEFT JOIN is a primary-key
+// or unique-index lookup. The finding detail adds `states`, its state rows
+// newest first, capped by the settings row staff.finding_states_max (fallback
+// 50), with states_truncated when the cap cut the list.
+//
 // "Open" is any status outside CLOSED. A missing table answers 503 naming it
 // (d1Guarded), on every route.
 
@@ -48,6 +56,23 @@ const SOURCES = { precision: "not built: BH-5563 (#5563)" };
 const SPEND_WINDOW_DEFAULT = 7;
 const SETTING_KEYS = ["staff.archie.role", "staff.archie.accountable", "staff.spend.lane_map", "staff.spend.window_days"];
 const COLUMNS = "id, fingerprint, agent, title, source_kind, source_url, status, ticket_url, observed_at, claimed_at, updated_at";
+// Fallback of the settings row staff.finding_states_max (seeded 50).
+const STATES_MAX_DEFAULT = 50;
+const STATES_MAX_CEIL = 1000;
+// The two BH-9395 reads, exported for the EXPLAIN test (S9).
+// sql-ident-ok: COLUMNS, CLOSED_SQL and FINDINGS_MAX are module consts
+export const SCREEN_SQL = {
+  findings: `SELECT ${COLUMNS.split(", ").map((c) => `f.${c}`).join(", ")},
+               s.seen_count, s.first_seen_at, s.last_checked_at,
+               st.state, st.severity, st.opened_at AS state_at
+               FROM staff_findings f
+               LEFT JOIN staff_finding_seen s ON s.fingerprint = f.fingerprint
+               LEFT JOIN staff_finding_states st ON st.fingerprint = f.fingerprint AND st.closed_at IS NULL
+              WHERE f.agent=?1 AND f.status NOT IN (${CLOSED_SQL})
+              ORDER BY f.id DESC LIMIT ${FINDINGS_MAX + 1}`,
+  states: `SELECT id, state, severity, reason, opened_at, last_checked_at, closed_at, closed_by
+             FROM staff_finding_states WHERE fingerprint=?1 ORDER BY opened_at DESC, id DESC LIMIT ?2`,
+};
 
 // THE agent identity: the same rule as staff.js (trim, lowercase).
 const agentOf = (v) => {
@@ -68,6 +93,11 @@ async function settingsOf(env) {
   }
   return out;
 }
+// One settings row (BH-9395 finding detail): trimmed value, absent or blank -> null.
+const settingOf = async (env, key) => {
+  const row = await env.DB.prepare(`SELECT value FROM settings WHERE key=?1`).bind(key).first();
+  return row && typeof row.value === "string" && row.value.trim() !== "" ? row.value.trim() : null;
+};
 const labelsOf = (raw) => {
   try {
     const v = JSON.parse(raw);
@@ -245,12 +275,7 @@ export const routes = [
         if (known) return known;
       }
       return d1Guarded("staff_findings", async () => {
-        // sql-ident-ok: COLUMNS, CLOSED_SQL and FINDINGS_MAX are module consts
-        const { results } = await env.DB.prepare(
-          `SELECT ${COLUMNS} FROM staff_findings
-            WHERE agent=?1 AND status NOT IN (${CLOSED_SQL})
-            ORDER BY id DESC LIMIT ${FINDINGS_MAX + 1}`
-        ).bind(name).all();
+        const { results } = await env.DB.prepare(SCREEN_SQL.findings).bind(name).all();
         const list = results || [];
         return json(200, {
           agent: name, findings: list.slice(0, FINDINGS_MAX), truncated: list.length > FINDINGS_MAX, as_of: t,
@@ -268,7 +293,15 @@ export const routes = [
       return d1Guarded("staff_findings", async () => {
         const row = await env.DB.prepare(`SELECT * FROM staff_findings WHERE id=?1`).bind(Number(raw)).first();
         if (!row) return json(404, { error: "finding not found" });
-        return json(200, { finding: { ...row, ...labelsOf(row.source_labels) } });
+        const capRow = await settingOf(env, "staff.finding_states_max");
+        const n = capRow !== null && /^\d{1,4}$/.test(capRow) ? Number(capRow) : NaN;
+        const max = n >= 1 && n <= STATES_MAX_CEIL ? n : STATES_MAX_DEFAULT;
+        const { results } = await env.DB.prepare(SCREEN_SQL.states).bind(row.fingerprint, max + 1).all();
+        const states = results || [];
+        return json(200, {
+          finding: { ...row, ...labelsOf(row.source_labels) },
+          states: states.slice(0, max), states_truncated: states.length > max, states_max: max,
+        });
       });
     },
   ],

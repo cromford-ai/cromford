@@ -13,6 +13,14 @@ round is KILLED, and `tmp/state-backup.*` staging dirs, both older than
 `TMP_SCRATCH_STALE_H` hours. Stages 1-3 of the same script (npm cache, bench
 runs, stale worktrees) are untouched.
 
+Since BH-10264 stage 0 (`bin/disk-clean-full.sh`) runs FIRST: it removes the
+`node_modules` of lane worktrees idle for `WORKTREE_NODE_MODULES_STALE_D` days,
+unused Claude versions older than `TOOL_DOWNLOAD_STALE_D` days, and
+`bin/cli-update.sh` stage/aside leftovers; at `DISK_CLEAN_EMERGENCY_PCT` it also
+removes npm's `_cacache` and runs the transcripts stage live. A run that ends at
+or over `DISK_CLEAN_CRITICAL_PCT` raises one critical alert,
+`disk-clean-full-<host>`, and the next run under that line resolves it.
+
 The hourly sweep of named suite and prototype leftovers at the top of `/tmp`
 (BH-5007) is a separate lane, [tmp-sweep.md](tmp-sweep.md); `bin/box-housekeeping.sh`'s
 daily 2-day /tmp sweep is unchanged by it.
@@ -28,6 +36,7 @@ crontab-named script, a leases dir with a recent entry) gets its own
 | what | how |
 |---|---|
 | all four state stages, against a scratch harness root | `HARNESS_TEST_SANDBOX=1 bash tests/disk-clean-hygiene-test.sh` |
+| stage 0 and the critical alert, with `DISK_CLEAN_PCT` simulating a full disk | `HARNESS_TEST_SANDBOX=1 bash tests/disk-clean-full.bh-10264-test.sh` |
 | stage 8, against a real git repo with real registered brfix worktrees | `HARNESS_TEST_SANDBOX=1 bash tests/disk-clean-tmp-scratch.bh-1363-test.sh` |
 | the resolver half of the same defect (the round cleans up after itself) | `HARNESS_TEST_SANDBOX=1 bash tests/blocked-resolver-wt-cleanup.bh-1363-test.sh` |
 | the backup half (state/scratch/ stays off the box's tarball) | `HARNESS_TEST_SANDBOX=1 bash tests/state-backup-scratch-exclude.bh-1044-test.sh` |

@@ -23,7 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # No step pushes or runs git with the job token, so the checkout keeps
+      # no credential in .git/config (BH-10625).
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Syntax (bash -n on every script)
         run: |

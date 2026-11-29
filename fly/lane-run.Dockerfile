@@ -28,6 +28,7 @@
 # The credentials are Fly secrets (CLAUDE_CODE_OAUTH_TOKEN, CODEX_AUTH_JSON),
 # written to files by fly/lane-run-entrypoint.sh at boot, never baked here.
 # Base pinned by digest (BH-9209); refresh: docs/CI-IMAGES.md "Base image digests".
+# aikido-root-required (BH-10625): flyctl lives in /root/.fly/bin (bin/fly-pool.sh FLY_BIN_DIR default) and the lanes it runs use /root/harness state.
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

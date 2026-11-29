@@ -3,6 +3,20 @@
 # Fields: repo | prod | board_prefix | offset | box | tailnet_ip
 #         box may be empty (legacy rows) — callers use bin/box-for.sh, which
 #         applies the naming-convention fallback.
+#         The project fields (BH-10668, --project-fields): board_base_env
+#         board_token_env ticket_key_prefix board_ui_path requester_side
+#         self_actor short_name. Each is a `# @project-field <project> <field>
+#         <value...>` line of an ACTIVE row's project; the value is the rest of
+#         the line (self_actor may hold single spaces). Not set = rc 1 and no
+#         output, never an empty string or a default. First line wins.
+# fleet-conf.sh --project-fields — the seven field names, one per line, in the
+#         worker's order (PROJECT_FIELD_SPECS, worker/jobs/src/routes/registry.js).
+#         Reads no file.
+# fleet-conf.sh --projects-with-field <field> — the active projects, in file
+#         order, that have that field set (a fixed project list becomes this).
+# fleet-conf.sh --require <project> <field> — the value, or rc 1, no stdout and
+#         one stderr line that names the project, the field and the command
+#         that sets it. For a caller that must refuse, not default.
 # fleet-conf.sh --projects  — list all project names (col 1), comments stripped.
 # fleet-conf.sh --projects-with-board — the subset whose board-api-prefix is a
 #         real path (col 4 != "-"), i.e. the projects served by an IN-APP product
@@ -64,6 +78,12 @@
 set -uo pipefail
 ARG1="${1:?project or --projects}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+PROJECT_FIELDS="board_base_env board_token_env ticket_key_prefix board_ui_path requester_side self_actor short_name"
+if [ "$ARG1" = "--project-fields" ]; then
+  printf '%s\n' $PROJECT_FIELDS
+  exit 0
+fi
+is_project_field() { case " $PROJECT_FIELDS " in *" $1 "*) return 0 ;; esac; return 1; }
 CONF=""
 if [ "${REGISTRY_SOURCE:-file}" = db ]; then
   # shellcheck source=bin/lib/registry.sh
@@ -77,6 +97,41 @@ done
 [ -f "${CONF:-}" ] || exit 1
 if [ "$ARG1" = "--projects" ]; then
   awk '!/^[[:space:]]*(#|$)/ {print $1}' "$CONF"
+  exit 0
+fi
+# project_field <project> <field> — the value of one `# @project-field` line
+# whose project has an active row; nothing when there is none. Exact token
+# match on the project and the field, so `##`, a longer name or a line with no
+# value never answers.
+project_field() {
+  awk -v p="$1" -v f="$2" '
+    !/^[[:space:]]*(#|$)/ { row[$1] = 1; next }
+    $1 == "#" && $2 == "@project-field" && $3 == p && $4 == f && NF >= 5 && !(p in val) {
+      v = $5; for (i = 6; i <= NF; i++) v = v " " $i; val[p] = v }
+    END { if ((p in row) && (p in val)) print val[p] }' "$CONF"
+}
+if [ "$ARG1" = "--projects-with-field" ]; then
+  WANT="${2:?--projects-with-field needs a field}"
+  is_project_field "$WANT" || { echo "fleet-conf: $WANT is not a project field ($PROJECT_FIELDS)" >&2; exit 2; }
+  awk -v f="$WANT" '
+    !/^[[:space:]]*(#|$)/ { order[++n] = $1; next }
+    $1 == "#" && $2 == "@project-field" && $4 == f && NF >= 5 { has[$3] = 1 }
+    END { for (i = 1; i <= n; i++) if (order[i] in has) print order[i] }' "$CONF"
+  exit 0
+fi
+if [ "$ARG1" = "--require" ]; then
+  RP="${2:?--require needs a project}" RF="${3:?--require needs a field}"
+  # The same file this call resolved, read in file mode: one answer, one source.
+  V=$(FLEET_CONF="$CONF" REGISTRY_SOURCE=file "$BASH" "$0" "$RP" "$RF" 2>/dev/null) || V=""
+  if [ -z "$V" ]; then
+    if is_project_field "$RF"; then
+      echo "fleet-conf: project $RP has no $RF in the registry; set it with: bin/registry.sh set-project-field $RP $RF <value>" >&2
+    else
+      echo "fleet-conf: project $RP has no $RF in the registry (no row, or an empty column)" >&2
+    fi
+    exit 1
+  fi
+  printf '%s\n' "$V"
   exit 0
 fi
 if [ "$ARG1" = "--projects-with-board" ]; then
@@ -174,7 +229,12 @@ if [ "$ARG1" = "--standby-of" ]; then
   [ -n "${OF:-}" ] || exit 1
   echo "$OF"; exit 0
 fi
-FIELD="${2:?repo|prod|board_prefix|offset|box|tailnet_ip}"
+FIELD="${2:?repo|prod|board_prefix|offset|box|tailnet_ip|<project field>}"
+if is_project_field "$FIELD"; then
+  V=$(project_field "$ARG1" "$FIELD")
+  [ -n "$V" ] || exit 1
+  printf '%s\n' "$V"; exit 0
+fi
 LINE=$(grep -E "^${ARG1}[[:space:]]" "$CONF" | head -1)
 [ -n "$LINE" ] || exit 1
 set -- $LINE

@@ -7,7 +7,8 @@
 # deny-guardrails.md) found every block path at exit 2. This suite pins that:
 #   (1) the hook set in rules/settings.json is exactly the audited set, so a new
 #       hook fails here until it gets an audit row;
-#   (2) bin/secret-read-guard.py denies with rc 2;
+#   (2) bin/secret-read-guard.py denies with rc 2, and so does
+#       bin/repair-suite-guard.py in a fix round (BH-10204);
 #   (3) bin/iron-law-guard.sh denies with rc 2, and a guard killed mid-run
 #       (SIGTERM before a verdict) also ends rc 2;
 #   (4) bin/lane-shims/_fence.sh --classify denies with rc 2;
@@ -21,7 +22,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
 # --- (1) the rendered hook set is the audited set ---------------------------
 GOT=$(jq -r '.hooks | to_entries[] | .value[] | .hooks[] | .command' "$DIR/rules/settings.json" 2>/dev/null | sort)
-WANT=$(printf '%s\n' "/root/harness/bin/secret-read-guard.py" "/usr/local/bin/rtk hook claude" "codegraph prompt-hook" | sort)
+WANT=$(printf '%s\n' "/root/harness/bin/secret-read-guard.py" "/root/harness/bin/repair-suite-guard.py" "/usr/local/bin/rtk hook claude" "codegraph prompt-hook" | sort)
 [ "$GOT" = "$WANT" ] && ok || bad "(1) rules/settings.json hooks changed — add an audit row (docs/notes/2026-11-23-BH-9912-deny-guardrails.md) and update this pin. Got: $(tr '\n' '|' <<<"$GOT")"
 # The one blocking hook there is wired on PreToolUse (where exit 2 blocks).
 jq -e '.hooks.PreToolUse[] | select(.hooks[].command == "/root/harness/bin/secret-read-guard.py")' "$DIR/rules/settings.json" >/dev/null 2>&1 \
@@ -38,6 +39,17 @@ sguard() { # sguard <file_path> -> rc
 }
 [ "$(sguard "$H/env/x.env")" = 2 ] && ok || bad "(2) secret-read-guard.py did not deny a Read of env/x.env with rc 2"
 [ "$(sguard "$T/work/readme.md")" = 0 ] && ok || bad "(5) secret-read-guard.py did not allow a plain Read with rc 0"
+
+# --- (2b) repair-suite-guard.py (BH-10204) -----------------------------------
+jq -e '.hooks.PreToolUse[] | select(.hooks[].command == "/root/harness/bin/repair-suite-guard.py")' "$DIR/rules/settings.json" >/dev/null 2>&1 \
+  && ok || bad "(1) repair-suite-guard.py is not a PreToolUse hook in rules/settings.json"
+rguard() { # rguard <command> -> rc
+  jq -nc --arg c "$1" --arg d "$T/work" '{hook_event_name:"PreToolUse",cwd:$d,tool_name:"Bash",tool_input:{command:$c}}' \
+    | timeout 15 env -u REPAIR_SELECT -u REPAIR_SUITE_GUARD -u REPAIR_GUARD_FULL_SCRIPTS HARNESS="$H" HOME="$T/home" HARNESS_LANE=fix "$DIR/bin/repair-suite-guard.py" >/dev/null 2>&1
+  echo $?
+}
+[ "$(rguard 'npm run build')" = 2 ] && ok || bad "(2b) repair-suite-guard.py did not deny npm run build in a fix round with rc 2"
+[ "$(rguard 'git status')" = 0 ] && ok || bad "(5) repair-suite-guard.py did not allow git status with rc 0"
 
 # --- (3) iron-law-guard.sh ---------------------------------------------------
 mkdir -p "$T/logs" "$T/bin" "$T/stub"

@@ -14,6 +14,7 @@ a deny layer for the iron guardrails that does not depend on a hook process.
 | `codegraph prompt-hook` | rules/settings.json | UserPromptSubmit | no (context only) | n/a | n/a |
 | `/usr/local/bin/rtk hook claude` | rules/settings.json, fly/Dockerfile | PreToolUse Bash | no (rewrites input) | n/a | n/a |
 | `bin/secret-read-guard.py` | rules/settings.json; `bin/secret-read-guard-install.sh` | PreToolUse Read\|Grep\|Bash | yes | 2. CRASH is 2 only when the payload names a secret path, else 0 by design. INERT is 0 by design. | 2 (unchanged) |
+| `bin/repair-suite-guard.py` (BH-10204) | rules/settings.json; fly/builder-runner.sh repoints it at `$HARNESS` | PreToolUse Bash | yes, in a fix round only (`HARNESS_LANE=fix` or `HARNESS_REPAIR_ROUND=1`; knobs `REPAIR_SELECT`, `REPAIR_SUITE_GUARD`) | n/a (new) | 2. INERT and CRASH are 0 by design (fail-open policy guard) plus one line in `logs/repair-suite-guard.log`. |
 | `bin/iron-law-guard.sh` | bin/agent-call.sh (guarded lanes), bin/iron-law-arm.sh (+ box-chat.sh) | PreToolUse Bash | yes | 2 (deny; CRASH_BLOCK from the EXIT/TERM/INT/HUP traps). LOUD is 0 by design. | 2 (unchanged; family 8 uses the same exit) |
 | `bin/lane-shims/_fence.sh` | PATH shim on codex lanes | not a CC hook | yes | 2; the real binary never runs | 2 (unchanged) |
 | `bin/lane-fence.sh pre-push` | git core.hooksPath on codex lanes | git pre-push | yes | nonzero (git blocks on any nonzero) | unchanged |

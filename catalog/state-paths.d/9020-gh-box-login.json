@@ -1,0 +1,4 @@
+[
+    {"path": "gh-box-login.down", "class": "box-local", "authority": "this box's open box-login outage (BH-9020)", "note": "state/gh-box-login.down: created noclobber by triage_gh_box_login_probe (bin/lib/triage-gh-token.sh) when the box gh login answers HTTP 401 while the tick's App token works; only the creator sends the warn alert gh-box-login-<host>. Claimed with mv and removed when the probe next sees ok or no login (one resolved alert). One fixed file, no growth. Machine-local, NOT CARRIED"},
+    {"path": "gh-box-login.checked", "class": "box-local", "authority": "this box's box-login probe clock (BH-9020)", "note": "state/gh-box-login.checked: empty stamp whose mtime throttles triage_gh_box_login_probe to one probe per TRIAGE_GH_HEALTH_INTERVAL_S per box; touched before the gh call. One fixed file, no growth. Losing it costs one extra probe. Machine-local, NOT CARRIED"}
+]

@@ -560,6 +560,9 @@ command -v advisor_refused_flag   >/dev/null 2>&1 || advisor_refused_flag()   { 
 # bin/deny-guardrails-settings.json to the guarded lanes below and turns on
 # family 8 in bin/iron-law-guard.sh, which inherits the exported value.
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply deny-guardrails "$PROJECT"; } || true
+# BH-10204: exports an operator row of REPAIR_SELECT / REPAIR_SUITE_GUARD /
+# REPAIR_GUARD_FULL_SCRIPTS so the repair-suite-guard hook sees it.
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply repair-tests "$PROJECT"; } || true
 # ADV_DROPPED: this call's launch refused --advisor once, so no later attempt
 # carries it. ADV_ATTEMPT: the advisor the last claude attempt ran with.
 ADV_DROPPED=""; ADV_ATTEMPT=""

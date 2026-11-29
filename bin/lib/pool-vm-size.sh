@@ -47,6 +47,7 @@
 # (catalog/lanes.d/fly-pool.knobs.d/VM_CLASS.json carries the same string).
 # execute, the gate and the test phases run inside a `build` or `execute` job,
 # so they are compute; fixround, rebase and preview edit or build code: compute.
+# onboard_gate (OG-*, BH-10544) installs, typechecks and runs a suite: compute.
 POOL_VM_CLASS_FALLBACK="plan=model leadreview=model rereview=model"
 
 pool_vm_resolve() {
@@ -86,7 +87,7 @@ pool_vm_resolve() {
 pool_vm_kind_for_key() {
   case "${1:-}" in
     RR-*) echo rereview ;; LR-*) echo leadreview ;; FXR-*) echo fixround ;;
-    RB-*) echo rebase ;; CP-*) echo preview ;; *) echo build ;;
+    RB-*) echo rebase ;; CP-*) echo preview ;; OG-*) echo onboard_gate ;; *) echo build ;;
   esac
 }
 

@@ -1,0 +1,3 @@
+[
+    {"path": "registry-fields", "class": "cache", "authority": "the committed-field fill of bin/registry-fields-sync.sh (BH-10668)", "note": "state/registry-fields/filled (one line, the sha256 of the committed # @project-field lines of fleet.conf that the last successful bin/registry-seed.sh --fill-fields sent, written tmp+mv) and state/registry-fields/alerted (the sha256 that already raised its one ALERTS line; removed on the next success). The field values live in D1 registry_projects; the stamp only skips the GET when the lines did not change. Two overwritten files, no growth, no retention job. Losing them costs one GET (the fill patches only nulls) and at most one repeat ALERTS line. Hub only, machine-local, never carried"}
+]

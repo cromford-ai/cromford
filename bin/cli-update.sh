@@ -103,11 +103,37 @@
 # bin/bootstrap-machine.sh runs this script with CLI_UPDATE_CLIS=claude and
 # CLI_UPDATE_SYS_TOOLS= (empty) when the pin is on.
 #
+# A FULL DISK NEVER BREAKS A WORKING CLI (BH-10264). On project-3-2 (2026-11-26) the
+# root disk was at 100% and `npm install -g` half-replaced both runner CLIs in
+# place: /usr/bin/claude became a 500-byte stub (rc=126) and codex lost
+# @openai/codex-linux-x64. So:
+#   - FREE-SPACE GATE. Before any install, the free space of the npm prefix and
+#     of $HOME is read (df). Below CLI_UPDATE_MIN_FREE_MB (settings row
+#     lane.update-runners.cli_update_min_free_mb, code fallback 3072; 0 = off;
+#     not a whole number = 3072, logged) NOTHING is installed: every CLI keeps
+#     what it has, and its CSV row and stdout line say method=none, note
+#     `refused-low-disk free=<n>MB min=<m>MB`. rc stays 0 unless a CLI is
+#     MISSING. An unreadable df is "unknown": the run goes on, logged. The
+#     system tools are skipped too. On a scratch box (CLI_UPDATE_HOME set) the
+#     gate is off unless the knob is set.
+#   - STAGED npm INSTALL. npm installs into a stage prefix on the same
+#     filesystem, <npm-prefix>/lib/.cli-update-stage-<cli>-<pid>. Only when the
+#     staged bin answers --version is the package dir swapped into
+#     lib/node_modules/<pkg> with two renames (the old dir kept aside as
+#     .<name>.prev-<pid>) and the bin link repointed. The LIVE bin must then
+#     answer --version, else the old dir is moved back (note swap-rolled-back).
+#     A staged install that fails or does not answer leaves the live install
+#     untouched (note stage-failed / stage-no-version).
+#   - An EXIT trap removes the stage and puts back an aside dir that a kill
+#     left out. bin/disk-clean-full.sh removes leftovers a SIGKILL left.
+#
 # Overrides (tests only; production never sets them): HARNESS, CLI_UPDATE_HOME,
 # CLI_UPDATE_NPM_PREFIX, CLI_UPDATE_NPM_PREFIXES, CLI_UPDATE_LINK_DIRS,
 # CLI_UPDATE_CLIS, CLI_UPDATE_GROK_INSTALLER, CLI_UPDATE_JOBS_CLIENT,
 # CLI_UPDATE_TIMEOUT, BOX_NAME (hub identity, per bin/lib/hub-box.sh),
-# CLI_UPDATE_SYS_TOOLS, CLI_UPDATE_APT_ETC, CLI_UPDATE_GH_KEY_URL.
+# CLI_UPDATE_SYS_TOOLS, CLI_UPDATE_APT_ETC, CLI_UPDATE_GH_KEY_URL,
+# CLI_UPDATE_FREE_KB (free KB instead of df), CLI_UPDATE_TEST_PAUSE_SWAP (a
+# file touched, then a pause, between the two swap renames).
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
@@ -189,6 +215,11 @@ grok_update() {
 # and cron does not source it, so do it here (+u: an unbound reference inside
 # the env file must not kill the updater — see extra-usage-track.sh).
 set -a +u; . "$HENV/global.env" 2>/dev/null; set +a -u
+# BH-10264: this lane's settings rows (CLI_UPDATE_MIN_FREE_MB), after the env
+# file so a row wins. Fail-open, and no lane gate here: bin/update-runners.sh
+# owns the off-switch, and this script also runs standalone and at bootstrap.
+# shellcheck source=bin/lib/lane-gate.sh
+. "$H/bin/lib/lane-gate.sh" 2>/dev/null && command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply update-runners
 JOBS_CLIENT="${CLI_UPDATE_JOBS_CLIENT:-$H/bin/jobs-client.sh}"
 # shellcheck source=/dev/null
 [ -f "$JOBS_CLIENT" ] && . "$JOBS_CLIENT" 2>/dev/null
@@ -211,6 +242,39 @@ case " $CLIS " in
 esac
 
 [ -s "$CSV" ] || echo "at,box,cli,version_before,version_after,method,ok,path,note" > "$CSV"
+
+# --- BH-10264: the free-space gate ------------------------------------------
+# free_mb_of <path> -> free MB of the filesystem that holds <path>; rc 1 when
+# df cannot say.
+free_mb_of() {
+  local kb
+  if [ -n "${CLI_UPDATE_FREE_KB:-}" ]; then kb="$CLI_UPDATE_FREE_KB"
+  else kb=$(df -Pk -- "$1" 2>/dev/null | awk 'NR==2{print $4}'); fi
+  case "$kb" in ''|*[!0-9]*) return 1 ;; esac
+  echo $(( 10#$kb / 1024 ))
+}
+if [ -n "${CLI_UPDATE_HOME:-}" ]; then MIN_FREE="${CLI_UPDATE_MIN_FREE_MB:-0}"; else MIN_FREE="${CLI_UPDATE_MIN_FREE_MB:-3072}"; fi
+case "$MIN_FREE" in
+  ''|*[!0-9]*) log "CLI_UPDATE_MIN_FREE_MB is not a whole number ($MIN_FREE) — using 3072"; MIN_FREE=3072 ;;
+  *) if [ "${#MIN_FREE}" -gt 9 ]; then log "CLI_UPDATE_MIN_FREE_MB is not a whole number ($MIN_FREE) — using 3072"; MIN_FREE=3072; else MIN_FREE=$((10#$MIN_FREE)); fi ;;
+esac
+REFUSED=0; REFUSE_NOTE=""
+if [ "$MIN_FREE" -gt 0 ]; then
+  FREE_MB=""
+  for _p in "$NPM_PREFIX" "$HOMEDIR"; do
+    if _f=$(free_mb_of "$_p"); then
+      { [ -z "$FREE_MB" ] || [ "$_f" -lt "$FREE_MB" ]; } && FREE_MB="$_f"
+    else
+      log "free space of $_p is unknown (df gave nothing) — not counted"
+    fi
+  done
+  if [ -z "$FREE_MB" ]; then
+    log "free space unknown on every path — the update runs"
+  elif [ "$FREE_MB" -lt "$MIN_FREE" ]; then
+    REFUSED=1; REFUSE_NOTE="refused-low-disk free=${FREE_MB}MB min=${MIN_FREE}MB"
+    log "REFUSED: ${FREE_MB} MB free, under the ${MIN_FREE} MB minimum — nothing is installed; every CLI keeps what it has"
+  fi
+fi
 
 # ---------------------------------------------------------------------------
 # candidates <cli> <pkg> -> lines "<version> <launcher-path> <resolved-path>"
@@ -263,20 +327,115 @@ best_of_pinned() {
   return 1
 }
 
-# npm_update <pkg> -> rc; sets METHOD_NOTE. --force ONLY after an EEXIST /
-# ENOTEMPTY, which are npm's words for "something not mine is at the path I
-# link" (the hand-made /usr/bin/codex on project-9) — a network or registry
-# failure is retried by tomorrow's tick, never forced.
+# npm_update <pkg> [version] -> rc (0 = the live install was replaced by a
+# working one); uses $CLI, sets METHOD_NOTE. BH-10264: npm installs into a
+# STAGE prefix, never into the live one; npm_stage_swap moves it in only after
+# the staged bin answers --version. --force ONLY after an EEXIST / ENOTEMPTY,
+# which are npm's words for "something not mine is at the path I link" (the
+# hand-made /usr/bin/codex on project-9) — a network or registry failure is
+# retried by tomorrow's tick, never forced.
+STAGE=""; ASIDE=""; LIVE_PKG=""; SWAP_PENDING=0
 npm_update() { # npm_update <pkg> [version, default latest]
-  local pkg="$1" ver="${2:-latest}" rc
-  run_logged "npm install -g $pkg@$ver" npm install -g "$pkg@$ver"; rc=$?
+  local pkg="$1" ver="${2:-latest}" rc sv
+  STAGE="$NPM_PREFIX/lib/.cli-update-stage-$CLI-$$"
+  rm -rf "$STAGE"
+  if ! mkdir -p "$STAGE" 2>>"$LOG"; then
+    log "npm $pkg: cannot create the stage $STAGE — live install NOT touched"
+    METHOD_NOTE="${METHOD_NOTE}stage-failed;"; STAGE=""; return 1
+  fi
+  run_logged "npm install -g --prefix $STAGE $pkg@$ver" npm install -g --prefix "$STAGE" "$pkg@$ver"; rc=$?
   if [ $rc -ne 0 ] && grep -qE 'EEXIST|ENOTEMPTY' <<<"$RUN_OUT"; then
     log "npm $pkg: EEXIST/ENOTEMPTY — retrying with --force"
-    run_logged "npm install -g --force $pkg@$ver" npm install -g --force "$pkg@$ver"; rc=$?
+    run_logged "npm install -g --force --prefix $STAGE $pkg@$ver" npm install -g --force --prefix "$STAGE" "$pkg@$ver"; rc=$?
     [ $rc -eq 0 ] && METHOD_NOTE="${METHOD_NOTE}npm-forced;"
   fi
+  if [ $rc -ne 0 ]; then
+    log "npm $pkg: staged install FAILED (rc=$rc) — live install NOT touched"
+    METHOD_NOTE="${METHOD_NOTE}stage-failed;"
+  else
+    sv=$(cli_version_of "$STAGE/bin/$CLI")
+    if [ "$sv" = missing ]; then
+      log "npm $pkg: the staged $CLI does not answer --version (partial install) — live install NOT touched"
+      METHOD_NOTE="${METHOD_NOTE}stage-no-version;"; rc=1
+    else
+      log "npm $pkg: staged $CLI answers $sv — swapping it in"
+      npm_stage_swap "$pkg"; rc=$?
+    fi
+  fi
+  rm -rf "$STAGE"; STAGE=""
   return $rc
 }
+
+# npm_stage_swap <pkg> -> rc 0 when the live package dir is the staged one AND
+# the live bin answers --version. Any failure puts the old dir (and bin link)
+# back. Both renames are inside <npm-prefix>/lib, one filesystem.
+npm_stage_swap() {
+  local pkg="$1" sp lp sreal t rel lb old_t="" bad v chk
+  sp="$STAGE/lib/node_modules/$pkg"; lp="$NPM_PREFIX/lib/node_modules/$pkg"; lb="$NPM_PREFIX/bin/$CLI"
+  [ -d "$sp" ] || { log "npm $pkg: no package dir in the stage"; METHOD_NOTE="${METHOD_NOTE}stage-no-version;"; return 1; }
+  sreal=$(cd "$sp" && pwd -P)
+  t=$(readlink -f "$STAGE/bin/$CLI" 2>/dev/null)
+  case "$t" in
+    "$sreal"/?*) rel="${t#"$sreal"/}" ;;
+    *) log "npm $pkg: the staged bin does not point into the staged package (${t:-?}) — not swapped"
+       METHOD_NOTE="${METHOD_NOTE}stage-no-version;"; return 1 ;;
+  esac
+  mkdir -p "${lp%/*}" 2>>"$LOG"
+  ASIDE=""; LIVE_PKG="$lp"; SWAP_PENDING=1
+  if [ -e "$lp" ]; then
+    ASIDE="${lp%/*}/.${lp##*/}.prev-$$"
+    rm -rf "$ASIDE"
+    if ! mv "$lp" "$ASIDE" 2>>"$LOG"; then
+      log "npm $pkg: could not move the live dir aside — not swapped"
+      ASIDE=""; SWAP_PENDING=0; METHOD_NOTE="${METHOD_NOTE}swap-failed;"; return 1
+    fi
+    touch "$ASIDE" 2>/dev/null   # a rename keeps the old mtime: disk-clean-full must see this aside as new
+  fi
+  if [ -n "${CLI_UPDATE_TEST_PAUSE_SWAP:-}" ]; then : > "$CLI_UPDATE_TEST_PAUSE_SWAP"; sleep 20 & wait $!; fi
+  if ! mv "$sp" "$lp" 2>>"$LOG"; then
+    log "npm $pkg: could not move the staged dir in — old dir put back"
+    if [ -n "$ASIDE" ]; then { [ -n "$pkg" ] && [ -n "$NPM_PREFIX" ] && [ "${lp##*/}" = "${pkg##*/}" ] && rm -rf -- "${lp:?}"; } 2>>"$LOG"; mv "$ASIDE" "$lp" 2>>"$LOG"; fi   # a half-moved $lp must go first, or mv nests the old dir inside it
+    ASIDE=""; SWAP_PENDING=0; METHOD_NOTE="${METHOD_NOTE}swap-failed;"; return 1
+  fi
+  # The bin link, in npm's own relative form. A regular file there is someone's
+  # deliberate install: left, and named (the relink rule).
+  chk="$lp/$rel"
+  if [ -L "$lb" ] || [ ! -e "$lb" ]; then
+    old_t=$(readlink "$lb" 2>/dev/null)
+    mkdir -p "${lb%/*}" 2>>"$LOG"
+    ln -sfn "../lib/node_modules/$pkg/$rel" "$lb" 2>>"$LOG" && chk="$lb"
+  else
+    log "$CLI: $lb is a regular file — left as it is"; METHOD_NOTE="${METHOD_NOTE}stale-file $lb;"
+  fi
+  v=$(cli_version_of "$chk")
+  if [ "$v" = missing ]; then
+    log "npm $pkg: the live $CLI does not answer --version after the swap — rolled back"
+    bad="${lp%/*}/.${lp##*/}.bad-$$"
+    rm -rf "$bad"; mv "$lp" "$bad" 2>>"$LOG"
+    if [ -n "$ASIDE" ]; then { [ -n "$pkg" ] && [ -n "$NPM_PREFIX" ] && [ "${lp##*/}" = "${pkg##*/}" ] && rm -rf -- "${lp:?}"; } 2>>"$LOG"; mv "$ASIDE" "$lp" 2>>"$LOG"; fi   # $lp must not exist, or mv nests the old dir inside it
+    rm -rf "$bad"
+    if [ -n "$old_t" ]; then ln -sfn "$old_t" "$lb" 2>>"$LOG"; elif [ -L "$lb" ]; then rm -f "$lb"; fi
+    ASIDE=""; SWAP_PENDING=0; METHOD_NOTE="${METHOD_NOTE}swap-rolled-back;"; return 1
+  fi
+  SWAP_PENDING=0
+  [ -n "$ASIDE" ] && rm -rf "$ASIDE"
+  ASIDE=""
+  log "npm $pkg: live $CLI answers $v after the swap"
+  return 0
+}
+
+# A kill between the renames leaves the live dir aside, or a new dir that was
+# never checked. Put the old one back; always drop the stage.
+cu_cleanup() {
+  if [ "$SWAP_PENDING" = 1 ] && [ -n "$ASIDE" ] && [ -e "$ASIDE" ] && [ -n "$LIVE_PKG" ]; then
+    [ -e "$LIVE_PKG" ] && mv "$LIVE_PKG" "${LIVE_PKG%/*}/.${LIVE_PKG##*/}.bad-$$" 2>/dev/null
+    mv "$ASIDE" "$LIVE_PKG" 2>/dev/null && log "interrupted mid-swap — put the old $LIVE_PKG back"
+    rm -rf "${LIVE_PKG%/*}/.${LIVE_PKG##*/}.bad-$$"
+  fi
+  [ -n "$STAGE" ] && rm -rf "$STAGE"
+}
+trap cu_cleanup EXIT
+trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
 
 # relink <cli> <best-version> <best-launcher> <best-resolved> [pin]
 #   Every SYMLINK in LINK_DIRS that resolves to something older than the best
@@ -337,7 +496,9 @@ for CLI in $CLIS; do
   # --- update each install ---------------------------------------------------
   # BH-9911: CTARGET is what claude installs: latest, or the pinned version.
   CTARGET=latest; [ "$CLI" = claude ] && [ "$PIN_MODE" = on ] && CTARGET="$PIN_T"
-  if [ "$CLI" = claude ] && [ "$PIN_MODE" = unknown ]; then
+  if [ "$REFUSED" = 1 ]; then
+    METHOD_NOTE="${METHOD_NOTE}${REFUSE_NOTE};"
+  elif [ "$CLI" = claude ] && [ "$PIN_MODE" = unknown ]; then
     METHOD_NOTE="${METHOD_NOTE}pin-unknown;"
   elif [ "$CLI" = grok ]; then
     # One mechanism whether or not anything is installed: re-running the
@@ -353,7 +514,7 @@ for CLI in $CLIS; do
       log "$CLI: native install $CTARGET FAILED (rc=$?) — see above"; METHOD_NOTE="${METHOD_NOTE}native-failed;"
     fi
   fi
-  if [ "$CLI" = claude ] && [ "$PIN_MODE" = unknown ]; then
+  if [ "$REFUSED" = 1 ] || { [ "$CLI" = claude ] && [ "$PIN_MODE" = unknown ]; }; then
     :
   elif [ "$HAS_NPM" = 1 ] || { [ "$HAS_NATIVE" = 0 ] && [ -n "$PKG" ]; }; then
     # No install of any kind found: npm is the bootstrap path, so try it.
@@ -371,7 +532,9 @@ for CLI in $CLIS; do
   hash -r 2>/dev/null
   CANDS=$(candidates "$CLI" "$PKG")
   BEST=""; RLMODE=""
-  if [ "$CLI" = claude ] && [ "$PIN_MODE" = on ]; then
+  if [ "$REFUSED" = 1 ]; then
+    RLMODE=none
+  elif [ "$CLI" = claude ] && [ "$PIN_MODE" = on ]; then
     # BH-9911: the links follow the install that IS the pin. No install at the
     # pin: no relink (the run ends off-pin below), only the no-PATH link.
     BEST=$(best_of_pinned "$CTARGET" <<<"$CANDS"); RLMODE=pin
@@ -546,6 +709,9 @@ gh_update() {
   sys_record gh "$before" "$after" apt "${bin:-}" "$note"
 }
 
+if [ "$REFUSED" = 1 ] && [ -n "$SYS_TOOLS" ]; then
+  log "system tools ($SYS_TOOLS) skipped: $REFUSE_NOTE"; SYS_TOOLS=""
+fi
 for TOOL in $SYS_TOOLS; do
   case "$TOOL" in
     flyctl) flyctl_update ;;

@@ -22,7 +22,15 @@
 //
 // Every string is refused, never trimmed, if it holds whitespace or a control
 // character: these rows are written back into positional files split on
-// whitespace, and a trimmed value hides what the sender actually sent.
+// whitespace, and a trimmed value hides what the sender actually sent. The one
+// exception is a project's self_actor (a display name): single inner spaces
+// only, never a tab, a newline, a leading or trailing or a double space.
+//
+// A project row has seven optional fields (BH-10668, PROJECT_FIELD_SPECS). A
+// null field is no key in GET and no key in the canonical row, so a row with
+// no field set compares, audits and versions exactly as it did before them.
+// The import body is the whole row: a row imported without a field clears it
+// (a restore from bin/registry-export.sh --snapshot carries them).
 
 import { ensureColumns } from "../lib/core.js";
 import { d1Guarded, json } from "../lib/http.js";
@@ -40,6 +48,23 @@ const STATUSES = ["active", "retired"];
 // A box's role. Null is no role: the readers (fleet-conf.sh, the seed) apply
 // their own defaults, and GET leaves the key out.
 export const ROLES = ["build", "review", "gate", "standby", "hub", "gate-only", "retired"];
+// The seven optional project fields (BH-10668), in their wire order. Read by
+// bin/fleet-conf.sh as `# @project-field <project> <field> <value...>` lines;
+// its --project-fields list must name the same fields in the same order
+// (tests/registry-project-fields.bh-10668-test.sh F7). An env field holds the
+// NAME of a variable, never its value: the upper-case identifier form refuses
+// a token by its shape.
+const ENV_NAME_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+export const PROJECT_FIELD_SPECS = [
+  { name: "board_base_env", re: ENV_NAME_RE, what: "an env variable name (A-Z, 0-9, _)" },
+  { name: "board_token_env", re: ENV_NAME_RE, what: "an env variable name (A-Z, 0-9, _)" },
+  { name: "ticket_key_prefix", re: /^[A-Z]{1,8}$/, what: "1-8 capital letters" },
+  { name: "board_ui_path", re: /^\/\S{0,127}$/, what: "a path that starts with /" },
+  { name: "requester_side", re: /^[a-z]{1,32}$/, what: "1-32 lowercase letters" },
+  { name: "self_actor", re: /^[A-Za-z0-9](?:[A-Za-z0-9._-]| (?! )){0,62}[A-Za-z0-9]$/, what: "a display name: letters, digits, . _ - and single inner spaces", spaces: true },
+  { name: "short_name", re: /^[a-z][a-z0-9-]{0,31}$/, what: "1-32 lowercase letters, digits or dashes" },
+];
+export const PROJECT_FIELDS_OPTIONAL = PROJECT_FIELD_SPECS.map((f) => f.name);
 const MAX_ROWS = 5000;
 const MAX_BINDS = 100; // D1 refuses a statement with more bound values.
 
@@ -49,8 +74,8 @@ const MAX_BINDS = 100; // D1 refuses a statement with more bound values.
 export const TABLES = {
   projects: {
     table: "registry_projects", entity: "project",
-    cols: ["project", "repo", "prod", "board_prefix", "cron_offset", "box", "position", "status"],
-    pk: ["project"], order: "position, project",
+    cols: ["project", "repo", "prod", "board_prefix", "cron_offset", "box", "position", "status", ...PROJECT_FIELDS_OPTIONAL],
+    pk: ["project"], order: "position, project", optional: PROJECT_FIELDS_OPTIONAL,
   },
   boxes: {
     table: "registry_boxes", entity: "box",
@@ -67,8 +92,11 @@ export const TABLES = {
   },
 };
 
-// The row in fixed key order, so equal rows give equal strings.
-export const canon = (spec, row) => JSON.stringify(Object.fromEntries(spec.cols.map((c) => [c, row[c] ?? null])));
+// The row in fixed key order, so equal rows give equal strings. A null
+// optional column is left out, so adding one changes no existing row's string.
+export const canon = (spec, row) => JSON.stringify(Object.fromEntries(spec.cols
+  .filter((c) => !(spec.optional || []).includes(c) || (row[c] ?? null) !== null)
+  .map((c) => [c, row[c] ?? null])));
 export const keyOf = (spec, row) => spec.pk.map((c) => row[c]).join("/");
 
 export function registryAdminOk(req, env) {
@@ -119,7 +147,12 @@ export function validateRegistry(body) {
     for (let i = 0; i < rows.length; i += 1) {
       if (!isObj(rows[i])) return { error: `${name}[${i}] must be an object` };
       for (const c of TABLES[name].cols) {
-        if (badText(rows[i][c])) return { error: `${name}[${i}].${c} must not contain whitespace or control characters` };
+        const v = rows[i][c];
+        if (name === "projects" && c === "self_actor" && typeof v === "string") {
+          if (/[\t\n\r\f\v\x00-\x1f\x7f]/.test(v)) return { error: `${name}[${i}].${c} must not contain a tab, a newline or a control character` };
+          continue;
+        }
+        if (badText(v)) return { error: `${name}[${i}].${c} must not contain whitespace or control characters` };
       }
     }
   }
@@ -182,7 +215,13 @@ export function validateRegistry(body) {
       if (typeof box !== "string" || !HOST_RE.test(box)) return { error: `${at}.box must be a lowercase hostname or null` };
       if (!boxNames.has(box)) return { error: `${at}.box ${box} has no boxes row` };
     }
-    out.projects.push({ project: p.project, repo: p.repo, prod: p.prod, board_prefix: p.board_prefix, cron_offset: p.cron_offset, box, position: p.position, status });
+    const row = { project: p.project, repo: p.repo, prod: p.prod, board_prefix: p.board_prefix, cron_offset: p.cron_offset, box, position: p.position, status };
+    for (const f of PROJECT_FIELD_SPECS) {
+      const v = p[f.name] === undefined ? null : p[f.name];
+      if (v !== null && (typeof v !== "string" || !f.re.test(v))) return { error: `${at}.${f.name} must be ${f.what}, or null` };
+      row[f.name] = v;
+    }
+    out.projects.push(row);
   }
 
   const seenLane = new Set();
@@ -220,13 +259,14 @@ export async function readMeta(env) {
 }
 
 // Every table, LIMIT MAX_ROWS+1 so an oversize table is seen, never cut.
-// registry_boxes.role is an ADDED column (core.js ADDED_COLUMNS): add it before
-// the SELECT names it. A missing table makes the ALTER throw, and d1Guarded
+// registry_boxes.role and the registry_projects fields (BH-10668) are ADDED
+// columns (core.js ADDED_COLUMNS): add them before the SELECT names them. A missing table makes the ALTER throw, and d1Guarded
 // answers 503 as before. Every name is checked first, so a bad one throws
 // before ensureColumns prepares its PRAGMA.
 export async function readAll(env) {
   for (const spec of Object.values(TABLES)) [spec.table, ...spec.cols].forEach((n) => sqlIdent(n));
   await ensureColumns(env, "registry_boxes");
+  await ensureColumns(env, "registry_projects");
   const out = {};
   for (const [name, spec] of Object.entries(TABLES)) {
     // sql-ident-ok: TABLES const (table, cols, order); MAX_ROWS + 1 is a number const
@@ -328,7 +368,10 @@ export const routes = [
       if (tooLarge(all) || known.length > MAX_ROWS) return json(507, { error: "registry too large" });
       // A null role is no `role` key, so a reader that predates roles sees its old row.
       const boxes = all.boxes.map(({ role, ...b }) => (role === null || role === undefined ? b : { ...b, role }));
-      return json(200, { version: meta.version, updated_at: meta.updated_at, ...all, boxes, known_lanes: known, as_of: t });
+      // The same for a null project field (BH-10668).
+      const projects = all.projects.map((p) => Object.fromEntries(Object.entries(p)
+        .filter(([k, v]) => !PROJECT_FIELDS_OPTIONAL.includes(k) || (v !== null && v !== undefined))));
+      return json(200, { version: meta.version, updated_at: meta.updated_at, ...all, projects, boxes, known_lanes: known, as_of: t });
     }),
   ],
 

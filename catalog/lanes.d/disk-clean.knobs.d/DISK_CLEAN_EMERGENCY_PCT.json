@@ -1,0 +1,10 @@
+{
+  "env": "DISK_CLEAN_EMERGENCY_PCT",
+  "type": "int",
+  "default": 90,
+  "min": 50,
+  "max": 100,
+  "zero_means": null,
+  "read_in": "bin/disk-clean-full.sh",
+  "note": "BH-10264: at or over this root disk % when disk-clean starts, stage 0 (bin/disk-clean-full.sh) removes npm's _cacache whole (when no npm process runs) and runs bin/agent-transcripts-clean.sh LIVE once (it still keeps CLAUDE_TRANSCRIPT_KEEP_DAYS days, memory/ dirs and open files). Read as ${DISK_CLEAN_EMERGENCY_PCT:-90}. Not a whole number from 50 to 100: the emergency part is skipped, logged."
+}

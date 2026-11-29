@@ -267,16 +267,17 @@ hotfix_first() {
   # re-review rows (RR-<pr>-<head8>, BH-7635): each unblocks a merge and is one
   # short machine. Console preview rows (CP-<pr>-<head8>-<job>, BH-8030) go
   # with them, and so do lead-review rows (LR-<pr>-<head8>, BH-8027) and
-  # fix-round rows (FXR-<id>-<ck8>, BH-8065): each is
+  # fix-round rows (FXR-<id>-<ck8>, BH-8065) and onboard gate rows
+  # (OG-<yyyymmddhhmmss>, BH-10544): each is
   # one short machine a merge or a hub lane waits on. Newest by age, they starved
   # behind 130 older builds in the 600 s tick budget (project-6-os, 2026-10-19).
   for f in "$@"; do job_is_hot "$f" && printf '%s\n' "$f"; done
-  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) job_is_hot "$f" || printf '%s\n' "$f" ;; esac; done
-  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || ! job_is_now "$f" || printf '%s\n' "$f"; done
+  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) job_is_hot "$f" || printf '%s\n' "$f" ;; esac; done
+  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || ! job_is_now "$f" || printf '%s\n' "$f"; done
   # The rest, by unblock count when the lib is there (BH-7874), else by age.
   # Suites cut this function out alone, so pur_order is optional.
   local rest=()
-  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
+  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
   [ "${#rest[@]}" -gt 0 ] || return 0
   if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"
   else printf '%s\n' "${rest[@]}"; fi
@@ -2334,6 +2335,9 @@ pool_spawn_decision() {
     # A console preview row (BH-8030): a build of one PR head for the hub's
     # console preview lane, which owns its retries. Never a ticket.
     CP-*) say "$KEY: console preview row — the ticket spawn gates do not apply"; return 0 ;;
+    # An onboard gate row (BH-10544): the builder steps once for a newly
+    # onboarded repo, for bin/onboard-canary.sh. Never a ticket.
+    OG-*) say "$KEY: onboard gate row — the ticket spawn gates do not apply"; return 0 ;;
     # A fix-round row (BH-8065): one blocked-resolver round the project box
     # placed on the pool; the box's stale re-offer owns its retries.
     FXR-*-*) say "$KEY: fix-round row — the ticket spawn gates do not apply"; return 0 ;;

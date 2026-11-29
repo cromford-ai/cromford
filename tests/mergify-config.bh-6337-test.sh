@@ -31,7 +31,7 @@ render_json() {
   tojson "$T/r.yml" > "$2"
 }
 # one_parallel <json> — the C1/C2 assert
-one_parallel() { jq -e '.merge_queue.max_parallel_checks == 3' "$1" >/dev/null; }
+one_parallel() { jq -e '.merge_queue.max_parallel_checks == 6' "$1" >/dev/null; }
 
 if ! python3 -c 'import yaml' 2>/dev/null; then
   for c in C1 C2 C3 C4 C5 C6 C7; do echo "SKIP (no PyYAML): $c"; done

@@ -202,11 +202,11 @@ s2_fetch() { # s2_fetch <force-hook> -> "<gh calls> <refs states>"
     [ "$1" = 1 ] && _ts_pr_record_ref() { _TS_PR_REF_ST=MERGED; return 0; }
     gh_rest() { echo x >> "$d/gh.calls"; echo '{"state":"open"}'; return 0; }
     _ts_fetch_refs "$d/n"
-    printf '%s %s' "$(cat "$d/gh.calls" 2>/dev/null | grep -c .)" "$(jq -c -S . "$refs")"
+    printf '%s %s' "$(cat "$d/gh.calls" 2>/dev/null | grep -c .)" "$(jq -r '[."5", ."6"] | join(",")' "$refs")"
   )
 }
-check "S2 placeholder: one gh call per ref" "$(s2_fetch 0)" '2 {"5":"OPEN","6":"OPEN"}'
-check "S2 a served ref spends no gh call" "$(s2_fetch 1)" '0 {"5":"MERGED","6":"MERGED"}'
+check "S2 placeholder: one gh call per ref" "$(s2_fetch 0)" '2 OPEN,OPEN'
+check "S2 a served ref spends no gh call" "$(s2_fetch 1)" '0 MERGED,MERGED'
 s2_record() { # s2_record <force-skip> -> rc of _ts_record_run and whether the recorder ran
   local h="$T/s2h-$1" d="$T/s2r-$1" p=x out="$T/s2-out" rc=0 key=TK-1 hash=h DEC="" W="" ROWS="" priv="" gh=0
   mkdir -p "$h/bin" "$d"

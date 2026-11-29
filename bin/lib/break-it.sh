@@ -17,6 +17,16 @@
 #                  Never a BLOCK.
 #   skipped:<why>  off | low | unclassified: no call, no file, no record.
 #
+# Every could-not-run names ONE reason slug (BH-10593): _bi_cnr writes it to
+# <outdir>/break-it.why, and _bi_done adds `why=<slug>` to the replay file and
+# break-it.meta, so the cause survives a pool machine whose log is destroyed.
+# Slugs: no-outdir no-root no-framework no-route low-time no-prompt diff-read
+# call-refused no-json bad-shape no-case framework-mismatch bad-import
+# write-file parse-error (bi_run); no-setpriv no-nobody no-tmpdir snapshot
+# probe-failed timeout result-count rc-nonzero (bi_exec); unrecorded (a replay
+# file written before BH-10593). The table is in
+# docs/notes/2026-11-28-BH-10593-break-it-shadow.md.
+#
 # Settings rows (bi_knob; each fallback is the value in brackets):
 #   break_it.mode [off] off|shadow|enforce, trimmed and lowercased
 #   break_it.max_tests [5] 1..20   break_it.budget_usd [1.50] > 0, <= 20
@@ -40,6 +50,17 @@
 _bi_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 _bi_log() {
   if command -v log >/dev/null 2>&1; then log "break-it: $*"; else printf 'break-it: %s\n' "$*" >&2; fi
+}
+# _bi_why <slug> — the could-not-run reason, one line in $_BI_OD/break-it.why.
+_bi_why() {
+  [ -n "${_BI_OD:-}" ] && [ -d "$_BI_OD" ] || return 0
+  printf '%s\n' "$1" | tr -cd 'a-z-\n' | head -c 33 > "$_BI_OD/break-it.why" 2>/dev/null || true
+}
+# _bi_cnr <slug> [message] — log the message, record the slug, print could-not-run.
+_bi_cnr() {
+  [ -z "${2:-}" ] || _bi_log "$2"
+  _bi_why "$1"
+  printf 'could-not-run\n'
 }
 
 # bi_knob <name> — the break_it.<name> row with all space removed. rc 1 = no
@@ -149,18 +170,21 @@ bi_compose() {
 # and one PASS line per case.
 bi_exec() {
   local wt="$1" od="$2" left="$3" n="$4" head="$5" sb uid gid rc=0 total fails tmo run
+  # bi_exec runs in $( ): the reason goes to the file of THIS outdir.
+  local _BI_OD="$od"
   tmo=$((left / 2)); [ "$tmo" -ge 30 ] || tmo=30
   : > "$od/break-it.failed"
-  command -v setpriv >/dev/null 2>&1 || { _bi_log "setpriv is not installed; the cases do not run"; printf could-not-run; return 0; }
+  command -v setpriv >/dev/null 2>&1 || { _bi_cnr no-setpriv "setpriv is not installed; the cases do not run"; return 0; }
   uid=$(id -u nobody 2>/dev/null) && gid=$(id -g nobody 2>/dev/null) \
-    || { _bi_log "there is no 'nobody' user; the cases do not run"; printf could-not-run; return 0; }
-  sb=$(mktemp -d "${TMPDIR:-/tmp}/break-it.XXXXXX") && [ -n "$sb" ] || { printf could-not-run; return 0; }
+    || { _bi_cnr no-nobody "there is no 'nobody' user; the cases do not run"; return 0; }
+  sb=$(mktemp -d "${TMPDIR:-/tmp}/break-it.XXXXXX") && [ -n "$sb" ] \
+    || { _bi_cnr no-tmpdir "cannot make a temp dir in ${TMPDIR:-/tmp}; the cases do not run"; return 0; }
   if ! { mkdir -p "$sb/repo" "$sb/home" "$sb/tmp" \
          && git -C "$wt" archive --format=tar -o "$sb/head.tar" "$head" \
          && tar -xf "$sb/head.tar" -C "$sb/repo" && rm -f "$sb/head.tar" \
          && cp -f "$od/break-it.file" "$sb/repo/$BI_PATH" \
          && chmod 711 "$sb" && chown -R "$uid:$gid" "$sb/repo" "$sb/home" "$sb/tmp"; } >/dev/null 2>&1; then
-    rm -rf "$sb"; _bi_log "could not build a snapshot of ${head:0:12} for nobody; the cases do not run"; printf could-not-run; return 0
+    rm -rf "$sb"; _bi_cnr snapshot "could not build a snapshot of ${head:0:12} for nobody; the cases do not run"; return 0
   fi
   if [ "$BI_FW" = shell ]; then run=(bash "$BI_RUNREL"); else run=(node --test --test-reporter=tap "$BI_RUNREL"); fi
   # THE PROBE, with the run's own flags: setpriv switches to nobody, nobody
@@ -172,8 +196,8 @@ bi_exec() {
            env -i PATH="$PATH" sh -c '[ "$(id -u)" = "$1" ] && test -w "$2/repo/$3" && test -w "$2/home" && test -w "$2/tmp" && command -v "$4"' \
            _ "$uid" "$sb" "$BI_RUNDIR" "${run[0]}" ) < /dev/null > /dev/null 2>&1 7>&- 8>&-; then
     rm -rf "$sb"
-    _bi_log "setpriv cannot run the cases as nobody here (not root, no CAP_SETUID/SETGID, or nobody cannot reach the snapshot); the cases do not run"
-    printf could-not-run; return 0
+    _bi_cnr probe-failed "setpriv cannot run the cases as nobody here (not root, no CAP_SETUID/SETGID, or nobody cannot reach the snapshot); the cases do not run"
+    return 0
   fi
   ( cd "$sb/repo/$BI_RUNDIR" && timeout -k 5 "$tmo" setpriv --reuid="$uid" --regid="$gid" --clear-groups \
       env -i PATH="$PATH" HOME="$sb/home" TMPDIR="$sb/tmp" LANG=C.UTF-8 HARNESS_TEST_SANDBOX=1 "${run[@]}" ) \
@@ -187,24 +211,31 @@ bi_exec() {
   fi
   rm -rf "$sb"
   fails=$(grep -c . "$od/break-it.failed")
-  case "$rc" in 124|137) _bi_log "the run timed out after ${tmo}s"; printf could-not-run; return 0 ;; esac
-  if [ "$total" != "$n" ]; then _bi_log "$total result line(s) for $n case(s) (rc $rc)"; printf could-not-run; return 0; fi
+  case "$rc" in 124|137) _bi_cnr timeout "the run timed out after ${tmo}s"; return 0 ;; esac
+  if [ "$total" != "$n" ]; then _bi_cnr result-count "$total result line(s) for $n case(s) (rc $rc)"; return 0; fi
   if [ "$fails" -gt 0 ]; then printf 'failed:%s' "$fails"; return 0; fi
   if [ "$rc" = 0 ]; then printf clean; return 0; fi
-  _bi_log "no failing case but rc $rc"; printf could-not-run
+  _bi_cnr rc-nonzero "no failing case but rc $rc"
 }
 
 # _bi_done <word> — record a paid result: the replay file (word, path, count,
-# failing names), and the file itself for failed:<k>. Prints the word.
+# failing names, and why=<slug> for could-not-run), and the file itself for
+# failed:<k>. Prints the word.
 _bi_done() {
-  local w="$1" t
+  local w="$1" t why=""
+  if [ "$w" = could-not-run ]; then
+    why=$(head -n 1 "$_BI_OD/break-it.why" 2>/dev/null | tr -cd 'a-z-' | head -c 32)
+    [ -n "$why" ] || { why=unrecorded; _bi_why unrecorded; }
+  fi
   if [ -n "$_BI_REPLAY" ]; then
     t="$_BI_REPLAY.tmp.$$"
-    { printf '%s\npath=%s\nn=%s\n' "$w" "$BI_PATH" "${_BI_N:-0}"; sed 's/^/fail=/' "$_BI_OD/break-it.failed" 2>/dev/null; } > "$t" \
+    { printf '%s\npath=%s\nn=%s\n' "$w" "$BI_PATH" "${_BI_N:-0}"; [ -z "$why" ] || printf 'why=%s\n' "$why"
+      sed 's/^/fail=/' "$_BI_OD/break-it.failed" 2>/dev/null; } > "$t" \
       && mv -f "$t" "$_BI_REPLAY" || _bi_log "could not write $_BI_REPLAY"
     case "$w" in failed:*) cp -f "$_BI_OD/break-it.file" "${_BI_REPLAY%.result}.file" 2>/dev/null || _bi_log "could not keep the test file" ;; esac
   fi
   printf 'path=%s\nn=%s\n' "$BI_PATH" "${_BI_N:-0}" >> "$_BI_OD/break-it.meta"
+  [ -z "$why" ] || printf 'why=%s\n' "$why" >> "$_BI_OD/break-it.meta"
   printf '%s\n' "$w"
 }
 
@@ -216,12 +247,12 @@ bi_run() {
   local repo="$1" pr="$2" head="$3" project="$4" wt="$5" base="$6" tier="$7" key="$8" od="$9" left="${10}"
   local issue="${11:--}" pbody="${12:--}" root mode slug sd days w max maxd bud model fp rc=0 total kept bad
   root=$(_bi_root); _BI_REPLAY=""; _BI_OD="$od"; _BI_N=0; BI_PATH=""
-  mkdir -p "$od" 2>/dev/null || { printf 'could-not-run\n'; return 0; }
-  : > "$od/break-it.meta"; : > "$od/break-it.failed"
+  mkdir -p "$od" 2>/dev/null || { _bi_cnr no-outdir "cannot make $od"; return 0; }
+  : > "$od/break-it.meta"; : > "$od/break-it.failed"; rm -f "$od/break-it.why"
   mode=$(bi_mode); printf '%s\n' "$mode" > "$od/break-it.mode"
   [ "$mode" != off ] || { printf 'skipped:off\n'; return 0; }
   case "$tier" in medium|high) ;; low) printf 'skipped:low\n'; return 0 ;; *) printf 'skipped:unclassified\n'; return 0 ;; esac
-  [ -n "$root" ] || { _bi_log "no harness root"; printf 'could-not-run\n'; return 0; }
+  [ -n "$root" ] || { _bi_cnr no-root "no harness root"; return 0; }
   slug=$(printf '%s' "$repo" | tr '/' '_' | tr -cd 'A-Za-z0-9._-')
   sd="$root/state/break-it"; mkdir -p "$sd" 2>/dev/null
   if [ -z "${_BI_PRUNED:-}" ]; then
@@ -236,6 +267,8 @@ bi_run() {
       BI_PATH=$(sed -n 's/^path=//p' "$sd/$slug-$pr-$head.result" | head -n 1)
       _BI_N=$(sed -n 's/^n=//p' "$sd/$slug-$pr-$head.result" | head -n 1)
       sed -n 's/^fail=//p' "$sd/$slug-$pr-$head.result" > "$od/break-it.failed"
+      # BH-10593: the stored reason; a file from before it has none (unrecorded).
+      [ "$w" != could-not-run ] || _bi_why "$(sed -n 's/^why=//p' "$sd/$slug-$pr-$head.result" | head -n 1 | tr -cd 'a-z-' | head -c 32)"
       cp -f "$sd/$slug-$pr-$head.file" "$od/break-it.file" 2>/dev/null
       printf '(replayed from an earlier break-it run on this head)\n' > "$od/break-it.txt"
       _bi_log "$repo#$pr @${head:0:12}: replayed $w; no call"
@@ -244,15 +277,15 @@ bi_run() {
   fi
   # 4. the framework, before any spend.
   key=$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-'); [ -n "$key" ] || key="pr$pr"
-  bi_area "$wt" "$base" "$head" "$key" || { _bi_log "$repo#$pr: no known test framework for this diff; no call"; printf 'could-not-run\n'; return 0; }
+  bi_area "$wt" "$base" "$head" "$key" || { _bi_cnr no-framework "$repo#$pr: no known test framework for this diff; no call"; return 0; }
   # 5. the route and the time.
   model=$(model_for review-break-it "$project" 2>/dev/null 7>&- 8>&-) && [ -n "$model" ] \
-    || { _bi_log "no review-break-it route; no call"; printf 'could-not-run\n'; return 0; }
-  [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -ge 120 ] || { _bi_log "${left}s left; no call"; printf 'could-not-run\n'; return 0; }
-  [ -r "$root/prompts/lead-review.d/break-it.md" ] || { _bi_log "prompts/lead-review.d/break-it.md missing; no call"; printf 'could-not-run\n'; return 0; }
+    || { _bi_cnr no-route "no review-break-it route; no call"; return 0; }
+  [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -ge 120 ] || { _bi_cnr low-time "${left}s left; no call"; return 0; }
+  [ -r "$root/prompts/lead-review.d/break-it.md" ] || { _bi_cnr no-prompt "prompts/lead-review.d/break-it.md missing; no call"; return 0; }
   # 6. the prompt: break-it.md, the limits, the acceptance tests, the diff.
   max=$(_bi_int max_tests 1 20 5); maxd=$(_bi_int max_diff_bytes 1000 2000000 200000); bud=$(_bi_budget)
-  git -C "$wt" diff "origin/$base...$head" > "$od/break-it.diff" 2>/dev/null || { printf 'could-not-run\n'; return 0; }
+  git -C "$wt" diff "origin/$base...$head" > "$od/break-it.diff" 2>/dev/null || { _bi_cnr diff-read "cannot read the diff origin/$base...${head:0:12}; no call"; return 0; }
   {
     cat "$root/prompts/lead-review.d/break-it.md"
     printf '\n## Limits\n\n- framework: %s\n- at most %s cases\n- the harness writes the cases to ONE file, %s, and runs it at the PR head\n\n' "$BI_FW" "$max" "$BI_PATH"
@@ -270,7 +303,7 @@ bi_run() {
   AGENT_CALL_PR="https://github.com/$repo/pull/$pr" AGENT_CALL_ROLE=review-break-it "$root/bin/agent-call.sh" break-it "$project" "$model" "$left" "$od/break-it.answer" "@$od/break-it.prompt" \
     >/dev/null 2>&1 7>&- 8>&- || rc=$?
   if [ "$rc" -ge 74 ] && [ "$rc" -le 79 ]; then
-    _bi_log "$repo#$pr @${head:0:12}: agent-call refused (rc $rc, nothing billed); no replay file"; printf 'could-not-run\n'; return 0
+    _bi_cnr call-refused "$repo#$pr @${head:0:12}: agent-call refused (rc $rc, nothing billed); no replay file"; return 0
   fi
   # Paid from here on: every result is recorded.
   _BI_REPLAY="$sd/$slug-$pr-$head.result"
@@ -278,7 +311,7 @@ bi_run() {
   if ! jq -Rs 'capture("(?s)(?<j>\\{.*\\})").j | fromjson
         | if type == "object" and (.cases | type) == "array" then . else error("no cases array") end' \
         "$od/break-it.answer" > "$od/break-it.raw" 2>/dev/null; then
-    _bi_log "$repo#$pr @${head:0:12}: no usable JSON answer (agent rc $rc)"; _bi_done could-not-run; return 0
+    _bi_log "$repo#$pr @${head:0:12}: no usable JSON answer (agent rc $rc)"; _bi_why no-json; _bi_done could-not-run; return 0
   fi
   jq -c --argjson max "$max" '
     def nm: tostring | gsub("[^A-Za-z0-9 _.,:()/=-]"; "") | .[0:72];
@@ -286,27 +319,27 @@ bi_run() {
       imports: ((.imports // []) | if type == "array" then map(tostring) else [] end),
       cases: ([.cases[] | select(type == "object" and (.name | type) == "string" and (.body | type) == "string")][0:$max]
               | to_entries | map({name: ("c\(.key + 1) " + (.value.name | nm)), body: .value.body})) }' \
-    "$od/break-it.raw" > "$od/break-it.json" 2>/dev/null || { _bi_done could-not-run; return 0; }
+    "$od/break-it.raw" > "$od/break-it.json" 2>/dev/null || { _bi_log "the answer's cases do not have the expected shape"; _bi_why bad-shape; _bi_done could-not-run; return 0; }
   total=$(jq -r .total "$od/break-it.json"); kept=$(jq -r '.cases | length' "$od/break-it.json")
-  [ "$kept" -gt 0 ] 2>/dev/null || { _bi_log "$repo#$pr @${head:0:12}: the answer holds no case"; _bi_done could-not-run; return 0; }
+  [ "$kept" -gt 0 ] 2>/dev/null || { _bi_log "$repo#$pr @${head:0:12}: the answer holds no case"; _bi_why no-case; _bi_done could-not-run; return 0; }
   [ "$total" = "$kept" ] || _bi_log "$repo#$pr @${head:0:12}: $total cases, kept $kept"
   w=$(jq -r .framework "$od/break-it.json")
-  [ -z "$w" ] || [ "$w" = "$BI_FW" ] || { _bi_log "the answer is framework '$w', not $BI_FW"; _bi_done could-not-run; return 0; }
+  [ -z "$w" ] || [ "$w" = "$BI_FW" ] || { _bi_log "the answer is framework '$w', not $BI_FW"; _bi_why framework-mismatch; _bi_done could-not-run; return 0; }
   if [ "$BI_FW" = node ]; then
     bad=$(jq -r '.imports[]' "$od/break-it.json" | grep -cvE "^import [^;'\"]* from '(node:[a-z_/]+|\\.\\./src/[A-Za-z0-9_./-]+)';?\$")
     jq -r '.imports[]' "$od/break-it.json" | grep -q '/\.\./' && bad=1
-    [ "$bad" = 0 ] || { _bi_log "the answer imports outside node: and ../src/"; _bi_done could-not-run; return 0; }
+    [ "$bad" = 0 ] || { _bi_log "the answer imports outside node: and ../src/"; _bi_why bad-import; _bi_done could-not-run; return 0; }
   else
     jq -c '.imports = []' "$od/break-it.json" > "$od/break-it.json.t" && mv -f "$od/break-it.json.t" "$od/break-it.json"
   fi
   _BI_N="$kept"; jq -r '.cases[].name' "$od/break-it.json" > "$od/break-it.cases"
   # 9. one file, syntax checked where it runs.
   bi_compose "$od" "$head"
-  cp -f "$od/break-it.file" "$wt/$BI_PATH" 2>/dev/null || { _bi_done could-not-run; return 0; }
+  cp -f "$od/break-it.file" "$wt/$BI_PATH" 2>/dev/null || { _bi_log "cannot write $BI_PATH in the worktree"; _bi_why write-file; _bi_done could-not-run; return 0; }
   if [ "$BI_FW" = shell ]; then bash -n "$wt/$BI_PATH" > "$od/break-it.txt" 2>&1; rc=$?
   else ( cd "$wt/$BI_RUNDIR" && node --check "$BI_RUNREL" ) > "$od/break-it.txt" 2>&1; rc=$?; fi
   rm -f "$wt/$BI_PATH"
-  [ "$rc" = 0 ] || { _bi_log "the composed file does not parse"; _bi_done could-not-run; return 0; }
+  [ "$rc" = 0 ] || { _bi_log "the composed file does not parse"; _bi_why parse-error; _bi_done could-not-run; return 0; }
   # 10. run it at the head, as nobody, in a snapshot (bi_exec).
   _bi_done "$(bi_exec "$wt" "$od" "$left" "$kept" "$head")"
 }

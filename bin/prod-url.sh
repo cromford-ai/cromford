@@ -1,14 +1,13 @@
 #!/bin/bash
 # prod-url.sh <project> — echo the client-facing production base URL.
-# Single source of truth is fleet.conf (via fleet-conf.sh); the builtin map
-# below is a fallback for boxes that haven't synced fleet.conf yet.
+# The one source is the registry row (bin/fleet-conf.sh <project> prod: the D1
+# registry in REGISTRY_SOURCE=db, else fleet.conf). A `-` (no prod) prints `-`.
+# No row, no value or no reader is rc 1, no stdout, and one stderr line that
+# names the project and the field (BH-10668: the builtin URL map is gone).
 P="${1:?project}"
-URL=$("$(dirname "$0")/fleet-conf.sh" "$P" prod 2>/dev/null)
-[ -n "$URL" ] && { echo "$URL"; exit 0; }
-case "$P" in
-  project-1)   echo "https://os.project-1.example" ;;
-  project-2) echo "https://os.project-2.example" ;;
-  project-3)       echo "https://os.project-3.example" ;;
-  project-4)       echo "https://os.project-4.example" ;;
-  *) exit 1 ;;
-esac
+FC="$(dirname "$0")/fleet-conf.sh"
+if [ ! -x "$FC" ]; then
+  echo "prod-url: project $P has no prod: no $FC to read the registry" >&2
+  exit 1
+fi
+"$FC" --require "$P" prod || exit 1

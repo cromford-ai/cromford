@@ -1,6 +1,6 @@
 #!/bin/bash
 # bin/lib/triage-gh-token.sh — a triage tick arms a GitHub App token that
-# outlives the tick. Sourced, never executed; defines functions and runs
+# outlives the tick. Sourced, never executed; defines three functions and runs
 # nothing on source. Its own file so bin/run-triage.sh stays under the driver
 # ceiling (tests/rt-split-layout-test.sh A6).
 #
@@ -61,6 +61,104 @@ triage_gh_session_arm() {
   case ":${PATH:-}:" in
     *":$h/bin/gh-session:"*) ;;
     *) export PATH="$h/bin/gh-session${PATH:+:$PATH}" ;;
+  esac
+  return 0
+}
+
+# triage_gh_box_login_probe <project> <log> — BH-9020. Says so, once per box,
+# when the box `gh` login dies while this tick's App installation token works.
+# Always rc 0; never prints or logs gh output (an error string can carry a token
+# source path); never changes the caller's env.
+#
+# bh-hub-2, 2026-11-03: the keyring login answered HTTP 401 for 16 hours while
+# every tick still minted an App token, and nothing said so. "No login" is NOT
+# that case: bin/ensure-box-gh-app-default.sh logs the keyring out on purpose on
+# App-default boxes. So the probe reads
+# `gh auth status --hostname github.com --active --json hosts`, which exits 0
+# and names the state of the active account:
+#   no github.com entry            → absent (the designed App-default state)
+#   state=success                  → ok
+#   state=error + "HTTP 401"       → dead, IF `gh api rate_limit` on the tick's
+#                                    GH_TOKEN answers in the same probe
+#   anything else, rc≠0, not JSON  → inconclusive (one INFO line, no change)
+# GH_TOKEN/GITHUB_TOKEN are unset for that read: with GH_TOKEN set, gh reports
+# on GH_TOKEN and not on the stored login. Both calls run gh through env and
+# timeout (no shell gh() function, e.g. bin/lib/gh-limit-logger.sh's) with
+# $HARNESS/bin/gh-session taken off PATH (no BH-9354 re-mint wrapper).
+# dead opens the outage: noclobber marker state/gh-box-login.down, and only the
+# writer that wins it sends ONE `alert-line.sh --severity warn --id
+# gh-box-login-<host>`. While the marker exists, every tick writes one WARN line
+# to <log>. ok/absent claims the marker with `mv` and sends one --severity
+# resolved line with the same id.
+# The probe runs only on a tick that holds an App token (GH_TOKEN=ghs_*) and at
+# most once per TRIAGE_GH_HEALTH_INTERVAL_S per box (stamp state/gh-box-login.checked,
+# touched BEFORE the gh call so a hung probe also waits a full interval).
+triage_gh_box_login_probe() {
+  local project="${1:-}" log="${2:-}" root="${HARNESS:-${H:-}}"
+  # settings row lane.run-triage.triage_gh_health_timeout_s (catalog/lanes.d/run-triage.knobs.d/TRIAGE_GH_HEALTH_TIMEOUT_S.json); 10 is the fallback, 0 = probe off, held to 60
+  local t="${TRIAGE_GH_HEALTH_TIMEOUT_S:-10}"
+  # settings row lane.run-triage.triage_gh_health_interval_s (catalog/lanes.d/run-triage.knobs.d/TRIAGE_GH_HEALTH_INTERVAL_S.json); 600 is the fallback, held to 60..86400
+  local iv="${TRIAGE_GH_HEALTH_INTERVAL_S:-600}"
+  case "$t" in ''|*[!0-9]*) t=10 ;; esac
+  t=$((10#$t)); [ "$t" -eq 0 ] && return 0; [ "$t" -gt 60 ] && t=60
+  case "$iv" in ''|*[!0-9]*) iv=600 ;; esac
+  iv=$((10#$iv)); [ "$iv" -lt 60 ] && iv=60; [ "$iv" -gt 86400 ] && iv=86400
+  case "${GH_TOKEN:-}" in ghs_*) ;; *) return 0 ;; esac
+  [ -n "$log" ] && [ -n "$root" ] && [ -d "$root/state" ] || return 0
+  # PATH for the gh calls: the caller's PATH minus the session wrapper dir
+  local p="" e; local -a pe=()
+  IFS=: read -ra pe <<< "${PATH:-}"
+  for e in "${pe[@]}"; do [ "$e" = "$root/bin/gh-session" ] || p="${p:+$p:}$e"; done
+  PATH="$p" command -v gh >/dev/null 2>&1 || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  local m="$root/state/gh-box-login.down" c="$root/state/gh-box-login.checked"
+  local host; host=$(hostname 2>/dev/null); host="${host%%.*}"; [ -n "$host" ] || host=unknown
+  local now mt warn="WARN triage github auth: box gh login rejected (HTTP 401) while the App token works; shards run on GH_TOKEN"
+  now=$(date +%s)
+  if [ -e "$c" ]; then
+    mt=$(stat -c %Y "$c" 2>/dev/null || stat -f %m "$c" 2>/dev/null || echo 0)
+    if [ $((now - mt)) -lt "$iv" ]; then
+      [ -e "$m" ] && echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') [$project] $warn" >> "$log"
+      return 0
+    fi
+  fi
+  touch "$c" 2>/dev/null || return 0
+
+  local j rc cls
+  j=$(env -u GH_TOKEN -u GITHUB_TOKEN PATH="$p" timeout "$t" gh auth status --hostname github.com --active --json hosts 2>/dev/null); rc=$?
+  cls=inconclusive
+  if [ "$rc" -eq 0 ]; then
+    cls=$(printf '%s' "$j" | jq -r '
+      if (type != "object") or ((.hosts | type) != "object") then "inconclusive"
+      else ((.hosts["github.com"] // []) | map(select(.active == true)) | .[0]) as $a
+        | if $a == null then "absent"
+          elif $a.state == "success" then "ok"
+          elif $a.state == "error" and (($a.error // "") | tostring | test("HTTP 401")) then "dead"
+          else "inconclusive" end
+      end' 2>/dev/null) || cls=inconclusive
+    case "$cls" in absent|ok|dead) ;; *) cls=inconclusive ;; esac
+  fi
+  if [ "$cls" = dead ] && ! env PATH="$p" timeout "$t" gh api rate_limit --jq .resources.core.limit >/dev/null 2>&1; then
+    cls=inconclusive
+  fi
+
+  local ts; ts=$(date -u '+%Y-%m-%d %H:%M:%SZ')
+  case "$cls" in
+    dead)
+      echo "$ts [$project] $warn" >> "$log"
+      if ( set -C; : > "$m" ) 2>/dev/null && [ -x "$root/bin/alert-line.sh" ]; then
+        "$root/bin/alert-line.sh" --severity warn --id "gh-box-login-$host" "GH BOX LOGIN DEAD on $host: gh auth status says HTTP 401 for the box login; the App token works and shards use it. Run gh auth login on this box, or bin/ensure-box-gh-app-default.sh to log it out." >/dev/null 2>&1 || true
+      fi ;;
+    ok|absent)
+      local s=ok; [ "$cls" = absent ] && s="no login"
+      if [ -e "$m" ] && mv "$m" "$m.$$" 2>/dev/null; then
+        echo "$ts [$project] INFO triage github auth: box gh login recovered ($s)" >> "$log"
+        [ -x "$root/bin/alert-line.sh" ] && { "$root/bin/alert-line.sh" --severity resolved --id "gh-box-login-$host" "GH BOX LOGIN recovered on $host ($s)" >/dev/null 2>&1 || true; }
+        rm -f "$m.$$"
+      fi ;;
+    *)
+      [ -e "$m" ] && echo "$ts [$project] $warn" >> "$log"
+      echo "$ts [$project] INFO triage github auth: box login probe inconclusive" >> "$log" ;;
   esac
   return 0
 }

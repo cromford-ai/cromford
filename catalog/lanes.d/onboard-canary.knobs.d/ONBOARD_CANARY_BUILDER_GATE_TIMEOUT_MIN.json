@@ -1,0 +1,13 @@
+{
+  "env": "ONBOARD_CANARY_BUILDER_GATE_TIMEOUT_MIN",
+  "read_in": "bin/onboard-canary.sh",
+  "type": "int",
+  "default": 180,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10544: minutes after the builder-gate row was queued (OG-<yyyymmddhhmmss>) at which --tick stops waiting: one queue-done failed and the record could-not-run pool:timeout, with one alert. 180 = a spawn (about 5 min), install and tsc (up to 30 min), the unit suite (up to 25 min) and a queue wait behind builds.",
+  "settable": true
+}

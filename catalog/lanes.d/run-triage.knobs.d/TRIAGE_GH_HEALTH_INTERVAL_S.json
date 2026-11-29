@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_GH_HEALTH_INTERVAL_S",
+  "read_in": "bin/lib/triage-gh-token.sh",
+  "type": "int",
+  "default": 600,
+  "min": 60,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": null,
+  "note": "BH-9020. Least seconds between two box-login probes on one box (stamp state/gh-box-login.checked). Each probe is one REST call on the box login, so this bounds that spend to 6 calls an hour per box at the default. A value that is not an integer is 600; held to 60..86400. Code fallback 600 in triage_gh_box_login_probe. Settings row lane.run-triage.triage_gh_health_interval_s."
+}

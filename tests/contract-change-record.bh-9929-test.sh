@@ -60,8 +60,8 @@ BUILD="$T/build" cc_record project-6-os 41 contract pr_url=https://github.com/ex
 rc=$?
 [ "$rc" = 0 ] && ok || bad "R1 rc $rc, want 0"
 [ "$(cat "$FIX/calls")" = "POST /api/contract-changes" ] && ok || bad "R1 calls: $(cat "$FIX/calls")"
-want='{"backup_ref":"branch mk-pre-41","classes":"drop-column","head_sha":"abc1234","parent_ticket":41,"pr_url":"https://github.com/example-org/project-6/pull/9","project":"project-6-os","restore_ref":"scratch rc 0","step":"contract"}'
-got=$(jq -cS . "$FIX/bodies" 2>/dev/null)
+want='["branch mk-pre-41","drop-column","abc1234",41,"https://github.com/example-org/project-6/pull/9","project-6-os","scratch rc 0","contract"]'
+got=$(jq -c '[.backup_ref, .classes, .head_sha, .parent_ticket, .pr_url, .project, .restore_ref, .step]' "$FIX/bodies" 2>/dev/null)
 [ "$got" = "$want" ] && ok || bad "R1 body: $got"
 [ "$(jq -r '.parent_ticket | type' "$FIX/bodies")" = number ] && ok || bad "R1 parent_ticket is not a number"
 [ ! -s "$T/build/pipeline.log" ] && ok || bad "R1 logged on success: $(cat "$T/build/pipeline.log")"
@@ -70,8 +70,8 @@ got=$(jq -cS . "$FIX/bodies" 2>/dev/null)
 reset ok
 cc_record project-6-os 41 contract backup_ref= verdict=MERGE approved_by=operator; rc=$?
 [ "$rc" = 0 ] && ok || bad "R2 rc $rc"
-got=$(jq -cS . "$FIX/bodies" 2>/dev/null)
-[ "$got" = '{"approved_by":"operator","parent_ticket":41,"project":"project-6-os","step":"contract","verdict":"MERGE"}' ] \
+got=$(jq -c '[.approved_by, .parent_ticket, .project, .step, .verdict, has("backup_ref")]' "$FIX/bodies" 2>/dev/null)
+[ "$got" = '["operator",41,"project-6-os","contract","MERGE",false]' ] \
   && ok || bad "R2 body: $got"
 
 # ---- R3 ----

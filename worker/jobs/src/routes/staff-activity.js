@@ -7,8 +7,12 @@
 // the same body again is a 200 replay, another body under the same key is 409.
 //
 // GET /api/staff/agent/:name/activity?before=&limit= is one agent's timeline,
-// newest first, merged from six sources by (ts DESC, kind DESC, id DESC):
-//   tick              staff_ticks.started_at (Archie's too, BH-9127)
+// newest first, merged from seven sources by (ts DESC, kind DESC, id DESC):
+//   tick              staff_ticks.started_at (Archie's too, BH-9127), WORK
+//                     ticks only (BH-9395): a tick that found nothing new,
+//                     made no call and did not fail is not a timeline row. It
+//                     is still a staff_ticks row: last_tick (LAST HEARTBEAT)
+//                     and the roster's last_tick_at read every tick.
 //   turn              staff_turns.started_at (BH-9127; Archie writes them)
 //   finding.claimed   staff_findings.claimed_at
 //   finding.recorded  staff_findings.updated_at, for a status past the claim
@@ -16,6 +20,8 @@
 //                     status, so earlier statuses are not shown)
 //   outcome           staff_outcomes.resolved_at
 //   decision          staff_decisions.created_at (Archie: archie_decisions)
+//   finding.state     staff_finding_states.opened_at, reason cleared, severity
+//                     or reopened (BH-9395); `new` is the finding.claimed event
 // Each source is one indexed statement with LIMIT limit+1 past the cursor, so
 // the merged page is exact. `before` is the opaque cursor <ts>~<kind>~<id> of
 // the last event of the previous page; `next` is null on the last page. A page
@@ -23,6 +29,7 @@
 // and turns (cost_rows.run_id = the event's cost_run_id) and the findings its outcomes and
 // staff:<fp> decisions point at. A failed cost read keeps the events and says
 // cost_status "unread". An unpriced cost row is counted, never read as $0.
+// The finding lookup also gives finding.state events their finding id and title.
 //
 // GET /api/staff/tick?id= is one tick with its cost rows (their session ids
 // are the transcript pointers).
@@ -93,7 +100,7 @@ const SAME_FIELDS = ["agent", "started_at", "ended_at", "phase", "collector_rc",
 
 // ── the timeline ─────────────────────────────────────────────────────────────
 // Kind names sort in this order; the cursor compares kinds by it.
-const KINDS = ["decision", "finding.claimed", "finding.recorded", "outcome", "tick", "turn"];
+const KINDS = ["decision", "finding.claimed", "finding.recorded", "finding.state", "outcome", "tick", "turn"];
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 // The total order, newest first: ts DESC, kind DESC, id DESC.
 const order = (x, y) => cmp(y.ts, x.ts) || cmp(y.kind, x.kind) || (y.id - x.id);
@@ -114,13 +121,23 @@ function cursorCond(kind, tsCol, c, n) {
   return { sql: ` AND ${tsCol} < ?${n}`, binds: [c.ts] };
 }
 
+// BH-9395: a WORK tick. The text is the WHERE of the partial index
+// idx_staff_ticks_agent_work (schema.d/202611102131-bh-9395-...sql), byte for
+// byte, so SQLite can use that index. A NULL rc is not a failure.
+const WORK_TICK = `(phase NOT IN ('collect','done') OR collector_rc <> 0 OR model_rc <> 0 OR new_items > 0 OR deferred > 0 OR model_calls > 0 OR digested > 0 OR filed > 0 OR refused > 0 OR unsupported > 0 OR failed > 0 OR held > 0)`;
+// The two BH-9395 statements, exported for the EXPLAIN test (S9).
+export const ACTIVITY_SQL = {
+  tick: (w) => `SELECT ${TICK_COLS}, started_at AS ts FROM staff_ticks
+                 WHERE agent=?1 AND ${WORK_TICK}${w} ORDER BY started_at DESC, id DESC LIMIT ?2`,
+  state: (w) => `SELECT id, fingerprint, state, severity, reason, opened_at AS ts FROM staff_finding_states
+                  WHERE agent=?1 AND reason <> 'new'${w} ORDER BY opened_at DESC, id DESC LIMIT ?2`,
+};
+
 // The source statements for one agent. Each returns rows with `ts` and `id`.
 function sources(name) {
   const archie = name === ARCHIE;
   const list = [];
-  list.push({ kind: "tick", table: "staff_ticks", ts: "started_at",
-    sql: (w) => `SELECT ${TICK_COLS}, started_at AS ts FROM staff_ticks
-                  WHERE agent=?1${w} ORDER BY started_at DESC, id DESC LIMIT ?2` });
+  list.push({ kind: "tick", table: "staff_ticks", ts: "started_at", sql: ACTIVITY_SQL.tick });
   list.push({ kind: "turn", table: "staff_turns", ts: "started_at",
     sql: (w) => `SELECT id, turn_key, trigger, summary, link_url, outcome, ended_at, cost_run_id, started_at AS ts FROM staff_turns
                   WHERE agent=?1${w} ORDER BY started_at DESC, id DESC LIMIT ?2` });
@@ -133,6 +150,7 @@ function sources(name) {
   list.push({ kind: "outcome", table: "staff_outcomes", ts: "resolved_at",
     sql: (w) => `SELECT id, fingerprint, outcome, verdict, ticket_url, resolved_at AS ts FROM staff_outcomes
                   WHERE agent=?1${w} ORDER BY resolved_at DESC, id DESC LIMIT ?2` });
+  list.push({ kind: "finding.state", table: "staff_finding_states", ts: "opened_at", sql: ACTIVITY_SQL.state });
   if (archie) {
     // archie_decisions has no agent column: ?1 is bound and unused, so every
     // source takes the same (?1 agent, ?2 limit, ?3.. cursor) binds.
@@ -163,6 +181,9 @@ function eventOf(kind, r) {
   }
   if (kind === "finding.claimed" || kind === "finding.recorded") {
     return { ...base, finding_id: Number(r.id), title: r.title, status: r.status, ticket_url: r.ticket_url };
+  }
+  if (kind === "finding.state") {
+    return { ...base, state: r.state, severity: r.severity ?? null, reason: r.reason, finding_id: null, title: null, fingerprint: r.fingerprint };
   }
   if (kind === "outcome") {
     return { ...base, outcome: r.outcome, verdict: r.verdict, ticket_url: r.ticket_url, finding_id: null, fingerprint: r.fingerprint };
@@ -267,15 +288,20 @@ export const routes = [
           costStatus = "unread";
         }
       }
-      // Finding links for outcomes and staff:<fp> decisions: one read.
+      // Finding links for outcomes, staff:<fp> decisions and state events: one read.
       const fps = [...new Set(page.filter((e) => e.fingerprint).map((e) => e.fingerprint))];
       if (fps.length) {
         const fail = await d1Guarded("staff_findings", async () => {
           const { results } = await env.DB.prepare(
-            `SELECT id, fingerprint FROM staff_findings WHERE fingerprint IN (SELECT value FROM json_each(?1))`
+            `SELECT id, fingerprint, title FROM staff_findings WHERE fingerprint IN (SELECT value FROM json_each(?1))`
           ).bind(JSON.stringify(fps)).all();
-          const byFp = new Map((results || []).map((r) => [r.fingerprint, Number(r.id)]));
-          for (const e of page) if (e.fingerprint) e.finding_id = byFp.get(e.fingerprint) ?? null;
+          const byFp = new Map((results || []).map((r) => [r.fingerprint, r]));
+          for (const e of page) {
+            if (!e.fingerprint) continue;
+            const f = byFp.get(e.fingerprint);
+            e.finding_id = f ? Number(f.id) : null;
+            if (e.kind === "finding.state") e.title = f ? f.title : null;
+          }
           return null;
         });
         if (fail) return fail;

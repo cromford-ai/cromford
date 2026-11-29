@@ -26,6 +26,16 @@
 // claim answer as it was and adds seen: "unrecorded". A suppressed or
 // staff-filed claim writes no seen row.
 //
+// STATE ROWS (BH-9395): the claim takes an optional `severity` (a slug, or
+// null). A claim that resolves to a row also writes staff_finding_states
+// through staff-finding-states.js: a new finding opens on/new; a repeat in the
+// same state and severity only moves last_checked_at; the owner's repeat with
+// another severity, or of a cleared (off) finding, closes the open row and
+// opens a new one. A reopen resets the seen row (SEEN_NEW), so "seen N times
+// since" counts the span that is on now. The answer carries `state` (the open
+// row). A state write that throws leaves the claim answer as it was and adds
+// state: "unrecorded"; bin/staff.sh then skips the tick's sweep.
+//
 // POST /api/staff/suppressions records a human-approved, expiring mute for one
 // fingerprint, status 'active'. A 'pending' row (a noise proposal) never
 // matches a claim until a human approves it. The approver is a human: archie or a staff
@@ -38,6 +48,7 @@
 import { json, d1Guarded } from "../lib/http.js";
 import { fingerprint, canonicalUrl, isOwnOutput, validate } from "../../../../agent-core/src/index.js";
 import { classSlug, familyFingerprint } from "../lib/staff-family.js";
+import { newFindingState, repeatState } from "./staff-finding-states.js";
 import FINDING from "../../../../agent-core/schema/finding.schema.json" with { type: "json" };
 import SUPPRESSION from "../../../../agent-core/schema/suppression.schema.json" with { type: "json" };
 import { humanGate, gateRefusal } from "../lib/owner-proof.js";
@@ -45,6 +56,9 @@ import { humanGate, gateRefusal } from "../lib/owner-proof.js";
 const AGENT_RE = /^[a-z][a-z0-9-]{1,39}$/;
 const FP_RE = /^[0-9a-f]{64}$/;
 const REASON_MAX = 500;
+// BH-9395: an optional severity is a short lowercase slug. Anything else is
+// 400 severity, never a clamp.
+const SEVERITY_RE = /^[a-z][a-z0-9-]{0,19}$/;
 
 // THE agent identity: the same rule as staff.js (trim, lowercase).
 const agentOf = (v) => {
@@ -97,6 +111,15 @@ const recordSeen = async (env, fp, owner, t, claimedAt = null) => {
     return { seen: "unrecorded", seen_error: String((e && e.message) || e).slice(0, 200) };
   }
 };
+// The state write of one claim (BH-9395). A throw is "unrecorded", never a
+// changed claim verdict.
+const recordState = async (fn) => {
+  try {
+    return await fn();
+  } catch {
+    return { state: "unrecorded", reopened: false };
+  }
+};
 const rosterNames = async (env) => {
   const { results } = await env.DB.prepare(`SELECT name FROM staff_agents`).all();
   return (results || []).map((r) => r.name);
@@ -123,6 +146,8 @@ export const routes = [
       if (!v.ok) return json(400, { error: "finding", errors: v.errors });
       const cls = typeof b.class === "string" && b.class.trim() !== "" ? b.class : source.kind;
       const familyFp = familyFingerprint(name, classSlug(cls));
+      const severity = b.severity === undefined || b.severity === null ? null : b.severity;
+      if (severity !== null && (typeof severity !== "string" || !SEVERITY_RE.test(severity))) return bad("severity");
 
       return d1Guarded("staff_findings", async () => {
         const agent = await env.DB.prepare(`SELECT name, status FROM staff_agents WHERE name=?1`).bind(name).first();
@@ -150,7 +175,10 @@ export const routes = [
         if (changesOf(res) === 1) {
           const row = await readFinding(env, fp);
           if (!row) return json(500, { error: "claim_unresolved", fingerprint: fp });
-          return json(200, { claimed: true, fingerprint: fp, finding: findingOut(row), ...(await recordSeen(env, fp, row.agent, t)) });
+          const st = await recordState(() => newFindingState(env, fp, row.agent, t, severity));
+          return json(200, {
+            claimed: true, fingerprint: fp, finding: findingOut(row), ...(await recordSeen(env, fp, row.agent, t)), state: st.state,
+          });
         }
         const s = await activeSuppression(env, fp, t, familyFp);
         if (s) {
@@ -161,9 +189,14 @@ export const routes = [
         }
         const existing = await readFinding(env, fp);
         if (existing) {
+          // The state first: a reopen restarts the seen count (SEEN_NEW).
+          const st = await recordState(() => repeatState(env, {
+            fp, owner: existing.agent, caller: name, t, severity, claimedAt: existing.claimed_at,
+          }));
           return json(409, {
             claimed: false, error: "already_claimed", fingerprint: fp, finding: findingOut(existing),
-            ...(await recordSeen(env, fp, existing.agent, t, existing.claimed_at)),
+            ...(await recordSeen(env, fp, existing.agent, t, st.reopened ? null : existing.claimed_at)),
+            state: st.state,
           });
         }
         return json(500, { error: "claim_unresolved", fingerprint: fp });

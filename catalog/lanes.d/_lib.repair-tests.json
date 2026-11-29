@@ -1,0 +1,70 @@
+{
+  "libs": [
+    {
+      "id": "repair-tests",
+      "file": "bin/lib/repair-tests.sh",
+      "note": "BH-10204. A repair runs only the tests its changed files map to. bin/verify-repair.sh (the fix-round wrapper), HARNESS_SUITE_RUN in phase fix/head (bin/lib/rb/gates.sh), the blocked-resolver fragment bin/blocked-resolver.d/bh-10204-repair-verify.sh and the PreToolUse hook bin/repair-suite-guard.py read these. bin/agent-call.sh applies them with lib_env_apply repair-tests \"$PROJECT\". tests/repair-tests.bh-10204-test.sh drives the lib.",
+      "knobs": [
+        {
+          "env": "REPAIR_SELECT",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "zero_means": "every lane acts as before BH-10204: the fix round runs npm run build, the fix and head suite runs follow TEST_SELECT, and the hook allows every command",
+          "required": false,
+          "note": "Master switch. 1 = a repair runs the tied set (changed tests, tests mapped from changed source, tests that failed on the earlier head) plus the always set. Rows lib.repair-tests.repair_select (fleet) and lib.repair-tests.<project>.repair_select.",
+          "settable": true
+        },
+        {
+          "env": "REPAIR_SUITE_GUARD",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "zero_means": "the hook bin/repair-suite-guard.py allows every command; selection stays as REPAIR_SELECT says",
+          "required": false,
+          "read_in": "bin/repair-suite-guard.py",
+          "note": "1 = the PreToolUse Bash hook refuses a full-suite command in a fix round (HARNESS_LANE=fix or HARNESS_REPAIR_ROUND=1). Rows lib.repair-tests[.<project>].repair_suite_guard.",
+          "settable": true
+        },
+        {
+          "env": "REPAIR_GUARD_FULL_SCRIPTS",
+          "type": "string",
+          "default": "build,test,test:unit,test:e2e,test:integration,test:all,e2e,ci",
+          "zero_means": null,
+          "required": false,
+          "read_in": "bin/repair-suite-guard.py",
+          "note": "Comma list of package.json script names the hook treats as a whole suite when they get no file argument. Rows lib.repair-tests[.<project>].repair_guard_full_scripts.",
+          "settable": true
+        },
+        {
+          "env": "TEST_SELECT_PLAN_TIMEOUT_S",
+          "type": "int",
+          "default": 120,
+          "min": 1,
+          "max": 600,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "read_in": "bin/lib/test-select.sh",
+          "note": "The time limit for a project selector (scripts/ci/plan.mjs) that bin/lib/test-select.sh calls. Over it, test-select uses its own map. Rows lib.repair-tests[.<project>].test_select_plan_timeout_s.",
+          "settable": true
+        },
+        {
+          "env": "VERIFY_REPAIR_TIMEOUT_S",
+          "type": "int",
+          "default": 1500,
+          "min": 60,
+          "max": 7200,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "read_in": "bin/verify-repair.sh",
+          "note": "The run budget of bin/verify-repair.sh for the test run (1500 = the HARNESS_SUITE_RUN suite timeout). Rows lib.repair-tests[.<project>].verify_repair_timeout_s.",
+          "settable": true
+        }
+      ]
+    }
+  ]
+}

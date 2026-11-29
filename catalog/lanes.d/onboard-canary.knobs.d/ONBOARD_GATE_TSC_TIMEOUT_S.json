@@ -1,0 +1,13 @@
+{
+  "env": "ONBOARD_GATE_TSC_TIMEOUT_S",
+  "read_in": "bin/lib/onboard-gate-job.sh",
+  "type": "int",
+  "default": 900,
+  "min": 1,
+  "max": 7200,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10544: seconds the pool machine gives the onboard gate's typecheck (npx tsc --noEmit). Past it the step is could-not-run:typecheck-timeout. 900 = the pool toolchain probe's tsc timeout (POOL_PROBE_TSC_TIMEOUT_S).",
+  "settable": true
+}

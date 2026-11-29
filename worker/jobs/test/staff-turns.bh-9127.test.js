@@ -213,7 +213,10 @@ test('T6 cursor paging across tick and turn events at the same second is exact',
   const o = await openDb(); if (!o) return t.skip('node:sqlite unavailable');
   const { db, DB } = o;
   const ts = (i) => new Date(Date.UTC(2026, 10, 6) + Math.floor(i / 2) * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const tk = db.prepare(`INSERT INTO staff_ticks (tick_key, agent, started_at, ended_at, duration_s, phase, created_at) VALUES (?, 'archie', ?, ?, 0, 'done', ?)`);
+  // TEST-CHANGE (BH-9395): the timeline shows WORK ticks only, so each fixture
+  // tick is a turn tick (model_calls 1, as orchestrate.sh posts it); an idle
+  // tick is not a timeline row (staff-finding-states.bh-9395 S11b).
+  const tk = db.prepare(`INSERT INTO staff_ticks (tick_key, agent, started_at, ended_at, duration_s, phase, model_calls, created_at) VALUES (?, 'archie', ?, ?, 0, 'done', 1, ?)`);
   const tu = db.prepare(`INSERT INTO staff_turns (turn_key, agent, started_at, ended_at, trigger, summary, outcome, created_at) VALUES (?, 'archie', ?, ?, 'beat', 's', 'answered', ?)`);
   for (let i = 0; i < 60; i++) {
     tk.run(`k-${i}`, ts(i), ts(i), ts(i));

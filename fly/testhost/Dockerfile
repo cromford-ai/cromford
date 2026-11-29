@@ -22,6 +22,7 @@
 # docs/REMOTE-GATE.md, "Deploying the test host image", with the exact flyctl
 # deploy line.
 # Base pinned by digest (BH-9209); refresh: docs/CI-IMAGES.md "Base image digests".
+# aikido-root-required (BH-10625): entrypoint.sh mounts a tmpfs on /srv/tmp (CAP_SYS_ADMIN) and bin/remote-gate.sh connects as root@localhost with the Fly ssh cert.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 ARG NODE_VERSION
 ARG CODEGRAPH_VERSION

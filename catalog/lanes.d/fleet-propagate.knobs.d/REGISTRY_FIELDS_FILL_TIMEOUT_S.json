@@ -1,0 +1,11 @@
+{
+  "env": "REGISTRY_FIELDS_FILL_TIMEOUT_S",
+  "type": "int",
+  "default": 60,
+  "min": 5,
+  "max": 600,
+  "zero_means": null,
+  "read_in": "bin/registry-fields-sync.sh",
+  "note": "BH-10668: seconds bin/registry-seed.sh --fill-fields may run when bin/harness-sync.sh (hub only, after the worker phase) puts the committed # @project-field lines of fleet.conf into the empty D1 project fields: one GET /api/registry and at most one PATCH per project. Read by bin/registry-fields-sync.sh as ${REGISTRY_FIELDS_FILL_TIMEOUT_S:-60} for the `timeout` of the fill; empty, 0 or a non-number is the default. A cut fill writes no stamp, so the next sync retries.",
+  "settable": true
+}

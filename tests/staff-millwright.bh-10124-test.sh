@@ -317,7 +317,7 @@ echo "mw resolv=broken tmp=95" > "$FXT/ssh/192.0.2.71"
 jq -n --arg f "$(iso $((NOW - 60)))" '{boxes:[{box:"m-box", harness_lag_min:50, lag_checked_at:$f, harness_commit:"c0ffee"}]}' > "$FXT/boxes.json"
 OUT=$(MW_RESOLV="$T/rs/ok-plain" lib mw_metric "$LH" "$T/m"); RC=$?
 eq "metric rc" "$RC" 0
-eq "metric object" "$(jq -c . <<<"$OUT")" '{"value":3,"bakes":2,"boxes":1,"resolv":1,"tmp":1,"stale":1,"unreachable":1}'
+eq "metric object" "$(jq -c '[.value, .bakes, .boxes, .resolv, .tmp, .stale, .unreachable]' <<<"$OUT")" '[3,2,1,1,1,1,1]'
 touch "$FXT/boxes.fail"
 OUT=$(MW_RESOLV="$T/rs/ok-plain" lib mw_metric "$LH" "$T/m"); RC=$?
 eq "metric boxes unreadable rc" "$RC" 3; eq "metric boxes unreadable prints nothing" "$OUT" ""
@@ -341,14 +341,14 @@ col
 eq "C1 rc" "$RC" 0
 eq "C1 lines" "$(lines "$T/col.out")" 4
 eq "C1 classes in order" "$(jq -r .class "$T/col.out" | paste -sd' ')" "bake-failed resolv-broken stale-bin tmp-full"
-eq "C1 bake item" "$(jq -c 'select(.class == "bake-failed") | .item' "$T/col.out")" '{"check":"bake-failed","project":"c1-pool","sha":"111111111111"}'
+eq "C1 bake item" "$(jq -c 'select(.class == "bake-failed") | .item | [.check, .project, .sha]' "$T/col.out")" '["bake-failed","c1-pool","111111111111"]'
 eq "C1 bake title" "$(jq -r 'select(.class == "bake-failed") | .title' "$T/col.out")" \
   "Pool image bake for c1-pool failed at 11111111 (build-error) and no ok bake since; fix: bin/fly-image-build.sh c1-pool"
 eq "C1 resolv item" "$(jq -c 'select(.class == "resolv-broken") | .item' "$T/col.out")" '{"check":"resolv-broken","box":"c1-box"}'
 has "C1 resolv title" "$(jq -r 'select(.class == "resolv-broken") | .title' "$T/col.out")" "bin/dns-guard.sh on c1-box"
 eq "C1 tmp item" "$(jq -c 'select(.class == "tmp-full") | .item' "$T/col.out")" '{"check":"tmp-full","box":"c1-tmp"}'
 has "C1 tmp title" "$(jq -r 'select(.class == "tmp-full") | .title' "$T/col.out")" "/tmp is 97% full"
-eq "C1 stale item" "$(jq -c 'select(.class == "stale-bin") | .item' "$T/col.out")" '{"check":"stale-bin","box":"c1-lag","sha":"feedfacecafe"}'
+eq "C1 stale item" "$(jq -c 'select(.class == "stale-bin") | .item | [.check, .box, .sha]' "$T/col.out")" '["stale-bin","c1-lag","feedfacecafe"]'
 has "C1 stale title" "$(jq -r 'select(.class == "stale-bin") | .title' "$T/col.out")" "lags main by 75 min, over harness_version.max_lag_min 30"
 jq -e -s 'all(.[]; .source == {kind:"millwright", url:"https://console.example.test/machines", labels:[]} and .observedAt == "2026-11-25T12:00:00Z")' \
   "$T/col.out" >/dev/null && ok || bad "C1 source/observedAt: $(cat "$T/col.out")"

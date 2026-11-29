@@ -1,0 +1,9 @@
+{
+  "env": "CLI_UPDATE_MIN_FREE_MB",
+  "type": "int",
+  "default": 3072,
+  "min": 0,
+  "zero_means": "off",
+  "read_in": "bin/cli-update.sh",
+  "note": "BH-10264: bin/cli-update.sh installs nothing when the npm prefix or $HOME has less than this many MB free. Every CLI keeps what it has; the CSV row says method=none, note refused-low-disk free=<n>MB min=<m>MB. A staged npm install needs room for the stage and the old dir kept aside. Read as ${CLI_UPDATE_MIN_FREE_MB:-3072} (0 on a scratch box with CLI_UPDATE_HOME set). 0 = off. Not a whole number reads as 3072, logged."
+}

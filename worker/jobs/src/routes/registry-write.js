@@ -9,11 +9,11 @@
 
 import { d1Guarded, json } from "../lib/http.js";
 import {
-  ACTOR_RE, BOX_GLOB_RE, HOST_RE, ID_RE, SLUG_RE, TABLES,
+  ACTOR_RE, BOX_GLOB_RE, HOST_RE, ID_RE, PROJECT_FIELDS_OPTIONAL, SLUG_RE, TABLES,
   applyRegistry, canon, isObj, keyOf, readAll, readMeta, registryAdminOk, tooLarge, validateRegistry,
 } from "./registry.js";
 
-const PROJECT_FIELDS = ["repo", "prod", "board_prefix", "cron_offset", "box", "position", "status"];
+const PROJECT_FIELDS = ["repo", "prod", "board_prefix", "cron_offset", "box", "position", "status", ...PROJECT_FIELDS_OPTIONAL];
 const BOX_PATCH_FIELDS = ["tailnet_ip", "cost_box", "standby_hub_name", "standby_hub_id", "role"];
 
 // A segment of the path, URL-decoded and checked; null = refuse it.
@@ -67,6 +67,11 @@ export const routes = [
         : at >= 0 ? next.projects[at].position
           : next.projects.reduce((m, p) => Math.max(m, p.position + 1), 0);
       const row = { project: b.project, repo: b.repo, prod: b.prod, board_prefix: b.board_prefix, cron_offset: b.cron_offset, box: b.box ?? null, position, status: b.status ?? "active" };
+      // An optional field the body leaves out keeps the existing row's value,
+      // so a retried add-project (no fields) over a row with fields is a no-op.
+      for (const f of PROJECT_FIELDS_OPTIONAL) {
+        row[f] = b[f] !== undefined ? b[f] : at >= 0 ? next.projects[at][f] ?? null : null;
+      }
       if (at >= 0) {
         if (canon(TABLES.projects, next.projects[at]) !== canon(TABLES.projects, row)) {
           return json(409, { error: `project ${b.project} exists with different fields; PATCH it` });

@@ -33,7 +33,7 @@ ok()  { PASS=$((PASS+1)); echo "PASS: $1"; }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 command -v git >/dev/null || { echo "fixround-closure-lint: git is required"; exit 2; }
 command -v jq >/dev/null || { echo "fixround-closure-lint: jq is required"; exit 2; }
-unset RATCHET_BASE TI_BASE FIXROUND_CLOSURE_LINT RULES_PACK_BUDGET_S
+unset RATCHET_BASE TI_BASE FIXROUND_CLOSURE_LINT RULES_PACK_BUDGET_S PREPR_LINT_TIMEOUT_S
 # The real-pack cases (L1-L5) run the scratch-closure component, which runs the
 # whole scratch-closure lint suite. The production budget (60 s, so a 120 s
 # component timeout) turned L2 into could-not-run on a loaded 2-vCPU host: the
@@ -127,7 +127,12 @@ on() { env HARNESS="$T/lh" H="$T/lh" "$@" bash -c '. "$0/'"$LIB"'" || exit 9; fr
 # so the suite hit its 900 s cap. ci-local is not this case's subject:
 # tests/ci-local-gates.bh-6897-test.sh covers it in prepr_scan. L5 turns it off
 # and asserts it is off, so a knob rename fails here instead of going slow.
-( cd "$R" && env HARNESS="$T/lh" HARNESS_ROOT_OVERRIDE="$T/no-harness" CI_LOCAL_GATE=0 RULES_PACK_BUDGET_S="$FRCL_TEST_PACK_BUDGET_S" \
+# TEST-CHANGE (BH-10619): L5 assumed the production 300 s limit on
+# checks-run and determinism-lint was enough on any host. On a loaded 2-vCPU
+# test host determinism-lint passed 300 s, ended rc 124, and prepr_scan
+# returned 2. That limit is now the knob PREPR_LINT_TIMEOUT_S, and L5 gives it
+# the suite budget, as BH-10076 did for the pack. No assertion changed.
+( cd "$R" && env HARNESS="$T/lh" HARNESS_ROOT_OVERRIDE="$T/no-harness" CI_LOCAL_GATE=0 RULES_PACK_BUDGET_S="$FRCL_TEST_PACK_BUDGET_S" PREPR_LINT_TIMEOUT_S="$FRCL_TEST_PACK_BUDGET_S" \
     bash -c '. bin/lib/prepr-gate.sh || exit 9; prepr_scan "$0" origin/main "$1"' "$R" "$T/pp" ) >/dev/null 2>&1; prc=$?
 [ "$prc" = 1 ] && ok "L5: prepr_scan returns 1 on the hand-copying branch" || bad "L5: prepr_scan rc $prc, want 1 ($(cat "$T/pp/prepr-scan.txt" 2>/dev/null | tr '\n' ' '))"
 grep -q '^RULES-PACK scratch-closure: .*tests/new.bh-2-test.sh:2:' "$T/pp/prepr-findings.txt" 2>/dev/null \

@@ -75,7 +75,7 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
     pool_unclaim "$KEY" "env bundle failed: $EB_WHY"; return 1
   fi
   local SPAWNCAPTS=""
-  case "$KEY" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) ;; *) SPAWNCAPTS=$(pool_spawn_cap_record "$KEY") ;; esac
+  case "$KEY" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;; *) SPAWNCAPTS=$(pool_spawn_cap_record "$KEY") ;; esac
   # A CONSOLE PREVIEW ROW CARRIES THE PAGES TOKEN (BH-8030). Its machine
   # uploads the preview, so the hub's cloudflare.env (the token and account
   # lines only) goes to /run/harness-env/cloudflare.env, mode 0600, on the push

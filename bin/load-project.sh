@@ -6,6 +6,7 @@
 #                   [--no-bootstrap] [--vmap-ticket] [--arch-ticket] [--fly]
 #                   [--require-readiness <n>] [--repo-dir <checkout>]
 #                   [--tracker linear|jira --prefix <KEY>]
+#                   [--field <name>=<value> ...] [--dry-run]
 #
 # What it does (idempotent — re-running skips what exists). Steps 1-5 live in
 # bin/lib/onboard-stations.sh (obs_register, obs_prompt, obs_label, obs_box),
@@ -31,6 +32,13 @@
 #      no way to reach from a Mac (BH-662)
 #   5. over ssh to the box: pulls /root/harness-checkout, syncs runtime, writes
 #      an env stub, runs bootstrap-machine.sh <project> (crons, clone, smoke)
+#   1b. (--field <name>=<value>, repeatable; BH-10668) the project fields of
+#      bin/fleet-conf.sh --project-fields: db mode writes each with
+#      bin/registry.sh set-project-field (FATAL on failure, as add-project);
+#      file mode appends `# @project-field <project> <name> <value>` lines to
+#      fleet.conf in the same commit. A field already set is kept. Then one
+#      line per field left unset, with the exact bin/registry.sh command that
+#      sets it. An unknown name is rc 2 before any write.
 #   6. (after == LOADED ==) the onboarding canary (BH-9442): holds the project
 #      (settings row onboard.<p>.canary_gate=held) and opens one no-op PR; no
 #      ticket builds until that PR is green in the repo's CI. Never fatal.
@@ -63,6 +71,12 @@
 # (the operator's Mac). A failed write is FATAL before any registry write. The probe
 # timeouts are the lib knobs load-project-key-probe. docs/ACCOUNT-ROUTING.md,
 # "API key projects".
+#
+# --dry-run (BH-10668) checks the arguments, reads the repo and the registry,
+# prints `dry-run: registry row <project> <repo> <prod> - <offset> <box>` and
+# one `dry-run: field ...` line per project field (its value, or the
+# set-project-field command for an unset one), and exits 0 before the key
+# probe, the tracker and claude rows, the registry, the prompt and the commit.
 #
 # --require-readiness <n> grades a LOCAL checkout of the repo (--repo-dir) with
 # bin/readiness-report.sh and refuses to enrol it below level n, before step 1.
@@ -108,6 +122,7 @@ PROJECT="" PROD="-" BOX="${HARNESS_BOX_PREFIX}small" PREFIX="" BASE="" CONTEXT_F
 CLAUDE_AUTH="" RUNNER_LOCK="" FLY_APP=""
 QUEUE="fly/onboard-queue.conf"
 REQUIRE_READINESS=0 REPO_DIR="" TRACKER=""
+DRY_RUN=0 FIELD_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --require-readiness) REQUIRE_READINESS="$2"; shift 2 ;;
@@ -130,9 +145,60 @@ while [ $# -gt 0 ]; do
     --fly)          FLY=1; shift ;;
     --tracker)      [ $# -ge 2 ] || { echo "load-project: --tracker takes linear or jira"; exit 2; }
                     TRACKER="$2"; shift 2 ;;
+    --field)        { [ $# -ge 2 ] && [ -n "$2" ]; } || { echo "load-project: --field takes <name>=<value>; nothing was written"; exit 2; }
+                    FIELD_ARGS+=("$2"); shift 2 ;;
+    --dry-run)      DRY_RUN=1; shift ;;
     *) echo "unknown flag $1"; exit 2 ;;
   esac
 done
+
+# >>> project fields (BH-10668) -- checked before any write
+# The names are the reader's own list (bin/fleet-conf.sh --project-fields).
+# The values are checked by the registry route (db mode) and by the seed
+# (file mode); here a name outside the list or an empty value is rc 2.
+PF_NAMES=$(bin/fleet-conf.sh --project-fields | tr '\n' ' ') \
+  || { echo "load-project: cannot read the project fields (bin/fleet-conf.sh --project-fields); nothing was written"; exit 2; }
+declare -A PF_VAL=()
+for PF_ARG in ${FIELD_ARGS[@]+"${FIELD_ARGS[@]}"}; do
+  PF_N="${PF_ARG%%=*}" PF_V="${PF_ARG#*=}"
+  [[ "$PF_ARG" == *=* ]] && [ -n "$PF_V" ] \
+    || { echo "load-project: --field '$PF_ARG' is not <name>=<value>; nothing was written"; exit 2; }
+  case " $PF_NAMES" in *" $PF_N "*) ;;
+    *) echo "load-project: --field $PF_N is not a project field (${PF_NAMES% }); nothing was written"; exit 2 ;;
+  esac
+  PF_VAL[$PF_N]="$PF_V"
+done
+# _pf_unset_hint — one line per field this run left unset.
+_pf_unset_hint() { # <prefix>
+  local f
+  for f in $PF_NAMES; do
+    [ -n "${PF_VAL[$f]:-}" ] && continue
+    bin/fleet-conf.sh "$PROJECT" "$f" >/dev/null 2>&1 && continue
+    echo "${1}field $f unset; set it later with: bin/registry.sh set-project-field $PROJECT $f <value>"
+  done
+}
+# _pf_write — after the registry row: the given fields, db or file mode.
+_pf_write() {
+  local f cur
+  [ "${#PF_VAL[@]}" -gt 0 ] || return 0
+  echo "== project fields =="
+  for f in $PF_NAMES; do
+    [ -n "${PF_VAL[$f]:-}" ] || continue
+    if [ "${REG_MODE:-file}" = db ]; then
+      bin/registry.sh set-project-field "$PROJECT" "$f" "${PF_VAL[$f]}" \
+        || { echo "FATAL: bin/registry.sh set-project-field $PROJECT $f failed (above) — no prompt, no commit"; return 1; }
+    elif cur=$(bin/fleet-conf.sh "$PROJECT" "$f" 2>/dev/null); then
+      [ "$cur" = "${PF_VAL[$f]}" ] || echo "fleet.conf already has $f=$cur for $PROJECT — kept; change it with bin/registry.sh set-project-field"
+    else
+      [ ! -s fleet.conf ] || [ -z "$(tail -c1 fleet.conf)" ] || echo >> fleet.conf || return 1
+      printf '# @project-field %s %s %s\n' "$PROJECT" "$f" "${PF_VAL[$f]}" >> fleet.conf || return 1
+      [ "$(bin/fleet-conf.sh "$PROJECT" "$f" 2>/dev/null)" = "${PF_VAL[$f]}" ] \
+        || { echo "FATAL: the fleet.conf line for $PROJECT $f did not read back — not committing"; return 1; }
+      echo "fleet.conf: $PROJECT $f=${PF_VAL[$f]}"
+    fi
+  done
+}
+# <<< project fields
 
 # >>> tracker flag (BH-7924) -- checked before any write, as the gates below
 if [ -n "$TRACKER" ]; then
@@ -196,7 +262,7 @@ fi
 # <<< claude auth flags
 
 # >>> claude key probe (BH-9334.3) -- before any write: the rows only follow a 200
-if [ "$CLAUDE_AUTH" = api-key ]; then
+if [ "$CLAUDE_AUTH" = api-key ] && [ "$DRY_RUN" = 0 ]; then
   echo "== key probe =="
   # The timeouts are the lib knobs load-project-key-probe: rows
   # lib.load-project-key-probe.load_project_key_probe_timeout_s and
@@ -328,6 +394,20 @@ fi
 PREFIX_LC=$(echo "$PREFIX" | tr '[:upper:]' '[:lower:]')
 echo "project=$PROJECT slug=$SLUG base=$BASE prefix=$PREFIX box=$BOX prod=$PROD"
 
+# >>> dry run (BH-10668) -- before the tracker, claude and registry writes
+if [ "$DRY_RUN" = 1 ]; then
+  export FLEET_CONF="$ROOT/fleet.conf"
+  if DR_OFF=$(bin/fleet-conf.sh "$PROJECT" offset 2>/dev/null); then DR_NOTE=" (row exists)"; else DR_OFF=$(_obs_free_offset); DR_NOTE=""; fi
+  echo "dry-run: registry row $PROJECT $SLUG $PROD - $DR_OFF $BOX$DR_NOTE"
+  for PF_N in $PF_NAMES; do
+    [ -z "${PF_VAL[$PF_N]:-}" ] || echo "dry-run: field $PF_N=${PF_VAL[$PF_N]}"
+  done
+  _pf_unset_hint "dry-run: "
+  echo "dry-run: nothing was written"
+  exit 0
+fi
+# <<< dry run
+
 # >>> tracker rows (BH-7924) -- before the registry row and the prompt render
 # (which reads tracker_kind, BH-8450). The adapter row goes last.
 if [ -n "$TRACKER" ]; then
@@ -367,6 +447,8 @@ fi
 # <<< claude auth rows
 
 obs_register || { _trk_left; _cauth_left; exit 1; }
+_pf_write || { _trk_left; _cauth_left; exit 1; }
+_pf_unset_hint ""
 
 _obs_prompt_render || { _trk_left; _cauth_left; exit 1; }
 

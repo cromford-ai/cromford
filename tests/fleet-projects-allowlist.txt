@@ -47,7 +47,6 @@ migration-autopilot.sh   same env-var-name map for base URL and verification tok
 post-proposal.sh         maps project to env-var names AND to board-specific key prefix, UI path and requester wording
 triage-gate.sh           maps project to env-var names, board prefix and the SELF_ACTORS string each board writes comments as
 untriaged-sweep.sh       sources each project env file and passes its named vars positionally to sweep()
-prod-url.sh              prod URL fallback table for a checkout whose fleet.conf predates the column
 board-invariants.sh      project list comes from fleet-conf.sh; the residual KEYPFX map is a per-board ticket-key prefix (project-4 serves no .key), which the registry does not record
 
 # ── label→project maps whose LABEL is an on-disk key (the address is now

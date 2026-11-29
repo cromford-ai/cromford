@@ -140,6 +140,7 @@ dm_meta_admit() {
 # dm_job_admit — a queued pool job. Admitted: a hotfix, a conductor rebase job,
 # a lead-review job (BH-8027: it unblocks a merge, it is no ticket build),
 # a fix-round job (BH-8065: one blocked-resolver round, no ticket build),
+# an onboard gate job (BH-10544: the builder steps once for a new repo, no ticket),
 # a blocked-resolver rebuild (rebuild:true), a death requeue (deaths > 0), or an
 # allow-listed ticket_id. These were admitted once already, or are not a new
 # ticket build at all.
@@ -156,6 +157,7 @@ dm_job_admit() {
       elif ((.leadreview // null) | type) == "object" then "yes"
       elif ((.fixround // null) | type) == "object" then "yes"
       elif ((.console_preview // null) | type) == "object" then "yes"
+      elif ((.onboard_gate // null) | type) == "object" then "yes"
       elif .rebuild == true then "yes"
       elif ((.deaths // 0) | tonumber? // 0) > 0 then "yes"
       else "no" end' "$f" 2>/dev/null)

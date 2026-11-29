@@ -35,16 +35,29 @@
 #      (EXIT trap, before the tick record).
 #   6. COLLECT: bin/staff/<agent>-collect.sh prints JSONL, one item per line:
 #      {"item":…, "title":…, "source":{"kind","url","labels"[,"filedBy"]},
-#      "observedAt":…[, "class":…]}. Absent = 0 items, silent. rc != 0 =
+#      "observedAt":…[, "class":…][, "severity":…]}. Absent = 0 items, silent. rc != 0 =
 #      unreadable, nothing claimed. A malformed line is counted and skipped; a
 #      line with a staff:* label is dropped (output is never input). At most
 #      STAFF_MAX_ITEMS lines are claimed; the rest come back next tick
-#      (logged deferred=<n>).
+#      (logged deferred=<n>). The collector runs with STAFF_COLLECT_COMPLETE
+#      set to a marker path (removed before the run). A collector writes the
+#      marker ONLY when its read was whole: every source read, nothing skipped.
+#      No marker = this tick clears nothing (step 7a).
 #   7. CLAIM each line (POST /api/staff/findings/claim) BEFORE any spend, with
 #      its class (.class, else .source.kind): an approved family suppression
 #      matches on it. New =
 #      200. Our own row still `claimed` = PENDING. Another agent's claim,
 #      suppressed or staff_filed = dropped. agent_not_active stops the tick.
+#      The claim carries the line's optional .severity (null when absent).
+#  7a. SWEEP (BH-9395), before any model call: POST /api/staff/findings/sweep
+#      {agent, tick_key, keep} with every fingerprint the claims answered (new,
+#      pending, another agent's, suppressed, staff_filed). The worker clears
+#      this agent's open findings that are not in keep (state off, cleared).
+#      It runs ONLY when the collector exists, ran with rc 0 and wrote the
+#      marker, no line was malformed or deferred, and every claim answered
+#      200 or a known 409 with a fingerprint and no state "unrecorded". A
+#      failed sweep is one log line and the tick goes on. The summary line
+#      carries cleared=<n> (the worker's answer) or sweep=<why it did not run>.
 #   8. PENDING with state/staff/<agent>/acted/<fp>.json: the act already
 #      happened and only the record was lost; the record is re-posted, nothing
 #      else. PENDING with state/staff/<agent>/held/<fp>.json: the model already
@@ -305,7 +318,8 @@ if [ ! -x "$COL" ]; then
 else
 crc=0
 COLLECT_T0=$(date +%s)
-STAFF_COLLECT_TIMEOUT_S="$COLLECT_T" timeout "$COLLECT_T" "$COL" > "$TMPD/raw" 2>/dev/null || crc=$?
+rm -f "$TMPD/complete"
+STAFF_COLLECT_COMPLETE="$TMPD/complete" STAFF_COLLECT_TIMEOUT_S="$COLLECT_T" timeout "$COLLECT_T" "$COL" > "$TMPD/raw" 2>/dev/null || crc=$?
 COLLECT_RC=$crc; COLLECT_S=$(( $(date +%s) - COLLECT_T0 ))
 if [ "$crc" != 0 ]; then log "collector rc=$crc; nothing claimed"; [ "$NOTES_N" -gt 0 ] || exit 0; : > "$TMPD/raw"; fi
 fi
@@ -328,31 +342,43 @@ DEFERRED=0
 # ═════ claim ═════════════════════════════════════════════════════════════════
 PHASE=claim
 COLLECTED=0; NEWN=0; PENDN=0; REPLAYED=0; CALLS=0
+CLEARED=0; CLAIMFAIL=0; SWEEP_NOTE="sweep=not-run"
 DIGESTED=0; FILED=0; REFUSED=0; UNSUPPORTED=0; FAILED=0; HELD=0
 # A tick that claimed nothing of its own writes no line.
 summary() {
-  [ $((NEWN + PENDN + DEFERRED + BADN + NOTES_N)) -gt 0 ] || return 0
-  log "level=$LEVEL collected=$COLLECTED new=$NEWN pending=$PENDN replayed=$REPLAYED deferred=$DEFERRED model_calls=$CALLS digested=$DIGESTED filed=$FILED refused=$REFUSED unsupported=$UNSUPPORTED failed=$FAILED held=$HELD contract_level=$CONTRACT_LEVEL$([ "$CONTRACT_FB" = 1 ] && printf ' contract_level_fallback=1') notes=$NOTES_N replied=$REPLIED"
+  [ $((NEWN + PENDN + DEFERRED + BADN + NOTES_N + CLEARED)) -gt 0 ] || return 0
+  log "level=$LEVEL collected=$COLLECTED new=$NEWN pending=$PENDN replayed=$REPLAYED deferred=$DEFERRED model_calls=$CALLS digested=$DIGESTED filed=$FILED refused=$REFUSED unsupported=$UNSUPPORTED failed=$FAILED held=$HELD contract_level=$CONTRACT_LEVEL$([ "$CONTRACT_FB" = 1 ] && printf ' contract_level_fallback=1') $SWEEP_NOTE notes=$NOTES_N replied=$REPLIED"
 }
 : > "$TMPD/new"
+: > "$TMPD/keep"
 while IFS= read -r line; do
   COLLECTED=$((COLLECTED+1))
-  jq -c --arg a "$AGENT" '{agent: $a, item, title, source, observedAt, class: (.class // .source.kind)}' <<<"$line" > "$TMPD/claim.json"
+  jq -c --arg a "$AGENT" '{agent: $a, item, title, source, observedAt, class: (.class // .source.kind), severity: (.severity // null)}' <<<"$line" > "$TMPD/claim.json"
   resp=$(_jobs_req_file POST /api/staff/findings/claim "$TMPD/claim.json"); rc=$?
   fp=$(jq -r '.fingerprint // ""' <<<"$resp" 2>/dev/null)
   state=""
+  known=0
   case "$rc" in
-    0) state=new ;;
+    0) state=new; known=1 ;;
     9)
       case "$(jq -r '.error // ""' <<<"$resp" 2>/dev/null)" in
         already_claimed)
+          known=1
           [ "$(jq -r '"\(.finding.agent)/\(.finding.status)"' <<<"$resp" 2>/dev/null)" = "$AGENT/claimed" ] && state=pending ;;
-        suppressed|staff_filed) ;;
+        suppressed|staff_filed) known=1 ;;
         agent_not_active) log "the claim says the agent is not active; tick stopped, claimed items stay claimed"; summary; exit 0 ;;
         *) log "claim answered 409 $(head -c 200 <<<"$resp"); skipped" ;;
       esac ;;
     *) log "claim failed (rc=$rc); the item comes back next tick" ;;
   esac
+  # 7a: a known answer with a fingerprint and a recorded state is kept;
+  # anything else means this tick cannot tell present from absent.
+  if [ "$known" = 1 ] && [[ $fp =~ ^[0-9a-f]{64}$ ]] \
+     && [ "$(jq -r '.state == "unrecorded"' <<<"$resp" 2>/dev/null)" = false ]; then
+    printf '%s\n' "$fp" >> "$TMPD/keep"
+  else
+    CLAIMFAIL=$((CLAIMFAIL+1))
+  fi
   [ -n "$state" ] || continue
   [[ $fp =~ ^[0-9a-f]{64}$ ]] || { log "claim answered no fingerprint; skipped"; continue; }
   if [ "$state" = pending ]; then
@@ -370,6 +396,29 @@ while IFS= read -r line; do
   fi
   jq -c --arg f "$fp" '{fingerprint: $f, title, class: (.class // .source.kind), source, item}' <<<"$line" >> "$TMPD/new"
 done < <(head -n "$MAX_ITEMS" "$TMPD/items")
+
+# ═════ 7a. sweep: clear what a whole read did not see (BH-9395) ═════════════
+SWEEP_WHY=""
+if [ ! -x "$COL" ]; then SWEEP_WHY=no-collector
+elif [ "${COLLECT_RC:-1}" != 0 ]; then SWEEP_WHY=collector-rc
+elif [ ! -e "$TMPD/complete" ]; then SWEEP_WHY=no-marker
+elif [ "$BADN" -gt 0 ]; then SWEEP_WHY=malformed
+elif [ "$DEFERRED" -gt 0 ]; then SWEEP_WHY=deferred
+elif [ "$CLAIMFAIL" -gt 0 ]; then SWEEP_WHY=claim-failed
+fi
+if [ -n "$SWEEP_WHY" ]; then
+  SWEEP_NOTE="sweep=skipped($SWEEP_WHY)"
+else
+  jq -n --arg a "$AGENT" --arg k "$TICK_KEY" --rawfile f "$TMPD/keep" \
+    '{agent: $a, tick_key: $k, keep: ($f | split("\n") | map(select(. != "")) | unique)}' > "$TMPD/sweep.json"
+  sresp=$(_jobs_req_file POST /api/staff/findings/sweep "$TMPD/sweep.json"); rc=$?
+  sn=$(jq -r '.cleared | numbers' <<<"$sresp" 2>/dev/null)
+  if [ "$rc" = 0 ] && [[ $sn =~ ^[0-9]+$ ]]; then
+    CLEARED=$sn; SWEEP_NOTE="cleared=$CLEARED"
+  else
+    log "sweep failed (rc=$rc); nothing cleared this tick"; SWEEP_NOTE="sweep=failed"
+  fi
+fi
 
 # finish <fp> <outcome> <class> <recommendation> [ticket_url mode]: the acted
 # file first, then the record. A lost record replays from the acted file.

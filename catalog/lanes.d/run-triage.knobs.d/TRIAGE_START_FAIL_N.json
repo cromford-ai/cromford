@@ -1,0 +1,9 @@
+{
+  "env": "TRIAGE_START_FAIL_N",
+  "read_in": "bin/lib/runner-start-watch.sh",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "zero_means": null,
+  "note": "BH-10264: bin/triage-shard.sh counts, per box and per runner CLI, the shards IN A ROW that fail at the runner start (rc 126/127, or a missing module in the first lines of the output). At exactly this count it raises ONE critical alert, id runner-start-<host>-<runner>, through bin/lane-alert.sh; a shard that starts again resolves it. Read as ${TRIAGE_START_FAIL_N:-3}. Not a whole number >= 1 reads as 3."
+}

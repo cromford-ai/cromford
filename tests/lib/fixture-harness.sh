@@ -97,6 +97,9 @@ mkdir -p "$H/state/merge-conductor" "$H/state/build-queue/tproj" "$T/repos" || r
 # missing, so the modules travel with the copy. One helper, one edit when the
 # split moves again.
 br_modules_install "$DIR" "$H" || return 1
+# BH-10204: the fix round's unit step lives in this fragment (the driver line
+# records UNIT_EXIT: 127 without it), so it travels with the copy too.
+mkdir -p "$H/bin/blocked-resolver.d" && cp "$DIR/bin/blocked-resolver.d/bh-10204-repair-verify.sh" "$H/bin/blocked-resolver.d/" || return 1
 # gh-rest.sh rides along with the conductor lib (BH-784): bin/merge-sweep.sh's
 # decision reads go through it, and without the file the sweep's own fail-closed
 # shims answer "unverifiable" to every one of them.

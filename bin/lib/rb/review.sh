@@ -673,7 +673,7 @@ LENS_VARS() { # LENS_VARS <lens> -> L_ART L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE
       L_FIXLOG="SECURITY FIX ROUND"
       L_CKPT="SECURITY checkpoint hit — APPROVE on this head stands"
       L_PROMPT="${SECURITY_PROMPT:-}"
-      L_FIX="Address every blocking finding in $BUILD/security-review.md on branch $BRANCH. Re-verify; 'npm run build' must pass. Commit."
+      L_FIX="Address every blocking finding in $BUILD/security-review.md on branch $BRANCH. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit."
       L_RE="Re-run the SECURITY-ONLY review after fixes (same lens as before, findings were in $BUILD/security-review.md): git diff $BASE...HEAD on branch $BRANCH. Keep the FRAUD: tagging convention on any finding that is one of the six classes. Append updated findings to $BUILD/security-review.md. Last line exactly VERDICT: APPROVE or VERDICT: BLOCK." ;;
     refute)
       L_RUN=refute-review-run.txt; L_RUN2=refute-review2-run.txt; L_FIXRUN=refute-fix-run.txt
@@ -682,7 +682,7 @@ LENS_VARS() { # LENS_VARS <lens> -> L_ART L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE
       L_FIXLOG="REFUTER FIX ROUND"
       L_CKPT="REFUTER checkpoint hit — APPROVE on this head stands"
       L_PROMPT="${REFUTE_PROMPT:-}"
-      L_FIX="Address every blocking finding in $BUILD/refute-review.md on branch $BRANCH. Re-verify; 'npm run build' must pass. Commit."
+      L_FIX="Address every blocking finding in $BUILD/refute-review.md on branch $BRANCH. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit."
       L_RE="Re-run the adversarial REFUTER review after fixes (your findings were in $BUILD/refute-review.md): git diff $BASE...HEAD on branch $BRANCH. Same brief — refute or concede, keeping the FRAUD: tagging convention. Append to $BUILD/refute-review.md. Last line exactly VERDICT: APPROVE or VERDICT: BLOCK." ;;
   esac
 }
@@ -934,6 +934,10 @@ sp_render fix-round SP_FIX_ROUND || {
   exit 3
 }
 # <<< review prompt
+# BH-10204: a fix round verifies with bin/verify-repair.sh (the tied tests),
+# never the whole suite. A harness with no wrapper keeps the old sentence.
+RT_FIX_VERIFY_LINE=""
+[ -x "$HARNESS/bin/verify-repair.sh" ] && RT_FIX_VERIFY_LINE="Re-verify with \"\$HARNESS/bin/verify-repair.sh\" --build $BUILD: it runs the tests your change maps to and the tests that failed on the earlier head. Never run the whole suite."
 
 # The T0 variant (BH-485). PREPENDED, never a rewrite: the gate note, the fraud
 # classes, the requirements/invariants/validation trace and the TIER:/VERDICT:
@@ -1103,7 +1107,9 @@ else
     # The head the fix round starts from, read BEFORE it runs: the gate below
     # judges what this session changed, not what the whole branch contains.
     FIX_FROM=$(git rev-parse HEAD 2>/dev/null)
-    CC fix "$FIX_MODEL" 4800 "$BUILD/fix-run.txt" "Address every blocking finding from ALL of these review lenses in ONE pass, on branch $BRANCH (plan: $BUILD/plan.md):$LENS_FIX_FILES. They reviewed the SAME diff from different angles, so read every one of those files BEFORE you change anything: two lenses can name the same line, and a fix that satisfies one can reopen another. Never answer a finding by weakening, skipping or deleting a test, or by softening a claim. Re-verify; 'npm run build' must pass. Commit.${GATES_ASYNC_FINDINGS:-}"
+    # BH-10204: bin/verify-repair.sh --build reads the repair's base here.
+    [ -n "$FIX_FROM" ] && printf '%s\n' "$FIX_FROM" > "$BUILD/repair-base.sha"
+    CC fix "$FIX_MODEL" 4800 "$BUILD/fix-run.txt" "Address every blocking finding from ALL of these review lenses in ONE pass, on branch $BRANCH (plan: $BUILD/plan.md):$LENS_FIX_FILES. They reviewed the SAME diff from different angles, so read every one of those files BEFORE you change anything: two lenses can name the same line, and a fix that satisfies one can reopen another. Never answer a finding by weakening, skipping or deleting a test, or by softening a claim. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit.${GATES_ASYNC_FINDINGS:-}"
     PUSH_BRANCH "the merged fix round"
     # >>> guard-silenced gate (tests/review-record-integrity-test.sh section 3 drives this block)
     # GUARD_SILENCED (BH-641). The cheapest way to turn a BLOCK into an APPROVE
@@ -1133,7 +1139,8 @@ else
     # Ground truth on the FIXED head, once, before anyone reads it. Its own file:
     # harness-suite.txt is the record of what the suite said when the lenses
     # first read the diff, and overwriting it would destroy that.
-    HARNESS_SUITE_RUN harness-suite-fix.txt fix
+    # BH-10204: the fix-phase suite run selects from the fix round's own delta.
+    SUITE_RUN_BASE="$FIX_FROM" HARNESS_SUITE_RUN harness-suite-fix.txt fix
     # >>> live emit suite fix
     type LIVE_SUITE >/dev/null 2>&1 && LIVE_SUITE "$BUILD/harness-suite-fix.txt" "after the fix round: "
     # <<< live emit suite fix

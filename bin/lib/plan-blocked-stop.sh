@@ -21,7 +21,7 @@
 #     any other phase, NULL, no row: pass. An unreadable phase passes with one
 #     line (the pool fails open on an outage), and it is never read as
 #     plan_blocked.
-#   A lane job key (RB-, RR-, LR-, FXR-, CP-) passes with no read. Re-entry
+#   A lane job key (RB-, RR-, LR-, FXR-, CP-, OG-) passes with no read. Re-entry
 #   from plan_blocked by hand: bin/jobs-client.sh lifecycle-transition <p>
 #   <KEY> planned lifecycle "<why>".
 # Knob: POOL_PLAN_BLOCKED_STOP (catalog/lanes.d/fly-pool.knobs.d; 0 = off).
@@ -35,7 +35,7 @@ pbs_stop_check() { # pbs_stop_check <project> <key> <ticket> [job-file]
   on="${POOL_PLAN_BLOCKED_STOP:-1}" # knob POOL_PLAN_BLOCKED_STOP (catalog/lanes.d/fly-pool.knobs.d)
   case "$on" in ''|*[!0-9]*) on=1 ;; esac
   [ "$((10#$on))" -gt 0 ] || return 0
-  case "$key" in RB-*|RR-*|LR-*|FXR-*|CP-*) return 0 ;; esac
+  case "$key" in RB-*|RR-*|LR-*|FXR-*|CP-*|OG-*) return 0 ;; esac
   # shellcheck source=bin/lib/pool-lifecycle.sh
   declare -F pool_phase_get >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/pool-lifecycle.sh" 2>/dev/null
   declare -F pool_phase_get >/dev/null 2>&1 || return 0

@@ -34,8 +34,22 @@ _obs_reg_mode() {
 # obs_register — step 1: the registry row (the D1 registry in db mode, a
 # fleet.conf append in file mode), with a free cron offset among the box's
 # projects.
+# _obs_free_offset — the cron-offset minute (0-9) a new project on $BOX gets:
+# the first free one among the projects on the SAME box, else the least used.
+# Read-only (bin/load-project.sh --dry-run prints it).
+_obs_free_offset() {
+  local USED OFF="" cand pj
+  USED=$(for pj in $(bin/fleet-conf.sh --projects); do
+    [ "$(bin/box-for.sh "$pj" 2>/dev/null)" = "$BOX" ] && bin/fleet-conf.sh "$pj" offset || true; done)
+  for cand in 1 3 5 7 0 2 4 6 8 9; do
+    grep -qx "$cand" <<<"$USED" || { OFF=$cand; break; }
+  done
+  [ -n "$OFF" ] || OFF=$(sort <<<"$USED" | uniq -c | sort -n | awk 'NR==1{print $2}')
+  printf '%s\n' "$OFF"
+}
+
 obs_register() {
-  local OFF USED BOX_IP cand pj
+  local OFF BOX_IP
   echo "== registry =="
   export FLEET_CONF="$ROOT/fleet.conf"
   # REGISTRY_SOURCE=db (BH-5650): the D1 registry is what every reader sees, so
@@ -48,14 +62,7 @@ obs_register() {
     echo "fleet.conf row exists — skipping"
     OFF=$(bin/fleet-conf.sh "$PROJECT" offset) || return 1
   else
-    # Free cron-offset minute (0-9) among projects on the SAME box; least-used if full.
-    USED=$(for pj in $(bin/fleet-conf.sh --projects); do
-      [ "$(bin/box-for.sh "$pj" 2>/dev/null)" = "$BOX" ] && bin/fleet-conf.sh "$pj" offset || true; done)
-    OFF=""
-    for cand in 1 3 5 7 0 2 4 6 8 9; do
-      grep -qx "$cand" <<<"$USED" || { OFF=$cand; break; }
-    done
-    [ -n "$OFF" ] || OFF=$(sort <<<"$USED" | uniq -c | sort -n | awk 'NR==1{print $2}')
+    OFF=$(_obs_free_offset)
     if [ "$REG_MODE" = db ]; then
       # No token = no write, and NO fallback append: the reader would not see it.
       [ -n "${REGISTRY_ADMIN_TOKEN:-}" ] \

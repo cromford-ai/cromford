@@ -7,12 +7,13 @@
 # The record answer for PR <n> of demo-os is $W/rec-<n>.json ({row, age_s});
 # another repo's same number has no row.
 #
-#   T1  403 "API rate limit exceeded" on pulls/7, record age 30 s, record head
-#       = the review sha: one POST /api/verdicts for that sha, "recorded
-#       verdict #", the stderr line "using the PR record's head", rc 0
-#   T2  429 secondary rate limit, record age 899: rc 0, one row
-#   T3  quota-reserve (an optional read refused before the request): rc 4
-#       (the status POST is refused too), one row, pulls/7 never sent
+#   T1  403 "API rate limit exceeded" on the head read of pulls/7 (the later
+#       BH-9929 label read answers 200), record age 30 s, record head = the
+#       review sha: one POST /api/verdicts for that sha, "recorded verdict #",
+#       the stderr line "using the PR record's head", rc 0
+#   T2  429 secondary rate limit on the head read, record age 899: rc 0, one row
+#   T3  quota-reserve (an optional read refused before the request): one row,
+#       pulls/7 never sent (its exit code is C7 of the BH-10604 suite)
 #   T4  the record head in upper case: lowercased, rc 0
 #   T5  the record head is another sha: rc 3 "head moved", no row
 #   N1  network (no status line)   N2 401   N3 404 (rc 44)
@@ -26,7 +27,7 @@
 #   P3  a failed read: rc 1 (miss=unreadable); bad args rc 1 and no request;
 #       the knob reads 900 by default and for a non-integer
 #   L1  bin/lead-review-land.sh over one done MERGE lead review, 403 on
-#       pulls/7: "posted as a source=lead row", one POST /api/verdicts
+#       the head read of pulls/7: "posted as a source=lead row", one POST /api/verdicts
 #
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-verdict-record-head.bh-8334-test.sh
 set -uo pipefail
@@ -50,15 +51,26 @@ lpp_install "$T/fakebin" "$LPPF" "$DOWNF"
 # The stub gh. $G/pull picks the answer of the PR read: ok (200, head $SHA),
 # ratelimit (403 rate limit), secondary (429), perm (403 not a rate limit),
 # 401, 404, none (no status line at all). Every call is logged to $G/calls.
+# ratelimit-head / secondary-head (BH-10604): refuse only the first $G/refuse-n
+# (default 1) pulls/<n> reads with 403 / 429, then answer 200 with no labels.
+# Since BH-9929 la_decide makes one more pulls/<n> read (the contract-change
+# label read), so "only the head read was rate-limited" needs this mode; the
+# full-rate-limit case is pinned in tests/lead-verdict-record-head-cc.bh-10604-test.sh.
 cat > "$T/fakebin/gh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$G/calls"
 case "\$*" in
   *"api -i -X GET repos/"*"/pulls/"[0-9]*"/reviews"*) restpr --raw 200 '[]' ;;
   *"api -i -X GET repos/"*"/pulls/"[0-9]*)
-    case "\$(cat "$G/pull" 2>/dev/null)" in
-      ratelimit) restpr --raw 403 '{"message":"API rate limit exceeded for installation ID 1."}' ;;
-      secondary) restpr --raw 429 '{"message":"You have exceeded a secondary rate limit."}' ;;
+    MODE=\$(cat "$G/pull" 2>/dev/null)
+    case "\$MODE" in
+      *-head)
+        N=\$(( \$(cat "$G/pulls-n" 2>/dev/null || echo 0) + 1 )); echo "\$N" > "$G/pulls-n"
+        [ "\$N" -le "\$(cat "$G/refuse-n" 2>/dev/null || echo 1)" ] || MODE=ok ;;
+    esac
+    case "\$MODE" in
+      ratelimit|ratelimit-head) restpr --raw 403 '{"message":"API rate limit exceeded for installation ID 1."}' ;;
+      secondary|secondary-head) restpr --raw 429 '{"message":"You have exceeded a secondary rate limit."}' ;;
       perm) restpr --raw 403 '{"message":"Resource not accessible by integration"}' ;;
       401) restpr --raw 401 '{"message":"Bad credentials"}' ;;
       404) restpr --raw 404 '{"message":"Not Found"}' ;;
@@ -123,7 +135,7 @@ post() { bash "$H/bin/lead-verdict.sh" post "$@" 2>"$T/cli.err" >"$T/cli.out"; }
 err() { tr '\n' ' ' < "$T/cli.err"; }
 
 # ---- T: the record head is used --------------------------------------------
-reset; echo ratelimit > "$G/pull"; rec 7 30 "$SHA"
+reset; echo ratelimit-head > "$G/pull"; rec 7 30 "$SHA"
 post "$SLUG" 7 "$SHA" MERGE; RC=$?
 eq "T1 403 rate limit + a 30 s record: post rc 0 ($(err))" "$RC" 0
 eq "T1 one POST /api/verdicts" "$(rows)" 1
@@ -135,7 +147,7 @@ eq "T1 one record read" "$(recreads)" 1
 eq "T1 the lead-verdict status was posted" "$(statuses)" 1
 eq "T1 the gh stub saw only stubbed paths" "$(grep -cvE -- '-X GET repos/example-org/demo-os/pulls/7$|-X POST repos/example-org/demo-os/statuses/' "$G/calls")" 0
 
-reset; echo secondary > "$G/pull"; rec 7 899 "$SHA"
+reset; echo secondary-head > "$G/pull"; rec 7 899 "$SHA"
 post "$SLUG" 7 "$SHA" MERGE; RC=$?
 eq "T2 429 secondary rate limit + an 899 s record: rc 0 ($(err))" "$RC" 0
 eq "T2 one row" "$(rows)" 1
@@ -146,15 +158,16 @@ reset; rec 7 30 "$SHA"
 BUCKET=$(HARNESS="$H" bash -c '. "$1/bin/lib/gh-rest.sh"; gh_quota_bucket' _ "$H" 2>/dev/null)
 mkdir -p "$H/state/gh-rest-ledger"
 printf '0 7000 %s %s\n' "$(( $(date -u +%s) + 1800 ))" "$(date -u +%s)" > "$H/state/gh-rest-ledger/.quota-${BUCKET:-none}"
-# GH_REST_OPTIONAL=1 is process-wide here, so the status POST is refused too:
-# rc 4 is post's "row recorded, status not published" (the drained-bucket path).
-GH_REST_OPTIONAL=1 post "$SLUG" 7 "$SHA" MERGE; RC=$?
-eq "T3 quota-reserve + a 30 s record: rc 4, the row is recorded ($(err))" "$RC" 4
+# GH_REST_OPTIONAL=1 is process-wide here, so the ledger refuses the BH-9929
+# contract-change label read too (one quota bucket): the status is withheld.
+# The exit code of this case (rc 5 since BH-9929; rc 4 before) is pinned as C7
+# in tests/lead-verdict-record-head-cc.bh-10604-test.sh (BH-10604).
+GH_REST_OPTIONAL=1 post "$SLUG" 7 "$SHA" MERGE
 eq "T3 one row" "$(rows)" 1
 grep -q '(quota-reserve); using the PR record' "$T/cli.err" && ok "T3 the line names quota-reserve" || bad "T3 no quota-reserve line: $(err)"
 grep -q 'pulls/7' "$G/calls" 2>/dev/null && bad "T3 the refused read must not reach gh" || ok "T3 the refused read never reached gh"
 
-reset; echo ratelimit > "$G/pull"; rec 7 30 "$(printf '%s' "$SHA" | tr 'a-f' 'A-F')"
+reset; echo ratelimit-head > "$G/pull"; rec 7 30 "$(printf '%s' "$SHA" | tr 'a-f' 'A-F')"
 post "$SLUG" 7 "$SHA" MERGE; RC=$?
 eq "T4 an upper-case record head: rc 0 ($(err))" "$RC" 0
 eq "T4 the row binds the lower-case sha" "$(jq -r '.head_sha' "$W/posted" 2>/dev/null)" "$SHA"
@@ -222,7 +235,7 @@ grep -q "PR_RECORD_HEAD_FALLBACK_MAX_AGE_S='abc'" "$H/logs/pr-record.log" 2>/dev
   && ok "P3 one log line names the bad value" || bad "P3 no log line for abc"
 
 # ---- L1: the land lane posts the verdict under the 403 ------------------------
-reset; echo ratelimit > "$G/pull"; rec 7 30 "$SHA"
+reset; echo ratelimit-head > "$G/pull"; rec 7 30 "$SHA"
 echo box-hub > "$H/state/box-name"
 jq -nc --arg h "$SHA" --arg c "$(date -u -d '-30 minutes' +%Y-%m-%dT%H:%M:%SZ)" \
   '{requests:[{id:"lr-1", repo:"example-org/demo-os", pr:7, head_sha:$h, status:"done", verdict:"MERGE",

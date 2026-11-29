@@ -1,0 +1,33 @@
+{
+  "id": "box-failover-refresh",
+  "name": "Box failover refresh",
+  "scope": "box",
+  "script": "bin/box-failover-refresh.sh",
+  "cadence": "* * * * *",
+  "boxes": [
+    "project-4",
+    "hub",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-10",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-box-failover-refresh",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/box-failover-refresh.log"
+  }
+}

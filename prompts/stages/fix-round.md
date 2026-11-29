@@ -1,1 +1,1 @@
-Address every blocking finding in ${BUILD}/review.md on branch ${BRANCH} (plan: ${BUILD}/plan.md). Re-verify; 'npm run build' must pass. Commit.
+Address every blocking finding in ${BUILD}/review.md on branch ${BRANCH} (plan: ${BUILD}/plan.md). Re-verify with "$HARNESS/bin/verify-repair.sh" --build ${BUILD}: it runs the tests your change maps to and the tests that failed on the earlier head. Never run the whole suite. Commit.

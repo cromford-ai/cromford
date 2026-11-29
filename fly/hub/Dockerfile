@@ -12,6 +12,7 @@
 #     -t registry.fly.io/<hub app>:hub-<date> .
 # The runbook is docs/notes/2026-10-20-BH-7715-hub-move.md.
 ARG HUB_BASE_IMAGE
+# aikido-root-required (BH-10625): the hub runs sshd (PermitRootLogin prohibit-password) and cron as root; operators and lanes log in as root and the harness lives at /root/harness.
 FROM ${HUB_BASE_IMAGE}
 
 # The base layer's own apt line is unpinned too (the LTS is the pin).

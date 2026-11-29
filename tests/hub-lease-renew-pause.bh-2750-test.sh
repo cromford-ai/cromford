@@ -38,8 +38,12 @@ SCRIPT="$DIR/bin/hub-lease.sh"
 
 # Every call appends its full argv, one element per line, then a separator, so
 # the POST body (--data-binary) is part of what N4 compares byte for byte.
+# TEST-CHANGE (BH-10603): BH-9946 moved the jobs bearer off argv onto a curl fd
+# (-H @/dev/fd/3), so the fd content of each `@/dev/fd/*` header goes to
+# $CURL_LOG.fd (one line per header). The argv log format does not change.
 cat > "$T/fakebin/curl" <<'CURL'
 #!/bin/bash
+for a in "$@"; do case "$a" in @/dev/fd/*) cat "${a#@}" >> "$CURL_LOG.fd" ;; esac; done
 { for a in "$@"; do printf '%s\n' "$a"; done; echo '--'; } >> "$CURL_LOG"
 printf '{"lease":{"holder":"box-hub","epoch":4,"expired":false,"expires_at":"2001-09-09T02:46:40Z","updated_at":"2001-09-09T01:46:10Z"}}\n200'
 exit 0
@@ -54,7 +58,7 @@ run() { # run <script> <renew|check>
   echo $?
 }
 setup() {
-  rm -f "$PF" "$LOG" "$CURL_LOG" "$CACHE" "$T/logs/jobs-client.log"
+  rm -f "$PF" "$LOG" "$CURL_LOG" "$CURL_LOG.fd" "$CACHE" "$T/logs/jobs-client.log"
   mkdir -p "$T/flags"; touch "$T/flags/alerted-jobs-client-$(date -u +%Y%m%d)"
 }
 curl_calls() { if [ -f "$CURL_LOG" ]; then grep -c '^--$' "$CURL_LOG"; else echo 0; fi; }
@@ -100,12 +104,18 @@ expired_case N3b ""
 # The golden is the first request's argv from `-X` on (method, headers, body,
 # URL), captured from origin/main's script. When git can see origin/main (not in
 # the gate's isolated snapshot) the whole capture is also compared byte for byte.
+# TEST-CHANGE (BH-10603): the golden is the post-BH-9946 argv. The bearer rides
+# on curl fd 3 (-H @/dev/fd/3), so N4 checks the fd content and that argv holds
+# no secret.
 setup; RC_N=$(run "$SCRIPT" renew); cp "$CURL_LOG" "$T/curl.new" 2>/dev/null || : > "$T/curl.new"
 [ "$RC_N" = 0 ] && ok || bad "N4: renew with no flag must exit 0 on 200 held (got $RC_N)"
-printf '%s\n' -X POST -H 'authorization: Bearer test-secret' -H 'content-type: application/json' \
+printf '%s\n' -X POST -H '@/dev/fd/3' -H 'content-type: application/json' \
   --data-binary '{"holder":"box-hub","epoch":0}' 'https://jobs.invalid/api/hub-lease' > "$T/golden"
 awk '/^--$/{exit} f||/^-X$/{f=1; print}' "$T/curl.new" > "$T/first"
 cmp -s "$T/golden" "$T/first" && ok || bad "N4: renew request must match the golden ($(diff "$T/golden" "$T/first" 2>&1 | head -5))"
+[ "$(head -n 1 "$CURL_LOG.fd" 2>/dev/null)" = 'authorization: Bearer test-secret' ] \
+  && ok || bad "N4: renew must send the bearer on curl fd 3 (fd log: $(cat "$CURL_LOG.fd" 2>/dev/null))"
+grep -q test-secret "$T/curl.new" && bad "N4: the bearer must not be on curl argv (BH-9946)" || ok
 grep -qE 'paused by|pause flag' "$LOG" 2>/dev/null && bad "N4: no pause line without a flag" || ok
 ORIG="$T/bin/hub-lease.orig.sh"
 if git -C "$DIR" show origin/main:bin/hub-lease.sh > "$ORIG" 2>/dev/null && [ -s "$ORIG" ]; then

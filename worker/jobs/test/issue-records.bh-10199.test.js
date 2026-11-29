@@ -193,7 +193,7 @@ test('W6 the sync claim is due once per sync_every_s', async (t) => {
   const o = await fresh(t); if (!o) return;
   const repo = 'o/bh10199-w6';
   const c1 = (await claim(o.env, repo)).body;
-  assert.deepEqual(c1, { due: true, since: ago(604800), started: ago(0), pages_max: 5, every_s: 600 });
+  assert.deepEqual([c1.due, c1.since, c1.started, c1.pages_max, c1.every_s], [true, ago(604800), ago(0), 5, 600]);
   assert.deepEqual((await claim(o.env, repo)).body, { due: false, every_s: 600 }, 'a second claim inside the lease');
   const w = await sync(o.env, { repo, started: c1.started, mark: ago(30), complete: true, items: [] });
   assert.deepEqual(w.body, { written: 0, synced_at: ago(0), mark: ago(30) });

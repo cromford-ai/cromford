@@ -4,7 +4,11 @@
 # registry, once, through harness-jobs POST /api/registry/import.
 #
 #   fleet.conf               -> projects (rows, `# @retired`), boxes (column 6
-#                               and 7, `# @standby`)
+#                               and 7, `# @standby`); `# @project-field <project>
+#                               <field> <value...>` lines -> that active row's
+#                               optional fields (BH-10668; first line wins; a
+#                               field name outside bin/fleet-conf.sh
+#                               --project-fields is refused, rc 2)
 #   the lane registry        -> lane_boxes, one row per (lane, .boxes[] entry);
 #                               read through lanes_json_path, the ONE loader
 #   bin/fleet-conf.sh --boxes-with-roles
@@ -27,6 +31,20 @@
 #   --root    the tree to read (default: this checkout)
 #   --actor   the audit actor (default registry-seed)
 #
+#   --fill-fields
+#             fill the registry's empty project fields from the committed
+#             `# @project-field` lines (BH-10668), for a registry seeded before
+#             the fields existed. One GET /api/registry, then one PATCH
+#             /api/registry/projects/<p> per project with every field that is
+#             null in D1 and set in the file. A set D1 value is never
+#             overwritten (counted `kept`), a deleted line clears nothing, and a
+#             project D1 does not hold (or holds retired) is skipped with one
+#             stderr line: no row is created. Reads fleet.conf only. Output:
+#             `registry-seed: fill-fields patched=<projects> fields=<n> kept=<m>`,
+#             counted from 2xx `ok:true` answers only. rc 0 = every PATCH
+#             answered 2xx (or nothing to do); 1 = a GET or a PATCH failed;
+#             2 = missing env or another seed running.
+#             bin/registry-fields-sync.sh runs it from bin/harness-sync.sh.
 #   --force   import even into a registry that is already seeded (see below)
 #   --from-export <dir|import.json>
 #             restore D1 from a nightly snapshot of bin/registry-export.sh
@@ -49,21 +67,23 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-EMIT=0; ACTOR=registry-seed; FORCE=0; FROM=""
+EMIT=0; ACTOR=registry-seed; FORCE=0; FROM=""; FILL=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="${2:?--root needs a dir}"; shift 2 ;;
     --emit) EMIT=1; shift ;;
     --actor) ACTOR="${2:?--actor needs a name}"; shift 2 ;;
     --force) FORCE=1; shift ;;
+    --fill-fields) FILL=1; shift ;;
     --from-export) FROM="${2:?--from-export needs a snapshot dir or import.json}"; shift 2 ;;
-    *) echo "usage: registry-seed.sh [--root <dir>] [--emit] [--actor <name>] [--force] [--from-export <dir|import.json>]" >&2; exit 2 ;;
+    *) echo "usage: registry-seed.sh [--root <dir>] [--emit] [--actor <name>] [--force] [--from-export <dir|import.json>] [--fill-fields]" >&2; exit 2 ;;
   esac
 done
 die() { echo "registry-seed: $*" >&2; exit 2; }
 [[ "$ACTOR" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || die "--actor must be 1-64 of [A-Za-z0-9._-]"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
+if [ "$FILL" = 1 ] && { [ "$EMIT" = 1 ] || [ -n "$FROM" ]; }; then die "--fill-fields takes no --emit and no --from-export"; fi
 if [ -n "$FROM" ]; then
   # A restore: the snapshot's import.json IS the payload; no committed file is read.
   if [ -d "$FROM" ]; then
@@ -79,25 +99,34 @@ CONF="$ROOT/fleet.conf"
 COST="$ROOT/catalog/cost-accounts.json"
 if [ -z "$FROM" ]; then
   [ -f "$CONF" ] || die "no $CONF"
+  # One TSV line per fact, with the same awk predicates bin/fleet-conf.sh uses.
+  #   P <project> <repo> <prod> <prefix> <offset> <box|-> <position>
+  #   R <project> <box|->      S <box> <hub-name> <hub-id>      I <box> <ip>
+  #   F <project> <field> <value>   (the value may hold single spaces)
+  awk -v OFS='\t' '
+    $1 == "#" && $2 == "@standby" && NF >= 5 { print "S", $3, $4, $5; next }
+    $1 == "#" && $2 == "@retired" && NF >= 3 { print "R", $3, (NF >= 4 ? $4 : "-"); next }
+    $1 == "#" && $2 == "@project-field" && NF >= 5 { v = $5; for (i = 6; i <= NF; i++) v = v " " $i; print "F", $3, $4, v; next }
+    /^[[:space:]]*(#|$)/ { next }
+    NF < 5 { printf "row %d has %d fields, a row needs at least 5\n", NR, NF > "/dev/stderr"; bad = 1; next }
+    { print "P", $1, $2, $3, $4, $5, ($6 == "" ? "-" : $6), n++
+      if ($6 != "" && $7 != "") print "I", $6, $7 }
+    END { exit bad }' "$CONF" > "$TMP/facts" || die "fleet.conf: refused (see above)"
+  # A field name the registry does not have is a typo, refused: the import
+  # route would drop it without a word.
+  PFIELDS=$("$HERE/fleet-conf.sh" --project-fields 2>/dev/null | tr '\n' ' ')
+  [ -n "$PFIELDS" ] || die "cannot read the field list (bin/fleet-conf.sh --project-fields)"
+  BADF=$(awk -F'\t' -v ok=" $PFIELDS" '$1 == "F" && index(ok, " " $3 " ") == 0 { print $2 " " $3 }' "$TMP/facts" | head -3 | paste -sd, -)
+  [ -z "$BADF" ] || die "fleet.conf: @project-field names a field that is not one of ($PFIELDS): $BADF"
+fi
+
+if [ -z "$FROM" ] && [ "$FILL" = 0 ]; then
   [ -f "$COST" ] || die "no $COST"
   # shellcheck source=bin/lib/cron-lines.sh
   . "$HERE/lib/cron-lines.sh" || die "cannot load bin/lib/cron-lines.sh"
   # shellcheck source=bin/lib/lanes-registry.sh
   . "$HERE/lib/lanes-registry.sh" || die "cannot load bin/lib/lanes-registry.sh"
   LANES=$(lanes_json_path "$ROOT") || die "no lane registry for $ROOT"
-
-
-  # One TSV line per fact, with the same awk predicates bin/fleet-conf.sh uses.
-  #   P <project> <repo> <prod> <prefix> <offset> <box|-> <position>
-  #   R <project> <box|->      S <box> <hub-name> <hub-id>      I <box> <ip>
-  awk -v OFS='\t' '
-    $1 == "#" && $2 == "@standby" && NF >= 5 { print "S", $3, $4, $5; next }
-    $1 == "#" && $2 == "@retired" && NF >= 3 { print "R", $3, (NF >= 4 ? $4 : "-"); next }
-    /^[[:space:]]*(#|$)/ { next }
-    NF < 5 { printf "row %d has %d fields, a row needs at least 5\n", NR, NF > "/dev/stderr"; bad = 1; next }
-    { print "P", $1, $2, $3, $4, $5, ($6 == "" ? "-" : $6), n++
-      if ($6 != "" && $7 != "") print "I", $6, $7 }
-    END { exit bad }' "$CONF" > "$TMP/facts" || die "fleet.conf: refused (see above)"
 
   # One box, one address: two rows that disagree are a registry nobody can serve.
   CLASH=$(awk -F'\t' '$1 == "I" { if (($2 in ip) && ip[$2] != $3) print $2 " has two IPs: " ip[$2] " and " $3; ip[$2] = $3 }' "$TMP/facts")
@@ -136,8 +165,10 @@ if [ -z "$FROM" ]; then
     | ($rl | map({key: .[0], value: .[2]}) | from_entries) as $role
     | ["watchdog-ping", "harness-sync-timer"] as $byrole
     | [$rl[] | select(.[2] != "gate-only" and .[2] != "retired") | .[1]] as $live
+    | (reduce rows("F")[] as $f ({}; if .[$f[1]][$f[2]] == null then .[$f[1]][$f[2]] = $f[3] else . end)) as $pf
     | (rows("P") | map({project: .[1], repo: .[2], prod: .[3], board_prefix: .[4],
-          cron_offset: (.[5] | tonumber), box: (.[6] | dash), position: (.[7] | tonumber), status: "active"})) as $act
+          cron_offset: (.[5] | tonumber), box: (.[6] | dash), position: (.[7] | tonumber), status: "active"}
+          + ($pf[.[1]] // {}))) as $act
     | {
         actor: $actor,
         projects: ($act + (rows("R") | to_entries | map({project: .value[1], repo: "-", prod: "-", board_prefix: "-",
@@ -170,6 +201,56 @@ flock -n 9 || die "another registry-seed.sh holds $H/state/registry/.seed.lock"
 
 ( umask 077; printf 'authorization: Bearer %s\nx-registry-admin-token: %s\ncontent-type: application/json\n' \
     "$HARNESS_SECRET" "$REGISTRY_ADMIN_TOKEN" > "$TMP/headers" )
+
+if [ "$FILL" = 1 ]; then
+  GOUT=$(curl -sS -m "${JOBS_TIMEOUT:-30}" --connect-timeout 3 -w $'\n%{http_code}' \
+    -H "@$TMP/headers" "$JOBS_URL/api/registry" 2>"$TMP/curl.err")
+  GRC=$?
+  GHTTP="${GOUT##*$'\n'}"; GBODY="${GOUT%$'\n'*}"
+  if [ "$GRC" -ne 0 ] || [ "$GHTTP" != 200 ] || ! jq -e '.projects | type == "array"' <<<"$GBODY" >/dev/null 2>&1; then
+    rm -f "$TMP/headers"
+    echo "registry-seed: fill-fields: GET /api/registry failed (rc=$GRC http=$GHTTP $(head -c 200 "$TMP/curl.err") $(head -c 200 <<<"$GBODY")); nothing patched" >&2
+    exit 1
+  fi
+  # One line per project with field lines, in file order:
+  #   PATCH <project> <kept> <json of the null-in-D1 fields>  |  SKIP <project> <why>
+  printf '%s' "$GBODY" > "$TMP/registry.json"
+  jq -r --rawfile facts "$TMP/facts" '
+    (.projects | map({key: .project, value: .}) | from_entries) as $d1
+    | ($facts | split("\n") | map(select(length > 0) | split("\t")) | map(select(.[0] == "F"))) as $f
+    | ($f | map(.[1]) | reduce .[] as $p ([]; if index([$p]) then . else . + [$p] end)) as $order
+    | (reduce $f[] as $x ({}; if .[$x[1]][$x[2]] == null then .[$x[1]][$x[2]] = $x[3] else . end)) as $want
+    | $order[] as $p
+    | if $d1[$p] == null then "SKIP\t\($p)\thas no registry row"
+      elif ($d1[$p].status // "active") != "active" then "SKIP\t\($p)\tis retired in the registry"
+      else ($want[$p] | to_entries) as $e
+        | ([$e[] | select(($d1[$p][.key] // null) != null)] | length) as $kept
+        | ([$e[] | select(($d1[$p][.key] // null) == null)] | from_entries) as $patch
+        | "PATCH\t\($p)\t\($kept)\t\($patch | tojson)" end' "$TMP/registry.json" > "$TMP/fill" \
+    || { rm -f "$TMP/headers"; echo "registry-seed: fill-fields: the registry answer did not parse; nothing patched" >&2; exit 1; }
+  PATCHED=0; NFIELDS=0; KEPT=0; FAILED=0
+  while IFS=$'\t' read -r KIND P K J; do
+    if [ "$KIND" = SKIP ]; then echo "registry-seed: fill-fields: $P $K; its field lines are skipped" >&2; continue; fi
+    KEPT=$((KEPT + K))
+    N=$(jq 'length' <<<"$J")
+    [ "$N" -gt 0 ] || continue
+    jq -c --arg actor "$ACTOR" '. + {actor: $actor}' <<<"$J" > "$TMP/patch.json"
+    POUT=$(curl -sS -m "${JOBS_TIMEOUT:-30}" --connect-timeout 3 -w $'\n%{http_code}' -X PATCH \
+      -H "@$TMP/headers" --data-binary "@$TMP/patch.json" \
+      "$JOBS_URL/api/registry/projects/$(jq -rn --arg v "$P" '$v | @uri')" 2>"$TMP/curl.err")
+    PRC=$?
+    PHTTP="${POUT##*$'\n'}"; PBODY="${POUT%$'\n'*}"
+    if [ "$PRC" -eq 0 ] && [ "${PHTTP:0:1}" = 2 ] && jq -e '.ok == true' <<<"$PBODY" >/dev/null 2>&1; then
+      PATCHED=$((PATCHED + 1)); NFIELDS=$((NFIELDS + N))
+    else
+      FAILED=1
+      echo "registry-seed: fill-fields: PATCH $P failed (rc=$PRC http=$PHTTP $(head -c 200 "$TMP/curl.err") $(head -c 200 <<<"$PBODY"))" >&2
+    fi
+  done < "$TMP/fill"
+  rm -f "$TMP/headers"
+  echo "registry-seed: fill-fields patched=$PATCHED fields=$NFIELDS kept=$KEPT"
+  exit "$FAILED"
+fi
 
 # The seed guard (BH-5651): a seeded registry is not overwritten from files.
 if [ "$FORCE" != 1 ]; then

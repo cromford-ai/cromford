@@ -1,0 +1,3 @@
+# STAFF FINDING STATES (BH-9395): one row per finding. The sweep closes the
+# open `on` state rows a whole collector read did not see (off, cleared).
+POST /api/staff/findings/sweep

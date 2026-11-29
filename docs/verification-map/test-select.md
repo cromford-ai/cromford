@@ -133,3 +133,28 @@ byte-identical before and after a call.
   its test or its source), but the honest rule is to map a snapshot to its owning
   test, or to make `__snapshots__/**` always-full. Until then a repo that cares
   puts the path in its own `tests/always-full.txt`.
+
+**The project selector and the failed list (BH-10204):**
+
+- **`scripts/ci/plan.mjs` is asked first.** When it is in the `<head>` tree and on
+  disk, after the always-full check, test-select.sh runs
+  `node scripts/ci/plan.mjs --changed <file> [--failed <file>]` (one path per
+  line in each file) under `TEST_SELECT_PLAN_TIMEOUT_S`. stdout is one JSON object:
+  `{"plan":"all"|"files","reason":"<text>","files":["tests/a.test.ts"]}`.
+  `all` is `FULL: project selector: <reason>`. `files` with at least one safe path
+  that exists at `<head>` is that list, plus the failed list and the static
+  guards. `files` with no path is FULL. A path that escapes (`..`, `/`, a leading
+  `-`, a newline) is `FULL: unsupported path`. Any other answer (rc not 0, a
+  timeout, bad JSON, an unknown `plan`) falls back to the own map above, and the
+  reason says `project selector unusable (<why>); own map used`.
+- **`--failed <file>`** (a 4th and 5th argument): each safe path in the file that
+  exists at `<head>` joins the list. It never marks a changed file mapped.
+- **`TEST_SELECT_REASON_FILE`**: when set, one line goes there:
+  `selected N: <reason>` or the `FULL:`/`UNAVAILABLE:` line. stdout and stderr do
+  not change.
+- **Who calls it this way:** `bin/verify-repair.sh` (the fix-round wrapper, on a
+  commit of the working tree), `HARNESS_SUITE_RUN` in phase `fix` and `head`
+  (selection on by default when the project has a selector or a map; the base is
+  `SUITE_RUN_BASE`, the head the repair started from), and `bin/gate.sh --impacted
+  <project dir>`. Driven by `tests/repair-tests.bh-10204-test.sh` (S1-S9, W1-W9,
+  R1-R7) and `tests/gate-impacted-project.bh-10204-test.sh`.

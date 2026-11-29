@@ -39,6 +39,12 @@
 # unreadable, the deploy ledger unreadable with an output declared, or jq or
 # the jobs client missing; nothing printed, nothing paged.
 #
+# COMPLETE READ (BH-9395): when bin/staff.sh sets STAFF_COLLECT_COMPLETE, the
+# collector writes that file at its final rc 0 ONLY when every declaration was
+# valid, every probe read and every check ran. bin/staff.sh then sweeps: a
+# dispatcher finding that is no longer printed is cleared (off, cleared at).
+# A partial read writes no marker, so it never clears anything.
+#
 # Knobs: catalog/lanes.d/_lib.staff-dispatcher.json, applied with
 # lib_env_apply staff-dispatcher. Out of range is one warn line in
 # logs/staff.log and the default, never a clamp.
@@ -98,6 +104,7 @@ JQ_TS='def tsec:
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/dsp-collect.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 : > "$TMP/decls"
+SKIPPED=0
 for f in "$DECL_DIR"/*.json; do
   [ -e "$f" ] || continue
   name=$(basename "$f" .json)
@@ -117,7 +124,7 @@ for f in "$DECL_DIR"/*.json; do
     jrc=0; jq -n "null | [($(jq -r .probe.at "$f"))]" >/dev/null 2>&1 || jrc=$?
     [ "$jrc" = 3 ] && why="probe.at is not a jq expression"
   fi
-  if [ -n "$why" ]; then log "dispatcher: declaration $name.json invalid ($why); skipped"; continue; fi
+  if [ -n "$why" ]; then log "dispatcher: declaration $name.json invalid ($why); skipped"; SKIPPED=$((SKIPPED+1)); continue; fi
   jq -c '{id, kind, project: (.project // ""), w: (if .kind == "feed" then .max_age_h else .window_h end),
           path: .probe.path, at: .probe.at}' "$f" >> "$TMP/decls"
 done
@@ -171,7 +178,7 @@ while IFS= read -r d; do
               "No output after deploy: \($d.id) (\($d.project)) made no output in the \($d.w) h since the \($dep | todate) deploy")
           + {dep: $dep}
         else empty end
-    end' <<<"$d" > "$TMP/one" 2>/dev/null || { log "dispatcher: check $id failed; skipped"; continue; }
+    end' <<<"$d" > "$TMP/one" 2>/dev/null || { log "dispatcher: check $id failed; skipped"; SKIPPED=$((SKIPPED+1)); continue; }
   [ -s "$TMP/one" ] || continue
   dep=$(jq -r '.dep // empty' "$TMP/one")
   [ -n "$dep" ] && printf '%s\t%s\t%s\n' "$id" "$dep" "$(jq -r .title "$TMP/one")" >> "$TMP/pages"
@@ -192,4 +199,8 @@ if [ "$SEV" != off ]; then
 fi
 
 LC_ALL=C sort -t$'\t' -k1,1 -k2,2 "$TMP/found" | cut -f3-
+# The whole read: every declaration valid, every probe read, every check ran.
+if [ -n "${STAFF_COLLECT_COMPLETE:-}" ] && [ "$UNREAD" = 0 ] && [ "$SKIPPED" = 0 ]; then
+  : > "$STAFF_COLLECT_COMPLETE" 2>/dev/null || log "dispatcher: cannot write the complete-read marker; nothing clears this tick"
+fi
 exit 0

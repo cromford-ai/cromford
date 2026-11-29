@@ -8,6 +8,7 @@
 #   GET /api/archie/actions         (worker/jobs/src/routes/archie-actions.js, BH-4583)
 #   GET /api/scheduler/agreement    (worker/jobs/src/routes/scheduler.js, BH-6978)
 #   GET /api/metrics/approve-then-block (worker/jobs/src/routes/approve-then-block.js, BH-9501)
+#   GET /api/metrics/break-it       (worker/jobs/src/routes/break-it-daily.js, BH-10593)
 #   dd_summary / dd_render          (bin/lib/daily-digest-{summary,render}.sh)
 #
 # THE RUN, in this order. Steps 1-4 happen before any request of its own.
@@ -41,6 +42,8 @@
 #      .scheduler_shadow, the same way. It never makes the day not empty;
 #   7e. GET /api/metrics/approve-then-block?day=<D>&days=<N> (BH-9501, N is
 #      DAILY_DIGEST_APPROVE_BLOCK_DAYS) merged as .approve_then_block, the
+#      same way. It never makes the day not empty;
+#   7f. GET /api/metrics/break-it?day=<D> (BH-10593) merged as .break_it, the
 #      same way. It never makes the day not empty;
 #   8. write state/daily-digest/<D>.json; dd_summary rc 0 hands its file to
 #      dd_render, anything else hands `-`. dd_render non-zero or blank: one
@@ -292,6 +295,23 @@ else
   merged=$(jq -c --slurpfile a "$TMP/atb.json" '.approve_then_block = $a[0]' <<<"$body") && body=$merged
 fi
 # <<< approve-then-block (BH-9501)
+# >>> break-it (BH-10593)
+# The lead verdict rows of D by break-it result kind, merged as .break_it, so a
+# silent break-it lane shows. Same contract as the blocks above: 404 = the route
+# is not deployed yet, left out with one note; any other failure or an
+# off-contract body is {ok:false}. It never makes the day not empty and never alerts.
+_jobs_req GET "/api/metrics/break-it?day=$D" > "$TMP/bi.json"; birc=$?
+if [ "$birc" = 2 ] && [ "${JOBS_HTTP:-}" = 404 ]; then
+  note "break-it: GET /api/metrics/break-it answered 404 (not deployed yet); the line is left out of $D"
+else
+  if [ "$birc" != 0 ] || ! jq -e 'type == "object" and .ok == true and (.lead_rows | type) == "number"
+      and (.failed_cases | type) == "number" and (.tiered_none | type) == "number" and (.kinds | type) == "object"
+      and all(.kinds.clean, .kinds.failed, .kinds.could_not_run, .kinds.none; type == "number")' "$TMP/bi.json" >/dev/null 2>&1; then
+    jq -nc --arg e "read failed (http=${JOBS_HTTP:-none})" '{ok: false, error: $e}' > "$TMP/bi.json"
+  fi
+  merged=$(jq -c --slurpfile b "$TMP/bi.json" '.break_it = $b[0]' <<<"$body") && body=$merged
+fi
+# <<< break-it (BH-10593)
 [ "$(jq -r '.empty == true' <<<"$body")" = true ] && EMPTY=1
 if ! { printf '%s\n' "$body" > "$SD/.$D.json.tmp" && mv -f "$SD/.$D.json.tmp" "$SD/$D.json"; }; then
   alert_once render "daily-digest: could not write state/daily-digest/$D.json. Nothing sent."

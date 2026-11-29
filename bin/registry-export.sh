@@ -17,6 +17,11 @@
 #       from the registry's roles (db-mode readers read the registry render).
 #       With no template the output is _rg_render's minus its GENERATED header
 #       line, `# @boxrole` lines included.
+#       A `# @project-field <project> <field> <value...>` line (BH-10668) is a
+#       registry fact keyed <project>/<field>, with the same rules: the D1
+#       value replaces the template's, a field D1 does not hold (null, or a
+#       retired or absent project) drops the line, and a D1 field with no
+#       template line is appended. A field is never served from the template.
 #   --cost-accounts --template <file>
 #       Print the template JSON with accounts[a].login.box, accounts[a].boxes
 #       .cost_rows/.jobs and .box_aliases taken from the registry. An array
@@ -43,8 +48,9 @@
 #       Only a registry answer FETCHED by this run is snapshotted: a cache
 #       served through an outage is rc 1 and latest is kept. import.json is the
 #       POST /api/registry/import body that bin/registry-seed.sh --from-export
-#       restores. <dir>/.fail-count counts consecutive failures; the third
-#       writes ONE line through bin/alert-line.sh, success resets it.
+#       restores, the set project fields included. <dir>/.fail-count counts
+#       consecutive failures; the third writes ONE line through
+#       bin/alert-line.sh, success resets it.
 #   --registry <file>   the registry.json to read, instead of the read ladder
 #                       (bin/lib/registry.sh registry_json_path).
 #
@@ -94,8 +100,11 @@ render_fleet() {
         | ["X", .project, "1", "# @retired \(.project) \(.box // "-")"]),
       (.projects | sort_by(.position, .project)[] | select((.status // "active") == "active")
         | ["P", .project, "1", ([.project, .repo, .prod, .board_prefix, (.cron_offset | tostring)]
-            + (if .box == null then [] else [.box] + ([$b[.box].tailnet_ip // empty]) end) | join(" "))])
-    | @tsv' "$reg" > "$TMP/facts" || return 1
+            + (if .box == null then [] else [.box] + ([$b[.box].tailnet_ip // empty]) end) | join(" "))]),
+      (.projects | sort_by(.position, .project)[] | select((.status // "active") == "active") | . as $p
+        | $F[] | select(($p[.] // null) != null)
+        | ["F", "\($p.project)/\(.)", "1", "# @project-field \($p.project) \(.) \($p[.])"])
+    | @tsv' --argjson F "$_RG_PROJECT_FIELDS" "$reg" > "$TMP/facts" || return 1
   awk -v facts="$TMP/facts" '
     BEGIN {
       while ((getline l < facts) > 0) {
@@ -115,9 +124,10 @@ render_fleet() {
       if ($1 == "#" && $2 == "@standby" && NF >= 5) kind = "S"
       else if ($1 == "#" && $2 == "@retired" && NF >= 3) kind = "X"
       else if ($1 == "#" && $2 == "@box" && NF >= 4) kind = "B"
+      else if ($1 == "#" && $2 == "@project-field" && NF >= 5) kind = "F"
       else if ($0 ~ /^[[:space:]]*(#|$)/) { print; next }
       else kind = "P"
-      k = kind SUBSEP (kind == "P" ? $1 : $3)
+      k = kind SUBSEP (kind == "P" ? $1 : kind == "F" ? $3 "/" $4 : $3)
       if (!(k in line) || (k in seen)) next
       seen[k] = 1
       if (norm() == line[k]) print; else print line[k]
@@ -251,10 +261,11 @@ case "$MODE" in
     rm -rf "$W"; mkdir -p "$W" || fail "cannot create $W"
     cp "$REG" "$W/registry.json" || fail "cannot copy registry.json"
     jq '{actor: "registry-restore",
-         projects: [.projects[] | {project, repo, prod, board_prefix, cron_offset, box, position, status}],
+         projects: [.projects[] | {project, repo, prod, board_prefix, cron_offset, box, position, status}
+           + with_entries(select(.key as $k | $F | index($k)))],
          boxes: [.boxes[] | {box, box_id, tailnet_ip, cost_box, standby_hub_name, standby_hub_id, role}],
          lane_boxes: [.lane_boxes[] | {lane, box_id}],
-         box_accounts: [.box_accounts[] | {account, kind, box}]}' "$REG" > "$W/import.json" || fail "cannot write import.json"
+         box_accounts: [.box_accounts[] | {account, kind, box}]}' --argjson F "$_RG_PROJECT_FIELDS" "$REG" > "$W/import.json" || fail "cannot write import.json"
     CO="${CHECKOUT:-/root/harness-checkout}"
     FT=$(first_file "$CO/fleet.conf" "$H/fleet.conf")
     render_fleet "$REG" "$FT" > "$W/fleet.conf" && [ -n "$(conf_set "$W/fleet.conf")" ] || fail "the fleet.conf render failed"

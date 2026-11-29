@@ -1,0 +1,61 @@
+{
+  "libs": [
+    {
+      "id": "box-failover",
+      "file": "bin/lib/box-failover.sh",
+      "note": "BH-10454 (BH-9594.4). Box failover on broken credentials (docs/ACCOUNT-ROUTING.md). The lane box-failover-refresh (bin/box-failover-refresh.sh) calls lib_env_apply box-failover, then bf_refresh, which writes state/box-failover.json. bin/box-for.sh reads that file through bf_read and reads no knob.",
+      "knobs": [
+        {
+          "env": "BOX_FAILOVER",
+          "read_in": "bin/lib/box-failover.sh",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "unit": "switch",
+          "zero_means": "off: bf_refresh writes an empty file and makes no GET /api/box-failover, so box-for.sh prints the fleet.conf box",
+          "required": false,
+          "settable": true,
+          "note": "Kill row of bf_refresh. 1 = a project with 2+ rows in project_box_order skips a box whose box_cred_health counter reached BOX_FAILOVER_N. Row: lib.box-failover.box_failover (seeded 1)."
+        },
+        {
+          "env": "BOX_FAILOVER_N",
+          "read_in": "bin/lib/box-failover.sh",
+          "type": "int",
+          "default": 3,
+          "min": 1,
+          "max": 100,
+          "unit": "reads",
+          "required": false,
+          "settable": true,
+          "note": "Consecutive could-not-read records of one credential class (box_cred_health.consecutive) that make bf_refresh skip a box. Row: lib.box-failover.box_failover_n (seeded 3)."
+        },
+        {
+          "env": "BOX_FAILOVER_CACHE_S",
+          "read_in": "bin/lib/box-failover.sh",
+          "type": "int",
+          "default": 60,
+          "min": 0,
+          "max": 3600,
+          "unit": "seconds",
+          "zero_means": "no cache: one GET /api/box-failover per refresh run (each minute)",
+          "required": false,
+          "settable": true,
+          "note": "The least seconds between two GET /api/box-failover of the refresh lane on one box. Row: lib.box-failover.box_failover_cache_s (seeded 60)."
+        },
+        {
+          "env": "BOX_FAILOVER_MAX_AGE_S",
+          "read_in": "bin/lib/box-failover.sh",
+          "type": "int",
+          "default": 180,
+          "min": 60,
+          "max": 3600,
+          "unit": "seconds",
+          "required": false,
+          "settable": true,
+          "note": "How long bin/box-for.sh trusts state/box-failover.json after the refresh wrote it (the file's until). Past it, box-for.sh prints the fleet.conf box. 180 = three missed minute ticks. Row: lib.box-failover.box_failover_max_age_s (seeded 180)."
+        }
+      ]
+    }
+  ]
+}

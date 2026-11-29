@@ -90,6 +90,10 @@
 #   The resolved RULES_PACK_BUDGET_S (fly-pool knob), or 60. Also read by
 #   HARNESS_IMPACT_GATE_RUN in bin/lib/rb/gates.sh.
 #
+# prepr_lint_timeout   (BH-10619)
+#   The resolved PREPR_LINT_TIMEOUT_S (fly-pool knob), or 300: the time limit
+#   prepr_scan gives checks-run and determinism-lint each.
+#
 # prepr_gate_late <wt> <base> <build>   (BH-2021)
 #   The same pass on the head the PR opens with, after the review fix rounds
 #   and the pre-PR rebase; artifacts under <build>/prepr-late/, one
@@ -191,7 +195,7 @@ _prepr_fmg() {
 }
 
 prepr_scan() {
-  local wt="$1" base="$2" out="$3" wta crc drc conf changed line loc path n_in=0 n_pre=0 n_gate=0 rpo prc budget t_cl
+  local wt="$1" base="$2" out="$3" wta crc drc conf changed line loc path n_in=0 n_pre=0 n_gate=0 rpo prc budget t_cl lt
   # Until the pack step judges, it has not: an early return 2 is could-not-run.
   PREPR_SCAN_PACK=could-not-run
   PREPR_SCAN_CILOCAL=could-not-run
@@ -214,8 +218,10 @@ prepr_scan() {
   wta=$(cd "$wt" && pwd) || return 2
   # The repo's own conf, as CI reads it: CI has no flags/ override.
   conf=""; [ -r "$wta/catalog/determinism-lint.conf" ] && conf="$wta/catalog/determinism-lint.conf"
-  ( cd "$wta" && env -u CHECKS_DIR timeout 300 bin/checks-run.sh --tree . ) > "$out/checks.txt" 2>&1; crc=$?
-  ( cd "$wta" && DETERMINISM_LINT_CONF="$conf" timeout 300 bin/test-determinism-lint.sh ) > "$out/determinism.txt" 2>&1; drc=$?
+  # BH-10619: the fly-pool knob PREPR_LINT_TIMEOUT_S (default 300) bounds both gates.
+  lt=$(prepr_lint_timeout)
+  ( cd "$wta" && env -u CHECKS_DIR timeout "$lt" bin/checks-run.sh --tree . ) > "$out/checks.txt" 2>&1; crc=$?
+  ( cd "$wta" && DETERMINISM_LINT_CONF="$conf" timeout "$lt" bin/test-determinism-lint.sh ) > "$out/determinism.txt" 2>&1; drc=$?
   printf 'checks-run rc=%s\ndeterminism-lint rc=%s\n' "$crc" "$drc" > "$out/prepr-scan.txt"
   if [ "$crc" -ge 2 ] || [ "$drc" -ge 2 ]; then
     echo "prepr: could not run (a gate exited >= 2 or timed out)" >> "$out/prepr-scan.txt"
@@ -346,6 +352,18 @@ rules_pack_budget() {
   v=$(_prepr_knob RULES_PACK_BUDGET_S)
   case "$v" in ''|*[!0-9]*|0) v=60 ;; esac
   printf '%s' "$v"
+}
+
+# prepr_lint_timeout — BH-10619. The seconds prepr_scan gives bin/checks-run.sh
+# and bin/test-determinism-lint.sh each: the resolved PREPR_LINT_TIMEOUT_S when
+# it is a whole number >= 1, else 300 (the fallback for the fly-pool knob row
+# catalog/lanes.d/fly-pool.knobs.d/PREPR_LINT_TIMEOUT_S.json).
+prepr_lint_timeout() {
+  local v
+  v=$(_prepr_knob PREPR_LINT_TIMEOUT_S)
+  case "$v" in ''|*[!0-9]*) v=300 ;; esac
+  [ "$((10#$v))" -ge 1 ] 2>/dev/null || v=300
+  printf '%s' "$((10#$v))"
 }
 
 # _prepr_turns — the resolved RB_PREPR_FIX_TURNS, clamped to 0..1, or empty

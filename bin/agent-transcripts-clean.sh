@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/agent-transcripts-clean.sh [--dry-run] — the agent-transcripts stage of
+# bin/agent-transcripts-clean.sh [--dry-run|--live] — the agent-transcripts stage of
 # the daily disk-clean lane (bin/disk-clean.sh runs it as its stage 11, 04:47Z).
 #
 # It bounds $HOME/.claude/projects, where Claude Code writes the session
@@ -19,6 +19,10 @@
 # lane.disk-clean.transcripts_dry_run) deletes. Any other value, or --dry-run,
 # prints `would remove <path> (<kb> KB)` and logs one
 # `dry-run would_remove=N freed_kb=K` line. A keep-days value that is not a
+# --live (BH-10264) deletes whatever the row says: bin/disk-clean-full.sh runs it
+# once when the disk is at or over DISK_CLEAN_EMERGENCY_PCT, because a settings
+# row would win over an env value. The keep-days, memory/ and open-file rules
+# still hold. A keep-days value that is not a
 # whole number from 3 to 9999 skips the stage with a log line: the number gates
 # deletion, so a guessed one is never used. Each count is bumped only after
 # `[ ! -e ]` proved the removal, and the KB is read before it.
@@ -33,11 +37,12 @@ HK_HOME="${BOX_HK_HOME:-${HOME:-/root}}"
 PROC="${BOX_HK_PROC:-/proc}"
 NOW_S="${DISK_CLEAN_NOW:-$(date +%s)}"
 
-FLAG_DRY=0
+FLAG_DRY=0; FLAG_LIVE=0
 case "${1:-}" in
   --dry-run) FLAG_DRY=1 ;;
+  --live) FLAG_LIVE=1 ;;
   '') ;;
-  *) echo "usage: bin/agent-transcripts-clean.sh [--dry-run]" >&2; exit 2 ;;
+  *) echo "usage: bin/agent-transcripts-clean.sh [--dry-run|--live]" >&2; exit 2 ;;
 esac
 
 # shellcheck disable=SC1091
@@ -74,7 +79,9 @@ if [ -z "$KEEP_D" ]; then
 fi
 
 DRY=1
-if [ "$FLAG_DRY" = 0 ]; then
+if [ "$FLAG_LIVE" = 1 ]; then
+  DRY=0
+elif [ "$FLAG_DRY" = 0 ]; then
   case "${TRANSCRIPTS_DRY_RUN-1}" in
     0) DRY=0 ;;
     1) ;;

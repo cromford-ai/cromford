@@ -30,7 +30,7 @@
 #     any other 409   one `refused` line, no retry. pool_phase_reap acts on a
 #                     refused plan_blocked (below).
 #   rc 2 (no row), rc 1 (outage), rc 3 (bad arguments): one line, no retry.
-#   A lane job key (RB-, RR-, LR-, FXR-, CP-) is not a ticket and is never
+#   A lane job key (RB-, RR-, LR-, FXR-, CP-, OG-) is not a ticket and is never
 #   written. No verb on this host: one line per process, no write.
 # pool_phase_get <project> <key>  prints `phase<TAB>phase_at<TAB>question` (a
 #   missing field is `-`; tabs and newlines in the question become spaces).
@@ -58,7 +58,7 @@
 
 _plc_say() { declare -F say >/dev/null 2>&1 && say "$*"; return 0; }
 _plc_ticket_key() { # rc 0 only for a ticket's build key
-  case "${1:-}" in ''|RB-*|RR-*|LR-*|FXR-*|CP-*) return 1 ;; esac
+  case "${1:-}" in ''|RB-*|RR-*|LR-*|FXR-*|CP-*|OG-*) return 1 ;; esac
   return 0
 }
 _plc_load() { # rc 0 when lifecycle_transition is defined

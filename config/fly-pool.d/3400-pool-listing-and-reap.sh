@@ -252,6 +252,22 @@ for MF in "$POOL"/*.json; do
             esac ;;
         esac ;;
       RR-*|LR-*|FXR-*-*) ;;
+      # An OG- onboard gate row (BH-10544): its row is RESULT line 1, and only an
+      # OGATE_ word in it is the finished job. Any other word is a miss, and the
+      # dead arm fails the row.
+      OG-*)
+        case "$MSTATE" in
+          ""|stopped|destroyed|failed|suspended)
+            ROW_RLINE=$(pool_result_row_get "$P" "$KEY" "$MID" "$SPAT"); ROWRC=$?
+            [ "$ROWRC" = 0 ] || ROW_RLINE=""
+            [ "$ROWRC" = 1 ] && say "pool-result row for $KEY unreadable (machine $MID state=${MSTATE:-gone}) — reaped as it always was"
+            case "${ROW_RLINE%% *}" in
+              OGATE_*)
+                RES="$ROW_RLINE"; RES_FROM_ROW=1
+                say "result for $KEY taken from the pool-result row (machine $MID state=${MSTATE:-gone}, unreachable)" ;;
+              *) ROW_RLINE="" ;;
+            esac ;;
+        esac ;;
       # A CP- console preview row carries the whole RESULT too (BH-8030); only a
       # CPV_ word in it is the finished job.
       CP-*)
@@ -441,6 +457,32 @@ for MF in "$POOL"/*.json; do
       continue
     fi
     # <<< pool console preview reap
+    # >>> pool onboard gate reap
+    # --- AN ONBOARD GATE IS NOT A BUILD (BH-10544) ----------------------------
+    # An OG-<yyyymmddhhmmss> machine ran the onboarding builder gate
+    # (bin/lib/onboard-gate-job.sh): install, typecheck, database setup and the
+    # unit suite on the repo's default branch. Its RESULT line 1 closes the row
+    # `done`, and bin/onboard-canary.sh --tick reads it there and records the
+    # faults. There is no PR and no board close-out. An OGATE_ word on any
+    # other key, or any other word on an OG key (a stand-down excepted: the
+    # BUILD_DEFERRED arm below owns it), is a RESULT nobody can apply: the row
+    # is FAILED, and the build path never sees it.
+    OGK=0; case "$KEY" in OG-*) OGK=1 ;; esac
+    OGW=0; case "$RLINE" in OGATE_*) OGW=1 ;; esac
+    if [ "$OGW" = 1 ] || { [ "$OGK" = 1 ] && [[ "$RLINE" != BUILD_DEFERRED* ]]; }; then
+      : > "$LOCAL/COMMENTED"
+      if [ "$OGW" = 1 ] && [ "$OGK" = 1 ]; then
+        QROW done "$KEY" "$(head -1 "$LOCAL/RESULT" | head -c 400)"
+        say "reaped onboard gate $KEY from $MID: $(head -1 "$LOCAL/RESULT" | head -c 120)"
+      else
+        QROW failed "$KEY" "onboard gate RESULT and row key do not match; row FAILED, not requeued"
+        HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: the RESULT ($(head -c 80 "$LOCAL/RESULT" | tr '\n' ' ')) and the row key do not match — an OGATE_ word belongs to an OG- row and an OG- row answers only an OGATE_ word. The queue row is FAILED and NOT requeued, and the RESULT is never read as a build. The RESULT is at $LOCAL/RESULT"
+        say "onboard gate $KEY: RESULT/key mismatch — row failed, RESULT at $LOCAL/RESULT"
+      fi
+      next_job_or_destroy
+      continue
+    fi
+    # <<< pool onboard gate reap
     # >>> pool rereview reap
     # --- A RE-REVIEW IS NOT A BUILD EITHER (BH-7635) --------------------------
     # An RR-<pr>-<head8> machine ran the conductor's head-bound re-review
@@ -608,7 +650,7 @@ for MF in "$POOL"/*.json; do
       REBASED*|CONFLICT*|GATE_RED*|REBASE_*)
         case "$KEY" in
           RB-*) RBARM=apply ;;
-          RR-*|LR-*|CP-*|FXR-*) RBARM=mismatch ;;
+          RR-*|LR-*|CP-*|OG-*|FXR-*) RBARM=mismatch ;;
           *) case "$RLINE" in GATE_RED*) RBARM="" ;; *) RBARM=mismatch ;; esac ;;
         esac ;;
     esac
@@ -876,6 +918,15 @@ for MF in "$POOL"/*.json; do
           : > "$LOCAL/COMMENTED"
           QROW failed "$KEY" "console preview machine stood down before the job ran; row FAILED, not requeued"
           say "console preview $KEY: deferred ($DWHY) — row failed, not requeued; the hub lane queues a new row"
+          next_job_or_destroy
+          continue ;;
+        OG-*)
+          # AN ONBOARD GATE ROW STANDS DOWN THE SAME WAY (BH-10544): the requeue
+          # would lose the onboard_gate object and run an ordinary build. The hub
+          # (bin/onboard-canary.sh --tick) reads the failed row as pool:failed.
+          : > "$LOCAL/COMMENTED"
+          QROW failed "$KEY" "onboard gate machine stood down before the job ran ($DWHY); row FAILED, not requeued"
+          say "onboard gate $KEY: deferred ($DWHY) — row failed, not requeued"
           next_job_or_destroy
           continue ;;
         FXR-*-*)
@@ -1377,7 +1428,7 @@ for MF in "$POOL"/*.json; do
     # below): announcing a requeue that never happens is how a log stops being
     # evidence. Every other key reads byte-for-byte the line it always did.
     DDISP="requeue attempt=$NEXT deaths=$DNEXT"
-    case "$KEY" in RB-*) DDISP="rebase row FAILED, not requeued" ;; RR-*) DDISP="re-review row FAILED, not requeued" ;; CP-*) DDISP="console preview row FAILED, not requeued" ;; LR-*) DDISP="lead-review row FAILED, not requeued" ;; FXR-*-*) DDISP="fix-round row FAILED, not requeued" ;; esac
+    case "$KEY" in RB-*) DDISP="rebase row FAILED, not requeued" ;; RR-*) DDISP="re-review row FAILED, not requeued" ;; CP-*) DDISP="console preview row FAILED, not requeued" ;; OG-*) DDISP="onboard gate row FAILED, not requeued" ;; LR-*) DDISP="lead-review row FAILED, not requeued" ;; FXR-*-*) DDISP="fix-round row FAILED, not requeued" ;; esac
     # A JOB THAT FINISHED NEVER GETS HERE (BH-2643, BH-7719): a not-started
     # machine whose own pool-result row carries a result was reaped from that
     # row above. What reaches this line has no result at all.
@@ -1454,6 +1505,11 @@ for MF in "$POOL"/*.json; do
         # the reason above. The hub lane reads the failed row as the box's
         # fault, alerts once, and queues a new row on its next tick.
         QROW failed "$KEY" "console preview machine $MID died (state=${MSTATE:-gone}); row FAILED, not requeued"
+        continue ;;
+      OG-*)
+        # A DEAD ONBOARD GATE is failed and never requeued (BH-10544), for the
+        # reason above. The hub reads the failed row as pool:failed and alerts.
+        QROW failed "$KEY" "onboard gate machine $MID died (state=${MSTATE:-gone}); row FAILED, not requeued"
         continue ;;
       FXR-*-*)
         # A DEAD FIX ROUND is failed and never requeued (BH-8065), for the

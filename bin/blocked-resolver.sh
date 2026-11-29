@@ -5842,6 +5842,7 @@ br_fix_round() {
     [ -n "$cilog" ] && brief="$brief"$'\n\n'"THE FAILING CI JOBS ON THIS HEAD (tail of each failed job's log):"$'\n'"$cilog"
   fi
   command -v brfr_pre >/dev/null 2>&1 && brfr_pre "$p" "$ck" "$rkey" "$reason" "$url" "$slug" "$wt" "${head:-}" "$rec" "$tkey" "$n" && return 0   # BH-9472: a ci-red test that is green here is NOT REPRODUCED, no agent call
+  command -v brrv_failed_list >/dev/null 2>&1 && brrv_failed_list "$p" "$ck" "$wt" "${cilog:-}"   # BH-10204: the failed list of the earlier head
   # >>> red checks brief (BH-7241) — mst_red_brief, bin/lib/mc-stuck-timers.sh
   command -v mst_red_brief >/dev/null 2>&1 && brief="$brief$(mst_red_brief "$slug#$(mc_num_of_url "$url" 2>/dev/null)" "${head:-}")"
   # <<< red checks brief
@@ -5968,6 +5969,7 @@ br_fix_round() {
   { command -v frpk_round_brief >/dev/null 2>&1 && brief="$brief$(frpk_round_brief "$ST/$p/$ck.rules-pack" "$p" "$ck")"; } || { command -v brlad_prev_verify_brief >/dev/null 2>&1 && brief="$brief$(brlad_prev_verify_brief "$p" "$ck")"; }   # BH-10018: the last round's red pack, then BH-9437's last failed verify; without the BH-10018 fragment, BH-9437's alone
   prompt="FIX ROUND on an open pull request. Branch $br of $slug ($url) is parked with the harness on: $reason. Your job is to make that park false, and nothing else. Apply ONLY what the brief below asks for — no refactors, no adjacent cleanups, no new features: every line you change must trace to it. Where an item in the brief is wrong, say so in the commit message with your reasoning rather than silently ignoring it. Never answer a finding, a conflict or a red test by weakening, skipping or deleting a test. When you are done, run the repo's own typecheck and unit suite yourself and make them pass; the harness re-runs both after you and will refuse to push if they are red or if any conflicted path is left unresolved. Commit with a message naming what you addressed. The harness has already merged what it needs; do not merge origin/main again unless this branch still conflicts with main: the merge queue tests every PR on current main, and a clean merge only makes a new head that loses its review and restarts CI.$xprline
 $live$brief"
+  command -v brrv_round_arm >/dev/null 2>&1 && brrv_round_arm "$p" "$ck" "${lease:-}"   # BH-10204: the tied-tests prompt note; HARNESS_REPAIR_ROUND=1 in gienv
   # THE LEDGER ROW, immediately before the spend. Written first so a crash
   # mid-call leaves a row the next tick prunes as a dead pid — never a round
   # that ran while the ledger said the box was idle.
@@ -6042,13 +6044,10 @@ $live$brief"
       ( cd "$wt" && timeout -k "$vkg" "$vleft" npm run typecheck 2>&1 ); echo "TYPECHECK_EXIT: $?"
     else echo "TYPECHECK_EXIT: no-typecheck-script"; fi
     echo "== unit =="
-    if command -v brvb_spent >/dev/null 2>&1 && brvb_spent; then echo "VERIFY_TIMEOUT: unit"
-    elif grep -q '"test:unit"' "$wt/package.json" 2>/dev/null; then
-      vleft=$(brvb_left 2>/dev/null || echo 1800)
-      ( cd "$wt" && timeout -k "$vkg" "$vleft" npm run test:unit 2>&1 ); echo "UNIT_EXIT: $?"
-    elif grep -q '"test"' "$wt/package.json" 2>/dev/null; then
-      vleft=$(brvb_left 2>/dev/null || echo 1800)
-      ( cd "$wt" && timeout -k "$vkg" "$vleft" npm test 2>&1 ); echo "UNIT_EXIT: $?"
+    if command -v brrv_unit_step >/dev/null 2>&1; then brrv_unit_step "$wt" "${lease:-}" "$p" "$ck" "$vkg"   # BH-10204: fragment bh-10204-repair-verify (the tied tests)
+    elif command -v brvb_spent >/dev/null 2>&1 && brvb_spent; then echo "VERIFY_TIMEOUT: unit"   # no fragment: the whole unit suite, as before BH-10204, never a skipped step
+    elif grep -q '"test:unit"' "$wt/package.json" 2>/dev/null; then vleft=$(brvb_left 2>/dev/null || echo 1800); ( cd "$wt" && timeout -k "$vkg" "$vleft" npm run test:unit 2>&1 ); echo "UNIT_EXIT: $?"
+    elif grep -q '"test"' "$wt/package.json" 2>/dev/null; then vleft=$(brvb_left 2>/dev/null || echo 1800); ( cd "$wt" && timeout -k "$vkg" "$vleft" npm test 2>&1 ); echo "UNIT_EXIT: $?"
     else echo "UNIT_EXIT: no-test-script"; fi
     if command -v brvb_spent >/dev/null 2>&1 && brvb_spent; then echo "VERIFY_TIMEOUT: closure-lint"; else
     # >>> br closure-lint verify (BH-5064)

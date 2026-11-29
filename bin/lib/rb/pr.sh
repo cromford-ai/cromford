@@ -1982,7 +1982,9 @@ if [ -n "$PR_URL" ] && grep -qiE '\.(tsx|jsx|css)$|(^|/)app/|(^|/)components/|(^
     [ -n "$QA_TEMPLATE_MISSING" ] || CC qa "$QA_MODEL" 1800 "$BUILD/qa-run.txt" "$(QA_PROMPT_MODE "$PREVIEW_URL")"
     if [ -z "$QA_TEMPLATE_MISSING" ] && ! tail -1 "$BUILD/qa.md" 2>/dev/null | grep -q 'QA: PASS'; then
       echo "$(STAMP) [$PROJECT/$KEY] QA FAIL -> fix round" >> "$BUILD/pipeline.log"
-      CC fix "$FIX_MODEL" 4800 "$BUILD/qa-fix-run.txt" "Address every defect in $BUILD/qa.md (browser QA of the preview deployment) on branch $BRANCH (plan: $BUILD/plan.md). Keep tests green; 'npm run build' must pass. Commit your work. Do NOT push: the harness pushes $BRANCH after this session, through its hold check."
+      # BH-10204: bin/verify-repair.sh --build reads the repair's base here.
+      git rev-parse HEAD > "$BUILD/repair-base.sha" 2>/dev/null || rm -f "$BUILD/repair-base.sha"
+      CC fix "$FIX_MODEL" 4800 "$BUILD/qa-fix-run.txt" "Address every defect in $BUILD/qa.md (browser QA of the preview deployment) on branch $BRANCH (plan: $BUILD/plan.md). Keep tests green; ${RT_FIX_VERIFY_LINE:-'npm run build' must pass.} Commit your work. Do NOT push: the harness pushes $BRANCH after this session, through its hold check."
       GH_LIVE
       QF_AT=$(prr_now); QF_LEASE=$(git rev-parse -q --verify "refs/remotes/origin/$BRANCH" 2>/dev/null) || QF_LEASE=new
       { RB_PUSH qa-fix 2>/dev/null && track_pushed && prr_note_push "$PRR_SLUG" "$PRR_NUM" "$QF_AT" "$PWD" "$BRANCH" "$QF_LEASE"; } || true

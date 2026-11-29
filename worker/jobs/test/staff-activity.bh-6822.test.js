@@ -255,8 +255,10 @@ const scans = (lines) => lines.filter((l) => /^SCAN \w+/.test(l) && !/USING (IND
 function seedVolume(db) {
   const agents = ['watchman', 'clerk', 'inspector', 'archivist'];
   db.exec('BEGIN');
-  const tk = db.prepare(`INSERT INTO staff_ticks (tick_key, agent, started_at, ended_at, duration_s, phase, cost_run_id, created_at)
-                         VALUES (?, ?, ?, ?, 1, 'done', ?, ?)`);
+  // TEST-CHANGE (BH-9395): the timeline reads WORK ticks only, so the seeded
+  // ticks found something new (new_items 1); an all-zero tick is not a row.
+  const tk = db.prepare(`INSERT INTO staff_ticks (tick_key, agent, started_at, ended_at, duration_s, phase, new_items, cost_run_id, created_at)
+                         VALUES (?, ?, ?, ?, 1, 'done', 1, ?, ?)`);
   const ts = (i) => new Date(Date.UTC(2026, 6, 1) + i * 60e3).toISOString().replace(/\.\d{3}Z$/, 'Z');
   for (let i = 0; i < 20000; i++) tk.run(`v-${i}`, agents[i % 4], ts(i), ts(i), `staff-tick:v-${i}`, ts(i));
   const fd = db.prepare(`INSERT INTO staff_findings (fingerprint, agent, title, source_kind, source_url, source_labels, observed_at, status, claimed_at, updated_at)
@@ -294,7 +296,10 @@ test('A8 every statement the activity route runs uses an index, on seeded volume
     assert.deepEqual(scans(lines), [], `${q.replace(/\s+/g, ' ').slice(0, 160)}: ${lines.join(' | ')}`);
     if (/FROM staff_ticks\s+WHERE agent=\?1/.test(q) && /ORDER BY started_at DESC/.test(q)) {
       tickRead = true;
-      assert.ok(lines.some((l) => l.includes('idx_staff_ticks_agent_started')), `tick read: ${lines.join(' | ')}`);
+      // TEST-CHANGE (BH-9395): the timeline tick read is filtered to work ticks;
+      // the partial index idx_staff_ticks_agent_work serves it, or the old one.
+      // A SCAN is still refused above.
+      assert.ok(lines.some((l) => l.includes('idx_staff_ticks_agent_started') || l.includes('idx_staff_ticks_agent_work')), `tick read: ${lines.join(' | ')}`);
     }
     if (/FROM cost_rows/.test(q)) {
       costRead = true;

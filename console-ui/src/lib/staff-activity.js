@@ -1,18 +1,20 @@
 // BH-6822: the agent detail page's pure half. The timeline comes from the jobs
 // worker's GET /api/staff/agent/:name/activity (routes/staff-activity.js):
-// events of six kinds, newest first by (ts, kind, id), paged by an opaque
+// events of seven kinds, newest first by (ts, kind, id), paged by an opaque
 // cursor. Each row links to its record: a tick to /staff/tick/<id>, a finding
 // event to /staff/finding/<id>, an outcome to its finding and its ticket, a
 // decision to its finding when it has one (no decision screen exists), a turn
-// (BH-9127) out to the PR or issue its reply names.
+// (BH-9127) out to the PR or issue its reply names, a finding.state event
+// (BH-9395: cleared, severity, on again) to its finding.
 
 import { agoFromMinutes, safeHttpsUrl } from './format.js';
+import { stateEventSummary } from './staff-finding-state.js';
 
 export const tickHref = (id) => `/staff/tick/${encodeURIComponent(id)}`;
 const findingHref = (id) => `/staff/finding/${encodeURIComponent(id)}`;
 
 const KIND_LABEL = {
-  tick: 'tick', 'finding.claimed': 'claimed', 'finding.recorded': 'recorded', outcome: 'outcome', decision: 'decision', turn: 'turn'
+  tick: 'tick', 'finding.claimed': 'claimed', 'finding.recorded': 'recorded', 'finding.state': 'state', outcome: 'outcome', decision: 'decision', turn: 'turn'
 };
 
 function tickResult(e) {
@@ -46,6 +48,9 @@ function rowOf(e) {
   }
   if (e.kind === 'finding.claimed' || e.kind === 'finding.recorded') {
     return { ...base, summary: e.title, href: findingHref(e.finding_id), ext: safeHttpsUrl(e.ticket_url), result: e.status };
+  }
+  if (e.kind === 'finding.state') {
+    return { ...base, summary: stateEventSummary(e), href: e.finding_id ? findingHref(e.finding_id) : null, result: e.state };
   }
   if (e.kind === 'outcome') {
     return {

@@ -25,6 +25,13 @@
 #                           --offset <0-9> --box <box> [--prefix <path|->]
 #       Add a project row (bin/load-project.sh uses this when
 #       REGISTRY_SOURCE=db).
+#   registry.sh set-project-field <project> <field> <value|->
+#       Set one project field (bin/fleet-conf.sh --project-fields:
+#       board_base_env board_token_env ticket_key_prefix board_ui_path
+#       requester_side self_actor short_name); `-` clears it (null). Quote a
+#       value with spaces (self_actor). An env field takes the NAME of a
+#       variable, never its value. Another field is refused here (rc 2, no
+#       call); the route refuses a bad value (400).
 #
 #   --actor <name> on any write: the audit actor (default
 #   registry-cli-<short hostname>).
@@ -46,6 +53,12 @@ die() { echo "registry: $*" >&2; exit 2; }
 VERB="${1:-}"; [ -n "$VERB" ] || usage
 shift
 ACTOR=""; IP=""; LIKE=""; ID=""; TOBOX=""; REPO=""; PROD=""; OFFSET=""; PREFIX="-"; NAME=""; ROLE=""; ARG2=""
+FIELD=""; FVALUE=""
+if [ "$VERB" = set-project-field ]; then
+  # Positional first: the value may be `-` or start with a dash.
+  [ $# -ge 3 ] || die "set-project-field needs <project> <field> <value|->"
+  NAME="$1"; FIELD="$2"; FVALUE="$3"; shift 3
+fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --actor) ACTOR="${2:?--actor needs a name}"; shift 2 ;;
@@ -118,8 +131,16 @@ case "$VERB" in
       --arg off "$OFFSET" --arg box "$TOBOX" --arg actor "$ACTOR" \
       '{project: $p, repo: $repo, prod: $prod, board_prefix: $pre,
         cron_offset: ($off | if test("^[0-9]+$") then tonumber else . end), box: $box, actor: $actor}') ;;
+  set-project-field)
+    FIELDS=$("$HERE/fleet-conf.sh" --project-fields 2>/dev/null | tr '\n' ' ')
+    [ -n "$FIELDS" ] || die "cannot read the field list (bin/fleet-conf.sh --project-fields)"
+    case " $FIELDS" in *" $FIELD "*) ;; *) die "set-project-field: $FIELD is not a project field (${FIELDS% })" ;; esac
+    [ -n "$FVALUE" ] || die "set-project-field: an empty value; use - to clear $FIELD"
+    METHOD=PATCH; RPATH="/api/registry/projects/$(uri "$NAME")"
+    BODY=$(jq -cn --arg f "$FIELD" --arg v "$FVALUE" --arg actor "$ACTOR" \
+      '{($f): (if $v == "-" then null else $v end), actor: $actor}') ;;
   -h|--help|help) usage ;;
-  *) die "unknown verb $VERB (show, add-box, set-box-role, move-project, drain-box, add-project)" ;;
+  *) die "unknown verb $VERB (show, add-box, set-box-role, move-project, drain-box, add-project, set-project-field)" ;;
 esac
 
 # shellcheck source=bin/lib/deployment.sh

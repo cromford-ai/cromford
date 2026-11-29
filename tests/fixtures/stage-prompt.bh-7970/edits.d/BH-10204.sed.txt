@@ -1,0 +1,2 @@
+# BH-10204: the fix round verifies with bin/verify-repair.sh (the tied tests), not npm run build.
+s#in \(.*\)/review\.md on branch \(.*\) (plan: \(.*\)/plan\.md)\. Re-verify; 'npm run build' must pass\. Commit\.#in \1/review.md on branch \2 (plan: \3/plan.md). Re-verify with "$HARNESS/bin/verify-repair.sh" --build \1: it runs the tests your change maps to and the tests that failed on the earlier head. Never run the whole suite. Commit.#

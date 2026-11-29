@@ -587,7 +587,8 @@ pool_record_write() {
   [ "${POOL_MODE:-}" = 1 ] || return 0
   local key bd
   key=$(jq -r '.key // ""' "$JOB" 2>/dev/null)
-  case "$key" in ''|RB-*|CP-*) return 0 ;; esac
+  # An OG- onboard gate row (BH-10544) has no build dir: its row is line 1.
+  case "$key" in ''|RB-*|CP-*|OG-*) return 0 ;; esac
   # shellcheck source=bin/lib/pool-record.sh
   . "$HARNESS/bin/lib/pool-record.sh" 2>/dev/null || return 0
   command -v pool_record_put >/dev/null 2>&1 || return 0
@@ -834,6 +835,36 @@ run_console_preview_job() { # run_console_preview_job <job key>
   return "$rc"
 }
 
+# --- a POOL ONBOARD GATE job (BH-10544) ----------------------------------------
+# Not a build: bin/onboard-canary.sh queued an `OG-<yyyymmddhhmmss>` row so the
+# harness builder steps (install, typecheck, database setup, unit suite) run once
+# on the pool image for a newly onboarded repo. bin/lib/onboard-gate-job.sh
+# (ogj_run) is the whole body: a fresh clone of the warm clone's default branch,
+# the 4 steps, one OGATE_* RESULT. No ticket, no PR, nothing to GitHub. A setup
+# failure is OGATE_BOX_FAILED, never BUILD_DEFERRED: nothing re-offers the row,
+# and the hub reads the failed run as a fault by name.
+onboard_gate_setup_result() { # onboard_gate_setup_result <name> <why>
+  printf 'OGATE_BOX_FAILED %s %s\n' "$1" "$2" > "$RESULT_FILE"
+  log "onboard gate job setup failed: $1 ($2)"
+}
+
+run_onboard_gate_job() { # run_onboard_gate_job <job key>
+  local key="$1" rc=1 lib="$HARNESS/bin/lib/onboard-gate-job.sh"
+  log "onboard gate job key=$key"
+  if ! warm_up; then
+    onboard_gate_setup_result warm-up "warm-up failed"
+  elif [ ! -r "$lib" ] || ! . "$lib" || ! type ogj_run >/dev/null 2>&1; then
+    onboard_gate_setup_result no-lib "no onboard gate lib at $lib"
+  else
+    ogj_run "$REPO" "$PROJECT" "$JOB" "$RESULT_FILE"
+    rc=$?
+  fi
+  beat "$(jq -nc --arg p "$PROJECT" --arg k "$key" --arg r "$(head -1 "$RESULT_FILE" 2>/dev/null)" \
+    '{kind:"build",project:$p,ticket_key:$k,stage:"onboard_gate_done",detail:$r,host:("builder-"+$p)}')"
+  log "onboard gate job done: $(head -1 "$RESULT_FILE" 2>/dev/null)"
+  return "$rc"
+}
+
 # --- slot preflight (BH-5021) --------------------------------------------------
 # A pool machine runs one job at a time, so between jobs nothing may hold a
 # build slot. Something did on BH-4973's three reused machines (a stray from the
@@ -966,6 +997,13 @@ _run_job() {
     stop_heartbeat
     return "$lrrc"
   fi
+  # --- pool ONBOARD GATE job (BH-10544): the builder steps once, never a build --
+  if [ "$(jq -r '.onboard_gate.kind // ""' "$JOB" 2>/dev/null)" = onboard_gate ]; then
+    local ogrc
+    run_onboard_gate_job "$key"; ogrc=$?
+    stop_heartbeat
+    return "$ogrc"
+  fi
 
   # HOTFIX (#368): the watcher read the label off the issue and put the answer
   # on the job, so the machine does not ask GitHub a second time — and cannot
@@ -1067,6 +1105,14 @@ _run_job() {
   # the harness is $HARNESS, so repoint it or the hook is exit 127 (ignored).
   # --no-backup: the file is a fresh copy of canon, so a .bak per job is debris.
   [ -x "$HARNESS/bin/secret-read-guard-install.sh" ] && "$HARNESS/bin/secret-read-guard-install.sh" --settings /root/.claude/settings.json --no-backup >/dev/null 2>&1
+  # BH-10204: the canon points the repair-suite guard at /root/harness/bin too.
+  # Repoint that one command at $HARNESS, or the hook is exit 127 (ignored).
+  if [ "$HARNESS" != /root/harness ] && [ -f /root/.claude/settings.json ]; then
+    jq --arg cmd "$HARNESS/bin/repair-suite-guard.py" '
+      .hooks.PreToolUse[]?.hooks[]? |= (if .command == "/root/harness/bin/repair-suite-guard.py" then .command = $cmd else . end)
+    ' /root/.claude/settings.json > /root/.claude/settings.json.tmp 2>/dev/null \
+      && mv /root/.claude/settings.json.tmp /root/.claude/settings.json || rm -f /root/.claude/settings.json.tmp
+  fi
   # STACKED CHILD BUILDS (2026-09-14): the job carries the parent PR's branch
   # when the watcher decided this ticket is buildable on top of an open parent.
   # run-build.sh validates it (and falls back to the project base if the branch

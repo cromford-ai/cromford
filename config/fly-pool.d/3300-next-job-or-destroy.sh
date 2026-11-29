@@ -218,7 +218,7 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
         # as SPAWNCAPTS does in spawn_one, so a REFUSED claim on THIS machine's
         # next reap can be un-recorded too.
         NHANDOFFTS=""
-        case "$NKEY" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) ;; *) command -v pool_spawn_cap_record >/dev/null 2>&1 && NHANDOFFTS=$(pool_spawn_cap_record "$NKEY" "$MID"); esac
+        case "$NKEY" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;; *) command -v pool_spawn_cap_record >/dev/null 2>&1 && NHANDOFFTS=$(pool_spawn_cap_record "$NKEY" "$MID"); esac
       fi
       # THE CLAIM COMES BEFORE THE HANDOFF (BH-1026.3), for the same reason it
       # comes before a spawn: this is a BUILD, metered exactly like a spawned one
@@ -506,7 +506,7 @@ pool_stage_reoffer() {
     "CAPPED stage="*)      word=CAPPED; stage=execute ;;
     *) return 1 ;;
   esac
-  case "$KEY" in RB-*|RR-*|LR-*|CP-*|FXR-*) return 1 ;; esac
+  case "$KEY" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*) return 1 ;; esac
   # The dir owes the board no close-out: the next machine's build does.
   : > "$LOCAL/DEFERRED"; : > "$LOCAL/COMMENTED"
   if [ "$word" = CAPPED ]; then

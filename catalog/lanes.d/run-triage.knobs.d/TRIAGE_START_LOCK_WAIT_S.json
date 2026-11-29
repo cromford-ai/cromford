@@ -1,0 +1,9 @@
+{
+  "env": "TRIAGE_START_LOCK_WAIT_S",
+  "read_in": "bin/lib/runner-start-watch.sh",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "zero_means": null,
+  "note": "BH-10264: seconds rsw_note waits for the per-runner start-failure counter lock (flock -w). If the lock is still held after this wait, that start failure is not counted. Read as ${TRIAGE_START_LOCK_WAIT_S:-10}. Not a whole number >= 1 reads as 10."
+}

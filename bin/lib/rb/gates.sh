@@ -42,7 +42,8 @@
 #   QUEUE_CLAIMED QUEUE_ROW_OK REOPEN_DEMOTE_RATE REOPEN_MIN_SAMPLE REOPEN_RATE_FILE REPO
 #   REPO_SLUG RESUME_BUILD REVIEW_MODEL REVIEW_MODEL_T0 RN RO_D RO_MIN RO_N RO_RATE
 #   RUNNER_PLAN S SCOPE_BASE SLOTS SLOTWHY STACK_BASE STACK_ON STACK_PARENT_PR STACKED_BUILDS
-#   STAGE_TIMING TAKEN TARGET_BRANCH TEST_SELECT TEST_SELECT_EFFECTIVE TICKET WIP WT
+#   STAGE_TIMING SUITE_RUN_BASE TAKEN TARGET_BRANCH TEST_SELECT TEST_SELECT_EFFECTIVE TICKET WIP WT
+#   REPAIR_SELECT_EFFECTIVE
 # Writes: ACTIVE_KEY ATTEMPT BASE BASE_MAIN BKEY BRANCH BUILDER_DIRECT_META BUILDER_DIRECT_ON
 #   CI_LINE CI_N CI_REPO CKPT_LOOKUP CKPT_RB CKPT_START_POINT CKPT_WIP_N CWAIT
 #   EXECUTE_MODEL FIX_MODEL GH_AUTH_SLUG GOT HOTFIX ISSUE_CREATED_AT JOB_BEAT JOB_CLAIM
@@ -50,7 +51,7 @@
 #   PLAN_MODEL PO_AT PO_MSG QA_MODEL QDIR QMETA QRFLAG QUEUE_CLAIMED QUEUE_ROW_OK
 #   REOPEN_HOT REOPEN_NOTE REOPEN_RATE_FILE REVIEW_MODEL REVIEW_MODEL_T0 RN RO_AT RO_D
 #   RO_MIN RO_N RO_RATE RO_ROW RO_SRC SLOTS SLOTWHY SPR_HOW SPR_N SPR_ST SPR_URL SQUASH_OK STACK_NOTE STACK_ON STACK_PARENT_PR TAKEN TARGET_BRANCH
-#   TEST_SELECT_EFFECTIVE WIP
+#   REPAIR_SELECT_EFFECTIVE TEST_SELECT_EFFECTIVE WIP
 # shellcheck shell=bash
 
 rb_gates_d_check() { # -> rc 0 and RB_GATES_D set; rc 3 + BUILD_DEFERRED when a fragment is missing
@@ -157,6 +158,25 @@ TEST_SELECT_RESOLVE() {
   return 0
 }
 
+# REPAIR_SELECT_RESOLVE (BH-10204) — a repair runs only the tests it is tied
+# to. In phase fix and head, HARNESS_SUITE_RUN selects for every project that
+# has a selector or a map (scripts/ci/plan.mjs, tests/impact-map.json,
+# tests/static-guards.txt, tests/static-guards/), whatever TEST_SELECT says.
+# Off (REPAIR_SELECT=0) or no lib: 0, and the run follows TEST_SELECT as
+# before. Never fails a build: always returns 0.
+REPAIR_SELECT_RESOLVE() {
+  local why="no bin/lib/repair-tests.sh"
+  REPAIR_SELECT_EFFECTIVE=0
+  if command -v rt_on >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/repair-tests.sh" ] && . "$HARNESS/bin/lib/repair-tests.sh"; }; then
+    if ! rt_on; then why="REPAIR_SELECT=0"
+    elif rt_has_selector . HEAD; then REPAIR_SELECT_EFFECTIVE=1; why="$RT_SELECTOR_WHY"
+    else why="$RT_SELECTOR_WHY"
+    fi
+  fi
+  echo "$(STAMP) [$PROJECT/$KEY] REPAIR-SELECT effective=$REPAIR_SELECT_EFFECTIVE ($why)" >> "$BUILD/pipeline.log"
+  return 0
+}
+
 # RB_TOKEN_REDACT <file> — scrub GitHub-token shapes out of a build file before
 # a lens, evidence.md or a PR reads it (BH-6672: a suite printed the box's real
 # App token into harness-suite). bin/lib/token-redact.sh does the work and
@@ -188,6 +208,7 @@ HARNESS_SUITE_RUN() {
   local pgenv=() cerc=0
   local sel="$BUILD/test-select-$phase.txt" err="$BUILD/test-select-$phase.err"
   local FILES=()
+  local selon failarg=() sbase
   # The script pick, unchanged from the three inline sites. A repo with no test
   # script is recorded honestly and never treated as green — and it stops here,
   # before anything asks fleet.conf or the selector about a suite that does not
@@ -208,12 +229,31 @@ HARNESS_SUITE_RUN() {
     return 0
   fi
   [ -n "${TEST_SELECT_EFFECTIVE:-}" ] || TEST_SELECT_RESOLVE
-  if [ "${TEST_SELECT_EFFECTIVE:-0}" = 1 ]; then
+  selon=${TEST_SELECT_EFFECTIVE:-0}
+  # A REPAIR (BH-10204): the fix phase and a moved head select by default, and
+  # the tests that failed on the earlier head join the list (--failed).
+  case "$phase" in
+    fix|head)
+      [ -n "${REPAIR_SELECT_EFFECTIVE:-}" ] || REPAIR_SELECT_RESOLVE
+      if [ "${REPAIR_SELECT_EFFECTIVE:-0}" = 1 ]; then
+        selon=1
+        [ -s "$BUILD/failed-tests.txt" ] && failarg=(--failed "$BUILD/failed-tests.txt")
+        # An earlier red run that named no failed test (a compile error, an
+        # unknown reporter, a crash) is an UNKNOWN failure: run everything.
+        [ -e "$BUILD/failed-tests.unknown" ] && selon=unknown
+      fi ;;
+  esac
+  if [ "$selon" = unknown ]; then
+    mode="full (the earlier red run named no failed test)"
+  elif [ "$selon" = 1 ]; then
+    # $BASE is read only here: a caller under set -u with no selection may
+    # leave it unset (lead BLOCK lr-10287-c01b00316faa).
+    sbase=${SUITE_RUN_BASE:-${SCOPE_BASE:-${BASE:-}}}
     # FAIL-SAFE BY CONSTRUCTION: only rc 0 with a non-empty list narrows the run.
     # A selector that is missing (rc 127 during a harness-sync window), crashed,
     # or declined answers FULL, and the reason it gave rides in the mode string
     # so nobody reads a degraded run as a selected one.
-    "$HARNESS/bin/lib/test-select.sh" . "${SCOPE_BASE:-$BASE}" HEAD > "$sel" 2> "$err"; rc=$?
+    "$HARNESS/bin/lib/test-select.sh" . "$sbase" HEAD ${failarg[@]+"${failarg[@]}"} > "$sel" 2> "$err"; rc=$?
     if [ "$rc" = 0 ] && [ -s "$sel" ]; then
       mapfile -t FILES < "$sel"
       mode="selected ${#FILES[@]} of the suite"
@@ -401,6 +441,20 @@ HARNESS_SUITE_RUN() {
   command -v sp_build_post >/dev/null 2>&1 && sp_build_post "$outfile" "$rc" "$sp_db" "$n0" "$phase" && rc="$SP_RC"
   RB_TOKEN_REDACT "$BUILD/$outfile"
   echo "HARNESS_EXIT: $rc" >> "$BUILD/$outfile"
+  # THE FAILED LIST (BH-10204): a red run names its failed test files for the
+  # next fix round; a green run empties the list; could-not-run leaves it.
+  if command -v rt_on >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/repair-tests.sh" ] && . "$HARNESS/bin/lib/repair-tests.sh"; }; then
+    if rt_on; then
+      if [ "$rc" = 0 ]; then : > "$BUILD/failed-tests.txt"; rm -f "$BUILD/failed-tests.unknown"
+      elif [[ "$rc" =~ ^[0-9]+$ ]]; then
+        tail -n +"$n0" "$BUILD/$outfile" | rt_failed_from_log - . > "$BUILD/failed-tests.txt"
+        # Red with no parsed test: mark it, so the next fix run is full.
+        if [ -s "$BUILD/failed-tests.txt" ]; then rm -f "$BUILD/failed-tests.unknown"
+        else : > "$BUILD/failed-tests.unknown"
+        fi
+      fi
+    fi
+  fi
   case "$phase" in lenses) stage=suite ;; *) stage="suite-$phase" ;; esac
   command -v STAGE_END >/dev/null 2>&1 && STAGE_END "$stage" "$t0"
   return 0

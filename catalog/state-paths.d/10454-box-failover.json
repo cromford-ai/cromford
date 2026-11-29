@@ -1,0 +1,4 @@
+[
+    {"path": "box-failover.json", "class": "cache", "authority": "bin/lib/box-failover.sh bf_refresh, run by bin/box-failover-refresh.sh (lane box-failover-refresh, BH-10454); read by bf_read in bin/box-for.sh", "note": "Each project's failover pick (r1, pick, switched, cred_class), the file's at and until (at + BOX_FAILOVER_MAX_AGE_S), an unreadable flag after a failed GET /api/box-failover, and the alerted map of the hub's switch alerts. The record is project_box_order and box_cred_health in the jobs D1. Rebuildable: losing it costs one GET and can repeat one switch alert"},
+    {"path": "box-failover.lock", "class": "box-local", "authority": "bin/lib/box-failover.sh _bf_write (BH-10454)", "note": "The 2 s flock around one write of state/box-failover.json. Never held across a network call"}
+]

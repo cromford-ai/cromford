@@ -240,6 +240,7 @@ RUN set -eux; \
 # <<< pgvector-build
 
 # =============================================================================
+# aikido-root-required (BH-10625): the pool builder keeps flyctl, the pnpm store and the warm bake under /root; claude/codex run as root against /root/repos and /root/harness.
 FROM base AS final
 
 # --- playwright + chromium (pinned; heaviest layer, rarely bumped: first) -----

@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/lib/test-select.sh <repo-dir> <base> <head>
+# bin/lib/test-select.sh <repo-dir> <base> <head> [--failed <file>]
 #
 # WHICH TESTS DOES THIS DIFF ACTUALLY NEED?
 #
@@ -25,6 +25,23 @@
 #           empty stdout, one line `UNAVAILABLE: <reason>` on stderr.
 #   Any other exit code, and any rc 0 with empty stdout, is read by the caller
 #   as FULL too — this side fails safe by construction, never by promise.
+#   --failed <file>  (BH-10204) the tests that failed on the earlier head, one
+#           repo-relative path per line. Each safe path that exists at <head>
+#           joins the list. It never marks a changed source file mapped.
+#   TEST_SELECT_REASON_FILE  when set, exactly one line is written there:
+#           `selected N: <reason>`, or the FULL:/UNAVAILABLE: line.
+#
+# THE PROJECT SELECTOR (BH-10204). A repo that ships scripts/ci/plan.mjs (at
+# <head> and on disk) is asked first, after the always-full check:
+#   node scripts/ci/plan.mjs --changed <file> [--failed <file>]
+#   <file> holds one changed path per line. stdout is one JSON object:
+#   {"plan":"all"|"files","reason":"<text>","files":["tests/a.test.ts",...]}
+#   "all" -> FULL; "files" with >=1 safe path -> that list plus the failed list
+#   and the static guards; "files" with 0 paths (or 0 left at <head>) -> FULL.
+#   Any other answer (rc != 0, timeout, bad JSON, unknown "plan") -> this
+#   script's own map below answers, and the reason says so. The time limit is
+#   the knob TEST_SELECT_PLAN_TIMEOUT_S (catalog/lanes.d/_lib.repair-tests.json).
+#   TEST_SELECT_NODE is a test seam for the node binary, not a knob.
 #   stderr NEVER carries env values, tokens, or paths outside the repo: it is
 #   copied verbatim into $BUILD/test-select-<phase>.err and into the mode string
 #   that lands in the PR's evidence block.
@@ -35,28 +52,39 @@
 # header, for the same reason.
 set -u
 
-[ $# -eq 3 ] || { echo 'UNAVAILABLE: usage: test-select.sh <repo-dir> <base> <head>' >&2; exit 3; }
+# One line to the reason file, when the caller asked for one. A file that
+# cannot be written is no reason to change the answer.
+RF() { [ -n "${TEST_SELECT_REASON_FILE:-}" ] && printf '%s\n' "$1" > "$TEST_SELECT_REASON_FILE" 2>/dev/null; return 0; }
+UNAV() { echo "UNAVAILABLE: $1" >&2; RF "UNAVAILABLE: $1"; exit 3; }
+FULL() { echo "FULL: $1" >&2; RF "FULL: $1"; exit 2; }        # every caller of this exits before stdout
+
+FAILED_FILE=""
+if [ $# -eq 5 ] && [ "$4" = --failed ]; then FAILED_FILE=$5
+elif [ $# -ne 3 ]; then UNAV 'usage: test-select.sh <repo-dir> <base> <head> [--failed <file>]'
+fi
+if [ -n "$FAILED_FILE" ]; then
+  case "$FAILED_FILE" in /*) ;; *) FAILED_FILE="$PWD/$FAILED_FILE" ;; esac
+fi
 git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-  || { echo 'UNAVAILABLE: not a git repo' >&2; exit 3; }
+  || UNAV 'not a git repo'
 
 REPO=$1; BASE=$2; HEADR=$3
-cd -- "$REPO" || { echo 'UNAVAILABLE: cannot enter the repo directory' >&2; exit 3; }
+cd -- "$REPO" || UNAV 'cannot enter the repo directory'
 git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null \
-  || { echo "UNAVAILABLE: base does not resolve: $BASE" >&2; exit 3; }
+  || UNAV "base does not resolve: $BASE"
 git rev-parse --verify --quiet "$HEADR^{commit}" >/dev/null \
-  || { echo "UNAVAILABLE: head does not resolve: $HEADR" >&2; exit 3; }
-
-FULL() { echo "FULL: $1" >&2; exit 2; }        # every caller of this exits before stdout
+  || UNAV "head does not resolve: $HEADR"
 
 # NUL-delimited git output cannot survive $( ), which strips it, so the two list
 # reads land in a temp file OUTSIDE the repo — "never writes into the repo" is
 # an acceptance test (tests/test-select-test.sh case 12), not a preference.
-TMP=$(mktemp) || { echo 'UNAVAILABLE: no writable temp directory' >&2; exit 3; }
-trap 'rm -f "$TMP"' EXIT
+TMP=$(mktemp) || UNAV 'no writable temp directory'
+TMPC=""; TMPO=""
+trap 'rm -f "$TMP" ${TMPC:+"$TMPC"} ${TMPO:+"$TMPO"}' EXIT
 
 CHANGED=()
 git diff -z --name-only --diff-filter=ACMRD "$BASE...$HEADR" > "$TMP" 2>/dev/null \
-  || { echo "UNAVAILABLE: cannot diff $BASE...$HEADR" >&2; exit 3; }
+  || UNAV "cannot diff $BASE...$HEADR"
 while IFS= read -r -d '' f; do CHANGED+=("$f"); done < "$TMP"
 
 # "Exists at head" is the tree, never the filesystem: an untracked file on disk
@@ -64,7 +92,7 @@ while IFS= read -r -d '' f; do CHANGED+=("$f"); done < "$TMP"
 declare -A ATHEAD=()
 UNIVERSE=()
 git ls-tree -r -z --name-only "$HEADR" > "$TMP" 2>/dev/null \
-  || { echo "UNAVAILABLE: cannot list the tree at $HEADR" >&2; exit 3; }
+  || UNAV "cannot list the tree at $HEADR"
 while IFS= read -r -d '' f; do ATHEAD["$f"]=1; UNIVERSE+=("$f"); done < "$TMP"
 # The candidate universe is head PLUS the paths this diff deleted: a deleted
 # test still proves its module was covered (so the change is not "unmappable"),
@@ -272,6 +300,59 @@ if PKG=$(git show "$HEADR:package.json" 2>/dev/null); then
   case "$SCRIPT" in *'&&'*|*'||'*|*';'*) FULL 'compound test script' ;; esac
 fi
 
+# ── the project selector (BH-10204) ──────────────────────────────────────────
+# Paths only go in (the change is never described in prose), and every answer
+# that is not a clean "all" or a clean list falls back to the own map below.
+safe_path() {
+  case "$1" in ''|-*|/*|*$'\r'*|*$'\n'*) return 1 ;; esac
+  case "/$1/" in */../*) return 1 ;; esac
+  return 0
+}
+PLAN_USED=0; REASON="own map"
+if [ "$(git cat-file -t "$HEADR:scripts/ci/plan.mjs" 2>/dev/null)" = blob ] && [ -f scripts/ci/plan.mjs ]; then
+  PT=""
+  if [ -r "$(dirname "$0")/repair-tests.sh" ] && . "$(dirname "$0")/repair-tests.sh" 2>/dev/null; then
+    PT=$(rt_knob TEST_SELECT_PLAN_TIMEOUT_S)
+  fi
+  # Fallback only when the lib is not there: the row lib.repair-tests.test_select_plan_timeout_s.
+  [[ "$PT" =~ ^[0-9]{1,4}$ ]] && [ "$PT" -ge 1 ] || PT=${TEST_SELECT_PLAN_TIMEOUT_S:-120}
+  [[ "$PT" =~ ^[0-9]{1,4}$ ]] && [ "$PT" -ge 1 ] || PT=120
+  why=""
+  if TMPC=$(mktemp) && TMPO=$(mktemp); then
+    printf '%s\n' ${CHANGED[@]+"${CHANGED[@]}"} > "$TMPC"
+    PARGS=(scripts/ci/plan.mjs --changed "$TMPC")
+    [ -n "$FAILED_FILE" ] && PARGS+=(--failed "$FAILED_FILE")
+    timeout "$PT" "${TEST_SELECT_NODE:-node}" "${PARGS[@]}" > "$TMPO" 2>/dev/null; prc=$?
+    if [ "$prc" = 124 ]; then why="timeout after ${PT}s"
+    elif [ "$prc" != 0 ]; then why="rc $prc"
+    elif ! command -v jq >/dev/null 2>&1; then why="no jq"
+    elif ! jq -e 'type == "object"' "$TMPO" >/dev/null 2>&1; then why="not a JSON object"
+    else
+      pplan=$(jq -r '.plan // empty | tostring' "$TMPO" 2>/dev/null)
+      preason=$(jq -r '.reason // "" | tostring' "$TMPO" 2>/dev/null | head -1)
+      [ -n "$preason" ] || preason="no reason given"
+      case "$pplan" in
+        all) FULL "project selector: $preason" ;;
+        files)
+          jq -e '(.files | type) == "array" and (.files | all(type == "string"))' "$TMPO" >/dev/null 2>&1 \
+            || FULL 'project selector returned no file list'
+          np=0
+          while IFS= read -r pf; do
+            safe_path "$pf" || FULL 'unsupported path'
+            np=$((np+1))
+            add "$pf" ""
+          done < <(jq -r '.files[] | if test("[\\n\\r]") then "-newline" else . end' "$TMPO" 2>/dev/null)
+          [ "$np" -gt 0 ] || FULL 'project selector returned no files'
+          PLAN_USED=1; REASON="project selector: $preason" ;;
+        *) why="unknown plan '${pplan:0:40}'" ;;
+      esac
+    fi
+  else
+    why="no writable temp directory"
+  fi
+  [ "$PLAN_USED" = 1 ] || REASON="project selector unusable ($why); own map used"
+fi
+
 # ── the sources, per changed file ────────────────────────────────────────────
 # Only paths a test could cover contribute candidates. A README, an image or a
 # lockfile covers nothing, so it maps to nothing: "docs-only diffs select just
@@ -287,6 +368,7 @@ for p in "${CHANGED[@]}"; do
   if is_nonsource "$p" && ! is_test "$p"; then continue; fi
   CONTRIB+=("$p")
 done
+[ "$PLAN_USED" = 1 ] && CONTRIB=()     # the project selector answered: no own map
 for p in "${CONTRIB[@]}"; do
   is_test "$p" && add "$p" "$p"          # a changed test selects itself
   map_candidates "$p"
@@ -302,11 +384,21 @@ if [ "${#CONTRIB[@]}" -gt 0 ] && ! cg_candidates && [ "$SRCN" -le 200 ]; then
 fi
 
 # ── unmappable: zero candidates means "I do not know", not "nothing" ─────────
-for p in "${CHANGED[@]}"; do
+[ "$PLAN_USED" = 1 ] || for p in "${CHANGED[@]}"; do
   is_test "$p" && continue
   is_nonsource "$p" && continue
   [ -n "${MAPPED[$p]:-}" ] || FULL "unmappable change $p"
 done
+
+# ── the failed list of the earlier head (BH-10204) ───────────────────────────
+# Added with no owner: a test that failed before never makes a change mapped.
+if [ -n "$FAILED_FILE" ] && [ -r "$FAILED_FILE" ]; then
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    safe_path "$line" || continue
+    [ -n "${ATHEAD[$line]:-}" ] && add "$line" ""
+  done < "$FAILED_FILE"
+fi
 
 # ── source (d): the static guards, on every answer ───────────────────────────
 if G_TXT=$(git show "$HEADR:tests/static-guards.txt" 2>/dev/null); then
@@ -331,5 +423,7 @@ for c in "${SEL[@]}"; do
   OUT+=("$c")
 done
 [ "${#OUT[@]}" -gt 0 ] || FULL 'no test files found'
+[ "$REASON" != "own map" ] || REASON="own map ($SRCN changed source path(s))"
+RF "selected $(printf '%s\n' "${OUT[@]}" | LC_ALL=C sort -u | wc -l | tr -d ' '): $REASON"
 printf '%s\n' "${OUT[@]}" | LC_ALL=C sort -u
 exit 0

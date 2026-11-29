@@ -26,6 +26,7 @@ import {
 } from '../lib/staff.js';
 import { AgentAutonomy } from './staff/agent-autonomy.js';
 import { activityRows, mergePages, heartbeatText, tickHref } from '../lib/staff-activity.js';
+import { stateLine, hhmmz } from '../lib/staff-finding-state.js';
 import { AgentChat } from './staff/agent-chat.js';
 import { AgentLearning } from './staff/agent-learning.js';
 import { AgentBoxWatch, BOX_WATCH_AGENT } from './staff/agent-box-watch.js';
@@ -299,7 +300,13 @@ const findingHref = (id) => `/staff/finding/${encodeURIComponent(id)}`;
 
 const FINDING_COLUMNS = [
   { key: 'id', label: 'ID', align: 'right', cell: (f) => html`<${Link} to=${findingHref(f.id)}>${f.id}<//>` },
-  { key: 'title', label: 'TITLE', flex: true, cell: (f) => html`<${Link} to=${findingHref(f.id)} class="cell-name">${f.title}<//>` },
+  {
+    key: 'title', label: 'TITLE', flex: true,
+    cell: (f) => {
+      const line = stateLine(f);
+      return html`<${Link} to=${findingHref(f.id)} class="cell-name">${f.title}<//>${line ? html` <span class="na" style="overflow-wrap:anywhere">${line}</span>` : null}`;
+    }
+  },
   { key: 'status', label: 'STATUS', cell: (f) => naCell(f.status) },
   { key: 'source_url', label: 'SOURCE', cell: (f) => extLink(f.source_url, f.source_kind) },
   { key: 'observed_at', label: 'OBSERVED', cell: (f) => age(f.observed_at) },
@@ -360,7 +367,7 @@ function lastBeat(activity) {
   if (!res) return naCell(null);
   const lt = res.lastTick;
   if (!lt) return html`<span class="na">no tick recorded yet</span>`;
-  return html`<${Link} to=${tickHref(lt.id)}>${age(lt.started_at)}<//>${lt.phase !== 'done' ? html` <span class="na">stopped at ${lt.phase}</span>` : null}`;
+  return html`<${Link} to=${tickHref(lt.id)}>${age(lt.started_at)}<//>, last checked ${hhmmz(lt.ended_at || lt.started_at)}${lt.phase !== 'done' ? html` <span class="na">stopped at ${lt.phase}</span>` : null}`;
 }
 
 const NoView = () => null;
@@ -427,6 +434,26 @@ const labelsText = (f) => (f.labels_invalid
   ? `${na(f.source_labels)} (not a valid label list)`
   : Array.isArray(f.source_labels) && f.source_labels.length ? f.source_labels.join(', ') : 'none');
 
+// BH-9395: the finding's state rows, newest first (GET /api/staff/finding
+// `states`, capped by the settings row staff.finding_states_max).
+const STATE_COLUMNS = [
+  { key: 'state', label: 'STATE', cell: (r) => naCell(r.state) },
+  { key: 'severity', label: 'SEVERITY', cell: (r) => naCell(r.severity) },
+  { key: 'reason', label: 'REASON', cell: (r) => naCell(r.reason) },
+  { key: 'opened_at', label: 'OPENED', cell: (r) => naCell(r.opened_at) },
+  { key: 'last_checked_at', label: 'LAST CHECKED', cell: (r) => naCell(r.last_checked_at) },
+  { key: 'closed_at', label: 'CLOSED', cell: (r) => (r.closed_at ? r.closed_at : html`<span class="na">open</span>`) }
+];
+
+function StateHistory({ data }) {
+  const rows = Array.isArray(data && data.states) ? data.states : null;
+  if (rows === null) return html`<span class="na">no state history in this answer</span>`;
+  return html`
+    ${data.states_truncated ? html`<p style="color:var(--faint)">capped: the newest ${fmtNum(rows.length)} state rows show</p>` : null}
+    <${SortableTable} wide columns=${STATE_COLUMNS} rows=${rows} rowKey=${(r) => r.id} defaultSort="opened_at" defaultDir="desc"
+      empty=${html`<${Empty} title="no state rows yet" note="a tick writes the first one when it sees this finding again"/>`}/>`;
+}
+
 export function StaffFindingView({ id, finding }) {
   const f = finding && finding.data && finding.data.finding;
   let body;
@@ -460,6 +487,7 @@ export function StaffFindingView({ id, finding }) {
         line2=${f ? `${displayName(f.agent)}, ${na(f.status)}.` : 'One staff finding.'}/>
       <p>${f ? html`<${Link} to=${`/staff/${encodeURIComponent(f.agent)}`}>← ${displayName(f.agent)}'s findings<//>` : html`<${Link} to="/staff">← the roster<//>`}</p>
       <${Section} title="FINDING">${body}<//>
+      ${f ? html`<${Section} title="STATE HISTORY" note="one row per state change, newest first"><${StateHistory} data=${finding.data}/><//>` : null}
     </div>`;
 }
 

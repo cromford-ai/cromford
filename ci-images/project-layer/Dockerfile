@@ -19,6 +19,7 @@
 # The build context is the staged inputs only (`ci/ci-image.sh stage <dir>`),
 # at their repo paths. linux/amd64 only, as ci-base.
 ARG CI_BASE=ghcr.io/example-org/ci-base:ad930bd49a76
+# aikido-root-required (BH-10625): a GitHub Actions container: job image (ci-image-job.yml); npm ci and prisma generate write /opt/ci and /root/.cache/prisma as root.
 FROM ${CI_BASE}
 
 # The node_modules tree, from the lockfile. The CI job links the checkout's

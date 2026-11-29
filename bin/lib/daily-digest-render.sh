@@ -272,6 +272,12 @@ dd_render() {
          | "Lead review after in-build APPROVE, \(.days | num)d to \(.day // $d.day | s): blocked \(.blocked | num) of \(.cohort | num) PRs (\($p / 10 | floor).\($p % 10)%).\(
              if ($r | length) == 0 then "" else " \([$r[:$max][] | "\(.repo | s) \(.blocked | num)/\(.cohort | num)"] | join(", "))\(
                if ($r | length) > $max then ", +\(($r | length) - $max) more" else "" end)." end) \($c)/"
+       end) else empty end),
+
+      # Break-it (BH-10593): only when the lane merged .break_it
+      (if has("break_it") then (.break_it | if .ok != true then failed("Break-it"; "/")
+       elif .lead_rows == 0 then "Break-it: no lead reviews on \(.day // $d.day | s). \($c)/"
+       else "Break-it on \(.day // $d.day | s): \(.kinds.clean | num) clean, \(.kinds.failed | num) failed (\(.failed_cases | num) cases), \(.kinds.could_not_run | num) could-not-run; \(.kinds.none | num) lead reviews with no result (\(.tiered_none | num) medium/high). \($c)/"
        end) else empty end)
   ' "$json"
 }

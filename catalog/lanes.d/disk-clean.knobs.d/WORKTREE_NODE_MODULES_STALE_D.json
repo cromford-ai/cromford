@@ -1,0 +1,9 @@
+{
+  "env": "WORKTREE_NODE_MODULES_STALE_D",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "zero_means": null,
+  "read_in": "bin/disk-clean-full.sh",
+  "note": "BH-10264: stage 0 of disk-clean removes <worktree>/node_modules of a lane worktree (not the main checkout) when nothing at the worktree top changed for this many days and no process cwd or cmdline names it. Never a symlink. An npm install restores it. Read as ${WORKTREE_NODE_MODULES_STALE_D:-3}. Not a whole number >= 1: the part is skipped, logged."
+}

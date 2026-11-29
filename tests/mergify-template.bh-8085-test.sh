@@ -44,7 +44,7 @@ render_json() {
   tojson "$T/r.yml" > "$2"
 }
 # one_parallel <json> — the P1/P2 assert
-one_parallel() { jq -e '.merge_queue.max_parallel_checks == 3' "$1" >/dev/null; }
+one_parallel() { jq -e '.merge_queue.max_parallel_checks == 6' "$1" >/dev/null; }
 
 # P1: the render of the conf checks 1 batch at a time.
 if render_json "$CONF" "$T/now.json" && one_parallel "$T/now.json"; then ok

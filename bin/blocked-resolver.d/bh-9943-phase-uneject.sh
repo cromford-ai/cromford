@@ -27,7 +27,7 @@
 #   gate fails open on an unreadable phase too, so this does the same); rc 1 =
 #   the move did not land, and PU_WHY says why. One read (pool_phase_get) and
 #   at most one POST (lifecycle_transition). No retry here: the caller's next
-#   tick is the retry. A lane job key (RB-, RR-, LR-, FXR-, CP-) is rc 0 with
+#   tick is the retry. A lane job key (RB-, RR-, LR-, FXR-, CP-, OG-) is rc 0 with
 #   no read.
 
 _pu_say() { declare -F say >/dev/null 2>&1 && say "$*"; return 0; }
@@ -36,7 +36,7 @@ br_phase_uneject() { # br_phase_uneject <project> <key> <reason>
   local p="${1:-}" key="${2:-}" why="${3:-re-plan}" row rc ph out err cur
   PU_WHY=""
   [ -n "$p" ] && [ -n "$key" ] && [ "$key" != - ] || return 0
-  case "$key" in RB-*|RR-*|LR-*|FXR-*|CP-*) return 0 ;; esac
+  case "$key" in RB-*|RR-*|LR-*|FXR-*|CP-*|OG-*) return 0 ;; esac
   # No jobs client on this box: the pool gate here cannot read a phase either.
   declare -F _jobs_req >/dev/null 2>&1 || return 0
   # shellcheck source=bin/lib/pool-lifecycle.sh

@@ -152,6 +152,60 @@ Every Monday at 06:17Z the lane opens a canary for every fleet project
 project. To skip a project, set the row `onboard.<p>.canary_skip=<reason>`.
 Log: `logs/onboard-canary.log`. Off: `bin/harness-ctl.sh off onboard-canary`.
 
+### The builder gate
+
+The canary proves the repo's own CI. The builder gate proves the harness's own
+build steps on the pool image. A repo can be green in its CI and
+still make every build `could-not-run`: no `node_modules`, a red Postgres
+setup, a typecheck that runs out of heap.
+
+- The first `--tick` after `--hold` queues one Fly pool row
+  `OG-<yyyymmddhhmmss>` for the project. A weekly canary queues none.
+- A pool machine clones the repo's default branch fresh and runs 4 steps, one
+  at a time: install, typecheck, database setup, unit suite
+  (`bin/lib/onboard-gate-job.sh`). It pushes nothing and comments nothing.
+- Its answer is one line:
+  `OGATE_DONE <sha40> install=<v> typecheck=<v> db=<v> unit=<v>`. Each `<v>`
+  is `ok`, `off`, `fail:<rc>` (a red in the code) or `could-not-run:<name>`
+  (a fault of the repo or box setup). A box failure is
+  `OGATE_BOX_FAILED <name> <detail>`.
+- The hub writes the settings row `onboard.<p>.builder_gate`
+  `{state,sha,faults,red,key,at}`. `state` is `clean`, `red`,
+  `could-not-run` or `off`. `off` means the project is not on the pool
+  (no `flags/fly-pool-<p>`), and it is not alerted.
+- `could-not-run` or `red` sends one alert, id
+  `onboard-builder-gate:<p>:<key>`, that names every fault.
+- A fault alerts. It does not hold the project. A green canary still releases
+  the gate.
+
+| Fault | Step | Cause |
+|---|---|---|
+| `install:install` | install | `npm ci` / `pnpm install` / `npm install` failed |
+| `install:install-timeout` | install | past `ONBOARD_GATE_INSTALL_TIMEOUT_S` (900 s) |
+| `<step>:enospc` | install, unit | "no space left on device" in the output |
+| `typecheck:no-install`, `unit:no-install` | typecheck, unit | the install did not pass |
+| `typecheck:typecheck-timeout` | typecheck | past `ONBOARD_GATE_TSC_TIMEOUT_S` (900 s) |
+| `typecheck:typecheck-oom` | typecheck | exit 134/137, or "heap out of memory" |
+| `db:pg-low-disk`, `db:pg-locale`, `db:pg-start` | database | the throwaway Postgres did not start (`POOL_TEST_POSTGRES=1`) |
+| `db:pg-setup` | database | the setup row `POOL_TEST_SETUP_CMD` (`bin/lib/pg-test.sh`) failed |
+| `unit:no-test-script` | unit | `package.json` has no `test:unit` and no `test` script |
+| `unit:no-db` | unit | the database step did not pass, so the suite did not run |
+| `unit:unit-timeout` | unit | past `ONBOARD_GATE_UNIT_TIMEOUT_S` (1500 s) |
+| `box:<name>` | machine | `warm-up`, `no-lib`, `no-repo`, `no-default-branch`, `no-tmp`, `clone`, `low-disk` |
+| `pool:timeout`, `pool:failed`, `pool:row-gone`, `pool:queue-refused` | hub | no answer in `ONBOARD_CANARY_BUILDER_GATE_TIMEOUT_MIN` (180 min), a failed or unknown row answer, the row is gone, the queue refused the row |
+| `parse:<step>` | hub | the answer line had no readable value for that step |
+
+A red typecheck or unit suite (`typecheck:2`, `unit:1`) is a red on the
+default branch, not a fault: the state is `red`.
+
+```bash
+bin/onboard-canary.sh --builder-gate <project>   # run it again (or for an existing project)
+bin/onboard-canary.sh --status <project>         # line 2: <p> builder-gate <state> <sha12> <faults|-> <at>
+```
+
+`--builder-gate` writes a request; the next `--tick` queues it. A run in flight
+is kept. `--status` prints line 2 only when a record exists and is not `off`.
+
 ## Your first ticket
 
 Start small: a copy change or a small fix you can check in a minute. Open it

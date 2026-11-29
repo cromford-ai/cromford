@@ -36,12 +36,18 @@
 # Since BH-7932 stage 12 runs bin/disk-clean-stages.sh: stale $HARNESS/tmp
 # entries nothing holds or claims, old gh and pip cache files, and a LIST-ONLY
 # warn of hand-made dirs under /root (see that file's header).
+# Since BH-10264 stage 0 runs bin/disk-clean-full.sh FIRST (node_modules of
+# stale lane worktrees, unused Claude versions, cli-update leftovers, and in an
+# emergency npm's _cacache and a live transcripts pass; see that file's header),
+# and a run that ends at or over DISK_CLEAN_CRITICAL_PCT (default 95) raises
+# ONE critical alert, id disk-clean-full-<host>, through bin/lane-alert.sh. The
+# next run under the line resolves it (state/disk-clean-full/open marks it open).
 # Each is a no-op on a box with nothing to clean, and each counter in the
 # summary line is incremented only after the work really happened.
 #
 # Test seams (every default is the live path, so cron is unchanged):
 # HARNESS_ROOT, DISK_CLEAN_REPOS, DISK_CLEAN_NPM_DIR, DISK_CLEAN_NOW,
-# DISK_CLEAN_PROC.
+# DISK_CLEAN_PROC, DISK_CLEAN_PCT (the disk % instead of df).
 set -u
 H="${HARNESS_ROOT:-${HARNESS:-/root/harness}}"
 REPOS="${DISK_CLEAN_REPOS:-/root/repos}"
@@ -85,7 +91,15 @@ ALERTS="$H/logs/ALERTS.log"
 NOW=$(date -u -d "@$NOW_S" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)
 mkdir -p "$H/logs" 2>/dev/null
 say() { printf '%s [disk-clean] %s\n' "$NOW" "$*" >> "$LOG"; }
-before=$(df --output=pcent / | tail -1 | tr -dc 0-9)
+pct() { if [ -n "${DISK_CLEAN_PCT:-}" ]; then printf '%s\n' "$DISK_CLEAN_PCT"; else df --output=pcent / | tail -1 | tr -dc 0-9; fi; }
+before=$(pct)
+
+# 0. full-disk stage (BH-10264): first, so a 100% disk gets space back before
+# the stages below need room for their temp files.
+if [ -x "$H/bin/disk-clean-full.sh" ]; then
+  HARNESS_ROOT="$H" "$H/bin/disk-clean-full.sh" "$before" >/dev/null 2>&1 \
+    || say "disk-clean-full exited rc=$?"
+fi
 
 # 1. npm cache: keep it under NPM_CACHE_MAX_MB (default 2048). A value that is
 # not a whole number skips the clean rather than guessing a line (BH-4440).
@@ -471,9 +485,32 @@ if [ -x "$H/bin/disk-clean-stages.sh" ]; then
     || say "disk-clean-stages exited rc=$?"
 fi
 
-after=$(df --output=pcent / | tail -1 | tr -dc 0-9)
+after=$(pct)
 echo "$NOW disk-clean: ${before}%->${after}% npm=${sz}M worktrees_removed=${removed} tsv_kept=${tsv_kept} tsv_archived=${tsv_archived} tsv_kept_live=${tsv_kept_live} locks_removed=${locks_removed} locks_skipped_held=${locks_skipped_held} scratch_moved=${scratch_moved} scratch_skipped=${scratch_skipped} leases=${leases} tmp_removed=${tmp_removed} tmp_freed_kb=${tmp_freed_kb} tmp_skipped_held=${tmp_skipped_held} cronlogs_cut=${cronlogs_cut} cronlogs_freed_kb=${cronlogs_freed_kb}" >> "$LOG"
 if [ "${after:-0}" -gt 90 ]; then
   echo "$NOW [disk-clean] $(hostname): disk still ${after}% after cleanup — the alert medic (bin/alerts-medic.sh) owns this line; it needs a resize or a triage of dirty/unpushed worktrees, neither of which this script will do unasked" >> "$ALERTS"
+fi
+
+# BH-10264: still full after every stage = one critical alert. The open marker
+# makes the resolve one call on the run that recovers, and no call at all on a
+# healthy box.
+CRIT="${DISK_CLEAN_CRITICAL_PCT:-95}"
+case "$CRIT" in
+  ''|*[!0-9]*) CRIT_OK=0 ;;
+  *) if [ "${#CRIT}" -le 3 ] && [ "$((10#$CRIT))" -ge 50 ] && [ "$((10#$CRIT))" -le 100 ]; then CRIT_OK=1; else CRIT_OK=0; fi ;;
+esac
+if [ "$CRIT_OK" = 0 ]; then say "DISK_CLEAN_CRITICAL_PCT is not a whole number from 50 to 100 ($CRIT) - using 95"; CRIT=95; else CRIT=$((10#$CRIT)); fi
+HOST=$(hostname -s 2>/dev/null || echo unknown)
+OPEN="$H/state/disk-clean-full/open"
+case "${after:-}" in ''|*[!0-9]*) after_n=0 ;; *) after_n=$((10#$after)) ;; esac
+if [ ! -x "$H/bin/lane-alert.sh" ]; then
+  [ "$after_n" -ge "$CRIT" ] && say "disk ${after}% after disk-clean, over ${CRIT}% - lane-alert.sh missing, no critical alert sent"
+elif [ "$after_n" -ge "$CRIT" ]; then
+  "$H/bin/lane-alert.sh" --severity critical --id "disk-clean-full-$HOST" disk-clean \
+    "$HOST: disk ${after}% after disk-clean (was ${before}%); it freed too little. Resize the disk or remove dirty/unpushed worktrees by hand." >/dev/null 2>&1
+  mkdir -p "$H/state/disk-clean-full" 2>/dev/null; : > "$OPEN" 2>/dev/null
+elif [ -e "$OPEN" ]; then
+  "$H/bin/lane-alert.sh" --resolve --id "disk-clean-full-$HOST" disk-clean \
+    "$HOST: disk ${after}% after disk-clean, under ${CRIT}% again" >/dev/null 2>&1 && rm -f "$OPEN"
 fi
 exit 0

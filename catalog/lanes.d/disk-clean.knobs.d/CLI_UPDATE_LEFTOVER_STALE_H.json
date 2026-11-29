@@ -1,0 +1,9 @@
+{
+  "env": "CLI_UPDATE_LEFTOVER_STALE_H",
+  "type": "int",
+  "default": 24,
+  "min": 1,
+  "zero_means": null,
+  "read_in": "bin/disk-clean-full.sh",
+  "note": "BH-10264: stage 0 of disk-clean removes bin/cli-update.sh scratch that a killed run left under an npm prefix (lib/.cli-update-stage-* and lib/node_modules/**/.<pkg>.prev-*) once it is this many hours old. A .prev-* dir whose live package dir is missing is never removed: it is the only copy. Read as ${CLI_UPDATE_LEFTOVER_STALE_H:-24}. Not a whole number >= 1: the part is skipped, logged."
+}

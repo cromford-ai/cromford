@@ -80,9 +80,9 @@ test('W2 headers sort: a click on BOX orders by box, a second click flips it', a
   const boxBtn = all(root).find((n) => n.localName === 'button' && n.textContent.trim().startsWith('BOX'));
   assert.ok(boxBtn, 'BOX header is a sort button');
   fire(boxBtn, 'click'); await flush();
-  assert.deepEqual(boxCells(root).map(text), ['box-alpha', 'box-small', 'box-project-2']);
+  assert.deepEqual(boxCells(root).map(text), ['box-alpha', 'box-project-2', 'box-small']);
   fire(boxBtn, 'click'); await flush();
-  assert.deepEqual(boxCells(root).map(text), ['box-project-2', 'box-small', 'box-alpha']);
+  assert.deepEqual(boxCells(root).map(text), ['box-small', 'box-project-2', 'box-alpha']);
 });
 
 test('W3 loading, error and empty states', () => {

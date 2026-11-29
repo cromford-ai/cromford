@@ -1,0 +1,6 @@
+# box-failover-refresh (BH-10454): every box, each minute. bin/box-failover-refresh.sh reads every project's failover order (GET /api/box-failover, at most once per BOX_FAILOVER_CACHE_S) and writes state/box-failover.json, the file bin/box-for.sh reads. box-for.sh itself makes no request.
+# Off: bin/harness-ctl.sh off box-failover-refresh, or the kill row lib.box-failover.box_failover=0. Docs: docs/ACCOUNT-ROUTING.md.
+* * * * * /root/harness/bin/box-failover-refresh.sh >> /root/harness/logs/box-failover-refresh.log 2>&1
+# @box hub
+# The hub alone passes --alert: one ALERTS line per project per switch episode.
+* * * * * /root/harness/bin/box-failover-refresh.sh --alert >> /root/harness/logs/box-failover-refresh.log 2>&1

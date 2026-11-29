@@ -43,7 +43,8 @@ merge_queue:
   # 3 once logs/ci-batch-red.log shows red_rate under 15 for 7 days, rendered
   # from config/mergify/repos/cromford.conf.
   # 3 again (2026-11-25, backlog drain, the operator's decision): see that file.
-  max_parallel_checks: 3
+  # 6 (2026-11-28, backlog drain, the operator's decision): see that file.
+  max_parallel_checks: 6
 
 queue_rules:
   # FIRST IN THE FILE IS FIRST IN LINE: the hotfix queue is above default, and it

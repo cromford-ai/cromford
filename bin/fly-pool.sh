@@ -267,16 +267,17 @@ hotfix_first() {
   # re-review rows (RR-<pr>-<head8>, BH-7635): each unblocks a merge and is one
   # short machine. Console preview rows (CP-<pr>-<head8>-<job>, BH-8030) go
   # with them, and so do lead-review rows (LR-<pr>-<head8>, BH-8027) and
-  # fix-round rows (FXR-<id>-<ck8>, BH-8065): each is
+  # fix-round rows (FXR-<id>-<ck8>, BH-8065) and onboard gate rows
+  # (OG-<yyyymmddhhmmss>, BH-10544): each is
   # one short machine a merge or a hub lane waits on. Newest by age, they starved
   # behind 130 older builds in the 600 s tick budget (project-6-os, 2026-10-19).
   for f in "$@"; do job_is_hot "$f" && printf '%s\n' "$f"; done
-  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) job_is_hot "$f" || printf '%s\n' "$f" ;; esac; done
-  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || ! job_is_now "$f" || printf '%s\n' "$f"; done
+  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) job_is_hot "$f" || printf '%s\n' "$f" ;; esac; done
+  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || ! job_is_now "$f" || printf '%s\n' "$f"; done
   # The rest, by unblock count when the lib is there (BH-7874), else by age.
   # Suites cut this function out alone, so pur_order is optional.
   local rest=()
-  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
+  for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
   [ "${#rest[@]}" -gt 0 ] || return 0
   if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"
   else printf '%s\n' "${rest[@]}"; fi
@@ -2334,6 +2335,9 @@ pool_spawn_decision() {
     # A console preview row (BH-8030): a build of one PR head for the hub's
     # console preview lane, which owns its retries. Never a ticket.
     CP-*) say "$KEY: console preview row — the ticket spawn gates do not apply"; return 0 ;;
+    # An onboard gate row (BH-10544): the builder steps once for a newly
+    # onboarded repo, for bin/onboard-canary.sh. Never a ticket.
+    OG-*) say "$KEY: onboard gate row — the ticket spawn gates do not apply"; return 0 ;;
     # A fix-round row (BH-8065): one blocked-resolver round the project box
     # placed on the pool; the box's stale re-offer owns its retries.
     FXR-*-*) say "$KEY: fix-round row — the ticket spawn gates do not apply"; return 0 ;;
@@ -3649,7 +3653,7 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
         # as SPAWNCAPTS does in spawn_one, so a REFUSED claim on THIS machine's
         # next reap can be un-recorded too.
         NHANDOFFTS=""
-        case "$NKEY" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) ;; *) command -v pool_spawn_cap_record >/dev/null 2>&1 && NHANDOFFTS=$(pool_spawn_cap_record "$NKEY" "$MID"); esac
+        case "$NKEY" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;; *) command -v pool_spawn_cap_record >/dev/null 2>&1 && NHANDOFFTS=$(pool_spawn_cap_record "$NKEY" "$MID"); esac
       fi
       # THE CLAIM COMES BEFORE THE HANDOFF (BH-1026.3), for the same reason it
       # comes before a spawn: this is a BUILD, metered exactly like a spawned one
@@ -3937,7 +3941,7 @@ pool_stage_reoffer() {
     "CAPPED stage="*)      word=CAPPED; stage=execute ;;
     *) return 1 ;;
   esac
-  case "$KEY" in RB-*|RR-*|LR-*|CP-*|FXR-*) return 1 ;; esac
+  case "$KEY" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*) return 1 ;; esac
   # The dir owes the board no close-out: the next machine's build does.
   : > "$LOCAL/DEFERRED"; : > "$LOCAL/COMMENTED"
   if [ "$word" = CAPPED ]; then
@@ -4472,6 +4476,22 @@ for MF in "$POOL"/*.json; do
             esac ;;
         esac ;;
       RR-*|LR-*|FXR-*-*) ;;
+      # An OG- onboard gate row (BH-10544): its row is RESULT line 1, and only an
+      # OGATE_ word in it is the finished job. Any other word is a miss, and the
+      # dead arm fails the row.
+      OG-*)
+        case "$MSTATE" in
+          ""|stopped|destroyed|failed|suspended)
+            ROW_RLINE=$(pool_result_row_get "$P" "$KEY" "$MID" "$SPAT"); ROWRC=$?
+            [ "$ROWRC" = 0 ] || ROW_RLINE=""
+            [ "$ROWRC" = 1 ] && say "pool-result row for $KEY unreadable (machine $MID state=${MSTATE:-gone}) — reaped as it always was"
+            case "${ROW_RLINE%% *}" in
+              OGATE_*)
+                RES="$ROW_RLINE"; RES_FROM_ROW=1
+                say "result for $KEY taken from the pool-result row (machine $MID state=${MSTATE:-gone}, unreachable)" ;;
+              *) ROW_RLINE="" ;;
+            esac ;;
+        esac ;;
       # A CP- console preview row carries the whole RESULT too (BH-8030); only a
       # CPV_ word in it is the finished job.
       CP-*)
@@ -4661,6 +4681,32 @@ for MF in "$POOL"/*.json; do
       continue
     fi
     # <<< pool console preview reap
+    # >>> pool onboard gate reap
+    # --- AN ONBOARD GATE IS NOT A BUILD (BH-10544) ----------------------------
+    # An OG-<yyyymmddhhmmss> machine ran the onboarding builder gate
+    # (bin/lib/onboard-gate-job.sh): install, typecheck, database setup and the
+    # unit suite on the repo's default branch. Its RESULT line 1 closes the row
+    # `done`, and bin/onboard-canary.sh --tick reads it there and records the
+    # faults. There is no PR and no board close-out. An OGATE_ word on any
+    # other key, or any other word on an OG key (a stand-down excepted: the
+    # BUILD_DEFERRED arm below owns it), is a RESULT nobody can apply: the row
+    # is FAILED, and the build path never sees it.
+    OGK=0; case "$KEY" in OG-*) OGK=1 ;; esac
+    OGW=0; case "$RLINE" in OGATE_*) OGW=1 ;; esac
+    if [ "$OGW" = 1 ] || { [ "$OGK" = 1 ] && [[ "$RLINE" != BUILD_DEFERRED* ]]; }; then
+      : > "$LOCAL/COMMENTED"
+      if [ "$OGW" = 1 ] && [ "$OGK" = 1 ]; then
+        QROW done "$KEY" "$(head -1 "$LOCAL/RESULT" | head -c 400)"
+        say "reaped onboard gate $KEY from $MID: $(head -1 "$LOCAL/RESULT" | head -c 120)"
+      else
+        QROW failed "$KEY" "onboard gate RESULT and row key do not match; row FAILED, not requeued"
+        HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: the RESULT ($(head -c 80 "$LOCAL/RESULT" | tr '\n' ' ')) and the row key do not match — an OGATE_ word belongs to an OG- row and an OG- row answers only an OGATE_ word. The queue row is FAILED and NOT requeued, and the RESULT is never read as a build. The RESULT is at $LOCAL/RESULT"
+        say "onboard gate $KEY: RESULT/key mismatch — row failed, RESULT at $LOCAL/RESULT"
+      fi
+      next_job_or_destroy
+      continue
+    fi
+    # <<< pool onboard gate reap
     # >>> pool rereview reap
     # --- A RE-REVIEW IS NOT A BUILD EITHER (BH-7635) --------------------------
     # An RR-<pr>-<head8> machine ran the conductor's head-bound re-review
@@ -4828,7 +4874,7 @@ for MF in "$POOL"/*.json; do
       REBASED*|CONFLICT*|GATE_RED*|REBASE_*)
         case "$KEY" in
           RB-*) RBARM=apply ;;
-          RR-*|LR-*|CP-*|FXR-*) RBARM=mismatch ;;
+          RR-*|LR-*|CP-*|OG-*|FXR-*) RBARM=mismatch ;;
           *) case "$RLINE" in GATE_RED*) RBARM="" ;; *) RBARM=mismatch ;; esac ;;
         esac ;;
     esac
@@ -5096,6 +5142,15 @@ for MF in "$POOL"/*.json; do
           : > "$LOCAL/COMMENTED"
           QROW failed "$KEY" "console preview machine stood down before the job ran; row FAILED, not requeued"
           say "console preview $KEY: deferred ($DWHY) — row failed, not requeued; the hub lane queues a new row"
+          next_job_or_destroy
+          continue ;;
+        OG-*)
+          # AN ONBOARD GATE ROW STANDS DOWN THE SAME WAY (BH-10544): the requeue
+          # would lose the onboard_gate object and run an ordinary build. The hub
+          # (bin/onboard-canary.sh --tick) reads the failed row as pool:failed.
+          : > "$LOCAL/COMMENTED"
+          QROW failed "$KEY" "onboard gate machine stood down before the job ran ($DWHY); row FAILED, not requeued"
+          say "onboard gate $KEY: deferred ($DWHY) — row failed, not requeued"
           next_job_or_destroy
           continue ;;
         FXR-*-*)
@@ -5597,7 +5652,7 @@ for MF in "$POOL"/*.json; do
     # below): announcing a requeue that never happens is how a log stops being
     # evidence. Every other key reads byte-for-byte the line it always did.
     DDISP="requeue attempt=$NEXT deaths=$DNEXT"
-    case "$KEY" in RB-*) DDISP="rebase row FAILED, not requeued" ;; RR-*) DDISP="re-review row FAILED, not requeued" ;; CP-*) DDISP="console preview row FAILED, not requeued" ;; LR-*) DDISP="lead-review row FAILED, not requeued" ;; FXR-*-*) DDISP="fix-round row FAILED, not requeued" ;; esac
+    case "$KEY" in RB-*) DDISP="rebase row FAILED, not requeued" ;; RR-*) DDISP="re-review row FAILED, not requeued" ;; CP-*) DDISP="console preview row FAILED, not requeued" ;; OG-*) DDISP="onboard gate row FAILED, not requeued" ;; LR-*) DDISP="lead-review row FAILED, not requeued" ;; FXR-*-*) DDISP="fix-round row FAILED, not requeued" ;; esac
     # A JOB THAT FINISHED NEVER GETS HERE (BH-2643, BH-7719): a not-started
     # machine whose own pool-result row carries a result was reaped from that
     # row above. What reaches this line has no result at all.
@@ -5674,6 +5729,11 @@ for MF in "$POOL"/*.json; do
         # the reason above. The hub lane reads the failed row as the box's
         # fault, alerts once, and queues a new row on its next tick.
         QROW failed "$KEY" "console preview machine $MID died (state=${MSTATE:-gone}); row FAILED, not requeued"
+        continue ;;
+      OG-*)
+        # A DEAD ONBOARD GATE is failed and never requeued (BH-10544), for the
+        # reason above. The hub reads the failed row as pool:failed and alerts.
+        QROW failed "$KEY" "onboard gate machine $MID died (state=${MSTATE:-gone}); row FAILED, not requeued"
         continue ;;
       FXR-*-*)
         # A DEAD FIX ROUND is failed and never requeued (BH-8065), for the
@@ -6368,7 +6428,7 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
     pool_unclaim "$KEY" "env bundle failed: $EB_WHY"; return 1
   fi
   local SPAWNCAPTS=""
-  case "$KEY" in RB-*|RR-*|LR-*|CP-*|FXR-*-*) ;; *) SPAWNCAPTS=$(pool_spawn_cap_record "$KEY") ;; esac
+  case "$KEY" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;; *) SPAWNCAPTS=$(pool_spawn_cap_record "$KEY") ;; esac
   # A CONSOLE PREVIEW ROW CARRIES THE PAGES TOKEN (BH-8030). Its machine
   # uploads the preview, so the hub's cloudflare.env (the token and account
   # lines only) goes to /run/harness-env/cloudflare.env, mode 0600, on the push
@@ -7153,7 +7213,7 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   # does in a serial walk; workers already started finish and spawn.
   if [ "$PDC_ON" = 1 ]; then
     case "$KEY" in
-      RB-*|RR-*|LR-*|CP-*|FXR-*-*) ;;
+      RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;;
       *) if [ "$PDC_BUDGET_N" -ge 1 ] && pool_tick_budget_spent; then
            [ -n "${_POOL_BUDGET_SAID:-}" ] || say "tick budget of ${POOL_TICK_BUDGET_S:-600}s spent for $P: no more rows are decided this tick, the lock is released at the end"
            _POOL_BUDGET_SAID=1; PDC_STOP=budget; PDC_SEEN=$((PDC_SEEN - 1)); break

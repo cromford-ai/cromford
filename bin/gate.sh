@@ -5,6 +5,7 @@
 #   bin/gate.sh <dir> -- <command…>               one command on the host
 #   bin/gate.sh --local <dir> [tests/a.sh …]      local Docker, under a slot lock
 #   bin/gate.sh --impacted [--base <ref>] <dir>   the suites the diff reaches
+#   bin/gate.sh --impacted [--base <ref>] <proj>  a project's test plan (BH-10204)
 #   bin/gate.sh -h | --help                       this text
 #
 #   --local     run <dir>/bin/run-tests-in-docker.sh on this machine. At most
@@ -17,6 +18,19 @@
 #               It takes no suites and no `--` on the command line.
 #   --base REF  the ref --impacted diffs against. Only with --impacted.
 #
+# A PROJECT DIRECTORY (BH-10204). A <dir> with no executable bin/test-impact.sh
+# and a package.json or tests/impact-map.json is a project, not a harness tree.
+# --impacted then runs nothing. It commits the working tree to a dangling commit
+# (a temp index: no ref, the real index and files unchanged), runs
+# $SELF_DIR/lib/test-select.sh <dir> <merge-base> <commit> under a bash >= 4
+# (GATE_BASH, else `bash` on PATH; a Mac's /bin/bash is 3.2), prints
+#   gate: plan for <dir> (base <mb12>): selected N test file(s): <reason>
+#   <one test path per line>
+# or `gate: plan for <dir> (base <mb12>): all: <reason>`, then the
+# bin/verify-repair.sh --repo <dir> --base <mb> line to run it, and exits 0.
+# No bash 4+, or a selector that answers UNAVAILABLE, is 125. --local on a
+# project is 2, with the same run line.
+#
 # EXIT CODES are bin/remote-gate.sh's, and they do not overlap:
 #   0-124  the number of failing suites (the command's own exit in `--` mode)
 #   125    THE RUN COULD NOT HAPPEN. Nothing passed. On the remote path gate.sh
@@ -24,6 +38,7 @@
 #          never falls back to local by itself. --impacted with no suite list
 #          is 125 too: a gate that cannot compute its list must not pass.
 #   2      the command line was wrong; nothing ran and no slot was taken.
+#          Also --local on a project directory.
 #   130/143  interrupted. Never a pass.
 #
 # WHY. On 2026-10-14 a Mac ran 7 local test containers at once, each with
@@ -50,6 +65,7 @@
 #   GATE_LOCAL_BIN    <dir>/bin/run-tests-in-docker.sh (the tree's own runner:
 #                     it mounts its own repo, so it must be the one in <dir>)
 #   GATE_IMPACT_BIN   $SELF_DIR/test-impact.sh (run with --root <dir>)
+#   GATE_BASH         bash; the bash >= 4 that runs the project selector
 #   GATE_SLOT_DIR     ${TMPDIR:-/tmp}/bh-gate-slots
 #   GATE_LOCK_MODE    auto (flock when on PATH, else mkdir) | mkdir
 #   GATE_POLL_S       0.5, the wait loop's poll interval in seconds
@@ -58,7 +74,7 @@ set -uo pipefail
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd)
 
-usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; }
 die2() { echo "gate: $*" >&2; exit 2; }
 
 LOCAL=0; IMPACTED=0; BASE=""; HAVE_BASE=0
@@ -101,9 +117,10 @@ GATE_SLOT_DIR="${GATE_SLOT_DIR:-${TMPDIR:-/tmp}/bh-gate-slots}"
 GATE_LOCK_MODE="${GATE_LOCK_MODE:-auto}"
 GATE_POLL_S="${GATE_POLL_S:-0.5}"
 
-TMP_LIST=""; HELD_DIR=""
+TMP_LIST=""; HELD_DIR=""; PROJ_TMP=""
 cleanup() {
   [ -n "$TMP_LIST" ] && rm -f "$TMP_LIST"
+  [ -n "$PROJ_TMP" ] && rm -rf "$PROJ_TMP"
   if [ -n "$HELD_DIR" ] && [ "$(cat "$HELD_DIR/pid" 2>/dev/null)" = "$$" ]; then
     rm -rf "$HELD_DIR"
   fi
@@ -111,6 +128,85 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# ── a project directory (BH-10204) ──────────────────────────────────────────
+# is_project <dir>: 0 when <dir> is a project, not a harness tree. A harness
+# tree has an executable bin/test-impact.sh, or no project marker: a project
+# has a package.json or a tests/impact-map.json and no bin/test-impact.sh.
+is_project() {
+  [ -x "$1/bin/test-impact.sh" ] && return 1
+  [ -f "$1/package.json" ] || [ -f "$1/tests/impact-map.json" ]
+}
+run_hint() { echo "gate: run it with: bin/verify-repair.sh --repo $(printf '%q' "$DIR") --base $1"; }
+
+# wip_commit: print a commit of the working tree (tracked changes and untracked
+# files that are not ignored) on top of HEAD, its temp index in $PROJ_TMP. A temp index does the work, so
+# the real index, the working tree and every ref stay as they are. A clean tree
+# prints HEAD.
+wip_commit() {
+  local idx real tree
+  if [ -z "$(git -C "$DIR" status --porcelain 2>/dev/null)" ]; then
+    git -C "$DIR" rev-parse HEAD; return
+  fi
+  idx="$PROJ_TMP/index"
+  real=$(cd "$DIR" && git rev-parse --git-path index) || return 1
+  case "$real" in /*) ;; *) real="$DIR/$real" ;; esac
+  if [ -f "$real" ]; then cp "$real" "$idx" || return 1; fi
+  GIT_INDEX_FILE="$idx" git -C "$DIR" add -A > /dev/null 2>&1 || return 1
+  tree=$(GIT_INDEX_FILE="$idx" git -C "$DIR" write-tree) || return 1
+  GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-gate}" GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-gate@localhost}" \
+  GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-gate}" GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-gate@localhost}" \
+    git -C "$DIR" -c commit.gpgsign=false commit-tree "$tree" -p HEAD -m wip
+}
+
+# find_bash4: print a bash >= 4 for the selector (it uses declare -A). With
+# GATE_BASH set, only that one is tried.
+find_bash4() {
+  local b v
+  b=$(command -v "${GATE_BASH:-bash}" 2>/dev/null) || return 1
+  v=$("$b" -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null) || return 1
+  case "$v" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$v" -ge 4 ] || return 1
+  echo "$b"
+}
+
+# project_plan: print the test plan of a project dir. Uses $DIR, $mb, $LOCAL.
+project_plan() {
+  local mb12 sha b out err rf rc reason n
+  mb12=$(printf '%.12s' "$mb")
+  if [ "$LOCAL" = 1 ]; then
+    echo "gate: --local runs a harness tree's docker runner; $DIR is a project" >&2
+    run_hint "$mb" >&2
+    return 2
+  fi
+  b=$(find_bash4) || {
+    echo "gate: --impacted needs bash 4+ for the project selector" >&2; return 125; }
+  PROJ_TMP=$(mktemp -d "${TMPDIR:-/tmp}/gate-proj.XXXXXX") || {
+    echo "gate: --impacted could not compute a plan (no temp dir)" >&2; return 125; }
+  sha=$(wip_commit) || {
+    echo "gate: --impacted could not commit the working tree of $DIR" >&2; return 125; }
+  out="$PROJ_TMP/out"; err="$PROJ_TMP/err"; rf="$PROJ_TMP/reason"
+  TEST_SELECT_REASON_FILE="$rf" "$b" "$SELF_DIR/lib/test-select.sh" "$DIR" "$mb" "$sha" \
+    > "$out" 2> "$err"; rc=$?
+  reason=$(head -n 1 "$rf" 2>/dev/null)
+  case "$reason" in "selected "[0-9]*": "*) reason=${reason#*: } ;; esac
+  [ -n "$reason" ] || reason=$(grep -m 1 -E '^(FULL|UNAVAILABLE): ' "$err" 2>/dev/null)
+  [ -n "$reason" ] || reason=$(head -n 1 "$err" 2>/dev/null)
+  [ -n "$reason" ] || reason="rc $rc"
+  if [ "$rc" = 3 ]; then
+    echo "gate: --impacted: the project selector could not run: ${reason#UNAVAILABLE: }" >&2
+    return 125
+  fi
+  n=$(grep -c . "$out" 2>/dev/null); n=${n:-0}
+  if [ "$rc" = 0 ] && [ "$n" -gt 0 ]; then
+    echo "gate: plan for $DIR (base $mb12): selected $n test file(s): $reason"
+    grep . "$out"
+  else
+    echo "gate: plan for $DIR (base $mb12): all: ${reason#FULL: }"
+  fi
+  run_hint "$mb"
+  return 0
+}
 
 # ── the suite list ──────────────────────────────────────────────────────────
 SUITES=()
@@ -120,6 +216,7 @@ if [ "$IMPACTED" = 1 ]; then
   BASE="${BASE:-origin/main}"
   mb=$(git -C "$DIR" merge-base "$BASE" HEAD 2>/dev/null) || \
     die2 "--impacted cannot find the merge-base of $BASE and HEAD in $DIR"
+  if is_project "$DIR"; then project_plan; exit $?; fi
   TMP_LIST=$(mktemp "${TMPDIR:-/tmp}/gate-changed.XXXXXX") || {
     echo "gate: --impacted could not compute a suite list (no temp file)" >&2; exit 125; }
   { git -C "$DIR" diff --name-only "$mb" && \
@@ -161,6 +258,11 @@ case "$N" in
   [1-6]) ;;
   *) die2 "GATE_LOCAL_SLOTS wants a whole number 1..6, got '$N'" ;;
 esac
+if [ ! -x "$GATE_LOCAL_BIN" ] && is_project "$DIR"; then
+  echo "gate: --local runs a harness tree's docker runner; $DIR is a project" >&2
+  run_hint "${BASE:-origin/main}" >&2
+  exit 2
+fi
 [ -x "$GATE_LOCAL_BIN" ] || die2 "no local runner at $GATE_LOCAL_BIN"
 mkdir -p "$GATE_SLOT_DIR" || die2 "cannot create the slot dir $GATE_SLOT_DIR"
 

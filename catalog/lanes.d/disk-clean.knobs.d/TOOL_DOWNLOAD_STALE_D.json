@@ -1,0 +1,9 @@
+{
+  "env": "TOOL_DOWNLOAD_STALE_D",
+  "type": "int",
+  "default": 7,
+  "min": 1,
+  "zero_means": null,
+  "read_in": "bin/disk-clean-full.sh",
+  "note": "BH-10264: stage 0 of disk-clean removes a Claude native version under ~/.local/share/claude/versions older than this many days that no launcher or link resolves to, that no running process executes, and that is not the newest. Read as ${TOOL_DOWNLOAD_STALE_D:-7}. Not a whole number >= 1: the part is skipped, logged."
+}

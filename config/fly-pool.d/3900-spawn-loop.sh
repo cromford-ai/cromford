@@ -184,7 +184,7 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   # does in a serial walk; workers already started finish and spawn.
   if [ "$PDC_ON" = 1 ]; then
     case "$KEY" in
-      RB-*|RR-*|LR-*|CP-*|FXR-*-*) ;;
+      RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) ;;
       *) if [ "$PDC_BUDGET_N" -ge 1 ] && pool_tick_budget_spent; then
            [ -n "${_POOL_BUDGET_SAID:-}" ] || say "tick budget of ${POOL_TICK_BUDGET_S:-600}s spent for $P: no more rows are decided this tick, the lock is released at the end"
            _POOL_BUDGET_SAID=1; PDC_STOP=budget; PDC_SEEN=$((PDC_SEEN - 1)); break

@@ -1185,6 +1185,18 @@ if [ -f "$CFENV" ] && [ -x "$HARNESS/bin/cost-caps-seed-sync.sh" ]; then
   hs_step cost-caps deploy hs_cost_caps_step || true
 fi
 # <<< cost caps seed on deploy
+# >>> registry project fields fill (BH-10668)
+# The committed `# @project-field` lines of fleet.conf reach the D1 registry's
+# EMPTY project fields here (bin/registry-seed.sh --fill-fields: never an
+# overwrite, never a new row). After the worker phase, so the columns are
+# deployed first; only where cloudflare.env is (the hub: one fill for the
+# fleet). Keyed on the lines' bytes, bounded by REGISTRY_FIELDS_FILL_TIMEOUT_S,
+# never vetoes a deploy. Failure is one ALERTS line per content.
+if [ -f "$CFENV" ] && [ -x "$HARNESS/bin/registry-fields-sync.sh" ]; then
+  hs_registry_fields_step() { HARNESS="$HARNESS" HARNESS_CHECKOUT="$CHECKOUT" "$HARNESS/bin/registry-fields-sync.sh" </dev/null >/dev/null 2>&1 9>&- 8>&- 7>&- 6>&-; }
+  hs_step registry-fields plain hs_registry_fields_step || true
+fi
+# <<< registry project fields fill
 # >>> console pages deploy (BH-3554)
 # console-ui/ reached the live console only by hand: it sat 15 days on dee684a1
 # (2026-09-29). Same shape as the model-prices hook above and for the same

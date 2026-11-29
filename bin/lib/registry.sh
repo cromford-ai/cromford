@@ -30,13 +30,20 @@
 # `# @box <box> <ip>` (BH-5650), so bin/fleet-conf.sh answers the IP of a box
 # that has no project yet (bin/registry.sh add-box). A box with a role renders
 # as `# @boxrole <box> <box_id> <role>` (bin/fleet-conf.sh --boxes-with-roles);
-# a null role renders nothing and the reader applies its default.
+# a null role renders nothing and the reader applies its default. A project
+# field (BH-10668) of an active project renders as `# @project-field <project>
+# <field> <value>` after the rows, in row order then field order; a null
+# field renders nothing, so bin/fleet-conf.sh answers rc 1 for it.
 # A fleet.conf row with no IP on a box whose other row has one answers that IP
 # here; today's fleet.conf has no such row, and bin/registry-seed.sh refuses two
 # different IPs for one box.
 #
 # State: ${HARNESS}/state/registry/{registry.json,fleet.conf,version,outage}.
 # The root is ${HARNESS:-${H:-}} and nothing else (D43): empty means rc 1.
+
+# The project field names in the worker's order (bin/fleet-conf.sh
+# --project-fields, worker/jobs/src/routes/registry.js PROJECT_FIELD_SPECS).
+_RG_PROJECT_FIELDS='["board_base_env","board_token_env","ticket_key_prefix","board_ui_path","requester_side","self_actor","short_name"]'
 
 _rg_dir() {
   local root="${HARNESS:-${H:-}}"
@@ -84,7 +91,10 @@ _rg_render() {
       (.projects | sort_by(.position, .project)[] | select((.status // "active") == "active")
         | [.project, .repo, .prod, .board_prefix, (.cron_offset | tostring)]
           + (if .box == null then [] else [.box] + ([$b[.box].tailnet_ip // empty]) end)
-        | join(" "))' "$1"
+        | join(" ")),
+      (.projects | sort_by(.position, .project)[] | select((.status // "active") == "active") | . as $p
+        | $RG_FIELDS[] | select(($p[.] // null) != null)
+        | "# @project-field \($p.project) \(.) \($p[.])")' --argjson RG_FIELDS "$_RG_PROJECT_FIELDS" "$1"
 }
 
 # _rg_put <dir> <name> <src-file> — atomic replace inside <dir>.

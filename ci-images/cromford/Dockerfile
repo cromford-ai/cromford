@@ -22,6 +22,7 @@
 # the whole checkout. linux/amd64 only: the gitleaks and ShellCheck digests
 # below are of the x86_64 assets. The Mac (arm64) pull is BH-7255 slice C1.
 # Base pinned by digest (BH-9209); refresh: docs/CI-IMAGES.md "Base image digests".
+# aikido-root-required (BH-10625): a GitHub Actions container: job image; checkout and the node actions need the default root user to write /__w, /__e and /__t, and the runner uid differs per CI_RUNNER.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
 ENV DEBIAN_FRONTEND=noninteractive \

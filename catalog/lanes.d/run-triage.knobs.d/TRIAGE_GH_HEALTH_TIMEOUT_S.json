@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_GH_HEALTH_TIMEOUT_S",
+  "read_in": "bin/lib/triage-gh-token.sh",
+  "type": "int",
+  "default": 10,
+  "min": 0,
+  "max": 60,
+  "unit": "seconds",
+  "zero_means": "off",
+  "note": "BH-9020. Seconds each gh call of the box-login probe (triage_gh_box_login_probe: `gh auth status --json hosts`, then `gh api rate_limit` on the App token) may run before timeout stops it. 0 turns the probe off. A value that is not a non-negative integer is 10; over 60 is 60. Code fallback 10 in triage_gh_box_login_probe. Settings row lane.run-triage.triage_gh_health_timeout_s."
+}

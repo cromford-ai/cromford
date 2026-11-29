@@ -301,6 +301,11 @@ tsh_call() (
 T_CALL0=$(date +%s)
 tsh_call "$SHARD_RUNNER"
 RC=$?
+# BH-10264: N shards in a row that fail at the runner START (rc 126/127, a
+# missing module) raise one critical alert naming this box and the CLI. Noted
+# BEFORE the BH-10274 retry below, which overwrites $OUT and $OUT.runner.
+[ -r "$HARNESS/bin/lib/runner-start-watch.sh" ] && . "$HARNESS/bin/lib/runner-start-watch.sh" 2>/dev/null \
+  && rsw_note "$HARNESS" "$(head -1 "$OUT.runner" 2>/dev/null || echo "$SHARD_RUNNER")" "$RC" "$OUT" "$PROJECT/$KEY"
 # RUNNER FAULT (BH-10274): the runner died before the model answered (rc
 # 1/126/127, within TRIAGE_SHARD_FAULT_S, no DECISION or tickets= text). Retry
 # ONCE on the other runner, pinned to it by AGENT_CALL_RUNNERS (no survival
@@ -326,6 +331,8 @@ if command -v rf_start_fault >/dev/null 2>&1 && rf_start_fault "$RC" "$(( $(date
     T_CALL1=$(date +%s)
     tsh_call "$R2" "$R2"
     RC=$?
+    # BH-10264: the retry is a start of $R2 too (rc 74 refusals are not counted).
+    command -v rsw_note >/dev/null 2>&1 && rsw_note "$HARNESS" "$R2" "$RC" "$OUT" "$PROJECT/$KEY"
     F_MARK=$(head -1 "$OUT" 2>/dev/null)
     if [ "$RC" -ne 0 ] && case "$F_MARK" in AGENT_CALL_REFUSED*) true ;; *) false ;; esac; then
       RETRY_REFUSED=1

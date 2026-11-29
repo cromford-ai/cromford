@@ -1,0 +1,4 @@
+# BOX FAILOVER (BH-10454, BH-9594.4): the per-project failover order that the
+# lane box-failover-refresh reads (list form); the PUT needs the registry admin token.
+GET /api/box-failover
+PUT /api/box-failover

@@ -242,6 +242,24 @@ read against the box that made it
 
 ## BH-9555.4 project_box_order
 
+BH-10454. The failover order of a project, in the jobs D1
+(`worker/jobs/schema.d/202611282043-bh-10454-box-failover.sql`).
+
+- Rows: `(project, rank, box, updated_at)`, unique `(project, rank)`. At most
+  `box_failover.order_max` (8) rows per project.
+- Writer: `PUT /api/box-failover` (registry admin token). One batch deletes the
+  project's rows and inserts the new order, so a reader never sees half an order.
+- Readers: `GET /api/box-failover` (one project, or the list form). The lane
+  `box-failover-refresh` (`bin/lib/box-failover.sh` `bf_refresh`) reads the list
+  form each minute. The GET also returns each box's `box_cred_health` rows.
+- No retention job: the table is bounded (projects x order_max), and a PUT
+  replaces the project's rows, so nothing accumulates.
+- Cache: `state/box-failover.json` (class `cache`). Writer `bf_refresh` (one
+  atomic write per refresh), reader `bf_read` in `bin/box-for.sh` (a local read,
+  no request). It holds each project's pick, `until` (`BOX_FAILOVER_MAX_AGE_S`)
+  and the hub's `alerted` map. Losing it costs one GET and can repeat one switch
+  alert. Rules and knobs: `docs/ACCOUNT-ROUTING.md`.
+
 ## BH-9555.5 pr_records readers
 
 `bin/lib/pr-record-readers.sh` (BH-10455) reads `pr_records` for two callers:

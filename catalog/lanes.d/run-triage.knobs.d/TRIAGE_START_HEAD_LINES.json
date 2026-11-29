@@ -1,0 +1,9 @@
+{
+  "env": "TRIAGE_START_HEAD_LINES",
+  "read_in": "bin/lib/runner-start-watch.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "zero_means": null,
+  "note": "BH-10264: how many FIRST lines of a failed triage shard's output bin/lib/runner-start-watch.sh reads for a start-failure marker (Cannot find module, MODULE_NOT_FOUND, Exec format error, ...). A start failure prints at once; a model reply that quotes the same text comes later, so the window keeps it out. Read as ${TRIAGE_START_HEAD_LINES:-20}. Not a whole number >= 1 reads as 20."
+}

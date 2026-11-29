@@ -1,0 +1,10 @@
+{
+  "env": "DISK_CLEAN_CRITICAL_PCT",
+  "type": "int",
+  "default": 95,
+  "min": 50,
+  "max": 100,
+  "zero_means": null,
+  "read_in": "bin/disk-clean.sh",
+  "note": "BH-10264: when the root disk is at or over this % AFTER a disk-clean run, it raises ONE critical alert, id disk-clean-full-<host>, through bin/lane-alert.sh; a later run under it resolves that id. Read as ${DISK_CLEAN_CRITICAL_PCT:-95}. Not a whole number from 50 to 100 reads as 95, logged."
+}

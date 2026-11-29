@@ -42,20 +42,21 @@ new_box() { # new_box <box-id> -> path
   scratch_install_closure bin/jobs-client.sh "$B/harness" >/dev/null
   echo "HARNESS_SECRET=tok-fixture-bh9911" > "$B/harness/env/global.env"
   echo "$1" > "$B/harness/state/box-id"
-  # fake npm: `install -g [--force] <pkg>@<ver>`; latest = NPM_LATEST_<cli>.
+  # fake npm: `install -g [--force] [--prefix <p>] <pkg>@<ver>`; latest =
+  # NPM_LATEST_<cli>. BH-10264: --prefix is honored (cli-update stages first).
   cat > "$B/fakebin/npm" <<'NPM'
 #!/bin/bash
 echo "$*" >> "$NPM_CALLS"
 [ "$1" = prefix ] && { echo "$NPM_PREFIX"; exit 0; }
-SPEC=""; for a in "$@"; do case "$a" in @*) SPEC="$a" ;; esac; done
+SPEC=""; P=""; PV=""; for a in "$@"; do [ "$PV" = --prefix ] && P="$a"; PV="$a"; case "$a" in @*) SPEC="$a" ;; esac; done
 PKG="${SPEC%@*}"; VER="${SPEC##*@}"
 case "$PKG" in *claude-code) CLI=claude; ENTRY=claude.exe ;; *codex) CLI=codex; ENTRY=codex.js ;; *) exit 1 ;; esac
 MODE_VAR="NPM_MODE_$CLI"; [ "${!MODE_VAR:-ok}" = down ] && { echo "npm ERR! code ENOTFOUND"; exit 1; }
 if [ "$VER" = latest ]; then L="NPM_LATEST_$CLI"; VER="${!L:-9.9.9}"; fi
-D="$NPM_PREFIX/lib/node_modules/$PKG"; mkdir -p "$D/bin"
+D="${P:-$NPM_PREFIX}/lib/node_modules/$PKG"; mkdir -p "$D/bin" "${P:-$NPM_PREFIX}/bin"
 printf '#!/bin/bash\ncase "$1" in --version) echo "$(cat "$(dirname "$(readlink -f "$0")")/../VERSION") (fake)";; esac\n' > "$D/bin/$ENTRY"
 chmod +x "$D/bin/$ENTRY"; echo "$VER" > "$D/VERSION"
-ln -sfn "$D/bin/$ENTRY" "$NPM_PREFIX/bin/$CLI"
+ln -sfn "$D/bin/$ENTRY" "${P:-$NPM_PREFIX}/bin/$CLI"
 NPM
   # fake worker: settings rows from $B/settings/<key>; everything else 200.
   cat > "$B/fakebin/curl" <<'CURL'

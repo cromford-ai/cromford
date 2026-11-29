@@ -820,3 +820,26 @@ A project that owns its own Claude account is pinned to it by a **label**, never
   `<project> <label> <db|env> <fp8|missing>`, fp8 of the token file, never the token. `--json` is unchanged.
 - Still owed (operator step, not code): write the four `account.<project>` rows and remove the
   hand-configured `#OWN-ACCOUNT-2026-09-23` env lines once `GET /api/settings` shows them.
+
+## Box failover on broken credentials (BH-10454)
+
+`bin/box-for.sh <project>` prints the box that runs a project: its fleet.conf box (column 6), or `local` for the hub. A box with a dead credential strands its projects. A project can now carry a **failover order**, and `box-for.sh` skips a box whose credential counter is too high.
+
+- The order: table `project_box_order (project, rank, box, updated_at)` in the jobs D1, unique `(project, rank)`. Rank 1 must be the fleet.conf box (for `local`, the hub's name `$HUB_BOX_NAME`, else `$HARNESS_HUB_BOX`).
+- Write it with `PUT /api/box-failover {project, boxes:[<box>...]}`. It needs the bearer AND the registry admin token (`x-registry-admin-token`), as every registry write does. One PUT replaces the whole order of the project; rank = array position + 1. Box names only: a name with a dot (a host address) is a 400. The array may hold at most `box_failover.order_max` boxes (settings row, seed 8).
+- Read it with `GET /api/box-failover?project=<p>`: the order, and for each box its `box_cred_health` rows (the BH-9594 could-not-read counters, `docs/STATE-STORES.md`). `GET /api/box-failover` with no `project` is the list form: every project with 2 or more rows.
+- Two parts. The lane `box-failover-refresh` (`bin/box-failover-refresh.sh`, every box, each minute) reads the list form and writes `state/box-failover.json`. `box-for.sh` only reads that file (`bin/lib/box-failover.sh` `bf_read`): it makes no request, reads no knob and writes nothing. With no file, `box-for.sh` prints the fleet.conf answer.
+- The rule (`bf_refresh`): with 2 or more rows, the pick is the first box by rank whose every `box_cred_health.consecutive` is below `BOX_FAILOVER_N`. A box with no health row is healthy. The output format does not change: one box name, or `local`.
+- `box-for.sh` prints the fleet.conf answer when: the order has 0 or 1 rows; the last GET failed or did not answer a `projects` array (the file is then `unreadable`, at once); the kill row is 0; rank 1 is not the fleet.conf box (a stale order); no box in the order is healthy; or the file is older than its `until` (`BOX_FAILOVER_MAX_AGE_S` after the refresh wrote it).
+- Switch back is automatic. `cnr_record <box> <project> <class> ok` sets `consecutive` to 0, so the next refresh picks rank 1 again.
+- The alert: only the hub's cron line passes `--alert`. At the first switch of a project it writes ONE line through `bin/alert-line.sh --id box-failover:<project>:<cred_class>`. The line names the credential class (the first of `gh-app gh-pat board-api jobs` at or over N on rank 1), the count and the two box names. Never a host address. The file records the alert in `.alerted` only after the call. A switch back clears it, so a later outage alerts again.
+- The delay: a switch, or a switch back, shows in `box-for.sh` at the next refresh that makes a GET: at most `BOX_FAILOVER_CACHE_S` plus one minute.
+
+| Knob (env) | Settings row | Default | 0 means |
+|---|---|---|---|
+| `BOX_FAILOVER` | `lib.box-failover.box_failover` | 1 | off: an empty file, no GET, so the fleet.conf box |
+| `BOX_FAILOVER_N` | `lib.box-failover.box_failover_n` | 3 | (min 1) |
+| `BOX_FAILOVER_CACHE_S` | `lib.box-failover.box_failover_cache_s` | 60 | one GET per refresh run |
+| `BOX_FAILOVER_MAX_AGE_S` | `lib.box-failover.box_failover_max_age_s` | 180 | (min 60) |
+
+The knobs are registered in `catalog/lanes.d/_lib.box-failover.json`; the lane reads them with `lib_env_apply box-failover`. Off switch of the lane: `bin/harness-ctl.sh off box-failover-refresh` (flag `lane-off-box-failover-refresh`); with the lane off, the file ages out and `box-for.sh` prints fleet.conf.
