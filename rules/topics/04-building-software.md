@@ -1,3 +1,5 @@
+stages: plan execute review fix lead-review
+
 ## Building Software (when a ticket IS ready)
 
 - Work in a feature branch in the project repo; one ticket = one branch = one PR.

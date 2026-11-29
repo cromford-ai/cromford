@@ -278,6 +278,16 @@ dd_render() {
       (if has("break_it") then (.break_it | if .ok != true then failed("Break-it"; "/")
        elif .lead_rows == 0 then "Break-it: no lead reviews on \(.day // $d.day | s). \($c)/"
        else "Break-it on \(.day // $d.day | s): \(.kinds.clean | num) clean, \(.kinds.failed | num) failed (\(.failed_cases | num) cases), \(.kinds.could_not_run | num) could-not-run; \(.kinds.none | num) lead reviews with no result (\(.tiered_none | num) medium/high). \($c)/"
+       end) else empty end),
+
+      # Human verdicts by auth (BH-10595): only when the lane merged
+      # .human_verdict_auth; a day with no human row prints nothing
+      (if has("human_verdict_auth") then (.human_verdict_auth | if .ok != true then failed("Human verdicts"; "/")
+       elif .human_rows == 0 then empty
+       else "Human verdicts on \(.day // $d.day | s): \(.auth.human_token | num) with the human token, \(.auth.lead_token | num) with only the lead token, \(.auth.other | num) other. \($c)/",
+         (if .auth.lead_token > 0 then
+            cut([.lead_token_by_reviewer[]? | "  \(.reviewer | s) \(.repo | s) \(.n | num) \($c)/"]; null; false; "/")
+          else empty end)
        end) else empty end)
   ' "$json"
 }

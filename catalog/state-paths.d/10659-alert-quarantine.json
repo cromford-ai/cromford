@@ -1,0 +1,3 @@
+[
+    {"path": "alert-quarantine.jsonl", "class": "box-local", "authority": "bin/beat.sh append + bin/alert-flush.sh file pass (BH-10659)", "note": "state/alert-quarantine.jsonl and its dot siblings (.lock, .tmp): the per-box queue of alerts the console could not take. beat.sh appends under the .lock, alert-flush.sh posts overdue lines and rewrites the queue under the same .lock (tmp + rename). An entry leaves it only after a 2xx, or moves to state/alert-flush-dead/. Machine-local on purpose: it holds what THIS box could not deliver, so it is never carried to another box"}
+]

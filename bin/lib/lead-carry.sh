@@ -16,7 +16,10 @@
 # no new non-merge commit since G and no hand-resolved merge (main-merge), or a
 # byte-exact rebase (patch-id); or when restamp_same (bin/lib/schema-restamp.sh)
 # proves every new commit is a clean main merge or a schema-fragment restamp
-# (restamp, BH-6842). Cheapest first:
+# (restamp, BH-6842); or, last, when lc_tree_same (bin/lib/lead-carry-tree.sh,
+# BH-9438 item 7) proves G's patch merged onto <head>'s newer main base gives
+# <head>'s tree, or differs only in main's declared generated paths
+# (tree-merge, tree-merge-regen; not in merge-only mode). Cheapest first:
 #   MC_LEAD_CARRY=0, ACTIONS!=1, or the attempts line `leadcarry <key> <head>`
 #     -> rc 1, nothing read.
 #   history unreadable or truncated, no clone, fetch failed, la_decide rc 2
@@ -72,6 +75,18 @@ _lc_done() {
   LC_RESULT="$3"; LC_FROM="$4"; LC_WORD="$5"
   "${LC_ATTEMPT_PUT_FN:-mc_attempt_put}" "leadcarry $1 $2"
   _lc_log "$@"
+}
+
+# _lc_tree_rung <repo> <G> <H> — BH-9438 item 7: G's patch merged onto H's
+#   newer main base gives H's tree, or differs only in main's declared
+#   generated paths (lc_tree_same, bin/lib/lead-carry-tree.sh). Sets `how` in
+#   the caller. Knob MC_LEAD_CARRY_TREE (row MC_LEAD_CARRY_TREE.json; fallback 1).
+_lc_tree_rung() {
+  [ "${MC_LEAD_CARRY_TREE:-1}" != 0 ] || return 1
+  # shellcheck source=bin/lib/lead-carry-tree.sh
+  command -v lc_tree_same >/dev/null 2>&1 || { [ -r "$_lc_dir/lead-carry-tree.sh" ] && . "$_lc_dir/lead-carry-tree.sh"; }
+  command -v lc_tree_same >/dev/null 2>&1 || return 1
+  how=$(lc_tree_same "$1" origin/main "$2" "$3")
 }
 
 lead_carry() {
@@ -149,7 +164,8 @@ lead_carry() {
     command -v restamp_same >/dev/null 2>&1 || { [ -r "$_lc_dir/schema-restamp.sh" ] && . "$_lc_dir/schema-restamp.sh"; }
     # BH-9066: the same restamp after a rebase (patch_same_restamp, bin/lib/patch-same.sh).
     if ! { command -v restamp_same >/dev/null 2>&1 && how=$(restamp_same "$repo" origin/main "$ph" "$head"); } \
-       && ! { command -v patch_same_restamp >/dev/null 2>&1 && how=$(patch_same_restamp "$repo" origin/main "$ph" "$head"); }; then
+       && ! { command -v patch_same_restamp >/dev/null 2>&1 && how=$(patch_same_restamp "$repo" origin/main "$ph" "$head"); } \
+       && ! _lc_tree_rung "$repo" "$ph" "$head"; then
       _lc_done "$key" "$head" refused "$ph" "$pw" "$pid" - "$pold" "$pnew" "patch changed (a new commit or a resolved conflict)"; return 1
     fi
   fi

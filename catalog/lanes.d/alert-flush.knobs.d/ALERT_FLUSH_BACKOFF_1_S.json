@@ -1,0 +1,12 @@
+{
+  "env": "ALERT_FLUSH_BACKOFF_1_S",
+  "read_in": "bin/alert-flush.sh",
+  "type": "int",
+  "default": 60,
+  "min": 1,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10659. The wait after the 1st failed console post before bin/alert-flush.sh posts the entry again (checked each */15 tick, so a wait under 900 s means the next tick). Read as ${ALERT_FLUSH_BACKOFF_1_S:-60}."
+}

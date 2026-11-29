@@ -889,6 +889,71 @@ closed_watch_reoffer() {
   closed_watch_put "$1" "$2" open 0 "$url" "$br"
 }
 
+# mc_closer_note — WHO CLOSED A HARNESS PR, AND WHAT REPLACED IT (BH-9438
+# item 8, BH-10584). It lives here, beside closed_watch_dir and
+# closed_unmerged_rows, because it reads and writes the closed-watch dir.
+#
+# THE CASE. The closed-unmerged settle in tick_project reaches CLOSED for a
+# harness PR that no harness lane recorded as closed. The row reason was only
+# `closed without merging` (or `closed-unmerged-issue-open`): nothing said who
+# closed it or which PR took its place.
+#
+# mc_closer_note <owner/repo> <num> — sets MC_CLOSER_TXT, rc 0 always.
+#   MC_CLOSER_READ=0 (knob row catalog/lanes.d/merge-conductor.knobs.d/MC_CLOSER_READ.json;
+#     code fallback 1)                        -> empty, nothing read.
+#   <closed-watch dir>/<num>.closer exists    -> its answer, 0 reads.
+#   else read 1 (GH_REASON=first-seen, BH-10352): GET repos/<slug>/issues/<num> -> .closed_by.login
+#        read 2: GET repos/<slug>/issues/<num>/timeline?per_page=100 -> the newest
+#                `cross-referenced` event from a PR of the same repo that is
+#                not <num> -> its html_url (the successor)
+#   Read 1 fails (not 2xx, or no JSON object) -> "closer unread (HTTP <s>)", no
+#     cache file, so a later settle reads again. Read 2 fails -> no successor.
+#   Text: "closed by <login>[; successor <url>]", or "closer not recorded by
+#   GitHub" when the issue has no closed_by. One log line per fresh read:
+#     <key> CLOSER by=<login|-> successor=<url|-> (BH-9438 item 8)
+# The cache file `<login>\t<successor-url|->\t<epoch>` lives in the closed-watch
+# dir: closed_unmerged_rows skips a non-numeric name, and tick_project's 30-day
+# prune of that dir is its retention. The reads are bounded by the closed
+# probe budget (GH_PR_LIST_REST_PAGES closed PRs a tick a project).
+mc_closer_note() {
+  local slug="$1" num="$2" d f login="" succ="-" body="" tl="" rc=0
+  MC_CLOSER_TXT=""
+  [ "${MC_CLOSER_READ:-1}" != 0 ] || return 0
+  case "$num" in ''|*[!0-9]*) return 0 ;; esac
+  command -v closed_watch_dir >/dev/null 2>&1 || return 0
+  d=$(closed_watch_dir "$slug"); f="$d/$num.closer"
+  if [ -s "$f" ]; then
+    IFS=$'\t' read -r login succ _ < "$f"
+  else
+    GH_REASON=first-seen mc_rest_var body gh_rest GET "repos/$slug/issues/$num" || rc=$?
+    if [ "$rc" != 0 ] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$body"; then
+      MC_CLOSER_TXT="closer unread (HTTP ${GH_REST_STATUS:-000})"
+      mc_log "$slug#$num CLOSER unread (HTTP ${GH_REST_STATUS:-000}, rc $rc) — asked again at the next settle (BH-9438 item 8)"
+      return 0
+    fi
+    login=$(jq -r '.closed_by.login // "-"' <<<"$body" 2>/dev/null)
+    [ -n "$login" ] || login="-"
+    rc=0; GH_REASON=first-seen mc_rest_var tl gh_rest GET "repos/$slug/issues/$num/timeline" -F per_page=100 || rc=$?
+    if [ "$rc" = 0 ]; then
+      succ=$(jq -r --arg s "$slug" --argjson n "$num" '
+        [ .[]? | select(.event == "cross-referenced")
+          | select(.source.issue.pull_request != null)
+          | select(((.source.issue.repository.full_name // "") | ascii_downcase) == ($s | ascii_downcase))
+          | select(.source.issue.number != $n) ]
+        | sort_by(.created_at // "") | last | .source.issue.html_url // "-"' <<<"$tl" 2>/dev/null)
+      [ -n "$succ" ] || succ="-"
+    fi
+    mkdir -p "$d" 2>/dev/null \
+      && printf '%s\t%s\t%s\n' "$login" "$succ" "$(mc_now 2>/dev/null || date -u +%s)" > "$f.tmp.$$" 2>/dev/null \
+      && mv -f "$f.tmp.$$" "$f" 2>/dev/null
+    mc_log "$slug#$num CLOSER by=$login successor=$succ (BH-9438 item 8)"
+  fi
+  if [ "$login" = "-" ]; then MC_CLOSER_TXT="closer not recorded by GitHub"
+  else MC_CLOSER_TXT="closed by $login"; fi
+  [ "$succ" = "-" ] || MC_CLOSER_TXT="$MC_CLOSER_TXT; successor $succ"
+  return 0
+}
+
 # closed_unmerged_rows — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
 # closed_unmerged_rows <project> <slug> <open-nums> — prints NUM TAB URL TAB
 # BRANCH TAB CLOSED_AT for each candidate a probe this tick found closed without

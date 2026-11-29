@@ -1,3 +1,5 @@
+stages: plan execute review fix lead-review
+
 ## Scalable tests (BH-7563)
 
 SCALABLE TESTS (iron law, BH-7563, 2026-10-19). If a test does not test an external service, the test must not call it. External services are auth (Clerk), mail, payments, LLMs, Composio, and any shared, rate-limited or metered service. The PR and merge-queue path must scale to any number of parallel runs and never stop because of a vendor.

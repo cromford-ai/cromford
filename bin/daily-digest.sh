@@ -9,6 +9,7 @@
 #   GET /api/scheduler/agreement    (worker/jobs/src/routes/scheduler.js, BH-6978)
 #   GET /api/metrics/approve-then-block (worker/jobs/src/routes/approve-then-block.js, BH-9501)
 #   GET /api/metrics/break-it       (worker/jobs/src/routes/break-it-daily.js, BH-10593)
+#   GET /api/metrics/human-verdict-auth (worker/jobs/src/routes/human-verdict-auth-daily.js, BH-10595)
 #   dd_summary / dd_render          (bin/lib/daily-digest-{summary,render}.sh)
 #
 # THE RUN, in this order. Steps 1-4 happen before any request of its own.
@@ -45,6 +46,8 @@
 #      same way. It never makes the day not empty;
 #   7f. GET /api/metrics/break-it?day=<D> (BH-10593) merged as .break_it, the
 #      same way. It never makes the day not empty;
+#   7g. GET /api/metrics/human-verdict-auth?day=<D> (BH-10595) merged as
+#      .human_verdict_auth, the same way. It never makes the day not empty;
 #   8. write state/daily-digest/<D>.json; dd_summary rc 0 hands its file to
 #      dd_render, anything else hands `-`. dd_render non-zero or blank: one
 #      warn `daily-digest-render:<D>` a day, summary ` render-failed`, exit
@@ -312,6 +315,24 @@ else
   merged=$(jq -c --slurpfile b "$TMP/bi.json" '.break_it = $b[0]' <<<"$body") && body=$merged
 fi
 # <<< break-it (BH-10593)
+# >>> human-verdict-auth (BH-10595)
+# The human verdict rows of D by the auth the worker recorded, merged as
+# .human_verdict_auth, so a human row written with only the lead token shows
+# with its writer. Same contract as the blocks above: 404 = the route is not
+# deployed yet, left out with one note; any other failure or an off-contract
+# body is {ok:false}. It never makes the day not empty and never alerts.
+_jobs_req GET "/api/metrics/human-verdict-auth?day=$D" > "$TMP/hva.json"; hvarc=$?
+if [ "$hvarc" = 2 ] && [ "${JOBS_HTTP:-}" = 404 ]; then
+  note "human-verdict-auth: GET /api/metrics/human-verdict-auth answered 404 (not deployed yet); the line is left out of $D"
+else
+  if [ "$hvarc" != 0 ] || ! jq -e 'type == "object" and .ok == true and (.human_rows | type) == "number"
+      and (.auth | type) == "object" and all(.auth.human_token, .auth.lead_token, .auth.other; type == "number")
+      and (.lead_token_by_reviewer | type) == "array"' "$TMP/hva.json" >/dev/null 2>&1; then
+    jq -nc --arg e "read failed (http=${JOBS_HTTP:-none})" '{ok: false, error: $e}' > "$TMP/hva.json"
+  fi
+  merged=$(jq -c --slurpfile b "$TMP/hva.json" '.human_verdict_auth = $b[0]' <<<"$body") && body=$merged
+fi
+# <<< human-verdict-auth (BH-10595)
 [ "$(jq -r '.empty == true' <<<"$body")" = true ] && EMPTY=1
 if ! { printf '%s\n' "$body" > "$SD/.$D.json.tmp" && mv -f "$SD/.$D.json.tmp" "$SD/$D.json"; }; then
   alert_once render "daily-digest: could not write state/daily-digest/$D.json. Nothing sent."

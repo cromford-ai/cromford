@@ -50,7 +50,7 @@ done
 
 # ── P2 ─────────────────────────────────────────────────────────────────────
 echo "--- P2"
-cmp -s <(tail -n +3 "$TOPIC") <(tail -n +3 "$FRAG") && ok || bad "P2 the topic body is not the fragment body"
+cmp -s <(tail -n +5 "$TOPIC") <(tail -n +3 "$FRAG") && ok || bad "P2 the topic body is not the fragment body"
 grep -qF -- "$TITLE" "$DIR/rules/CLAUDE.md" && ok || bad "P2 rules/CLAUDE.md lacks the title"
 "$DIR/bin/render-rules.sh" --root "$DIR" --check >/dev/null 2>&1 && ok || bad "P2 render-rules --check is not clean"
 

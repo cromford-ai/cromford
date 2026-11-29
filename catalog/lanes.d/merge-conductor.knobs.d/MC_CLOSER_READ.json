@@ -1,0 +1,11 @@
+{
+  "env": "MC_CLOSER_READ",
+  "read_in": "bin/lib/mc/settle.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9438 item 8 (BH-10584): 1 = when the closed-unmerged settle moves a harness PR to CLOSED, the conductor reads the closer (GET issues/<n> .closed_by.login) and the successor PR (the newest same-repo PR cross-reference on GET issues/<n>/timeline) once, caches the answer in <closed-watch dir>/<n>.closer, and appends ' — closed by <login>[; successor <url>]' to the row reason. At most 2 REST reads per closed PR, bounded by the closed probe budget. 0 = off: the reason as before, no read."
+}

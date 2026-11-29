@@ -1,3 +1,5 @@
+stages: plan execute review fix lead-review
+
 ## User flows (BH-8029)
 
 USER FLOWS (iron law, BH-8029, 2026-10-22). A new feature ties into the user flows that exist. Users reach it through the screens, menus, pickers and builders they already use, not only through its new route.

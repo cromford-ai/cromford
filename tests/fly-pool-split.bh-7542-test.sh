@@ -23,8 +23,9 @@
 #      last wrote 0100-head.sh (so a sibling edit of bin/fly-pool.sh is not red)
 #   C4 stale: one edited line in 2000-qrow-and-machine-io.sh -> --check rc 1 naming --write, render unchanged;
 #      --write -> --check rc 0, mode 755; a deleted fragment -> --check rc 1
-#   C5 malformed names, a missing dir, usage, a bash -n failure, --absorb, and
-#      no bin/.fly-pool.sh.* temp file left after a refusal
+#   C5 malformed names, a missing dir, usage, a bash -n failure, and no
+#      bin/.fly-pool.sh.* temp file left after a refusal; --absorb on an
+#      in-sync tree is rc 0 and writes nothing (BH-8741)
 #   C8 the real catalog holds the bin/fly-pool.sh row; with it, bin/list-file-lint.sh
 #      refuses a commit that grows bin/fly-pool.sh with no fragment, and passes
 #      one that adds a fragment and re-renders
@@ -208,10 +209,13 @@ R=$(mk c5-empty) || bad "C5 scratch tree empty"
 : > "$R/config/fly-pool.d/1500-empty.sh"
 run "$R" --check
 [ "$RC" = 1 ] && has '1500-empty.sh' && ok "C5 empty fragment: rc 1 naming it" || bad "C5 empty rc=$RC out: $OUT"
+# TEST-CHANGE (BH-8741): --absorb is built now. On an in-sync tree it is rc 0
+# and writes nothing: every fragment sha and the render unchanged, no temp left.
 R=$(mk c5-absorb) || bad "C5 scratch tree absorb"
-OUT=$(TMPDIR="$R/tmp" "$R/bin/fly-pool-build.sh" --absorb 2>&1 >/dev/null); RC=$?
-[ "$RC" = 2 ] && has 'fly-pool-build: --absorb is not built yet (BH-7454.3)' && notmp "$R" \
-  && ok "C5 --absorb: rc 2 with the not-built line on stderr" || bad "C5 --absorb rc=$RC out: $OUT"
+s0=$(cd "$R/config/fly-pool.d" && sha256sum ./*.sh); r0=$(sha256sum < "$R/bin/fly-pool.sh")
+OUT=$(TMPDIR="$R/tmp" "$R/bin/fly-pool-build.sh" --absorb 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$s0" = "$(cd "$R/config/fly-pool.d" && sha256sum ./*.sh)" ] && [ "$r0" = "$(sha256sum < "$R/bin/fly-pool.sh")" ] && notmp "$R" \
+  && ok "C5 --absorb on an in-sync tree: rc 0, no fragment or render byte changed, no temp" || bad "C5 --absorb rc=$RC out: $OUT"
 
 # C8
 L="$T/c8"

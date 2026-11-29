@@ -1,0 +1,3 @@
+[
+    {"path": "alert-flush-dead", "class": "box-local", "authority": "bin/alert-flush.sh dead-letter (BH-10659)", "note": "state/alert-flush-dead/: entries.jsonl (TS TAB payload with flush_key/flush_attempts/flush_last, one line per alert that failed ALERT_FLUSH_MAX_ATTEMPTS console posts; an operator reads and empties it), alerted (the count when the one ALERTS line was written; removed when entries.jsonl is empty). Grows only by lost alerts, so no retention job: they are history and are never deleted silently. Machine-local, never carried"}
+]

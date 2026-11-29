@@ -3,13 +3,13 @@
 # verdict from bin/lead-verdict.sh carries the human verdict token
 # (HUMAN_VERDICT_TOKEN_FILE) to the worker as x-human-verdict-token, in the same
 # 0600 header file as the bearer and the lead token, never on argv and never
-# printed. Without the file the post still goes out, with one stderr line, and
-# the worker decides (shadow: recorded UNVERIFIED; enforce: 403). Driven through
+# printed. Without the file the post is refused before any call (BH-10595): rc
+# 1, nothing posted, whatever the worker's mode. Driven through
 # the real CLI against a stub gh (head + statuses) and a stub curl (the worker)
 # that keeps a copy of the header file it was handed.
 #   C1 human + token file   -> header carries the token; not in argv/stdout/stderr; rc 0
-#   C2 human, no token file -> still posted; the two warning lines; rc 0
-#   C3 C2 in enforce        -> rc 1 with the worker's 403; no status published
+#   C2 human, no token file -> refused: rc 1; nothing posted; no status (BH-10595)
+#   C3 C2 in enforce        -> rc 1 with no worker call; no status published
 #   C4 lead + token file    -> no x-human-verdict-token header
 #   C5 box                  -> no lead or human header
 #   C6 no lead-verdict-h.* header file survives any run
@@ -85,7 +85,7 @@ unset LEAD_VERDICT_CONTEXT GH_TOKEN
 
 reset() { rm -f "$G"/* "$W"/*; echo "$HEAD1" > "$G/head"; }
 rows() { [ -f "$W/posted" ] && grep -c . "$W/posted" || echo 0; }
-statuses() { grep -c -- '-X POST repos/.*/statuses/' "$G/calls" 2>/dev/null; }
+statuses() { local n; n=$(grep -c -- '-X POST repos/.*/statuses/' "$G/calls" 2>/dev/null); echo "${n:-0}"; }
 cli() { bash "$H/bin/lead-verdict.sh" "$@" >"$T/cli.out" 2>"$T/cli.err"; }
 hdr_files() { find "$T/tmp" -name 'lead-verdict-h.*' 2>/dev/null | grep -c .; }
 
@@ -104,24 +104,29 @@ grep -q 'UNVERIFIED\|no human verdict token' "$T/cli.err" && bad "C1 no warning 
 
 # --- C2 ---------------------------------------------------------------------
 reset
+# TEST-CHANGE BH-10595: a human post with no token file no longer goes out with
+# only the lead token (14 such rows in D1); it is refused, rc 1, nothing posted.
 HUMAN_VERDICT_TOKEN_FILE="$T/tok/missing" cli post "$SLUG" 41 "$HEAD1" MERGE --source human; RC=$?
-[ "$RC" = 0 ] && ok || bad "C2 rc must be 0 (rc $RC, err $(cat "$T/cli.err"))"
-[ "$(rows)" = 1 ] && ok || bad "C2 the post must still go out (rows $(rows))"
+[ "$RC" = 1 ] && ok || bad "C2 rc must be 1 (rc $RC, err $(cat "$T/cli.err"))"
+[ "$(rows)" = 0 ] && ok || bad "C2 nothing may be posted (rows $(rows))"
+[ "$(statuses)" = 0 ] && ok || bad "C2 no status on a refused post"
 grep -q 'x-human-verdict-token' "$W/hdrs" 2>/dev/null && bad "C2 no human header without the file" || ok
-grep -q 'no human verdict token (HUMAN_VERDICT_TOKEN_FILE' "$T/cli.err" && ok || bad "C2 the missing-file line: $(cat "$T/cli.err")"
-grep -q 'UNVERIFIED human verdict' "$T/cli.err" && ok || bad "C2 the UNVERIFIED line: $(cat "$T/cli.err")"
+grep -q 'needs the human verdict token (HUMAN_VERDICT_TOKEN_FILE' "$T/cli.err" && grep -q 'Nothing was posted' "$T/cli.err" && ok \
+  || bad "C2 the refusal line: $(cat "$T/cli.err")"
 # An empty file is the same as a missing one.
 reset; : > "$T/tok/empty"
 HUMAN_VERDICT_TOKEN_FILE="$T/tok/empty" cli post "$SLUG" 41 "$HEAD1" MERGE --source human; RC=$?
-[ "$RC" = 0 ] && grep -q 'no human verdict token' "$T/cli.err" && ! grep -q 'x-human-verdict-token' "$W/hdrs" && ok \
-  || bad "C2 an empty token file is the missing-file path (rc $RC)"
+[ "$RC" = 1 ] && [ "$(rows)" = 0 ] && grep -q 'Nothing was posted' "$T/cli.err" && ok \
+  || bad "C2 an empty token file is the missing-file path (rc $RC, rows $(rows))"
 [ "$(hdr_files)" = 0 ] && ok || bad "C6 the header file must be gone after C2"
 
 # --- C3 ---------------------------------------------------------------------
+# TEST-CHANGE BH-10595: the client refuses first, so the worker's 403 is never
+# reached; the post makes no worker call at all.
 reset; touch "$W/enforce"
 HUMAN_VERDICT_TOKEN_FILE="$T/tok/missing" cli post "$SLUG" 41 "$HEAD1" MERGE --source human; RC=$?
 [ "$RC" = 1 ] && ok || bad "C3 enforce without the token must be rc 1 (rc $RC)"
-grep -q 'http 403' "$T/cli.err" && grep -q 'x-human-verdict-token' "$T/cli.err" && ok || bad "C3 the worker's 403 text: $(cat "$T/cli.err")"
+[ "$(rows)" = 0 ] && grep -q 'Nothing was posted' "$T/cli.err" && ok || bad "C3 refused before the worker: $(cat "$T/cli.err")"
 [ "$(statuses)" = 0 ] && ok || bad "C3 no status published on a refused post"
 # ...and with the token, enforce records it.
 reset; touch "$W/enforce"

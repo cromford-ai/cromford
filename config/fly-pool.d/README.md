@@ -73,17 +73,35 @@ does not check an edit of an existing writer. A reviewer must read a new
   compare the render with `bin/fly-pool.sh`. rc 0 equal, rc 1 stale or a
   `bash -n` failure, rc 2 a bad name, no dir or no fragment.
 - `bin/fly-pool-build.sh --write`: the same validation, then the merge guard
-  seam (`bin/lib/fly-pool-build-guard.sh`, owner BH-7454.2, issue #7543; today
-  it lets every write through), then a temp file in `bin/`, `chmod 755` and
-  `mv` over `bin/fly-pool.sh`.
+  (`bin/lib/fly-pool-build-guard.sh`, BH-8741), then a temp file in `bin/`,
+  `chmod 755` and `mv` over `bin/fly-pool.sh`. The guard acts only when
+  `bin/fly-pool.sh` is unmerged in the index (a merge, rebase or cherry-pick
+  stopped on it). It refuses (rc 1, nothing written) when a side's stage of
+  `bin/fly-pool.sh` is not the render of that side's own fragments: a hand
+  edit, a side cut before the split, no `MERGE_HEAD`/`CHERRY_PICK_HEAD`/
+  `REBASE_HEAD`, or a modify/delete. Then the conflict stays and the edit is
+  kept. Two branches that each only add a fragment pass the guard, and the
+  merge conductor re-renders the merged fragments
+  (`config/regenerated-paths.conf`). archie-fm runs the same guard before it
+  takes main's side.
 - `bin/fly-pool-build.sh --absorb`: move a hand edit of `bin/fly-pool.sh` into
-  the fragments (`bin/lib/fly-pool-build-absorb.sh`, owner BH-7454.3, issue
-  #7544). It is not built yet: today it prints
-  `fly-pool-build: --absorb is not built yet (BH-7454.3)` and returns rc 2.
+  the fragments (`bin/lib/fly-pool-build-absorb.sh`, BH-8741). Each hunk goes
+  to the fragment that holds its first old line; an insertion at a boundary
+  goes to the earlier fragment. Only the changed fragments are rewritten,
+  then the `--check` path runs. rc 0 absorbed or already in sync; rc 1
+  refused with nothing written (a hunk across two fragments, a hunk that
+  would empty a fragment, conflict markers, no final newline, a fragment that
+  would fail `bash -n`); rc 2 a malformed fragment set or no `bin/fly-pool.sh`.
 
-## A hand edit of bin/fly-pool.sh, before --absorb exists
+## A hand edit of bin/fly-pool.sh
 
-Move the edit into the fragment that holds those lines:
+To move the edit into the fragments, run `bin/fly-pool-build.sh --absorb`:
+
+1. Run `bin/fly-pool-build.sh --absorb`. It must return rc 0.
+2. Run `bin/fly-pool-build.sh --check`. It must print nothing and return rc 0.
+3. Commit the changed fragments and the render together.
+
+If `--absorb` refuses a hunk across two fragments, move the edit by hand:
 
 1. Find the fragment: `grep -lF '<a line next to the edit>' config/fly-pool.d/*.sh`.
 2. Make the same edit in that fragment.

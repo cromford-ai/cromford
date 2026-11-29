@@ -1,3 +1,5 @@
+stages: plan execute review fix lead-review
+
 ## Navigation registry (BH-10233)
 
 NAVIGATION REGISTRY (iron law, BH-10233, 2026-11-26). A project with an app menu builds its navigation on ONE page registry. A page address is never hard-coded across files. Lesson: project-3 OS had 3 navigation lists and 1,877 literal page addresses in 685 files. One page move touched up to 110 files, and menu labels drifted from page headings. project-3 PR #1728 fixed it with one registry, `hrefOf(id)` helpers and ratchet guards.

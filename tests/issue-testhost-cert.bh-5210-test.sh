@@ -26,6 +26,8 @@
 #   W10    the timeout is the gate's settings row (a bad value is 125)
 #   W11    no flyctl is exit 125
 #   W12    a TERM to the wrapper ends the issue and its group, rc 143
+#   setup  the lane registry is resolved once before the cases, so no case
+#          pays the compose inside its bound (BH-10620)
 #
 # Run from anywhere: tests/issue-testhost-cert.bh-5210-test.sh   (exit 0 = all pass)
 set -uo pipefail
@@ -38,6 +40,18 @@ ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 [ -f "$WRAP" ] || { echo "FAIL: bin/issue-testhost-cert.sh does not exist"; exit 1; }
 command -v timeout >/dev/null 2>&1 || { echo "SKIP: no timeout(1) to bound the runs"; exit 0; }
+
+# The gate reads the lane registry before it reaches flyctl (bin/remote-gate.sh
+# _rg_knobs). On a fresh tree that is a compose of catalog/lanes.d, which takes
+# seconds to minutes, and its stamp is keyed by the literal path, so the gate's
+# bin/.. lookup never finds a warm one. Resolve it ONCE here, outside every
+# timed case, and hand the gate the path (BH-10620). A caller's own wins.
+if [ -z "${LANE_REGISTRY:-}" ]; then
+  LANE_REGISTRY=$( . "$DIR/bin/lib/lanes-registry.sh" && lanes_json_path "$DIR") \
+    || { echo "FAIL: could not resolve the lane registry under $DIR"; exit 1; }
+fi
+[ -s "$LANE_REGISTRY" ] || { echo "FAIL: the lane registry $LANE_REGISTRY is empty"; exit 1; }
+export LANE_REGISTRY
 
 FIX="$T/fix"; mkdir -p "$FIX" "$T/fakebin" "$T/nofly" "$T/wt" "$T/h/flags" "$T/h/logs"
 echo "not the terminal" > "$FIX/stdin-file"

@@ -1,0 +1,12 @@
+{
+  "env": "ALERT_FLUSH_MAX_ATTEMPTS",
+  "read_in": "bin/alert-flush.sh",
+  "type": "int",
+  "default": 5,
+  "min": 1,
+  "max": 50,
+  "unit": null,
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10659. How many failed console posts an overdue quarantine entry gets before bin/alert-flush.sh moves it to state/alert-flush-dead/entries.jsonl and writes one ALERTS line. A failed post is curl rc not 0 or a status that is not 2xx. Read as ${ALERT_FLUSH_MAX_ATTEMPTS:-5}; a value that is not a positive integer uses 5."
+}

@@ -1,3 +1,5 @@
+stages: plan execute review fix
+
 ## CodeGraph
 
 In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), the graph pass is MANDATORY, not optional (the operator, 2026-08-04): the FIRST code-understanding step is a codegraph query — grep/Read come after, guided by its output. When planning a ticket, derive the files-to-touch and regression-risk lists from graph evidence (callers, dependents, call paths) and cite that evidence in the plan; a plan for an indexed repo that never consulted the graph is incomplete.

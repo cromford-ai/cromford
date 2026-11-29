@@ -92,8 +92,13 @@ cp "$DIR/bin/lead-review-land.sh" "$H/bin/"
 # now says so on stderr, so the tree carries the CLI's whole closure.
 scratch_install_closure bin/lead-verdict.sh "$H" >/dev/null || { echo "closure install of bin/lead-verdict.sh failed"; exit 1; }
 
+# TEST-CHANGE BH-10595: a --source human post is refused without the human
+# verdict token, so P2's human post carries a 0600 fixture token file (it read
+# the box's ~/.config default before, and posted with only the lead token).
+printf 'human-fixture-token\n' > "$T/tok/human"; chmod 600 "$T/tok/human"
 export PATH="$T/fakebin:$PATH" HARNESS="$H" HARNESS_SECRET=s JOBS_URL=https://jobs.test JOBS_RETRIES=0 \
-  JOBS_BOX=mac-lead TMPDIR="$T/tmp" LEAD_VERDICT_TOKEN_FILE="$T/tok/lead" GH_APP_TOKENS=0
+  JOBS_BOX=mac-lead TMPDIR="$T/tmp" LEAD_VERDICT_TOKEN_FILE="$T/tok/lead" GH_APP_TOKENS=0 \
+  HUMAN_VERDICT_TOKEN_FILE="$T/tok/human"
 unset LEAD_VERDICT_CONTEXT GH_TOKEN
 
 reset() { rm -f "$G"/* "$W"/*; echo "$HEAD1" > "$G/head"; }

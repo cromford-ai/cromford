@@ -1,3 +1,5 @@
+stages: all
+
 ## Claim discipline (the operator, 2026-08-30 — "it said done but it wasn't")
 Every status claim — Telegram reply, board comment, PR body, ALERT — names its real rung and never rounds up:
 STARTED (a lane/session was launched) → BUILT (PR open, build green) → MERGED → DEPLOYED (prod serves the merge sha, verified not assumed) → LIVE (a probe in THIS session's tool output shows the user-visible behavior working).

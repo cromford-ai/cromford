@@ -222,9 +222,9 @@ for S in triage execute; do
   grep -qF -- "$W" <<<"$X" && bad "L1 sil_text $S must not carry the no-widen sentence" || ok
 done
 [ "$(sed -n 1p "$FRAG" 2>/dev/null)" = "stages: review lead-review" ] && ok || bad "L1 the fragment's stages line is '$(sed -n 1p "$FRAG" 2>/dev/null)'"
-{ [ -s "$FRAG" ] && [ -s "$TOPIC" ] && [ "$(tail -n +3 "$TOPIC")" = "$(tail -n +3 "$FRAG")" ]; } \
+{ [ -s "$FRAG" ] && [ -s "$TOPIC" ] && [ "$(tail -n +5 "$TOPIC")" = "$(tail -n +3 "$FRAG")" ]; } \
   && ok || bad "L2 the topic body is not the fragment body"
-[ "$(sed -n 1p "$TOPIC" 2>/dev/null)" = "## Security audit (2026-10-21)" ] && ok || bad "L2 the topic heading is wrong"
+[ "$(sed -n 3p "$TOPIC" 2>/dev/null)" = "## Security audit (2026-10-21)" ] && ok || bad "L2 the topic heading is wrong"
 "$DIR/bin/render-rules.sh" --root "$DIR" --check >/dev/null 2>&1 && ok || bad "L3 bin/render-rules.sh --check is not green"
 grep -qF 'SECURITY AUDIT (2026-10-21)' "$DIR/rules/CLAUDE.md" && ok || bad "L3 rules/CLAUDE.md lacks SECURITY AUDIT"
 

@@ -1,3 +1,5 @@
+stages: triage plan orchestrator
+
 ## Product Board Triage — read the whole thread before deciding
 
 - **Before acting on ANY ticket** (building, scoping, folding into other work), **read the ticket's full comment thread, content, AND status/`waitingOn`/`triageVerdict` — never decide from the title or description alone.**

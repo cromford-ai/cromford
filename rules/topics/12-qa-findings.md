@@ -1,3 +1,5 @@
+stages: triage plan review lead-review orchestrator
+
 ## Findings and splits: the fewest tickets, one per area or flow (the operator, 2026-10-28)
 
 When the factory tests or splits work, it must act like one engineer who reads every problem before opening a ticket. Ten tickets for one area is ten PRs that collide on the same files.

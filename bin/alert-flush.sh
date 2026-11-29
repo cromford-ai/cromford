@@ -79,44 +79,159 @@ if [ "$DB_OK" = 1 ] && [ -n "$ROWS" ]; then
   done <<< "$ROWS"
 fi
 
+# ── THE FILE PASS (BH-10659) ────────────────────────────────────────────────
+# An overdue entry leaves the queue ONLY after its post returned curl rc 0 AND an
+# HTTP 2xx. A failed post keeps the entry, with flush_attempts, flush_last and
+# flush_key stored in its payload (TS is kept, so it stays on the dead-man path).
+# The next attempt waits delay(attempts); the MAX-th failure moves the entry to
+# state/alert-flush-dead/entries.jsonl and dl_check writes ONE ALERTS line per run
+# of that condition. Order: snapshot under $Q.lock, classify and post OUTSIDE
+# it (beat.sh blocks on that lock), then ONE rewrite of the CURRENT queue under
+# it, temp file + rename. A line beat.sh stamped or the hub drained meanwhile
+# matches no action and gets no write: a repost next run, never a loss.
+# Knobs (catalog/lanes.d/alert-flush.json, settings rows lane.alert-flush.<env
+# lowercased>, applied by lane_env_apply above); each literal is the fallback.
+# A value that is not a positive integer falls back to the default.
+af_knob() { case "${2:-}" in ''|*[!0-9]*|0) echo "$1" ;; *) echo "$2" ;; esac; }
+ALERT_FLUSH_MAX_ATTEMPTS=$(af_knob 5 "${ALERT_FLUSH_MAX_ATTEMPTS:-}")   # knob ALERT_FLUSH_MAX_ATTEMPTS
+ALERT_FLUSH_BACKOFF_1_S=$(af_knob 60 "${ALERT_FLUSH_BACKOFF_1_S:-}")    # knob ALERT_FLUSH_BACKOFF_1_S
+ALERT_FLUSH_BACKOFF_2_S=$(af_knob 300 "${ALERT_FLUSH_BACKOFF_2_S:-}")   # knob ALERT_FLUSH_BACKOFF_2_S
+ALERT_FLUSH_BACKOFF_3_S=$(af_knob 900 "${ALERT_FLUSH_BACKOFF_3_S:-}")   # knob ALERT_FLUSH_BACKOFF_3_S
+DLD="$H/state/alert-flush-dead"; DLF="$DLD/entries.jsonl"; DLM="$DLD/alerted"
+
+# One ALERTS line when the dead-letter file turns non-empty; the marker holds
+# the count it was written with. The file emptied by an operator ends the run
+# of the condition (marker removed), so the next dead entry alerts again.
+dl_check() {
+  if [ -s "$DLF" ]; then
+    [ -e "$DLM" ] && return 0
+    [ -x "$H/bin/alert-line.sh" ] || return 0
+    local n; n=$(grep -c . "$DLF" 2>/dev/null); n=${n:-0}
+    "$H/bin/alert-line.sh" --id alert-flush-dead-letter \
+      "alert-flush: $n alert(s) failed $ALERT_FLUSH_MAX_ATTEMPTS posts to the console and are in state/alert-flush-dead/entries.jsonl. Read them, then empty the file." \
+      8>&- >/dev/null 2>&1
+    printf '%s\n' "$n" > "$DLM" 2>/dev/null || true
+  elif [ -e "$DLM" ]; then
+    rm -f "$DLM"
+  fi
+}
+af_delay() { # af_delay <attempts>
+  case "$1" in 1) echo "$ALERT_FLUSH_BACKOFF_1_S" ;; 2) echo "$ALERT_FLUSH_BACKOFF_2_S" ;;
+               *) echo "$ALERT_FLUSH_BACKOFF_3_S" ;; esac
+}
+
+dl_check
 [ -s "$Q" ] || exit 0
+# Run lock: a second run at the same time does no file pass (dedupe, not a queue).
+mkdir -p "$H/locks" 2>/dev/null
+exec 8>"$H/locks/alert-flush.lock" || exit 0
+flock -n 8 || exit 0
 NOW=$(date -u +%s)
 CUTOFF=$((NOW - 2700))
-KEEP=$(mktemp); SEND=$(mktemp)
-( exec 7>"$Q.lock"; flock 7
-  while IFS=$'\t' read -r TS PAYLOAD; do
-    [ -n "${PAYLOAD:-}" ] || continue
-    if [ "${TS:-0}" -le "$CUTOFF" ] 2>/dev/null; then
-      # A "dbrow":true entry is one beat.sh confirmed into the table, so the
-      # claim pass above is what escalates it — sending it from here too would
-      # page the same condition twice. Only when the claim SUCCEEDED, though:
-      # with DB_OK=0 nothing read the table this run and the file is again the
-      # only witness.
-      if [ "$DB_OK" = 1 ] \
-         && [ "$(jq -r '.dbrow // false' <<<"$PAYLOAD" 2>/dev/null)" = "true" ]; then
-        continue
-      fi
-      # A retraction ("resolved":true, lane-alert.sh --resolve) is never an
-      # alert: its emitter already closed the row (alert_state_resolve), and
-      # beat.sh never stamps one, so with the hub no longer ssh-grabbing this
-      # box (BH-2366) sending it raw would page a condition that is over. Same
-      # DB_OK rule: with the claim failed, the file is the only witness again.
-      if [ "$DB_OK" = 1 ] \
-         && [ "$(jq -r '.resolved // false' <<<"$PAYLOAD" 2>/dev/null)" = "true" ]; then
-        continue
-      fi
-      printf '%s\n' "$PAYLOAD" >> "$SEND"
-    else
-      printf '%s\t%s\n' "$TS" "$PAYLOAD" >> "$KEEP"
+KEEP=$(mktemp); SNAP=$(mktemp)
+( exec 7>"$Q.lock"; flock 7; cat "$Q" > "$SNAP" )
+declare -A ACT=() NEWL=()
+NP=0; NOK=0; NFAIL=0; NDEAD=0
+while IFS= read -r LINE || [ -n "$LINE" ]; do
+  [ -n "$LINE" ] || continue
+  case "$LINE" in *$'\t'*) TS="${LINE%%$'\t'*}"; PAYLOAD="${LINE#*$'\t'}" ;; *) TS="$LINE"; PAYLOAD="" ;; esac
+  # A line with no payload was always dropped by this pass.
+  [ -n "$PAYLOAD" ] || { ACT["$LINE"]=drop; continue; }
+  if [ "${TS:-0}" -le "$CUTOFF" ] 2>/dev/null; then
+    # A "dbrow":true entry is one beat.sh confirmed into the table, so the
+    # claim pass above is what escalates it — sending it from here too would
+    # page the same condition twice. Only when the claim SUCCEEDED, though:
+    # with DB_OK=0 nothing read the table this run and the file is again the
+    # only witness.
+    if [ "$DB_OK" = 1 ] \
+       && [ "$(jq -r '.dbrow // false' <<<"$PAYLOAD" 2>/dev/null)" = "true" ]; then
+      ACT["$LINE"]=drop; continue
     fi
-  done < "$Q"
-  cat "$KEEP" > "$Q"
-)
-while IFS= read -r PAYLOAD; do
-  ESC=$(jq -c '.triaged = true | .line = "[UNTRIAGED 45m] " + (.line // "")' <<<"$PAYLOAD" 2>/dev/null) || ESC="$PAYLOAD"
-  curl -s --max-time 15 -X POST -H "Authorization: Bearer $HARNESS_SECRET" \
-    -H 'Content-Type: application/json' -d "$ESC" "$CONSOLE_URL/api/beat" >/dev/null 2>&1
-done < "$SEND"
+    # A retraction ("resolved":true, lane-alert.sh --resolve) is never an
+    # alert: its emitter already closed the row (alert_state_resolve), and
+    # beat.sh never stamps one, so with the hub no longer ssh-grabbing this
+    # box (BH-2366) sending it raw would page a condition that is over. Same
+    # DB_OK rule: with the claim failed, the file is the only witness again.
+    if [ "$DB_OK" = 1 ] \
+       && [ "$(jq -r '.resolved // false' <<<"$PAYLOAD" 2>/dev/null)" = "true" ]; then
+      ACT["$LINE"]=drop; continue
+    fi
+    ST=$(jq -r '[(.flush_attempts // 0), (.flush_last // 0), (.flush_key // "")] | @tsv' <<<"$PAYLOAD" 2>/dev/null) && JSON=1 || JSON=0
+    A=0; L=0; K=""
+    [ "$JSON" = 1 ] && IFS=$'\t' read -r A L K <<<"$ST"
+    case "$A" in ''|*[!0-9]*) A=0 ;; esac
+    case "$L" in ''|*[!0-9]*) L=0 ;; esac
+    if [ "$A" -gt 0 ] && [ $((NOW - L)) -lt "$(af_delay "$A")" ]; then
+      continue                                   # inside its backoff: not due
+    fi
+    if [ "$JSON" = 1 ]; then
+      [ -n "$K" ] || K=$(printf '%s' "$LINE" | sha256sum | cut -c1-64)
+      ESC=$(jq -c --arg k "$K" 'del(.flush_attempts, .flush_last) | .triaged = true
+        | .line = "[UNTRIAGED 45m] " + (.line // "") | .flush_key = $k' <<<"$PAYLOAD" 2>/dev/null) || ESC="$PAYLOAD"
+    else
+      ESC="$PAYLOAD"
+    fi
+    NP=$((NP+1))
+    # The bearer goes through fd 3, never argv (ps shows argv to every user).
+    CODE=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' -X POST \
+      -H @/dev/fd/3 -H 'Content-Type: application/json' \
+      -d "$ESC" "$CONSOLE_URL/api/beat" 2>/dev/null 8>&- \
+      3<<<"Authorization: Bearer $HARNESS_SECRET"); CRC=$?
+    case "$CRC:$CODE" in
+      0:2[0-9][0-9]) ACT["$LINE"]=drop; NOK=$((NOK+1)); continue ;;
+    esac
+    NFAIL=$((NFAIL+1))
+    A=$((A+1))
+    if [ "$JSON" = 1 ]; then
+      NP2=$(jq -c --argjson a "$A" --argjson t "$NOW" --arg k "$K" \
+        '.flush_attempts = $a | .flush_last = $t | .flush_key = $k' <<<"$PAYLOAD" 2>/dev/null) \
+        || { ACT["$LINE"]=dead; NEWL["$LINE"]="$LINE"; continue; }
+      NEWL["$LINE"]="$TS"$'\t'"$NP2"
+      if [ "$A" -ge "$ALERT_FLUSH_MAX_ATTEMPTS" ]; then ACT["$LINE"]=dead; else ACT["$LINE"]=set; fi
+    else
+      # No JSON, no place for a counter: the first failure is the last.
+      ACT["$LINE"]=dead; NEWL["$LINE"]="$LINE"
+    fi
+  else
+    printf '%s\n' "$LINE" >> "$KEEP"
+  fi
+done < "$SNAP"
+
+if [ "${#ACT[@]}" -gt 0 ]; then
+  # Under the queue lock: dead-letter append FIRST (deduped on flush_key, or on
+  # the exact line for a raw payload), then the queue rewrite. A failed rewrite
+  # leaves $Q byte for byte as it was; the next run retries, and the dedupe
+  # keeps the dead-letter at one line per alert.
+  ( exec 7>"$Q.lock"; flock 7
+    TMPQ=$(mktemp "$Q.XXXXXX") || exit 1
+    DEADS=()
+    while IFS= read -r LINE || [ -n "$LINE" ]; do
+      [ -n "$LINE" ] || continue
+      case "${ACT["$LINE"]-}" in
+        drop) ;;
+        set)  printf '%s\n' "${NEWL["$LINE"]}" ;;
+        dead) DEADS+=("${NEWL["$LINE"]}") ;;
+        *)    printf '%s\n' "$LINE" ;;
+      esac
+    done < "$Q" > "$TMPQ" || { rm -f "$TMPQ"; exit 1; }
+    if [ "${#DEADS[@]}" -gt 0 ]; then
+      mkdir -p "$DLD" || { rm -f "$TMPQ"; exit 1; }
+      for DL in "${DEADS[@]}"; do
+        DK=$(cut -f2- <<<"$DL" | jq -r '.flush_key // ""' 2>/dev/null) || DK=""
+        if [ -n "$DK" ]; then
+          grep -qF -- "\"flush_key\":\"$DK\"" "$DLF" 2>/dev/null && continue
+        else
+          grep -qxF -- "$DL" "$DLF" 2>/dev/null && continue
+        fi
+        printf '%s\n' "$DL" >> "$DLF" || { rm -f "$TMPQ"; exit 1; }
+        NDEAD=$((NDEAD+1))
+      done
+    fi
+    mv -f "$TMPQ" "$Q" 2>/dev/null || { rm -f "$TMPQ"; exit 1; }
+  ) 2>/dev/null || echo "alert-flush: queue rewrite failed; the queue is unchanged and the next run retries"
+  dl_check
+fi
+[ "$NP" -gt 0 ] && echo "alert-flush: posted $NP overdue entr(ies): $NOK delivered, $NFAIL failed"
 
 # >>> re-mark (BH-2366) — KEEP entries only: an overdue unmarked entry was just
 # escalated above and a late stamp must never pull it off that path. DB_OK=1
@@ -161,5 +276,5 @@ if [ "$DB_OK" = 1 ] && [ -s "$KEEP" ]; then
 fi
 # <<< re-mark
 
-rm -f "$KEEP" "$SEND"
+rm -f "$KEEP" "$SNAP"
 exit 0

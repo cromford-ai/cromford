@@ -153,9 +153,9 @@ append_has 'NAVIGATION REGISTRY' && bad "N2 triage: a non-member stage got the l
 # ── N3 fleet rules ─────────────────────────────────────────────────────────
 echo "--- N3"
 if [ -f "$TOPIC" ]; then
-  [ "$(head -1 "$TOPIC")" = '## Navigation registry (BH-10233)' ] && [ -z "$(sed -n 2p "$TOPIC")" ] && ok \
-    || bad "N3 topic heading: '$(head -1 "$TOPIC")'"
-  cmp -s <(tail -n +3 "$TOPIC") <(tail -n +3 "$FRAG" 2>/dev/null) && ok || bad "N3 topic body differs from the fragment body"
+  [ "$(sed -n 3p "$TOPIC")" = '## Navigation registry (BH-10233)' ] && [ -z "$(sed -n 4p "$TOPIC")" ] && ok \
+    || bad "N3 topic heading: '$(sed -n 3p "$TOPIC")'"
+  cmp -s <(tail -n +5 "$TOPIC") <(tail -n +3 "$FRAG" 2>/dev/null) && ok || bad "N3 topic body differs from the fragment body"
 else
   bad "N3 $TOPIC missing"
 fi

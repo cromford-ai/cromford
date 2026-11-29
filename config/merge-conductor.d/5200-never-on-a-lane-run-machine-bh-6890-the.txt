@@ -41,8 +41,8 @@
       REC=$(mc_record_for "$URL" || true)
       mc_is_harness_pr "$BR" "$REC" || continue
       if ticket_open "$P" "$SLUG" "$REC" "$BR"; then WHY="closed-unmerged-issue-open"; else WHY="closed without merging"; fi
-      mc_transition "$KEY" CLOSED "$WHY" "-" "-" "$URL" "-" "-" "$REC" >/dev/null
-      [ "$WHY" = closed-unmerged-issue-open ] && mc_alert "$KEY" CLOSED "closed $CAT without merging and its issue is still open — rebuild or close the issue: $URL"
+      MC_CLOSER_TXT=""; command -v mc_closer_note >/dev/null 2>&1 && mc_closer_note "$SLUG" "$NUM"; mc_transition "$KEY" CLOSED "$WHY${MC_CLOSER_TXT:+ — $MC_CLOSER_TXT}" "-" "-" "$URL" "-" "-" "$REC" >/dev/null   # BH-9438 item 8: who closed it, what replaced it
+      [ "$WHY" = closed-unmerged-issue-open ] && mc_alert "$KEY" CLOSED "closed $CAT without merging and its issue is still open — rebuild or close the issue: $URL${MC_CLOSER_TXT:+ ($MC_CLOSER_TXT)}"
       exec 9>&-
     done
     exec 9>&-

@@ -1583,10 +1583,14 @@ mc_rebase() {
     local mqwhy mqrc
     mqwhy=$(mc_mergify_holds "$slug" "$url" "$head"); mqrc=$?
     case "$mqrc" in
-      0) mc_log "$url rebase: SKIP_PUSH mergify-queue: $mqwhy on ${head:0:8} — the rebase result ${new:0:8} is dropped, nothing pushed (BH-8021)"
-         mc_rebase_cleanup "$repo" "$wt" "$cloned"
-         [ "$mqdist" = distinct ] && return 9
-         return 3 ;;
+      0) if mc_dirty_lib_load && mc_dirty_push_ok "$slug" "$url" "$head"; then
+           mc_log "$url rebase: PUSH_DIRTY_UNHELD $mqwhy on ${head:0:8} — DIRTY, Mergify only waits on its queue conditions; ${new:0:8} is pushed (BH-9438 item 6)"
+         else
+           mc_log "$url rebase: SKIP_PUSH mergify-queue: $mqwhy on ${head:0:8} — the rebase result ${new:0:8} is dropped, nothing pushed (BH-8021)"
+           mc_rebase_cleanup "$repo" "$wt" "$cloned"
+           [ "$mqdist" = distinct ] && return 9
+           return 3
+         fi ;;
       2) mc_log "$url rebase: the Mergify check runs on ${head:0:8} could not be read at the push — pushing as before (BH-8021)" ;;
     esac
   fi
@@ -2159,7 +2163,7 @@ mc_path_is_union() {
 MC_REGENERATED_PATHS_CONF="${MC_REGENERATED_PATHS_CONF:-$MC_H/config/regenerated-paths.conf}"
 # The pool-image fallback, as for MC_GENERATED_PATHS_DEFAULT. Keep in step with
 # config/regenerated-paths.conf.
-MC_REGENERATED_PATHS_DEFAULT=$'rules/CLAUDE.md\tbin/render-rules.sh --write\ndocs/PR-OWNERSHIP.md\tbin/render-doc-sections.sh --write\n.github/workflows/harness-ci.yml\tbin/render-ci-workflow.sh --write'
+MC_REGENERATED_PATHS_DEFAULT=$'rules/CLAUDE.md\tbin/render-rules.sh --write\ndocs/PR-OWNERSHIP.md\tbin/render-doc-sections.sh --write\n.github/workflows/harness-ci.yml\tbin/render-ci-workflow.sh --write\nbin/fly-pool.sh\tbin/fly-pool-build.sh --write'
 
 # mc_regen_paths — the table, `<path><TAB><command>` a line, comments stripped.
 mc_regen_paths() {
@@ -4587,6 +4591,17 @@ mc_rebase_mig_lane() {
   return 1
 }
 
+# mc_dirty_lib_load — rc 0 when bin/lib/mc-dirty-rebase.sh (BH-9438 item 6)
+#   is loaded: the harness copy first, then the one beside this file.
+mc_dirty_lib_load() {
+  command -v mc_dirty_unheld >/dev/null 2>&1 && return 0
+  local lib="${MC_H:-${HARNESS:-}}/bin/lib/mc-dirty-rebase.sh"
+  [ -r "$lib" ] || lib="${BASH_SOURCE[0]%/*}/../mc-dirty-rebase.sh"
+  # shellcheck source=bin/lib/mc-dirty-rebase.sh
+  [ -r "$lib" ] && . "$lib" >/dev/null 2>&1
+  command -v mc_dirty_unheld >/dev/null 2>&1
+}
+
 # mc_rebase_gate <what> — BH-8035. The one question each conductor rebase
 #   spawn asks first: does another lane own this PR? <what> names the spawn
 #   (land, eject, needs-rebase) in the log line. It reads pr_worker's row
@@ -4605,11 +4620,17 @@ mc_rebase_gate() {
   if [ "${PROVIDER:-}" = mergify ] && command -v mc_mergify_holds >/dev/null 2>&1; then
     why=$(mc_mergify_holds "$SLUG" "$URL" "$HEAD" "${RAWLBL:-}"); rc=$?
     case "$rc" in
-      0) MC_RBG_WHY=mergify-queue; mark="rbgate $KEY $HEAD $MC_RBG_WHY"
-         mc_attempt_has "$mark" 2>/dev/null \
-           || mc_log "$KEY LAND_SKIP mergify-queue: $why on ${HEAD:0:8} — Mergify owns this PR, no $what rebase (BH-8021, BH-8035)"
-         mc_attempt_put "$mark"
-         return 1 ;;
+      0) # BH-9438 item 6: a DIRTY PR that Mergify only waits on is not held
+         # (bin/lib/mc-dirty-rebase.sh); it goes on to the migration hold check.
+         if mc_dirty_lib_load && mc_dirty_unheld "$what" "$why"; then
+           MC_RBG_WHY=""
+         else
+           MC_RBG_WHY=mergify-queue; mark="rbgate $KEY $HEAD $MC_RBG_WHY"
+           mc_attempt_has "$mark" 2>/dev/null \
+             || mc_log "$KEY LAND_SKIP mergify-queue: $why on ${HEAD:0:8} — Mergify owns this PR, no $what rebase (BH-8021, BH-8035)"
+           mc_attempt_put "$mark"
+           return 1
+         fi ;;
       2) MC_RBG_WHY=mergify-queue
          mc_log "$KEY LAND_DEFER mergify-queue: the Mergify check runs on ${HEAD:0:8} could not be read — no $what rebase this tick (BH-8021, BH-8035)"
          return 2 ;;
@@ -4634,13 +4655,18 @@ mc_rebase_gate() {
 #   check (bin/lib/rebase-job.sh step 8): `mergify:true` on a Mergify repo, so
 #   the machine reads the Mergify hold again just before its push, and `hold`
 #   when the migration hold already gives the PR to an apply lane, so the
-#   machine pushes nothing (also when the hold cannot be read). [provider] is the tick's PROVIDER: given, nothing
+#   machine pushes nothing (also when the hold cannot be read). `mergify:"dirty"`
+#   instead of `true` when the gate wrote `dirtyunheld <slug>#<num> <head>`
+#   (BH-9438 item 6). [provider] is the tick's PROVIDER: given, nothing
 #   is probed (`-` = not known, no flag); empty, mc_queue_provider is asked.
 #   Prints {} when neither applies. Never fails.
 mc_pool_rebase_meta_extra() {
   local slug="$1" p="$2" num="$3" head="$4" prov="${5:-}" mq=false hold=""
   [ -n "$prov" ] || prov=$(mc_queue_provider "$slug" 2>/dev/null)
   [ "$prov" = mergify ] && mq=true
+  # BH-9438 item 6: the gate let a DIRTY PR through that Mergify only waits on.
+  # `dirty` tells the machine to push unless a running batch appeared.
+  [ "$mq" = true ] && mc_attempt_has "dirtyunheld $slug#$num $head" 2>/dev/null && mq='"dirty"'
   # Fail closed (BH-8035): a hold that cannot be read is a hold, so the
   # machine pushes nothing and the next tick asks the gate again.
   mc_rebase_mig_lane "$p" "$slug" "$num" "$slug#$num" "$head" 2>/dev/null
@@ -4649,7 +4675,7 @@ mc_pool_rebase_meta_extra() {
     2) hold="migration-apply-lane: unreadable: $MMH_DETAIL" ;;
   esac
   jq -nc --argjson m "$mq" --arg h "$hold" \
-    '(if $m then {mergify:true} else {} end) + (if $h == "" then {} else {hold:$h} end)' 2>/dev/null || printf '{}'
+    '(if $m == true then {mergify:true} elif $m == "dirty" then {mergify:"dirty"} else {} end) + (if $h == "" then {} else {hold:$h} end)' 2>/dev/null || printf '{}'
 }
 
 # land_rebase_arm — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.

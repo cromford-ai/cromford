@@ -1,3 +1,5 @@
+stages: fix
+
 ## Repair runs only the tied tests (BH-10204)
 
 REPAIR TESTS (BH-10204, 2026-11-26). A repair is a fix round on a branch that a review, a CI run or a queue run found red. It runs only the tests that its changed files map to.

@@ -1,0 +1,11 @@
+{
+  "env": "MC_DIRTY_REBASE",
+  "read_in": "bin/lib/mc-dirty-rebase.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9438 item 6 (BH-10584): 1 = a DIRTY (or CONFLICTING) PR that Mergify only waits on (a 'Waiting for queue conditions to match' check, no queued/checking label) is not held by mc_rebase_gate: the conductor rebase runs, and the hub and pool push-time reads let the push go while Mergify still only waits. A running batch (a label, or any other live queue check) stays a hold. 0 = off: the BH-8021 hold as before."
+}

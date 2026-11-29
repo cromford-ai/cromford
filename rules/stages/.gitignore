@@ -1,0 +1,3 @@
+# Stage renders of rules/topics/ (BH-9048, docs/STAGE-RULES.md). bin/render-rules.sh --write
+# writes them; they are never committed.
+*.md

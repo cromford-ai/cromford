@@ -1,3 +1,5 @@
+stages: triage orchestrator
+
 ## Filing tickets for out-of-band work
 When something ships (or is being built) because of an ask that did NOT originate on the product board — a Telegram request from the operator, a chat instruction, an alert investigation that led to a fix — FILE A TICKET on the relevant board so the client-facing record stays complete:
 - Search open tickets first; never file a duplicate.

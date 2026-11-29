@@ -1,0 +1,7 @@
+# tests/mc/expected-map.d/BH-10584.tsv — BH-10584 (BH-9438 items 6 and 8): new
+# module functions, origin=lib. mc_dirty_lib_load is the loader of
+# bin/lib/mc-dirty-rebase.sh, beside mc_rebase_gate and mc_rebase (its callers).
+# mc_closer_note reads and writes the closed-watch dir, beside closed_watch_dir
+# and closed_unmerged_rows.
+rebase	mc_dirty_lib_load	lib
+settle	mc_closer_note	lib

@@ -74,6 +74,8 @@
 #   REBASE_JOB_MERGIFY  `true` when the hub queued the row for a Mergify repo
 #                    (the row meta's `mergify`, BH-8035). Step 8 then reads the
 #                    Mergify hold again just before the push. Unset -> no read.
+#                    `dirty` (BH-9438 item 6): the same read, but a hold that is
+#                    only a queue-conditions wait does not stop the push.
 #   REBASE_JOB_HOLD  the row meta's `hold` (BH-8035): the migration hold gave
 #                    the PR to an apply lane when the hub queued the row. Set ->
 #                    REBASE_SKIPPED at step 2, before any git. Unset -> nothing.
@@ -405,9 +407,21 @@ _rebase_job_body() {
   # (BH-8021). The PR can enter the Mergify queue while this job runs, and a
   # push cancels it. One check-runs read of the old head, only on a Mergify
   # repo. A read that fails pushes as before, the same as the hub path.
+  # `dirty` (BH-9438 item 6): the hub gate let a DIRTY PR through that Mergify
+  # only waits on. The push goes unless a running batch appeared meanwhile.
   local mqwhy mqrc
-  if [ "${REBASE_JOB_MERGIFY:-}" = true ] && [ "$base" = main ] && type mc_mergify_holds >/dev/null 2>&1; then
+  case "${REBASE_JOB_MERGIFY:-}" in true|dirty) mqrc=go ;; *) mqrc="" ;; esac
+  if [ "$mqrc" = go ] && [ "$base" = main ] && type mc_mergify_holds >/dev/null 2>&1; then
     mqwhy=$(mc_mergify_holds "$2" "${REBASE_JOB_URL:-}" "$head" 2>/dev/null); mqrc=$?
+    if [ "$mqrc" = 0 ] && [ "$REBASE_JOB_MERGIFY" = dirty ]; then
+      if ! type mc_mergify_waiting_only >/dev/null 2>&1; then
+        # shellcheck source=bin/lib/mc-dirty-rebase.sh
+        . "$(dirname "${BASH_SOURCE[0]}")/mc-dirty-rebase.sh" 2>/dev/null \
+          || . "$harness/bin/lib/mc-dirty-rebase.sh" 2>/dev/null || true
+      fi
+      type mc_mergify_waiting_only >/dev/null 2>&1 \
+        && mc_mergify_waiting_only "$2" "${REBASE_JOB_URL:-}" "$head" >/dev/null 2>&1 && mqrc=1
+    fi
     if [ "$mqrc" = 0 ]; then
       _rj_line="REBASE_SKIPPED mergify-queue: $(printf '%s' "$mqwhy" | tr '\t\r\n' '   ') on ${head:0:8}"; return 1
     fi

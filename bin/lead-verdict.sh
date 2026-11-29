@@ -42,10 +42,11 @@
 # so on its own it cannot prove a person wrote a human row. A --source human post
 # also sends x-human-verdict-token, read from HUMAN_VERDICT_TOKEN_FILE (default
 # ~/.config/cromford/human-verdict-token, mode 600), which exists only on
-# the operator's Mac. It rides in the same 0600 header file. Without it the post still
-# goes out with one stderr line, and the worker decides by its human_verdict_mode
-# settings row: shadow records the row as an UNVERIFIED human verdict (this
-# prints so), enforce refuses it 403 (exit 1).
+# the operator's Mac. It rides in the same 0600 header file. Without a readable,
+# non-empty token file the post is refused (BH-10595): exit 1, one stderr line,
+# no GitHub read, nothing posted. Post as a person with the token, or --source
+# lead. A token the worker does not accept still reads UNVERIFIED (shadow) or 403
+# (enforce), by its human_verdict_mode settings row.
 #
 # THE SHA IS REQUIRED AND IS NEVER LOOKED UP. A verdict is a fact about the
 # code that was read; resolving "the live head" at post time would bind it to
@@ -220,9 +221,20 @@ HUMAN_VERDICT_TOKEN_FILE="${HUMAN_VERDICT_TOKEN_FILE:-$HOME/.config/cromford/hum
 # Raise it with the next capability the worker must be able to insist on.
 LV_CLIENT_LEVEL=4
 
+# lv_human_token_ok — 0 when HUMAN_VERDICT_TOKEN_FILE is readable and its first
+#   line holds a token (the same trim lv_post_lead sends). Never prints it.
+lv_human_token_ok() {
+  [ -r "$HUMAN_VERDICT_TOKEN_FILE" ] || return 1
+  [ -n "$(head -1 "$HUMAN_VERDICT_TOKEN_FILE" 2>/dev/null | tr -d ' \r\n')" ]
+}
+# lv_no_human_token — the refusal of a --source human post with no human token.
+lv_no_human_token() {
+  die "a --source human verdict needs the human verdict token (HUMAN_VERDICT_TOKEN_FILE, now $HUMAN_VERDICT_TOKEN_FILE): missing, unreadable or empty. Nothing was posted. Install it (docs/notes/2026-10-01-BH-3831-human-verdict-token.md, operator step 1) or post --source lead."
+}
+
 # lv_post_lead <json-body> <source> [path] — POST <path> (default /api/verdicts) with the bearer AND the
-#   lead token (and, for source human, the human token when its file is
-#   readable), all in a header file. For source lead with no readable lead
+#   lead token (and, for source human, the human token: with no token it dies
+#   and posts nothing), all in a header file. For source lead with no readable lead
 #   token file it sends the participant token instead (BH-5352). Prints the worker's answer; dies with the
 #   worker's own error on anything but 2xx. Never echoes a secret.
 lv_post_lead() {
@@ -252,7 +264,7 @@ lv_post_lead() {
     if [ -n "$htok" ]; then
       printf 'x-human-verdict-token: %s\n' "$htok" >> "$hdr"
     else
-      echo "lead-verdict: no human verdict token (HUMAN_VERDICT_TOKEN_FILE, now $HUMAN_VERDICT_TOKEN_FILE): the worker records this human verdict as unverified in shadow mode and refuses it in enforce mode" >&2
+      rm -f "$hdr"; lv_no_human_token
     fi
     unset htok
   fi
@@ -425,6 +437,9 @@ lv_post() {
     esac
     shift 2
   done
+  # BH-10595: a human row needs the human token. Refused here, before the head
+  # read, so a refusal makes no GitHub call and posts nothing.
+  if [ "$source" = human ] && ! lv_human_token_ok; then lv_no_human_token; fi
   [ -n "$reviewer" ] || reviewer="${JOBS_BOX:-$(hostname 2>/dev/null)}"
   if [ "$source" = risk-tier ]; then
     [ "$verdict" = MERGE ] || die "a risk-tier verdict can only be MERGE, got '$verdict'"
@@ -484,7 +499,7 @@ lv_post() {
   printf '%s' "$resp" | jq -r '.verdict | "recorded verdict #\(.id): \(.verdict) (\(.source)) on \(.repo)#\(.pr) @ \(.head_sha[0:12]) at \(.created_at)"'
   case "$source" in lead|human|risk-tier) ;; *) return 0 ;; esac
   if [ "$source" = human ] && [ "$(printf '%s' "$resp" | jq -r '.human_verified // false' 2>/dev/null)" != true ]; then
-    echo "lead-verdict: recorded as an UNVERIFIED human verdict (no human verdict token); it will be refused once human_verdict_mode=enforce" >&2
+    echo "lead-verdict: recorded as an UNVERIFIED human verdict (the worker did not accept the human verdict token); it will be refused once human_verdict_mode=enforce" >&2
   fi
   # BH-3905: the worker signed this row identically to an earlier one (same second).
   local dup

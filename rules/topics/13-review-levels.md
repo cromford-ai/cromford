@@ -1,3 +1,5 @@
+stages: all
+
 ## Review levels (BH-7123)
 
 REVIEW LEVELS (iron law, BH-7123, 2026-10-16). Strictness scales to user impact. A review hunts for what would hurt a real user, not for every defect. Tag every finding `[BLOCK <class>]` or `[NOTE]`. A BLOCK needs a class from the ALWAYS-BLOCK list below; a finding with no such class is a NOTE, whatever its size. A review whose findings are all NOTEs ends APPROVE (or MERGE-WITH-NOTES): the PR merges and the notes ride in the review for a later cleanup ticket.

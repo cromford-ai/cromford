@@ -1,0 +1,3 @@
+# HUMAN VERDICT AUTH DAILY (BH-10595): the human verdict rows of one day by
+# the auth the worker recorded, read by bin/daily-digest.sh into the digest.
+GET /api/metrics/human-verdict-auth

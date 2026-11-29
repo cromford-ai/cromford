@@ -48,6 +48,7 @@
 # gh-rest: no-graphql
 
 AFM_RR_PY="${BASH_SOURCE[0]%/*}/archie-fm-union.py"
+AFM_RR_LIB="${BASH_SOURCE[0]%/*}"
 AFM_RR_CAP_DEFAULT=10
 AFM_RR_GLOBS_DEFAULT='worker/*/src/index.js,worker/*/schema.sql,catalog/*.json,*.d/*'
 AFM_RR_REGEN_DEFAULT='docs/config-inventory/deployment.md=bin/config-inventory.sh;docs/config-inventory/deployment.json=bin/config-inventory.sh'
@@ -229,6 +230,27 @@ afm_rr_union_match() {
   return 1
 }
 
+# afm_rr_regen_guard <worktree> <path> -> rc 0 when main's side may be taken
+#   for a regenerated path, rc 1 (reason on stderr) when it may not. Only
+#   bin/fly-pool.sh has a guard (BH-8741): the HARNESS's own copy of
+#   fpb_merge_guard reads both sides from git objects, so no PR code runs. A
+#   side that is not the render of its own fragments (a hand edit, or a side
+#   cut before the split) refuses, so the PR's edit is never dropped. A guard
+#   that cannot load refuses too. Every other row keeps today's behaviour.
+afm_rr_regen_guard() {
+  local wt="$1" f="$2"
+  case "$f" in
+    bin/fly-pool.sh)
+      # A subshell: fly-pool-build.sh sets `set -uo pipefail` and LC_ALL=C.
+      ( # shellcheck source=bin/fly-pool-build.sh
+        . "$AFM_RR_LIB/../fly-pool-build.sh" 2>/dev/null \
+          && . "$AFM_RR_LIB/fly-pool-build-guard.sh" 2>/dev/null \
+          || { echo "archie-fm: cannot load the fly-pool merge guard from $AFM_RR_LIB" >&2; exit 1; }
+        fpb_merge_guard "$wt" ) ;;
+    *) return 0 ;;
+  esac
+}
+
 # afm_rr_resolve_path <worktree> <path> <ticket-key> -> rc 0 resolved and
 #   staged (AFM_RR_SHAPE says how), rc 1 not (AFM_RR_NOTE says why). The
 #   conductor's own resolvers first, in mc_resolve_conflicts' order, EXCEPT a
@@ -246,6 +268,12 @@ afm_rr_resolve_path() {
   # other registered path keeps the regenerate (BH-1162: never a union).
   if cmd=$(mc_regen_cmd_for_path "$f") \
      && { [ -x "$wt/${cmd%% *}" ] || ! command -v mc_path_is_union >/dev/null 2>&1 || ! mc_path_is_union "$f"; }; then
+    # BH-8741: main's side is taken only when the guard says no side holds a
+    # hand edit of the render; else the path is left for a person.
+    if ! out=$(afm_rr_regen_guard "$wt" "$f" 2>&1 >/dev/null); then
+      AFM_RR_NOTE="$f: a side is not the render of its own fragments (a hand edit, or a side cut before the split); left for a person so the edit is kept: $(head -1 <<<"$out" | cut -c1-300)"
+      return 1
+    fi
     if git -C "$wt" checkout --theirs -- "$f" >/dev/null 2>&1 && git -C "$wt" add -- "$f" >/dev/null 2>&1; then
       AFM_RR_REGEN_Q="$AFM_RR_REGEN_Q$f"$'\n'; AFM_RR_SHAPE=regenerate; return 0
     fi

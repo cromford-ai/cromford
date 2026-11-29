@@ -1,3 +1,5 @@
+stages: plan execute review fix lead-review
+
 ## Performance at scale (2026-11-17)
 
 PERFORMANCE AT SCALE (iron law, 2026-11-17). The performance-by-default law (BH-6946) also binds a background job, sweep, queue worker and agent poll. Plan for the row count in 12 months.

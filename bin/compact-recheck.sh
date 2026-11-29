@@ -117,7 +117,8 @@ CWD=$(jfield cwd); [ -n "$CWD" ] || CWD="$PWD"
 T1="$HARNESS/rules/topics/01-iron-guardrails.md"; T4="$HARNESS/rules/topics/04-building-software.md"
 DATA_AWK='/^### Data & config iron laws/ { p = 1; print; next } p && /^##+ / { exit } p'
 if [ -r "$T1" ] && [ -r "$T4" ]; then
-  BLOCK="$(cat "$T1")"$'\n\n'"$(awk "$DATA_AWK" "$T4")"
+  # The topic's `stages:` front matter (BH-9048) is renderer input, not rule text.
+  BLOCK="$(awk 'NR == 1 && /^stages:/ { s = 1; next } NR == 2 && s && /^$/ { next } { print }' "$T1")"$'\n\n'"$(awk "$DATA_AWK" "$T4")"
 else
   BLOCK=""
   CM="${HOME:-}/.claude/CLAUDE.md"

@@ -7,7 +7,7 @@
 #   M1 token file 0644 -> one 'not 600' stderr line; rc 0; the post was made
 #   M2 token file 0600 -> no 'not 600' line
 #   M3 the token value is never in stdout or stderr
-#   M4 no token file   -> no 'not 600' line (BH-3831 C2 counts its two lines)
+#   M4 no token file   -> refused, rc 1, no post, no 'not 600' line (BH-10595)
 # demo-os has no lead_protected_paths rows: the stub worker answers GET
 # /api/lead-protected-paths from tests/lib/lpp-stub.sh with none ($T/lpp.json).
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-verdict-token-mode.bh-3849-test.sh
@@ -101,8 +101,10 @@ grep -q 'human-test-token' "$T/cli.out" "$T/cli.err" && bad "M3 the human token 
 
 # --- M4 ---------------------------------------------------------------------
 reset
+# TEST-CHANGE BH-10595: a human post with no token file is refused (rc 1,
+# nothing posted); it was rc 0 with only the lead token.
 HUMAN_VERDICT_TOKEN_FILE="$T/tok/missing" cli post "$SLUG" 41 "$HEAD1" MERGE --source human; RC=$?
-[ "$RC" = 0 ] && ok || bad "M4 rc must be 0 (rc $RC)"
+[ "$RC" = 1 ] && [ "$(rows)" = 0 ] && ok || bad "M4 rc must be 1 with no post (rc $RC, rows $(rows))"
 grep -q 'not 600' "$T/cli.err" && bad "M4 no mode warning without a file: $(cat "$T/cli.err")" || ok
 # ...and a lead post never looks at the human token file.
 reset; chmod 644 "$T/tok/human"

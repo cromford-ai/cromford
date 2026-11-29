@@ -1,3 +1,5 @@
+stages: all
+
 ## Reports & explanations: Simplified Technical English (the operator, 2026-10-07)
 
 Write every status report, Telegram reply, alert, run summary, handoff, PR body, review finding, ticket completion note, instruction and technical explanation in the style of ASD-STE100 Simplified Technical English. This is the controlled language of aircraft maintenance manuals. A fixed, plain vocabulary forces concrete claims and leaves nothing to misread.

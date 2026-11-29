@@ -1,3 +1,5 @@
+stages: all
+
 # CLAUDE.md — box Harness (Orgo VM)
 
 > **This file is REPO-MANAGED. Do not edit it here.** It is rendered onto every box

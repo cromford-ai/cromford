@@ -150,9 +150,9 @@ append_has 'SCALABLE TESTS' && bad "S2 triage: a non-member stage got the law" |
 # ── S3 fleet rules ─────────────────────────────────────────────────────────
 echo "--- S3"
 if [ -f "$TOPIC" ]; then
-  [ "$(head -1 "$TOPIC")" = '## Scalable tests (BH-7563)' ] && [ -z "$(sed -n 2p "$TOPIC")" ] && ok \
-    || bad "S3 topic heading: '$(head -1 "$TOPIC")'"
-  cmp -s <(tail -n +3 "$TOPIC") <(tail -n +3 "$FRAG" 2>/dev/null) && ok || bad "S3 topic body differs from the fragment body"
+  [ "$(sed -n 3p "$TOPIC")" = '## Scalable tests (BH-7563)' ] && [ -z "$(sed -n 4p "$TOPIC")" ] && ok \
+    || bad "S3 topic heading: '$(sed -n 3p "$TOPIC")'"
+  cmp -s <(tail -n +5 "$TOPIC") <(tail -n +3 "$FRAG" 2>/dev/null) && ok || bad "S3 topic body differs from the fragment body"
 else
   bad "S3 $TOPIC missing"
 fi
@@ -202,7 +202,7 @@ for f in bin/review-prs.sh prompts/stages/review.md prompts/lead-review.md \
     grep -qE -- "(^|[^a-z-])\`?$c\`?([^a-z-]|$)" "$DIR/$f" && ok || bad "S5 $f does not name class '$c'"
   done
 done
-cmp -s <(tail -n +3 "$DIR/rules/topics/13-review-levels.md") <(tail -n +3 "$LAWS_DIR/20261016-review-levels.md") && ok \
+cmp -s <(tail -n +5 "$DIR/rules/topics/13-review-levels.md") <(tail -n +3 "$LAWS_DIR/20261016-review-levels.md") && ok \
   || bad "S5 topic 13 body differs from the 20261016 fragment body"
 
 # ── S6 root CLAUDE.md ──────────────────────────────────────────────────────

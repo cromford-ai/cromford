@@ -1,3 +1,5 @@
+stages: execute fix
+
 ## Build resources (BH-9288)
 
 BUILD RESOURCES (BH-9288, 2026-11-09). An execute session shares one machine with its own checks. TK-3659 ran two vitest suites in the background beside the typecheck, and the typecheck was killed (exit 137).

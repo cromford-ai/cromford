@@ -115,8 +115,13 @@ done
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$T/alerts" > "$H/bin/lane-alert.sh"
 chmod +x "$H/bin/lane-alert.sh"
 
+# TEST-CHANGE BH-10595: a --source human post is refused without the human
+# verdict token, so P2's human post carries a 0600 fixture token file (it read
+# the box's ~/.config default before, and posted with only the lead token).
+printf 'human-fixture-token\n' > "$T/tok/human"; chmod 600 "$T/tok/human"
 export PATH="$T/fakebin:$PATH" HARNESS="$H" HARNESS_SECRET=s JOBS_URL=https://jobs.test JOBS_RETRIES=0 \
-  JOBS_BOX=box-hub TMPDIR="$T/tmp" LEAD_VERDICT_TOKEN_FILE="$T/tok/lead" GH_APP_TOKENS=0
+  JOBS_BOX=box-hub TMPDIR="$T/tmp" LEAD_VERDICT_TOKEN_FILE="$T/tok/lead" GH_APP_TOKENS=0 \
+  HUMAN_VERDICT_TOKEN_FILE="$T/tok/human"
 unset LEAD_VERDICT_CONTEXT GH_TOKEN
 
 reset() {

@@ -1,3 +1,5 @@
+stages: triage plan execute fix orchestrator
+
 ## App signals: Sentry and PostHog per project (BH-9799)
 
 APP SIGNALS (BH-9799, 2026-11-24). A fleet project can have its own Sentry org and PostHog project. The row is `catalog/signal-sources.d/<project>.json`; it holds env names, never a value.

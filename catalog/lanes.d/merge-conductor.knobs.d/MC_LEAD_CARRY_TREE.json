@@ -1,0 +1,11 @@
+{
+  "env": "MC_LEAD_CARRY_TREE",
+  "read_in": "bin/lib/lead-carry-tree.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9438 item 7 (BH-10584): 1 = lead_carry (outside merge-only mode) carries a lead verdict from G onto a head H when G's patch merged onto H's newer main base (git merge-tree) gives H's tree (how:tree-merge), after patch_same, restamp_same and patch_same_restamp all refused. A merge-tree conflict is never a pass. 0 = off: those heads are refused with 'patch changed' as before."
+}

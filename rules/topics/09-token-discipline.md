@@ -1,3 +1,5 @@
+stages: all
+
 ## Token discipline (fleet-wide, 2026-08-22)
 - **gh reads: always `--json` with a minimal field list** (or `-q` jq extraction) — never dump default human output or full API objects into context. GitHub measured a 62% token cut in their own agentic workflows from exactly this.
 - **Test runs: failures-only reporters.** Where a repo has vitest ≥4.1, `npm test` is pinned to `--reporter=agent`; don't override it back to verbose. Passing-test output is pure context project-2 (a green project-5 unit run: 113KB default vs 359B agent).

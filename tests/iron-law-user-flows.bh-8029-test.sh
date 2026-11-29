@@ -134,9 +134,9 @@ append_has 'USER FLOWS' && bad "U1 triage: a non-member stage got the law" || ok
 # ── U2 fleet rules ─────────────────────────────────────────────────────────
 echo "--- U2"
 if [ -f "$TOPIC" ]; then
-  [ "$(head -1 "$TOPIC")" = '## User flows (BH-8029)' ] && [ -z "$(sed -n 2p "$TOPIC")" ] && ok \
-    || bad "U2 topic heading: '$(head -1 "$TOPIC")'"
-  cmp -s <(tail -n +3 "$TOPIC") <(tail -n +3 "$FRAG" 2>/dev/null) && ok || bad "U2 topic body differs from the fragment body"
+  [ "$(sed -n 3p "$TOPIC")" = '## User flows (BH-8029)' ] && [ -z "$(sed -n 4p "$TOPIC")" ] && ok \
+    || bad "U2 topic heading: '$(sed -n 3p "$TOPIC")'"
+  cmp -s <(tail -n +5 "$TOPIC") <(tail -n +3 "$FRAG" 2>/dev/null) && ok || bad "U2 topic body differs from the fragment body"
 else
   bad "U2 $TOPIC missing"
 fi
