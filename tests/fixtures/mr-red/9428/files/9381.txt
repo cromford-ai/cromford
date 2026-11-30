@@ -1,0 +1,15 @@
+# source: git diff --name-only $(git merge-base efbd506f^1 efbd506f^2) efbd506f^2 (merge of #9381 on main; api.github.com denied in the execute sandbox, 2026-11-28)
+.harness/specs/BH-9369/plan.md
+bin/blocked-resolver.d/bh-7555-overdue-first.sh
+bin/blocked-resolver.d/bh-9369-closed-pr-retire.sh
+bin/blocked-resolver.d/bh-9369-one-pr-lock.sh
+bin/blocked-resolver.sh
+catalog/lanes.d/blocked-resolver.knobs.d/BR_CLOSED_PR_KEEP_DAYS.json
+catalog/lanes.d/blocked-resolver.knobs.d/BR_CLOSED_PR_MAX_PAGES.json
+catalog/lanes.d/blocked-resolver.knobs.d/BR_CLOSED_PR_OVERLAP_SECS.json
+catalog/lanes.d/blocked-resolver.knobs.d/BR_FRESH_PARK_MIN.json
+catalog/lanes.d/blocked-resolver.knobs.d/BR_STALE_OVERDUE_DAYS.json
+docs/notes/2026-11-10-BH-9369-closed-pr-retire-one-pr-lock.md
+tests/br-fresh-first.bh-9369-test.sh
+tests/br-one-pr-lock.bh-9369-test.sh
+tests/br-retire-closed.bh-9369-test.sh

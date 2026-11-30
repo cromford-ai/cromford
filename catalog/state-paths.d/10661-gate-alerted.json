@@ -1,0 +1,3 @@
+[
+    {"path": "gate-alerted", "class": "box-local", "authority": "the LLM gate alert-once markers of this box (BH-10661)", "note": "state/gate-alerted/alerted-llm-gate-<kind>-<lane>-<YYYYMMDD> and recovered-llm-gate-<kind>-<lane>-<YYYYMMDD> (bin/lib/llm-gate.sh _llm_unreadable_alert, _llm_read_recovered), alerted-gate-missing-<file>-<YYYYMMDD> (bin/agent-call.sh _ac_gate_missing). Empty files claimed with set -C: the first claimer of a (kind, lane or file, UTC day) raises the one alert; the alert row (alert-line --id) is the record. At most a few per lane per day; losing them costs at most one repeat alert per key that day. Machine-local, never carried"}
+]

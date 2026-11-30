@@ -1,0 +1,1 @@
+{"name":"lane-off-custodian","readers":["bin/custodian.sh"],"box_scoped":true,"what":"turns off the custodian lane: no custody row is read and no ticket is returned to todo (BH-10512)"}

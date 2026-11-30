@@ -1,0 +1,11 @@
+{
+  "env": "DEQUEUE_WATCH_REQUEUE_MAX",
+  "read_in": "bin/lib/dequeue-watch/requeue-cap.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 20,
+  "zero_means": "unlimited",
+  "required": false,
+  "note": "BH-10651: settings row lane.dequeue-watch.dequeue_watch_requeue_max. The most requeues dequeue-watch does for one PR, counted across heads. The count is a token in the ticket's custody row (ticket_custody.last_evidence). The dequeue after the last requeue sets next_action=dead_letter and sends one alert dequeue-dead:<slug>#<n>. A person's custody claim, or a lead MERGE on a new head, clears it. 0 = no bound and no custody read or write. Code fallback 3 (DQW_RQ_MAX_DEFAULT in bin/lib/dequeue-watch/requeue-cap.sh)."
+}

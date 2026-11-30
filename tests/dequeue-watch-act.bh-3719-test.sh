@@ -84,6 +84,11 @@ fix_round_enqueue() {
 metric_flake() { echo "metric_flake $*" >> "$CALLS"; }
 main_red_flag() { echo "main_red_flag $*" >> "$CALLS"; [ "${STUB_RED:-0}" = 1 ] && { echo main-red-flag; return 0; }; return 1; }
 nh_fingerprint() { echo "nh_fingerprint $*" >> "$CALLS"; echo abcdef0123456789; }
+# BH-10651: a requeue reads and writes the custody count first. No row, and the
+# write is taken, so every requeue case here is the first requeue of its PR.
+# The cap itself is pinned by tests/mc/dequeue-requeue-cap.bh-10651-test.sh.
+custody_row() { return 2; }
+custody_claim() { echo '{"ok":true}'; }
 
 HEAD=0123456789abcdef0123456789abcdef01234567
 H12=${HEAD:0:12}

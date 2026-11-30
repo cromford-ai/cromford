@@ -54,8 +54,9 @@ const TEXT_MAX = 500;
 export const CUSTODIAN = "custodian";
 // The next-action vocabulary. C1's custodian maps each word to an existing
 // script; a word outside this list is a 400, so no row holds an action the
-// custodian cannot dispatch.
-export const CUSTODY_ACTIONS = ["reoffer", "requeue_build", "resolver", "retriage", "return_todo", "wait"];
+// custodian cannot dispatch. dead_letter (BH-10651) is "no automatic
+// action": only a person, or the lane that set it, clears it.
+export const CUSTODY_ACTIONS = ["dead_letter", "reoffer", "requeue_build", "resolver", "retriage", "return_todo", "wait"];
 // The states a lane may write. merged and closed come only through settle.
 export const CUSTODY_STATES = LIFECYCLE_PHASES.filter((p) => !LIFECYCLE_TERMINAL.has(p));
 const ACTIONS = new Set(CUSTODY_ACTIONS);

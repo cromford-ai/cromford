@@ -116,7 +116,7 @@ mc_regen_generated() {
     git -C "$wt" add -A -- "$p" >/dev/null 2>&1 || true
   done <<<"$paths"
   git -C "$wt" diff --cached --quiet >/dev/null 2>&1 && return 0
-  git -C "$wt" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+  git -C "$wt" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
       -c commit.gpgsign=false commit -q -m "regenerate $(printf '%s' "$paths" | tr '\n' ' ' | sed 's/ *$//') after rebase onto $ref" >/dev/null 2>&1 \
     || { mc_log "$label regenerate: the regenerated files would not commit"; git -C "$wt" reset -q >/dev/null 2>&1; }
   return 0
@@ -1468,7 +1468,7 @@ mc_rebase() {
   # regenerate and restack writes do (BH-8003: no global identity on the hub).
   local merr cerr healed=""
   while :; do
-    if merr=$(git -C "$wt" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+    if merr=$(git -C "$wt" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
                 merge -q --no-edit "origin/$base" 2>&1 >/dev/null); then
       # A CLEAN merge is not always a healthy one: the `merge=union` attribute
       # on docs/verification-map/README.md resolves that file without ever
@@ -1495,7 +1495,7 @@ mc_rebase() {
         git -C "$wt" merge --abort >/dev/null 2>&1
         printf '%s\n' "$conf"; mc_rebase_cleanup "$repo" "$wt" "$cloned"; return 1
       fi
-      cerr=$(git -C "$wt" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+      cerr=$(git -C "$wt" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
                  -c commit.gpgsign=false commit -q --no-edit 2>&1 >/dev/null) || {
         mc_log "$url rebase: commit of the resolved merge failed — $(mc_git_err_line "${cerr:-(no stderr)}")"
         mc_rebase_cleanup "$repo" "$wt" "$cloned"; return 4; }
@@ -1776,7 +1776,7 @@ mc_restack() {
   # (config/regenerated-paths.conf, e.g. worker/jobs/schema.sql) is re-rendered
   # and the rebase goes on (mc_rebase_regen_continue). Anything else is the
   # conflict it always was.
-  [ -n "$replayed" ] || rerr=$(git -C "$wt" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+  [ -n "$replayed" ] || rerr=$(git -C "$wt" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
            -c commit.gpgsign=false rebase --onto "origin/$newbase" "$upstream" 2>&1 >/dev/null) \
     || mc_rebase_regen_continue "$wt" "$url restack" || {
     conf=$(git -C "$wt" diff --name-only --diff-filter=U)
@@ -2260,7 +2260,7 @@ mc_rebase_regen_continue() {
     steps=$((steps + 1)); [ "$steps" -le "$max" ] || return 1
     mc_resolve_conflicts "$wt" "" >/dev/null || return 1
     mc_log "$tag: regenerated $(printf '%s ' $conf | sed 's/ $//') on a replayed commit and continued the rebase"
-    GIT_EDITOR=true git -C "$wt" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+    GIT_EDITOR=true git -C "$wt" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
       -c commit.gpgsign=false rebase --continue >/dev/null 2>&1 && return 0
   done
 }
@@ -2395,7 +2395,7 @@ mc_resolve_vmap_clean_merge() {
     mc_log "verification-map README clean-merge repair declined (rc $rc: $(tail -1 <<<"$out")) — the merge stands as git made it"
     return 1
   fi
-  git -C "$wt" -c user.email="$HARNESS_BOT_GIT_EMAIL" -c user.name="$HARNESS_BOT_GIT_NAME" -c commit.gpgsign=false \
+  git -C "$wt" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" -c commit.gpgsign=false \
       commit -q -m "verification-map: move $key's hand-added README row into docs/verification-map/entries/$key.md and regenerate (BH-868)" >/dev/null 2>&1 || {
     mc_log "verification-map README clean-merge repair could not commit — the merge stands as git made it"; return 1; }
   mc_log "verification-map README repaired after a CLEAN union merge into docs/verification-map/entries/$key.md ($(grep -o 'rows_before=.*' <<<"$out" | tail -1))"

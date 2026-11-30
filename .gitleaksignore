@@ -107,7 +107,7 @@ tests/gh-app-ratchet-owner.bh-1984-test.sh:generic-api-key:122
 tests/gh-app-ratchet-owner.bh-1984-test.sh:generic-api-key:135
 tests/gh-budget-report-served.bh-8066-test.sh:generic-api-key:103
 tests/gh-cache-event-valid.bh-9451-test.sh:generic-api-key:38
-tests/gh-cache-sweep.bh-9417-test.sh:generic-api-key:42
+tests/gh-cache-prr-stamp.bh-10460-test.sh:generic-api-key:42
 tests/gh-default-auth-lanes-test.sh:generic-api-key:272
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:43
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:464
@@ -215,6 +215,8 @@ tests/slice-board.bh-8333-test.sh:generic-api-key:35
 tests/spend-lane-push.bh-6174-test.sh:curl-auth-header:214
 tests/staff-inspector-lever.bh-9419-test.sh:generic-api-key:244
 tests/state-backup-lowpri.bh-6173-test.sh:generic-api-key:120
+tests/state-restore-extract.bh-9267-test.sh:generic-api-key:48
+tests/state-restore-extract.bh-9267-test.sh:generic-api-key:300
 tests/state-restore-standby.bh-401-test.sh:generic-api-key:50
 tests/ticket-status-comment.bh-9503-test.sh:generic-api-key:228
 tests/tracker-contract-test.sh:generic-api-key:21

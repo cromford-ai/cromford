@@ -2,6 +2,8 @@
 
 Doc: GH-REST
 
+> Superseded by BH-10460: the lane is removed. The gh shim cache now trusts the prr-sweep stamp (docs/notes/2026-11-28-BH-10460-gh-cache-prr-stamp.md).
+
 ## What changed
 
 - New hub lane `bin/gh-cache-sweep.sh` (cron `cron/lanes/713-gh-cache-sweep.cron`,

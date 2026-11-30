@@ -1,0 +1,11 @@
+{
+  "env": "POOL_CUSTODY_CLAIM",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-10647. 1: the pool claims the ticket custody lease (lane pool, state building) before it spawns a machine and renews it on each heartbeat read; a lease another lane holds (a Mac session through bin/ticket-lease.sh, triage) skips the key with a LEASE_HELD line, and a custody outage skips it with a CUSTODY_DOWN line (pool_lease_gate / pool_lease_renew, fragment 3250). The lease TTL is the settings row custody.lease_s. 0 = no claim and no renew, the spawn is as before BH-10647. Per-project row `lane.fly-pool.<project>.pool_custody_claim`."
+}

@@ -51,8 +51,11 @@ XMOD="$DIR/bin/lib/br/opt/external.sh"
 FMOD="$DIR/bin/lib/br/opt/extfix.sh"
 chmod +x "$H/bin/"*.sh
 # The harness's own git identity: what every round commit must be.
+# TEST-CHANGE (BH-9211): it is the fleet row now, not the global config; the
+# global holds a different identity that must not reach a round commit.
+export HARNESS_GIT_NAME=harness HARNESS_GIT_EMAIL=bot@harness.test
 export GIT_CONFIG_GLOBAL="$T/gitconfig"
-printf '[user]\n\tname = harness\n\temail = bot@harness.test\n' > "$GIT_CONFIG_GLOBAL"
+printf '[user]\n\tname = Cromford CI\n\temail = harness@cromford.ci\n' > "$GIT_CONFIG_GLOBAL"
 export HARNESS_OPERATOR_LOGIN=operator
 printf 'project-3 o/project-3 - - 2 box-project-3 100.0.0.9\n' > "$H/fleet.conf"
 export FLEET_CONF="$H/fleet.conf"

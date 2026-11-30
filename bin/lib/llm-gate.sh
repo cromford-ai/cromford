@@ -56,7 +56,8 @@
 # fly-pool ticket finishes every stage, and a fresh build is refused at the
 # launch gate. Any other call is its own start. Spent >= ceiling refuses
 # (LLM_GATE_REASON `spend-ceiling lane=<l> spent=$X ceiling=$Y ...`) and raises
-# one alert per (lane, UTC day, box). An unreadable spend ALLOWS the call. The
+# one alert per (lane, UTC day, box). An unreadable spend ALLOWS the call and
+# raises one `ceiling-unreadable` alert per (lane, UTC day, box) (BH-10661). The
 # switch `spend-ceiling-off` (lane_switch, file mode) turns the check off.
 #
 # WHAT A REFUSAL LEAVES BEHIND. A zero-cost row in logs/cost.csv with
@@ -73,6 +74,15 @@
 # runs today with NO gate at all, and that is the behaviour a failure has to
 # degrade to. A spend control that stops the fleet when a database blinks costs
 # more than the spend it was built to stop.
+#
+# FAIL OPEN, BUT SAID OUT LOUD (BH-10661). An armed cap or ceiling whose day
+# spend cannot be read still allows the call, and now raises one alert through
+# bin/alert-line.sh: kind `cap-unreadable` or `ceiling-unreadable`, at most one
+# per (kind, lane, UTC day, box), with the read's failure class (timeout,
+# http-<code>, not-json, ...). The send runs in the background; a failed send
+# is one logs/failovers.log line. The first good read after it the same day
+# writes one "read recovered" line to logs/lane-gate.log and no second alert.
+# bin/agent-call.sh raises `gate-missing` when this file is not on the box.
 #
 # HONEST SCOPE, because this is easy to over-credit:
 #   * It gates bin/agent-call.sh and, since BH-2534, bin/claude-cost.sh (the
@@ -333,23 +343,80 @@ _llm_is_num() { grep -qE '^[0-9]+(\.[0-9]+)?$' <<<"${1:-}"; }
 # shape as a dedup that never matches.
 llm_gate_spend_today() {
   local st="${1:-}" pj="${2:-}" ln="${3:-}" q resp usd
-  command -v _jobs_req >/dev/null 2>&1 || return 1
-  command -v jq >/dev/null 2>&1 || return 1
+  _llm_rsf_put ""
+  command -v _jobs_req >/dev/null 2>&1 || { _llm_rsf_put no-client; return 1; }
+  command -v jq >/dev/null 2>&1 || { _llm_rsf_put no-jq; return 1; }
   # The query string is built by concatenation, so anything that is not a plain
   # slug does not go into it. Returning "not known" makes the caller fail open,
   # which is the right answer for a name this function does not recognise.
-  case "$st" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
-  case "$pj" in *[!A-Za-z0-9._-]*) return 1 ;; esac
-  case "$ln" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+  case "$st" in ''|*[!A-Za-z0-9._-]*) _llm_rsf_put bad-name; return 1 ;; esac
+  case "$pj" in *[!A-Za-z0-9._-]*) _llm_rsf_put bad-name; return 1 ;; esac
+  case "$ln" in *[!A-Za-z0-9._-]*) _llm_rsf_put bad-name; return 1 ;; esac
   q="stage=$st&since=$(_llm_now_day)T00:00:00Z"
   [ -n "$pj" ] && q="project=$pj&$q"
   # The lane rides LAST, so the question keeps the (project, stage, since)
   # shape every other reader of this query knows (BH-2304's per-stage reads).
   [ -n "$ln" ] && q="$q&lane=$ln"
-  resp=$(_jobs_req GET "/api/metrics/llm-spend?$q" 2>/dev/null) || return 1
-  usd=$(printf '%s' "$resp" | jq -r '.usd // empty' 2>/dev/null) || return 1
-  _llm_is_num "$usd" || return 1
+  resp=$(JOBS_STATUS_FILE="${_LLM_RSF:-}" _jobs_req GET "/api/metrics/llm-spend?$q" 2>/dev/null) || return 1
+  _llm_spend_parse "$resp"
+}
+
+# --- why a spend read failed (BH-10661) --------------------------------------
+#
+# The spend reads run inside `$(...)`, so a variable they set dies with the
+# subshell. The failure class travels through one temp file, $_LLM_RSF, that
+# the gate opens only when a cap or a ceiling is armed and removes when it has
+# read it. _jobs_req writes `curl_rc=<n>`, `http=<code>`, `no-secret` or
+# `no-url` to it (JOBS_STATUS_FILE); the read functions here write the parse
+# failures. With _LLM_RSF unset (every other caller of llm_gate_spend_today)
+# nothing is written and nothing changes.
+
+# _llm_rsf_put <class> — the class of this read, or "" to clear the file.
+_llm_rsf_put() {
+  [ -n "${_LLM_RSF:-}" ] || return 0
+  printf '%s' "${1:-}" > "$_LLM_RSF" 2>/dev/null
+  return 0
+}
+
+# _llm_spend_parse <json> — the `.usd` number of a llm-spend answer on stdout,
+# rc 0. rc 1 when the answer is not JSON (`not-json`) or has no numeric usd
+# (`no-usd`). Either class overwrites the `http=200` _jobs_req wrote.
+_llm_spend_parse() {
+  local usd
+  if ! usd=$(printf '%s' "${1:-}" | jq -r '.usd // empty' 2>/dev/null); then
+    _llm_rsf_put not-json; return 1
+  fi
+  _llm_is_num "$usd" || { _llm_rsf_put no-usd; return 1; }
   printf '%s' "$usd"
+}
+
+# _llm_rsf_open — create the class file for one check. A failed mktemp leaves
+# _LLM_RSF empty, and the class then reads `unknown`.
+_llm_rsf_open() {
+  _LLM_RSF=$(mktemp "${TMPDIR:-/tmp}/llm-gate-rsf.XXXXXX" 2>/dev/null) || _LLM_RSF=""
+}
+
+# _llm_rsf_close — remove the class file. Safe to call twice.
+_llm_rsf_close() {
+  [ -n "${_LLM_RSF:-}" ] && rm -f "$_LLM_RSF" 2>/dev/null
+  _LLM_RSF=""
+  return 0
+}
+
+# _llm_read_class — the failure class of the last read, from the class file,
+# into LLM_READ_CLASS. Then it closes the file. Builtin read, no fork.
+_llm_read_class() {
+  local raw=""
+  [ -n "${_LLM_RSF:-}" ] && [ -r "$_LLM_RSF" ] && { IFS= read -r raw < "$_LLM_RSF" || true; }
+  _llm_rsf_close
+  case "$raw" in
+    curl_rc=28) LLM_READ_CLASS=timeout ;;
+    curl_rc=*)  LLM_READ_CLASS="transport-rc${raw#curl_rc=}" ;;
+    http=*)     LLM_READ_CLASS="http-${raw#http=}" ;;
+    no-secret|no-url) LLM_READ_CLASS=not-configured ;;
+    not-json|no-usd|no-client|no-jq|bad-name) LLM_READ_CLASS="$raw" ;;
+    *)          LLM_READ_CLASS=unknown ;;
+  esac
 }
 
 # --- the runaway ceiling (BH-5526 C3) ----------------------------------------
@@ -387,14 +454,13 @@ _llm_ceiling() {
 # _llm_lane_day_spend <lane> — the lane's dollars this UTC day, all stages and
 # projects. rc 1 = not known.
 _llm_lane_day_spend() {
-  local ln="${1:-}" resp usd
-  command -v _jobs_req >/dev/null 2>&1 || return 1
-  command -v jq >/dev/null 2>&1 || return 1
-  case "$ln" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
-  resp=$(_jobs_req GET "/api/metrics/llm-spend?lane=$ln" 2>/dev/null) || return 1
-  usd=$(printf '%s' "$resp" | jq -r '.usd // empty' 2>/dev/null) || return 1
-  _llm_is_num "$usd" || return 1
-  printf '%s' "$usd"
+  local ln="${1:-}" resp
+  _llm_rsf_put ""
+  command -v _jobs_req >/dev/null 2>&1 || { _llm_rsf_put no-client; return 1; }
+  command -v jq >/dev/null 2>&1 || { _llm_rsf_put no-jq; return 1; }
+  case "$ln" in ''|*[!A-Za-z0-9._-]*) _llm_rsf_put bad-name; return 1 ;; esac
+  resp=$(JOBS_STATUS_FILE="${_LLM_RSF:-}" _jobs_req GET "/api/metrics/llm-spend?lane=$ln" 2>/dev/null) || return 1
+  _llm_spend_parse "$resp"
 }
 
 # _llm_ceiling_alert <lane> <text> — one alert per (lane, UTC day, box): the
@@ -411,9 +477,66 @@ _llm_ceiling_alert() {
   return 0
 }
 
+# _llm_box — this box's name for an alert: JOBS_BOX (the name jobs-client.sh
+# reports to the worker), else $HOSTNAME. No fork.
+_llm_box() { printf '%s' "${JOBS_BOX:-${HOSTNAME:-unknown}}"; }
+
+# _llm_flag_name <kind> <lane> <day> — a flag file name safe for any lane id.
+_llm_flag_name() { local l="${2:-}"; printf '%s-%s-%s' "${1:-}" "${l//[!A-Za-z0-9._-]/_}" "${3:-}"; }
+
+# _llm_unreadable_alert <kind> <lane> <text> — BH-10661. A cap or a ceiling is
+# armed and the day's spend could not be read, so the call ran with no working
+# limit. One alert per (kind, lane, UTC day, box): the first claimer of the
+# marker file raises it (state/gate-alerted/, classed box-local in
+# catalog/state-paths.d/10661-gate-alerted.json). The send runs in the
+# background, so a slow or failed bin/alert-line.sh never delays the call; a
+# failed send is one logs/failovers.log line. Always rc 0.
+_llm_unreadable_alert() {
+  local kind="${1:-}" lane="${2:-}" text="${3:-}" h day box llm_ga_mark
+  h=$(_llm_h); day=$(_llm_now_day | tr -d -); box=$(_llm_box)
+  llm_ga_mark="$h/state/gate-alerted/alerted-llm-gate-$(_llm_flag_name "$kind" "$lane" "$day")"
+  mkdir -p "$h/state/gate-alerted" 2>/dev/null
+  ( set -C; : > "$llm_ga_mark" ) 2>/dev/null || return 0
+  ( _llm_bg_detach
+    [ -x "$h/bin/alert-line.sh" ] \
+      && "$h/bin/alert-line.sh" --id "llm-gate:$kind:$lane:$box:$day" --project fleet "$text" && exit 0
+    mkdir -p "$h/logs"
+    echo "$(date -u '+%FT%TZ') [fleet] llm-gate $kind alert failed for $lane" >> "$h/logs/failovers.log"
+  ) &
+  return 0
+}
+
+# _llm_bg_detach — the first step of a background send: close every inherited
+# fd above 2 (a caller's lock fd or a `$(...)` pipe), then stdin, stdout and
+# stderr. The send then holds nothing the caller waits on.
+_llm_bg_detach() {
+  local fd
+  for fd in /proc/"$BASHPID"/fd/*; do
+    fd="${fd##*/}"
+    case "$fd" in ''|*[!0-9]*) continue ;; esac
+    [ "$fd" -gt 2 ] && eval "exec $fd>&-" 2>/dev/null
+  done
+  exec </dev/null >/dev/null 2>&1
+}
+
+# _llm_read_recovered <kind> <lane> — a read worked after this lane's alert of
+# that kind today: one "read recovered" log line per (kind, lane, day). No alert.
+_llm_read_recovered() {
+  local kind="${1:-}" lane="${2:-}" h n
+  h=$(_llm_h)
+  n=$(_llm_flag_name "$kind" "$lane" "$(_llm_now_day | tr -d -)")
+  [ -e "$h/state/gate-alerted/alerted-llm-gate-$n" ] || return 0
+  ( set -C; : > "$h/state/gate-alerted/recovered-llm-gate-$n" ) 2>/dev/null || return 0
+  _llm_log "recovered-$kind-$lane" "[llm-gate] $lane: $kind read recovered; the day's spend is readable again (BH-10661)."
+  return 0
+}
+
 # --- the gate ----------------------------------------------------------------
 
 LLM_GATE_REASON=""
+# The failure class of the last unreadable spend read (BH-10661), and the class
+# file of the check in progress. Declared here for `set -u` callers.
+LLM_READ_CLASS=""; _LLM_RSF=""
 # The lane _llm_lane_resolve last resolved. Declared here so `set -u` in a
 # caller cannot trip on the first read.
 LLM_GATE_LANE=""
@@ -424,18 +547,23 @@ _llm_cap_check() {
   local lane="$1" cap="$2" st="$3" pj="$4" scope="$5" spent="" s one
   _llm_is_num "$cap" || return 0
   awk -v c="$cap" 'BEGIN{exit !(c+0 > 0)}' || return 0      # 0 = unlimited
+  _llm_rsf_open
   # One read per registered stage, summed. ANY failed read makes the whole
   # figure unknown: a partial sum compared against the cap would refuse on a
   # number nobody measured, or allow on one that is short (D12).
   for s in $(_llm_lane_stages "$lane" "$st"); do
     if ! one=$(llm_gate_spend_today "$s" "$pj" "$lane"); then
-      _llm_log "spend-$lane" "[llm-gate] $lane $scope cap \$$cap is set but the day's spend for stage $s could not be read from D1 — the call was ALLOWED (fail open). A cap that stops the fleet when the coordination DB blinks costs more than the spend it guards."
+      _llm_read_class
+      _llm_log "spend-$lane" "[llm-gate] $lane $scope cap \$$cap is set but the day's spend for stage $s could not be read from D1 — the call was ALLOWED (fail open). A cap that stops the fleet when the coordination DB blinks costs more than the spend it guards. Read failure: $LLM_READ_CLASS."
+      _llm_unreadable_alert cap-unreadable "$lane" "[llm-gate] cap-unreadable lane $lane on box $(_llm_box): $scope cap \$$cap is set but the day's spend for stage $s could not be read from D1 (read failure: $LLM_READ_CLASS). Fail open: the call was allowed (BH-10661)."
       return 1
     fi
     if [ -z "$spent" ]; then spent="$one"
     else spent=$(awk -v a="$spent" -v b="$one" 'BEGIN{print a+b}'); fi
   done
+  _llm_rsf_close
   [ -n "$spent" ] || return 1
+  _llm_read_recovered cap-unreadable "$lane"
   if awk -v s="$spent" -v c="$cap" 'BEGIN{exit !(s+0 >= c+0)}'; then
     LLM_GATE_REASON="usd-cap-day $scope spent=\$$spent cap=\$$cap"
     return 2
@@ -481,9 +609,13 @@ llm_gate_precall() {
 
   # THE RUNAWAY CEILING (BH-5526 C3), after the in-ticket return on purpose.
   if ceil=$(_llm_ceiling "$lane"); then
+    _llm_rsf_open
     if ! spent=$(_llm_lane_day_spend "$lane"); then
-      _llm_log "ceiling-spend-$lane" "[llm-gate] $lane runaway ceiling \$$ceil is set but the lane's day spend could not be read from D1 — the call was ALLOWED (fail open)."
-    elif awk -v s="$spent" -v c="$ceil" 'BEGIN{exit !(s+0 >= c+0)}'; then
+      _llm_read_class
+      _llm_log "ceiling-spend-$lane" "[llm-gate] $lane runaway ceiling \$$ceil is set but the lane's day spend could not be read from D1 — the call was ALLOWED (fail open). Read failure: $LLM_READ_CLASS."
+      _llm_unreadable_alert ceiling-unreadable "$lane" "[llm-gate] ceiling-unreadable lane $lane on box $(_llm_box): runaway ceiling \$$ceil is set but the lane's day spend could not be read from D1 (read failure: $LLM_READ_CLASS). Fail open: the call was allowed (BH-10661)."
+    elif _llm_rsf_close && _llm_read_recovered ceiling-unreadable "$lane" \
+         && awk -v s="$spent" -v c="$ceil" 'BEGIN{exit !(s+0 >= c+0)}'; then
       LLM_GATE_REASON="spend-ceiling lane=$lane spent=\$$spent ceiling=\$$ceil key=spend.ceiling.$lane.day_usd"
       _llm_ceiling_alert "$lane" "lane $lane spent=\$$spent ceiling=\$$ceil today (UTC): at or over its runaway ceiling (settings spend.ceiling.$lane.day_usd). No new ticket, build or review starts on this lane until 00:00Z; work already admitted finishes. Raise or lift: bin/jobs-client.sh setting-set spend.ceiling.$lane.day_usd <usd|off>."
       return 2

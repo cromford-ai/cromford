@@ -3,8 +3,9 @@
 # pins (BH-1134): one definition of "the configured commit author", exported to
 # every agent session, and checked before the lander pushes.
 #
-#   1. gi_resolve reads the GLOBAL config, falls back to the fleet default, and
-#      ignores a repo-local user.email an agent could have written
+#   1. gi_resolve reads THE row (HARNESS_GIT_NAME/HARNESS_GIT_EMAIL) and
+#      nothing else: not a repo-local user.email an agent could have written,
+#      not the global config (TEST-CHANGE BH-9211: it read global first)
 #   2. gi_check rc 0 on matching commits (case/space variants, a merge commit),
 #      rc 1 naming the sha on an author-only and a committer-only mismatch
 #   3. gi_check rc 3 on a ref that will not resolve — never clean
@@ -28,22 +29,27 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 export GIT_CONFIG_GLOBAL="$T/gitconfig"
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 setglobal() { : > "$GIT_CONFIG_GLOBAL"; [ -n "$1" ] && git config --global user.name "$1"; [ -n "$2" ] && git config --global user.email "$2"; return 0; }
+# TEST-CHANGE (BH-9211): the configured identity is THE row, not the global
+# config. Every section sets the row to the identity it used to put in global,
+# and a DIFFERENT global where it can, so a global read would show.
+export HARNESS_GIT_NAME="Box Owner" HARNESS_GIT_EMAIL=owner@box.test
 
 echo "== 1. gi_resolve =="
-setglobal "Box Owner" owner@box.test
+setglobal "Someone Else" else@box.test
 R="$T/r1"; git init -q "$R"; git -C "$R" config user.email noreply@anthropic.com; git -C "$R" config user.name "Claude Fable 5.1"
 ( cd "$R" && GI_NAME=; GI_EMAIL=; gi_resolve; printf '%s|%s' "$GI_NAME" "$GI_EMAIL" ) > "$T/res"
 [ "$(cat "$T/res")" = "Box Owner|owner@box.test" ] && ok \
-  || bad "1: resolve inside a repo with a poisoned LOCAL config must read the global one (got $(cat "$T/res"))"
+  || bad "1: resolve inside a repo with a poisoned LOCAL config and another GLOBAL must read the row (got $(cat "$T/res"))"
 setglobal "" ""
-( GI_NAME=; GI_EMAIL=; gi_resolve; printf '%s|%s' "$GI_NAME" "$GI_EMAIL" ) > "$T/res"
-[ "$(cat "$T/res")" = "operator|operator@example.com" ] && ok || bad "1: an empty global must fall back to operator|operator@example.com (got $(cat "$T/res"))"
+( unset HARNESS_GIT_NAME HARNESS_GIT_EMAIL; . "$DIR/bin/lib/deployment.sh" || exit 9
+  GI_NAME=; GI_EMAIL=; gi_resolve; printf '%s|%s' "$GI_NAME" "$GI_EMAIL" ) > "$T/res"
+[ "$(cat "$T/res")" = "operator|operator@example.com" ] && ok || bad "1: no row override must give the default operator|operator@example.com (got $(cat "$T/res"))"
 setglobal "" half@box.test
 ( GI_NAME=; GI_EMAIL=; gi_resolve; printf '%s|%s' "$GI_NAME" "$GI_EMAIL" ) > "$T/res"
-[ "$(cat "$T/res")" = "operator|half@box.test" ] && ok || bad "1: each half falls back on its own (got $(cat "$T/res"))"
+[ "$(cat "$T/res")" = "Box Owner|owner@box.test" ] && ok || bad "1: a global half never leaks in (got $(cat "$T/res"))"
 
 echo "== 2/3. gi_check =="
-setglobal "Box Owner" owner@box.test
+setglobal "Someone Else" else@box.test
 GI_NAME=; GI_EMAIL=; gi_resolve
 G="$T/g"; git init -q -b main "$G"
 mk() { # mk <name> <ae> <ce> <file> — one commit with the given author/committer
@@ -100,7 +106,7 @@ exec "$@"
 EOF
 printf '#!/bin/bash\necho subscription\n' > "$A/fakebin/billing-mode.sh"
 chmod +x "$A/fakebin/"*
-setglobal "Box Owner" owner@box.test
+setglobal "Someone Else" else@box.test
 WANTENV=$(printf 'GIT_AUTHOR_EMAIL=owner@box.test\nGIT_AUTHOR_NAME=Box Owner\nGIT_COMMITTER_EMAIL=owner@box.test\nGIT_COMMITTER_NAME=Box Owner')
 for pre in clean poisoned; do
   rm -f "$T/env.txt"
@@ -110,11 +116,11 @@ for pre in clean poisoned; do
     env "$@" bash "$DIR/bin/agent-call.sh" eval testproj claude-fable-5 60 "$T/ac-out.txt" "hello" >/dev/null 2>&1 )
   [ -s "$T/env.txt" ] && ok || bad "4/$pre: the runner saw no GIT_* var at all (or was never launched)"
   [ "$(cat "$T/env.txt" 2>/dev/null)" = "$WANTENV" ] && ok \
-    || bad "4/$pre: the runner must see all four GIT_* vars = the global identity (got: $(tr '\n' ';' < "$T/env.txt" 2>/dev/null))"
+    || bad "4/$pre: the runner must see all four GIT_* vars = the row (got: $(tr '\n' ';' < "$T/env.txt" 2>/dev/null))"
 done
 
 echo "== 5. the real bin/lander.sh refuses a foreign author =="
-setglobal operator lander@box.test
+setglobal "Someone Else" else@box.test
 L="$T/L"; LH="$L/h"; ORIGIN="$L/origin.git"; SEED="$L/seed"
 mkdir -p "$LH/bin/lib" "$LH/env" "$LH/flags" "$LH/logs" "$LH/state" "$LH/repos" "$L/fakebin"
 sed -e 's|^HARNESS=/root/harness$|HARNESS="${HARNESS:-/root/harness}"|' \
@@ -160,6 +166,7 @@ git clone -q "$ORIGIN" "$LH/repos/project-3"
 run_lander() {
   rm -f "$LH/state/lander/project-3-7"; : > "$LH/logs/lander.log"
   env -i PATH="$L/fakebin:/usr/bin:/bin" HOME="$L" HARNESS="$LH" GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL" \
+    HARNESS_GIT_NAME=operator HARNESS_GIT_EMAIL=lander@box.test \
     bash "$LH/bin/lander.sh" project-3 7 >"$L/out.txt" 2>&1
 }
 B7=$(git -C "$ORIGIN" rev-parse ticket/TK-7)

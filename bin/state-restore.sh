@@ -12,6 +12,18 @@
 #   list -> pull -> prove the sha256 -> extract -> decrypt env/ -> print meta
 #        -> hand the tree to bin/restore-merge.sh
 #
+# THE PROOF AND THE EXTRACTOR (BH-9267). The sha256 proof is REQUIRED: a failed
+# head-object, no stored sha256 or a malformed one is REFUSED before anything is
+# extracted. Extraction (the tree and the decrypted env/) goes through
+# bin/restore-archive.py, never plain tar: bounded bytes, entries and path
+# length (knobs STATE_RESTORE_MAX_BYTES, _MAX_FILES, _MAX_PATH; _MAX_HEADER
+# bounds a GNU long-name or pax header before it is read), no absolute
+# name, no `..`, symlinks only with a relative target inside the stage, never
+# a write through a symlink, hard links only to a file already extracted, no
+# devices or FIFOs; modes, mtimes and (as root) owners kept. It extracts into
+# <dest>/<box>/<ts>/stage and renames that to tree/ only after a clean exit,
+# so a refusal leaves no tree/ and restore-merge never runs.
+#
 # DRY RUN IS THE DEFAULT. Without --apply nothing in the live tree is written;
 # the snapshot is still pulled and extracted so the operator can read the plan
 # restore-merge prints. Outside --standby the tool NEVER deletes anything, not
@@ -78,12 +90,16 @@
 #                              own run dirs
 #
 # Exit: 0 everything asked for happened (or, --standby, already up to date). 1 refused or partly refused (not
-# configured, no backups, sha256 mismatch, wrong identity, extraction failed,
+# configured, no backups, sha256 unverified or mismatch, wrong identity,
+# extraction refused or failed, no bin/restore-archive.py,
 # destination exists, restore-merge failed, --standby on the hub / a lease
 # holder / a standby of another box). 2 usage error (including
 # --standby without a ts or --apply, or with a --dest outside $H/tmp/), --dest inside
 # --live, or no bin/restore-merge.sh next to this script.
 set -uo pipefail
+# bin/restore-archive.py runs below with -I -B (-I ignores PYTHON* env, so -B is
+# what stops bytecode); the export covers any other python call (BH-1138).
+export PYTHONDONTWRITEBYTECODE=1
 
 SELF=$(basename "$0")
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -199,6 +215,7 @@ for C in "$S3C" jq; do
 done
 if [ -n "$TSARG" ]; then
   command -v zstd >/dev/null 2>&1 || MISSING="$MISSING zstd"
+  command -v python3 >/dev/null 2>&1 || MISSING="$MISSING python3"   # bin/restore-archive.py
   if [ -n "$IDFILE" ]; then
     command -v age >/dev/null 2>&1 || MISSING="$MISSING age"
   fi
@@ -379,7 +396,7 @@ if [ -e "$OUT" ]; then
   echo "already pulled at $OUT; remove it or pass --dest"
   exit 1
 fi
-mkdir -p "$OUT/tree" 2>/dev/null || { echo "REFUSED: cannot create $OUT"; exit 1; }
+mkdir -p "$OUT" 2>/dev/null || { echo "REFUSED: cannot create $OUT"; exit 1; }
 
 # ---- pull ------------------------------------------------------------------
 TARBALL="$OUT/snapshot.tar.zst"
@@ -392,41 +409,99 @@ fi
 echo "pulled $KEY -> $TARBALL"
 
 # ---- prove it is the object that was uploaded ------------------------------
-# An empty stored sha256 is ABSENT, not a match: the one thing this must never
-# do is call a tampered or truncated tarball verified.
+# No proof, no extraction (BH-9267). bin/state-backup.sh writes the sha256 on
+# every put, so a failed head-object, an absent or empty stored value and a
+# value that is not 64 lowercase hex are each a REFUSAL here, never
+# "unverified and continue": the one thing this must never do is extract a
+# tampered or truncated tarball.
 DLSHA=$(sha256sum "$TARBALL" 2>/dev/null | cut -d' ' -f1)
 HEADJ=$(s3 head-object --bucket "$BUCKET" --key "$KEY" 2>/dev/null)
 HRC=$?
 if [ "$HRC" -ne 0 ]; then
-  echo "sha256 unverified (head-object rc=$HRC)"
-else
-  STORED=$(printf '%s' "$HEADJ" | jq -r '.Metadata.sha256 // empty' 2>/dev/null)
-  if [ -z "$STORED" ]; then
-    echo "sha256 unverified (no metadata)"
-  elif [ "$STORED" != "$DLSHA" ]; then
-    echo "REFUSED: sha256 mismatch for $KEY (stored $STORED, downloaded $DLSHA)"
-    exit 1
-  else
-    echo "sha256 ok $DLSHA"
-  fi
+  echo "REFUSED: sha256 unverified (head-object rc=$HRC) for $KEY"
+  exit 1
 fi
+STORED=$(printf '%s' "$HEADJ" | jq -r '.Metadata.sha256 // empty' 2>/dev/null)
+if [ -z "$STORED" ]; then
+  echo "REFUSED: sha256 unverified (no metadata) for $KEY"
+  exit 1
+fi
+if ! [[ "$STORED" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "REFUSED: sha256 unverified (malformed metadata) for $KEY"
+  exit 1
+fi
+if [ "$STORED" != "$DLSHA" ]; then
+  echo "REFUSED: sha256 mismatch for $KEY (stored $STORED, downloaded $DLSHA)"
+  exit 1
+fi
+echo "sha256 ok $DLSHA"
 
-# ---- extract, in two steps -------------------------------------------------
-# env.tar.age first and on its own, so the encrypted blob lands NEXT TO the
-# tree and never inside it. The member is absent from a foreign or older
-# tarball, and tar says so with rc 2; the file on disk is the answer, not the
-# rc.
-tar --zstd -xf "$TARBALL" -C "$OUT" env.tar.age 2>"$OUT/tar-env.err"
-tar --zstd -xf "$TARBALL" -C "$OUT/tree" --exclude=env.tar.age 2>"$OUT/tar-tree.err"
-TRC=$?
+# ---- the extractor's bounds (BH-9267) ----------------------------------------
+# Knobs, catalog/lanes.d/_lib.state-restore.json, settings rows
+# lib.state-restore.<env lowercased>: row > cached row > env. Resolved in a
+# SUBSHELL like bin/lib/gh-budget.sh, so lane-gate.sh never replaces a function
+# here and its fail-closed exit never stops a restore; the EXIT trap hands the
+# values back on fd 3. A scratch bin/ with no lane-gate.sh or registry resolves
+# nothing and the fallbacks below apply.
+_SR_KV=$(
+  exec 3>&1
+  [ -r "$HERE/lib/lane-gate.sh" ] || exit 0
+  HARNESS="$H"
+  # shellcheck disable=SC1091
+  . "$HERE/lib/lane-gate.sh" >/dev/null 2>&1 || exit 0
+  # shellcheck disable=SC1091
+  if [ -z "${LANE_REGISTRY:-}" ] && [ ! -r "$(_lg_registry)" ] && . "$HERE/lib/lanes-registry.sh" >/dev/null 2>&1; then
+    LANE_REGISTRY=$(lanes_json_path "$HERE/.." 2>/dev/null) && export LANE_REGISTRY
+  fi
+  trap 'for _SR_K in STATE_RESTORE_MAX_BYTES STATE_RESTORE_MAX_FILES STATE_RESTORE_MAX_PATH STATE_RESTORE_MAX_HEADER; do printf "%s\t%s\n" "$_SR_K" "${!_SR_K:-}" >&3; done' EXIT
+  lib_env_apply state-restore >/dev/null 2>&1)
+while IFS=$'\t' read -r _SR_K _SR_V; do
+  [ -n "$_SR_K" ] && [ -n "$_SR_V" ] && printf -v "$_SR_K" '%s' "$_SR_V"
+done <<<"$_SR_KV"
+MAXB="${STATE_RESTORE_MAX_BYTES:-21474836480}"  # fallback of row lib.state-restore.state_restore_max_bytes (20 GiB)
+MAXF="${STATE_RESTORE_MAX_FILES:-2000000}"      # fallback of row lib.state-restore.state_restore_max_files
+MAXP="${STATE_RESTORE_MAX_PATH:-4096}"          # fallback of row lib.state-restore.state_restore_max_path (bytes)
+MAXH="${STATE_RESTORE_MAX_HEADER:-16384}"       # fallback of row lib.state-restore.state_restore_max_header (bytes)
+# Not a positive integer ("", "abc", "0", "00"): the same fallback.
+case "$MAXB" in ''|*[!0-9]*) MAXB=21474836480 ;; *) [ "$((10#$MAXB))" -gt 0 ] || MAXB=21474836480 ;; esac
+case "$MAXF" in ''|*[!0-9]*) MAXF=2000000 ;; *) [ "$((10#$MAXF))" -gt 0 ] || MAXF=2000000 ;; esac
+case "$MAXP" in ''|*[!0-9]*) MAXP=4096 ;; *) [ "$((10#$MAXP))" -gt 0 ] || MAXP=4096 ;; esac
+case "$MAXH" in ''|*[!0-9]*) MAXH=16384 ;; *) [ "$((10#$MAXH))" -gt 0 ] || MAXH=16384 ;; esac
+XA="$HERE/restore-archive.py"
+if [ ! -f "$XA" ]; then
+  echo "REFUSED: no restore-archive.py next to this script ($XA)"
+  exit 1
+fi
+XARGS=(--max-bytes "$MAXB" --max-files "$MAXF" --max-path "$MAXP" --max-header "$MAXH")
+
+# ---- extract, into a staging dir ---------------------------------------------
+# One pass through bin/restore-archive.py: bounded bytes, entries and path
+# length; no absolute name, no `..`; symlinks only when they resolve inside the
+# stage; nothing written through a symlink; modes, mtimes and (as root) owners
+# kept. env.tar.age is split ASIDE, so the encrypted blob lands NEXT TO the
+# tree and never inside it (absent from a foreign or older tarball: the file
+# on disk is the answer). tree/ exists only after a full, valid extraction:
+# the stage is renamed to it once the extractor exited 0.
+mkdir -p "$OUT/stage" 2>/dev/null || { echo "REFUSED: cannot create $OUT/stage"; exit 1; }
+zstd -d -c < "$TARBALL" 2>"$OUT/zstd.err" \
+  | python3 -I -B "$XA" --dest "$OUT/stage" --aside env.tar.age="$OUT/env.tar.age" "${XARGS[@]}" 2>"$OUT/tar-tree.err"
+XRCS=("${PIPESTATUS[@]}")
+# The extractor's rc first: a refusal closes the pipe, and the SIGPIPE zstd
+# then takes is a consequence, not the cause.
+TRC=${XRCS[1]}
+if [ "$TRC" -eq 0 ] && [ "${XRCS[0]}" -ne 0 ]; then
+  TRC=${XRCS[0]}
+  cat "$OUT/zstd.err" >> "$OUT/tar-tree.err" 2>/dev/null
+fi
 if [ "$TRC" -ne 0 ]; then
   echo "REFUSED: tar rc=$TRC extracting $KEY ($(head -c 200 "$OUT/tar-tree.err" | tr '\n' ' '))"
   exit 1
 fi
-if [ -z "$(find "$OUT/tree" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+if [ -z "$(find "$OUT/stage" -mindepth 1 -print -quit 2>/dev/null)" ]; then
   echo "REFUSED: nothing extracted from $KEY"
   exit 1
 fi
+mv -- "$OUT/stage" "$OUT/tree" 2>/dev/null || { echo "REFUSED: cannot move $OUT/stage to $OUT/tree"; exit 1; }
 echo "extracted $KEY -> $OUT/tree"
 
 # ---- env/ ------------------------------------------------------------------
@@ -441,7 +516,8 @@ elif [ ! -f "$OUT/env.tar.age" ]; then
   echo "no env.tar.age in this snapshot"
 else
   mkdir -p "$OUT/env-stage" 2>/dev/null
-  age -d -i "$IDFILE" "$OUT/env.tar.age" 2>"$OUT/age.err" | tar -xf - -C "$OUT/env-stage" 2>"$OUT/tar-env-stage.err"
+  age -d -i "$IDFILE" "$OUT/env.tar.age" 2>"$OUT/age.err" \
+    | python3 -I -B "$XA" --dest "$OUT/env-stage" "${XARGS[@]}" 2>"$OUT/tar-env-stage.err"
   ERCS=("${PIPESTATUS[@]}")
   # Whatever a failure wrote stays in env-stage/, under the destination, never
   # under --live. Nothing is removed: a half-decrypt is evidence. Each failure

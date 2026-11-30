@@ -601,7 +601,7 @@ rescue_one() {
       say "$BN: main merge skipped: $(pr_main_merge_why "$MMN_WHY") — the PR opens on the pushed head of $BRANCH"
       rm -f "$CAND/.conflicts-with-main"
     else
-      if ! git -C "$WT" -c user.name="$HARNESS_MERGE_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" merge --no-edit origin/main >>"$CLOG" 2>&1; then
+      if ! git -C "$WT" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" merge --no-edit origin/main >>"$CLOG" 2>&1; then
         CONFLICTED=$(git -C "$WT" status --porcelain 2>/dev/null | grep -cE '^(UU|AA|DD|AU|UA)')
         git -C "$WT" merge --abort 2>/dev/null
         if [ "${CONFLICTED:-0}" -gt 0 ]; then

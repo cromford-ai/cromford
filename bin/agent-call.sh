@@ -411,11 +411,38 @@ claude_ladder() {
 # "allow", `refused_row` writes nothing, and every path below runs exactly as it
 # ran before this shipped. A gate that fails closed on its own absence would
 # take every lane in the fleet down with one bad rsync.
+#
+# _ac_gate_missing <lib-file> — a gate library is not on this box, so its stub
+# allows the call with no gate (BH-10661). One gate-missing alert per (file,
+# box, UTC day): the first claimer of the marker file raises it (state/gate-alerted/,
+# box-local, catalog/state-paths.d/10661-gate-alerted.json). The send runs in
+# the background, so it never delays the call; a failed send is one
+# logs/failovers.log line. Always rc 0.
+_ac_gate_missing() {
+  local lib="${1:-}" day box ac_gm_mark
+  day=$(date -u +%Y%m%d); box="${JOBS_BOX:-${HOSTNAME:-unknown}}"
+  ac_gm_mark="$HARNESS/state/gate-alerted/alerted-gate-missing-$lib-$day"
+  mkdir -p "$HARNESS/state/gate-alerted" 2>/dev/null
+  ( set -C; : > "$ac_gm_mark" ) 2>/dev/null || return 0
+  ( for fd in /proc/"$BASHPID"/fd/*; do
+      fd="${fd##*/}"; case "$fd" in ''|*[!0-9]*) continue ;; esac
+      [ "$fd" -gt 2 ] && eval "exec $fd>&-" 2>/dev/null
+    done
+    exec </dev/null >/dev/null 2>&1
+    [ -x "$HARNESS/bin/alert-line.sh" ] \
+      && "$HARNESS/bin/alert-line.sh" --id "gate-missing:$lib:$box:$day" --project fleet \
+           "[agent-call] gate-missing: bin/lib/$lib is not on box $box; the call ran with no $lib gate (fail open, BH-10661)." \
+      && exit 0
+    mkdir -p "$HARNESS/logs"
+    echo "$(date -u '+%FT%TZ') [fleet] agent-call gate-missing alert failed for $lib" >> "$HARNESS/logs/failovers.log"
+  ) &
+  return 0
+}
 # shellcheck source=bin/lib/llm-gate.sh
 if   [ -r "$(dirname "$0")/lib/llm-gate.sh" ]; then . "$(dirname "$0")/lib/llm-gate.sh"
 elif [ -r "$HARNESS/bin/lib/llm-gate.sh" ];    then . "$HARNESS/bin/lib/llm-gate.sh"; fi
-command -v llm_gate_precall    >/dev/null 2>&1 || llm_gate_precall()    { return 0; }
-command -v llm_gate_runner_ok  >/dev/null 2>&1 || llm_gate_runner_ok()  { return 0; }
+command -v llm_gate_precall    >/dev/null 2>&1 || llm_gate_precall()    { _ac_gate_missing llm-gate.sh; return 0; }
+command -v llm_gate_runner_ok  >/dev/null 2>&1 || llm_gate_runner_ok()  { _ac_gate_missing llm-gate.sh; return 0; }
 command -v llm_gate_refused_row >/dev/null 2>&1 || llm_gate_refused_row() { return 0; }
 # THE KILL SWITCHES AS SETTINGS ROWS (BH-2432): cliff-route-off, cliff-refuse-off,
 # context-kill-off and agent-call-ledger-off are read with `lane_switch <name>
@@ -448,8 +475,8 @@ command -v session_profile_ttl_seen >/dev/null 2>&1 || session_profile_ttl_seen(
 # shellcheck source=bin/lib/call-guard.sh
 if   [ -r "$(dirname "$0")/lib/call-guard.sh" ]; then . "$(dirname "$0")/lib/call-guard.sh"
 elif [ -r "$HARNESS/bin/lib/call-guard.sh" ];    then . "$HARNESS/bin/lib/call-guard.sh"; fi
-command -v call_guard_precall >/dev/null 2>&1 || call_guard_precall() { CG_STATE=off; return 0; }
-command -v call_guard_rung_ok >/dev/null 2>&1 || call_guard_rung_ok() { return 0; }
+command -v call_guard_precall >/dev/null 2>&1 || call_guard_precall() { _ac_gate_missing call-guard.sh; CG_STATE=off; return 0; }
+command -v call_guard_rung_ok >/dev/null 2>&1 || call_guard_rung_ok() { _ac_gate_missing call-guard.sh; return 0; }
 command -v call_guard_finish  >/dev/null 2>&1 || call_guard_finish()  { return 0; }
 # THE COMPACTION RE-CHECK (BH-9049, bin/lib/compact-recheck.sh): a SessionStart
 # hook (matcher "compact") on plan, execute and fix, gated by the row

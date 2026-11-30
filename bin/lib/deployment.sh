@@ -33,12 +33,12 @@
 : "${HARNESS_GH_OWNER:=${HARNESS_REPO%%/*}}"
 # The operator's GitHub login: PR author filters, the triage gate's self actor.
 : "${HARNESS_OPERATOR_LOGIN:=operator}"
-# The commit identity a box falls back to when it has no global git identity.
+# THE fleet commit identity (BH-9211): every pushable commit uses it (gi_git).
 : "${HARNESS_GIT_NAME:=operator}"
 : "${HARNESS_GIT_EMAIL:=operator@example.com}"
-# The committer name on the merge conductor's own merges (MC_GIT_NAME beats it).
+# Read by no commit site since BH-9211; kept for selfhost-install's env lines.
 : "${HARNESS_MERGE_GIT_NAME:=box}"
-# The harness bot's commit identity (verification-map retrofits, rebase fixups).
+# Read by no commit site since BH-9211; kept for selfhost-install's env lines.
 : "${HARNESS_BOT_GIT_NAME:=cromford}"
 : "${HARNESS_BOT_GIT_EMAIL:=harness@example.com}"
 # https://harness-jobs.<sub>.workers.dev and https://harness-locks.<sub>.workers.dev.

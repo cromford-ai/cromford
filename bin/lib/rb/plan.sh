@@ -1777,12 +1777,11 @@ PM_TERMINAL() { # PM_TERMINAL <why> <artifact> <what-the-planner-cannot-do>
 }
 # <<< plan malformed terminal
 if [ "$PG_RC" = 2 ] && [ "$PG_ENFORCE" = 1 ]; then
-  PG_WHY="$PG_UNTRACED of $PG_TASKS task(s) still untraced after one repair pass"
-  [ "$PG_TASKS" = 0 ] && PG_WHY="the plan carries no VALIDATE/SATISFIES lines at all, after one repair pass"
-  grep -q '^PLAN_SPEC_TRACE: missing$' "$BUILD/plan-gate.txt" 2>/dev/null \
-    && PG_WHY="${PG_WHY}; the spec trace is still missing ($(grep -c '^  UNTRACED: spec trace' "$BUILD/plan-gate.txt") gap(s))"
-  CR_WHY=""; command -v cr_why_note >/dev/null 2>&1 && CR_WHY=$(cr_why_note "$BUILD/plan-gate.txt")
-  [ -n "$CR_WHY" ] && PG_WHY="${PG_WHY}; $CR_WHY"
+  # The reason names the check that refused (BH-10965): the gate output says
+  # which in PLAN_REFUSED_BY, and plan-gate.sh --why writes the clause. The task
+  # counter alone said "0 of 3 task(s) still untraced" for a failure-modes gap.
+  PG_WHY=$("$HARNESS/bin/plan-gate.sh" --why "$BUILD/plan-gate.txt" 2>/dev/null)
+  [ -n "$PG_WHY" ] || PG_WHY="the plan gate refused the plan (rc 2) after one repair pass; see plan-gate.txt"
   PM_TERMINAL "$PG_WHY" "$BUILD/plan-gate.txt" "produce a traced plan"
 fi
 [ "$PG_RC" = 2 ] && echo "$(STAMP) [$PROJECT/$KEY] plan gate: $PG_UNTRACED untraced task(s) — PLAN_GATE_ENFORCE=0, executor gets an untraced plan" >> "$BUILD/pipeline.log"

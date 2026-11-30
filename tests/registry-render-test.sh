@@ -220,7 +220,7 @@ grep -q 'zz-hub-lane' "$T/e7" && ok || bad "7c the refusal does not name the lan
 # ...and declaring it, either way, renders
 printf '# @ungated a test lane\n5 * * * * /root/harness/bin/zz-hub-lane.sh >/dev/null 2>&1\n' \
   > "$T/r7/cron/lanes/615-zz-hub-lane.cron"
-"$T/r7/bin/render-cron.sh" --root "$T/r7" hub 2>/dev/null | grep -q 'zz-hub-lane' \
+grep -q 'zz-hub-lane' <<<"$("$T/r7/bin/render-cron.sh" --root "$T/r7" hub 2>/dev/null)" \
   && ok || bad "7d a declared-ungated hub lane does not render"
 
 # --- 6c. an unknown box says why -------------------------------------------

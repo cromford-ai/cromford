@@ -13,10 +13,11 @@
 #                                          — after the wake check below
 #   an entry past the TTL, tagged n-<N>    replayed, 0 requests (served `cache`)
 #   or s-<sha12>, at most                  when the wake sync ran and no
-#   GH_CACHE_EVENT_MAX_S old (or one       .wake-down exists; the sync drops a
-#   ghc_sweep_covers vouches for)          changed object's entry first
-#   a repo's pulls or issues list or       the same, but only while
-#   search/issues entry (tag <repo>~r)     ghc_sweep_covers vouches for it
+#   GH_CACHE_EVENT_MAX_S old (or one a     .wake-down exists; the sync drops a
+#   fresh prr-sweep stamp vouches for,     changed object's entry first
+#   ghc_sweep_covers)
+#   a repo's pulls or issues list or       the same, but only while a fresh
+#   search/issues entry (tag <repo>~r)     prr-sweep stamp vouches for it
 #   any other entry past the TTL           one request with If-None-Match: a
 #                                          304 replays the entry and resets its
 #                                          fetch time (served `304`); a 200
@@ -318,12 +319,14 @@ ghc_replay() {
 
 # ghc_knobs <cache dir> — GHC_TTL, GHC_GRACE and GHC_EVENT_MAX. An env value wins; then
 # <dir>/.knobs while it is younger than the lane gate's settings cache window;
-# then a resolve through lib_env_apply gh-ledger in a subshell (lane-gate.sh on
-# a half-synced bin/ ends that subshell, never this process), written to .knobs.
-# The .knobs line is `ttl grace at event_max`; a 3-field line (older code) has
-# no event_max, which reads as unset.
+# then a resolve through lib_env_apply gh-ledger and pr-record in a subshell
+# (lane-gate.sh on a half-synced bin/ ends that subshell, never this process),
+# written to .knobs. The .knobs line is `ttl grace at event_max list_max_age`;
+# a 3-field line (older code) has no event_max, which reads as unset, and a
+# 4-field line has no list_max_age. list_max_age is PR_RECORD_LIST_MAX_AGE_S,
+# the trust window ghc_list_max_age (bin/lib/gh-cache-sweep.sh) reads.
 ghc_knobs() {
-  local dir="${1:-}" t="${GH_CACHE_TTL_S:-}" g="${GH_CACHE_WAKE_GRACE_S:-}" e="${GH_CACHE_EVENT_MAX_S:-}" ft="" fg="" fa="" fe="" now win h v
+  local dir="${1:-}" t="${GH_CACHE_TTL_S:-}" g="${GH_CACHE_WAKE_GRACE_S:-}" e="${GH_CACHE_EVENT_MAX_S:-}" ft="" fg="" fa="" fe="" fl="" now win h v
   if [ -z "$t" ] || [ -z "$g" ] || [ -z "$e" ]; then
     now=$(ghc_now)
     win="${LANE_GATE_CACHE_S:-60}"   # the lane gate's own settings cache window (bin/lib/lane-gate.sh)
@@ -335,13 +338,13 @@ ghc_knobs() {
       h=$(_ghc_home) || h=""
       if [ -n "$h" ] && [ -r "$h/bin/lib/lane-gate.sh" ]; then
         v=$(
-          unset GH_CACHE_TTL_S GH_CACHE_WAKE_GRACE_S GH_CACHE_EVENT_MAX_S
+          unset GH_CACHE_TTL_S GH_CACHE_WAKE_GRACE_S GH_CACHE_EVENT_MAX_S PR_RECORD_LIST_MAX_AGE_S
           # shellcheck source=bin/lib/lane-gate.sh
-          { . "$h/bin/lib/lane-gate.sh" && command -v lib_env_apply && lib_env_apply gh-ledger; } >/dev/null 2>&1
-          printf '%s %s %s' "${GH_CACHE_TTL_S:--}" "${GH_CACHE_WAKE_GRACE_S:--}" "${GH_CACHE_EVENT_MAX_S:--}"
+          { . "$h/bin/lib/lane-gate.sh" && command -v lib_env_apply && { lib_env_apply gh-ledger; lib_env_apply pr-record; }; } >/dev/null 2>&1
+          printf '%s %s %s %s' "${GH_CACHE_TTL_S:--}" "${GH_CACHE_WAKE_GRACE_S:--}" "${GH_CACHE_EVENT_MAX_S:--}" "${PR_RECORD_LIST_MAX_AGE_S:--}"
         ) 2>/dev/null || v=""
-        read -r ft fg fe <<<"$v"
-        { printf '%s %s %s %s\n' "${ft:--}" "${fg:--}" "$now" "${fe:--}" > "$dir/.knobs.$$" && mv -f "$dir/.knobs.$$" "$dir/.knobs"; } 2>/dev/null
+        read -r ft fg fe fl <<<"$v"
+        { printf '%s %s %s %s %s\n' "${ft:--}" "${fg:--}" "$now" "${fe:--}" "${fl:--}" > "$dir/.knobs.$$" && mv -f "$dir/.knobs.$$" "$dir/.knobs"; } 2>/dev/null
         rm -f "$dir/.knobs.$$" 2>/dev/null
       fi
     fi
@@ -482,9 +485,10 @@ ghc_main() {
     elif [ "$GHC_EVENT_MAX" -gt 0 ] && [ "$age" -gt "$GHC_TTL" ] && { [[ "$tag" =~ ~(n-[0-9]+|s-[0-9a-f]+)$ ]] \
          || { [[ "$tag" =~ ^[^_].*~r$ ]] && [[ "${GHC_LPATH%%\?*}" =~ ^(repos/[^/]+/[^/]+/(pulls|issues)|search/issues)$ ]]; }; }; then
       # Past the TTL, scoped to one PR, issue or sha: the wake feed says when it
-      # changed. Serve it while the feed is healthy, up to GHC_EVENT_MAX old.
+      # changed. Serve it while the feed is healthy, up to GHC_EVENT_MAX old,
+      # or while a fresh prr-sweep stamp vouches for it (ghc_sweep_covers).
       # A repo's PR/issue list or search (tag <repo>~r, BH-9453) is served only
-      # while ghc_sweep_covers vouches for it, never on its age alone.
+      # while that stamp vouches for it, never on its age alone.
       ghc_wake_sync "$dir" "$now"; ws=$?
       if [ "$ws" = 0 ] && [ ! -e "$dir/.wake-down" ]; then
         if cp "$f" "$work/e" 2>/dev/null && ghc_read "$work/e"; then

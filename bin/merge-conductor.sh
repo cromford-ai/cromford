@@ -904,6 +904,13 @@ pr_worker() {
       fi
     fi
   fi
+  MC_RED_HOLD=""  # BH-9425: a main-red or flaky red waits WAIT_CI (mc_red_excuse), not RED_TWICE
+  if [ "$CI" = red ] && [ -z "${MC_CI_MIGRATION_GATE:-}" ]; then
+    command -v mc_red_seen_main >/dev/null 2>&1 && mc_red_seen_main "$KEY" "$HEAD"
+    if [ "$ACTIONS" = 1 ] && [ "${MC_RED_RUNG:-0}" -ge 2 ] 2>/dev/null && [ -z "$MC_RED_CONSEC" ] && command -v mc_red_excuse >/dev/null 2>&1; then
+      mc_red_excuse "$SLUG" "$KEY" "$HEAD" || true
+    fi
+  fi
   # ---- the flake ladder (BH-636) ------------------------------------------
   # A KILLED RUNNER IS NOT A CODE FAILURE, and it is not an idle head either.
   # mc_ci_state now drops `timed_out` with `cancelled`, which is right and which
@@ -1705,6 +1712,8 @@ pr_worker() {
   command -v mc_lead_req_hold >/dev/null 2>&1 && mc_lead_req_hold
   # NO QUEUE WHILE A LEAD REVIEW OF THIS HEAD IS PENDING (BH-9823): fragment bh-9823-one-verdict.sh
   command -v mc_ovh_ready_hold >/dev/null 2>&1 && mc_ovh_ready_hold
+  # NO VERDICT ROW, OR AN OPEN SELF-CHECK REFUSAL, IS NOT READY (BH-8935): fragment bh-8935-queue-clear.sh
+  command -v mc_queue_clear_hold >/dev/null 2>&1 && mc_queue_clear_hold
   # ---- the merge-queue re-entry arm (BH-636) ------------------------------
   # A head the merge queue already EJECTED is not READY, whatever the PR's own
   # checks say: the merge_group build tested main+this and went red, and

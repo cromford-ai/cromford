@@ -1,5 +1,6 @@
 #!/bin/bash
 # bin/plan-gate.sh <plan.md>
+# bin/plan-gate.sh --why <plan-gate.txt>   the PLAN_MALFORMED reason (BH-10965)
 #
 # Does every task in this plan carry its own proof and its own trace?
 #
@@ -85,7 +86,11 @@
 #         line per gap, PLAN_VERIFY_DURATIONS: <file> | unread,
 #         PLAN_VERIFY_SUITES: <n> and PLAN_VERIFY_BUDGET: ok | over | off | n/a
 #         with one "UNTRACED: verify budget — line <n>: <rule>: <excerpt>"
-#         line per hit (bin/lib/plan-verify-budget.sh), and last
+#         line per hit (bin/lib/plan-verify-budget.sh), a side check's rc 2
+#         with no failing status line as "  NOTE: <name> check returned rc 2
+#         with no finding; not counted", on rc 2 PLAN_REFUSED_BY: <names>
+#         (trace failure-modes spec-trace coverage shared-contracts
+#         outcome-replay verify-budget), and last
 #         PLAN_TRACE: ok | untraced | unavailable
 #
 # exit 0  every task block carries both lines
@@ -93,9 +98,67 @@
 #         missing one of them, or a ticket-aware check refused  (the refusal case)
 # exit 3  no plan file, or a traced plan whose tasks this parser cannot see
 set -uo pipefail
-PLAN="${1:-}"
 MAXLIST="${PLAN_GATE_MAX_LIST:-8}"
 case "$MAXLIST" in ''|*[!0-9]*) MAXLIST=8 ;; esac
+
+# ---- --why <plan-gate.txt>: the PLAN_MALFORMED reason (BH-10965) ---------------
+# Reads ONE gate output (no plan, no network) and prints one line: a clause per
+# check in `PLAN_REFUSED_BY:`, joined by "; ", after "after one repair pass, ".
+# An output written before that line existed: the names come from the failing
+# status lines and PLAN_UNTRACED > 0. Nothing named: says so. The trace clause
+# is written only when `trace` refused, so it never reads "0 of N untraced".
+# Unreadable file: nothing, rc 0. Lists are bounded by PLAN_GATE_MAX_LIST.
+_pg_items() { # _pg_items <file> <UNTRACED prefix> <sed after the prefix> <sep>
+  sed -n "s/^  UNTRACED: $2 — //p" "$1" | sed "$3" | head -n "$MAXLIST" | awk -v sep="$4" '{ s = s (NR > 1 ? sep : "") $0 } END { printf "%s", s }'
+}
+pg_why() {
+  local g="$1" names n c out="" t u lib
+  [ -n "$g" ] && [ -r "$g" ] && [ -f "$g" ] || return 0
+  if grep -q '^PLAN_REFUSED_BY:' "$g"; then
+    names=$(sed -n 's/^PLAN_REFUSED_BY:[[:space:]]*//p' "$g" | tail -n 1)
+  else
+    u=$(sed -n 's/^PLAN_UNTRACED:[[:space:]]*//p' "$g" | tail -n 1)
+    names=""
+    { case "$u" in ''|*[!0-9]*|0) false ;; esac || grep -q '^  UNTRACED: the whole plan — ' "$g"; } && names=trace
+    grep -qx 'PLAN_FAILURE_MODES: missing' "$g" && names="$names failure-modes"
+    grep -qx 'PLAN_SPEC_TRACE: missing' "$g" && names="$names spec-trace"
+    grep -qx 'PLAN_COVERAGE: short' "$g" && names="$names coverage"
+    grep -qx 'PLAN_CONTRACTS: unlisted' "$g" && names="$names shared-contracts"
+    grep -qx 'PLAN_OUTCOME_REPLAY: missing' "$g" && names="$names outcome-replay"
+    grep -qx 'PLAN_VERIFY_BUDGET: over' "$g" && names="$names verify-budget"
+  fi
+  for n in $names; do
+    case "$n" in
+      trace)
+        t=$(sed -n 's/^PLAN_TASKS:[[:space:]]*//p' "$g" | tail -n 1)
+        u=$(sed -n 's/^PLAN_UNTRACED:[[:space:]]*//p' "$g" | tail -n 1)
+        if [ "${t:-0}" = 0 ]; then c="the plan carries no VALIDATE/SATISFIES lines at all"
+        else
+          # A task label may hold " — " itself; the reason after the LAST one is
+          # what the parser appended. Side-check lines carry their own prefix.
+          c="$u of $t task(s) still untraced ($(sed -n 's/^  UNTRACED: //p' "$g" \
+            | grep -Ev '^(the whole plan|failure modes|spec trace|coverage|shared contract|outcome replay|verify budget) — ' \
+            | sed 's/^\(.*\) — .*$/\1/' | head -n "$MAXLIST" | awk '{ s = s (NR > 1 ? ", " : "") $0 } END { printf "%s", s }'))"
+        fi ;;
+      failure-modes) c="the failure modes are still incomplete ($(_pg_items "$g" 'failure modes' 's/:.*//' ', '))" ;;
+      spec-trace) c="the spec trace is still missing ($(grep -c '^  UNTRACED: spec trace — ' "$g") gap(s))" ;;
+      coverage)
+        c=""; lib="$(cd "$(dirname "$0")" && pwd)/lib/coverage-rows.sh"
+        [ -r "$lib" ] && c=$( . "$lib" >/dev/null 2>&1 && cr_why_note "$g")
+        [ -n "$c" ] || c="the coverage table is still short" ;;
+      shared-contracts) c="shared contracts still unlisted ($(_pg_items "$g" 'shared contract' 's/:.*//' ', '))" ;;
+      outcome-replay) c="the outcome replay is still missing ($(_pg_items "$g" 'outcome replay' 's/^//' '; '))" ;;
+      verify-budget) c="the Verify list is still over budget ($(grep -c '^  UNTRACED: verify budget — ' "$g") hit(s))" ;;
+      *) c="the $n check refused" ;;
+    esac
+    out="${out:+$out; }$c"
+  done
+  [ -n "$out" ] || out="the plan gate refused the plan (rc 2) and named no check; see plan-gate.txt"
+  printf 'after one repair pass, %s\n' "$out"
+}
+if [ "${1:-}" = --why ]; then pg_why "${2:-}"; exit 0; fi
+
+PLAN="${1:-}"
 
 [ -n "$PLAN" ] && [ -s "$PLAN" ] || {
   echo "PLAN_GATE_UNAVAILABLE no readable plan at ${PLAN:-<none>}"
@@ -223,6 +286,30 @@ REPORT=$(awk -v maxlist="$MAXLIST" '
 RC=$(printf '%s\n' "$REPORT" | sed -n 's/^PLAN_RC_HINT\t//p' | tail -1)
 printf '%s\n' "$REPORT" | grep -v '^PLAN_RC_HINT'
 
+# ---- which check refused (BH-10965) ---------------------------------------------
+# PG_REFUSED names every check that set rc 2, in run order; `PLAN_REFUSED_BY:`
+# prints it just before `PLAN_TRACE: untraced`, and `--why` reads it back. A
+# side check refuses only when it returned 2 AND printed its own failing status
+# line (anchored, so "short (not enforced, ...)" is not one): `pfm_check` ends in
+# awk, and an awk that dies also exits 2. Without the line it is a tool error,
+# named in a NOTE and not counted. The trace refused when the awk hint said 2.
+PG_REFUSED=""
+[ "$RC" = 2 ] && PG_REFUSED=trace
+pg_side() { # pg_side <name> <failing status line> <cmd...>
+  local name="$1" fail="$2" out rc
+  shift 2
+  out=$("$@"); rc=$?
+  [ -n "$out" ] && printf '%s\n' "$out"
+  [ "$rc" = 2 ] || return 0
+  if grep -qxF -- "$fail" <<<"$out"; then
+    PG_REFUSED="${PG_REFUSED:+$PG_REFUSED }$name"
+    [ "$RC" = 0 ] && RC=2
+  else
+    echo "  NOTE: $name check returned rc 2 with no finding; not counted"
+  fi
+  return 0
+}
+
 # ---- the failure-mode checklist (BH-5800, prompts/plan-contract.md §13) -------
 # A plan that changes bin/ or worker/ answers the six questions in
 # catalog/plan-failure-modes.tsv; bin/lib/plan-failure-modes.sh decides. A gap
@@ -230,8 +317,7 @@ printf '%s\n' "$REPORT" | grep -v '^PLAN_RC_HINT'
 # No lib on this box, or no readable catalog: no check, and the trace decides.
 PFM_LIB="$(cd "$(dirname "$0")" && pwd)/lib/plan-failure-modes.sh"
 if [ -r "$PFM_LIB" ] && . "$PFM_LIB"; then
-  pfm_check "$PLAN" "${PLAN_FAILURE_MODES_CATALOG:-$(cd "$(dirname "$0")/.." && pwd)/catalog/plan-failure-modes.tsv}"
-  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+  pg_side failure-modes "PLAN_FAILURE_MODES: missing" pfm_check "$PLAN" "${PLAN_FAILURE_MODES_CATALOG:-$(cd "$(dirname "$0")/.." && pwd)/catalog/plan-failure-modes.tsv}"
 fi
 
 # ---- the spec trace (BH-6485, prompts/plan-contract.md §17) -------------------
@@ -242,8 +328,7 @@ fi
 # output is what it was. No lib on this box: no check.
 ST_LIB="$(cd "$(dirname "$0")" && pwd)/lib/spec-trace.sh"
 if [ -n "${PLAN_GATE_TICKET:-}" ] && [ -r "$ST_LIB" ] && . "$ST_LIB"; then
-  st_plan_check "$PLAN" "$PLAN_GATE_TICKET"
-  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+  pg_side spec-trace "PLAN_SPEC_TRACE: missing" st_plan_check "$PLAN" "$PLAN_GATE_TICKET"
 fi
 
 # ---- the coverage rows (BH-9441, prompts/plan-contract.md §4) -----------------
@@ -253,8 +338,7 @@ fi
 # unset, or no lib on this box: no refusal, and the trace decides.
 CR_LIB="$(cd "$(dirname "$0")" && pwd)/lib/coverage-rows.sh"
 if [ -n "${PLAN_GATE_TICKET:-}" ] && [ -r "$CR_LIB" ] && . "$CR_LIB"; then
-  cr_plan_check "$PLAN" "$PLAN_GATE_TICKET"
-  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+  pg_side coverage "PLAN_COVERAGE: short" cr_plan_check "$PLAN" "$PLAN_GATE_TICKET"
 fi
 
 # ---- the shared contracts (BH-9498, prompts/plan-contract.md §18) -------------
@@ -267,8 +351,7 @@ SC_FILE="${PLAN_GATE_CONTRACTS:-}"
 [ -z "$SC_FILE" ] && [ -f "$(dirname "$PLAN")/shared-contracts.tsv" ] && SC_FILE="$(dirname "$PLAN")/shared-contracts.tsv"
 SC_LIB_PATH="$(cd "$(dirname "$0")" && pwd)/lib/shared-contracts.sh"
 if [ -n "$SC_FILE" ] && [ -r "$SC_LIB_PATH" ] && . "$SC_LIB_PATH"; then
-  sc_plan_check "$PLAN" "$SC_FILE"
-  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+  pg_side shared-contracts "PLAN_CONTRACTS: unlisted" sc_plan_check "$PLAN" "$SC_FILE"
 fi
 
 # ---- the outcome replay (prompts/plan-contract.md §16) ------------------------
@@ -278,8 +361,7 @@ fi
 # (rc 2, the same repair pass). No lib on this box: no check.
 PPR_LIB="$(cd "$(dirname "$0")" && pwd)/lib/perf-plan-rule.sh"
 if [ -r "$PPR_LIB" ] && . "$PPR_LIB" && command -v pt_plan_check >/dev/null 2>&1; then
-  pt_plan_check "$PLAN"
-  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+  pg_side outcome-replay "PLAN_OUTCOME_REPLAY: missing" pt_plan_check "$PLAN"
 fi
 
 # ---- the Verify budget (BH-9779) -----------------------------------------------
@@ -290,8 +372,7 @@ fi
 # (rc 2, the same repair pass). No lib on this box: no check.
 PVB_LIB="$(cd "$(dirname "$0")" && pwd)/lib/plan-verify-budget.sh"
 if [ -r "$PVB_LIB" ] && . "$PVB_LIB"; then
-  pvb_plan_check "$PLAN"
-  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+  pg_side verify-budget "PLAN_VERIFY_BUDGET: over" pvb_plan_check "$PLAN"
 fi
 
 # ---- the Shared-files report (prompts/plan-contract.md §11) -------------------
@@ -368,7 +449,8 @@ if [ -n "${PLAN_GATE_HOTSPOTS:-}" ]; then
 fi
 case "$RC" in
   0) echo "PLAN_TRACE: ok" ;;
-  2) echo "PLAN_TRACE: untraced" ;;
+  2) echo "PLAN_REFUSED_BY: ${PG_REFUSED:-none}"
+     echo "PLAN_TRACE: untraced" ;;
   3) echo "PLAN_GATE_UNAVAILABLE nothing in this plan reads as a task block"
      echo "PLAN_TRACE: unavailable" ;;
   *) echo "PLAN_GATE_UNAVAILABLE the parser reached no verdict"

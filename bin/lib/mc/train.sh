@@ -356,7 +356,7 @@ mrt_regen_settle() {
     done < <(cut -f1 "$tbl" | awk 'NF && !seen[$0]++')
     git -C "$wt" diff --cached --quiet && return 0
     git -C "$wt" -c commit.gpgsign=false \
-      -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+      -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
       commit -q -m "regenerate the repo's generated files after the rebase onto the base
 
 The rebase is a pure replay and this commit touches only paths the repo itself
@@ -408,7 +408,7 @@ mrt_rebase_pure() {
   w=$(mktemp -d "${TMPDIR:-/tmp}/mrt-rb-XXXXXX") || return 1
   if git -C "$repo" worktree add -f --detach "$w" "$head" >/dev/null 2>&1; then
     if git -C "$w" -c rebase.autoStash=false -c commit.gpgsign=false \
-         -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+         -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
          rebase "$base" >/dev/null 2>&1; then
       new=$(git -C "$w" rev-parse HEAD 2>/dev/null)
       if [ -z "$new" ] || [ "$new" = "$head" ]; then

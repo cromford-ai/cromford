@@ -519,15 +519,19 @@ line_is T18 peer-unread=1 no-local-build=1
 grep -q 'MERGED_ADVANCE_MOVED_BACK_UNKNOWN TK-837 ' "$H/logs/x-os.log" && ok || bad "T18 the log says the status history was not read"
 # T19 — the pure function: 0 = moved after, 1 = read and none, 2 = unknown
 mva() { ( . "$DIR/bin/lib/merged-advance-key-pr.sh" 2>/dev/null; printf '%s' "$2" | mka_moved_after "$1" >/dev/null; echo $? ); }
-eq "T19 a later status change: 0" "$(mva 2026-11-25T01:00:00Z '{"activities":[{"type":"status_change","createdAt":"2026-11-26T01:00:00.123Z"}]}')" 0
+b19a='{"activities":[{"type":"status_change","createdAt":"2026-11-26T01:00:00.123Z"}]}'
+eq "T19 a later status change: 0" "$(mva 2026-11-25T01:00:00Z "$b19a")" 0
 eq "T19 an empty list: 1" "$(mva 2026-11-25T01:00:00Z '{"activities":[]}')" 1
-eq "T19 the list under .ticket: 1" "$(mva 2026-11-25T01:00:00Z '{"ticket":{"activities":[{"type":"status_change","createdAt":"2026-11-20T01:00:00Z"}]}}')" 1
-eq "T19 the list under .activity (the other board shape): 0" "$(mva 2026-11-25T01:00:00Z '{"activity":[{"type":"status_change","createdAt":"2026-11-26T01:00:00Z"}]}')" 0
+b19c='{"ticket":{"activities":[{"type":"status_change","createdAt":"2026-11-20T01:00:00Z"}]}}'
+eq "T19 the list under .ticket: 1" "$(mva 2026-11-25T01:00:00Z "$b19c")" 1
+b19d='{"activity":[{"type":"status_change","createdAt":"2026-11-26T01:00:00Z"}]}'
+eq "T19 the list under .activity (the other board shape): 0" "$(mva 2026-11-25T01:00:00Z "$b19d")" 0
 eq "T19 the list under .ticket.activity: 1" "$(mva 2026-11-25T01:00:00Z '{"ticket":{"activity":[]}}')" 1
 eq "T19 no list: 2" "$(mva 2026-11-25T01:00:00Z '{"status":"todo"}')" 2
 eq "T19 a list that is not an array: 2" "$(mva 2026-11-25T01:00:00Z '{"activities":"x"}')" 2
 eq "T19 merged_at not a time: 2" "$(mva soon '{"activities":[]}')" 2
-eq "T19 a status change with a time not read: 2" "$(mva 2026-11-25T01:00:00Z '{"activities":[{"type":"status_change","createdAt":"yesterday"}]}')" 2
+b19i='{"activities":[{"type":"status_change","createdAt":"yesterday"}]}'
+eq "T19 a status change with a time not read: 2" "$(mva 2026-11-25T01:00:00Z "$b19i")" 2
 eq "T19 a body that is not JSON: 2" "$(mva 2026-11-25T01:00:00Z 'oops')" 2
 
 # Z

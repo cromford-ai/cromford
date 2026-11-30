@@ -45,6 +45,12 @@
 # that defines its own set before this file loads keeps it. Git, the jobs
 # ledger, the settings rows and the project lease are never seams.
 
+# BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
+# Missing, gi_git is undefined and the commit fails: nothing is pushed under
+# another identity.
+# shellcheck source=bin/lib/git-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+
 ML_KIND=migration-lane
 # A correctness bound, not a knob: _gh_rest_list (bin/lib/gh-rest-list.sh)
 # stops at page 10 with per_page=100, so it never returns more than 1000 rows.
@@ -348,8 +354,9 @@ ml_build_batch() {
   mkdir -p "$(dirname "$ML_WT")"
   git -C "$REPO" worktree add -q --detach "$ML_WT" refs/remotes/origin/main >/dev/null 2>&1 \
     || { ml_log "batch worktree could not be created, no batch"; return 1; }
-  git -C "$ML_WT" config user.name "harness migration lane"
-  git -C "$ML_WT" config user.email "migration-lane@harness.invalid"
+  gi_resolve 2>/dev/null || { GI_NAME=""; GI_EMAIL=""; }
+  git -C "$ML_WT" config user.name "$GI_NAME"
+  git -C "$ML_WT" config user.email "$GI_EMAIL"
   while IFS=$'\t' read -r first n head f; do
     if git -C "$ML_WT" merge -q --no-ff --no-edit -m "migration batch $ML_ID: #$n" "$head" >/dev/null 2>&1; then
       printf '%s\t%s\t%s\n' "$n" "$head" "$f" >> "$ML_TMP/members.tsv"

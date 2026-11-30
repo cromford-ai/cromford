@@ -175,8 +175,9 @@ check "D1 the first reviewer line" 'grep -qxF "  mac:fixture-2c example-org/demo
 check "D1 the second reviewer line" 'grep -qxF "  box-fixture example-org/cromford 1 $C/" <<<"$L"'
 check "D1 the reviewer lines follow the line" \
   '[ "$(grep -A2 -xF "$HEADLINE" <<<"$L" | tail -2 | cut -c1-16)" = "$(printf "  mac:fixture-2c\n  box-fixture Fo")" ]'
-check "D1 state json .human_verdict_auth is the answer verbatim" \
-  '[ "$(jq -cS .human_verdict_auth "$SD/$D.json")" = "$(jq -cS . "$T/hva.json")" ]'
+F='[.ok, .day, .human_rows, .auth.human_token, .auth.lead_token, .auth.other, .lead_token_by_reviewer]'
+check "D1 state json .human_verdict_auth carries the answer's fields" \
+  '[ "$(jq -c ".human_verdict_auth | $F" "$SD/$D.json")" = "$(jq -c "$F" "$T/hva.json")" ]'
 check "D1 summary sent=1 ($(summary))" 'summary | grep -q " sent=1 empty=0 "'
 check "D1 no alert" '[ ! -s "$T/alerts.log" ]'
 

@@ -3712,8 +3712,7 @@ br_enqueue_fresh() {
     br_nokey_alert "$p" "$rkey" "$url" "$rec"
     return 2
   fi
-  meta=$(jq -nc --argjson d 0 --argjson x 0 --arg s "-r$((n+1))" --arg w "$note" \
-    '{deferrals:$d,deaths:$x,branch_suffix:$s,blocked_resolver:$w}' 2>/dev/null)
+  meta=$(jq -nc --argjson d 0 --argjson x 0 --arg s "-r$((n+1))" --arg w "$note" --arg u "$url" '{deferrals:$d,deaths:$x,branch_suffix:$s,blocked_resolver:$w} + ([$u | capture("^https://github\\.com/[^/]+/[^/]+/pull/(?<n>[0-9]+)$")? | {supersedes_pr:(.n|tonumber)}] | first // {})' 2>/dev/null)   # BH-10730: supersedes_pr = the PR this rebuild replaces; the pool's wide open-PR gate skips that one PR
   if br_pool_routed "$p"; then
     if ! command -v queue_put >/dev/null 2>&1; then
       BR_ENQUEUE_WHY="no jobs client on this box"
@@ -4399,6 +4398,7 @@ br_rebuild_fresh() {
   br_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
   # IS THE TICKET ALREADY DONE ON THE BOARD (BH-4438)? Same place, same reason.
   br_board_done_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
+  command -v bopg_open_pr_gate >/dev/null 2>&1 && ! bopg_open_pr_gate "$p" "$rkey" "$reason" "$url" "$tkey" && return 0   # BH-10730: an open PR for the key, from any harness
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" rebuilds)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" rebuild rebuilds)
   # HOW MANY REBUILDS THIS TICKET IS WORTH is the shape's answer (BH-579): three
@@ -4655,6 +4655,7 @@ br_rebuild_retry() {
   fi
   br_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
   br_board_done_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
+  command -v bopg_open_pr_gate >/dev/null 2>&1 && ! bopg_open_pr_gate "$p" "$rkey" "$reason" "$url" "$tkey" && return 0   # BH-10730: an open PR for the key, from any harness
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" rebuilds); k=$(br_num "$st" enqueue_failures)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" rebuild rebuilds)
   cap=$(br_jobs_count "$st")

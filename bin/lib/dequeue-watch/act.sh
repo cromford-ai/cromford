@@ -48,13 +48,21 @@
 #               warn per process
 #       would   act mode 0, WOULD_<ACTION> logged
 #       owned   another row owns (pr, head, class), or the takeover failed
-#       unread  the fix-round count, the solo-try list or the claim could not
-#               be read
+#       unread  the fix-round count, the solo-try list, the requeue count
+#               (BH-10651) or the claim could not be read
+#       deferred  a requeue inside DEQUEUE_WATCH_REQUEUE_BACKOFF_S, or another
+#               lane holds the custody row (BH-10651): nothing claimed, the
+#               next tick tries again
 #       bad-input  rc 1
+#     BH-10651: every requeue (plain or solo) passes the requeue cap first
+#     (requeue-cap.sh, sourced below). Past DEQUEUE_WATCH_REQUEUE_MAX it is
+#     claimed as a hold and dead-lettered: custody next_action=dead_letter and
+#     one alert dequeue-dead:<slug>#<n>.
 #   dqw_mainred_recheck <P> <slug>
 #     Every waiting main-red-wait row of <slug> whose main has gone green gets
 #     its requeue (verdict=MERGE* in the row note) or lead request, on the SAME
-#     row. No new claim.
+#     row. No new claim. The requeue passes the requeue cap (ticket=<KEY> in
+#     the row note, BH-10651); a row note with no ticket= is not bounded.
 #   dqw_watchdog <P> <slug> <num> <head> <age_s> <url> [class]
 #     Pages once when a dequeued head has no non-failed action row after
 #     DEQUEUE_WATCH_UNOWNED_MIN minutes; resolves the page once a row owns it.
@@ -74,6 +82,8 @@
 #   DEQUEUE_WATCH_FIX_ROUNDS   2   fix rounds per (pr, class) before a hold
 #   DEQUEUE_WATCH_HOLD_CLASSES ""  classes that always hold (comma/space list)
 #   DEQUEUE_WATCH_UNOWNED_MIN  30  watchdog window in minutes
+#   DEQUEUE_WATCH_REQUEUE_MAX  3   requeues per PR across heads; 0 = no bound
+#   DEQUEUE_WATCH_REQUEUE_BACKOFF_S 600  seconds between two requeues of a PR
 #
 # Every read that fails (claim, count, list) is "do nothing this tick", never
 # "no rows" (D9). `done` is set only after the side effect answered.
@@ -86,6 +96,7 @@
 # (BH-3835). If it did not load, _dqw_ticket logs that and resolves no ticket.
 
 . "$(dirname "${BASH_SOURCE[0]}")/../ticket-branch.sh" 2>/dev/null || true
+. "$(dirname "${BASH_SOURCE[0]}")/requeue-cap.sh" 2>/dev/null || true
 
 _dqw_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 
@@ -136,7 +147,9 @@ dqw_act() {
   [ "$#" -eq 7 ] || { _dqw_log "act: usage: dqw_act <P> <slug> <num> <url> <head> <class> <ctx-json> (got $# args)"; return 1; }
   local P="$1" slug="$2" num="$3" url="$4" head="$5" class="$6" ctx="$7"
   local verdict action reason="" n cap act ans claimed row_action row_note want
-  local has_attr attr run solo="" tried kind np=""
+  local has_attr attr run solo="" tried kind np="" tkey="" rq=""
+  # BH-10651: _dqw_requeue reads these (dynamic scope) to write the count.
+  local DQW_RQ_P="$P" DQW_RQ_KEY="" DQW_RQ_N=""
   printf '%s' "$ctx" | jq -e 'type == "object"' >/dev/null 2>&1 \
     || { _dqw_log "act: $slug#$num ctx is not a JSON object, nothing claimed"; return 1; }
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { _dqw_log "act: $slug#$num head '$head' is not a 40-hex sha, nothing claimed"; return 1; }
@@ -213,6 +226,32 @@ dqw_act() {
     fi
   fi
 
+  case "$action" in requeue|main-red-wait) tkey=$(_dqw_ticket "$(printf '%s' "$ctx" | jq -r '.head_ref // ""')") ;; esac
+
+  # BH-10651: the requeue cap, before any claim, so a deferral never spends
+  # the (pr, head, class) claim. An unreadable count is not 0 (D9).
+  if [ "$action" = requeue ]; then
+    if ! declare -F dqw_rq_gate >/dev/null; then
+      _dqw_log "act: $slug#$num ${head:0:12} $class requeue-cap.sh not loaded, nothing claimed this tick"
+      DQW_A_CLASS="$class" DQW_A_OUTCOME=unread
+      return 0
+    fi
+    read -r rq n <<<"$(dqw_rq_gate "$P" "$slug" "$num" "$head" "$tkey" "$verdict")"
+    case "$rq" in
+      backoff|held)
+        [ "$rq" = backoff ] && _dqw_log "act: $slug#$num ${head:0:12} $class requeue backoff ($n of $(dqw_rq_max))"
+        DQW_A_CLASS="$class" DQW_A_OUTCOME=deferred
+        return 0 ;;
+      cap)  action=hold; reason="dead-letter: $n requeues spent"; solo="" ;;
+      dead) action=hold; reason="dead-letter (already)"; solo="" ;;
+      go)   DQW_RQ_KEY="$tkey" DQW_RQ_N="$n" ;;
+      unbounded) ;;
+      *) _dqw_log "act: $slug#$num ${head:0:12} $class requeue gate answered '${rq:-nothing}', nothing claimed this tick"
+         DQW_A_CLASS="$class" DQW_A_OUTCOME=unread
+         return 0 ;;
+    esac
+  fi
+
   # Code fallback 1 (BH-9557); the row is lane.dequeue-watch.dequeue_watch_act.
   act="${DEQUEUE_WATCH_ACT:-1}"
   case "$act" in 0|1) ;; *) _dqw_log "act: DEQUEUE_WATCH_ACT='$act' is not 0 or 1, observing only"; act=0 ;; esac
@@ -264,6 +303,7 @@ dqw_act() {
     fi
   fi
   if [ "$act" != 1 ]; then
+    case "$rq" in cap|dead) kind=dead-letter ;; esac
     _dqw_log "act: $slug#$num ${head:0:12} $class WOULD_$(printf '%s' "$kind" | tr '[:lower:]-' '[:upper:]_')${reason:+ ($reason)}"
     DQW_A_OUTCOME=would
     return 0
@@ -280,9 +320,13 @@ dqw_act() {
       else _dqw_requeue "$slug" "$num" "$url" "$head" "$class" "$suite" "$wf" ""
       fi ;;
     lead-request)  _dqw_lead "$slug" "$num" "$head" "$class" "run ${run_url:-unknown}" "" ;;
-    main-red-wait) _dqw_set "$slug" "$num" "$head" "$class" waiting "" "verdict=${verdict:-none}" ;;
+    main-red-wait) _dqw_set "$slug" "$num" "$head" "$class" waiting "" "verdict=${verdict:-none}${tkey:+ ticket=$tkey}" ;;
     fix-round)     _dqw_fix "$P" "$slug" "$num" "$url" "$head" "$class" "$ctx" "$np" ;;
-    hold)          _dqw_hold "$P" "$slug" "$num" "$url" "$head" "$class" "$ctx" "$reason" "$np" ;;
+    hold)
+      case "$rq" in
+        cap|dead) dqw_rq_deadletter "$P" "$slug" "$num" "$url" "$head" "$class" "$tkey" "$rq" "$n" "$np" ;;
+        *)        _dqw_hold "$P" "$slug" "$num" "$url" "$head" "$class" "$ctx" "$reason" "$np" ;;
+      esac ;;
   esac
   return 0
 }
@@ -291,6 +335,10 @@ dqw_act() {
 # Conductor mark first, then the one requeue. Never retried on that head.
 # A note prefix (BH-9557: `solo run=<id>`) leads every note this writes, so the
 # solo try stays readable on the row after the requeue answered.
+# BH-10651: when the caller's requeue gate said `go`, DQW_RQ_KEY/DQW_RQ_N/
+# DQW_RQ_P (the caller's locals) name the custody row. The count is written
+# after the conductor mark check and before the conductor record and the
+# requeue: a count that is not written is no requeue.
 _dqw_requeue() {
   local slug="$1" num="$2" url="$3" head="$4" class="$5" suites="$6" wf="$7" sa="$8" np="${9:+$9: }" s out rc
   if ! declare -F mc_requeue_mergify >/dev/null || ! declare -F mc_requeued_mark >/dev/null \
@@ -301,6 +349,13 @@ _dqw_requeue() {
   if [ -n "$(mc_requeued_mark "$slug#$num" "$head" 2>/dev/null)" ]; then
     _dqw_set "$slug" "$num" "$head" "$class" "done" "" "${np}already requeued by the conductor" "$sa"
     return 0
+  fi
+  if [ -n "${DQW_RQ_KEY:-}" ]; then
+    dqw_rq_spend "${DQW_RQ_P:-}" "$DQW_RQ_KEY" "$num" "$head" "${DQW_RQ_N:-0}"; rc=$?
+    if [ "$rc" != 0 ]; then
+      _dqw_set "$slug" "$num" "$head" "$class" failed "" "${np}requeue count could not be written (rc $rc)" "$sa"
+      return 0
+    fi
   fi
   if [ "$class" = flake ]; then
     local -
@@ -491,7 +546,8 @@ _dqw_hold() {
 dqw_mainred_recheck() {
   local h; h=$(_dqw_root)
   [ -n "$h" ] || return 1
-  local P="$1" slug="$2" list rows pr head note verdict url
+  local P="$1" slug="$2" list rows pr head note verdict url tkey rq n
+  local DQW_RQ_P="$P" DQW_RQ_KEY DQW_RQ_N
   if ! list=$(dqw_actions_list "$slug" "" "" main-red main-red-wait waiting 2>/dev/null) \
      || ! rows=$(printf '%s' "$list" | jq -ce '.rows | if type == "array" then . else error("x") end' 2>/dev/null); then
     _dqw_log "recheck: $slug main-red-wait rows unreadable, nothing rechecked"
@@ -505,7 +561,23 @@ dqw_mainred_recheck() {
     url="https://github.com/$slug/pull/$pr"
     verdict=$(printf '%s' "$note" | sed -n 's/.*verdict=\([A-Z-]*\).*/\1/p')
     if _dqw_standing "$verdict"; then
-      _dqw_requeue "$slug" "$pr" "$url" "$head" main-red "" "" requeue
+      # BH-10651: the requeue cap, keyed by ticket=<KEY> from the row note.
+      DQW_RQ_KEY="" DQW_RQ_N=""
+      tkey=$(printf '%s' "$note" | sed -n 's/.*ticket=\([A-Za-z0-9._-]*\).*/\1/p')
+      if [ -z "$tkey" ]; then
+        _dqw_log "recheck: $slug#$pr ${head:0:12} no ticket in the row note, requeue cap not applied"
+        rq=unbounded n=0
+      elif ! declare -F dqw_rq_gate >/dev/null; then
+        rq=unread n=0
+      else
+        read -r rq n <<<"$(dqw_rq_gate "$P" "$slug" "$pr" "$head" "$tkey" "$verdict")"
+      fi
+      case "$rq" in
+        go) DQW_RQ_KEY="$tkey" DQW_RQ_N="$n"; _dqw_requeue "$slug" "$pr" "$url" "$head" main-red "" "" requeue ;;
+        unbounded) _dqw_requeue "$slug" "$pr" "$url" "$head" main-red "" "" requeue ;;
+        cap|dead) dqw_rq_deadletter "$P" "$slug" "$pr" "$url" "$head" main-red "$tkey" "$rq" "$n" ;;
+        *) _dqw_log "recheck: $slug#$pr ${head:0:12} requeue ${rq:-unread} (${n:-0}), left waiting" ;;
+      esac
     else
       _dqw_lead "$slug" "$pr" "$head" main-red "main is green again" lead-request
     fi

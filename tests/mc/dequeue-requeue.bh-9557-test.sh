@@ -91,6 +91,11 @@ mc_label_add() { echo "mc_label_add $*" >> "$CALLS"; return "${STUB_LABEL_RC:-0}
 fix_round_enqueue() { echo "fix_round_enqueue $*" >> "$CALLS"; echo '{"id":"job-77","status":"queued"}'; }
 metric_flake() { echo "metric_flake $*" >> "$CALLS"; }
 nh_fingerprint() { echo abcdef0123456789; }
+# BH-10651: a requeue reads and writes the custody count first. No row, and the
+# write is taken, so every requeue here is the first requeue of its PR. The cap
+# itself is pinned by tests/mc/dequeue-requeue-cap.bh-10651-test.sh.
+custody_row() { return 2; }
+custody_claim() { echo '{"ok":true}'; }
 
 HEAD=0123456789abcdef0123456789abcdef01234567
 SLUG=example-org/cromford

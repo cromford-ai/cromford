@@ -200,6 +200,44 @@ pulls, checks the sha256 against the stored metadata, extracts, decrypts `env/`
 if you gave it an identity, prints the box's old crontab and checkout head, and
 then hands the extracted tree to [`bin/restore-merge.sh`](../bin/restore-merge.sh).
 
+**The sha256 proof is required (BH-9267).** `bin/state-backup.sh` stores the
+sha256 on every upload, so a restore without it is refused, rc 1, before one
+byte is extracted:
+
+```
+REFUSED: sha256 unverified (head-object rc=<n>) for <key>
+REFUSED: sha256 unverified (no metadata) for <key>
+REFUSED: sha256 unverified (malformed metadata) for <key>
+REFUSED: sha256 mismatch for <key> (stored <sha>, downloaded <sha>)
+```
+
+**The extractor (BH-9267).** The tarball and the decrypted `env/` go through
+[`bin/restore-archive.py`](../bin/restore-archive.py), never plain `tar`. It
+extracts into `<dest>/<box>/<ts>/stage/` and renames that to `tree/` only when
+it exits 0, so a refused archive leaves no `tree/` and the merge never runs.
+Its rules:
+
+- Bounds, each a knob (settings row `lib.state-restore.<env lowercased>`,
+  registry `catalog/lanes.d/_lib.state-restore.json`): `STATE_RESTORE_MAX_BYTES`
+  (total file bytes, default 20 GiB), `STATE_RESTORE_MAX_FILES` (entries,
+  default 2,000,000), `STATE_RESTORE_MAX_PATH` (name or link target bytes,
+  default 4096). A refusal names the knob to raise. A GNU long-name or pax
+  header over `STATE_RESTORE_MAX_HEADER` bytes (default 16384) is refused
+  before it is read into memory.
+- Refused: an absolute name, a `..` component, a character or block device, a
+  FIFO, and a member whose parent is a symlink. It never writes through a
+  symlink. `..foo` and a leading `./` are fine.
+- Symlinks are kept when the target is relative and resolves inside the
+  stage (the orchestrator's `bin/lib/*/module-map.sh -> ../module-map.sh`).
+  An absolute target such as `/etc`, or one that leaves the stage, directly or
+  through a chain of links, is refused.
+- A hard link must name a regular file the same run already extracted.
+- Modes and mtimes are kept (setuid and setgid are dropped). Owners are kept
+  when it runs as root, as GNU tar does.
+
+A refusal reads `REFUSED: tar rc=1 extracting <key> (restore-archive: REFUSED
+<member>: <reason>)`. A stream it cannot read is `tar rc=2`.
+
 **Dry run is the default.** Nothing in the live tree is written without
 `--apply`.
 
@@ -265,9 +303,10 @@ rm -rf /root/harness/tmp/state-restore/<box>/<ts>
 That directory holds a decrypted `env/`. Remove it when you are done.
 
 **Exit codes.** `0` everything asked for happened. `1` refused or partly
-refused — not configured, no backups for that box, sha256 mismatch, wrong
-identity, extraction failed, destination exists, or the merge reported a
-failure. `2` usage error, a `--dest` inside `--live` (extracting a snapshot over
+refused — not configured, no backups for that box, sha256 unverified or
+mismatch, wrong identity, extraction refused or failed (an archive over a bound,
+an escape, a device; no `bin/restore-archive.py` next to the script),
+destination exists, or the merge reported a failure. `2` usage error, a `--dest` inside `--live` (extracting a snapshot over
 live content is the wipe again, one directory deeper — the one exception is
 `<live>/tmp`, which is where the default lands and which the backup never reads
 from), or no `bin/restore-merge.sh` next to the script.

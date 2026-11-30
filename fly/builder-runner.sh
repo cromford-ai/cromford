@@ -337,13 +337,18 @@ load_env() {
   # run-build's pull/commit/push work exactly as on a watcher box.
   if [ -n "${GH_TOKEN:-}" ]; then
     gh auth setup-git >/dev/null 2>&1 || true
-    # BH-4080: the fallback identity is the deployment defaults home's, on the
-    # synced volume like every other lib this runner reads.
-    # shellcheck source=bin/lib/deployment.sh
-    . "${HARNESS_DEPLOYMENT_FILE-$HARNESS/bin/lib/deployment.sh}" 2>/dev/null \
-      || echo "builder-runner: no $HARNESS/bin/lib/deployment.sh — a missing git identity stays unset" >&2
-    [ -z "${HARNESS_GIT_NAME:-}" ]  || git config --global user.name  >/dev/null 2>&1 || git config --global user.name  "$HARNESS_GIT_NAME"
-    [ -z "${HARNESS_GIT_EMAIL:-}" ] || git config --global user.email >/dev/null 2>&1 || git config --global user.email "$HARNESS_GIT_EMAIL"
+    # >>> git identity (BH-9211)
+    # THE row (HARNESS_GIT_NAME/HARNESS_GIT_EMAIL, bin/lib/git-identity.sh via
+    # deployment.sh) is written into global config, over whatever the image set:
+    # a preset `Cromford CI <harness@cromford.ci>` used to survive the
+    # old "only if unset" write, and Vercel refused every deploy of its commits.
+    # shellcheck source=bin/lib/git-identity.sh
+    if . "$HARNESS/bin/lib/git-identity.sh" 2>/dev/null; then
+      gi_force_global || true
+    else
+      echo "builder-runner: no $HARNESS/bin/lib/git-identity.sh — commit identity not pinned" >&2
+    fi
+    # <<< git identity (BH-9211)
   fi
   live_git_credentials
 }

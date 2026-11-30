@@ -10,7 +10,7 @@
 #   P1-P4   pcf_sig_line / pcf_parse round-trip; no line and malformed lines
 #           (39 hex, uppercase, empty tree) parse as no signature (N8, N9).
 #   D1-D4, N1-N10  the decision table through the fragment's real sig-file
-#           I/O (config/fly-pool.d/3350-bh-9778-cap-forward.sh), with the
+#           I/O (config/fly-pool.d/3360-bh-9778-cap-forward.sh), with the
 #           ALERTS.log line counted.
 #   RT2     the .cap-sigs TSV: pruned to POOL_CAP_SIG_KEEP rows and
 #           POOL_CAP_SIG_RETAIN_DAYS, the rows parse back; an old file of
@@ -37,7 +37,7 @@ command -v jq >/dev/null || { echo "jq missing — skipping"; exit 0; }
 command -v git >/dev/null || { echo "git missing — skipping"; exit 0; }
 export HOME="$T/home"; mkdir -p "$HOME"
 PCF="$DIR/bin/lib/pool-cap-forward.sh"
-FRAG="$DIR/config/fly-pool.d/3350-bh-9778-cap-forward.sh"
+FRAG="$DIR/config/fly-pool.d/3360-bh-9778-cap-forward.sh"
 T1=1111111111111111111111111111111111111111
 T2=2222222222222222222222222222222222222222
 

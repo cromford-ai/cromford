@@ -8,7 +8,8 @@
 # merge died "Committer identity unknown", mc_rebase returned rc 4, and the
 # alert said "a clone or credential problem" on 5 project-6 PRs.
 #   1   scratch clone, empty HOME, no global or system config: the merge lands,
-#       committed as ${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}; MC_GIT_* wins.
+#       committed as the fleet row, $HARNESS_GIT_NAME <$HARNESS_GIT_EMAIL>;
+#       a set MC_GIT_* is ignored (TEST-CHANGE BH-9211: MC_GIT_* used to win).
 #   1b  same env, an add/add conflict mc_resolve_conflicts resolves: the
 #       resolved-merge commit lands too.
 #   2   round trip: a real rc-4 fetch failure, written by the real mc_log, read
@@ -43,7 +44,7 @@ export HOME="$T/emptyhome"; mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true
 unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL \
-      MC_GIT_NAME MC_GIT_EMAIL HARNESS_MERGE_GIT_NAME HARNESS_GIT_EMAIL
+      MC_GIT_NAME MC_GIT_EMAIL HARNESS_MERGE_GIT_NAME HARNESS_GIT_NAME HARNESS_GIT_EMAIL
 export HARNESS="$T/lib-h"
 mkdir -p "$HARNESS/logs" "$HARNESS/state" "$HARNESS/locks" "$HARNESS/flags" "$HARNESS/builds"
 # shellcheck source=/dev/null
@@ -52,7 +53,8 @@ mc_init
 : > "$MC_LOG"
 # No hub clone for any slug: every call takes the scratch-clone path.
 export MC_REPOS="$T/no-repos"; mkdir -p "$MC_REPOS"
-WANT_ID="$HARNESS_MERGE_GIT_NAME <$HARNESS_GIT_EMAIL>"
+# TEST-CHANGE (BH-9211): the merge identity is THE row, HARNESS_GIT_NAME.
+WANT_ID="$HARNESS_GIT_NAME <$HARNESS_GIT_EMAIL>"
 [ "$WANT_ID" != " <>" ] && ok || bad "fixture: deployment.sh gave no merge identity"
 
 # logmark — the line count of $MC_LOG now (0 when missing): the same mark the
@@ -103,11 +105,12 @@ git -C "$ORIGIN" merge-base --is-ancestor main ticket/x && ok || bad "(1) main m
 [ -d "$HARNESS/tmp/conductor/o_s1/.git" ] && ok || bad "(1) the scratch-clone path must be the one that ran"
 grep -q 'Committer identity unknown' "$MC_LOG" && bad "(1) the log must not say 'Committer identity unknown': $(grep -F "$U1" "$MC_LOG")" || ok
 [ "$(committer ticket/x)" = "$WANT_ID" ] && ok || bad "(1) the merge must be committed as '$WANT_ID', got '$(committer ticket/x)'"
-# MC_GIT_NAME/MC_GIT_EMAIL beat the deployment defaults.
+# TEST-CHANGE (BH-9211): a set MC_GIT_NAME/MC_GIT_EMAIL no longer reaches the
+# commit. The committer is still the row.
 mk_origin s1c
 OUT=$(MC_GIT_NAME=x MC_GIT_EMAIL=x@y mc_rebase o/s1c demo-os ticket/x "$BR_HEAD" https://github.com/o/s1c/pull/12); RC=$?
-[ "$RC" = 0 ] && [ "$(committer ticket/x)" = "x <x@y>" ] && ok \
-  || bad "(1) MC_GIT_NAME/MC_GIT_EMAIL must set the committer: rc $RC, '$(committer ticket/x)'"
+[ "$RC" = 0 ] && [ "$(committer ticket/x)" = "$WANT_ID" ] && ok \
+  || bad "(1) with MC_GIT_NAME/MC_GIT_EMAIL set the committer must still be '$WANT_ID': rc $RC, '$(committer ticket/x)'"
 
 # ── 1b. the resolved-merge commit, same env ────────────────────────────────
 mk_origin s1b generated

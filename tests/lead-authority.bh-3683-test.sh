@@ -325,6 +325,12 @@ OUTC=$(enq); RC=$?
 [ "$RC" = 3 ] && [ "$(statuses)" = 0 ] && ! grep -q -- '/labels' <<<"$(ghlog)" && grep -q 'lead authority could not be decided' <<<"$OUTC" && ok \
   || bad "C3 an undecidable authority = rc 3, no label, no status (rc $RC, out $OUTC)"
 reset
+# TEST-CHANGE BH-8935: no PR is cleared for the queue with no verdict row of
+# any kind, so the C5 PR carries the builder's record APPROVE (the shape every
+# harness-built PR has). The assert is unchanged.
+mkdir -p "$H/builds/bh3683-c5-BH-7-1"
+printf 'PR_CREATED https://github.com/%s/pull/7\n' "$IN" > "$H/builds/bh3683-c5-BH-7-1/RESULT"
+printf 'TIER: 2\nVERDICT: APPROVE\n' > "$H/builds/bh3683-c5-BH-7-1/review.md"
 OUTC=$(enq)
 ghlog | grep -- "/statuses/$HEAD" | grep -q -- '-f state=success' && ok || bad "C5 an unprotected in-scope PR still gets the conductor's status: $OUTC"
 

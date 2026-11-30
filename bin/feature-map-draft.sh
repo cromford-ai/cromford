@@ -61,6 +61,10 @@ done
 # settings row for FEATURE_MAP_DRAFT_ENABLED when one exists. AGENT_CALL_LANE
 # names that lane to llm-gate.sh, which reads its three LLM_* knobs.
 export AGENT_CALL_LANE=feature-map-draft
+# BH-9211: the draft commit is pushed, so it carries THE row (gi_git).
+# Missing, gi_git is undefined and the commit fails (no push).
+# shellcheck source=lib/git-identity.sh
+. "$BIN/lib/git-identity.sh" 2>/dev/null || true
 . "${HARNESS:-/root/harness}/bin/lib/lane-gate.sh" 2>/dev/null || true
 command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit feature-map-draft
 command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    feature-map-draft
@@ -234,7 +238,7 @@ $tpl
   local paths=(docs/verification-map)
   [ "$fresh" = wired ] && paths+=(.github/workflows/verification-map-freshness.yml)
   git -C "$wt" add -A -- "${paths[@]}" || { die 1 "$p: cannot stage ${paths[*]} on $BRANCH"; return 1; }
-  git -C "$wt" -c user.name=feature-map-draft -c user.email=harness@box \
+  gi_git -C "$wt" \
     commit -q -m "docs(verification-map): draft map for $p (BH-2005)" -- "${paths[@]}" >/dev/null 2>&1 \
     || { die 1 "$p: commit on $BRANCH failed"; return 1; }
   git -C "$wt" push -q -u origin "$BRANCH" >/dev/null 2>&1 \

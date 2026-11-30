@@ -1,0 +1,66 @@
+      # The mark BEFORE the write, like every other attempt in this lane: a
+      # requeue we tried and could not finish must not be tried again every five
+      # minutes, and a crash between the two costs this head its one re-entry
+      # rather than an unbounded loop.
+      mc_requeued_record "$KEY" "$HEAD"
+      RQERR=$(mc_requeue_mergify "$SLUG" "$URL" "$HEAD"); RQRC=$?
+      case "$RQRC" in
+        0|2) STATE=QUEUED; WHY="requeued on ${HEAD:0:8} after a flake ejection"
+             command -v mc_fbh_clear >/dev/null 2>&1 && mc_fbh_clear "$KEY" "$HEAD" bystander
+             mc_attempt_clear crdequeue "$KEY" "$HEAD" 2>/dev/null   # BH-2275: back in after a cleared CR
+             mc_log "REQUEUED $KEY $HEAD — dequeued label off, $MC_MERGIFY_LABEL back on, Mergify acknowledged; its batch build decides from here"
+             command -v mclc_put >/dev/null 2>&1 && mclc_put in_queue "$P" "$SLUG" "$BR" "$NUM" "$HEAD" "requeued on ${HEAD:0:8} after a flake ejection"
+             fr_requeue_note "$SLUG" "$NUM" "$KEY" "$HEAD" ;;
+        3)   STATE=WAIT_CI; WHY="requeued on ${HEAD:0:8}, awaiting Mergify's witness"
+             mc_log "REQUEUE_UNWITNESSED $KEY $HEAD — ${RQERR:-Mergify acknowledged nothing}. The row waits; it is NOT merged directly"
+             fr_requeue_note "$SLUG" "$NUM" "$KEY" "$HEAD" ;;
+        *)   STATE=WAIT_CI; WHY="$EJWHY"
+             mc_log "REQUEUE_FAILED $KEY $HEAD — ${RQERR:-the requeue was refused}; the row keeps its ejection and a later tick tries again" ;;
+      esac
+    fi
+  fi
+  # A HUMAN PARK ON A GREEN, REVIEWED HEAD SAYS SO ON THE PR (BH-3456). The
+  # likely project-5#3414 path: a classifier park the self-enqueue then skips
+  # as gate `conductor`, silently. Every tick; mc_hold_comment dedupes.
+  if [ "$STATE" = BLOCKED_HUMAN ] && [ "$CI" = green ] && [ "$REVIEWED" = "$HEAD" ] && command -v mc_hold_comment >/dev/null 2>&1; then
+    case "$WHY" in tightened*) HCK=tightened ;; provenance*) HCK=provenance ;; iron-law*) HCK=iron-law ;; *) HCK="" ;; esac
+    [ -n "$HCK" ] && mc_hold_comment "$KEY" "$HEAD" "$HCK" "$WHY"
+  fi
+  # ---- a failed batch follows its patch (BH-8186) --------------------------
+  # A READY head that carries the patch of a head Mergify dequeued for a failed
+  # batch is not enqueued (mc_fbh_apply, the BH-8186 fragment).
+  if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && command -v mc_fbh_apply >/dev/null 2>&1; then
+    mc_fbh_apply || true
+  fi
+  # ---- a stale Mergify dequeue on a freshly approved head (BH-3480) -------
+  # Our merge-queue label plus a row that was QUEUED last tick reads as "in the
+  # queue" (mc_mergify_inqueue) even after Mergify dequeued the PR, and a plain
+  # `@mergifyio queue` does nothing on a dequeued PR. sdq_arm reads Mergify's
+  # payload and requeues ONCE per head when a verdict newer than the dequeue
+  # binds it, on BH-636's requeue mark and tick budget. Only for a labelled PR
+  # Mergify is not visibly holding (no queued/checking label), so a queued PR
+  # costs no read. MC_QUEUE_REENTRY=0 switches it off with the BH-636 arm.
+  if [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && [ "${CRHOLD:-0}" = 0 ] \
+     && [ "${MC_QUEUE_REENTRY:-1}" != 0 ] && [ "${PSTATE:-}" = OPEN ] \
+     && { [ "$STATE" = READY ] || [ "$STATE" = QUEUED ]; } \
+     && grep -qE "(^|,)$MC_MERGIFY_LABEL(,|\$)" <<<"${RAWLBL:-}" \
+     && ! grep -qE '(^|,)(queued|checking)(,|$)' <<<"${RAWLBL:-}" \
+     && command -v sdq_arm >/dev/null 2>&1; then
+    sdq_arm
+  fi
+  # ---- a hotfix PR with migration SQL needs its proof first (BH-370.2) ----
+  # A migration PR is always tier 2 — bin/run-build.sh forces TIER=2 on any diff
+  # matching `migrations?/|\.sql$`, so its own gated tier-1 merge never lands one
+  # and this lane is the only merger left. THIS is therefore the gate that
+  # decides whether unapplied SQL reaches main. It sits
+  # above the `case "$STATE"` below, which is where both writes live — the
+  # merge-queue label add and the degraded `gh pr merge` — so a hotfix whose SQL
+  # nobody has applied cannot take either exit.
+  #
+  # It only READS. bin/hotfix-migrate.sh posts the proof; nothing here runs it.
+  # The hold is not sticky either: the row is re-derived every tick, so the tick
+  # after the stage posts an accepted proof takes the ordinary READY path.
+  if [ "$STATE" = READY ] && hotfix_pr_is "${RAWLBL:-}" "${REC:-}"; then
+    HP=$(mc_hotfix_proof "$SLUG" "$NUM" "${RAWLBL:-}" "${REC:-}" "${P:-}")
+    case "$HP" in
+      ok|n/a) ;;

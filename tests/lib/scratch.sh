@@ -71,6 +71,12 @@ unset HARNESS H HARNESS_CHECKOUT HARNESS_ENV_DIR
 # A shell that exports the live lock service must not reach it from a suite; a
 # suite that drives a fake lock service sets both after sourcing this.
 unset LOCKS_URL LOCKS_TOKEN
+# BH-10647: bin/fly-pool.sh claims the ticket custody lease before a spawn, and
+# a jobs endpoint that does not answer the custody routes stops the spawn (the
+# custody fail rule). A suite's fake jobs endpoint has no custody route, so the
+# pool's custody gate is off in every suite; tests/ticket-lease-pool.bh-10647-test.sh
+# turns it on and drives the real custody routes.
+export POOL_CUSTODY_CLAIM=0
 # BH-3223: a pool machine's build env carries HARNESS_SECRET and COST_ROWS_BOX,
 # and an UNSET JOBS_URL falls back to the live worker (bin/lib/jobs/req.sh), so
 # every stub-runner cost row a suite made landed in prod cost_rows. EMPTY is the
@@ -397,4 +403,14 @@ scratch_install_closure() {
       || { echo "scratch_install_closure: cannot copy $f to $dest" >&2; return 1; }
     printf '%s\n' "$f"
   done <<< "$list"
+  # BH-10695: every closure also gets bin/lib/std/*.sh, so a lane that reaches
+  # std through a dynamic or indirect source needs no hand-written lib list.
+  for f in "$repo"/bin/lib/std/*.sh; do
+    [ -f "$f" ] || continue
+    f="bin/lib/std/${f##*/}"
+    [ -e "$dest/$f" ] || [ -L "$dest/$f" ] && continue
+    mkdir -p "$dest/bin/lib/std" && cp -p "$repo/$f" "$dest/$f" \
+      || { echo "scratch_install_closure: cannot copy $f to $dest" >&2; return 1; }
+    printf '%s\n' "$f"
+  done
 }

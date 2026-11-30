@@ -74,6 +74,12 @@
 # trailer per move. mc_rebase reads that trailer and does NOT rebind the
 # approval (rc 5): a renumber writes lines no reviewer read.
 
+# BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
+# Missing, gi_git is undefined and the commit fails: nothing is pushed under
+# another identity.
+# shellcheck source=bin/lib/git-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+
 # _mnr_knob <name> <project> — the env value, else the project row, else the
 # bare row, else empty. Always rc 0.
 _mnr_knob() {
@@ -548,10 +554,7 @@ _mnr_apply() {
   # the worktree, and that link must never ride into the commit.
   git -C "$wt" add -u -- . >/dev/null 2>&1 || { echo "git add failed"; return 1; }
   local short; short=$(git -C "$wt" rev-parse --short=8 "$base" 2>/dev/null)
-  local -a id=()
-  [ -n "${MC_GIT_NAME:-${HARNESS_MERGE_GIT_NAME:-}}" ] && id+=(-c "user.name=${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}")
-  [ -n "${MC_GIT_EMAIL:-${HARNESS_GIT_EMAIL:-}}" ] && id+=(-c "user.email=${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}")
-  git -C "$wt" ${id[@]+"${id[@]}"} -c commit.gpgsign=false commit -q --no-verify \
+  gi_git -C "$wt" -c commit.gpgsign=false commit -q --no-verify \
       -m "BH-7365: renumber migration(s) past ${base#origin/} $short" -m "${tr%$'\n'}" >/dev/null 2>&1 \
     || { echo "the renumber commit failed"; return 1; }
   for o in "${!newpath[@]}"; do

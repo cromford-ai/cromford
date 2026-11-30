@@ -1,0 +1,6 @@
+# source: assumed — the line shapes the BH-9540 plan session recorded from gh api --allow-escape-sequences repos/example-org/cromford/actions/jobs/130019395421/logs (filtered by '--- tests/| rc=|FAIL|not ok|location:|##\[error\]'); the execute sandbox denied api.github.com on 2026-11-28, so the bytes are not refetched
+2026-11-15T08:01:10.1000000Z --- tests/alerts-claims.bh-1071-test.sh rc=0 6s
+2026-11-15T08:01:22.1000000Z   FAIL: A1 sil_text plan is not the ticket block
+2026-11-15T08:01:22.2000000Z --- tests/stage-iron-laws.bh-6557-test.sh rc=1 12s
+2026-11-15T08:01:30.1000000Z --- tests/lanes-registry-test.sh rc=0 8s
+2026-11-15T08:09:00.1000000Z ##[error]shard 5/18: 1 of 69 tests failed

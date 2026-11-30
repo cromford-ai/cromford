@@ -710,8 +710,10 @@ _PHR_V=""; _PHR_BATCHED=0; _PHR_RETRIES=0; _PHR_RETRY_OK=0; _PHR_RETRY_OFF=0; _P
 # with a case: a third value would have to be parsed everywhere it is read.
 declare -A _POOL_PR_NUM=() _POOL_PR_URL=()
 # The repo's open-PR list, read once per tick for the parent-done check
-# (BH-6671): compact [{ref,title}], its read state (ok | u), and y/n/u per key.
-_POOL_OPEN_LIST=""; _POOL_OPEN_LIST_ST=""
+# (BH-6671) and the wide self gate (BH-10730): [{ref,title,number,url,owner}],
+# its read state (ok | u), and y/n/u per key. _POOL_PR_REF is the head ref of
+# the last pool_pr_other_for_key hit.
+_POOL_OPEN_LIST=""; _POOL_OPEN_LIST_ST=""; _POOL_PR_REF=""; _POOL_OPEN_LIST_NOREAD=""
 declare -A _POOL_PR_ANY_CACHE=()
 # <<< gh default auth
 # WHICH CREDENTIAL CAN SEE A REPO (BH-765). The reap gate below used to read
@@ -1140,21 +1142,14 @@ pool_tick_budget_spent() {
   [ "$b" -gt 0 ] && [ $(( $(date +%s) - ${POOL_TICK_T0:-$(date +%s)} )) -ge "$b" ]
 }
 
-# pr_open_for_key_any_rest <key> -> rc 0 if an open PR belongs to <key>, 1 if
-# none, 2 if unreadable (BH-6671). pr_exists_for_key_rest reads head= exactly,
-# so a re-run PR on `ticket/bh-6518-r2` (#6647) was "no open PR" and the pool
-# released BH-6501 while its parent was open. This reads the open-PR list (paged,
-# once per tick) and matches a head ref `ticket/<key>` or `ticket/<key>-r<N>`
-# (the grammar of bin/lib/ticket-branch.sh; `-<N>` split children and `-local`
-# are other branches) or a title that starts `<KEY>:`. Only the parent-done
-# check asks it: the self open-PR gate keeps the exact read, because the rebuild
-# ladder opens a `-r<N>` re-plan while the PARKED PR it replaces stays open.
-# Ten full pages with no short one is a capped read, not "none": rc 2.
-pr_open_for_key_any_rest() {
-  local key="${1:-}" k K _p _out _code _body _n _hit
-  [ -n "$key" ] && [ -n "$POOL_SLUG" ] || return 2
-  [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || return 2
-  case "${_POOL_PR_ANY_CACHE[$key]:-}" in y) return 0 ;; n) return 1 ;; u) return 2 ;; esac
+# pool_open_list_load -> rc 0 when _POOL_OPEN_LIST holds this repo's whole
+# open-PR list, rc 1 when it could not be read. Read once per tick (paged, ten
+# pages at most), unless pool_pr_bulk_read already handed it over. Rows are
+# {ref, title, number, url, owner}, forks included. Ten full pages with no short one
+# is a capped read, not a complete list: rc 1.
+pool_open_list_load() {
+  local _p _out _code _body _n
+  [ -n "$POOL_SLUG" ] || return 1
   if [ -z "$_POOL_OPEN_LIST_ST" ]; then
     _POOL_OPEN_LIST="[]"; _POOL_OPEN_LIST_ST=u
     for _p in 1 2 3 4 5 6 7 8 9 10; do
@@ -1164,11 +1159,77 @@ pr_open_for_key_any_rest() {
       _n=$(jq -r 'if type == "array" then length else empty end' 2>/dev/null <<<"$_body")
       case "$_n" in ''|*[!0-9]*) break ;; esac
       _POOL_OPEN_LIST=$(jq -c --argjson acc "$_POOL_OPEN_LIST" \
-        '$acc + [.[] | {ref: (.head.ref // ""), title: (.title // "")}]' 2>/dev/null <<<"$_body") || break
+        '$acc + [.[] | {ref: (.head.ref // ""), title: (.title // ""), number: (.number // null), url: (.html_url // ""), owner: (.head.repo.owner.login // "")}]' 2>/dev/null <<<"$_body") || break
       [ "$_n" -lt 100 ] && { _POOL_OPEN_LIST_ST=ok; break; }
     done
   fi
-  [ "$_POOL_OPEN_LIST_ST" = ok ] || { _POOL_PR_ANY_CACHE[$key]=u; return 2; }
+  [ "$_POOL_OPEN_LIST_ST" = ok ]
+}
+
+# pool_pr_other_for_key <key> <job-file> -> rc 0 when an open PR on a branch of
+# <key> exists that the exact head= read did not see (BH-10730), rc 1 when none
+# or the check does not apply, rc 2 when the open-PR list is unreadable, rc 3
+# when this tick's bulk listing was off or failed (_POOL_OPEN_LIST_NOREAD; its
+# one `PR bulk read: off` line already says why, so no list is read). On rc 0
+# _POOL_PR_NUM[<key>], _POOL_PR_URL[<key>] and _POOL_PR_REF name the first hit.
+# project-3 TK-934: the Mac's PR #2402 on `ticket/TK-934-r4` was open, the exact
+# read of `ticket/TK-934` answered none, and the pool spent a machine on it.
+# A ref belongs to <key> under the merge conductor's grammar (to_pr_identity in
+# bin/lib/ticket-ownership.sh): `ticket/<key>`, `-r<n>`, `-mac`, `-local` and any
+# other `-<letter...>` suffix; a split child (`-<digit>`, `.<digit>`) and
+# `ticket/<key><digit>` are other tickets. Head ref only: a title that names
+# the key is no hit. Only this repo's own branches, as in the exact read's
+# head=<owner>:<branch>: a fork PR is no hit. Two PRs are never a hit:
+#   - the PR a rebuild row supersedes (`supersedes_pr` in the job file, written
+#     by br_enqueue_fresh): the CI and stale re-plans enqueue beside their
+#     parked PR on purpose. A rebuild row with no `supersedes_pr` (queued before
+#     this check) keeps the exact read only: rc 1.
+#   - the stack-foreign stop draft the exact read set aside (BH-9598,
+#     _POOL_PR_STOP), when that array exists.
+pool_pr_other_for_key() {
+  local key="${1:-}" jf="${2:-}" K rb sp stop="" hit
+  _POOL_PR_REF=""
+  [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || return 1
+  rb=$(jq -r '.rebuild // false' "$jf" 2>/dev/null)
+  sp=$(jq -r '.supersedes_pr // "" | tostring' "$jf" 2>/dev/null)
+  case "$sp" in *[!0-9]*) sp="" ;; esac
+  [ "$rb" = true ] && [ -z "$sp" ] && return 1
+  if declare -p _POOL_PR_STOP >/dev/null 2>&1 && [ "${_POOL_PR_STOP[$key]:-}" = 1 ]; then
+    stop="${_POOL_PR_NUM[$key]:-}"
+  fi
+  if [ "$_POOL_OPEN_LIST_ST" != ok ] && [ -n "${_POOL_OPEN_LIST_NOREAD:-}" ]; then return 3; fi
+  pool_open_list_load || return 2
+  K=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
+  hit=$(jq -c --arg K "$K" --arg sp "$sp" --arg st "$stop" --arg o "${POOL_SLUG%%/*}" '
+    def tid: (.ref // "" | ascii_upcase) as $r
+      | if ($r | startswith("TICKET/")) then
+          ([$r[7:] | capture("^(?<k>[A-Z][A-Z0-9]*-[0-9]+)(?<c>(?:[.-][0-9]+)*)(?:-|$)")] | first) as $m
+          | if $m == null then "" else $m.k + ($m.c | gsub("\\."; "-")) end
+        else "" end;
+    first(.[] | select((.owner // "" | ascii_downcase) == ($o | ascii_downcase)) | select(tid == $K)
+              | select(((.number // "") | tostring) as $n | $n != "" and $n != $sp and $n != $st)) // empty' \
+    2>/dev/null <<<"$_POOL_OPEN_LIST") || return 2
+  [ -n "$hit" ] || return 1
+  _POOL_PR_NUM[$key]=$(jq -r '.number' <<<"$hit")
+  _POOL_PR_URL[$key]=$(jq -r '.url // ""' <<<"$hit")
+  _POOL_PR_REF=$(jq -r '.ref' <<<"$hit")
+  return 0
+}
+
+# pr_open_for_key_any_rest <key> -> rc 0 if an open PR belongs to <key>, 1 if
+# none, 2 if unreadable (BH-6671). pr_exists_for_key_rest reads head= exactly,
+# so a re-run PR on `ticket/bh-6518-r2` (#6647) was "no open PR" and the pool
+# released BH-6501 while its parent was open. This reads the open-PR list (paged,
+# once per tick) and matches a head ref `ticket/<key>` or `ticket/<key>-r<N>`
+# (the grammar of bin/lib/ticket-branch.sh; `-<N>` split children and `-local`
+# are other branches) or a title that starts `<KEY>:`. Only the parent-done
+# check asks it. The self open-PR gate asks pool_pr_other_for_key (BH-10730).
+pr_open_for_key_any_rest() {
+  local key="${1:-}" k K _hit
+  [ -n "$key" ] && [ -n "$POOL_SLUG" ] || return 2
+  [[ "$key" =~ ^[A-Za-z][A-Za-z0-9]*-[0-9]+$ ]] || return 2
+  case "${_POOL_PR_ANY_CACHE[$key]:-}" in y) return 0 ;; n) return 1 ;; u) return 2 ;; esac
+  pool_open_list_load || { _POOL_PR_ANY_CACHE[$key]=u; return 2; }
   k=$(printf '%s' "$key" | tr '[:upper:]' '[:lower:]')
   K=$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')
   _hit=$(jq -r --arg k "$k" --arg K "$K" \
@@ -1308,10 +1369,11 @@ pool_pr_bulk_read() {
       [ -n "$ref" ] && _PBR_OPEN[$ref]="$num|$url"
     done <<<"$_rows"
     # The same pages are the open-PR list pr_open_for_key_any_rest (BH-6671)
-    # reads once per tick: every PR, forks included, as {ref, title}. Handed
+    # reads once per tick: every PR, forks included, as {ref, title, number,
+    # url, owner} (the wide self gate, BH-10730, names the PR it finds). Handed
     # over only from a complete listing, so that function reads no second copy
     # (tests/pool-after-rn-branch.bh-6671-test.sh R8: one list read per tick).
-    acc=$(jq -c --argjson acc "$acc" '$acc + [.[] | {ref: (.head.ref // ""), title: (.title // "")}]' 2>/dev/null <<<"$_body") \
+    acc=$(jq -c --argjson acc "$acc" '$acc + [.[] | {ref: (.head.ref // ""), title: (.title // ""), number: (.number // null), url: (.html_url // ""), owner: (.head.repo.owner.login // "")}]' 2>/dev/null <<<"$_body") \
       || { _PBR_WHY="page $page body is not readable"; return 1; }
     _PBR_N=$((_PBR_N + _len)); _PBR_PAGES=$page
     if [ "$_len" -lt 100 ]; then
@@ -1331,14 +1393,18 @@ pool_pr_bulk_read() {
 # pool_pr_bulk_prime — once per tick, before the row walk. One line in the log.
 pool_pr_bulk_prime() {
   local files=() jf k br e keys=0
-  [ "${POOL_PR_BULK:-1}" = 0 ] && { say "PR bulk read: off (POOL_PR_BULK=0)"; return 0; }
+  # _POOL_OPEN_LIST_NOREAD (BH-10730): this tick's listing was turned off or was
+  # tried and failed, so the wide self gate reads no copy of its own. Rows are
+  # decided in background workers that cannot share a cache, and each would
+  # read up to 10 pages again.
+  [ "${POOL_PR_BULK:-1}" = 0 ] && { _POOL_OPEN_LIST_NOREAD="POOL_PR_BULK=0"; say "PR bulk read: off (POOL_PR_BULK=0)"; return 0; }
   for jf in "$QDIR"/*.json; do
     [ -e "$jf" ] || continue
     case "$jf" in *.failed.json) ;; *) files+=("$jf") ;; esac
   done
   [ "${#files[@]}" -ge 2 ] || { say "PR bulk read: off (fewer than 2 queued rows)"; return 0; }
   pool_gates_applicable || { say "PR bulk read: off (PR gate not applicable)"; return 0; }
-  pool_pr_bulk_read || { say "PR bulk read: off ($_PBR_WHY)"; return 0; }
+  pool_pr_bulk_read || { _POOL_OPEN_LIST_NOREAD="$_PBR_WHY"; say "PR bulk read: off ($_PBR_WHY)"; return 0; }
   while read -r k; do
     [ -n "$k" ] || continue
     br=$(pool_key_branch "$k"); e="${_PBR_OPEN[$br]:-}"
@@ -1947,11 +2013,12 @@ pool_terminal_noted() {
 # <<< terminal skip noted (BH-5006)
 
 pool_pr_comment_once() {
-  local key="${1:-}" ticket="${2:-}" br owner sentinel body num url ref rc=1
+  local key="${1:-}" ticket="${2:-}" brarg="${3:-}" br owner sentinel body num url ref rc=1
   [ -n "$ticket" ] && [ -n "$POOL_SLUG" ] || return 1
   sentinel="$(pool_terminal_path "$key")"; sentinel="${sentinel%.terminal}.pr-noted"
   [ -f "$sentinel" ] && return 0
-  br=$(pool_key_branch "$key")
+  # The branch to name: the wide gate's hit (BH-10730) passes its own ref.
+  br="${brarg:-$(pool_key_branch "$key")}"
   owner="${POOL_SLUG%%/*}"
   num="${_POOL_PR_NUM[$key]:-}"; url="${_POOL_PR_URL[$key]:-}"
   if [ -n "$num" ]; then ref="#$num"; else ref="an open pull request"; fi
@@ -2340,7 +2407,7 @@ pool_sibling_stack() {
 }
 
 pool_spawn_decision() {
-  local JF="${1:-}" KEY="${2:-}" TICKET="${3:-}" v _pr_rc _psd_sentinel _psd_ss _psd_ssrc _psd_t0 _psd_sb _psd_sgrc
+  local JF="${1:-}" KEY="${2:-}" TICKET="${3:-}" v _pr_rc _pr_ref _pr_why _psd_sentinel _psd_ss _psd_ssrc _psd_t0 _psd_sb _psd_sgrc
   # 0. A REBASE ROW IS NOT A TICKET, AND ALL FOUR GATES BELOW READ IT AS ONE
   # (review round 1, BLOCK-1). bin/merge-conductor.sh enqueues its pool rebases
   # as `RB-<pr>-<head8>` rows whose ticket_id is the PR NUMBER
@@ -2460,6 +2527,8 @@ pool_spawn_decision() {
     }
     # The ticket lock needs no GitHub, so it is asked here too (BH-10141).
     if command -v pool_ticket_lock_gate >/dev/null 2>&1; then pool_ticket_lock_gate "$KEY" || return 1; fi
+    # Ticket custody (BH-10647): after the lock. config/fly-pool.d/3250-bh-10647-custody-claim.sh.
+    if command -v pool_lease_gate >/dev/null 2>&1; then pool_lease_gate "$KEY" || return 1; fi
     return 0
   fi
   # 0b. A ROW WAITING ON A NAMED BLOCKER (BH-5967): held with no machine until
@@ -2538,9 +2607,27 @@ pool_spawn_decision() {
   # 2. Existing open PR for this branch: comment once and park the queue file.
   pr_exists_for_key_rest "$KEY"
   _pr_rc=$?
+  _pr_ref=""
+  if [ "$_pr_rc" -eq 1 ]; then
+    # 2b. AN OPEN PR ON ANOTHER BRANCH OF THE KEY (BH-10730): `ticket/<key>-r4`
+    # from another harness, `-mac`, `-local`. Same exit as the exact hit. An
+    # unreadable list fails OPEN: the exact read above already answered.
+    pool_pr_other_for_key "$KEY" "$JF"
+    case $? in
+      0) _pr_ref="$_POOL_PR_REF"; _pr_rc=0 ;;
+      2) say "$KEY: wide PR check unreadable — spawning as before" ;;
+      # 3: the bulk listing was off or failed this tick; its line says why.
+    esac
+  fi
   if [ "$_pr_rc" -eq 0 ]; then
-    say "skipping $KEY: open PR exists"
-    pool_pr_comment_once "$KEY" "$TICKET"
+    if [ -n "$_pr_ref" ]; then
+      say "SKIP $KEY open PR #${_POOL_PR_NUM[$KEY]} ($_pr_ref)"
+      _pr_why="$_pr_ref (#${_POOL_PR_NUM[$KEY]})"
+    else
+      say "skipping $KEY: open PR exists"
+      _pr_why="ticket/$(printf '%s' "$KEY" | tr '[:upper:]' '[:lower:]')"
+    fi
+    pool_pr_comment_once "$KEY" "$TICKET" "$_pr_ref"
     # THE LEDGER ROW CLOSES WITH THE QUEUE FILE (review round 2, Important-3).
     # Deleting the file while the row stayed `claimed` left the two views of one
     # row disagreeing: the ledger watchdog eventually requeues the abandoned
@@ -2548,7 +2635,7 @@ pool_spawn_decision() {
     # with the reason is the honest state — the build did not happen and will
     # not until that PR is merged or closed — and bin/blocked-resolver.sh, which
     # reads failed rows, can say so on the ticket.
-    QROW failed "$KEY" "an open PR already exists for ticket/$(printf '%s' "$KEY" | tr '[:upper:]' '[:lower:]') — no build started"
+    QROW failed "$KEY" "an open PR already exists for $_pr_why — no build started"
     rm -f "$JF"
     return 1
   elif [ "$_pr_rc" -eq 2 ]; then
@@ -2646,5 +2733,9 @@ pool_spawn_decision() {
   # SKIP line and the row stays queued; an outage spawns. LAST on purpose: a
   # held, capped or refused row takes no lease. bin/lib/pool-ticket-lock.sh.
   if command -v pool_ticket_lock_gate >/dev/null 2>&1; then pool_ticket_lock_gate "$KEY" || return 1; fi
+  # 7. Ticket custody (BH-10647): LAST, so a held, capped or refused row takes
+  # no lease. A held lease (a Mac session, triage) is a LEASE_HELD line and the
+  # row stays queued. config/fly-pool.d/3250-bh-10647-custody-claim.sh.
+  if command -v pool_lease_gate >/dev/null 2>&1; then pool_lease_gate "$KEY" || return 1; fi
   return 0
 }

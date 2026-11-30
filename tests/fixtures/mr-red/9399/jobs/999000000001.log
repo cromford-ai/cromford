@@ -1,0 +1,2 @@
+# source: assumed — a log of a CANCELLED check run (near miss): the pool never reads it, because it reads only failure and timed_out runs
+2026-11-15T08:03:00.1000000Z --- tests/cancelled-run-only.bh-9540-test.sh rc=1 3s

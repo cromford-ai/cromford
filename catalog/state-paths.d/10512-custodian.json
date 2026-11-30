@@ -1,0 +1,3 @@
+[
+    {"path": "custodian", "class": "cache", "authority": "the custodian lane bin/custodian.sh (BH-10512)", "note": "state/custodian/: marks/<project>-<KEY> (the file fallback of the comment mark `custody-return <project> <KEY>`; the ledgers row kind commented is the record, bin/lib/comment-mark.sh) and tick.lock (one tick at a time). A mark is removed after the custody row settles. Losing it costs nothing while the ledger row reads. Machine-local, never carried"}
+]

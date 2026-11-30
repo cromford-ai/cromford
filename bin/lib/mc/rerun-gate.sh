@@ -30,6 +30,10 @@
 #   known-flake    only when the CALLER passes `known-flake:<names>` (the flake
 #                  ledger, bin/lib/flaky.sh, names every failing test as a flake
 #                  on other heads). Visible in the log line. ONE re-run.
+#   main-red       only when the CALLER passes `main-red:<workflow>` (the
+#                  BH-9425 excuse gate: the default branch failed the same
+#                  workflow at that time). A deterministic red becomes main-red.
+#                  ONE re-run, under the same once-claim.
 #   artifact       a failed step downloads or unpacks the artifact an earlier
 #                  job made (CRG_ARTIFACT_STEP_RE: "Unpack the build",
 #                  actions/download-artifact, ...). An expired artifact never
@@ -71,7 +75,7 @@
 # head, caller, class, attempt, reason. CRG_WHY carries the reason for the
 # caller's own log.
 #
-# crg_check <owner/repo> <run-id> <head-sha> [caller] [known-flake:<names>]
+# crg_check <owner/repo> <run-id> <head-sha> [caller] [known-flake:<names>|main-red:<workflow>]
 #   rc 0  allowed: the once-claim is taken; send the re-run now.
 #   rc 1  refused: send nothing, now or later on this head.
 #   rc 2  wait: not yet; nothing claimed; ask again on the next tick.
@@ -216,7 +220,7 @@ _crg_mode() {
 }
 
 crg_check() {
-  local slug="${1:-}" id="${2:-}" head="${3:-}" who="${4:-}" flake="${5:-}" t="" rc=0 line
+  local slug="${1:-}" id="${2:-}" head="${3:-}" who="${4:-}" hint="${5:-}" t="" rc=0 line
   CRG_CLASS=""; CRG_WHY=""; CRG_ATTEMPT=""; CRG_STRANDED=0
   if ! [[ "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || ! [[ "$id" =~ ^[0-9]+$ ]] || ! [[ "$head" =~ ^[0-9a-f]{7,40}$ ]]; then
     CRG_CLASS=bad-args; CRG_WHY="not a repo, a run id and a head sha ('$slug', '$id', '${head:0:12}')"
@@ -237,12 +241,15 @@ crg_check() {
   if [ "$(_crg_mode "$slug")" = off ] && [ "$CRG_CLASS" != once ] && [ "$CRG_CLASS" != other-head ]; then
     CRG_WHY="the gate is off for $slug (settings row ci_rerun_gate.mode); was $CRG_CLASS: $CRG_WHY"; CRG_CLASS=gate-off
   fi
-  if [ "$CRG_CLASS" = deterministic ] && [ "${flake%%:*}" = known-flake ]; then
-    CRG_CLASS=known-flake; CRG_WHY="the caller's flake ledger names every failing test (${flake#known-flake:}); $CRG_WHY"
+  if [ "$CRG_CLASS" = deterministic ]; then
+    case "$hint" in
+      known-flake|known-flake:*) CRG_CLASS=known-flake; CRG_WHY="the caller's flake ledger names every failing test (${hint#known-flake:}); $CRG_WHY" ;;
+      main-red:?*) CRG_CLASS=main-red; CRG_WHY="main failed the same job (${hint#main-red:}) at that time; $CRG_WHY" ;;
+    esac
   fi
   case "$CRG_CLASS" in
     wait) _crg_note waiting "$slug" "$id" "$head" "$who"; return 2 ;;
-    infra|unknown|known-flake|gate-off) ;;
+    infra|unknown|known-flake|main-red|gate-off) ;;
     *) _crg_note refused "$slug" "$id" "$head" "$who"; return 1 ;;
   esac
   _crg_claim "$slug" "$id" "$head"; rc=$?

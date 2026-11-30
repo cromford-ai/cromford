@@ -1,0 +1,6 @@
+# tests/mc/expected-map.d/BH-8935.tsv — BH-8935: the queue-clear check of
+# every non-conductor path into the queue. mc_enqueue_mergify and
+# mc_requeue_mergify (queue) call _mc_qc_affirm; the decider it sources at its
+# first call (bin/lib/queue-clear.sh) is not a module. origin=lib because it is
+# a new module function.
+queue	_mc_qc_affirm	lib

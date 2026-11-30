@@ -242,7 +242,11 @@ RESET() {
   jsql "DELETE FROM mr_red_actions; DELETE FROM staff_findings WHERE agent='mr-red'; DELETE FROM staff_finding_seen WHERE agent='mr-red';
         DELETE FROM lane_runs; UPDATE staff_agents SET status='active' WHERE name='mr-red'"
   setk staff.mr-red.level act; setk staff.mr-red.max_items_tick 50; setk staff.mr-red.lookback_h 24; setk staff.mr-red.tick_timeout_s 240
-  rm -f "$H"/flags/* "$H"/bin/staff/mr-red.d/1[5-9]-*.sh "$H"/bin/staff/mr-red-collect.d/1[1-9]-*.sh 2>/dev/null
+  # TEST-CHANGE (BH-9540): 10-culprit.sh now matches failed-batch items of
+  # example-org/cromford, this fixture's repo; it is removed from the scratch
+  # tree so the cases keep testing the tick with the fixture levers. Its own
+  # suite is tests/staff-mr-red-culprit.bh-9532-test.sh.
+  rm -f "$H"/flags/* "$H"/bin/staff/mr-red.d/10-culprit.sh "$H"/bin/staff/mr-red.d/1[5-9]-*.sh "$H"/bin/staff/mr-red-collect.d/1[1-9]-*.sh 2>/dev/null
   scratch_rm "$H/state/mr-red"
   cp "$T/judge.seam" "$H/bin/staff/mr-red-judge.sh"
   # The loop seam as shipped: a case may overwrite it, so reinstall it.

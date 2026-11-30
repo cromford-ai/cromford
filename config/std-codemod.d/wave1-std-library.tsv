@@ -1,0 +1,4 @@
+STAMP	log.sh
+log	log.sh
+say	log.sh
+die	log.sh

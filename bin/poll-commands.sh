@@ -177,7 +177,8 @@ for CMD in "${CMDS[@]:-}"; do
           elif [ -z "$MHEAD" ]; then MRC=14; MOUT="the PR's head could not be read"
           elif [ -n "$MSHA" ] && [[ "$MHEAD" != "$MSHA"* ]]; then MRC=4; MOUT="head is ${MHEAD:0:8}, the Mergify queue was not asked"
           else
-            MOUT=$(mc_enqueue_mergify "$MSLUG" "$URL" "$MHEAD"); MRC=$?
+            # BH-8935: the operator's console merge is a merge authority (guardrail 1).
+            MOUT=$(MC_QC_EXEMPT=console mc_enqueue_mergify "$MSLUG" "$URL" "$MHEAD"); MRC=$?
             case "$MRC" in 0) MRC=10 ;; 2) MRC=11 ;; 3) MRC=12 ;; 4) MRC=15 ;; *) MRC=13 ;; esac
           fi
         elif [ "$MPROV" != github ] \

@@ -6,6 +6,7 @@
 # template defaults for those differ. BH-10079 (2026-11-25): the three E2E
 # shards are merge conditions (the batch draft) and not admission conditions,
 # and the timeout is 45 min (real drafts took 17.7 and 17.8 min of E2E).
+# TEST-CHANGE (BH-10653): batch 10, parallel 6, wait 2 min match the live project-3 file
 #
 # Every render goes through a scratch copy of the real CLI and config/mergify
 # tree. Values are read from the PARSED YAML (python3 + PyYAML -> json -> jq),
@@ -44,13 +45,13 @@ J="$T/r.json"
 q() { jq -e "$1" "$J" >/dev/null; }
 dq() { jq -e --arg n "$1" ".queue_rules[] | select(.name == \$n) | $2" "$J" >/dev/null; }
 
-# A1: 3 batches checked in parallel.
-q '.merge_queue.max_parallel_checks == 3' && ok \
+# A1: 6 batches checked in parallel (BH-10653).
+q '.merge_queue.max_parallel_checks == 6' && ok \
   || bad "A1 max_parallel_checks (got $(jq -c '.merge_queue' "$J"))"
 
-# A2: the default queue batches 4 and keeps wait, retries and timeout.
-dq default '.batch_size == 4' && ok || bad "A2 default batch_size != 4 ($(jq -c '.queue_rules' "$J" | head -c 400))"
-dq default '.batch_max_wait_time == "3 min"' && ok || bad "A2 default batch_max_wait_time != 3 min"
+# A2: the default queue batches 10 (BH-10653) and keeps wait, retries and timeout.
+dq default '.batch_size == 10' && ok || bad "A2 default batch_size != 10 ($(jq -c '.queue_rules' "$J" | head -c 400))"
+dq default '.batch_max_wait_time == "2 min"' && ok || bad "A2 default batch_max_wait_time != 2 min"
 dq default '.max_checks_retries == 1' && ok || bad "A2 default max_checks_retries != 1"
 dq default '.checks_timeout == "45 min"' && ok || bad "A2 default checks_timeout != 45 min"
 

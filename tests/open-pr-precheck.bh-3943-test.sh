@@ -42,11 +42,15 @@ gh_rest_pr_list() { # the bottom of the production path; everything above is rea
   if [ "${row%%|*}" != 0 ]; then return "${row%%|*}"; fi
   printf '%s\n' "${row#*|*|}"
 }
+# BH-10647: after two clean misses the lib also reads the mac/<key> refs
+# through gh_rest. This stub answers "no mac/ branch" and logs the path apart
+# from $T/calls, so every probe count below is unchanged.
+gh_rest() { printf '%s\n' "$*" >> "$T/refcalls"; printf '[]\n'; }
 pr() { printf '[{"number":%s,"state":"%s","head":{"ref":"%s"}}]' "$1" "$2" "$3"; }
 
 # run <slug> <key>: sets RC, OUT, NCALLS; runs in THIS shell (no $( ) around it).
 run() {
-  rm -f "$T/calls" "$T/out"; : > "$T/calls"; RC=0
+  rm -f "$T/calls" "$T/out"; : > "$T/calls"; : > "$T/refcalls"; RC=0
   open_pr_for_key "$1" "$2" > "$T/out" || RC=$?
   OUT=$(cat "$T/out"); NCALLS=$(wc -l < "$T/calls" | tr -d ' ')
 }
@@ -68,6 +72,8 @@ run "$S" TK-2125
 # A3: both verified empty
 reset; run "$S" TK-2125
 [ "$RC" = 1 ] && [ -z "$OUT" ] && [ "$NCALLS" = 2 ] && ok || bad "(A3) both empty -> rc1, no output, 2 calls [rc=$RC out=$OUT n=$NCALLS]"
+[ "$(cat "$T/refcalls")" = "GET repos/$S/git/matching-refs/heads/mac/TK-2125 -F per_page=100" ] && ok \
+  || bad "(A3) a clean miss makes exactly one mac/ refs read (BH-10647) [$(cat "$T/refcalls")]"
 
 # A4: 403 on the first probe; status survives in this shell
 reset; fx "example-org:agent/TK-2125" "75|403|"; GH_REST_STATUS=

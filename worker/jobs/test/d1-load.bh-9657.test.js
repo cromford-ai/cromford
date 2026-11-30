@@ -51,12 +51,20 @@ function setting(db, key, value) {
   db.prepare(`INSERT INTO settings (key,value,note,actor,updated_at) VALUES (?,?,'',?,?)
               ON CONFLICT(key) DO UPDATE SET value=excluded.value`).run(key, String(value), 'test', '2026-11-13T00:00:00Z');
 }
-// Fill settings up to the live row count with unique keys.
+// Fill settings up to at least the live row count with unique keys. The
+// schema's own seed rows grow with every PR that adds a settings row, so the
+// target is max(seeded, LIVE_SETTINGS_ROWS): the filler adds exactly the gap,
+// and the table then holds at least the live count (never fewer rows than
+// production had on 2026-11-13).
 function seedToLive(db, tag) {
-  const have = db.prepare('SELECT COUNT(*) AS n FROM settings').get().n;
+  const count = () => db.prepare('SELECT COUNT(*) AS n FROM settings').get().n;
+  const have = count();
+  const target = Math.max(have, LIVE_SETTINGS_ROWS);
   const ins = db.prepare(`INSERT INTO settings (key,value,note,actor,updated_at) VALUES (?,?,'',?,?)`);
-  for (let i = have; i < LIVE_SETTINGS_ROWS; i++) ins.run(`${tag}.${i}`, String(i), 'test', '2026-11-13T00:00:00Z');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM settings').get().n, LIVE_SETTINGS_ROWS);
+  for (let i = have; i < target; i++) ins.run(`${tag}.${i}`, String(i), 'test', '2026-11-13T00:00:00Z');
+  const now = count();
+  assert.equal(now - have, target - have, 'the filler added exactly the gap to the live count');
+  assert.ok(now >= LIVE_SETTINGS_ROWS, `settings holds ${now} rows, fewer than the live ${LIVE_SETTINGS_ROWS}`);
 }
 // A D1 binding that logs every statement that reaches it, then runs it on DB.
 // `failNext` makes the next N full settings reads (or batches) reject.

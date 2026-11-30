@@ -219,7 +219,8 @@ answer_noise() {
 }
 reset() {
   scratch_rm "$FXT"; mkdir -p "$FXT/ledger" "$FXT/settings"
-  for x in "$LOG" "$H/flags/lane-off-discovery-daily" "$H/flags/all-off" "$H/state/discovery-daily" "$H/logs/cost.csv"; do scratch_rm "$x"; done
+  # The lane gate caches each flag answer for LANE_GATE_CACHE_S; with no worker it returns that answer after the file is gone (BH-10905).
+  for x in "$LOG" "$H/flags/lane-off-discovery-daily" "$H/flags/all-off" "$H/state/lane-gate" "$H/state/discovery-daily" "$H/logs/cost.csv"; do scratch_rm "$x"; done
   echo '[]' > "$FXT/open.json"; echo 0 > "$FXT/ac.rc"; echo '[]' > "$FXT/issues.json"
   answer_ticket
 }
@@ -411,6 +412,18 @@ for fl in lane-off-discovery-daily all-off; do
   check "D14 $fl: no call" '[ ! -s "$FXT/ac.log" ]'
   rm -f "$H/flags/$fl"
 done
+# BH-10905: the flags are gone and the gate cache is stale; the run is let through.
+# An uncached paused run caches active=1 (a fresh-cache run writes nothing, so a
+# plain D14 run leaves the 1 only when its cache window had ended: timing). With
+# no worker, the gate returns that cached 1 after the file is gone unless reset()
+# clears the cache.
+reset; mkdir -p "$H/flags"; touch "$H/flags/lane-off-discovery-daily"
+run LANE_GATE_CACHE_S=0
+check "D14 setup: the paused run cached active 1" '[ "$(jq -r .active "$H/state/lane-gate/lane-off-discovery-daily.json" 2>/dev/null)" = 1 ] && [ ! -s "$LOG" ]'
+rm -f "$H/flags/lane-off-discovery-daily"
+reset; mkissue 144 9 | jq -s . > "$FXT/issues.json"; mkevent 144
+run LANE_GATE_CACHE_S=0
+check "D14 after the flags are gone, a stale gate cache does not skip the run (rc $(cat "$T/rc"))" '[ "$(cat "$T/rc")" = 0 ] && [ -s "$LOG" ] && [ "$(curls)" -gt 0 ]'
 # The ledger outage at the claim: one alert, no fetch.
 reset; mkissue 124 9 | jq -s . > "$FXT/issues.json"; mkevent 124
 echo 1 > "$FXT/ledger.rc"

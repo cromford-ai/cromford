@@ -169,6 +169,40 @@ MC_MERGIFY_LABEL="${MC_MERGIFY_LABEL:-merge-queue}"
 # sibling guards; a box without them reads through plain gh_rest, never raw gh.
 command -v gh_rest_issue_comments >/dev/null 2>&1 || { [ -r "$MC_H/bin/lib/gh-rest-list.sh" ] && . "$MC_H/bin/lib/gh-rest-list.sh"; }
 command -v gh_policy_read >/dev/null 2>&1 || { [ -r "$MC_H/bin/lib/gh-policy-cache.sh" ] && . "$MC_H/bin/lib/gh-policy-cache.sh"; }
+# BH-8935: the queue-clear decider (a verdict row exists, no open self-check
+# refusal) lives in bin/lib/queue-clear.sh, sourced by _mc_qc_affirm at its
+# first call (off this file's own dir), not here: a load-time source would make
+# its functions part of this module's function set (tests/mc-split-layout-test.sh
+# check 3). An absent file keeps today's behavior.
+_MC_QC_LIB="${BASH_SOURCE[0]%/*}/../queue-clear.sh"
+
+# _mc_qc_affirm <slug> <url> <head> — the queue-clear check (BH-8935) of every
+# non-conductor path into the queue, in affirm mode: it refuses only on
+# affirmative evidence (no verdict row of any kind, or an open self-check
+# refusal on this head), never on a reader that is down or not loaded; the
+# conductor's READY hold (bin/merge-conductor.d/bh-8935-queue-clear.sh) is the
+# fail-closed gate. rc 0 clear; rc 4 refused, nothing written, stdout
+# `refused: <class>: <text> on <h12>`, one mc_log line naming the URL and head.
+# Not decided again when the hold already cleared this head (QC_OK), and not
+# decided for the two exempt callers (MC_QC_EXEMPT): the batch-resolve train
+# (each member passed br_member_fenced; the train PR has no verdict of its
+# own) and the operator's console merge (a merge authority, guardrail 1).
+_mc_qc_affirm() {
+  local slug="$1" url="$2" head="$3" n rec out rc=0
+  # shellcheck source=bin/lib/queue-clear.sh
+  command -v qc_decide >/dev/null 2>&1 || { [ -r "$_MC_QC_LIB" ] && . "$_MC_QC_LIB"; }
+  command -v qc_decide >/dev/null 2>&1 || return 0
+  case "${MC_QC_EXEMPT:-}" in train|console) return 0 ;; esac
+  n=$(mc_num_of_url "$url")
+  [ -n "${QC_OK:-}" ] && [ "$QC_OK" = "$slug#$n@$head" ] && return 0
+  rec=$(mc_record_for "$url" 2>/dev/null) || rec=""
+  out=$(qc_decide affirm "$slug" "$n" "$head" "$url" "${rec:--}" -) || rc=$?
+  [ "$rc" = 1 ] || return 0
+  out="${out%%$'\n'*}"
+  printf 'refused: %s: %s on %s' "${out%%$'\t'*}" "${out#*$'\t'}" "${head:0:12}"
+  command -v mc_log >/dev/null 2>&1 && mc_log "QUEUE_CLEAR_REFUSED ${out%%$'\t'*} on ${head:0:12} — NOT labelled or asked: $url"
+  return 4
+}
 
 # mc_rest_var <outvar> <helper> [args...] — run a gh_rest-family helper into a
 #   FILE and assign its stdout to <outvar> (empty on any non-0), returning the
@@ -1471,6 +1505,9 @@ mc_enqueue_mergify() {
          return 3 ;;
     esac
   fi
+  # BH-8935: no verdict row of any kind, or an open self-check refusal on this
+  # head: rc 4 before the first write (no status, no label, no ask).
+  _mc_qc_affirm "$slug" "$url" "$head" || return 4
   # BH-8890: on a lead_required repo, `lead-verdict` only when a lead or human
   # MERGE stands on the head (lr_clear_context); a builder-only clearance there
   # posts `harness-verdict`. Every other repo: `lead-verdict`, as before.
@@ -1613,13 +1650,16 @@ mc_enqueue_mergify() {
 mc_requeue_mergify() {
   local slug="$1" url="$2" head="$3" n err
   n=$(mc_num_of_url "$url")
+  # BH-8935: decided BEFORE the dequeued label DELETE, so a refusal writes
+  # nothing; QC_OK then carries the decision into the inner enqueue.
+  _mc_qc_affirm "$slug" "$url" "$head" || return 4
   if ! err=$(prr_write "$slug" "$n" labels - gh api -X DELETE "repos/$slug/issues/$n/labels/dequeued" 2>&1 >/dev/null); then
     case "$err" in
       *404*|*"Not Found"*|*"Label does not exist"*) : ;;
       *) printf 'the dequeued label could not be removed (%s)' "$(head -1 <<<"$err")"; return 1 ;;
     esac
   fi
-  MC_WITNESS_FRESH=1 mc_enqueue_mergify "$slug" "$url" "$head" "${MC_MERGIFY_REQUEUE_CMD:-@mergifyio requeue}"
+  QC_OK="$slug#$n@$head" MC_WITNESS_FRESH=1 mc_enqueue_mergify "$slug" "$url" "$head" "${MC_MERGIFY_REQUEUE_CMD:-@mergifyio requeue}"
 }
 
 # mc_queue_inactive_alert <owner/repo> <url> — ONE alert per repo per UTC day for

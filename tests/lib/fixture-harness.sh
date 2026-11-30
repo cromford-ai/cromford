@@ -112,6 +112,10 @@ cp "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/merge-conductor-lib.sh" \
 # and the lane never reads the real box's ~/.gitconfig.
 export GIT_CONFIG_GLOBAL="$T/gitconfig"
 printf '[user]\n\tname = t\n\temail = t@t\n' > "$GIT_CONFIG_GLOBAL" || return 1
+# BH-9211: the fleet identity is the row (HARNESS_GIT_NAME/HARNESS_GIT_EMAIL),
+# not the global config; the row is the same t@t so these suites still assert
+# what they always did. A suite that needs another identity exports its own.
+export HARNESS_GIT_NAME=t HARNESS_GIT_EMAIL=t@t
 # The shared REST answer emitter (tests/lib/rest-emit.sh documents the shapes):
 # gh-rest.sh judges the HTTP STATUS LINE, so a stub arm prints a whole response.
 fx_restpr "$DIR" "$T" || return 1

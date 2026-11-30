@@ -78,6 +78,12 @@
 # bin/lib/gh-rest.sh (gh_rest_pr_list_var).
 # gh-rest: no-graphql
 
+# BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
+# Missing, gi_git is undefined and the commit fails: nothing is pushed under
+# another identity.
+# shellcheck source=bin/lib/git-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+
 AFM_PLAYBOOK=stacked-parent-merged
 AFM_CAP_DEFAULT=20          # the documented fallback when archie.cap.<playbook> has no row
 AFM_MODE_DEFAULT=on         # the documented fallback when no archie.manage row exists
@@ -610,7 +616,7 @@ afm_restack() {
   fi
   # >>> afm replay
   # c. replay ONLY the commits above the fork point.
-  rerr=$(git -C "$wt" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+  rerr=$(gi_git -C "$wt" \
            -c commit.gpgsign=false rebase --onto "origin/$target" "$fork" 2>&1 >/dev/null)
   rc=$?
   # <<< afm replay

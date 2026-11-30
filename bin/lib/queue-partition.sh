@@ -8,7 +8,9 @@
 #   qp_scopes_json <impact-file>       the Mergify scopes payload
 #   qp_upload <slug> <sha> <json> [n]  PUT the scopes for a commit, once per head
 #   qp_enqueue_step <slug> <n> <head>  mc_enqueue_mergify's block: rc 0 go on,
-#                                      rc 3 hold unlabelled (stdout = why)
+#                                      rc 3 hold unlabelled (stdout = why);
+#                                      logs PARTITION, and for a scoped PR
+#                                      PARTITION-SCOPES <slug>#<n>@<head12> <names>
 #
 # WHY. Every PR the conductor enqueued got the same label and joined one serial
 # stream of batches of 8, so one red PR failed and bisected PRs it could not
@@ -234,6 +236,10 @@ qp_enqueue_step() {
   esac
   _qp_log "PARTITION $slug#$num@${head:0:12} lane=$lane scopes=$k reason=$reason"
   json=$(qp_scopes_json "$imp")
+  # BH-9424: the scope names on their own line, read back from the payload so
+  # the log and the upload never differ. bin/queue-lanes-report.sh counts
+  # distinct lanes from it. A serial PR has none (its payload is the barrier).
+  [ "$lane" = scoped ] && _qp_log "PARTITION-SCOPES $slug#$num@${head:0:12} $(jq -r '.scopes | join(",")' <<<"$json" 2>/dev/null)"
   rm -f "$files" "$imp"
   if [ "$mode" = enforce ]; then
     qp_upload "$slug" "$head" "$json" "$num" || urc=$?

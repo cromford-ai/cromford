@@ -46,6 +46,10 @@ set -uo pipefail
 
 SELF=$(basename "$0")
 BIN=$(cd "$(dirname "$0")" && pwd)
+# BH-9211: the personas commit is pushed, so it carries THE row (gi_git).
+# Missing, gi_git is undefined and the commit dies below.
+# shellcheck source=lib/git-identity.sh
+. "$BIN/lib/git-identity.sh" 2>/dev/null || true
 # shellcheck source=lib/qa-personas.sh
 . "$BIN/lib/qa-personas.sh" || {
   printf '%s: cannot source %s/lib/qa-personas.sh\n' "$SELF" "$BIN" >&2; exit 1; }
@@ -264,7 +268,7 @@ EOF
 
 git -C "$REPO" add "$P_JSON" "$P_APPS" "$P_MAP" >/dev/null 2>&1 \
   || die "cannot stage the three files in $REPO"
-git -C "$REPO" -c user.name=qa-personas -c user.email=harness@box \
+gi_git -C "$REPO" \
   commit -q -F "$TMP/commit-msg.txt" >/dev/null 2>&1 \
   || die "cannot commit $BRANCH in $REPO"
 

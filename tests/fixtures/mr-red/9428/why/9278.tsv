@@ -1,0 +1,2 @@
+# source: TI_BATCH_SELECT=1 bin/test-impact.sh select --changed files/9278.txt --why --map-only, run in a worktree at 04bcfc76a73d3d88f22a22dc82ed6867def1b015, 2026-11-28; rows of the failing suites only
+tests/prequeue-invariants-real.bh-5429-test.sh	always	*

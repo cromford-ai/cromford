@@ -1,0 +1,30 @@
+# catalog/git-identity-allow.tsv — BH-9211. The closed list of commit-identity
+# lines in bin/ and fly/ that do NOT carry the fleet row (HARNESS_GIT_NAME /
+# HARNESS_GIT_EMAIL, through gi_git or GI_NAME/GI_EMAIL).
+# Reader: tests/git-identity-one.bh-9211-test.sh only (the grep gate). Writer: a
+# PR, with a reason. Columns, tab-separated:
+#   path	fixed-string fragment of the line	class	reason
+# class scratch   = the commit lives in a temp tree or is a dangling object;
+#                   no ref of it is ever pushed.
+# class exception = pushed, under an identity the ticket names on purpose.
+# A row whose fragment no longer matches a line in its file is stale: the gate
+# fails on it. A site that pushes is fixed to use the row, never listed here.
+bin/remote-gate.sh	user.email=gate@harness	scratch	rg_git_c commits the upload snapshot inside the remote gate's private tree; nothing pushes it
+bin/test-impact-gate.sh	user.email=gate@harness	scratch	sgit commits the fresh-main merge in the gate's private tree; nothing pushes it
+bin/rules-pack.sh	user.email=rules-pack@localhost	scratch	the base snapshot commit in a temp BASE_DIR; nothing pushes it
+bin/suite-reach-check.sh	user.email=suite-reach@harness	scratch	the base snapshot commit in a temp BASE_DIR; nothing pushes it
+bin/selection-gate.sh	user.email=gate@harness	scratch	a dangling commit-tree (no ref points at it) for the fresh-main checkout; nothing pushes it
+bin/trap-eval.sh	user.email trap-eval@localhost	scratch	git init of a throwaway eval tree; nothing pushes it
+bin/lib/fresh-main-guards.sh	user.email=harness@localhost	scratch	a commit-tree for a temp worktree of HEAD merged with main; nothing pushes it
+bin/lib/mrb-probe.sh	user.email=probe@harness	scratch	the probe's snapshot commit in a temp tree; nothing pushes it
+bin/lib/rules-pack-snapshot.sh	user.email=rules-pack@harness	scratch	the snapshot commit in a temp tree; nothing pushes it
+bin/lib/mc-prequeue.d/fast-lints.sh	user.email=prequeue@harness	scratch	a dangling commit-tree for the prequeue lint merge; nothing pushes it
+bin/lib/onboard-github.sh	user.email=fixture@example.invalid	scratch	the onboarding self-test fixture repo; nothing pushes it
+bin/lib/archie-fm.sh	user.email=afm@harness	scratch	the isolated runner's base/head snapshot in a mktemp dir; nothing pushes it
+bin/gate.sh	gate@localhost	scratch	wip_commit: a dangling commit-tree of the working tree (temp index, no ref) for the --impacted selector; nothing pushes it
+bin/lib/repair-tests.sh	user.email=verify-repair@localhost	scratch	rt_tree_commit: a dangling commit-tree of the working tree (temp index, no ref) for verify-repair's test selection; nothing pushes it
+bin/rule-miner.sh	user.email="harness@box"	exception	bin/rule-adopt.sh auto-adopts a rules PR only when every commit is by harness@box; the row would open that fence to any human commit (BH-9211 A3)
+bin/guardrail-promote.sh	user.email="harness@box"	exception	same rule-adopt author fence as rule-miner (BH-9211 A3)
+bin/publish-share.sh	GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL_SHARE"	exception	the scrubbed public mirror is published under an anonymous identity on purpose; the row would publish the operator's email (BH-9211 A4)
+bin/publish-share.sh	GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL_SHARE"	exception	the committer half of the same public-mirror commit (BH-9211 A4)
+bin/publish-share.sh	GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME_SHARE"	exception	the name half of the same public-mirror commit (BH-9211 A4)

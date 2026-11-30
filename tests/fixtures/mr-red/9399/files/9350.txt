@@ -1,0 +1,26 @@
+# source: git diff --name-only $(git merge-base b9a0fc35^1 b9a0fc35^2) b9a0fc35^2 (merge of #9350 on main; api.github.com denied in the execute sandbox, 2026-11-28)
+.harness/specs/BH-9177/plan.md
+bin/lib/selection-gate-reuse.sh
+bin/lib/selection-gate.sh
+bin/lib/suite-fingerprint.sh
+bin/remote-gate.sh
+bin/selection-gate.sh
+bin/suite-reuse.sh
+bin/test-impact-gate.sh
+catalog/lanes.d/_lib.suite-reuse.knobs.d/SUITE_REUSE_TRUST.json
+catalog/lanes.d/fly-pool.knobs.d/SELECTION_GATE_IMAGE_PROBE_S.json
+catalog/lanes.d/fly-pool.knobs.d/SELECTION_GATE_RERUN_RED.json
+catalog/lanes.d/fly-pool.knobs.d/SELECTION_GATE_SUITE_REUSE.json
+catalog/lanes.d/fly-pool.knobs.d/TEST_IMPACT_GATE_RERUN_RED.json
+docs/REMOTE-GATE.md
+docs/notes/2026-11-06-BH-9177-suite-ledger-gates.md
+docs/verification-map/entries/BH-9177.md
+tests/ci-plan-reuse.bh-5368-test.sh
+tests/remote-gate-image.bh-9177-test.sh
+tests/suite-ledger-gates.bh-9177-test.sh
+tests/suite-ledger.bh-6925-test.sh
+tests/suite-reuse-reds.bh-9177-test.sh
+tests/suite-reuse.bh-5366-test.sh
+worker/jobs/src/lib/suite-trust.js
+worker/jobs/test/suite-results.bh-5366.test.js
+worker/jobs/test/suite-trust-flip.bh-9177.test.js

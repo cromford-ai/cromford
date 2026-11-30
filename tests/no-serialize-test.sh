@@ -87,7 +87,9 @@ grep -q 'say()   { echo "$(STAMP) \[$PROJECT/$KEY\]' "$RR" \
 grep -qE 'git -C "\$WT".*merge --no-edit origin/main' "$RR" \
   && ok || bad "the rescue must merge origin/main into the candidate branch before opening the PR"
 # BH-4080: the identity's values live in bin/lib/deployment.sh; the -c stays.
-grep -q 'user.name="$HARNESS_MERGE_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL"' "$RR" \
+# TEST-CHANGE (BH-9211): the name is the fleet row HARNESS_GIT_NAME, no longer
+# HARNESS_MERGE_GIT_NAME; the -c pair is still required.
+grep -q 'user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL"' "$RR" \
   && ok || bad "the merge commit must pass -c user.name/email — CI runners have no git identity"
 grep -q 'conflicts with main' "$RR" \
   && ok || bad "a conflicted merge must log 'conflicts with main' and open no PR"

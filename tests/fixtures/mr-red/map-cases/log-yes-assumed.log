@@ -1,0 +1,3 @@
+# source: assumed — the bin/selection-gate.sh FAIL line shape (bin/selection-gate.sh:605) and the vitest FAIL line shape
+2026-11-20T09:00:00.0000000Z FAIL tests/a.bh-9540-test.sh (rc 2)
+2026-11-20T09:00:01.0000000Z  FAIL  src/x.test.ts > case one

@@ -1,0 +1,19 @@
+{
+  "_source": "assumed: the shape of a Mergify merge-queue draft (mcp/tools/batch-failure.mjs membersOf, guardrails/lib/fixtures/mergify-draft-body.md) with the members and checking_base_sha the BH-9540 plan session read from this draft; api.github.com was denied in the execute sandbox on 2026-11-28. head.sha is a fixture value.",
+  "number": 9428,
+  "title": "merge queue: checking #9381 + #9302 + #9278 together",
+  "state": "closed",
+  "draft": true,
+  "merged_at": null,
+  "closed_at": "2026-11-11T11:00:00Z",
+  "updated_at": "2026-11-11T11:00:05Z",
+  "html_url": "https://github.com/example-org/cromford/pull/9428",
+  "user": {
+    "login": "mergify[bot]"
+  },
+  "head": {
+    "ref": "mergify/merge-queue/9428fx",
+    "sha": "9428ffffffffffffffffffffffffffffffffffff"
+  },
+  "body": "This pull request has been created by Mergify to speculatively check the mergeability of the pull requests below.\n\n<details>\n<summary>Metadata for CI tooling</summary>\n\n```yaml\n---\nchecking_base_sha: 04bcfc76a73d3d88f22a22dc82ed6867def1b015\nprevious_failed_batches: []\npull_requests:\n  - number: 9381\n    scopes: []\n  - number: 9302\n    scopes: []\n  - number: 9278\n    scopes: []\n...\n\n```\n\n</details>"
+}

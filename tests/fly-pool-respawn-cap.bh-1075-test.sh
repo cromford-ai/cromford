@@ -712,6 +712,8 @@ if [[ "$*" == *"issues/1016"* ]] && [[ "$*" != *"-i"* ]]; then
 fi
 if [[ "$*" == *"-i"* ]]; then
   if [[ "$*" == *"pulls?state=open"*"head="* ]]; then printf 'HTTP/1.1 200 OK\n\n[]\n'; exit 0; fi
+  # The paged open-PR list (the wide self gate, BH-10730): no open PR.
+  if [[ "$*" == *"pulls?state=open"* ]]; then printf 'HTTP/1.1 200 OK\n\n[]\n'; exit 0; fi
   if [[ "$*" == *"git/ref/heads/"* ]]; then printf 'HTTP/1.1 200 OK\n\n{"object":{"sha":"lsha"}}\n'; exit 0; fi
   printf 'HTTP/1.1 200 OK\n\n{"full_name":"example-org/project-5"}\n'
   exit 0

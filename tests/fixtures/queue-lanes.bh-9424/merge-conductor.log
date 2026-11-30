@@ -1,0 +1,26 @@
+2026-10-20 10:00:00Z PARTITION example-org/cromford#999@eeeeeeeeeeee lane=serial scopes=0 reason=serial path (.github/old.yml)
+2026-11-01 09:00:00Z PARTITION example-org/cromford#101@a10100000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-01 09:00:00Z PARTITION-SCOPES example-org/cromford#101@a10100000000 tests_s1-test.sh
+2026-11-01 09:00:01Z PARTITION example-org/cromford#101: scopes uploaded on a10100000000 (HTTP 200)
+2026-11-01 09:10:00Z PARTITION example-org/cromford#102@a10200000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-01 09:10:00Z PARTITION-SCOPES example-org/cromford#102@a10200000000 tests_s1-test.sh
+2026-11-01 09:10:01Z PARTITION example-org/cromford#102: scopes not uploaded on a10200000000 (HTTP 500); the queue is serial, enqueue proceeds
+2026-11-01 09:20:00Z PARTITION example-org/cromford#103@a10300000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-01 09:20:00Z PARTITION-SCOPES example-org/cromford#103@a10300000000 tests_s2-test.sh
+2026-11-01 09:30:00Z PARTITION example-org/cromford#104@a10400000000 lane=serial scopes=0 reason=serial path (.mergify.yml)
+2026-11-01 09:40:00Z PARTITION example-org/cromford#105@a10500000000 lane=serial scopes=0 reason=full: infra change
+2026-11-01 09:50:00Z PARTITION example-org/project-5#9@a00900000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-01 09:50:00Z PARTITION example-org/cromford-x#9@a00900000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-01 09:51:00Z PARTITION-SCOPES example-org/cromford#106@a10600000000 tests_s9-test.sh
+2026-11-01 09:52:00Z queue_partition.mode 'x' is not off|shadow|enforce — partitioning is off
+2026-11-02 08:00:00Z PARTITION example-org/cromford#201@b20100000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-02 08:00:00Z PARTITION-SCOPES example-org/cromford#201@b20100000000 tests_s1-test.sh
+2026-11-02 08:30:00Z PARTITION example-org/cromford#201@b20100000001 lane=serial scopes=0 reason=serial path (.mergify.yml)
+2026-11-02 09:00:00Z PARTITION example-org/cromford#301@c30100000000 lane=scoped scopes=2 reason=2 impact suite(s)
+2026-11-02 09:00:00Z PARTITION-SCOPES example-org/cromford#301@c30100000000 tests_a-test.sh,tests_b-test.sh
+2026-11-02 09:10:00Z PARTITION example-org/cromford#302@c30200000000 lane=scoped scopes=2 reason=2 impact suite(s)
+2026-11-02 09:10:00Z PARTITION-SCOPES example-org/cromford#302@c30200000000 tests_b-test.sh,tests_c-test.sh
+2026-11-02 09:20:00Z PARTITION example-org/cromford#303@c30300000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-02 09:20:00Z PARTITION-SCOPES example-org/cromford#303@c30300000000 tests_c-test.sh
+2026-11-03 07:00:00Z PARTITION example-org/cromford#401@d40100000000 lane=scoped scopes=1 reason=1 impact suite(s)
+2026-11-03 07:10:00Z PARTITION example-org/cromford#402@d40200000000 lane=scoped scopes=3 reason=3 impact suite(s)

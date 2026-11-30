@@ -1,0 +1,17 @@
+# source: git diff --name-only $(git merge-base 9298941c^1 9298941c^2) 9298941c^2 (merge of #9144 on main; api.github.com denied in the execute sandbox, 2026-11-28)
+.harness/specs/BH-9117/plan.md
+bin/needs-sweep.sh
+catalog/lanes.d/needs-sweep.json
+console-ui/functions/api/cockpit/[[path]].js
+console-ui/functions/api/needs-sweep/[[path]].js
+console-ui/src/lib/cockpit.js
+console-ui/src/screens/Now.js
+console-ui/tests/needs-count.bh-9117.test.js
+console-ui/tests/needs-sweep.bh-9117.test.js
+console-ui/tests/now-needs-split.bh-9117.test.js
+cron/lanes/779-needs-sweep.cron
+docs/notes/2026-11-05-BH-9117-needs-sweep.md
+docs/verification-map/entries/BH-9117.md
+tests/lib/needs-sweep-world.bh-9117.mjs
+tests/needs-sweep.bh-9117-test.sh
+worker/jobs/schema.d/202611091634-bh-9117-needs-sweep-settings.sql

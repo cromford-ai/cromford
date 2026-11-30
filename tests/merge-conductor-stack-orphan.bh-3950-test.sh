@@ -168,6 +168,7 @@ case "\$*" in
     else restpr --raw 200 '[]'; fi ;;
   *"-f state=all -f head=example-org:\$(cf rebuild) "*)
     restpr --raw 200 '[{"number":2110,"state":"open","merged_at":null,"html_url":"https://github.com/example-org/'"\$R"'/pull/2110"}]' ;;
+  *"/git/matching-refs/heads/mac/"*) restpr --raw 200 '[]' ;;   # BH-10647: no mac/ branch
   *"-f head=example-org:"*) restpr --raw 200 '[]' ;;
   *"pr list -R example-org/\$R --state open"*)
     printf '[{"number":%s,"url":"https://github.com/example-org/%s/pull/%s","headRefOid":"%s","headRefName":"%s","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN","labels":[],"baseRefName":"%s"}]\n' \

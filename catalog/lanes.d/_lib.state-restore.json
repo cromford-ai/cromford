@@ -1,0 +1,61 @@
+{
+  "libs": [
+    {
+      "id": "state-restore",
+      "file": "bin/state-restore.sh",
+      "note": "BH-9267. The bounds bin/state-restore.sh hands to bin/restore-archive.py, the extractor of a pulled snapshot and of its decrypted env/. Resolved through lib_env_apply state-restore in a subshell, at extraction time, so a row lib.state-restore.<env lowercased> changes the next restore with no deploy. The code fallback equals each default here. A value that is not a positive integer uses the fallback.",
+      "knobs": [
+        {
+          "env": "STATE_RESTORE_MAX_BYTES",
+          "type": "int",
+          "default": 21474836480,
+          "min": 1048576,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "read_in": "bin/state-restore.sh",
+          "note": "Total regular-file bytes one extraction may write (20 GiB). Over it the restore exits 1 with `REFUSED: tar rc=1 extracting <key> (restore-archive: REFUSED <member>: over the byte bound ... STATE_RESTORE_MAX_BYTES)`, before that member is written. Settings key lib.state-restore.state_restore_max_bytes."
+        },
+        {
+          "env": "STATE_RESTORE_MAX_FILES",
+          "type": "int",
+          "default": 2000000,
+          "min": 100,
+          "unit": "entries",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "read_in": "bin/state-restore.sh",
+          "note": "Archive entries (files, dirs, links) one extraction may hold. Over it the restore exits 1 with `REFUSED: tar rc=1 ... over the entry bound ... STATE_RESTORE_MAX_FILES`. Settings key lib.state-restore.state_restore_max_files."
+        },
+        {
+          "env": "STATE_RESTORE_MAX_PATH",
+          "type": "int",
+          "default": 4096,
+          "min": 256,
+          "max": 65536,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "read_in": "bin/state-restore.sh",
+          "note": "The longest member name or symlink target, in bytes (Linux PATH_MAX). Over it the restore exits 1 with `REFUSED: tar rc=1 ... name longer than N bytes ... STATE_RESTORE_MAX_PATH`. Settings key lib.state-restore.state_restore_max_path."
+        },
+        {
+          "env": "STATE_RESTORE_MAX_HEADER",
+          "type": "int",
+          "default": 16384,
+          "min": 1024,
+          "max": 1048576,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "read_in": "bin/state-restore.sh",
+          "note": "The largest GNU long-name, long-link or pax header member, in bytes. tarfile reads such a header into memory whole before the name rules see it, so this bound stops a memory bomb. The default holds a path and a link target of STATE_RESTORE_MAX_PATH bytes each. Over it the restore exits 1 with `REFUSED: tar rc=1 ... (extended header): header of N bytes is over M bytes ... STATE_RESTORE_MAX_HEADER`. Settings key lib.state-restore.state_restore_max_header."
+        }
+      ]
+    }
+  ]
+}

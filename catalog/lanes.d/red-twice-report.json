@@ -1,0 +1,105 @@
+{
+  "id": "red-twice-report",
+  "name": "RED_TWICE cause report",
+  "scope": "hub",
+  "script": "bin/red-twice-report.sh",
+  "cadence": "47 6 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-red-twice-report",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "RED_TWICE_DAYS",
+      "type": "int",
+      "default": 7,
+      "min": 1,
+      "max": 30,
+      "zero_means": null,
+      "note": "BH-9425: the window. The report reads the -> RED_TWICE lines of logs/merge-conductor.log (and its uncompressed rotations) stamped in the last this-many days. --last <N>d overrides it for one run."
+    },
+    {
+      "env": "RED_TWICE_MAX_REQ",
+      "type": "int",
+      "default": 300,
+      "min": 1,
+      "max": 5000,
+      "zero_means": null,
+      "note": "BH-9425: the GitHub request cap per run. An event starts only while the run has made fewer requests than this; a started event finishes its reads. The rest print 'unread (request cap)' and are read on a later run. An event with a record in state/red-twice/events/ costs 0 requests."
+    },
+    {
+      "env": "RED_TWICE_RUNS_MAX",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 10,
+      "zero_means": null,
+      "note": "BH-9425: at most this many failed runs of one head have their jobs read, until one has a failed job; and at most this many failed main runs in the window have their jobs read."
+    },
+    {
+      "env": "RED_TWICE_LOG_MAX_BYTES",
+      "type": "int",
+      "default": 2000000,
+      "min": 10000,
+      "max": 20000000,
+      "zero_means": null,
+      "note": "BH-9425: the failed job's log is cut at this many bytes before the failing tests are parsed (flaky_parse_tests)."
+    },
+    {
+      "env": "RED_TWICE_MAIN_WINDOW_MIN",
+      "type": "int",
+      "default": 120,
+      "min": 10,
+      "max": 720,
+      "zero_means": null,
+      "note": "BH-9425: 'main was red at that time' = a failed run of the same workflow on the default branch created within this many minutes before or after the RED_TWICE line, with a failed job of the same name."
+    },
+    {
+      "env": "RED_TWICE_TREE_WINDOW_H",
+      "type": "int",
+      "default": 24,
+      "min": 1,
+      "max": 168,
+      "zero_means": null,
+      "note": "BH-9425: 'passed on the same tree elsewhere' = a run of the same workflow, on any branch, created within this many hours before or after the RED_TWICE line, whose head tree is the head's tree, that is not the PR's own run and that concluded success."
+    },
+    {
+      "env": "RED_TWICE_KEEP_DAYS",
+      "type": "int",
+      "default": 30,
+      "min": 7,
+      "max": 365,
+      "zero_means": null,
+      "note": "BH-9425: retention. Event records in state/red-twice/events/ with an mtime over this many days ago are deleted each run (not on --dry-run), counted as pruned= in the daily line (logs/red-twice.log) and the run line (logs/red-twice-report.log)."
+    },
+    {
+      "env": "RED_TWICE_NOW",
+      "type": "string",
+      "default": "",
+      "settable": false,
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam: the epoch the report uses as now (window, day stamp, retention cut), only when HARNESS_TEST_SANDBOX=1. NOT settable from the control plane."
+    },
+    {
+      "env": "HARNESS_TEST_SANDBOX",
+      "type": "string",
+      "default": "",
+      "settable": false,
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam gate: the report honors RED_TWICE_NOW only when this is 1. Never set on a box, and NOT settable from the control plane."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/red-twice.log"
+  }
+}

@@ -33,7 +33,8 @@
 #        operator notices;
 #   R5   a tampered object is refused on the sha256 before anything is
 #        extracted and before restore-merge is ever called; absent metadata is
-#        `unverified` and continues (R5b);
+#        REFUSED the same way, rc 1, no tree, live unchanged (R5b: no hash
+#        proof, no extraction);
 #   R6   an existing destination is refused rather than overwritten, a --dest
 #        inside --live is rc 2, and a box name outside [a-z0-9-] never reaches
 #        the bucket;
@@ -521,16 +522,20 @@ grep -q 'SUMMARY' "$T/rr.out" \
 [ "$(tree_hashes "$T/live5")" = "$BEFORE" ] && ok || bad "R5: the live tree changed anyway"
 cp "$T/pristine.tar.zst" "$OBJ"
 
-# R5b: no stored metadata at all
+# R5b: no stored metadata at all. BH-9267: no proof, no extraction.
 mkdir -p "$T/live5b/logs" "$T/orch5b"
 printf 'live one\n' > "$T/live5b/logs/ALERTS.log"
+BEFORE=$(tree_hashes "$T/live5b")
 : > "$T/s3meta/bkt/$KEY"
-rr small latest --dest "$T/d5b" --live "$T/live5b" --orchestrator-live "$T/orch5b"; RC=$?
-[ "$RC" -eq 0 ] && ok || bad "R5b: an unverifiable object exited $RC, want 0 ($(tail -5 "$T/rr.out"))"
-grep -q 'sha256 unverified (no metadata)' "$T/rr.out" \
-  && ok || bad "R5b: it did not say the object is unverified: $(grep -i sha256 "$T/rr.out")"
-[ -f "$T/d5b/small/$TSNOW/tree/state/box-id" ] \
-  && ok || bad "R5b: it refused an object that simply has no metadata"
+rr small latest --apply --dest "$T/d5b" --live "$T/live5b" --orchestrator-live "$T/orch5b"; RC=$?
+[ "$RC" -eq 1 ] && ok || bad "R5b: an unverifiable object exited $RC, want 1 ($(tail -5 "$T/rr.out"))"
+grep -q 'REFUSED: sha256 unverified (no metadata)' "$T/rr.out" \
+  && ok || bad "R5b: it did not refuse the unverified object: $(grep -i sha256 "$T/rr.out")"
+grep -q 'SUMMARY' "$T/rr.out" \
+  && bad "R5b: it merged an object with no hash proof" || ok
+[ ! -e "$T/d5b/small/$TSNOW/tree" ] \
+  && ok || bad "R5b: it extracted an object with no hash proof"
+[ "$(tree_hashes "$T/live5b")" = "$BEFORE" ] && ok || bad "R5b: the live tree changed anyway"
 printf '%s\n' "$OSHA" > "$T/s3meta/bkt/$KEY"
 
 # ── R6: destination hygiene, and the box name never reaches the bucket ──────
@@ -539,7 +544,7 @@ rr small latest --dest "$T/d5b" --live "$T/live6" --orchestrator-live "$T/orch6"
 [ "$RC" -eq 1 ] && ok || bad "R6: an existing destination exited $RC, want 1"
 grep -q 'already pulled at' "$T/rr.out" \
   && ok || bad "R6: it did not name the existing pull: $(cat "$T/rr.out")"
-[ -f "$T/d5b/small/$TSNOW/tree/state/box-id" ] \
+[ -f "$T/d5b/small/$TSNOW/snapshot.tar.zst" ] \
   && ok || bad "R6: it removed a destination it had refused"
 rr small latest --dest "$T/live6/sub" --live "$T/live6"; RC=$?
 [ "$RC" -eq 2 ] && ok || bad "R6: --dest under --live exited $RC, want 2"

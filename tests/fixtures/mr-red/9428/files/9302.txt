@@ -1,0 +1,9 @@
+# source: git diff --name-only $(git merge-base 0dd66b63^1 0dd66b63^2) 0dd66b63^2 (merge of #9302 on main; api.github.com denied in the execute sandbox, 2026-11-28)
+.harness/specs/BH-9289/plan.md
+bin/decompose-parent-close.sh
+bin/lib/epic-blocker.sh
+bin/unblocked-children.sh
+catalog/lanes.d/_lib.epic-blocker.json
+catalog/state-paths.d/9289-epic-blocker.json
+docs/notes/2026-11-09-BH-9289-epic-blocker.md
+tests/epic-blocked-by.bh-9289-test.sh

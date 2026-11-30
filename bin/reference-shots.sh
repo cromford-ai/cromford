@@ -32,6 +32,9 @@
 set -uo pipefail
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 HARNESS="${HARNESS:-/root/harness}"
+# BH-9211: the shots commit is pushed, so it carries THE row (GI_NAME/GI_EMAIL).
+# shellcheck source=bin/lib/git-identity.sh
+. "$SELF_DIR/lib/git-identity.sh" || { echo "reference-shots.sh: bin/lib/git-identity.sh is missing" >&2; exit 0; }
 # shellcheck source=bin/lib/spec-trace.sh
 . "$SELF_DIR/lib/spec-trace.sh" || { echo "reference-shots.sh: bin/lib/spec-trace.sh is missing" >&2; exit 0; }
 
@@ -109,8 +112,8 @@ publish() { # publish <build> <repo> <slug> <key> <base-sha>
     ) || tree=""
     rm -f "$idx"
     if [ -z "$tree" ]; then why="the shots could not be written to a tree"
-    elif ! commit=$(GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-cromford}" GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-harness@users.noreply.github.com}" \
-                    GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-cromford}" GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-harness@users.noreply.github.com}" \
+    elif ! commit=$(gi_resolve; GIT_AUTHOR_NAME="$GI_NAME" GIT_AUTHOR_EMAIL="$GI_EMAIL" \
+                    GIT_COMMITTER_NAME="$GI_NAME" GIT_COMMITTER_EMAIL="$GI_EMAIL" \
                     git -C "$repo" commit-tree "$tree" -m "harness-shots: $key reference screenshots" 2>/dev/null) || [ -z "$commit" ]; then
       why="the shots commit could not be made"
     elif ! git -C "$repo" push -q --force origin "$commit:refs/heads/$ref" >/dev/null 2>&1; then

@@ -1,0 +1,17 @@
+# source: TI_BATCH_SELECT=1 bin/test-impact.sh select --changed files/9106.txt --why --map-only, run in a worktree at 6b956fc66453cd828d9f6eb6411a96d05461e367, 2026-11-28; rows of the failing suites only
+tests/stage-iron-laws.bh-6557-test.sh	self	tests/stage-iron-laws.bh-6557-test.sh
+tests/stage-iron-laws.bh-6557-test.sh	source	prompts/iron-laws.d/20261016-review-levels.md
+tests/worker-node-catalog-compose.bh-6452-test.sh	always	*
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/ci-durations.bh-5518-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/cost-cash.bh-9068-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/extra-usage-stale.bh-9068-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/fixtures/orgo-workspaces.bh-9068.json
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/orgo-state-workspaces.bh-9068-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/plan-routes-seed.bh-9068-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/stage-iron-laws.bh-6557-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/schema.d/0002-base-rest.sql
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/schema.d/202611111514-bh-9068-plan-routes.sql
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/schema.sql
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/src/routes/cost-breakdown.js
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/test/cost-cash.bh-9068.test.js
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/test/model-routes-seed.bh-1908.test.js

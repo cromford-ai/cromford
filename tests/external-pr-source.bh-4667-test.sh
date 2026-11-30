@@ -45,6 +45,8 @@ chmod +x "$H/bin/"*.sh
 # The harness's own git identity: a head authored as this is OURS, and quiet.
 export GIT_CONFIG_GLOBAL="$T/gitconfig"
 printf '[user]\n\tname = harness\n\temail = bot@harness.test\n' > "$GIT_CONFIG_GLOBAL"
+# BH-9211: the identity is the row now; the global above must agree with it.
+export HARNESS_GIT_NAME=harness HARNESS_GIT_EMAIL=bot@harness.test
 export HARNESS_OPERATOR_LOGIN=operator
 printf 'project-3 o/project-3 - - 2 box-project-3 100.0.0.9\nhproj o/hproj - - 2 box-h 100.0.0.8\n' > "$H/fleet.conf"
 export FLEET_CONF="$H/fleet.conf"

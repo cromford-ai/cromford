@@ -29,6 +29,12 @@
 # stale-parent (settings row > env > the registry default these fallbacks
 # mirror). Root: ${HARNESS:-${H:-}}, nothing else.
 
+# BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
+# Missing, gi_git is undefined and the commit fails: nothing is pushed under
+# another identity.
+# shellcheck source=bin/lib/git-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+
 _SP_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # sp_knob <NAME> [project] — one of this lib's knobs, resolved through the lane
@@ -130,7 +136,7 @@ sp_own_commits() { git -C "$1" rev-list --reverse --first-parent --no-merges "$2
 
 # sp_replay <wt> <onto> <fork> <head> — leaves <wt> on a detached head made of
 # <onto> plus the child's own commits, cherry-picked in order with the
-# conductor's identity (the authors are untouched).
+# fleet row as committer (gi_git, BH-9211; the authors are untouched).
 #   rc 0  replayed, and every replayed commit has its original's patch-id
 #   rc 1  a conflict: the unmerged files on stdout, the pick aborted
 #   rc 4  setup failed (nothing to replay, a checkout git refused)
@@ -141,11 +147,9 @@ sp_replay() {
   own=$(sp_own_commits "$wt" "$fork" "$head" 2>/dev/null) || return 4
   [ -n "$own" ] || return 4
   git -C "$wt" checkout -q --detach "$onto" >/dev/null 2>&1 || return 4
-  local -a gitid=(-c "user.name=${MC_GIT_NAME:-${HARNESS_MERGE_GIT_NAME:-box}}" \
-                  -c "user.email=${MC_GIT_EMAIL:-${HARNESS_GIT_EMAIL:-box@users.noreply.github.com}}" \
-                  -c commit.gpgsign=false)
+  local -a gitid=(-c commit.gpgsign=false)
   while IFS= read -r c; do
-    if ! git -C "$wt" "${gitid[@]}" cherry-pick --allow-empty "$c" >/dev/null 2>&1; then
+    if ! gi_git -C "$wt" "${gitid[@]}" cherry-pick --allow-empty "$c" >/dev/null 2>&1; then
       conf=$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null)
       git -C "$wt" cherry-pick --abort >/dev/null 2>&1
       [ -n "$conf" ] && { printf '%s\n' "$conf"; return 1; }

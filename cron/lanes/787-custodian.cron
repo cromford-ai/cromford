@@ -1,0 +1,11 @@
+# @hub-lanes
+
+# ── CUSTODY CUSTODIAN, return_todo rung (BH-10512, rest of BH-9554) ─────────
+# bin/custodian.sh tick — every 5 min. Reads the due custody rows
+# (GET /api/custody/due) and runs return_todo on each due row whose next
+# action is return_todo: one reason comment, the move to todo (board) or the
+# ai-build removal (GitHub Issues), then settle closed. Other actions are not
+# dispatched yet. Limits: settings rows custody.kill.return_todo,
+# custody.return_todo.retry_min, custody.return_todo.max_per_tick.
+# Off via flags/lane-off-custodian. Log: logs/custodian.log.
+*/5 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/custodian.sh tick >/dev/null 2>&1

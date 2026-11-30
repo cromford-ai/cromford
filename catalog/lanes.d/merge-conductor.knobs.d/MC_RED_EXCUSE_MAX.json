@@ -1,0 +1,11 @@
+{
+  "env": "MC_RED_EXCUSE_MAX",
+  "read_in": "bin/merge-conductor.d/bh-9425-red-excuse.sh",
+  "type": "int",
+  "default": 2,
+  "min": 0,
+  "max": 5,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9425: a head red again after the ladder's one rerun (rung 2) whose cause is 'main was red' (main failed the same workflow) or 'flaky' (every failing test a known flake) is held WAIT_CI instead of RED_TWICE. While main is red it waits; with main green each failed run asks BH-10008's rerun gate (crg_check, hint main-red:<workflow> or known-flake:<names>) and an allowed run gets one more gh run rerun --failed. At most this many excused reruns per (PR, head); then RED_TWICE. A real red, and a red on two consecutive heads, are RED_TWICE as before. Settings row: lane.merge-conductor.mc_red_excuse_max. 0 = off: every second red on a head is RED_TWICE, as before BH-9425."
+}

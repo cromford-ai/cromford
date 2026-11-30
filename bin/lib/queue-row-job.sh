@@ -33,7 +33,7 @@
 queue_row_job_file() {
   local project="${1:-}" dest="${2:-}" key="${3:-}" ticket="${4:-}" attempt="${5:-}" meta="${6:-}"
   local h="${HARNESS:-/root/harness}" tag="${QRJ_TAG:-fly-dispatch/${1:-}}"
-  local ts def sb hf fs rb bad bf bv dth tmp brs cb kd rr="" lr="" cp="" fx="" og="" st="" cbr=""
+  local ts def sb hf fs rb bad bf bv dth tmp brs cb kd rr="" lr="" cp="" fx="" og="" st="" cbr="" sp=""
   [ -n "$project" ] && [ -n "$dest" ] && [ -n "$key" ] || return 1
   ts=$(date -u '+%Y-%m-%d %H:%M:%SZ')
   case "${ticket:-}" in -) ticket="" ;; esac
@@ -74,6 +74,10 @@ queue_row_job_file() {
     # already, so the pool's dispatch-mode filter (dm_job_admit) lets it pass.
     brs=$(printf '%s' "${meta:-}" | jq -r 'if type == "object" then ((.blocked_resolver // "") | tostring) else "" end' 2>/dev/null)
     case "${brs:-}" in ''|null|false) brs=false ;; *) brs=true ;; esac
+    # `supersedes_pr` (BH-10730): the PR a rebuild replaces (br_enqueue_fresh).
+    # The pool's wide open-PR gate does not park the row on that one PR.
+    sp=$(printf '%s' "${meta:-}" | jq -r 'if type == "object" then ((.supersedes_pr // "") | tostring) else "" end' 2>/dev/null)
+    [[ "${sp:-}" =~ ^[0-9]{1,9}$ ]] || sp=""
     # `continue_branch` (BH-6821): the pool reap requeued a build whose push was
     # rejected on a remote that diverged, and the next one starts from the
     # remote head. It reaches `git` on the machine as TARGET_BRANCH, so a value
@@ -192,7 +196,7 @@ queue_row_job_file() {
   jq -nc --arg t "$ticket" --arg k "$key" --argjson a "$attempt" --argjson d "$def" \
      --arg ts "$ts" --arg sb "${sb:-}" --arg hf "${hf:-false}" --arg rb "${rb:-}" \
      --arg dx "${dth:-}" --arg fs "${fs:-false}" --arg rbd "${brs:-false}" --arg cb "${cb:-}" --arg rr "${rr:-}" --arg lr "${lr:-}" --arg cp "${cp:-}" --arg fx "${fx:-}" --arg og "${og:-}" \
-     --arg st "${st:-}" --arg cbr "${cbr:-}" \
+     --arg st "${st:-}" --arg cbr "${cbr:-}" --arg sp "${sp:-}" \
        '{ticket_id:$t,key:$k,attempt:$a,deferrals:$d,enqueued_at:$ts,source:"db"}
         + (if $st == "" then {} else {stage:$st} end)
         + (if $cbr == "" then {} else {cap_brief:$cbr} end)
@@ -201,6 +205,7 @@ queue_row_job_file() {
         + (if $hf == "true" then {hotfix:true} else {} end)
         + (if $fs == "true" then {fresh_spawn:true} else {} end)
         + (if $rbd == "true" then {rebuild:true} else {} end)
+        + (if $sp == "" then {} else {supersedes_pr:($sp|tonumber)} end)
         + (if $rb == "" then {} else {rebase:($rb|fromjson)} end)
         + (if $rr == "" then {} else {rereview:($rr|fromjson)} end)
         + (if $lr == "" then {} else {leadreview:($lr|fromjson)} end)

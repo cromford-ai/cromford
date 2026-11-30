@@ -1,0 +1,11 @@
+{
+  "_source": "assumed: check runs of draft #9399; the ids are the two failed shard jobs the BH-9540 plan session read; the cancelled run (id 999000000001) and its name are fixture values",
+  "total_count": 5,
+  "check_runs": [
+    { "id": 130019395421, "name": "harness-ci / tests (shard 5)", "status": "completed", "conclusion": "failure", "app": { "slug": "github-actions" } },
+    { "id": 130019395819, "name": "harness-ci / tests (shard 2)", "status": "completed", "conclusion": "failure", "app": { "slug": "github-actions" } },
+    { "id": 999000000001, "name": "harness-ci / tests (shard 9)", "status": "completed", "conclusion": "cancelled", "app": { "slug": "github-actions" } },
+    { "id": 130019395001, "name": "harness-ci / lint", "status": "completed", "conclusion": "success", "app": { "slug": "github-actions" } },
+    { "id": 130019395002, "name": "Queue: Embarked in merge queue", "status": "completed", "conclusion": "neutral", "app": { "slug": "mergify" } }
+  ]
+}

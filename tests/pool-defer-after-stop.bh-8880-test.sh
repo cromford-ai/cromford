@@ -301,6 +301,11 @@ run_pool
 
 # ── D12: a mutual wait is not held here ──────────────────────────────────
 reset_state; open_prs TK-3785 TK-3786; qrow TK-3786; rec TK-3786 s1 600 "$AFTER"
+# TK-3786's own open PR (#3952) is a fork PR: the head= read finds no PR (the
+# fake's rule), and the wide self gate (BH-10730) reads only this repo's own
+# branches, so only the defer gate's mutual-wait rule decides this row.
+jq -c 'map(if .head.ref == "ticket/TK-3786" then .head.repo.owner.login = "a-fork" else . end)' \
+  "$T/open-prs.json" > "$T/open-prs.json.t" && mv "$T/open-prs.json.t" "$T/open-prs.json"
 rec TK-3785 s1 600 "BUILD_DEFERRED After: TK-3786 PR #3999 open — TK-3785 overlaps it"
 run_pool
 [ "$(lines 'TK-3786: waits on TK-3785, and TK-3785 waits on TK-3786 — not held here')" = 1 ] && ok \

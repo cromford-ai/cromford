@@ -219,10 +219,14 @@ do_checkpoint() { # do_checkpoint <build-dir> <worktree> <branch> <stage>
       # --no-verify: a checkpoint is a backup, and a repo's pre-commit hook
       # (lint, typecheck, a formatter) is a minutes-long gate this must not
       # wait on and must not be failed by. The PR-time commit still runs them.
-      local -a id=()
-      git config user.email >/dev/null 2>&1 \
-        || id=(-c "user.name=${CHECKPOINT_GIT_NAME:-harness}" -c "user.email=${CHECKPOINT_GIT_EMAIL:-harness@localhost}")
-      if git ${id[@]+"${id[@]}"} commit -q --no-verify -m "wip: checkpoint $stage $(STAMP)" 2>/dev/null; then
+      # BH-9211: the checkpoint branch is pushed, so it carries THE row
+      # (gi_git), never the box's local config or a lane default. Missing
+      # lib = gi_git undefined = the commit fails and nothing is pushed.
+      # shellcheck source=bin/lib/git-identity.sh
+      command -v gi_git >/dev/null 2>&1 \
+        || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/git-identity.sh" 2>/dev/null \
+        || . "$H/bin/lib/git-identity.sh" 2>/dev/null
+      if gi_git commit -q --no-verify -m "wip: checkpoint $stage $(STAMP)" 2>/dev/null; then
         committed=1; sha=$(git rev-parse --short HEAD 2>/dev/null)
       else
         say "$stage commit FAILED — the tree is still only on this machine"

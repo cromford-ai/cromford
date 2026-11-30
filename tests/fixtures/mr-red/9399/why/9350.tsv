@@ -1,0 +1,11 @@
+# source: TI_BATCH_SELECT=1 bin/test-impact.sh select --changed files/9350.txt --why --map-only, run in a worktree at 6b956fc66453cd828d9f6eb6411a96d05461e367, 2026-11-28; rows of the failing suites only
+tests/worker-node-catalog-compose.bh-6452-test.sh	always	*
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/ci-plan-reuse.bh-5368-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/remote-gate-image.bh-9177-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/suite-ledger-gates.bh-9177-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/suite-ledger.bh-6925-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/suite-reuse-reds.bh-9177-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/suite-reuse.bh-5366-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/src/lib/suite-trust.js
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/test/suite-results.bh-5366.test.js
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/test/suite-trust-flip.bh-9177.test.js

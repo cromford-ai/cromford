@@ -458,7 +458,7 @@ if [ "$IMPACT_LEARN_ACT" = 0 ]; then
   tick would-open; exit 0
 fi
 git -C "$WT" add -A -- "$LD" >/dev/null 2>&1 \
-  && git -C "$WT" -c user.name=impact-learn -c user.email=harness@box \
+  && git -C "$WT" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
        commit -q -m "$TITLE" >/dev/null 2>&1 \
   || { tick commit-failed; exit 1; }
 gh_default_auth_for_slug "$SLUG" >/dev/null 2>&1 || { tick auth-failed; exit 1; }

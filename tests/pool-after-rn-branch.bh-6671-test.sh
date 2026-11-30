@@ -16,8 +16,9 @@
 #   R6  the list read answers 502: no machine, "its PR read did not answer"
 #   R7  the match is on page 2 of the list: waits
 #   R8  two rows on two blockers read the list ONCE in a tick
-#   R9  the self open-PR gate stays on the exact read: a -r2 PR of the row's
-#       own key does not park it
+#   R9  a rebuild row is not parked by the PR it supersedes: a -r2 PR of the
+#       row's own key, named in its supersedes_pr, does not park it (the
+#       ordinary-row case is tests/pool-open-pr-grammar.bh-10730-test.sh)
 #
 # Driven through bin/fly-pool.sh against a scratch HARNESS, a fake flyctl, a
 # fake gh and a recording jobs client (scaffold of pool-after-release.bh-5967).
@@ -225,10 +226,14 @@ run_pool
 grep -q 'RELEASED BH-1016: BH-890 is done' "$H/logs/fly-pool.log" && grep -q 'RELEASED BH-1017: BH-900 is done' "$H/logs/fly-pool.log" && ok \
   || bad "R8: both rows are released: $(log RELEASED)"
 
-# ── R9: the self open-PR gate keeps the exact read ────────────────────────
+# ── R9: a re-plan beside the parked PR it supersedes still builds ────────
+# BH-10730: the self gate now reads the open list too, so an ordinary row with
+# a -r2 PR open is parked. The rebuild ladder's re-plan names its parked PR
+# (#1000 here) in supersedes_pr, and that one PR does not park it.
 fresh; qwaitk BH-1016 1016; pr_list 1 ticket/bh-1016-r2 "BH-1016: parked PR"
+jq '. + {rebuild:true, supersedes_pr:1000}' "$QF" > "$QF.t" && mv "$QF.t" "$QF"
 run_pool
-grep -q 'skipping BH-1016: open PR exists' "$H/logs/fly-pool.log" && bad "R9: the self gate must not match a -r2 PR: $(log BH-1016)" || ok
+grep -q 'skipping BH-1016: open PR exists\|SKIP BH-1016 open PR' "$H/logs/fly-pool.log" && bad "R9: the self gate must not match the superseded -r2 PR: $(log BH-1016)" || ok
 [ "$(spawned)" -ge 1 ] && ok || bad "R9: the row spawns ($(spawned)): $(log BH-1016)"
 
 echo "pool-after-rn-branch.bh-6671: $PASS passed, $FAIL failed"

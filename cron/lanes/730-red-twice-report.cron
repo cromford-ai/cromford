@@ -1,0 +1,9 @@
+# @hub-lanes
+
+# ── RED_TWICE CAUSE REPORT (BH-9425) ───────────────────────────────────────
+# Why PRs go RED_TWICE: one row per -> RED_TWICE line of the merge conductor's
+# log, marked main-red, flaky or real, grouped by cause, and one summary line a
+# day in logs/red-twice.log. Daily at 06:47, after ci-batch-red-report (06:37);
+# gh_budget_low is asked first and each run has a request cap (RED_TWICE_MAX_REQ).
+# Kill: bin/harness-ctl.sh off red-twice-report.
+47 6 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/red-twice-report.sh >/dev/null 2>&1

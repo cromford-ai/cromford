@@ -35,6 +35,9 @@
 command -v psc_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/pr-self-check.sh" 2>/dev/null || true
 # shellcheck source=bin/lib/lead-gates-knobs.sh
 command -v lgk_load >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/lead-gates-knobs.sh" 2>/dev/null || true
+# BH-8935: the machine marker the hub's conductor reads off the refusal comment.
+# shellcheck source=bin/lib/psc-refusal-mark.sh
+command -v psc_refusal_mark >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/psc-refusal-mark.sh" 2>/dev/null || true
 
 declare -g LGSC_OUT="" LGSC_BODY=""
 
@@ -137,6 +140,10 @@ lgsc_hold() {
       printf 'The pre-review self-check (`bin/pr-self-check.sh`, BH-5798) refused this PR body on head `%s`, so no lead review is requested yet:\n\n%s\n\nFix the body (or the branch) and the next tick checks again. After %s minutes the lead review is requested anyway, with these findings in its notes.\n' \
         "$h12" "$(printf '%s\n' "$out" | sed 's/^/- /')" "$LGK_PSCMAX" > "$cf"
     fi
+    # BH-8935: one marker line (head, body cksum) the merge conductor on the
+    # hub reads, so no queue path clears this head while the refusal is open.
+    # GitHub does not render it. Without the lib the comment posts as before.
+    command -v psc_refusal_mark >/dev/null 2>&1 && printf '\n%s\n' "$(psc_refusal_mark "$head" "$psh")" >> "$cf"
     if gh_rest POST "repos/$slug/issues/$n/comments" -F "body=@$cf" >/dev/null 2>&1; then
       echo "commented $psh" >> "$psf"
     else

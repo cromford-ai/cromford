@@ -214,7 +214,7 @@ check "G3 the call is for the stale PR" "$PR12CALLS" 1
 check "G3 queuefp line 3" "$L3" "11=OPEN;12=MERGED;"
 
 # ── S: _ts_fetch_refs through the seam ──────────────────────────────────────
-# ts_fetch <case> <ref> [env...] — "<gh calls> <refs.json> nf=<n>"; the gh_rest
+# ts_fetch <case> <ref> [env...] — "<gh calls> <ref>=<state> nf=<n>"; the gh_rest
 # double answers an issue body with state $GHBODY_ST (default open).
 ts_fetch() {
   local c="$1" ref="$2"; shift 2
@@ -226,19 +226,19 @@ ts_fetch() {
     eval "$4"
     gh_rest() { echo "$*" >> "$d/gh.calls"; printf "{\"state\":\"%s\"}\n" "${GHBODY_ST:-open}"; return 0; }
     _ts_fetch_refs "$d/n"
-    printf "%s %s nf=%s" "$(grep -c . "$d/gh.calls")" "$(jq -c -S . "$refs")" "$nf"
-  ' _ "$d" "$DIR" "o/bh10455-$c" "$JOBS_DOUBLE"
+    printf "%s %s nf=%s" "$(grep -c . "$d/gh.calls")" "$(jq -r --arg r "$5" '"'"'"\($r)=\(.[$r] // "absent")"'"'"' "$refs")" "$nf"
+  ' _ "$d" "$DIR" "o/bh10455-$c" "$JOBS_DOUBLE" "$ref"
 }
 put_row o/bh10455-s1 21 '"closed"' 0
-check "S1 fresh closed row: 0 gh_rest calls, CLOSED" "$(ts_fetch s1 21)" '0 {"21":"CLOSED"} nf=0'
+check "S1 fresh closed row: 0 gh_rest calls, CLOSED" "$(ts_fetch s1 21)" '0 21=CLOSED nf=0'
 put_row o/bh10455-s2 21 '"merged"' 5
-check "S2 fresh merged row: MERGED" "$(ts_fetch s2 21)" '0 {"21":"MERGED"} nf=0'
+check "S2 fresh merged row: MERGED" "$(ts_fetch s2 21)" '0 21=MERGED nf=0'
 put_row o/bh10455-s3 21 '"merged"' 901
-check "S3 stale row: 1 issues read, nf +1" "$(ts_fetch s3 21 GHBODY_ST=closed)" '1 {"21":"CLOSED"} nf=1'
+check "S3 stale row: 1 issues read, nf +1" "$(ts_fetch s3 21 GHBODY_ST=closed)" '1 21=CLOSED nf=1'
 check "S3 the read is issues/21" "$(cat "$T/s-s3/gh.calls")" "GET repos/o/bh10455-s3/issues/21"
-check "S4 no row (an issue): today's issues read" "$(ts_fetch s4 21 GHBODY_ST=open)" '1 {"21":"OPEN"} nf=1'
+check "S4 no row (an issue): today's issues read" "$(ts_fetch s4 21 GHBODY_ST=open)" '1 21=OPEN nf=1'
 put_row o/bh10455-s5 21 '"merged"' 0
-check "S5 knob 0: today's issues read" "$(ts_fetch s5 21 PR_RECORD_READERS=0 GHBODY_ST=open)" '1 {"21":"OPEN"} nf=1'
+check "S5 knob 0: today's issues read" "$(ts_fetch s5 21 PR_RECORD_READERS=0 GHBODY_ST=open)" '1 21=OPEN nf=1'
 
 echo "pr-state-table.bh-10455: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

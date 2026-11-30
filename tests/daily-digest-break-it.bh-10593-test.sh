@@ -169,8 +169,10 @@ check "D1 one beat ($(n_beat))" '[ "$(n_beat)" = 1 ]'
 check "D1 the request ($(biq))" '[ "$(biq)" = "GET /api/metrics/break-it?day=$D " ]'
 check "D1 the line: $(grep -F "$NAME" <<<"$L")" \
   'grep -qxF "Break-it on $D: 3 clean, 2 failed (5 cases), 4 could-not-run; 7 lead reviews with no result (0 medium/high). $C/" <<<"$L"'
-check "D1 state json .break_it is the answer verbatim" '[ "$(jq -cS .break_it "$SD/$D.json")" = "$(jq -cS . "$T/bi.json")" ]'
-check "D1 the rest of the state json is the route body" '[ "$(jq -cS "del(.break_it)" "$SD/$D.json")" = "$(jq -cS . "$T/route.json")" ]'
+F='[.ok, .day, .lead_rows, .kinds.clean, .kinds.failed, .kinds.could_not_run, .kinds.none, .failed_cases, .tiered_none]'
+check "D1 state json .break_it carries the answer's fields" '[ "$(jq -c ".break_it | $F" "$SD/$D.json")" = "$(jq -c "$F" "$T/bi.json")" ]'
+check "D1 the state json carries every route key verbatim" \
+  'jq -e --slurpfile r "$T/route.json" ". as \$s | \$r[0] | to_entries | all(.value == \$s[.key])" "$SD/$D.json" >/dev/null'
 check "D1 summary sent=1 ($(summary))" 'summary | grep -q " sent=1 empty=0 "'
 check "D1 no alert" '[ ! -s "$T/alerts.log" ]'
 

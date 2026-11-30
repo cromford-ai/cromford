@@ -47,6 +47,12 @@
 # archie.fm.first_s (1200). Note: docs/notes/2026-10-05-BH-4585-archie-fm-playbooks.md.
 # gh-rest: no-graphql
 
+# BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
+# Missing, gi_git is undefined and the commit fails: nothing is pushed under
+# another identity.
+# shellcheck source=bin/lib/git-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+
 AFM_RR_PY="${BASH_SOURCE[0]%/*}/archie-fm-union.py"
 AFM_RR_LIB="${BASH_SOURCE[0]%/*}"
 AFM_RR_CAP_DEFAULT=10
@@ -352,7 +358,7 @@ afm_rr_stamp_only() {
 #   action: nothing of it reaches the tree, and the suites and CI stay the
 #   arbiters (mc_regen_generated's contract). Commits once when the index moved.
 afm_rr_regen() {
-  local wt="$1" target="$2" rows cmds cmd paths p outd errf rc bound left name email as=nobody
+  local wt="$1" target="$2" rows cmds cmd paths p outd errf rc bound left as=nobody
   local -a pv
   AFM_RR_REGENERATED=""; AFM_RR_REGEN_FAILED=""
   [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ "${ARCHIE_FM_SUITE_AS:-}" = self ] && as=self
@@ -396,8 +402,7 @@ afm_rr_regen() {
   done <<<"$cmds"
   AFM_RR_REGENERATED=$(tr ' ' '\n' <<<"$AFM_RR_REGENERATED" | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ *$//')
   git -C "$wt" diff --cached --quiet >/dev/null 2>&1 && { AFM_RR_REGENERATED=""; return 0; }
-  name=${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}; email=${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}
-  if git -C "$wt" -c user.name="$name" -c user.email="$email" -c commit.gpgsign=false \
+  if gi_git -C "$wt" -c commit.gpgsign=false \
        commit -q -m "regenerate $AFM_RR_REGENERATED (archie-fm)" >/dev/null 2>&1; then
     AFM_RR_SHAPES="$AFM_RR_SHAPES regenerate"
   else
@@ -434,17 +439,16 @@ afm_suites_flaky() {
 #   could not run (AFM_RR_WHY). Never pushes anything but rc 0.
 afm_rr_run() {
   local p="$1" slug="$2" n="$3" br="$4" head="$5" target="$6"
-  local repo wt cloned remote merr rc f conf src new mine name email diag
+  local repo wt cloned remote merr rc f conf src new mine diag
   AFM_RR_WHY=""; AFM_RR_NEW=""; AFM_RR_SHAPES=""; AFM_RR_RESOLVED=""; AFM_RR_UNRESOLVED=""; AFM_RR_DIAG=""
   AFM_RR_REGEN_Q=""; AFM_RR_REGENERATED=""; AFM_RR_REGEN_FAILED=""; AFM_FLAKY_RERUN=""
   AFM_SUITES=""; AFM_SUITES_RED=""; AFM_PROJECT="$p"
   AFM_RR_GLOBS=$(afm_rr_setting archie.fm.union_globs "$AFM_RR_GLOBS_DEFAULT")
   afm_rr_checkout "$p" "$slug" "$br" "$head" "$target" || return 4
   repo="$AFM_CUR_REPO"; wt="$AFM_CUR_WT"; cloned="$AFM_CUR_CLONED"; remote="$MC_REMOTE"
-  name=${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}; email=${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}
   # b. merge main. Two-way markers on purpose: mc_resolve_md_union reads them.
   # >>> afm rr merge
-  merr=$(git -C "$wt" -c user.name="$name" -c user.email="$email" -c commit.gpgsign=false -c merge.conflictStyle=merge \
+  merr=$(gi_git -C "$wt" -c commit.gpgsign=false -c merge.conflictStyle=merge \
            merge --no-edit "origin/$target" 2>&1 >/dev/null)
   rc=$?
   # <<< afm rr merge
@@ -475,7 +479,7 @@ afm_rr_run() {
       AFM_RR_DIAG=${AFM_RR_DIAG:0:$AFM_RR_DIAG_MAX}
       return 2
     fi
-    if ! git -C "$wt" -c user.name="$name" -c user.email="$email" -c commit.gpgsign=false commit -q --no-edit >/dev/null 2>&1; then
+    if ! gi_git -C "$wt" -c commit.gpgsign=false commit -q --no-edit >/dev/null 2>&1; then
       git -C "$wt" merge --abort >/dev/null 2>&1
       mc_rebase_cleanup "$repo" "$wt" "$cloned"; mc_git_auth_clear
       AFM_RR_WHY="the resolved merge would not commit"; return 4

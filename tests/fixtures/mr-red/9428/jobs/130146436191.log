@@ -1,0 +1,4 @@
+# source: assumed — the line shapes the BH-9540 plan session recorded from gh api --allow-escape-sequences repos/example-org/cromford/actions/jobs/130146436191/logs (filtered by '--- tests/| rc=|FAIL|not ok|location:|##\[error\]'); the execute sandbox denied api.github.com on 2026-11-28, so the bytes are not refetched
+2026-11-16T10:20:00.1000000Z --- tests/prequeue-invariants-lib.bh-5429-test.sh rc=0 4s
+2026-11-16T10:29:41.1000000Z --- tests/prequeue-invariants-real.bh-5429-test.sh rc=1 581s
+2026-11-16T10:30:00.1000000Z ##[error]shard 9/18: 1 of 69 tests failed

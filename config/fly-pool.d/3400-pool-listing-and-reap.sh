@@ -1412,6 +1412,9 @@ for MF in "$POOL"/*.json; do
     fi
     # BH-9094: the hub's selection-gate prime, when its mtime moved.
     command -v sg_prime_relay >/dev/null 2>&1 && sg_prime_relay "$MID"
+    # BH-10647: renew the ticket custody lease on a heartbeat read. A machine
+    # whose heartbeat read came back empty does not renew.
+    [ -n "${HB:-}" ] && command -v pool_lease_renew >/dev/null 2>&1 && pool_lease_renew "$KEY"
   fi
   if [ "$DEAD" = 1 ]; then
     NEXT=$((ATT+1))

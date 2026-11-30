@@ -2563,6 +2563,9 @@ mc_classify() {
         if [ -n "$reqred" ]; then
           printf 'RED_TWICE\tred-twice: red on consecutive heads %s and %s; failing required checks: %s' "${MC_RED_CONSEC%% *}" "$(cut -d'|' -f1 <<<"${MC_RED_CONSEC#* }")" "$reqred"; return; fi
         printf 'RED_TWICE\tred-twice: red on consecutive heads %s and %s; failing checks: %s' "${MC_RED_CONSEC%% *}" "$(cut -d'|' -f1 <<<"${MC_RED_CONSEC#* }")" "${MC_RED_CONSEC#*|}"; return; fi
+      # BH-9425: the excuse gate (bin/merge-conductor.d/bh-9425-red-excuse.sh)
+      # holds a main-red or flaky rung-2 red; empty for every other caller.
+      [ -n "${MC_RED_HOLD:-}" ] && { printf 'WAIT_CI\t%s' "$MC_RED_HOLD"; return; }
       if [ "${MC_RED_RUNG:-0}" -ge 2 ] 2>/dev/null; then
         printf 'RED_TWICE\tred-twice: still red on %s after its failed jobs were re-run once%s' "${head:0:8}" "${reqred:+; failing required checks: $reqred}"; return; fi
       if [ "${MC_RED_RUNG:-0}" = 1 ]; then printf 'WAIT_CI\tchecks red once — failed jobs re-run, waiting on the rerun'; else printf 'WAIT_CI\tchecks red once'; fi

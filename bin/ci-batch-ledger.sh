@@ -32,7 +32,10 @@
 #      records nothing; the next tick retries it. wall_s and conclusion are the
 #      latest attempt's (GitHub's run_started_at moves to each attempt's start).
 #   6. one PUT /api/ci-batches per run (an upsert on run_id). A failed PUT is a
-#      log line and no row, so the next tick's skip-set read retries it.
+#      log line and no row, so the next tick's skip-set read retries it. A 2xx
+#      logs one `batch run=<id> attempt=<n> conclusion=<c> started=<iso>
+#      completed=<iso> wall_s=<n|null>` line (BH-9424, read by
+#      bin/queue-lanes-report.sh for the queue ceiling).
 # Worst case per tick: PAGES + (PAGES + 1) x MAX GitHub reads (125 at the
 # defaults); a batch attempt runs well under 100 jobs, so a run is 2 reads in
 # practice and a tick PAGES + 2 x MAX (45).
@@ -192,6 +195,9 @@ while IFS= read -r RUN; do
   if [ -n "$DRY" ]; then echo "$BODY"; continue; fi
   if _jobs_req PUT /api/ci-batches "$BODY" >/dev/null 2>&1; then
     REC=$(( REC + 1 ))
+    # BH-9424: the batch wall time, only after the 2xx (a failed PUT logs no
+    # batch line). bin/queue-lanes-report.sh reads the last line per run id.
+    log "$(jq -r '"batch run=\(.run_id) attempt=\(.run_attempt) conclusion=\(.conclusion // "null") started=\(.started_at // "null") completed=\(.completed_at // "null") wall_s=\(.wall_s // "null")"' <<<"$BODY")"
   else
     log "PUT failed run $ID (http=${JOBS_HTTP:-none}) — retried next tick"; PFAIL=$(( PFAIL + 1 ))
   fi

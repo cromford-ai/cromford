@@ -204,7 +204,7 @@ PATH: bin/merge-conductor.sh (lane merge-conductor, hub, */30) with merge-queue 
 UNIT: PRs/day merged to cromford main
 NOW: 47.57 PRs/day (src: git log origin/main --first-parent, 333 "Merge pull request" commits 2026-10-14..2026-10-20 UTC, 2026-10-21)
 NEXT: 10x = 475.7 PRs/day
-CEILING: not measured (needs: the merge-queue batch CI wall time and batch size from the hub)
+CEILING: not measured (needs: the `ceiling:` line of bin/queue-lanes-report.sh --last 7d on the hub, from the batch wall time bin/ci-batch-ledger.sh logs since BH-9424)
 BREAKS FIRST AT CEILING: GitHub rate limit (the conductor reads PR state over REST; the 2026-09-22 UNVERIFIABLE burst was in merge-conductor.log, see GitHub REST)
 SIGNAL: merge-conductor.log, the mq-list rows (/api/merge-queue), dequeue-watch
 COST NOW/NEXT/CEILING: not measured / not measured / not measured (needs: the CI minutes ledger)

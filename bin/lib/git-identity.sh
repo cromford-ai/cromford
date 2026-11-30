@@ -8,11 +8,20 @@
 # re-authors everything with the box's global config; the fix round and the
 # lander push an agent's commits as they are.
 #
-#   gi_resolve        GI_NAME/GI_EMAIL from `git config --global`, NEVER the
-#                     effective config: an agent that ran `git config user.email`
-#                     inside a repo poisons that repo's local config, and that must
-#                     not become "the configured author". Each missing half falls
-#                     back to the fleet default fly/builder-runner.sh writes.
+#   gi_resolve        GI_NAME/GI_EMAIL from THE row, HARNESS_GIT_NAME /
+#                     HARNESS_GIT_EMAIL (bin/lib/deployment.sh, env/global.env),
+#                     and from nothing else (BH-9211). Not the effective config:
+#                     an agent that ran `git config user.email` inside a repo
+#                     poisons that repo's local config. Not the global config
+#                     either: a pool image whose global said `Cromford CI
+#                     <harness@cromford.ci>` beat the row, and Vercel
+#                     refused every deploy of those commits. An empty row leaves
+#                     GI_EMAIL empty, so gi_check answers rc 3 (push refused).
+#   gi_git <args>     git with the row as `-c user.name= -c user.email=`. Every
+#                     pushable commit in bin/ and fly/ goes through it (or uses
+#                     GI_NAME/GI_EMAIL); tests/git-identity-one.bh-9211-test.sh
+#                     is the grep gate, catalog/git-identity-allow.tsv the
+#                     closed list of never-pushed and named exceptions.
 #   gi_env            the four GIT_AUTHOR_*/GIT_COMMITTER_* assignments, one per
 #                     line. The environment beats user.* config and `git -c`;
 #                     only an explicit --author beats the author half, which is
@@ -26,7 +35,12 @@
 #                     committer=<ce>` per commit) | 3 could not run. rc 3 is
 #                     never clean.
 #   gi_ensure_global  sets the global identity to the default ONLY where it is
-#                     unset. Bootstrap only; a lane never writes global config.
+#                     unset. Bootstrap only (a watcher box's global config is the
+#                     operator's own).
+#   gi_force_global   sets the global identity to the row where it differs, and
+#                     prints `git identity: <old> -> <name> <email>` when the
+#                     read-back equals the row. The pool only (fly/builder-runner.sh
+#                     at job start), so the build's squash commit is the row too.
 # shellcheck shell=bash
 
 # BH-4080: the defaults are HARNESS_GIT_NAME / HARNESS_GIT_EMAIL, from the
@@ -39,12 +53,17 @@ GI_DEFAULT_EMAIL=$HARNESS_GIT_EMAIL
 
 gi_norm() { printf '%s' "$1" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'; }
 
+# Read at call time, not from GI_DEFAULT_*: a lane that loads env/global.env
+# after it sourced this lib must still get the row the env set.
 gi_resolve() {
-  GI_NAME=$(git config --global user.name 2>/dev/null)
-  GI_EMAIL=$(git config --global user.email 2>/dev/null)
-  [ -n "$GI_NAME" ]  || GI_NAME="$GI_DEFAULT_NAME"
-  [ -n "$GI_EMAIL" ] || GI_EMAIL="$GI_DEFAULT_EMAIL"
+  GI_NAME="${HARNESS_GIT_NAME:-}"
+  GI_EMAIL="${HARNESS_GIT_EMAIL:-}"
   return 0
+}
+
+gi_git() {
+  gi_resolve
+  git -c user.name="$GI_NAME" -c user.email="$GI_EMAIL" "$@"
 }
 
 gi_env() {
@@ -82,4 +101,22 @@ gi_check() {
 gi_ensure_global() {
   git config --global user.name  >/dev/null 2>&1 || git config --global user.name  "$GI_DEFAULT_NAME"
   git config --global user.email >/dev/null 2>&1 || git config --global user.email "$GI_DEFAULT_EMAIL"
+}
+
+gi_force_global() {
+  local old_n old_e new_n new_e
+  [ -n "${HARNESS_GIT_NAME:-}" ] && [ -n "${HARNESS_GIT_EMAIL:-}" ] || { echo "git identity: row is empty, global config not written" >&2; return 1; }
+  old_n=$(git config --global user.name 2>/dev/null)
+  old_e=$(git config --global user.email 2>/dev/null)
+  [ "$old_n" = "${HARNESS_GIT_NAME:-}" ] && [ "$old_e" = "${HARNESS_GIT_EMAIL:-}" ] && return 0
+  git config --global user.name  "${HARNESS_GIT_NAME:-}"  2>/dev/null
+  git config --global user.email "${HARNESS_GIT_EMAIL:-}" 2>/dev/null
+  new_n=$(git config --global user.name 2>/dev/null)
+  new_e=$(git config --global user.email 2>/dev/null)
+  if [ "$new_n" = "${HARNESS_GIT_NAME:-}" ] && [ "$new_e" = "${HARNESS_GIT_EMAIL:-}" ]; then
+    echo "git identity: ${old_n:-<unset>} <${old_e:-unset}> -> $new_n <$new_e>"
+    return 0
+  fi
+  echo "git identity: could not write the row into global config (read back: $new_n <$new_e>)" >&2
+  return 1
 }

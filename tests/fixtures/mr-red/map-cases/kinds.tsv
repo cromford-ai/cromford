@@ -1,0 +1,10 @@
+# source: assumed — select rows of each kind for one suite; only self, reads and named are a culprit signal
+tests/kinds.bh-9540-test.sh	self	bin/x-self.sh
+tests/kinds.bh-9540-test.sh	reads	bin/x-reads.sh
+tests/kinds.bh-9540-test.sh	named	bin/x-named.sh
+tests/kinds.bh-9540-test.sh	always	bin/x-always.sh
+tests/kinds.bh-9540-test.sh	full	bin/x-full.sh
+tests/kinds.bh-9540-test.sh	source	bin/x-source.sh
+tests/kinds.bh-9540-test.sh	closure	bin/x-closure.sh
+tests/kinds.bh-9540-test.sh	learned	bin/x-learned.sh
+tests/kinds.bh-9540-test.sh	regression	bin/x-regression.sh

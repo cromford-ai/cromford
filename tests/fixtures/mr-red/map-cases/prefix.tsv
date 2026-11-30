@@ -1,0 +1,4 @@
+# source: assumed — a suite whose name is a prefix of the failing tests/lanes-registry.bh-2205-test.sh
+tests/lanes-registry-test.sh	self	tests/lanes-registry-test.sh
+tests/lanes-registry	self	bin/lanes-build.sh
+tests/lanes-registry.bh-2205-test.sh.bak	reads	catalog/lanes.d/x.json

@@ -324,19 +324,102 @@ AC=ok tick
 [ "$(ncalls)" = 1 ] && ok || bad "(D9) TRIAGE_REPEAT_PARK=0 must dispatch ($(ncalls))"
 
 # ═══ V ═══════════════════════════════════════════════════════════════════════
+# v2_rest: stdin = the -/+ diff lines of agent-call.sh that name the call guard
+# (marker included); stdout = every line that no approved stub pair covers.
+v2_rest() {
+  local line m p want used i j n_m=0 n_p=0 pat='() { ' rep='() { _ac_gate_missing call-guard.sh; '
+  local -a ms ps pu
+  while IFS= read -r line; do
+    case "$line" in
+      -*) ms[n_m]="${line#-}"; n_m=$((n_m+1)) ;;
+      +*) ps[n_p]="${line#+}"; pu[n_p]=0; n_p=$((n_p+1)) ;;
+    esac
+  done
+  i=0
+  while [ "$i" -lt "$n_m" ]; do
+    m="${ms[i]}"; used=0
+    case "$m" in
+      'command -v call_guard_precall >/dev/null 2>&1 || call_guard_precall() { '*|\
+      'command -v call_guard_rung_ok >/dev/null 2>&1 || call_guard_rung_ok() { '*)
+        want="${m/"$pat"/$rep}"; j=0
+        while [ "$j" -lt "$n_p" ]; do
+          if [ "${pu[j]}" = 0 ] && [ "${ps[j]}" = "$want" ]; then pu[j]=1; used=1; break; fi
+          j=$((j+1))
+        done ;;
+    esac
+    [ "$used" = 1 ] || printf -- '-%s\n' "$m"
+    i=$((i+1))
+  done
+  j=0
+  while [ "$j" -lt "$n_p" ]; do
+    [ "${pu[j]}" = 1 ] || printf -- '+%s\n' "${ps[j]}"
+    j=$((j+1))
+  done
+}
+# v2_stubs_safe <added lines>: with no call-guard lib loaded, the added stub
+# lines still answer like main's stubs (precall rc 0 + CG_STATE=off; rung_ok rc 0).
+v2_stubs_safe() {
+  [ -z "$1" ] && return 0
+  ( unset -f call_guard_precall call_guard_rung_ok 2>/dev/null
+    _ac_gate_missing() { :; }
+    while IFS= read -r l; do [ -n "$l" ] && eval "$l"; done <<< "$1"
+    if declare -F call_guard_precall >/dev/null; then
+      CG_STATE=on; call_guard_precall || exit 1; [ "$CG_STATE" = off ] || exit 1
+    fi
+    if declare -F call_guard_rung_ok >/dev/null; then call_guard_rung_ok || exit 1; fi
+    exit 0 )
+}
 [ ! -s "$T/calls/vendor" ] && ok || bad "(V1) 0 vendor calls: [$(cat "$T/calls/vendor")]"
 if git -C "$DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
   # The limit lives in bin/lib/call-guard.sh; bin/agent-call.sh only sources
   # it and applies its knob rows. So call-guard.sh must not differ at all, and
   # agent-call.sh must not change a line that names the call guard. Other
   # agent-call.sh edits (later tickets) are not this suite's subject.
+  #
+  # ONE owner-approved exception (TEST-CHANGE, the operator 2026-11-29, BH-10661 #10735):
+  # the two fallback stubs that run only when bin/lib/call-guard.sh is NOT on
+  # the box may add exactly one `_ac_gate_missing call-guard.sh;` call at the
+  # start of their body (an alert that the guard is missing). A changed line
+  # passes only as a pair: the removed line is main's exact stub definition of
+  # call_guard_precall or call_guard_rung_ok, and the added line is that text
+  # with the one call inserted. The new stubs must still answer like main's:
+  # call_guard_precall rc 0 with CG_STATE=off, call_guard_rung_ok rc 0. Any
+  # other changed call-guard line, or a stub that refuses or sets another
+  # state, still fails V2. V3 proves the rule both ways on fixtures.
+  v2_cg_lines=$(git -C "$DIR" diff -U0 origin/main -- bin/agent-call.sh 2>/dev/null \
+                | grep -E '^[-+][^-+]' | grep -iE 'call[-_ ]?guard|CG_[A-Z]')
+  v2_left=$(printf '%s\n' "$v2_cg_lines" | v2_rest)
+  v2_new=$(printf '%s\n' "$v2_cg_lines" | sed -n 's/^+//p')
   [ -z "$(git -C "$DIR" diff origin/main -- bin/lib/call-guard.sh 2>/dev/null)" ] \
-    && [ -z "$(git -C "$DIR" diff -U0 origin/main -- bin/agent-call.sh 2>/dev/null \
-                | grep -E '^[-+][^-+]' | grep -iE 'call[-_ ]?guard|CG_[A-Z]' )" ] && ok \
-    || bad "(V2) the call-guard limit changed (bin/lib/call-guard.sh, or a call-guard line of bin/agent-call.sh, differs from origin/main)"
+    && [ -z "$v2_left" ] && v2_stubs_safe "$v2_new" && ok \
+    || bad "(V2) the call-guard limit changed (bin/lib/call-guard.sh, or a call-guard line of bin/agent-call.sh, differs from origin/main beyond the approved stub alert): [$v2_left]"
 else
   echo "note: (V2) skipped: no origin/main"
 fi
+
+# V3: the V2 exception on fixtures, both ways.
+v3_m1='command -v call_guard_precall >/dev/null 2>&1 || call_guard_precall() { CG_STATE=off; return 0; }'
+v3_m2='command -v call_guard_rung_ok >/dev/null 2>&1 || call_guard_rung_ok() { return 0; }'
+v3_p1='command -v call_guard_precall >/dev/null 2>&1 || call_guard_precall() { _ac_gate_missing call-guard.sh; CG_STATE=off; return 0; }'
+v3_p2='command -v call_guard_rung_ok >/dev/null 2>&1 || call_guard_rung_ok() { _ac_gate_missing call-guard.sh; return 0; }'
+v3_case() { # v3_case <name> <want: pass|fail> <diff lines…>
+  local name="$1" want="$2" lines left new got=fail
+  shift 2
+  lines=$(printf '%s\n' "$@")
+  left=$(printf '%s\n' "$lines" | v2_rest)
+  new=$(printf '%s\n' "$lines" | sed -n 's/^+//p')
+  [ -z "$left" ] && v2_stubs_safe "$new" && got=pass
+  [ "$got" = "$want" ] && ok || bad "(V3 $name) want $want, got $got [left: $left]"
+}
+v3_case pr-change    pass "-$v3_m1" "-$v3_m2" "+$v3_p1" "+$v3_p2"
+v3_case no-change    pass
+v3_case precall-rc1  fail "-$v3_m1" "+${v3_p1/return 0/return 1}"
+v3_case rung-rc1     fail "-$v3_m2" "+${v3_p2/return 0/return 1}"
+v3_case state-on     fail "-$v3_m1" "+${v3_p1/CG_STATE=off/CG_STATE=on}"
+v3_case extra-stmt   fail "-$v3_m1" "+${v3_p1/CG_STATE=off;/CG_STATE=off; rm -f x;}"
+v3_case other-line   fail "-. \"\$H/bin/lib/call-guard.sh\"" "+: call-guard sourced"
+v3_case finish-stub  fail "-command -v call_guard_finish >/dev/null 2>&1 || call_guard_finish() { return 0; }" "+command -v call_guard_finish >/dev/null 2>&1 || call_guard_finish() { _ac_gate_missing call-guard.sh; return 0; }"
+v3_case added-only   fail "+$v3_p1"
 
 echo "triage-repeat-refused.bh-9818: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

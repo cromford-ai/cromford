@@ -66,6 +66,12 @@
 #     every non-blank line of <in> to <note-out> when sr_stamp_order_line, else
 #     to <real-out> (the rev_env_split shape). rc 1 when <in> is unreadable.
 
+# BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
+# Missing, gi_git is undefined and the commit fails: nothing is pushed under
+# another identity.
+# shellcheck source=bin/lib/git-identity.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+
 # The rules pack's stamp form (rp_schema_fragment_name), the same regex.
 SR_STAMP_RE='^(20[2-9][0-9])(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])([01][0-9]|2[0-3])[0-5][0-9]-[a-z]+-[0-9]+-[a-z0-9][a-z0-9_-]*\.sql$'
 SR_DIR_RE='^worker/[^/]+/schema\.d$'
@@ -239,9 +245,7 @@ sr_apply() {
     git -C "$wt" add -- "$f" >/dev/null 2>&1 || { rm -f "$pf" "$pf3"; return 2; }
   done <<<"$plans"
   rm -f "$pf" "$pf3"
-  git -C "$wt" -c "user.name=${MC_GIT_NAME:-${HARNESS_MERGE_GIT_NAME:-box}}" \
-      -c "user.email=${MC_GIT_EMAIL:-${HARNESS_GIT_EMAIL:-box@users.noreply.github.com}}" \
-      -c commit.gpgsign=false commit -q --no-verify -m "$SR_SUBJECT" -m "${body%$'\n'}" >/dev/null 2>&1 \
+  gi_git -C "$wt" -c commit.gpgsign=false commit -q --no-verify -m "$SR_SUBJECT" -m "${body%$'\n'}" >/dev/null 2>&1 \
     || { _sr_say "the restamp commit failed"; return 2; }
   new=$(_sr_sha "$wt" HEAD) || return 2
   [ "$new" != "$old_head" ] || return 2

@@ -1,0 +1,68 @@
+  # SO IT GOES BACK IN, ONCE PER (PR, sha), and every clause below is a guard
+  # somebody would otherwise pay for:
+  #   READY               = approval bound to THIS head, checks green at THIS
+  #                         head (mc_ci_state reads actions/runs?head_sha=<full
+  #                         sha>, never the PR's rollup) — re-asserted by name
+  #                         so a future reordering of mc_classify cannot turn
+  #                         into a requeue over a red or unreviewed head
+  #   CLEAN + MERGEABLE   GitHub's own word for "required contexts green and
+  #                         this merges" — BLOCKED/DIRTY/UNKNOWN never requeue
+  #   requeued mark       one per (PR, sha). A head already put back WAITS; it
+  #                         is never put back twice, and — the load-bearing half
+  #                         — it never falls through to the READY arm's degraded
+  #                         direct merge either. This sweep does not merge.
+  #   EJN >= 2            ejected again after a requeue: the resolver's, on the
+  #                         reason it already owns
+  #   tick cap            MC_REQUEUE_CAP per project per tick, deferred and
+  #                         re-offered next tick, never dropped
+  # A red head keeps today's answer and is NAMED once (DEQUEUED_RED) so a reader
+  # can tell "left alone on purpose" from "nothing looked at it".
+  if [ "$QUEUE" = 1 ] && [ "$CI" = red ] && mc_ejection_live "$KEY" "$HEAD" \
+     && ! mc_attempt_has "dequeuedred $KEY $HEAD" 2>/dev/null; then
+    mc_attempt_put "dequeuedred $KEY $HEAD"
+    mc_log "DEQUEUED_RED $KEY $HEAD — ejected from the queue and a required check is genuinely failed at this head; left alone, the red ladder owns it"
+  fi
+  # NEVER RE-QUEUE OVER A LEAD CR (BH-2275 review of #2277). Mergify stamps its
+  # `dequeued` label on every PR that leaves the queue — including one it (or
+  # mc_cr_dequeue) took out for a standing CHANGES_REQUESTED — and that label is
+  # exactly what arms the re-entry below, which runs BEFORE the READY arm's
+  # block gate. So when the row carries our crdequeue mark or that label, the
+  # CR is asked first (with the thread, so the reviewer's RESUME/MERGE counts):
+  # standing — or unreadable — leaves the row READY for the block gate to
+  # refuse; cleared lets the re-entry run as before.
+  # Whether a `bejv` line predates this tick's re-entry gate (BH-5819): only
+  # such a line can make this head the culprit by a failed solo check, in the
+  # re-entry arm below and in sdq_arm after it.
+  EJSOLO=0; [ "$QUEUE" = 1 ] && [ "$(mc_attempt_count bejv "$KEY" "$HEAD")" -gt 0 ] 2>/dev/null && EJSOLO=1
+  CRHOLD=0
+  if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && command -v bg_cr_standing >/dev/null 2>&1 \
+     && { mc_attempt_has "crdequeue $KEY $HEAD" 2>/dev/null || grep -qE '(^|,)dequeued(,|$)' <<<"${RAWLBL:-}"; }; then
+    # BH-10316: this check can re-queue the row, so it reads the reviews live.
+    command -v mc_tm_forget >/dev/null 2>&1 && mc_tm_forget "$SLUG" "$NUM"
+    CRTHREAD=$(bg_read "repos/$SLUG/issues/$NUM/comments" created_at 2>/dev/null) || CRTHREAD=""
+    CRRC=0; bg_cr_standing "$SLUG" "$NUM" "$URL" "$HEAD" "$CRTHREAD" >/dev/null || CRRC=$?
+    if [ "$CRRC" != 1 ]; then
+      CRHOLD=1
+      mc_log "$KEY not re-queued: a standing CHANGES_REQUESTED (lead/human BLOCK)$([ "$CRRC" = 2 ] && printf ' could not be ruled out (reviews unreadable)') — the block gate owns this row"
+    fi
+  fi
+  if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$CRHOLD" = 0 ] && \
+     { mc_ejection_live "$KEY" "$HEAD" \
+       || [ -n "$(mc_requeued_mark "$KEY" "$HEAD")" ] \
+       || { [ "$PROVIDER" = mergify ] && grep -qE '(^|,)dequeued(,|$)' <<<"${RAWLBL:-}"; }; }; then
+    EJN=$(mc_eject_head_strikes "$KEY" "$HEAD")
+    EJWHY="queue-ejected — push a fix; the next head is enqueued on its own merits"
+    command -v ec_head_why >/dev/null 2>&1 && QS2=$(ec_head_why "$SLUG" "$NUM" "$HEAD") && [ -n "$QS2" ] && EJWHY="queue-ejected: $QS2 — push a fix; the next head is enqueued on its own merits"
+    # A batch victim requeued solo on this head (BH-9253) is not parked while
+    # the solo run is in the queue: its `reejected` line predates the requeue.
+    if command -v mc_bv_requeue_live >/dev/null 2>&1 && mc_bv_requeue_live "$KEY" "$HEAD"; then
+      STATE=WAIT_CI; WHY="batch-victim: requeued solo on ${HEAD:0:8}, waiting for Mergify to acknowledge — never re-queued twice"
+    elif [ "${EJN:-0}" -ge 2 ]; then
+      STATE=BLOCKED_HUMAN; WHY="queue-ejected-twice"
+      command -v ec_summary >/dev/null 2>&1 && QS2=$(ec_summary "$SLUG" "$NUM") && [ -n "$QS2" ] && WHY="queue-ejected-twice: $QS2"
+      command -v mc_eu_why >/dev/null 2>&1 && WHY="$WHY$(mc_eu_why "$KEY" "$HEAD")"
+    elif [ "$PROVIDER" != mergify ] || [ "${MC_QUEUE_REENTRY:-1}" = 0 ]; then
+      STATE=WAIT_CI; WHY="$EJWHY"
+    elif [ -n "$(mc_requeued_mark "$KEY" "$HEAD")" ]; then
+      STATE=WAIT_CI; WHY="requeued on ${HEAD:0:8}, waiting for Mergify to acknowledge — never re-queued twice"
+    elif mc_tick_ejected_now "$P" "$KEY" "$HEAD"; then

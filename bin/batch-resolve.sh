@@ -1637,7 +1637,7 @@ build_union() {
       git -C "$WT" add -A -- "$rp" >/dev/null 2>&1 || true
     done <<<"$(printf '%s\n' "$REGEN_TABLE" | cut -f1 | awk 'NF && !seen[$0]++')"
     if ! git -C "$WT" diff --cached --quiet; then
-      git -C "$WT" -c user.name="${MC_GIT_NAME:-$HARNESS_MERGE_GIT_NAME}" -c user.email="${MC_GIT_EMAIL:-$HARNESS_GIT_EMAIL}" \
+      git -C "$WT" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
         -c commit.gpgsign=false commit -q -m "batch: regenerate the repo's generated files over the union" >/dev/null 2>&1 \
         || { say "the regenerated union would not commit — abandoning this batch"; union_cleanup; return 1; }
     fi
@@ -2064,7 +2064,9 @@ land_union() {
   else
     # rc 4 (BH-3806): BH-3683 withholds the lead-verdict status on the train's
     # head, so nothing was labelled or asked; the refusal names the command.
-    QOUT=$(mc_enqueue "$turl" "$UNION_SHA" 2>/dev/null); QRC=$?
+    # BH-8935: the train PR has no verdict row of its own; every member
+    # passed br_member_fenced, so the queue-clear check is not asked.
+    QOUT=$(MC_QC_EXEMPT=train mc_enqueue "$turl" "$UNION_SHA" 2>/dev/null); QRC=$?
     case "$QRC" in
       0) say "train $turl enqueued in the $QPROV queue" ;;
       4) say "train $turl was NOT enqueued: $QOUT" ;;

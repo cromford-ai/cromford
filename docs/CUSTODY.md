@@ -78,6 +78,9 @@ Other knobs (settings rows; the code fallback has the same value):
 | `custody.due.limit` | 200 | The number of rows one `GET /api/custody/due` returns. |
 | `retention.ticket_custody.settled_days` | 7 | Settled rows older than this are deleted. |
 | `retention.custody_actions.days` | 90 | Action rows older than this are archived, then deleted. |
+| `custody.kill.return_todo` | 1 | BH-10512. `1` = the custodian runs `return_todo`. `0` = it skips the action: one `skipped` action row, one alert `custodian-kill-return_todo`. Any other value = `1`. |
+| `custody.return_todo.retry_min` | 60 | BH-10512. Minutes before a failed or skipped return is due again (1..43200; else 60). |
+| `custody.return_todo.max_per_tick` | 20 | BH-10512. Returns one custodian tick may start (whole number >= 1; else 20). Above it: one alert `custodian-return-cap`. The other rows wait for the next tick. |
 
 ### Action vocabulary
 
@@ -87,11 +90,12 @@ action the custodian cannot dispatch.
 
 | Word | What the custodian does (C1 maps each word to an existing script) |
 |---|---|
+| `dead_letter` | No action. dequeue-watch sets it after `DEQUEUE_WATCH_REQUEUE_MAX` requeues of the ticket's PR (BH-10651). Only a person's claim, or a lead MERGE on a new head, clears it. |
 | `reoffer` | Offer the ticket to its lane again (the stranded re-offer). |
 | `requeue_build` | Put the ticket back in the build queue. |
 | `resolver` | Run the blocked-PR resolver on the ticket's PR. |
 | `retriage` | Send the ticket back to triage. |
-| `return_todo` | Return the ticket to todo (or remove `ai-build`) with a board comment. Every ladder ends here. |
+| `return_todo` | Return the ticket to todo (or remove `ai-build`) with a board comment. Every ladder ends here. **Live** in `bin/custodian.sh` (BH-10512); see "The return_todo rung". |
 | `wait` | No action. The custodian checks the row again at the deadline. |
 
 ### Ladders (C1)
@@ -99,7 +103,8 @@ action the custodian cannot dispatch.
 When a row is due, the custodian takes the next rung of the ladder for the
 row's state. Each rung is one `POST /api/custody/act` call: `attempt` goes up
 by 1, and `ladder_rung`, `next_action` and the deadline are set. Every ladder ends
-in `return_todo`. No ladder ends in "alert only". C1 seeds the ladders as
+in `return_todo`. No ladder ends in "alert only". The `return_todo` rung is live
+(BH-10512, next section); the other rungs are still C1. C1 seeds the ladders as
 `custody.ladder.<state>` rows and one kill flag per action kind as
 `custody.kill.<action>` rows (default on). The rungs below are C1's starting
 point.
@@ -114,6 +119,48 @@ point.
 | `in_queue` | `wait` | `resolver` | `return_todo` |
 | `ejected` | `resolver` | `requeue_build` | `return_todo` |
 | `abandoned` | `retriage` | `return_todo` | |
+
+### The return_todo rung (BH-10512)
+
+`bin/custodian.sh tick` is the hub custodian lane (`catalog/lanes.d/custodian.json`,
+`cron/lanes/787-custodian.cron`, every 5 minutes behind `bin/hub-lease.sh check`,
+off with `flags/lane-off-custodian`). It runs only the `return_todo` action today.
+A due row with another next action is counted `not_dispatched` and left alone.
+
+One tick:
+
+1. Read the three `custody.kill.return_todo` / `custody.return_todo.*` rows. A
+   worker that does not answer stops the tick: one alert
+   `custodian-settings-unreachable`, exit 1, no due read.
+2. `GET /api/custody/due`. A failed read stops the tick (the library's one alert).
+3. For each due `return_todo` row, in due order, up to `max_per_tick`:
+   1. If the row's `deadline_at` is still ahead, the row is due only because a
+      lane lease ended. It is counted `waiting` and left alone until its deadline.
+      (`act` does not clear an ended lease, so such a row stays due after an act.)
+   2. `act ... return_todo started` with the row's `attempt`. A 409 means
+      another tick owns the row: skip it. The new deadline is now + `retry_min`.
+   3. Find the ticket. GitHub Issues: `trk_gh_issue_number`, then
+      `tracker_read`. Board: the row of `tracker_list --state open` whose `key`
+      is the ticket key. Jira and Linear are not returned (a failed step).
+   4. A ticket closed on the tracker, or an issue with no exact `ai-build`
+      label, is not returned: the row settles `closed` with that evidence. No
+      comment is posted.
+   5. Post one reason comment. It names the step, the deadline and what to do
+      next. It never quotes `last_evidence`. The comment mark
+      `custody-return <project> <KEY>` (`bin/lib/comment-mark.sh`, token = the
+      row's `created_at`) stops a second comment on a retry.
+   6. Return the ticket. GitHub Issues: remove `ai-build` (rc 44, the label is
+      already gone, is success). Board: move the ticket to `todo`.
+   7. Settle `closed` with the evidence `returned to todo: ...`, then clear the
+      comment mark. The settle actor is `custodian-lane`, because the settle
+      route refuses the actor name `custodian`.
+4. A failed step (3.3 to 3.7) raises one alert `custodian-return-<project>-<KEY>`
+   and writes one action row `failed: <step>` with the retry deadline. The row
+   stays open and the action runs again. The last rung is never "alert only".
+5. One summary line in `logs/custodian.log`:
+   `CUSTODIAN tick due=N returned=R closed_on_tracker=C failed=F skipped_kill=K not_dispatched=D waiting=W capped=X truncated=true|false`.
+
+The suite is `tests/custodian-ladder-end.bh-10512-test.sh`.
 
 ### Lease rules
 
@@ -260,7 +307,7 @@ no custody row; BH-9554 C2 wires the lanes to the write path.
 | Conductor state changes | `claim` / `next` (`in_queue`, `ejected`) | C2 |
 | Blocked resolver | `claim` / `release` | C2 |
 | Settle (merge or close) | `settle` | C2 |
-| Custodian | `due`, `act` | C1 |
+| Custodian | `due`, `act`, `settle` | BH-10512 (`return_todo` only, `bin/custodian.sh`); the other rungs are C1 |
 | Owner checks (orphan-reconcile, triage-state, PR-ownership sweep) | `row` (`owned`) | C3 |
 
 In C0 the routes and the library have no production caller. The legacy file

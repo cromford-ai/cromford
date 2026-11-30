@@ -109,7 +109,7 @@ fi
 # instead of being force-overwritten.
 LEASE_SHA=$(git -C "$WT" rev-parse --verify -q "origin/$BR") || exit 1
 (cd "$WT" && git checkout -qB "lander/$BR" "origin/$BR" && \
-  git -c user.name="$HARNESS_MERGE_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" merge --no-edit origin/main >/dev/null 2>&1)
+  git -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" merge --no-edit origin/main >/dev/null 2>&1)
 MERGE_RC=$?
 CONFLICTED=$(cd "$WT" && git status --porcelain | grep -cE '^(UU|AA|DD|AU|UA)')
 
@@ -165,7 +165,7 @@ fi
 # and dies with "Unimplemented pathspec magic '_'" on `:!__pycache__/*`, which
 # `2>/dev/null` would have turned into a silently empty stage.
 (cd "$WT" && git diff --quiet && git diff --cached --quiet) || \
-  (cd "$WT" && git add -A -- . ':(exclude)__pycache__/*' ':(exclude)*/__pycache__/*' ':(exclude)*.pyc' ':(exclude)*.pyo' && git -c user.name="$HARNESS_MERGE_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" commit -q -m "Lander: merge main into $BR (resolution committed by lander)")
+  (cd "$WT" && git add -A -- . ':(exclude)__pycache__/*' ':(exclude)*/__pycache__/*' ':(exclude)*.pyc' ':(exclude)*.pyo' && git -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" commit -q -m "Lander: merge main into $BR (resolution committed by lander)")
 
 TC=ok
 if (cd "$WT" && jq -e '.scripts.typecheck' package.json >/dev/null 2>&1); then

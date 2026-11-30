@@ -68,3 +68,10 @@
       fi
     fi
   fi
+  MC_RED_HOLD=""  # BH-9425: a main-red or flaky red waits WAIT_CI (mc_red_excuse), not RED_TWICE
+  if [ "$CI" = red ] && [ -z "${MC_CI_MIGRATION_GATE:-}" ]; then
+    command -v mc_red_seen_main >/dev/null 2>&1 && mc_red_seen_main "$KEY" "$HEAD"
+    if [ "$ACTIONS" = 1 ] && [ "${MC_RED_RUNG:-0}" -ge 2 ] 2>/dev/null && [ -z "$MC_RED_CONSEC" ] && command -v mc_red_excuse >/dev/null 2>&1; then
+      mc_red_excuse "$SLUG" "$KEY" "$HEAD" || true
+    fi
+  fi

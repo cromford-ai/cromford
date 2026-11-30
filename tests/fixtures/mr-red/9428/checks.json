@@ -1,0 +1,9 @@
+{
+  "_source": "assumed: check runs of draft #9428; the ids are the failed jobs the BH-9540 plan session read (shard job 130146436191, jobs-worker job 130146435275 'G3'); the names are fixture values",
+  "total_count": 3,
+  "check_runs": [
+    { "id": 130146436191, "name": "harness-ci / tests (shard 9)", "status": "completed", "conclusion": "failure", "app": { "slug": "github-actions" } },
+    { "id": 130146435275, "name": "harness-ci / jobs-worker", "status": "completed", "conclusion": "failure", "app": { "slug": "github-actions" } },
+    { "id": 130146435001, "name": "harness-ci / lint", "status": "completed", "conclusion": "success", "app": { "slug": "github-actions" } }
+  ]
+}

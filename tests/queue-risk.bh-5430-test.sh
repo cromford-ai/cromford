@@ -225,6 +225,9 @@ enq() { local head="$1"; (
   mc_mergify_command() { return 0; }
   mc_queue_state() { printf 'queued'; }
   mc_mergify_witness() { return 0; }
+  # BH-8935: the queue-clear check reads /api/verdicts through _jobs_req; it is
+  # not the risk block, so it clears here like the witness reads above.
+  _mc_qc_affirm() { return 0; }
   eval "$SETTING_STUB"; eval "$ATT_STUB"
   _jobs_req() { printf '%s %s %s\n' "$1" "$2" "${3:-}" >> "$JOBS"; return 0; }
   MC_MERGIFY_SETTLE=0 MC_MERGIFY_WAIT_S=0 mc_enqueue_mergify "$SLUG" "$U41" "$head"

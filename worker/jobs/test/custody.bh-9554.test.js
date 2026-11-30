@@ -309,7 +309,7 @@ test('C5 non-owner writes refused; settle once; gaps', async (t) => {
   assert.deepEqual(res.map((x) => x.meta.changes), [0, 0]);
   assert.deepEqual(counts(db), n1);
   // the vocabulary the docs list
-  assert.deepEqual(CUSTODY_ACTIONS, ['reoffer', 'requeue_build', 'resolver', 'retriage', 'return_todo', 'wait']);
+  assert.deepEqual(CUSTODY_ACTIONS, ['dead_letter', 'reoffer', 'requeue_build', 'resolver', 'retriage', 'return_todo', 'wait']);
   assert.deepEqual(CUSTODY_STATES, ['triaged', 'planned', 'plan_blocked', 'building', 'pr_open', 'in_queue', 'ejected', 'abandoned']);
 });
 

@@ -60,6 +60,13 @@ gh_rest_pr_list_var() { # <var> <slug> <state> <owner:branch> <limit>
   local br="${4#*:}"
   printf -v "$1" '%s' "$(jq -c --arg br "$br" '[.[] | select(.head.ref == $br)]' "$HARNESS/fx/pulls.json")"
 }
+# BH-10647: after two clean misses open_pr_for_key reads the mac/<key> refs;
+# this repo has no mac/ branch. Any other path is unreadable (75).
+gh_rest_var() { # <var> <method> <path> ...
+  printf '%s\n' "restvar $*" >> "$HARNESS/fx/trace"
+  case "${3:-}" in */git/matching-refs/heads/mac/*) printf -v "$1" '[]'; return 0 ;; esac
+  printf -v "$1" '%s' ''; return 75
+}
 SH
 ghfake_install "$T/stub/gh" --log "${T}/gh-called"
 ghfake_route "$T/stub/gh" '*' --rc 99

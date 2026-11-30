@@ -102,6 +102,18 @@ _jobs_req() {
                   and ($c == "" or .class == $c) and ($a == "" or .action == $a) and ($s == "" or .status == $s))),
           truncated: false}') ;;
     "POST /api/fix-rounds") out='{"job":{"id":"TK-1","status":"queued"}}' ;;
+    # The custody row the requeue cap reads and writes (BH-10651): one file per
+    # (project, ticket); no file is the route's 404 (no row, count 0).
+    "GET /api/custody/row")
+      f="$db/custody/$(_fx_q "$q" project)_$(_fx_q "$q" ticket).json"
+      [ -s "$f" ] || { JOBS_HTTP=404; return 2; }
+      out=$(jq -c '{ok: true, row: ., owned: false}' "$f") ;;
+    "POST /api/custody/claim")
+      mkdir -p "$db/custody"
+      f="$db/custody/$(printf '%s' "$body" | jq -r '"\(.project)_\(.ticket)"').json"
+      printf '%s' "$body" | jq -c '{project, ticket, owner_lane: .lane, state, next_action,
+        last_evidence: .evidence, pr_number: .pr, settled_at: null}' > "$f"
+      out=$(jq -c '{ok: true, row: .}' "$f") ;;
     "PUT /api/metrics/flakes") out='{"ok":true}' ;;
     "GET /api/verdicts")
       [ "${VERDICTS_FAIL:-0}" = 1 ] && { JOBS_HTTP=500; return 1; }

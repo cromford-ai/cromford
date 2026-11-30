@@ -1,0 +1,6 @@
+# source: TI_BATCH_SELECT=1 bin/test-impact.sh select --changed files/9144.txt --why --map-only, run in a worktree at 6b956fc66453cd828d9f6eb6411a96d05461e367, 2026-11-28; rows of the failing suites only
+tests/worker-node-catalog-compose.bh-6452-test.sh	always	*
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/lib/needs-sweep-world.bh-9117.mjs
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	tests/needs-sweep.bh-9117-test.sh
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/schema.d/202611091634-bh-9117-needs-sweep-settings.sql
+tests/worker-node-catalog-compose.bh-6452-test.sh	source	worker/jobs/schema.sql

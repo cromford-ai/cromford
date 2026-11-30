@@ -1,0 +1,12 @@
+{
+  "env": "DEQUEUE_WATCH_REQUEUE_BACKOFF_S",
+  "read_in": "bin/lib/dequeue-watch/requeue-cap.sh",
+  "type": "int",
+  "default": 600,
+  "min": 0,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-10651: settings row lane.dequeue-watch.dequeue_watch_requeue_backoff_s. The least time between two dequeue-watch requeues of one PR. A dequeue inside it is deferred: nothing is claimed, and the next tick tries again. The first requeue does not wait. 0 = no wait. Code fallback 600 (DQW_RQ_BACKOFF_DEFAULT in bin/lib/dequeue-watch/requeue-cap.sh)."
+}

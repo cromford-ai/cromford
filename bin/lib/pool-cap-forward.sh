@@ -4,7 +4,7 @@
 #
 #   machine, at the cap   bin/lib/pool-stage.sh ps_cap_fire: pcf_progress and
 #                         pcf_sig_line put the round's cap signature in brief.md
-#   hub, at the reap      config/fly-pool.d/3350-bh-9778-cap-forward.sh
+#   hub, at the reap      config/fly-pool.d/3360-bh-9778-cap-forward.sh
 #                         (pool_cap_forward): pcf_parse reads the line back,
 #                         pcf_decide says forward or offer
 #   machine, next round   bin/lib/rb/execute.sh: pcf_handover_due skips EXECUTE

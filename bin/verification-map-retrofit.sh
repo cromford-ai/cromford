@@ -340,7 +340,7 @@ retrofit_one() {
   # off MERGE_HEAD after that auto-commit found nothing and answered "nothing to
   # retrofit" for exactly the PRs that are red. Keep the merge open, and take
   # the base from origin/main so it is right whether or not one is in progress.
-  git -C "$WT" -c user.email="$HARNESS_BOT_GIT_EMAIL" -c user.name="$HARNESS_BOT_GIT_NAME" \
+  git -C "$WT" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
       merge --no-commit --no-edit origin/main >/dev/null 2>&1
   conf=$(git -C "$WT" diff --name-only --diff-filter=U)
   if [ -n "$conf" ] && [ "$conf" != "$VMR_README" ]; then
@@ -407,7 +407,7 @@ retrofit_one() {
   if [ -z "$(git -C "$WT" diff --cached --name-only)" ] && [ -z "$(git -C "$WT" rev-parse -q --verify MERGE_HEAD 2>/dev/null)" ]; then
     echo "#$n $branch: nothing to retrofit"; cleanup; return 5
   fi
-  git -C "$WT" -c user.email="$HARNESS_BOT_GIT_EMAIL" -c user.name="$HARNESS_BOT_GIT_NAME" \
+  git -C "$WT" -c user.name="$HARNESS_GIT_NAME" -c user.email="$HARNESS_GIT_EMAIL" \
       commit -q -m "BH-868 retrofit: $key verification-map row moved to $VMR_REL/entries/$key.md, README regenerated" >/dev/null 2>&1 || {
     echo "#$n $branch: nothing to commit"; cleanup; return 0; }
   # The hold on the ticket the branch names is re-read at the push, and the

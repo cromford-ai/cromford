@@ -1,0 +1,3 @@
+[
+    {"path": "red-twice", "class": "cache", "authority": "bin/red-twice-report.sh (BH-9425)", "note": "state/red-twice/events/<slug_>-<pr>-<head8>.tsv: one record per RED_TWICE event the report read from GitHub (the cause mark and its evidence), so a later run reads that event for 0 requests. A copy of GitHub data, rebuildable. Pruned after RED_TWICE_KEEP_DAYS. Hub lane only, never carried"}
+]

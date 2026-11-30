@@ -16,7 +16,7 @@
 # landed on the bare origin, never the lane's source.
 #
 #   a. the agent commits with `git -c user.name/-c user.email` Fable → the pin
-#      wins: the pushed head is authored AND committed as the global identity
+#      wins: the pushed head is authored AND committed as the row (BH-9211)
 #   b. the agent commits with `--author=Fable` (the one thing the pin cannot
 #      beat) → refused: nothing pushed, AUTHOR_MISMATCH recorded, the checkpoint
 #      branch dropped, the round counted
@@ -46,13 +46,16 @@ mrs_fixture "$H" tproj
 [ -d "$DIR/bin/lib/br" ] || exit 1   # impact: this suite runs when bin/lib/br/ changes
 fx_br_ladder_git "$DIR" "$T" || exit 1
 
-# THE CONFIGURED IDENTITY is the box's global git config. It is deliberately NOT
-# the t@t the fixture's repos carry in their LOCAL config: the local config is
-# the one an agent can poison, and the lane must not read it as "configured".
+# THE CONFIGURED IDENTITY is the fleet row, HARNESS_GIT_NAME/HARNESS_GIT_EMAIL.
+# It is deliberately NOT the t@t the fixture's repos carry in their LOCAL config
+# (the one an agent can poison), and NOT the global config either.
+# TEST-CHANGE (BH-9211): this was the global config; the row is the only source
+# now, so the global holds a DIFFERENT identity that must not reach a push.
 WANT=builder@box.test
+export HARNESS_GIT_NAME=operator HARNESS_GIT_EMAIL="$WANT"
 export GIT_CONFIG_GLOBAL="$T/gitconfig-bh1134"
-git config --file "$GIT_CONFIG_GLOBAL" user.name operator
-git config --file "$GIT_CONFIG_GLOBAL" user.email "$WANT"
+git config --file "$GIT_CONFIG_GLOBAL" user.name "Cromford CI"
+git config --file "$GIT_CONFIG_GLOBAL" user.email harness@cromford.ci
 
 # The agent: resolves the real conflict in its cwd (the fix-round worktree) and
 # commits it the way $T/agent-mode says.
