@@ -279,12 +279,13 @@ rp_run_one() {
   echo "$((SECONDS - s0))" > "$f.secs"
 }
 
-# rp_state <kind> <rc> — green | red | could-not-run
+# rp_state <kind> <rc> — green | red | could-not-run. A builtin's rc 2 is red:
+# rp_estate_limits returns it for a bad limits file or base, never a pass.
 rp_state() {
   case "$1:$2" in
     *:0) echo green ;;
     *:124|*:125) echo could-not-run ;;
-    suite:*|cmd:1|builtin:1) echo red ;;
+    suite:*|cmd:1|builtin:1|builtin:2) echo red ;;
     *) echo could-not-run ;;
   esac
 }

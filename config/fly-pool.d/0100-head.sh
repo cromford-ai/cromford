@@ -709,6 +709,10 @@ _PHR_V=""; _PHR_BATCHED=0; _PHR_RETRIES=0; _PHR_RETRY_OK=0; _PHR_RETRY_OFF=0; _P
 # out of _POOL_PR_CACHE because that one answers y/n/u and a caller reads it
 # with a case: a third value would have to be parsed everywhere it is read.
 declare -A _POOL_PR_NUM=() _POOL_PR_URL=()
+# BH-9598: 1 when the key's open PR is the stack-foreign stop draft (a draft
+# whose body has `<!-- stack-foreign-stop: <KEY> `, bin/lib/rb/pr.sh). Read from
+# the same body the PR gate already fetched; the self open-PR gate lets it by.
+declare -A _POOL_PR_STOP=()
 # The repo's open-PR list, read once per tick for the parent-done check
 # (BH-6671) and the wide self gate (BH-10730): [{ref,title,number,url,owner}],
 # its read state (ok | u), and y/n/u per key. _POOL_PR_REF is the head ref of
@@ -1085,6 +1089,9 @@ pr_exists_for_key_rest() {
       # PR in the board comment costs no second read.
       _POOL_PR_NUM[$key]=$(jq -r '.[0].number // empty' 2>/dev/null <<<"$_body")
       _POOL_PR_URL[$key]=$(jq -r '.[0].html_url // empty' 2>/dev/null <<<"$_body")
+      [ "$(jq -r --arg m "<!-- stack-foreign-stop: $key " \
+        '.[0] | if .draft == true and ((.body // "") | contains($m)) then 1 else 0 end' 2>/dev/null <<<"$_body")" = 1 ] \
+        && _POOL_PR_STOP[$key]=1
       _POOL_PR_CACHE[$key]=y; return 0
     else _POOL_PR_CACHE[$key]=n; return 1; fi
   fi
@@ -1347,11 +1354,12 @@ pool_hold_read() {
 # listing is cached "no PR"; a failed page, a body that is not a list or the page
 # cap on a full page leaves the cache empty and every row reads its own PR as
 # before, so a half-read listing never says "no PR". POOL_PR_BULK=0 turns it off.
-declare -A _PBR_OPEN=()
+declare -A _PBR_OPEN=() _PBR_STOP=()
 _PBR_N=0; _PBR_PAGES=0; _PBR_WHY=""
 # pool_pr_bulk_read — fills _PBR_OPEN[<head ref>]="<number>|<url>" from this
 # repo's own branches (a fork PR on the same branch name is no PR for the pool,
-# as in the per-key read's head=<owner>:<branch>). rc 0 = complete listing,
+# as in the per-key read's head=<owner>:<branch>), and _PBR_STOP[<head ref>] the
+# key of a draft's stack-foreign stop marker (BH-9598). rc 0 = complete listing,
 # rc 1 = incomplete, with the reason in _PBR_WHY.
 pool_pr_bulk_read() {
   local owner="${POOL_SLUG%%/*}" page=1 cap=10 _out _code _body _len _rows ref num url acc="[]"
@@ -1363,10 +1371,10 @@ pool_pr_bulk_read() {
     [ "$_code" = 200 ] || { _PBR_WHY="page $page answered ${_code:-none}"; return 1; }
     _len=$(jq 'if type == "array" then length else -1 end' 2>/dev/null <<<"$_body")
     case "$_len" in ''|-1|*[!0-9]*) _PBR_WHY="page $page body is not a list"; return 1 ;; esac
-    _rows=$(jq -r --arg o "$owner" '.[] | select((.head.repo.owner.login // "" | ascii_downcase) == ($o | ascii_downcase)) | [.head.ref, (.number | tostring), (.html_url // "")] | @tsv' 2>/dev/null <<<"$_body") \
+    _rows=$(jq -r --arg o "$owner" '.[] | select((.head.repo.owner.login // "" | ascii_downcase) == ($o | ascii_downcase)) | [.head.ref, (.number | tostring), (if .draft == true then (((.body // "") | capture("<!-- stack-foreign-stop: (?<k>[^ ]+) ") | .k) // "-") else "-" end), (.html_url // "")] | @tsv' 2>/dev/null <<<"$_body") \
       || { _PBR_WHY="page $page body is not readable"; return 1; }
-    while IFS=$'\t' read -r ref num url; do
-      [ -n "$ref" ] && _PBR_OPEN[$ref]="$num|$url"
+    while IFS=$'\t' read -r ref num stop url; do
+      [ -n "$ref" ] && _PBR_OPEN[$ref]="$num|$url" && _PBR_STOP[$ref]="$stop"
     done <<<"$_rows"
     # The same pages are the open-PR list pr_open_for_key_any_rest (BH-6671)
     # reads once per tick: every PR, forks included, as {ref, title, number,
@@ -1410,6 +1418,7 @@ pool_pr_bulk_prime() {
     br=$(pool_key_branch "$k"); e="${_PBR_OPEN[$br]:-}"
     if [ -n "$e" ]; then
       _POOL_PR_NUM[$k]="${e%%|*}"; _POOL_PR_URL[$k]="${e#*|}"; _POOL_PR_CACHE[$k]=y
+      [ "${_PBR_STOP[$br]:-}" = "$k" ] && _POOL_PR_STOP[$k]=1
     elif [ "$_PBR_PAGES" = 1 ]; then
       # "No PR" only from a one-page listing: across pages, a PR that closes
       # between two page reads shifts the next page by one, so the PR at the
@@ -2607,6 +2616,20 @@ pool_spawn_decision() {
   # 2. Existing open PR for this branch: comment once and park the queue file.
   pr_exists_for_key_rest "$KEY"
   _pr_rc=$?
+  # >>> stack foreign rebuild (BH-9598)
+  # THE STOP DRAFT IS NOT A BUILT PR. The stack-foreign stop (bin/lib/rb/pr.sh:
+  # the branch carried an open parent's commits) leaves a draft on ticket/<key>
+  # whose body has `<!-- stack-foreign-stop: <KEY> `. dfs_stop_check ran above
+  # and let the row through, so the parent is merged or closed, or the wait
+  # limit passed: rebuild on main. The rebuild opens ticket/<key>-rN and closes
+  # the draft. The gate reads the PR itself, not the newest build record: a
+  # rebuild can write a newer record (all slots busy, an After deferral) before
+  # its PR opens (lead review r7). Any other open PR keeps the arm below.
+  if [ "$_pr_rc" -eq 0 ] && [ "${_POOL_PR_STOP[$KEY]:-}" = 1 ]; then
+    say "$KEY: the open PR is the stack-foreign stop draft — rebuilding on main"
+    _pr_rc=1
+  fi
+  # <<< stack foreign rebuild (BH-9598)
   _pr_ref=""
   if [ "$_pr_rc" -eq 1 ]; then
     # 2b. AN OPEN PR ON ANOTHER BRANCH OF THE KEY (BH-10730): `ticket/<key>-r4`

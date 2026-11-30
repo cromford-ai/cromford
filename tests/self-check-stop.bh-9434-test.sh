@@ -52,11 +52,14 @@ run_case() {
   local d="$T/$1" mode="$2"; shift 2
   mkdir -p "$d/b" "$d/h/bin"
   scratch_install_closure bin/lib/prepr-verify.sh "$d/h" >/dev/null 2>&1
+  # The stack-foreign check (BH-9598) sources bin/lib/wait-blocker.sh.
+  scratch_install_closure bin/lib/wait-blocker.sh "$d/h" >/dev/null 2>&1
   printf '#!/bin/bash\necho "$*" >> "%s/alerts"\n' "$d" > "$d/h/bin/alert-line.sh"
   # The fake self-check: refuse in the phases the mode names.
   cat > "$d/h/bin/pr-self-check.sh" <<EOF
 #!/bin/bash
 case "$mode:\${PSC_PHASE:-}" in
+  refuse-stack:open) echo "REFUSE foreign-commits: abc1234 is a commit of BH-2, not of this ticket"; exit 1 ;;
   refuse:*|refuse-edit:edit) echo "REFUSE closes-not-met: the done-when line of the Closes issue is not met"; exit 1 ;;
   cnr:*) echo "pr-self-check: cannot read the catalog" >&2; exit 3 ;;
   *) exit 0 ;;
@@ -79,6 +82,8 @@ EOF
         printf "%s" "${v#*=}"
       }
       CC() { echo "$1" >> "$CASE_DIR/cc.calls"; return 0; }
+      # S8: the open-PR list wb_open_pr reads (BH-9598), one open PR of BH-2.
+      [ -n "${FAKE_OPEN_PRS:-}" ] && gh_rest() { printf "%s\n" "$FAKE_OPEN_PRS"; }
       . "$1"; . "$2"; . "$3"
       [ "${EDIT_TOO:-}" = 1 ] && _pr_self_check_prepush "$BUILD/pr-body.md" edit
       . "$4"
@@ -118,8 +123,11 @@ RC=$(run_case s6 refuse-edit EDIT_TOO=1)
 mkdir -p "$T/s7"; echo OUTAGE > "$T/s7/settings"
 RC=$(run_case s7 refuse)
 [ "$RC" = 6 ] && ! created s7 && ok || bad "S7: an unreadable knob must stop (rc=$RC)"
-# S8 a stack-wait refusal (PSC_STACK_STOP, #10106): the PR path wins.
-RC=$(run_case s8 refuse PSC_STACK_STOP=foreign-commits)
+# S8 a stack-wait refusal (PSC_STACK_STOP, #10106): the PR path wins. The
+# self-check names a commit of BH-2, whose PR is open, so the real
+# _pr_self_check_prepush sets PSC_STACK_STOP (it clears any inherited value).
+RC=$(run_case s8 refuse-stack PCF_SLUG=o/r 'FAKE_OPEN_PRS=[{"number":7,"head":{"ref":"ticket/bh-2"},"title":"BH-2: parent","draft":false}]')
+grep -q 'carries commits of BH-2' "$T/s8/b/pipeline.log" 2>/dev/null && ok || bad "S8: the self-check refusal must set the stack stop: $(cat "$T/s8/b/pipeline.log" 2>/dev/null | tail -3)"
 [ "$RC" = 0 ] && created s8 && ok || bad "S8: PSC_STACK_STOP must not be stopped here (rc=$RC)"
 
 echo "self-check-stop.bh-9434: $PASS passed, $FAIL failed"

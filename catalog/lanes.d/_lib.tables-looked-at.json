@@ -1,0 +1,21 @@
+{
+  "libs": [
+    {
+      "id": "tables-looked-at",
+      "file": "bin/lib/plan-tables-looked.sh",
+      "note": "BH-9925. The plan gate refuses a plan that adds a table or a model (`create table`, `model X {`, `a new D1 table`) with no `## Tables looked at` list (the SCHEMA AND HOT FILES law, prompts/iron-laws.d/20261124-schema-shape.md). Resolved by tl_conf through lib_env_apply in a subshell, then the env, then TL_DEFAULT_ENFORCE in bin/lib/plan-tables-looked.sh, which equals the default here (tests/schema-shape-law.bh-9925-test.sh G6).",
+      "knobs": [
+        {
+          "env": "PLAN_TABLES_LOOKED_AT_ENFORCE",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "zero_means": "log only",
+          "required": false,
+          "note": "1: a plan that adds a table with no `## Tables looked at` list is refused (rc 2, the plan gate's repair pass, then PLAN_MALFORMED). 0: the gate writes a NOTE line and `PLAN_TABLES_LOOKED_AT: missing (not enforced, ...)` only."
+        }
+      ]
+    }
+  ]
+}

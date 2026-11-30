@@ -164,14 +164,18 @@ gh_pr_rest_read() { # gh_pr_rest_read <api-path> [token] -> line 1 = HTTP code, 
   _gpc_split "$_raw"
 }
 
+# GPC_DRAFT=1 (BH-9598; set only by bin/lib/rb/pr.sh's stack-foreign stop)
+# opens the PR as a draft on rung graphql and on the REST post. Unset or any
+# other value: the argument lists are the ones before BH-9598, byte for byte.
 _gpc_rest_post() { # _gpc_rest_post <slug> <head> <base> <title> <body-file> [token]
-  local _slug="$1" _head="$2" _base="$3" _title="$4" _bf="$5" _tok="${6:-}" _raw=""
+  local _slug="$1" _head="$2" _base="$3" _title="$4" _bf="$5" _tok="${6:-}" _raw="" _dr=()
+  [ "${GPC_DRAFT:-}" = 1 ] && _dr=(-F draft=true)
   if [ -n "$_tok" ]; then
     _raw=$(GH_TOKEN="$_tok" gh api -i -X POST "repos/$_slug/pulls" \
-      -f "head=$_head" -f "base=$_base" -f "title=$_title" -F "body=@$_bf" 2>>"${_GPC_STDERR:-/dev/null}")   # pr-trailers: receives an already-trailered body
+      -f "head=$_head" -f "base=$_base" -f "title=$_title" -F "body=@$_bf" "${_dr[@]}" 2>>"${_GPC_STDERR:-/dev/null}")   # pr-trailers: receives an already-trailered body
   else
     _raw=$(gh api -i -X POST "repos/$_slug/pulls" \
-      -f "head=$_head" -f "base=$_base" -f "title=$_title" -F "body=@$_bf" 2>>"${_GPC_STDERR:-/dev/null}")   # pr-trailers: receives an already-trailered body
+      -f "head=$_head" -f "base=$_base" -f "title=$_title" -F "body=@$_bf" "${_dr[@]}" 2>>"${_GPC_STDERR:-/dev/null}")   # pr-trailers: receives an already-trailered body
   fi
   _gpc_split "$_raw"
 }
@@ -351,8 +355,9 @@ _gpc_ladder() { # the ladder itself; gh_pr_create_ladder's args and contract
   local _GPC_STDERR="$errlog"          # every rung's stderr lands where the caller reads it
   local owner="${slug%%/*}" url="" last="" name tok login n=0
 
+  local dr=(); [ "${GPC_DRAFT:-}" = 1 ] && dr=(--draft)
   url=$(_gpc_first_url "$(gh pr create --head "$head" --base "$base" --title "$title" \
-        --body-file "$bf" 2>>"$errlog")")   # pr-trailers: receives an already-trailered body
+        --body-file "$bf" "${dr[@]}" 2>>"$errlog")")   # pr-trailers: receives an already-trailered body
   if [ -n "$url" ]; then
     _gpc_log "$plog" "[$tag] rung graphql: created $url"
     printf '%s\n' "$url"; return 0

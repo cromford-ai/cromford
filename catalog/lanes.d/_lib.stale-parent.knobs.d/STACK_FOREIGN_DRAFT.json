@@ -1,0 +1,11 @@
+{
+  "env": "STACK_FOREIGN_DRAFT",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "read_in": "bin/lib/rb/pr.sh",
+  "required": false,
+  "note": "BH-9598: in the open phase, a foreign-commits refusal that names a key with an open PR (or an unreadable open-PR list) opens the PR as a draft, writes a BUILD_DEFERRED stack-wait RESULT and exits 3, so no lead review or merge-queue step runs. Read as ${STACK_FOREIGN_DRAFT:-1}. 0 = off: a foreign-commits refusal opens the PR as before."
+}

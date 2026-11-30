@@ -1,0 +1,50 @@
+[
+  {
+    "id": "helper-def",
+    "mode": "block",
+    "pattern": "^[[:space:]]*(function[[:space:]]+(STAMP|log|say|die)([[:space:]]*\\(\\))?|(STAMP|log|say|die)[[:space:]]*\\(\\))",
+    "paths": ["bin/**/*.sh"],
+    "fix": "Source the existing STAMP/log/say/die definition from its lib instead of defining a new one."
+  },
+  {
+    "id": "flock-unchecked",
+    "mode": "block",
+    "pattern": "\\([[:space:]]*flock[[:space:]]+(-[nw][[:space:]]+([0-9]+[[:space:]]+)?)?[0-9]+[[:space:]]+2>/dev/null[[:space:]]*$",
+    "paths": ["bin/**/*.sh"],
+    "fix": "Check the flock result on the same line (`|| exit 0` or `|| return 1`)."
+  },
+  {
+    "id": "awk-money",
+    "mode": "block",
+    "pattern": "awk[[:space:]].*/[[:space:]]*(1e6|1000000)[[:space:]]*\\*[[:space:]]*[0-9]",
+    "paths": ["bin/**/*.sh"],
+    "fix": "Read the per-million-token price from catalog/model-prices.json instead of an awk literal."
+  },
+  {
+    "id": "new-bin-shell",
+    "mode": "report",
+    "count": "new-files",
+    "paths": ["bin/**/*.sh"]
+  },
+  {
+    "id": "new-test-shell",
+    "mode": "report",
+    "count": "new-files",
+    "paths": ["tests/**/*.sh"]
+  },
+  {
+    "id": "long-function",
+    "mode": "report",
+    "count": "long-functions",
+    "min_lines": 200,
+    "pattern": "^[[:space:]]*(function[[:space:]]+[A-Za-z_][A-Za-z0-9_:.-]*([[:space:]]*\\(\\))?|[A-Za-z_][A-Za-z0-9_:.-]*[[:space:]]*\\(\\))[[:space:]]*\\{",
+    "paths": ["bin/**/*.sh", "tests/**/*.sh"]
+  },
+  {
+    "id": "long-file",
+    "mode": "report",
+    "count": "long-files",
+    "min_lines": 1000,
+    "paths": ["bin/**/*.sh", "tests/**/*.sh"]
+  }
+]

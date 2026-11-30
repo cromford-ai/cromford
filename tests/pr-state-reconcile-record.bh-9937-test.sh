@@ -238,7 +238,8 @@ GH_SOURCE=off tick
 reset; pr 1 "$(sha 1)"; rec 1 "$(sha 1)"; rec_age 99999
 GH_SOURCE=record tick
 grep -q "PRR_MISS lane=pr-state-reconcile key=$R#open why=stale fallback=github" "$SHADOW" 2>/dev/null && ok || bad "P6 no PRR_MISS stale line: $(cat "$SHADOW" 2>/dev/null)"
-[ "$(ghlines | grep -c 'pulls?')" = 1 ] && ok || bad "P6 want 1 GitHub list read: $(ghlines)"
+# BH-10351: a list miss in step record reads the WHOLE REST open list (pulls -f state=open) once, for the write-back.
+[ "$(ghlines | grep -cE 'pulls(\?| -f state=open)')" = 1 ] && ok || bad "P6 want 1 GitHub list read: $(ghlines)"
 
 # ── P7: record, a due PR whose thread read fails: no mark, read again ──
 reset; pr 5 "$(sha 5)"; rec 5 "$(sha 5)"; touch "$T/comments500/5"

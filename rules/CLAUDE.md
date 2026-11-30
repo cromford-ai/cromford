@@ -46,6 +46,7 @@ Layout: repos live in `/root/repos/<project>`, harness scripts in `/root/harness
 - [Build resources (BH-9288)](#build-resources-bh-9288)
 - [Performance at scale (2026-11-17)](#performance-at-scale-2026-11-17)
 - [App signals: Sentry and PostHog per project (BH-9799)](#app-signals-sentry-and-posthog-per-project-bh-9799)
+- [Schema and hot files (BH-9925)](#schema-and-hot-files-bh-9925)
 - [Navigation registry (BH-10233)](#navigation-registry-bh-10233)
 - [Repair runs only the tied tests (BH-10204)](#repair-runs-only-the-tied-tests-bh-10204)
 
@@ -217,7 +218,7 @@ When the factory tests or splits work, it must act like one engineer who reads e
 ## Review levels (BH-7123)
 
 REVIEW LEVELS (iron law, BH-7123, 2026-10-16). Strictness scales to user impact. A review hunts for what would hurt a real user, not for every defect. Tag every finding `[BLOCK <class>]` or `[NOTE]`. A BLOCK needs a class from the ALWAYS-BLOCK list below; a finding with no such class is a NOTE, whatever its size. A review whose findings are all NOTEs ends APPROVE (or MERGE-WITH-NOTES): the PR merges and the notes ride in the review for a later cleanup ticket.
-ALWAYS BLOCK, at every level, in every mode. Classes: `data-loss` (rows, documents or user input lost or overwritten); `tenant-leak` (a cross-company or cross-workspace read or write); `auth-bypass` (a missing or fail-open auth, role or permission check; an open redirect; injection); `money` (wrong billing, double charge, a metered call with no dedup before the spend, a billed answer dropped, a lane whose cost rows come out unpriced on a live call); `destructive-migration` (a non-additive schema change, a new table with no RLS on Supabase); `red-build` (main is red, or the build or typecheck of this head does not pass; a CANCELLED run on a superseded head is not red); `core-flow-broken` (a flow a user cannot finish: sign-in, the ticket's own primary action, a dead button or link the ticket asked for); `wrong-data` (a stored or shown value that is wrong, a screen the ticket asked for that is missing); `secret` (a credential in a commit or a log); `model-id` (a hardcoded claude-* model string); `weakened-test` (an existing test softened, skipped or deleted to get green); `scalable-tests` (a PR-path test that calls a real vendor, a vendor client outside its seam, a real-provider test sign-in, a test-only route with no production-404 test, tests that share data or depend on order); `hardcoded-knob` (a new or changed literal limit, rate, threshold, price, timeout, cap or `max_tokens` with no DB row or knob read; the literal may stay only as the documented fallback of a knob that exists); `user-flows` (a user-facing feature a user cannot reach from an existing entry point: nav, picker, builder, in-app AI, Connect or setup flow, list or detail); `perf-at-scale` (a measured speed regression on a key screen over the SPEED thresholds; an unbounded or unindexed read that this diff adds or changes, in a screen, cron, sweep or agent poll, on a table the plan expects past 100k rows in 12 months).
+ALWAYS BLOCK, at every level, in every mode. Classes: `data-loss` (rows, documents or user input lost or overwritten); `tenant-leak` (a cross-company or cross-workspace read or write); `auth-bypass` (a missing or fail-open auth, role or permission check; an open redirect; injection); `money` (wrong billing, double charge, a metered call with no dedup before the spend, a billed answer dropped, a lane whose cost rows come out unpriced on a live call); `destructive-migration` (a non-additive schema change, a new table with no RLS on Supabase); `red-build` (main is red, or the build or typecheck of this head does not pass; a CANCELLED run on a superseded head is not red); `core-flow-broken` (a flow a user cannot finish: sign-in, the ticket's own primary action, a dead button or link the ticket asked for); `wrong-data` (a stored or shown value that is wrong, a screen the ticket asked for that is missing); `secret` (a credential in a commit or a log); `model-id` (a hardcoded claude-* model string); `weakened-test` (an existing test softened, skipped or deleted to get green); `scalable-tests` (a PR-path test that calls a real vendor, a vendor client outside its seam, a real-provider test sign-in, a test-only route with no production-404 test, tests that share data or depend on order); `hardcoded-knob` (a new or changed literal limit, rate, threshold, price, timeout, cap or `max_tokens` with no DB row or knob read; the literal may stay only as the documented fallback of a knob that exists); `user-flows` (a user-facing feature a user cannot reach from an existing entry point: nav, picker, builder, in-app AI, Connect or setup flow, list or detail); `perf-at-scale` (a measured speed regression on a key screen over the SPEED thresholds; an unbounded or unindexed read that this diff adds or changes, in a screen, cron, sweep or agent poll, on a table the plan expects past 100k rows in 12 months); `schema-shape` (a model or table with no "tables looked at" list, or with no reader in the UI or a job).
 CORE-FLOW level: the diff touches a flow the project lists in `review.core_flows.<project>`. Check that the flow works end to end and that the screen looks like the reference to a person's eye. A few px, copy, contrast, a cache window, an eviction policy, a missing loading.tsx, a sequential await, a missing sort indicator, a dead non-identity row, a missing test for a branch no user reaches: `[NOTE]`. Never a BLOCK, never NEEDS_HUMAN, never a new ticket. At most one follow-up ticket per area, never per screen, and only for a defect a user would notice.
 SMOKE level (everything else): it works and breaks nothing else. Every other observation is a `[NOTE]`. File no follow-up ticket.
 SPEED: `[BLOCK perf-at-scale]` only for a measured regression on a key screen over the thresholds the `## Review level` section gives (defaults 300 ms or 20% more DB statements), or for an unbounded or unindexed read that this diff adds or changes on a table the plan expects past 100k rows. A BLOCK also when the ticket is a perf ticket. Ask for no perf proof otherwise. "A speed claim without numbers" is a `[NOTE]`.
@@ -291,6 +292,45 @@ APP SIGNALS (BH-9799, 2026-11-24). A fleet project can have its own Sentry org a
 - Both readers print one line and exit 0 when a key is missing or the vendor fails. Treat that line as "no evidence", not as "no problem".
 - A ticket or a comment quotes counts, routes and ids only. Never a key, a person's name or an email address. `bin/posthog-lookup.sh` refuses a query that reads person fields.
 - To install or rotate a key on a box, use `bin/signal-env-install.sh <project> <NAME>` with the value on stdin. `docs/KEY-ROTATION.md` lists each key, its homes and its rotation date.
+
+## Schema and hot files (BH-9925)
+
+SCHEMA AND HOT FILES (iron law, BH-9925, 2026-11-23). Parallel builds collide on hot files, and each build adds a table because a new table cannot break what exists. These rules keep files apart and the schema small.
+HOT FILES:
+- A hot file is a file that more than 1 in 5 merged PRs changed in the last 14 days. Split a hot file by area, or generate it from one small file per change.
+- The database schema is a folder with one file per area, not one file. Schema reference docs, route lists and other aggregate pages are generated by a script. Nobody edits them by hand, and CI fails a hand edit.
+- Change logs and migrations are one file per change, in a folder.
+- Do not move the schema or other build inputs into database records to stop collisions. They must travel in the same commit as the code that uses them, and each parallel build needs its own copy.
+- A split of a hot file conflicts once with every open PR that touches it. Merge the split when few PRs are open, not during a wave.
+- A split schema has no `misc` or `other` file. Each area file holds about 25 models at most.
+- A function that must cover every table (erase a company, erase a user, run retention) reads a registry table with one row per table. A build adds a row. It does not rewrite the function.
+TABLES:
+- Before a plan adds a table, it lists the existing tables that it looked at for the same kind of fact, and says in 1 line each why none fits. A plan with a new table and no such list is not ready.
+- Prefer a column or a type value on an existing table over a new table for the same kind of fact (a log line, a note, a message, a run, a setting, a draft, a queue item).
+- Before a plan adds a column to a table that has more than 40 columns, it says which area the column belongs to. If that area has 5 or more columns on the table, the plan moves them to an area table first, or files a ticket for it.
+- A new table ships with its first writer and its first reader in the same slice. A table with no reader in the UI or a job is not done.
+- A table that is empty 30 days after its release gets a decision: switch the feature on, or remove the table and its code.
+- Use one audit table for every feature. Do not create an audit table for one feature. If the shared audit table lacks a field, add the field.
+- An audit row outlives the record it describes. Do not cascade a delete from a record to its audit rows. Keep the record id and a label in the audit row.
+- Use one once-ledger for "this was already sent, charged or processed": a key, a kind, the subject id and a timestamp, with a unique index on kind and key. Do not create a dedup table or a spend ledger for one feature.
+- Do not add a "sent at" guard column to an entity table. Write a row to the once-ledger.
+- Use the shared run log for cron and sync runs.
+- A setting is a row, not a column. Store each setting as a row: a key, a value, a scope and who changed it. Use one shared settings table with a scope column. Do not create a settings table for one feature. A configuration table with more than 40 columns moves to rows before it gets a new setting.
+- Do not add a set of columns to an entity table for each workflow step. Store each step as a row.
+- If a new table replaces an old one, the same ticket moves every read and write to the new table and removes the old one. If it cannot, it names the ticket that does.
+- Do not add a one-to-one side table to avoid a column change on the parent. Add the column, or move a whole area of columns to an area table.
+- Do not clone a table to get around a migration gate that allows only additive changes. A constraint change, a column type change or a table removal goes through the project's contract-change lane (BH-9929), with a backup, a review and a named order of steps.
+- Prefer a lookup table or a validated text column over a CHECK list for a set of values that grows.
+JOBS AND INDEXES:
+- A retention job deletes for real after its first reviewed dry run. The dry-run switch is a settings row, and its default after release is off.
+- Do not add an index that is a left prefix of an existing index on the same table. Do not add a single-column index on a status, flag or boolean column. Each index names the query it serves.
+- A scheduled job reports how many rows it read and wrote.
+TESTS:
+- A slice with a new table has two acceptance tests. One reaches the writer from an existing entry point. One reads the row back on a screen.
+- A retention test seeds old rows, runs the job, and asserts that the rows are gone.
+- If a feature has a new table, the proof after release is one real row in production that a user or a real event made. A seed row, a test row or a probe row is not that proof. The completion comment states "built and deployed, not yet exercised" until that row exists.
+PLAN: a plan that adds a table or a model carries a `## Tables looked at` section: one line per existing table it looked at, and why none fits. It names the area file each new model goes in. A plan that adds no table may write `- none: this plan adds no table`. bin/plan-gate.sh refuses a plan that adds a table with no such list.
+REVIEW: `[BLOCK schema-shape]` for a plan or a PR that adds a model or a table with no `Tables looked at` list, or with no reader in the UI or a job. A new single-file aggregate (one schema file, a route list or a reference page that every build edits by hand) is a `[NOTE]`.
 
 ## Navigation registry (BH-10233)
 

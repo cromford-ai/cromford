@@ -900,7 +900,14 @@ if command -v queue_list >/dev/null 2>&1; then
       DAFTER=$(printf '%s' "${DMETA:-}" | jq -r '.after // empty' 2>/dev/null) || DAFTER=""
       [ -n "$DAFTER" ] || { command -v defer_after_key >/dev/null 2>&1 && DAFTER=$(defer_after_key "${DRSN:-}") || DAFTER=""; }
       case "$DAFTER" in *[!A-Za-z0-9.-]*) DAFTER="" ;; esac
-      if [ "$DNEXT" -ge "$QDEFER_MAX" ] && [ -z "$DAFTER" ]; then
+      # BH-9598: a stack-wait or Blocked-by stand-down is a wait too
+      # (defer_wait_key). DWAIT is for the park test only; the meta keeps
+      # `after` After-only, as bin/fly-pool.sh's reap does.
+      DWAIT="$DAFTER"
+      if [ -z "$DWAIT" ] && command -v defer_wait_key >/dev/null 2>&1; then
+        DWAIT=$(defer_wait_key "${DRSN:-}" "$DK" 2>/dev/null | cut -f1) || DWAIT=""
+      fi
+      if [ "$DNEXT" -ge "$QDEFER_MAX" ] && [ -z "$DWAIT" ]; then
         # PARKED means "not re-offered", and this row already is not: it is
         # terminal and this sweep is the only thing that would have queued it
         # again. A `failed` row gets the count written onto its reason; a `done`

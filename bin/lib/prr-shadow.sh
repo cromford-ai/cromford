@@ -66,6 +66,12 @@
 #       mergify. rc 1 (read OK, no payload comment) -> `null`, the marker.
 #       Any other rc (2, 3, 4, 75): nothing. The caller removes the file.
 #       Both always return 0 and write at most one POST.
+#   prr_note_pull <pulls-json-file> <github-rc> <slug> <n> [at]     (BH-10351)
+#       GitHub rc 0 and a pulls/<n> object -> one pr_record_put (source
+#       github): _prr_map plus author, merged_at and url. rc 0 = PUT made,
+#       rc 1 = nothing written. Callers: the seams' pull write-backs and
+#       bin/pr-state-reconcile.sh (a lagging list head). prr_now_iso gives the
+#       read-start time (PR_RECORD_NOW when set).
 #
 # Log: <root>/logs/prr-shadow.log, root ${HARNESS:-${H:-}} (no root, no line):
 #   <UTC> PRR_SHADOW lane=<l> key=<k> record=<n> github=<n> only_record=<n> only_github=<n> changed=<n>
@@ -158,6 +164,37 @@ prr_note_payload() { # <comment-file> <github-rc> <slug> <n>
     *) return 0 ;;
   esac
   pr_record_gh_note "${3:-}" "${4:-}" mergify "$1" "" "${PRR_READ_AT:-}" || true
+}
+
+# prr_note_pull <pulls-json-file> <github-rc> <slug> <n> [at] — BH-10351: one
+#   GitHub pulls/<n> object written back into the record (pr_record_put, source
+#   github, at = [at] or PRR_READ_AT): the _prr_map columns plus author,
+#   merged_at and url when GitHub gave them in a shape the worker accepts.
+#   Only GitHub rc 0 and an object whose .number is <n>. rc 0 = the PUT was
+#   made; rc 1 = nothing written (any other rc, a bad body, no lib, a failed PUT).
+# prr_now_iso — the UTC time now as YYYY-MM-DDTHH:MM:SSZ, the time a write-back
+#   names as its read start (PR_RECORD_NOW, the epoch test seam of
+#   bin/lib/pr-record.sh, when set). BH-10351.
+prr_now_iso() {
+  if [[ "${PR_RECORD_NOW:-}" =~ ^[0-9]+$ ]]; then date -u -d "@$PR_RECORD_NOW" '+%Y-%m-%dT%H:%M:%SZ'
+  else date -u '+%Y-%m-%dT%H:%M:%SZ'; fi
+}
+
+prr_note_pull() {
+  local f="${1:-}" n="${4:-}" at="${5:-${PRR_READ_AT:-}}" fields
+  [ "${2:-}" = 0 ] || return 1
+  [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+  command -v pr_record_put >/dev/null 2>&1 && command -v _prr_map >/dev/null 2>&1 || return 1
+  jq -e --argjson n "$n" 'type == "object" and .number == $n' "${f:-/dev/null}" >/dev/null 2>&1 || return 1
+  fields=$(jq -c --slurpfile p "$f" '$p[0] as $p | . +
+      ({author: ($p.user.login // null | if type == "string" and test("^[A-Za-z0-9-]{1,39}(\\[bot\\])?$") then . else null end),
+        merged_at: ($p.merged_at // null | if type == "string" then sub("\\.[0-9]+Z$"; "Z") else null end
+                    | if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$") then . else null end),
+        url: ($p.html_url // null | if type == "string" and startswith("https://github.com/") then . else null end)}
+       | with_entries(select(.value != null)))' <<<"$(_prr_map < "$f")" 2>/dev/null) || return 1
+  jq -e 'type == "object" and length > 0' <<<"$fields" >/dev/null 2>&1 || return 1
+  [[ "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || at=""
+  pr_record_put "$3" "$n" github "$fields" "$at" >/dev/null 2>&1
 }
 
 prr_read() {

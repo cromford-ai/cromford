@@ -19,6 +19,7 @@
     "## Build resources (BH-9288)",
     "## Performance at scale (2026-11-17)",
     "## App signals: Sentry and PostHog per project (BH-9799)",
+    "## Schema and hot files (BH-9925)",
     "## Navigation registry (BH-10233)",
     "## Repair runs only the tied tests (BH-10204)"
   ],

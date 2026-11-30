@@ -19,7 +19,8 @@
 # because a worker outage must not make a parked ticket invisible — invisible is
 # exactly the state this lane exists to end.
 br_from_queue() {
-  local p k rsn seen="" line lrc=1 rows_only=0 qtmp=""
+  local p k rsn meta seen="" line lrc=1 rows_only=0 qtmp="" blk slug wo wrc wmsg wtmp=""
+  local -A wslug=()
   # BH-1026.3: once nothing WRITES the sidecar, reading it is reading a file
   # that no longer exists — but only once. The fallback loop below still runs
   # with the flag off (the pool writes the file then) and still runs when the
@@ -34,7 +35,7 @@ br_from_queue() {
     if [ -n "$qtmp" ]; then
       queue_list "" failed > "$qtmp" 2>/dev/null; lrc=$?
     fi
-    while IFS=$'\t' read -r p k _tid _st _tg _att _by _en rsn _meta; do
+    while IFS=$'\t' read -r p k _tid _st _tg _att _by _en rsn meta; do
       [ -n "${p:-}" ] && [ -n "${k:-}" ] || continue
       [ -z "$ONLY" ] || [ "$ONLY" = "$p" ] || continue
       # A row whose reason begins PR_CREATE_FAILED is deliberately NOT a park
@@ -49,6 +50,47 @@ br_from_queue() {
       # out: 71 tickets went round that loop in one night. bin/fly-pool.sh no
       # longer parks such a row; this skips the ones parked before it stopped.
       case "$rsn" in *RUNNER_EXHAUSTED*|*" class=auth"*) continue ;; esac
+      # THE POOL OWNS A WAIT ROW (BH-9598). A `deferred N times` row whose
+      # blocker (the meta's `after`, else the After / stack-wait / Blocked-by
+      # key its reason names, bin/lib/deferral-after.sh) still has an open PR
+      # is not a rebuild: the rebuild would meet the same open parent and stand
+      # down again (project-6 TK-3660, 2026-11-07). One open-PR list read per
+      # repo per call (bin/lib/wait-blocker.sh); an unreadable list skips the
+      # row this tick. Knob BR_SKIP_OPEN_BLOCKER (1; 0 = rebuild as before),
+      # catalog/lanes.d/blocked-resolver.knobs.d/BR_SKIP_OPEN_BLOCKER.json.
+      # The died-twice and spawn-cap arms are not waits and are not checked.
+      if [ "${BR_SKIP_OPEN_BLOCKER:-1}" != 0 ]; then
+        case "$rsn" in *"died "*times*|*"died twice"*) ;; *"deferred "*times*)
+          command -v defer_wait_key >/dev/null 2>&1 || . "$H/bin/lib/deferral-after.sh" 2>/dev/null
+          command -v wb_open_pr >/dev/null 2>&1 || . "$H/bin/lib/wait-blocker.sh" 2>/dev/null
+          blk=$(jq -r '.after // empty' 2>/dev/null <<<"${meta:-}") || blk=""
+          case "$blk" in *[!A-Za-z0-9.-]*) blk="" ;; esac
+          if [ -z "$blk" ] && command -v defer_wait_key >/dev/null 2>&1; then
+            blk=$(defer_wait_key "$rsn" "$k" 2>/dev/null | cut -f1) || blk=""
+          fi
+          blk="${blk%%.*}"
+          if [ -n "$blk" ] && command -v wb_open_pr >/dev/null 2>&1 && command -v gh_rest >/dev/null 2>&1; then
+            [ -n "${wslug[$p]+x}" ] || wslug[$p]=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
+            slug="${wslug[$p]}"
+            if [ -n "$slug" ]; then
+              # Into a file, not $( ): the list cache lives in this shell.
+              [ -n "$wtmp" ] || wtmp=$(mktemp "${TMPDIR:-/tmp}/br-wait.XXXXXX" 2>/dev/null) || wtmp=/dev/null
+              wb_open_pr "$slug" "$blk" > "$wtmp"; wrc=$?
+              wo=$(cat "$wtmp" 2>/dev/null)
+              wmsg=""
+              case "$wrc" in
+                0) wmsg="waits on $blk (PR #${wo%%$'\t'*} open) — the pool owns wait rows" ;;
+                2) wmsg="waits on $blk; the open-PR list did not answer — skipped this tick" ;;
+              esac
+              if [ -n "$wmsg" ]; then
+                echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') skip queue $p/$k: $wmsg" >> "${LOG:-/dev/null}"
+                seen="$seen $p/$k"
+                continue
+              fi
+            fi
+          fi ;;
+        esac
+      fi
       case "$rsn" in
         *"died "*times*|*"died twice"*) printf 'queue\t%s\t%s\tpool-died-twice\t-\t-\t%s\t-\n' "$p" "$(br_rkey "$p-$k")" "$k" ;;
         *"deferred "*times*)            printf 'queue\t%s\t%s\tpool-deferred-max\t-\t-\t%s\t-\n' "$p" "$(br_rkey "$p-$k")" "$k" ;;
@@ -60,6 +102,7 @@ br_from_queue() {
       seen="$seen $p/$k"
     done < "${qtmp:-/dev/null}"
     [ -n "$qtmp" ] && rm -f "$qtmp"
+    [ -n "$wtmp" ] && [ "$wtmp" != /dev/null ] && rm -f "$wtmp"
   fi
   # The rows answered and they are the source: the sidecar loop is what this
   # slice removes.

@@ -1,0 +1,11 @@
+{
+  "env": "BR_SKIP_OPEN_BLOCKER",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "read_in": "bin/lib/br/discovery.sh",
+  "note": "BH-9598: br_from_queue skips a `deferred N times` FAILED row whose blocker (the meta's after, else the After / stack-wait / Blocked-by key its reason names) still has an open PR, or whose repo's open-PR list does not answer this tick. The pool is the only retry owner for wait rows. Read as ${BR_SKIP_OPEN_BLOCKER:-1}. 0 = off: the resolver rebuilds a wait row whatever its blocker (pre-BH-9598).",
+  "settable": true
+}

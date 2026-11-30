@@ -821,6 +821,14 @@ for MF in "$POOL"/*.json; do
       # line: the `After:` clause can sit past the 120 characters DWHY keeps.
       DAFTER=""
       command -v defer_after_key >/dev/null 2>&1 && DAFTER=$(defer_after_key "$RLINE") || DAFTER=""
+      # ANY WAIT IS NOT A PARK (BH-9598): a stack-wait or Blocked-by stand-down
+      # names its blocker too (defer_wait_key). DWAIT carries that wider rule for
+      # the park test only; the `after` meta stays After-only, so pool_after_gate
+      # does not hold a stack row (dfs_stop_check does, with STACK_WAIT_CAP_H).
+      DWAIT="$DAFTER"
+      if [ -z "$DWAIT" ] && command -v defer_wait_key >/dev/null 2>&1; then
+        DWAIT=$(defer_wait_key "$RLINE" "$KEY" 2>/dev/null | cut -f1) || DWAIT=""
+      fi
       # WHAT IT COLLIDES ON (BH-9922): the symbols and files the RESULT names,
       # first 3 then a count, kept beside `after` so every later skip line can
       # say why the row waits. Only with a blocker; cut to 200 characters.
@@ -975,7 +983,7 @@ for MF in "$POOL"/*.json; do
       # 22e7719c5): after three releases for the same blocker in 24 h the gate
       # keeps the count, and a stand-down at or over the cap then parks here
       # like any other, with its one alert.
-      elif [ "$DNEXT" -ge "$DEFER_MAX" ] && { [ -z "$DAFTER" ] || pool_after_churned "$KEY" "$DAFTER"; }; then
+      elif [ "$DNEXT" -ge "$DEFER_MAX" ] && { [ -z "$DWAIT" ] || pool_after_churned "$KEY" "$DWAIT"; }; then
         QROW failed "$KEY" "deferred $DNEXT times ($DWHY) — parked for the blocked-resolver"
         command -v pw_queue_park >/dev/null 2>&1 && pw_queue_park "$P" "$KEY" "deferred $DNEXT times ($DWHY)" "$MHF"
         HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: pool build DEFERRED ($DWHY) — deferred $DNEXT times now, so the queue row is FAILED. This pool will not re-offer it; bin/blocked-resolver.sh picks the row up on its next tick and rebuilds the ticket fresh against current main (3 tries, then an ABANDONED outcome record). Evidence: $LOCAL"
@@ -991,7 +999,11 @@ for MF in "$POOL"/*.json; do
           pool_after_loop_alert "$KEY" "$DAFTER" "$DNEXT" "$DWHY"
         else
         HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: pool build DEFERRED ($DWHY) — requeued attempt $DNEXT"
-        say "DEFERRED $KEY: $DWHY — requeued attempt $DNEXT"
+        if [ -n "$DWAIT" ]; then
+          say "DEFERRED $KEY: waits for $DWAIT (stand-down $DNEXT) — row stays queued, the spawn gate holds it"
+        else
+          say "DEFERRED $KEY: $DWHY — requeued attempt $DNEXT"
+        fi
         fi
         else
           say "DEFERRED $KEY: $DWHY — abandoned by an operator, not requeued"

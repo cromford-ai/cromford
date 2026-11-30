@@ -30,6 +30,12 @@ GATE="$DIR/bin/plan-gate.sh"
 # no failure-mode catalog (PLAN_FAILURE_MODES: unread, never a refusal).
 # tests/plan-failure-modes.bh-5800-test.sh pins the checklist itself.
 export PLAN_FAILURE_MODES_CATALOG="$T/no-failure-modes-catalog.tsv"
+# TEST-CHANGE (BH-9925): the gate also refuses a plan that adds a table with
+# no `## Tables looked at` list now, and R1 (BH-5001) adds three D1 tables in a
+# plan that predates the rule. Same reason as above: this suite pins the
+# Shared-files report, so the new check runs log-only here (a NOTE line, never
+# a refusal). tests/schema-shape-law.bh-9925-test.sh pins the check itself.
+export PLAN_TABLES_LOOKED_AT_ENFORCE=0
 R1="$DIR/.harness/specs/BH-5001/plan.md"
 R2="$DIR/.harness/specs/BH-2411/plan.md"
 R3SRC="$DIR/.harness/specs/BH-4969/plan.md"

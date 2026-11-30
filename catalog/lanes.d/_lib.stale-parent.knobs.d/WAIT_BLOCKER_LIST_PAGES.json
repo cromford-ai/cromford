@@ -1,0 +1,12 @@
+{
+  "env": "WAIT_BLOCKER_LIST_PAGES",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "max": 50,
+  "unit": "pages of 100",
+  "zero_means": null,
+  "read_in": "bin/lib/wait-blocker.sh",
+  "required": false,
+  "note": "BH-9598: the most pages of the open-PR list wb_open_pr reads (100 PRs a page). All pages full and none short reads as unreadable (rc 2). Read as ${WAIT_BLOCKER_LIST_PAGES:-10}; a non-numeric value or 0 reads as 10."
+}

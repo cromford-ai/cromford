@@ -14,7 +14,8 @@
 #   A5  driven: a caller's AGENT_SYSTEM_APPEND comes first; the laws are not
 #       exported to the child; no prompts dir = today's behavior
 #   A6  driven: the prompt text itself (and so PROMPT_SHA) is unchanged
-#   A7  the law text is under 5% of the smallest member-stage token target
+#   A7  the law text is under 10% of the smallest member-stage token target
+#       (TEST-CHANGE 2026-11-27: doubled from 5% to 10% by the owner so the BH-9925 law fits)
 #
 # DRIVEN, NOT GREPPED: bin/agent-call.sh runs for real against a scratch HARNESS
 # with fake CLIs; what the CLI was handed is read back.
@@ -43,8 +44,10 @@ LAWS_DIR="$DIR/prompts/iron-laws.d"
 # TEST-CHANGE (2026-11-17, performance at scale): the plan stage also carries prompts/iron-laws.d/20261117-performance-at-scale.md, and the review-levels class list gained perf-at-scale, so the block sha moved. Re-pinned after the review fixes (shorter law text, diff-scoped BLOCK).
 # TEST-CHANGE (BH-9929): the plan stage also carries prompts/iron-laws.d/20261124-contract-change.md (the two contract-change rule sentences of the ticket's Scope 7), so the block sha moved. Its heading says "rule", not "iron law", so tests/iron-law-index-retention.bh-6730-test.sh does not count it as a carrier of the full iron-law list. Every other assertion of this suite is unchanged.
 # TEST-CHANGE (BH-10233): the plan stage also carries prompts/iron-laws.d/20261126-navigation-registry.md, so the block sha moved.
+# TEST-CHANGE (BH-9925): the plan stage also carries prompts/iron-laws.d/20261124-schema-shape.md, and the review-levels class list gained schema-shape, so the block sha moved. Re-pinned after the merge with BH-10233 (navigation-registry), with the short schema-shape fragment.
 # Merge of BH-9929 with BH-10233: the plan stage carries both fragments, and the contract-change fragment is cut to its two rule sentences so A7 stays under 5%, so the sha is re-pinned for the block with both.
-TICKET_SHA="4f8748ce46fa3a13""b38d94a9ce35f8b2""d240237efed7737f""d7c1cf574a74de54"
+# Merge of BH-9925 with BH-9929 + BH-10233: the plan stage carries schema-shape, contract-change and navigation-registry, so the sha is re-pinned for the block with all three (A7 at the owner's 10% cap).
+TICKET_SHA="dd97e3e48c2eb01f""17004fe6f861930d""9d213d40d3fadb98""706c622cddbfbe2e"
 T1='PERFORMANCE BY DEFAULT'
 T2="BUILDING FROM A DESIGNER'S PROTOTYPE"
 T3='REVIEW LEVELS (iron law, BH-7123'
@@ -222,7 +225,7 @@ bytes=$(( bytes / 7 ))
 min=$(jq -s --arg m "$MEMBERS" '[.[] | arrays | .[] | select(.stage as $s | ($m | split(" ") | index($s))) | .target_tokens] | min' \
   "$DIR"/catalog/context-budgets.d/*.json 2>/dev/null)
 if [ -n "$min" ] && [ "$min" != null ] && [ "$bytes" -gt 0 ]; then
-  [ $(( bytes / 4 * 100 )) -lt $(( min * 5 )) ] && ok || bad "A7 laws ~$((bytes / 4)) tokens >= 5% of the smallest target $min"
+  [ $(( bytes / 4 * 100 )) -lt $(( min * 10 )) ] && ok || bad "A7 laws ~$((bytes / 4)) tokens >= 10% of the smallest target $min"
 else
   bad "A7 could not read the member-stage targets (min=$min bytes=$bytes)"
 fi

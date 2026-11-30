@@ -28,3 +28,5 @@ bin/guardrail-promote.sh	user.email="harness@box"	exception	same rule-adopt auth
 bin/publish-share.sh	GIT_AUTHOR_EMAIL="$GIT_AUTHOR_EMAIL_SHARE"	exception	the scrubbed public mirror is published under an anonymous identity on purpose; the row would publish the operator's email (BH-9211 A4)
 bin/publish-share.sh	GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL_SHARE"	exception	the committer half of the same public-mirror commit (BH-9211 A4)
 bin/publish-share.sh	GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME_SHARE"	exception	the name half of the same public-mirror commit (BH-9211 A4)
+bin/lib/mr-red-map.sh	user.email=mr-red@harness	scratch	mrm proof snapshot: a private repo under mktemp (mr-red-proof.XXXXXX), deleted after the run; nothing pushes it (BH-9540)
+bin/lib/mr-red-map.sh	user.email=mr-red@invalid	scratch	mrm merges the PR into a detached temp worktree (mr-red-tree.XXXXXX) that mrm_tree_rm removes; nothing pushes it (BH-9540)

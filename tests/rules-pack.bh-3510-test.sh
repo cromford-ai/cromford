@@ -345,7 +345,8 @@ to=$(js o8 '[.components[]|select(.rc == 124)|.id]|join(",")')
 # TEST-CHANGE (BH-7273): 28 with plan-diff-bind (the plan-to-diff binding check).
 # TEST-CHANGE (BH-8918): 29 with name-guard
 # TEST-CHANGE (BH-9946): 30 with curl-bearer-argv (no bearer token on argv).
-[ "$(js o8 '.components|length')" = 30 ] && ok || bad "R8 $(js o8 '.components|length') components (want 30)"
+# TEST-CHANGE (BH-10657): 31 with estate-limits (the estate limits on added lines).
+[ "$(js o8 '.components|length')" = 31 ] && ok || bad "R8 $(js o8 '.components|length') components (want 31)"
 cnr=$(js o8 '.could_not_run - ["date-bomb"] | join(",")')
 [ -z "$cnr" ] && ok || bad "R8 could_not_run beyond date-bomb: $cnr"
 [ "$(js o8 '.components[]|select(.id=="route-fragments").state')" = green ] && ok \

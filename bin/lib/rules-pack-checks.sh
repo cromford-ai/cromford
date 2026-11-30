@@ -3,7 +3,8 @@
 # Sourced, never executed. Functions only. No root default (BH-2613 rule 4):
 # the tree and the base are arguments. bin/rules-pack.sh runs each one for a
 # catalog row of kind `builtin`: rc 0 clean, 1 findings (one per stdout line,
-# `<path>: <why>`), 125 could not run.
+# `<path>: <why>`), 125 could not run. rp_estate_limits also returns 2 (a bad
+# limits file, a bad regex or no merge-base), which the pack reads as red.
 #
 # rp_grep_q <tree>
 #   tests/*.sh lines that pipe a file-grep into `grep -q`, the shape that
@@ -59,6 +60,28 @@
 #   `- **D<n> ` rule openers in prompts/build-discipline.md whose number an
 #   earlier opener already claimed. Gaps and order are not judged. A tree with
 #   no such file is clean.
+#
+# rp_estate_limits <tree> <base>
+#   BH-10657. The estate limits in <tree>/catalog/estate-limits.json, judged on
+#   the COMMITTED range <merge-base of base and HEAD>..HEAD only: never the
+#   working tree, never a tree total, so two PRs that each pass cannot make
+#   main red together. One row per metric: id, mode (block|report), paths (git
+#   globs), pattern (one-line ERE, bash =~), fix, and the optional count
+#   (lines, the default; new-files; long-functions; long-files) and min_lines.
+#   A block row: added matching lines minus removed matching lines over its
+#   paths; above 0 is one stdout line per added match
+#   `<path>:<line>: estate-limits: <id>: <text>` and a summary line with the
+#   fix, rc 1. Escape: a line `ESTATE-ALLOW: <id> <reason>` (column 0, reason
+#   required) in the message of a non-merge commit in the range whose own diff
+#   adds a match of that metric; each use goes to stderr, and an allow on a
+#   commit that adds no match is printed as unused and allows nothing.
+#   Report rows go to stderr only (`estate-limits: report: <id> +<n>`, plus
+#   one line per long function or long file) and never change rc. A long
+#   function is an added opener line whose body, in the HEAD file, runs to the
+#   first later `}` at the opener's indent; a long file is an added file.
+#   No limits file in the tree: rc 0. A malformed file, an unknown mode or
+#   count, a bad regex, no jq, or a base with no merge-base: rc 2, the reason
+#   on stdout.
 
 rp_grep_q() {
   local hits p n=0
@@ -260,4 +283,193 @@ rp_discipline_dupes() {
       else first[d] = NR
     }
     END { exit n > 0 }' "$f"
+}
+
+# _rp_el_lines — a -U0 diff on stdin as `+<TAB><path><TAB><new line><TAB><text>`
+# and `-<TAB><path><TAB>0<TAB><text>`. The `---`/`+++` headers are read only
+# before a file's first hunk, so a removed line that starts with `--` is a line.
+_rp_el_lines() {
+  awk '
+    /^diff --git / { hdr = 1; next }
+    hdr && /^\+\+\+ / { p = substr($0, 5); sub(/^b\//, "", p); next }
+    /^@@ / { hdr = 0; s = $3; sub(/^\+/, "", s); split(s, a, ","); ln = a[1] + 0; next }
+    hdr { next }
+    /^\+/ { printf "+\t%s\t%d\t%s\n", p, ln, substr($0, 2); ln++; next }
+    /^-/ { printf "-\t%s\t0\t%s\n", p, substr($0, 2); next }'
+}
+
+# _rp_el_validate <file> — one reason per line for every defect of the limits file.
+_rp_el_validate() {
+  jq -r '
+    def bad($i; $m): "row \($i + 1): \($m)";
+    if type != "array" then "the file is not a JSON array"
+    else
+      ( to_entries[] | .key as $i | .value as $r |
+        if ($r | type) != "object" then bad($i; "is not an object")
+        else
+          ($r.count // "lines") as $c |
+          ( if ($r.id | type) != "string" then bad($i; "id is missing or not a string")
+            elif ($r.id | test("^[a-z0-9-]+$") | not) then bad($i; "id \($r.id | tojson) is not [a-z0-9-]+")
+            else empty end ),
+          ( if ($r.mode | IN("block", "report") | not) then bad($i; "unknown mode \($r.mode | tojson) (block or report)")
+            else empty end ),
+          ( if ($c | IN("lines", "new-files", "long-functions", "long-files") | not)
+            then bad($i; "unknown count \($c | tojson) (lines, new-files, long-functions or long-files)")
+            elif $r.mode == "block" and $c != "lines" then bad($i; "a block row counts lines, not \($c)")
+            else empty end ),
+          ( if ($r.paths | type) != "array" or ($r.paths | length) == 0
+               or any($r.paths[]; type != "string" or . == "")
+            then bad($i; "paths must be a non-empty array of globs") else empty end ),
+          ( if ($c == "lines" or $c == "long-functions") and (($r.pattern | type) != "string" or $r.pattern == "")
+            then bad($i; "pattern is missing")
+            elif ($r.pattern | type) == "string" and ($r.pattern | test("[\n\r\u001e\u001f]"))
+            then bad($i; "pattern is not one line") else empty end ),
+          ( if $r.mode == "block" and (($r.fix | type) != "string" or $r.fix == "")
+            then bad($i; "a block row needs a fix sentence") else empty end ),
+          ( if ($c == "long-functions" or $c == "long-files")
+               and (($r.min_lines | type) != "number" or $r.min_lines < 1 or ($r.min_lines | floor) != $r.min_lines)
+            then bad($i; "min_lines must be an integer of 1 or more") else empty end )
+        end ),
+      ( [ .[] | objects | .id | strings ] | group_by(.) | map(select(length > 1) | .[0])[]
+        | "duplicate id \(tojson)" )
+    end' "$1"
+}
+
+# _rp_el_long_fns <tree> <path> <min> <line...> — the added openers in the HEAD
+# file whose body is <min> lines or more: `<path>:<line>: <name> <len> lines`.
+_rp_el_long_fns() {
+  local tree="$1" p="$2" min="$3"; shift 3
+  git -C "$tree" show "HEAD:$p" 2>/dev/null | awk -v p="$p" -v min="$min" -v want=" $* " '
+    {
+      for (k in open) if (substr($0, 1, length(ind[k])) == ind[k] && substr($0, length(ind[k]) + 1, 1) == "}") {
+        if (NR - k + 1 >= min) print p ":" k ": " nm[k] " " (NR - k + 1) " lines"
+        delete open[k]
+      }
+    }
+    index(want, " " NR " ") {
+      s = $0; sub(/^[ \t]*/, "", s); sub(/^function[ \t]+/, "", s); sub(/[ \t({].*/, "", s)
+      if ($0 ~ /\}[ \t]*$/) { if (1 >= min) print p ":" NR ": " s " 1 lines"; next }
+      match($0, /^[ \t]*/); ind[NR] = substr($0, 1, RLENGTH); nm[NR] = s; open[NR] = 1
+    }'
+}
+
+rp_estate_limits() {
+  local tree="$1" base="${2:-}" rel=catalog/estate-limits.json
+  local f="$1/catalog/estate-limits.json" err rows mb row l c p ln text n i rc=0
+  local id mode count minl pat fix pstr sign rest added removed net msg ml aid why
+  local are='^ESTATE-ALLOW:[[:space:]]+([a-z0-9-]+)[[:space:]]+([^[:space:]].*)$'
+  local -a ids=() modes=() counts=() mins=() pats=() fixes=() pstrs=() ps=() parts=() hits=() opens=()
+  local -A blk=() allowed=() fnl=()
+  if [ ! -f "$f" ]; then echo "estate-limits: $tree has no $rel; nothing to judge" >&2; return 0; fi
+  command -v jq >/dev/null 2>&1 || { echo "estate-limits: $rel: jq is not installed, so the limits cannot be read"; return 2; }
+  if ! err=$(jq empty "$f" 2>&1); then
+    echo "estate-limits: $rel: $(printf '%s' "$err" | tr '\n' ' ')"; return 2
+  fi
+  if ! err=$(_rp_el_validate "$f" 2>&1); then
+    echo "estate-limits: $rel: could not validate: $(printf '%s' "$err" | tr '\n' ' ')"; return 2
+  fi
+  if [ -n "$err" ]; then
+    while IFS= read -r l; do echo "estate-limits: $rel: $l"; done <<<"$err"
+    return 2
+  fi
+  rows=$(jq -r '.[] | [.id, .mode, (.count // "lines"), ((.min_lines // 0) | tostring), (.pattern // ""),
+                       (.fix // ""), (.paths | join("\u001e"))] | join("\u001f")' "$f") || {
+    echo "estate-limits: $rel: could not read the rows"; return 2; }
+  while IFS=$'\x1f' read -r id mode count minl pat fix pstr; do
+    if [ -n "$pat" ]; then
+      [[ "" =~ $pat ]]
+      if [ $? -eq 2 ]; then echo "estate-limits: $rel: $id: pattern is not a valid extended regex: $pat"; return 2; fi
+    fi
+    ids+=("$id"); modes+=("$mode"); counts+=("$count"); mins+=("$minl"); pats+=("$pat"); fixes+=("$fix"); pstrs+=("$pstr")
+    [ "$mode" = block ] && blk[$id]=$(( ${#ids[@]} - 1 ))
+  done <<<"$rows"
+
+  [ -n "$base" ] || { echo "estate-limits: no base given, so the merge-base cannot be computed"; return 2; }
+  git -C "$tree" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 \
+    || { echo "estate-limits: base $base does not resolve to a commit in $tree"; return 2; }
+  mb=$(git -C "$tree" merge-base "$base" HEAD 2>/dev/null) \
+    || { echo "estate-limits: no merge-base of $base and HEAD in $tree"; return 2; }
+
+  # _rp_el_ps <i> — the pathspecs of row i, into ps.
+  _rp_el_ps() { ps=(); IFS=$'\x1e' read -ra parts <<<"${pstrs[$1]}"; for p in "${parts[@]}"; do ps+=(":(glob)$p"); done; }
+  # _rp_el_diff <i> <git args...> — the -U0 lines of row i's paths.
+  _rp_el_diff() { local j="$1"; shift; _rp_el_ps "$j"
+    git -C "$tree" -c core.quotePath=false "$@" --no-renames --no-color --no-ext-diff -U0 -- "${ps[@]}" | _rp_el_lines; }
+
+  # The allows: one pass over the non-merge commits of the range.
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    msg=$(git -C "$tree" log -1 --format=%B "$c" 2>/dev/null)
+    while IFS= read -r ml; do
+      [[ $ml =~ $are ]] || continue
+      aid=${BASH_REMATCH[1]}; why=${BASH_REMATCH[2]}; n=0
+      if [ -n "${blk[$aid]:-}" ]; then
+        i=${blk[$aid]}
+        while IFS= read -r l; do
+          [ "${l:0:1}" = + ] || continue
+          text=${l#*$'\t'}; text=${text#*$'\t'}; text=${text#*$'\t'}
+          [[ $text =~ ${pats[$i]} ]] && { n=1; break; }
+        done < <(_rp_el_diff "$i" show --format= "$c")
+      fi
+      if [ "$n" = 1 ]; then allowed[$aid]=1; echo "estate-limits: allow: $aid ${c:0:12}: $why" >&2
+      else echo "estate-limits: allow unused: $aid ${c:0:12}" >&2; fi
+    done <<<"$msg"
+  done < <(git -C "$tree" rev-list --no-merges "$mb..HEAD" 2>/dev/null)
+
+  for i in "${!ids[@]}"; do
+    id=${ids[$i]}; pat=${pats[$i]}
+    case "${modes[$i]}:${counts[$i]}" in
+      block:lines)
+        added=0; removed=0; hits=()
+        while IFS= read -r l; do
+          sign=${l:0:1}; rest=${l:2}; p=${rest%%$'\t'*}; rest=${rest#*$'\t'}; ln=${rest%%$'\t'*}; text=${rest#*$'\t'}
+          [[ $text =~ $pat ]] || continue
+          if [ "$sign" = + ]; then
+            added=$((added + 1)); text=${text#"${text%%[![:space:]]*}"}
+            hits+=("$p:$ln: estate-limits: $id: ${text:0:200}")
+          else removed=$((removed + 1)); fi
+        done < <(_rp_el_diff "$i" diff "$mb" HEAD)
+        net=$((added - removed))
+        if [ "$net" -gt 0 ] && [ -n "${allowed[$id]:-}" ]; then
+          echo "estate-limits: $id: +$net (added $added, removed $removed), allowed by ESTATE-ALLOW" >&2
+        elif [ "$net" -gt 0 ]; then
+          printf '%s\n' "${hits[@]}"
+          echo "estate-limits: $id: +$net (added $added, removed $removed). Fix: ${fixes[$i]}"
+          rc=1
+        fi ;;
+      report:lines)
+        n=0
+        while IFS= read -r l; do
+          text=${l#*$'\t'}; text=${text#*$'\t'}; text=${text#*$'\t'}
+          [[ $text =~ $pat ]] || continue
+          [ "${l:0:1}" = + ] && n=$((n + 1)) || n=$((n - 1))
+        done < <(_rp_el_diff "$i" diff "$mb" HEAD)
+        echo "estate-limits: report: $id +$n" >&2 ;;
+      report:new-files|report:long-files)
+        _rp_el_ps "$i"; n=0; hits=()
+        while IFS= read -r p; do
+          [ -n "$p" ] || continue
+          if [ "${counts[$i]}" = new-files ]; then n=$((n + 1)); continue; fi
+          ln=$(git -C "$tree" show "HEAD:$p" 2>/dev/null | wc -l)
+          [ "$ln" -ge "${mins[$i]}" ] && { n=$((n + 1)); hits+=("$p:1: ${p##*/} $ln lines"); }
+        done < <(git -C "$tree" -c core.quotePath=false diff --no-renames --name-only --diff-filter=A "$mb" HEAD -- "${ps[@]}")
+        echo "estate-limits: report: $id +$n" >&2
+        [ "${#hits[@]}" -gt 0 ] && printf '%s\n' "${hits[@]}" >&2 ;;
+      report:long-functions)
+        fnl=(); hits=()
+        while IFS= read -r l; do
+          [ "${l:0:1}" = + ] || continue
+          rest=${l:2}; p=${rest%%$'\t'*}; rest=${rest#*$'\t'}; ln=${rest%%$'\t'*}; text=${rest#*$'\t'}
+          [[ $text =~ $pat ]] && fnl[$p]+=" $ln"
+        done < <(_rp_el_diff "$i" diff "$mb" HEAD)
+        for p in "${!fnl[@]}"; do
+          read -ra opens <<<"${fnl[$p]}"
+          while IFS= read -r l; do hits+=("$l"); done < <(_rp_el_long_fns "$tree" "$p" "${mins[$i]}" "${opens[@]}")
+        done
+        echo "estate-limits: report: $id +${#hits[@]}" >&2
+        [ "${#hits[@]}" -gt 0 ] && printf '%s\n' "${hits[@]}" | LC_ALL=C sort >&2 ;;
+    esac
+  done
+  unset -f _rp_el_ps _rp_el_diff
+  return "$rc"
 }

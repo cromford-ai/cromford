@@ -69,6 +69,15 @@
 #           and marked only when none of its reads was skipped, deferred or
 #           failed, so an unread input is read again next tick. A db PR that
 #           the record calls closed or merged gets closed=1 with no GitHub read.
+#           BH-10351, read only after a change: a due PR's pulls/<n> read
+#           carries GH_REASON (backstop, first-seen, record-miss:due-<word>),
+#           counted on the summary as due=wake:,head:,no-state:,backstop:,
+#           no-feed:,off:. A live head that is not the record's list head is
+#           written back (prr_note_pull, at = the read's start), so the next
+#           tick is quiet. A skip of a jobs read alone (builder verdict,
+#           headbound, standing verdict) does not block the mark: a quiet PR
+#           judges those again from jobs. A list or closed-sweep record miss
+#           writes GitHub's answer back (psr_list_note, psr_state_note).
 # THE ISSUE RECORD (BH-10199). The held fact's PR thread read
 # (hold_check_thread, bin/lib/hold.sh) goes through irr_read
 # (bin/lib/issue-record.sh) under the knob GH_SOURCE_ISSUES (row
@@ -79,7 +88,7 @@
 # Hub only. Kill switch: flags/lane-off-pr-state-reconcile.
 # Log: logs/pr-state-reconcile.log, one line per correction, one per reset, and one
 # `checked= corrected= skipped= deferred= failed= repos=` summary a sweep; in step
-# record the summary ends ` quiet=<n> step=record` (the PRs the gate skipped).
+# record the summary ends ` due=<6 counts> quiet=<n> step=record` (the PRs the gate skipped).
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
@@ -150,7 +159,17 @@ if [ "$PSR_STEP" = record ]; then
   command -v prr_ci_state >/dev/null 2>&1 || . "$H/bin/lib/prr-ci-state.sh" 2>/dev/null || true
 fi
 # The lane's GitHub side of the two record reads (prr_read's github-fn).
-psr_list_github() { harness_pr_list "${2:-}" open number,url,isDraft,baseRefName,headRefOid,updatedAt > "${1:-}" 2>/dev/null; }
+# BH-10351: after a record miss in step record, the seam's psr_list_whole
+# reads the WHOLE REST open list for its write-back (rc 3 = not asked, or no
+# seam: today's harness_pr_list).
+psr_list_github() {
+  local rc
+  if command -v psr_list_whole >/dev/null 2>&1; then
+    psr_list_whole "${1:-}" "${2:-}"; rc=$?
+    [ "$rc" = 3 ] || return "$rc"
+  fi
+  harness_pr_list "${2:-}" open number,url,isDraft,baseRefName,headRefOid,updatedAt > "${1:-}" 2>/dev/null
+}
 psr_state_github() { gh_rest GET "repos/${2:-}/pulls/${3:-}" > "${1:-}" 2>/dev/null; }
 # psr_read <key> <out-file> <record-fn> <github-fn> <norm-fn> [args...] —
 # prr_read under the step captured above; off is the github-fn alone.
@@ -185,6 +204,25 @@ TICK0=$STAMP; [ "$PSR_GATE" = 1 ] && TICK0=$(prr_seen_now)
 [ "$LP" = 1 ] || log "bin/lib/live-probes.sh missing; no live probes this sweep"
 [ "$CQG" = 1 ] || log "bin/lib/console-qa-gate.sh or bin/lib/lead-reviews.sh missing; no console QA reset this sweep"
 REPOS=0; CHECKED=0; CORRECTED=0; SKIPPED=0; DEFERRED=0; FAILED=0; QUIET=0
+# BH-10351 (step record): JSKIP counts the skips of a jobs read (the builder
+# verdict, its headbound, the standing verdict). A quiet PR judges those again
+# from jobs on every tick, so they alone do not block the mark. DUE_* count the
+# reasons a PR was read (prr_seen_due's word), for the summary's due= field.
+JSKIP=0; DUE_WAKE=0; DUE_HEAD=0; DUE_NOSTATE=0; DUE_BACKSTOP=0; DUE_NOFEED=0; DUE_OFF=0
+# psr_due_reason <prr_seen_due word> — the ledger reason (GH_REASON) of the
+# PR read it causes; also adds 1 to its DUE_* count.
+psr_due_reason() {
+  case "${1:-}" in
+    backstop)      DUE_BACKSTOP=$((DUE_BACKSTOP + 1)); PSR_RSN=backstop ;;
+    no-state)      DUE_NOSTATE=$((DUE_NOSTATE + 1)); PSR_RSN=first-seen ;;
+    head)          DUE_HEAD=$((DUE_HEAD + 1)); PSR_RSN=record-miss:due-head ;;
+    wake:pr:*)     DUE_WAKE=$((DUE_WAKE + 1)); PSR_RSN=record-miss:due-wake-pr ;;
+    wake:checks:*) DUE_WAKE=$((DUE_WAKE + 1)); PSR_RSN=record-miss:due-wake-checks ;;
+    no-feed)       DUE_NOFEED=$((DUE_NOFEED + 1)); PSR_RSN=record-miss:due-no-feed ;;
+    off)           DUE_OFF=$((DUE_OFF + 1)); PSR_RSN=record-miss:due-off ;;
+    *)             DUE_NOSTATE=$((DUE_NOSTATE + 1)); PSR_RSN=first-seen ;;
+  esac
+}
 s12() { case "$1" in ????????????*) printf '%s' "${1:0:12}" ;; '') printf 'null' ;; *) printf '%s' "$1" ;; esac; }
 
 # alert_once <id> <severity> <text> — one lane-alert per id, deduped by
@@ -243,16 +281,29 @@ for SLUG in $AUTO_REPOS; do
   while IFS=$'\t' read -r N URL DRAFT BASE LHEAD LUPD; do
     case "$N" in ''|*[!0-9]*) continue ;; esac
     CHECKED=$((CHECKED + 1))
-    HEAD=""; PQ=0; SK0=$SKIPPED; DF0=$DEFERRED; FL0=$FAILED
+    HEAD=""; PQ=0; SK0=$SKIPPED; DF0=$DEFERRED; FL0=$FAILED; JS0=$JSKIP; LH=""
     # The wake gate (step record): a quiet PR's head is the list head.
     if [ "$PSR_GATE" = 1 ]; then
       LH=$(printf '%s' "$LHEAD" | tr 'A-F' 'a-f')
-      if [[ "$LH" =~ ^[0-9a-f]{40}$ ]] && ! prr_seen_due pr-state-reconcile "$SLUG" "$N" "$LH" >/dev/null; then
+      DUEW=no-state
+      if [[ "$LH" =~ ^[0-9a-f]{40}$ ]] && ! DUEW=$(prr_seen_due pr-state-reconcile "$SLUG" "$N" "$LH"); then
         PQ=1; HEAD="$LH"; QUIET=$((QUIET + 1))
       fi
     fi
     if [ "$PQ" = 0 ]; then
-      prs_pr_get "$SLUG" "$N" "$LHEAD" "$LUPD" "$BASE" "$WORK/pr" 2>/dev/null && HEAD=$(jq -r '.head.sha // empty' "$WORK/pr" 2>/dev/null | tr 'A-F' 'a-f')
+      if [ "$PSR_GATE" = 1 ]; then
+        # BH-10351: the read carries its reason (ledger column 16), and a head
+        # that is not the record's list head is written back, so the next
+        # tick's list head is GitHub's and the PR is quiet until a change.
+        psr_due_reason "$DUEW"; PRAT=""; command -v prr_now_iso >/dev/null 2>&1 && PRAT=$(prr_now_iso); PGRC=0
+        GH_REASON="$PSR_RSN" prs_pr_get "$SLUG" "$N" "$LHEAD" "$LUPD" "$BASE" "$WORK/pr" 2>/dev/null || PGRC=$?
+        [ "$PGRC" = 0 ] && HEAD=$(jq -r '.head.sha // empty' "$WORK/pr" 2>/dev/null | tr 'A-F' 'a-f')
+        if [ "$PGRC" = 0 ] && [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] && [ "$HEAD" != "$LH" ] && command -v prr_note_pull >/dev/null 2>&1; then
+          prr_note_pull "$WORK/pr" 0 "$SLUG" "$N" "$PRAT" || log "$SLUG $N: the record head was not written back (head $(s12 "$HEAD")); the next tick reads the PR again"
+        fi
+      else
+        prs_pr_get "$SLUG" "$N" "$LHEAD" "$LUPD" "$BASE" "$WORK/pr" 2>/dev/null && HEAD=$(jq -r '.head.sha // empty' "$WORK/pr" 2>/dev/null | tr 'A-F' 'a-f')
+      fi
       [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { log "$SLUG $N: live head unreadable; PR skipped"; SKIPPED=$((SKIPPED + 1)); continue; }
     fi
     # The db's facts for this PR, '' for null (no row = every field null). A
@@ -286,11 +337,11 @@ for SLUG in $AUTO_REPOS; do
             elif HB=$(job_verdict_headbound "$URL" 2>/dev/null); then
               [ "$(printf '%s' "$HB" | tr 'A-F' 'a-f')" = "reapproved@$HEAD" ] && { E_APP=1; fix builder_approved_sha "${D_APP:-}" "$HEAD" "builder_approved_sha=$HEAD"; }
             else
-              log "$SLUG $N: the builder verdict's headbound is unreadable; builder_approved_sha not judged"; SKIPPED=$((SKIPPED + 1))
+              log "$SLUG $N: the builder verdict's headbound is unreadable; builder_approved_sha not judged"; SKIPPED=$((SKIPPED + 1)); JSKIP=$((JSKIP + 1))
             fi
           fi ;;
         2) ;;
-        *) log "$SLUG $N: the builder verdict is unreadable; builder_approved_sha not judged"; SKIPPED=$((SKIPPED + 1)) ;;
+        *) log "$SLUG $N: the builder verdict is unreadable; builder_approved_sha not judged"; SKIPPED=$((SKIPPED + 1)); JSKIP=$((JSKIP + 1)) ;;
       esac
     fi
     if [ "${D_LEAD:-}" != "$HEAD" ]; then
@@ -298,7 +349,7 @@ for SLUG in $AUTO_REPOS; do
       case "$VRC" in
         0) E_LEAD=1; fix lead_verdict "${D_LEAD:-}" "$HEAD" "lead_verdict_sha=$HEAD" "lead_verdict_word=$(cut -f1 <<<"$VL")" ;;
         1) ;;
-        *) log "$SLUG $N: the standing verdict is unreadable; lead_verdict not judged"; SKIPPED=$((SKIPPED + 1)) ;;
+        *) log "$SLUG $N: the standing verdict is unreadable; lead_verdict not judged"; SKIPPED=$((SKIPPED + 1)); JSKIP=$((JSKIP + 1)) ;;
       esac
     fi
     # A quiet PR: held is not judged (no wake = no HOLD or RESUME comment).
@@ -342,8 +393,9 @@ for SLUG in $AUTO_REPOS; do
     # <<< console qa clear
     # The wake gate's mark (step record): a due PR whose reads all answered
     # and whose corrections were all written. Anything unread, deferred or
-    # failed leaves no mark, so the next tick reads the PR again.
-    if [ "$PSR_GATE" = 1 ] && [ "$PQ" = 0 ] && [ "$SKIPPED" = "$SK0" ] && [ "$DEFERRED" = "$DF0" ] && [ "$FAILED" = "$FL0" ]; then
+    # failed leaves no mark, so the next tick reads the PR again. BH-10351: a
+    # skip of a jobs read alone does not block it (JSKIP, above).
+    if [ "$PSR_GATE" = 1 ] && [ "$PQ" = 0 ] && [ "$((SKIPPED - SK0))" = "$((JSKIP - JS0))" ] && [ "$DEFERRED" = "$DF0" ] && [ "$FAILED" = "$FL0" ]; then
       prr_seen_mark pr-state-reconcile "$SLUG" "$N" "$HEAD" "$TICK0"
     fi
   done < <(jq -r '.[] | [(.number|tostring), (.url // ""), (.isDraft|tostring), (.baseRefName // "main"),
@@ -371,6 +423,6 @@ for SLUG in $AUTO_REPOS; do
       | [(.number|tostring), (.head // "-")] | @tsv' "$WORK/facts")
 done
 
-QSUF=""; [ "$PSR_STEP" = record ] && QSUF=" quiet=$QUIET step=record"
+QSUF=""; [ "$PSR_STEP" = record ] && QSUF=" due=wake:$DUE_WAKE,head:$DUE_HEAD,no-state:$DUE_NOSTATE,backstop:$DUE_BACKSTOP,no-feed:$DUE_NOFEED,off:$DUE_OFF quiet=$QUIET step=record"
 log "checked=$CHECKED corrected=$CORRECTED skipped=$SKIPPED deferred=$DEFERRED failed=$FAILED repos=$REPOS$QSUF"
 exit 0

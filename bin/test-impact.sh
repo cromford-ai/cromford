@@ -1787,10 +1787,20 @@ ti_orphans() {
   # gets that map's rows, exactly as before.
   local TI_ORPHAN_STRICT=1
   local map; map=$(ti_map_path) || return 2
-  awk -F'\t' -v mapfile="$map" '
+  # BH-10657: a .js/.mjs file that a CI-run node test imports (directly or
+  # through one index file) is reached too; bin/lib/ti-node-reach.sh holds the
+  # rule. A .sh subject is never dropped. Without the lib, the strict list.
+  local node="$TI_TMP/orph.node"
+  : > "$node"
+  # shellcheck source=bin/lib/ti-node-reach.sh
+  if [ -r "$SELF_DIR/lib/ti-node-reach.sh" ] && . "$SELF_DIR/lib/ti-node-reach.sh"; then
+    ti_node_reached "$ROOT" > "$node"
+  fi
+  awk -F'\t' -v mapfile="$map" -v nodefile="$node" '
     FILENAME == mapfile { if ($2 != "*" && $2 !~ /\/$/) seen[$2] = 1; next }
+    FILENAME == nodefile { if ($0 ~ /\.m?js$/) seen[$0] = 1; next }
     { if (!($0 in seen)) print }
-  ' "$map" <(ti_orphan_subjects)
+  ' "$map" "$node" <(ti_orphan_subjects)
 }
 
 # ── THE RATCHET IS A SET DIFF AGAINST THE MERGE-BASE (BH-1268) ─────────────

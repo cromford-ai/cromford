@@ -218,7 +218,12 @@ EV() { grep 'EVENT resolver_retired' "$LOGF" 2>/dev/null | grep -cE -- "-$1 .*PR
 NEV() { grep -c 'EVENT resolver_retired' "$LOGF" 2>/dev/null; }
 PEEKS_OF() { grep -c "number=$1\$" "$T/jobs.txt" 2>/dev/null; }
 NSTATE() { grep -cE 'repos/o/p1/pulls/[0-9]+$' "$T/gh.txt" 2>/dev/null; }
-RECBASE=(BR_PER_TICK=20 BR_PER_TICK_P1=20)
+# BH-10351: in step record, br_pr_field's pre-dispatch reads also GET
+# /api/pr-records?repo=&number= (bin/blocked-resolver.d/bh-10351-pr-field-record.sh),
+# the same request as the retire peek this suite counts. Those reads are pinned
+# in tests/prr-read-on-change-psr-br.bh-10351-test.sh; here that fragment is off,
+# so PEEKS_OF counts only the bh-10157 discovery peek.
+RECBASE=(BR_PER_TICK=20 BR_PER_TICK_P1=20 BR_OPT_OFF=bh-10351-pr-field-record)
 
 # ============================================================================
 # W1 W2 W3 W7 + the driver half of W12 (record, the open list readable).

@@ -201,3 +201,74 @@ brs_merged_norm() {
       | {n: ((.[0] // "") | capture("/pull/(?<n>[0-9]+)$").n | tonumber)} ]
     | unique_by(.n) | sort_by(.n)' "${1:-}" 2>/dev/null
 }
+
+# BH-10351. A fourth read moves: br_pr_field before dispatch (lane side in
+# bin/blocked-resolver.d/bh-10351-pr-field-record.sh).
+#   brs_pr_record <file> <owner/repo> <number>
+#       One PR from the record (ONE jobs GET, no GitHub call), written as the
+#       REST pulls/<n> fields the pre-dispatch filters read: {number, state,
+#       merged_at, draft, head:{sha,ref}, base:{ref}, user:{login},
+#       labels:[{name}]}. A merged row is REST's state `closed` plus merged_at.
+#       Served: an open row no older than PR_RECORD_FIELD_MAX_AGE_S
+#       (_prr_row_fresh, the worker's own age_s) or a merged row of any age
+#       (merged is terminal), with head_sha (40 hex), head_ref, base_ref,
+#       author and labels (an array; empty is served) all set. Misses: no row
+#       `unknown`; the jobs read failed `unreadable`; a state word that is not
+#       open/merged/closed `field:state`; `closed` `state:closed` (a lost
+#       reopen: GitHub decides); open and too old `stale`; merged with no
+#       merged_at `field:merged_at`; then field:head_sha, field:head_ref,
+#       field:base_ref, field:author, field:labels.
+#   brs_pr_note <out> <github-rc> <why> <owner/repo> <number>
+#       prr_read calls it once after a miss: GitHub rc 0 -> prr_note_pull (one
+#       PUT, source github, at PRR_READ_AT). Any other rc writes nothing.
+#   brs_pr_norm <file>
+#       [{n: "pr", s: open|merged|closed, h: <head lowercase>}].
+brs_pr_record() {
+  local f="${1:-}" repo="${2:-}" n="${3:-}" row rc=0 fresh=0 out
+  [ -n "$f" ] || return 2
+  : > "$f" 2>/dev/null
+  [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] || { echo unknown; return 1; }
+  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo unknown; return 1; }
+  command -v _prr_row >/dev/null 2>&1 && command -v _prr_row_fresh >/dev/null 2>&1 || { echo unreadable; return 1; }
+  row=$(_prr_row "$(printf '%s' "$repo" | tr 'A-Z' 'a-z')" "$n") || rc=$?
+  case "$rc" in
+    0) ;;
+    3) echo unknown; return 1 ;;
+    *) echo unreadable; return 1 ;;
+  esac
+  _prr_row_fresh "$row" && fresh=1
+  out=$(jq -c --argjson n "$n" --argjson fresh "$fresh" '
+      (.labels | if type == "string" then (try fromjson catch null) else . end) as $lab
+      | def set: type == "string" and length > 0;
+      if (.state | type) != "string" or ((.state | IN("open", "merged", "closed")) | not) then "field:state"
+      elif .state == "closed" then "state:closed"
+      elif .state == "open" and $fresh != 1 then "stale"
+      elif .state == "merged" and ((.merged_at | set) | not) then "field:merged_at"
+      elif ((.head_sha | type) != "string" or ((.head_sha | test("^[0-9a-fA-F]{40}$")) | not)) then "field:head_sha"
+      elif (.head_ref | set) | not then "field:head_ref"
+      elif (.base_ref | set) | not then "field:base_ref"
+      elif (.author | set) | not then "field:author"
+      elif ($lab | type) != "array" or (($lab | all(.[]; type == "string")) | not) then "field:labels"
+      else {number: $n, state: (if .state == "merged" then "closed" else "open" end),
+            merged_at: (if .state == "merged" then .merged_at else null end),
+            draft: (.draft == true or .draft == 1),
+            head: {sha: .head_sha, ref: .head_ref}, base: {ref: .base_ref},
+            user: {login: .author}, labels: [$lab[] | {name: .}]} end' <<<"$row" 2>/dev/null)
+  case "$out" in
+    '{'*) printf '%s\n' "$out" > "$f"; return 0 ;;
+    '"'*) echo "${out//\"/}"; return 1 ;;
+    *) echo malformed; return 1 ;;
+  esac
+}
+
+brs_pr_note() {
+  command -v prr_note_pull >/dev/null 2>&1 || return 0
+  prr_note_pull "${1:-}" "${2:-}" "${4:-}" "${5:-}" || true
+  return 0
+}
+
+brs_pr_norm() {
+  jq -c 'select(type == "object" and (.state | type) == "string")
+    | [{n: "pr", s: (if .state == "closed" and .merged_at != null then "merged" else .state end),
+        h: ((.head.sha // "") | ascii_downcase)}]' "${1:-}" 2>/dev/null
+}

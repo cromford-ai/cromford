@@ -1231,6 +1231,20 @@ fi
 # prints. A missing lib leaves the body as it was.
 # shellcheck source=bin/lib/pr-self-check.sh
 command -v psc_test_change_section >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/pr-self-check.sh" ] && . "$HARNESS/bin/lib/pr-self-check.sh" 2>/dev/null; }
+# >>> files line (BH-10657; tests/estate-limits.bh-10657-test.sh drives this block)
+# One line of file counts from the merge-base diff, for PR_BODY_FOR. Outside the
+# evidence block on purpose: the suites that source that block leave it unset,
+# and their body stays byte-identical. A missing lib or base leaves it empty;
+# a files line never stops a PR.
+FILES_SECTION=""
+_PFL_BASE="origin/${BASE:-main}"
+git rev-parse -q --verify "$_PFL_BASE^{commit}" >/dev/null 2>&1 || _PFL_BASE="${BASE:-main}"
+# shellcheck source=bin/lib/pr-files-line.sh
+if [ -r "${HARNESS:-}/bin/lib/pr-files-line.sh" ] && . "${HARNESS:-}/bin/lib/pr-files-line.sh" \
+   && _PFL_LINE=$(pfl_line "$_PFL_BASE" 2>/dev/null) && [ -n "$_PFL_LINE" ]; then
+  FILES_SECTION=$'\n'"$_PFL_LINE"$'\n'
+fi
+# <<< files line
 # >>> evidence block
 # --- The evidence a human merges on (SDLC item 2) ----------------------------
 # The verification section of this body used to be "validate.txt (4812B)" — a
@@ -1551,7 +1565,7 @@ Full manifest (per-input digests): `%s/context.json` on the build box.
 %s
 🤖 Generated with [Claude Code](https://claude.com/claude-code)' \
     "$HOTFIX_PREFIX" "$KEY" "$EB_SUBJECT" "${CLOSES_LINE:+$CLOSES_LINE
-}" "$STACK_SECTION" "$WHAT_LIST" "$WHY_EXCERPT" "$VERIFY_LINE" "$SPEC_LINE" "${ASSUMPTIONS_SECTION}${PREPR_SECTION:-}${REPRO_SECTION:-}${SPEC_CHANGES_SECTION:-}${PROJECT_21_SECTION:-}${NOTMET_SECTION:-}${NH_PR_SECTION:-}${CALLERS_SECTION:-}${TEST_CHANGE_SECTION:-}" "$(basename "$BUILD")" "$PLAN_MODEL" "$EXECUTE_MODEL" "$REVIEW_MODEL" "${EI_PR_VERDICT:-APPROVE}" "$MERGE_NOTE" "$MIG_SECTION" "$COST_LINE" \
+}" "$STACK_SECTION" "$WHAT_LIST" "$WHY_EXCERPT" "$VERIFY_LINE" "$SPEC_LINE" "${ASSUMPTIONS_SECTION}${PREPR_SECTION:-}${REPRO_SECTION:-}${SPEC_CHANGES_SECTION:-}${FILES_SECTION:-}${PROJECT_21_SECTION:-}${NOTMET_SECTION:-}${NH_PR_SECTION:-}${CALLERS_SECTION:-}${TEST_CHANGE_SECTION:-}" "$(basename "$BUILD")" "$PLAN_MODEL" "$EXECUTE_MODEL" "$REVIEW_MODEL" "${EI_PR_VERDICT:-APPROVE}" "$MERGE_NOTE" "$MIG_SECTION" "$COST_LINE" \
     "$CTX_SIG" "$CTX_SIG" "$CTX_COMMIT" "$(hostname)" "$CTX_SYNC" "$CTX_FRESH" "$BUILD" "$1" \
     | "$_KW"
 }
@@ -1682,7 +1696,8 @@ _pr_body_insert() { # <body-file> <section-file>
 _pr_self_check_prepush() { # <body-file> <open|edit>
   local body="$1" phase="${2:-open}" psc="$HARNESS/bin/pr-self-check.sh" tk="$BUILD/ticket-body.md"
   local b out rc ref miss k try=0 bought=0 verdict ids p subj n=0 fixed
-  local rec="$BUILD/self-check-prepush.txt"
+  local rec="$BUILD/self-check-prepush.txt" fk wt wrc wo sk
+  PSC_STACK_STOP=""
   if ! [ -x "$psc" ] || ! [ -s "$body" ]; then
     echo "$phase tries=0 verdict=could-not-run rules=-" >> "$rec"; return 0
   fi
@@ -1755,6 +1770,45 @@ $miss"
     _pr_body_insert "$body" "$BUILD/pr-body-findings.md"
     echo "$(STAMP) [$PROJECT/$KEY] pr self-check: still refused after $try tries ($phase) — $ids; the findings are in the body" >> "$BUILD/pipeline.log"
   fi
+  # >>> stack foreign check (BH-9598)
+  # A BRANCH THAT CARRIES AN OPEN PARENT'S COMMITS DOES NOT OPEN FOR REVIEW.
+  # project-6 #3662 (TK-3660) carried TK-3659's commits while #3661 was open,
+  # and the refusal above was only a body section. Open phase only: for the
+  # first foreign key with an open PR (bin/lib/wait-blocker.sh),
+  # PSC_STACK_STOP="<KEY>\t<pr>\t<head ref>", and the create below opens a
+  # draft and the build stands down as a stack-wait (`# >>> stack foreign
+  # stop`). Every foreign key is checked: the list is read once, each key is a
+  # cache lookup, and the refusal itself names at most 10 commits. An unreadable open-PR list stops too, with PR "?" (fail closed:
+  # dfs_stop_check re-reads the parent before the next spawn). A foreign key
+  # with no open PR (merged or closed) keeps the path above. Knob
+  # STACK_FOREIGN_DRAFT (1; 0 = open the PR as before),
+  # catalog/lanes.d/_lib.stale-parent.knobs.d/STACK_FOREIGN_DRAFT.json.
+  if [ "$phase" = open ] && [ "$verdict" = refused ] && [ "${STACK_FOREIGN_DRAFT:-1}" != 0 ] \
+     && grep -q '^foreign-commits:' <<<"$ref"; then
+    command -v wb_foreign_keys >/dev/null 2>&1 || . "$HARNESS/bin/lib/wait-blocker.sh" 2>/dev/null
+    if command -v wb_foreign_keys >/dev/null 2>&1 && wt=$(mktemp "${TMPDIR:-/tmp}/psc-wb.XXXXXX" 2>/dev/null); then
+      while IFS= read -r fk; do
+        [ -n "$fk" ] || continue
+        # Into a file, not $( ): the open-PR list is read once per build.
+        wb_open_pr "${PCF_SLUG:-}" "$fk" > "$wt"; wrc=$?
+        wo=$(head -n 1 "$wt")
+        case "$wrc" in
+          0) PSC_STACK_STOP="$fk"$'\t'"${wo%%$'\t'*}"$'\t'"${wo#*$'\t'}"; break ;;
+          2) PSC_STACK_STOP="$fk"$'\t?\t'"ticket/$(printf '%s' "$fk" | tr '[:upper:]' '[:lower:]')"; break ;;
+        esac
+      done < <(wb_foreign_keys "$ref")
+      rm -f "$wt"
+      if [ -n "$PSC_STACK_STOP" ]; then
+        sk="${PSC_STACK_STOP%%$'\t'*}"
+        echo "$(STAMP) [$PROJECT/$KEY] pr self-check: this branch carries commits of $sk, whose PR is open or unreadable ($(cut -f2 <<<"$PSC_STACK_STOP")) — the PR opens as a draft and the build stands down as a stack-wait" >> "$BUILD/pipeline.log"
+      else
+        echo "$(STAMP) [$PROJECT/$KEY] pr self-check: foreign-commits names no key with an open PR — no stack stop" >> "$BUILD/pipeline.log"
+      fi
+    fi
+  fi
+  # <<< stack foreign check (BH-9598)
+  # The rec line keeps its BH-6393 shape (bin/pipeline-health.sh reads it);
+  # the stop is the pipeline.log line above.
   echo "$phase tries=$try verdict=$verdict rules=$ids" >> "$rec"
   return 0
 }
@@ -1771,6 +1825,19 @@ fi
 # <<< claim drift
 _pr_self_check_prepush "$BUILD/pr-body.md" open
 # <<< pr body fix round
+# >>> stack foreign draft body (BH-9598)
+# The stop's draft says why it is a draft, and carries the marker the rebuild's
+# supersede close reads (`# >>> stack foreign supersede`) and the pool's self
+# open-PR gate reads (bin/fly-pool.sh, _POOL_PR_STOP).
+if [ -n "${PSC_STACK_STOP:-}" ]; then
+  IFS=$'\t' read -r _SFS_KEY _SFS_PR _SFS_REF <<<"$PSC_STACK_STOP"
+  { printf "## Held: this branch carries an open parent's commits\n\n"
+    printf 'This branch carries commits of %s, and its PR (#%s, %s) is not merged. So this PR is a draft: it gets no review and no merge-queue step. The pool holds %s as a stack-wait, and rebuilds it on %s after %s merges. The rebuild opens a new PR and closes this one.\n\n' \
+      "$_SFS_KEY" "$_SFS_PR" "$_SFS_REF" "$KEY" "${BASE_MAIN:-main}" "$_SFS_KEY"
+    printf '<!-- stack-foreign-stop: %s parent=%s -->\n' "$KEY" "$_SFS_KEY"; } > "$BUILD/pr-body-stack-stop.md"
+  _pr_body_insert "$BUILD/pr-body.md" "$BUILD/pr-body-stack-stop.md"
+fi
+# <<< stack foreign draft body (BH-9598)
 # >>> self-check stop (BH-9434)
 # A self-check that still refuses after its tries opens no PR (the branch is
 # already pushed): REVIEW_BLOCKED pr-self-check, exit 6. Row
@@ -1792,12 +1859,16 @@ RB_HOLD_GATE pr-open || {
 # <<< pr-open hold gate
 if command -v gh_pr_create_ladder >/dev/null 2>&1 && [ -n "$PCF_SLUG" ]; then
   _pr_trailers_s1
+  # The stack-foreign stop opens its PR as a draft (BH-9598): GPC_DRAFT=1 for
+  # this one create only, unset right after.
+  export GPC_DRAFT="${PSC_STACK_STOP:+1}"
   PR_URL=$(gh_pr_create_ladder "$PCF_SLUG" "$BRANCH" "$BASE" \
     "$KEY: $PR_SUBJECT" "$BUILD/pr-body.md" \
     "$BUILD/gh-stderr.log" "$BUILD/pipeline.log" "$PROJECT/$KEY")
+  unset GPC_DRAFT
 else
   _pr_trailers_s1
-  PR_URL=$(gh pr create --head "$BRANCH" --base "$BASE" --title "$KEY: $PR_SUBJECT" --body-file "$BUILD/pr-body.md" 2>>"$BUILD/gh-stderr.log")   # gh-guard-allow: a write, not a decision read
+  PR_URL=$(gh pr create --head "$BRANCH" --base "$BASE" --title "$KEY: $PR_SUBJECT" --body-file "$BUILD/pr-body.md" ${PSC_STACK_STOP:+--draft} 2>>"$BUILD/gh-stderr.log")   # gh-guard-allow: a write, not a decision read
   # gh pr create fails when the head already has an open PR (continue-mode always,
   # retries sometimes). The PR existing IS success — adopt its URL instead of
   # shipping a PR_CREATED with an empty URL that no close-out handler can heal.
@@ -1834,9 +1905,61 @@ if [ -z "$PR_URL" ]; then
 fi
 # <<< pr create failed
 # <<< pr create call
+# >>> stack foreign stop (BH-9598)
+# The stop (`# >>> stack foreign check`): the PR is a draft, the RESULT is a
+# stack-wait that names the parent (bin/lib/wait-blocker.sh wb_stop_line, read
+# by defer_wait_key and _dfs_blocker; the self open-PR gate reads the draft's
+# body marker), and the
+# build exits 3. Everything after this point (labels, the board comment, the
+# in-build lead review, the merge-queue step) does not run. An adopted PR that
+# was not a draft is set back to draft. No ALERTS line: a wait is not a fault.
+if [ -n "${PSC_STACK_STOP:-}" ]; then
+  IFS=$'\t' read -r _SFS_KEY _SFS_PR _SFS_REF <<<"$PSC_STACK_STOP"
+  _SFS_N=-
+  if [ -n "$PR_URL" ]; then
+    _SFS_N=$(grep -oE '[0-9]+$' <<<"$PR_URL"); [ -n "$_SFS_N" ] || _SFS_N=-
+    if gh pr ready --undo "$PR_URL" >/dev/null 2>>"$BUILD/gh-stderr.log"; then   # gh-guard-allow: a write (draft), not a decision read; it has no REST form
+      echo "$(STAMP) [$PROJECT/$KEY] stack foreign stop: $PR_URL is a draft" >> "$BUILD/pipeline.log"
+    else
+      echo "$(STAMP) [$PROJECT/$KEY] stack foreign stop: gh pr ready --undo $PR_URL did not answer 0 (a new draft is already a draft)" >> "$BUILD/pipeline.log"
+    fi
+  fi
+  command -v wb_stop_line >/dev/null 2>&1 || . "$HARNESS/bin/lib/wait-blocker.sh" 2>/dev/null
+  RESULT "$(wb_stop_line "$_SFS_REF" "$_SFS_PR" "$_SFS_N" "${BASE_MAIN:-main}")"
+  exit 3
+fi
+# <<< stack foreign stop (BH-9598)
 # THE PR IS OPEN from here on (BH-6091 review): a hold at a later write point
 # (the QA fix push) yields that write only, and RESULT still says PR_CREATED.
 [ -n "$PR_URL" ] && RB_PR_OPEN=1
+# >>> stack foreign supersede (BH-9598)
+# THE REBUILD CLOSES THE STOP DRAFT. A rebuild after the parent merged runs on
+# ticket/<key>-rN (the stop's draft holds ticket/<key>). When its PR opens, an
+# open DRAFT on ticket/<key> whose body has this key's stop marker is closed
+# with a comment. A non-draft PR, or one with no marker, is never touched. A
+# failed read or close is one pipeline.log line; the build result stands.
+_SFS_KL=$(printf '%s' "$KEY" | tr '[:upper:]' '[:lower:]')
+if [ -n "$PR_URL" ] && [ -z "${PSC_STACK_STOP:-}" ] && [ -n "${PCF_SLUG:-}" ] \
+   && [[ "$BRANCH" =~ ^ticket/${_SFS_KL}(-r[0-9]+)$ ]] && command -v gh_rest >/dev/null 2>&1; then
+  _SFS_T=$(mktemp "${TMPDIR:-/tmp}/sfs.XXXXXX" 2>/dev/null) || _SFS_T=""
+  if [ -n "$_SFS_T" ] && gh_rest GET "repos/$PCF_SLUG/pulls?state=open&head=${PCF_SLUG%%/*}:ticket/${_SFS_KL}&per_page=100" > "$_SFS_T" 2>/dev/null; then
+    for _SFS_N in $(jq -r --arg m "<!-- stack-foreign-stop: $KEY " \
+        '.[]? | select(.draft == true and ((.body // "") | contains($m))) | .number' "$_SFS_T" 2>/dev/null); do
+      printf 'Superseded by %s, rebuilt on %s after the parent merged.\n' "$PR_URL" "${BASE_MAIN:-main}" > "$_SFS_T.c"
+      gh_rest_comment "$PCF_SLUG" "$_SFS_N" "$_SFS_T.c" >/dev/null 2>&1 || true
+      if gh_rest_close "$PCF_SLUG" "$_SFS_N" pulls >/dev/null 2>&1; then
+        echo "$(STAMP) [$PROJECT/$KEY] stack foreign supersede: closed draft #$_SFS_N (superseded by $PR_URL)" >> "$BUILD/pipeline.log"
+      else
+        echo "$(STAMP) [$PROJECT/$KEY] stack foreign supersede: could not close draft #$_SFS_N (HTTP ${GH_REST_STATUS:-000})" >> "$BUILD/pipeline.log"
+      fi
+      rm -f "$_SFS_T.c"
+    done
+  else
+    echo "$(STAMP) [$PROJECT/$KEY] stack foreign supersede: the open PRs of ticket/${_SFS_KL} did not read (HTTP ${GH_REST_STATUS:-000}) — no draft closed" >> "$BUILD/pipeline.log"
+  fi
+  [ -n "$_SFS_T" ] && rm -f "$_SFS_T"
+fi
+# <<< stack foreign supersede (BH-9598)
 # >>> pr labels (BH-7929)
 # A ticket body line `PR-Labels: a, b` labels the PR it opens
 # (bin/lib/rb-pr-labels.sh). First after the create, so the labels land before

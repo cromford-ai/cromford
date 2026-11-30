@@ -375,6 +375,17 @@ if [ -r "$PVB_LIB" ] && . "$PVB_LIB"; then
   pg_side verify-budget "PLAN_VERIFY_BUDGET: over" pvb_plan_check "$PLAN"
 fi
 
+# ---- the tables looked at (BH-9925, prompts/iron-laws.d/20261124-schema-shape.md)
+# A plan that adds a table or a model (`create table`, `model X {`, "a new D1
+# table") carries a `## Tables looked at` list; a plan without one is refused
+# (rc 2, the same repair pass). Knob PLAN_TABLES_LOOKED_AT_ENFORCE=0: a NOTE
+# line only. No lib on this box: no line, no check.
+TL_LIB="$(cd "$(dirname "$0")" && pwd)/lib/plan-tables-looked.sh"
+if [ -r "$TL_LIB" ] && . "$TL_LIB"; then
+  tl_conf; tl_plan_check "$PLAN"
+  [ $? = 2 ] && [ "$RC" = 0 ] && RC=2
+fi
+
 # ---- the Shared-files report (prompts/plan-contract.md §11) -------------------
 # A whole-path mention: the byte before and after the path is not a path byte
 # ([A-Za-z0-9_./@-]), except one sentence-ending "." with no path byte after it.
