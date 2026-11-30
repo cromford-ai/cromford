@@ -452,6 +452,12 @@ if [ "$RC" -ne 0 ] && [ -z "$CG_REFUSED" ]; then
       echo "$(STAMP) [$PROJECT/$KEY] triage shard exited rc=$RC (see $OUT) and the board fingerprint could NOT be re-armed — this ticket will not be re-offered until the daily full sweep; check state/$PROJECT.gate.json" >> "$ALERTS"
     fi
   fi
+  # BH-10280: the re-arm alone is not enough for an unchanged ready ticket (the
+  # triage state still answers `skip unchanged:*`). This marker makes the next
+  # ready re-offer scan offer the key again (bin/lib/ready-reoffer.sh, O1).
+  # shellcheck source=bin/lib/ready-reoffer.sh
+  ( . "$HARNESS/bin/lib/ready-reoffer.sh" 2>/dev/null && command -v rro_mark_shard_fail >/dev/null 2>&1 \
+      && rro_mark_shard_fail "$HARNESS" "$PROJECT" "$KEY" "$RC" ) </dev/null >/dev/null 2>&1 || true
 elif [ -n "$FAULT_LINE" ]; then
   tsh_alert "$FAULT_LINE"
 fi

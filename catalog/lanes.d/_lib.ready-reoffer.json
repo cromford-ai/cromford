@@ -1,0 +1,61 @@
+{
+  "libs": [
+    {
+      "id": "ready-reoffer",
+      "file": "bin/lib/ready-reoffer.sh",
+      "note": "BH-10280: the ready re-offer. On every triage tick of an in-app project (bin/lib/rt/gate.sh, before the gate) rro_scan reads the gate's stored board view and lists tickets that are todo + waitingOn team + triageVerdict ready with no build lock, no running build, no queue row or blocking phase, no open PR, no client-court answer, no HOLD and no cross-harness lock 409. It writes them to state/ready-reoffer/<project>/keys.tsv; bin/triage-gate.sh step 1g answers RUN ready-unbuilt and bin/lib/rt/scope.sh turns each key into one `board gate: REOFFER <id>` shard unit. Resolved at call time with lib_env_apply ready-reoffer; tests/triage-ready-reoffer.bh-10280-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "TRIAGE_READY_REOFFER",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "zero_means": "off",
+          "required": false,
+          "note": "Master switch for the ready re-offer. 1 = on, 0 = off: no scan, no state, no log line, no gate answer, no scope line. Read as ${TRIAGE_READY_REOFFER:-1}."
+        },
+        {
+          "env": "TRIAGE_READY_REOFFER_MIN",
+          "type": "int",
+          "default": 30,
+          "min": 1,
+          "unit": "minutes",
+          "zero_means": null,
+          "required": false,
+          "note": "How long a ticket must stay ready on the team's turn before its first re-offer (measured from the first tick that saw it), and the least time between two re-offers of one key. Also the age after which the gate deletes an unread keys.tsv. Read as ${TRIAGE_READY_REOFFER_MIN:-30}."
+        },
+        {
+          "env": "TRIAGE_READY_REOFFER_MAX",
+          "type": "int",
+          "default": 4,
+          "min": 1,
+          "unit": "re-offers per ticket per 24h",
+          "zero_means": null,
+          "required": false,
+          "note": "At most this many re-offers of one ticket in 24 hours. At the cap the ticket is not offered and ONE warn alert (id ready-reoffer-<project>-<KEY>) names it and its last decision. Read as ${TRIAGE_READY_REOFFER_MAX:-4}."
+        },
+        {
+          "env": "TRIAGE_READY_REOFFER_RL_WAIT_MIN",
+          "type": "int",
+          "default": 60,
+          "min": 0,
+          "unit": "minutes",
+          "zero_means": "offer a rate-limit defer on the next tick",
+          "required": false,
+          "note": "A shard decision `defer` whose reason names a rate limit is offered again this many minutes after its triaged_at, with no board change, and never before. The GitHub primary rate-limit window is one hour. Read as ${TRIAGE_READY_REOFFER_RL_WAIT_MIN:-60}."
+        },
+        {
+          "env": "TRIAGE_READY_REOFFER_PROBE_MAX",
+          "type": "int",
+          "default": 10,
+          "min": 1,
+          "unit": "keys per tick",
+          "zero_means": null,
+          "required": false,
+          "note": "At most this many eligible keys get the remote owner reads (queue row, open PR, client-court, thread, lock) per project per tick, oldest first; the rest wait for the next tick with one log line. Read as ${TRIAGE_READY_REOFFER_PROBE_MAX:-10}."
+        }
+      ]
+    }
+  ]
+}

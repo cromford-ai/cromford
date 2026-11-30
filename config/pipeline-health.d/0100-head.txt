@@ -1,0 +1,62 @@
+#!/bin/bash
+# bin/pipeline-health.sh — deterministic end-to-end pipeline health (hub cron */10).
+#
+# Born 2026-08-15 after a 24h theme the operator named exactly: processes that LOOK alive
+# while stuck on partial data — ticks that run but advance nothing, handoffs
+# whose consumer never existed, builds green on stale code, money burned
+# re-concluding the same nothing. Every check here is a deterministic query over
+# artifacts that already exist (queues, logs, build dirs, gh, git) — no AI, no
+# heuristics, so a failure of THIS layer is loud and cheap to reason about.
+#
+# Output contract: one deduped ALERTS line + telegram beat per finding-key.
+# Recovery actions are only the provably-safe ones (halt flags that stop spend);
+# anything needing judgment pages instead of guessing.
+#
+# --sections <csv> (or PH_SECTIONS=<csv>; the argument wins) runs ONLY the named
+# PR checks, so a PR webhook wake can re-judge them cheaply and retract through
+# the same epilogue (BH-4055). Known names: stalepr, leadunqueued. An unknown
+# name is logged and dropped; a list with no known name logs one line and exits
+# 0, never a full run. The run owns only the selected namespaces: every other
+# ACTIVE key is carried from the ACTIVE the epilogue reads under its lock
+# (BH-6616), and a sections run that finds locks/pipeline-health.lock held skips.
+#
+# --dispatch is the cron run (BH-5941). It starts one detached
+# `pipeline-health.sh --project <p>` per project through bin/lib/project-lanes.sh
+# and then runs the FLEET sections itself. --project <p> runs only the
+# per-project sections for <p>, on locks/pipeline-health-<p>.lock. With no
+# arguments (an operator's run) every section runs in one process. A fleet or
+# whole run takes locks/pipeline-health.lock but never skips on it (a sections
+# run may hold it); it skips only when another full run holds
+# locks/pipeline-health-full.lock (fd 7, BH-6044), with the log line `full run
+# skipped, another full run is in flight`. No run ever waits on a lane lock.
+# docs/notes/2026-10-11-BH-5941-pipeline-health-per-project.md.
+set -uo pipefail
+# BH-4055: argv first, before anything is sourced.
+PH_DISPATCH=""; PH_PROJECT=""; PH_PROJECT_SET=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --sections) PH_SECTIONS="${2:-}"; shift 2 || shift ;;
+    --sections=*) PH_SECTIONS="${1#--sections=}"; shift ;;
+    --dispatch) PH_DISPATCH=1; shift ;;
+    --project) PH_PROJECT="${2:-}"; PH_PROJECT_SET=1; shift 2 || shift ;;
+    --project=*) PH_PROJECT="${1#--project=}"; PH_PROJECT_SET=1; shift ;;
+    *) shift ;;
+  esac
+done
+PH_SECTIONS="${PH_SECTIONS:-}"
+# BH-5941: one run mode per process.
+PH_NMODE=0
+for _M in "$PH_DISPATCH" "$PH_PROJECT_SET" "$PH_SECTIONS"; do
+  [ -n "$_M" ] && PH_NMODE=$((PH_NMODE + 1))
+done
+if [ "$PH_NMODE" -gt 1 ]; then
+  echo "pipeline-health: --dispatch, --project and --sections are exclusive" >&2
+  exit 2
+fi
+# Overridable so the fixtures can drive the detector blocks against a scratch
+# tree; cron never sets it, so production resolves to exactly the path it always has.
+H="${HARNESS:-/root/harness}"
+. "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
+# shellcheck source=bin/lib/flag-on.sh
+. "$H/bin/lib/flag-on.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/flag-on.sh" 2>/dev/null || flag_file_on() { [ -f "$H/flags/$1-$2" ]; }
+

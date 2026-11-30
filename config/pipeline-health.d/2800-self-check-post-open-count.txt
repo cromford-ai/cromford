@@ -1,0 +1,61 @@
+# <<< self-check post-open count
+
+
+# ── 9. Spend: a $/PR budget, and a fleet daily ceiling ───────────────────────
+# WHAT THIS REPLACED, AND WHY (2026-09-15). This was a flat per-project dollar
+# cap over 24h: $300 a project, $800 the fleet, hardcoded as the default because
+# flags/cost-caps.conf existed on no box. On 2026-09-15 project-5 merged ~90 PRs
+# at ~$16-40 each and the breaker paged "project-5 spent $1456 in 24h (cap
+# $300)" four times before lunch. Nothing was burning. The cap was written for a
+# fleet that shipped a handful of PRs a day, and a daily dollar cap is a budget
+# for how much WORK we may do — it has to be raised every time the fleet gets
+# faster, and between raises it pages on success. A stale threshold is worse
+# than no threshold: the next genuine runaway arrives wearing the same line.
+#
+# So the check moves to the UNIT PRICE. A $/PR budget holds on a 3-PR day and a
+# 90-PR day alike, and it goes off for the thing we actually fear — work getting
+# more expensive — rather than for there being more of it.
+#
+#   RATE     = delivery spend over merged PRs, both from state/cost/summary.json
+#              so numerator and denominator are the same source and the same
+#              window. Budgets: bin/lib/cost-budget.sh -> flags/cost-caps.conf,
+#              catalog/cost-caps.conf, then $80/PR.
+#   CEILING  = the absolute brake, fleet dollars in 24h, straight off the
+#              intraday ledgers. Different number on purpose: the rate is a
+#              slow signal the hourly rollup feeds, and a runaway lane shows in
+#              cost_usd minutes before the rollup sees it. Kept, re-based on
+#              catalog/cost-caps.conf, and now ONE line a day instead of four.
+#
+# NEVER DIVIDED BY A TINY COUNT. Under min_prs_for_rate on 24h the same
+# arithmetic runs over 7d; under it there too the project is NOT EVALUATED and
+# is named once a day. One merged PR that happened to carry a decomposition's
+# whole plan cost is not a budget breach, and a skip nobody can see is how the
+# last stale threshold survived for a month.
+#
+# A COUNT THAT COULD NOT BE TAKEN IS NOT ZERO. merged_prs_24h is null when this
+# box's token cannot see the repo (the hub's PAT 404s on example-org/project-5),
+# and those projects are named in the same once-a-day line rather than dividing
+# by zero or reading as infinitely expensive.
+# >>> cost budget
+CB_STAMP="$H/state/costbreaker.stamp"
+if [ $(( NOW - $(cat "$CB_STAMP" 2>/dev/null || echo 0) )) -ge "${COST_CHECK_INTERVAL_S:-1800}" ]; then
+  echo "$NOW" > "$CB_STAMP"
+  # shellcheck source=bin/lib/cost-budget.sh
+  for _CBL in "$(dirname "$0")/lib/cost-budget.sh" "$H/bin/lib/cost-budget.sh"; do
+    # shellcheck source=/dev/null
+    [ -r "$_CBL" ] && { . "$_CBL"; break; }
+  done
+  # K1 (2026-09-24): the money breakers page on the DETERMINISTIC critical path
+  # (bin/lib/page-critical.sh: a triaged beat, else a direct Telegram DM), not
+  # through alert()'s quarantine that the alert-triage LLM lane reads. A box
+  # without the lib falls back to alert() — a page that arrives late is better
+  # than one that does not arrive.
+  if ! command -v page_critical >/dev/null 2>&1; then
+    for _CBL in "$(dirname "$0")/lib/page-critical.sh" "$H/bin/lib/page-critical.sh"; do
+      # shellcheck source=/dev/null
+      [ -r "$_CBL" ] && { . "$_CBL"; break; }
+    done
+  fi
+  cb_page() { # cb_page <ttl> <key> <line> [project]
+    if command -v page_critical >/dev/null 2>&1; then page_critical "$@"; else alert "$1" "$2" "$3"; fi
+  }

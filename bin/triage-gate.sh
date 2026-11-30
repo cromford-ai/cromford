@@ -1003,6 +1003,26 @@ if [ -s "$TS_DK" ] && [ $(( $(date +%s) - $(stat -c %Y "$TS_DK" 2>/dev/null || s
     echo "RUN ts-deferred"; exit 0
   fi
 fi
+# >>> ready reoffer (BH-10280)
+# 1g. A READY TICKET NOTHING EVER BUILT. bin/lib/ready-reoffer.sh (rro_scan,
+# run by rt_gate before this gate) writes state/ready-reoffer/<p>/keys.tsv for
+# in-app tickets that are todo + waitingOn team + triageVerdict ready with no
+# build, queue row or open PR. Their inputs did not move, so every brake below
+# answers SKIP for ever (project-3 TK-751/752/757/885, 2026-11-26). It sits before
+# step 2, which answers `SKIP queue-unchanged` for 45 minutes on a board with a
+# ready queue. The gate only READS the file (rro_keys_fresh deletes one older
+# than TRIAGE_READY_REOFFER_MIN); the tick's scope consumes it. No file, no lib,
+# or TRIAGE_READY_REOFFER=0 is today exactly.
+if [ -z "${GH_ISSUES_REPO:-}" ] && [ -z "${TRK_GATE:-}" ] && [ -e "$HARNESS/state/ready-reoffer/$PROJECT/keys.tsv" ]; then
+  for _P in "$(dirname "$0")/lib/ready-reoffer.sh" "$HARNESS/bin/lib/ready-reoffer.sh"; do
+    # shellcheck source=/dev/null
+    [ -r "$_P" ] && { . "$_P"; break; }
+  done
+  if command -v rro_keys_fresh >/dev/null 2>&1 && rro_keys_fresh "$HARNESS" "$PROJECT"; then
+    echo "RUN ready-unbuilt"; exit 0
+  fi
+fi
+# <<< ready reoffer
 # 1f. an owed PR close-out comes before the queue (BH-9879). project-3 TK-747: a
 # staged `PR_CREATED http…` dir with no COMMENTED and no CLOSED-OUT: marker
 # waited 75 minutes, because step 2 always exits on a project with a ready

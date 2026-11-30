@@ -186,6 +186,10 @@ const SEEDED_AS_LADDER_COPY = {
   // TEST-CHANGE (BH-6970): review-break-it, the break-it verifier's route, is the
   // same two-rung copy.
   'review-break-it': ['triage.light', 'lead.review'],
+  // TEST-CHANGE (BH-10646): build.escalated, the EXECUTE/FIX route of a late
+  // build round, copies build.review rung 0 then build.execute rung 0
+  // (schema.d/202611290613-bh-10646-round-escalate.sql).
+  'build.escalated': ['build.review', 'build.execute'],
 };
 
 test('1: a fresh DB seeds every hub role at its live ladder (bar the alert.triage carve-out)', () => {

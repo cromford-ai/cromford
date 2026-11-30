@@ -85,6 +85,19 @@
 #   done or failed: finish setup-blocked, no second round. Unreadable, or the
 #   put fails: nothing, the stale re-offer comes back. Never a local run after
 #   the placement said fly. A missing lib is the box, with one log line.
+#   THE POOL DEFAULT (BH-10089): with NO project row, a pool-routed project
+#   (pool|0) is placed on the pool too while FIX_ROUND_POOL_DEFAULT is 1. An
+#   explicit project row wins (fly = the pool; box, box:<name> or any other
+#   value = this box). The table is in bin/lib/fix-round-pool.sh.
+#
+# THE WAIT SIGNAL (BH-10089, bin/lib/fix-round-wait.sh frw_check): after the
+#   claim loop of a pass that may leave rows queued (held back by the run
+#   limit, or the claim max reached), ONE read of this box's queued rows. A
+#   project with rows queued past FIX_ROUND_WAIT_ALERT_MIN minutes gets ONE
+#   alert (id frc-wait:<box>:<project>) that names the count, the oldest age,
+#   the placement and the run limit; the next pass sends no second one. A pass
+#   whose claim answered "none" reads nothing and resolves the open alerts. A
+#   failed claim (outage) runs no check.
 #
 # THE POOL RUNNER (--run-pool <id> <box> <project> <cap_key> [--blocked <why>]),
 #   on a Fly pool machine (fly/builder-runner.sh run_fixround_job): reads the
@@ -105,7 +118,8 @@
 #
 # Knobs: lane.fix-round-claim FIX_ROUND_CLAIM, FIX_ROUND_CLAIM_MAX,
 #   FIX_ROUND_RUN_MAX, FIX_ROUND_TIMEOUT_RETRIES, FIX_ROUND_KILL_GRACE_S,
-#   FIX_ROUND_SPAWN_WAIT_S, FIX_ROUND_PASS_WAIT_S; lane.blocked-resolver
+#   FIX_ROUND_SPAWN_WAIT_S, FIX_ROUND_PASS_WAIT_S, FIX_ROUND_POOL_DEFAULT,
+#   FIX_ROUND_WAIT_ALERT_MIN; lane.blocked-resolver
 #   BR_FIX_AGENT_TIMEOUT, BR_FIX_VERIFY_TIMEOUT, BR_FIX_HOP_MARGIN,
 #   BR_FIX_LANE_TIMEOUT (read, not owned).
 # Feed: fleet_event beats fix_round_verify_timeout,
@@ -113,7 +127,8 @@
 # Log: logs/fix-round-claim.log. Locks: locks/fix-round-<p>-<ck>.lock (a live
 #   runner), locks/frc-claim-pass.lock (one claim pass at a time).
 # Switch: flags/lane-off-fix-round-claim (bin/harness-ctl.sh off fix-round-claim "<reason>").
-# Tests: tests/fix-round-claim.bh-2530-test.sh, tests/fix-round-run-max.bh-9906-test.sh.
+# Tests: tests/fix-round-claim.bh-2530-test.sh, tests/fix-round-run-max.bh-9906-test.sh,
+#   tests/fix-round-fly-placement.bh-8065-test.sh, tests/fix-round-pool-default.bh-10089-test.sh.
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 LOG="$H/logs/fix-round-claim.log"
@@ -504,7 +519,7 @@ frc_wait_spawn() {
 #   FRC_CLAIMED; FRC_PASS=busy when another pass held the pass lock.
 frc_tick() {
   local drain="${1:-}" box on max stale i rc job id rowf tmpd claimed=0 lost=0 failed="" pid
-  local runmax running=0 held="" spawnw passw
+  local runmax running=0 held="" spawnw passw none=""
   FRC_CLAIMED=0; FRC_PASS=""
   on=$(lane_knob fix-round-claim FIX_ROUND_CLAIM)
   [ "$on" = 0 ] && return 0
@@ -514,6 +529,8 @@ frc_tick() {
   . "$H/bin/lib/fix-round-queue.sh" || { frc_log "bin/lib/fix-round-queue.sh missing, nothing claimed"; return 0; }
   # shellcheck source=lib/fix-round-reap.sh
   . "$H/bin/lib/fix-round-reap.sh" || { frc_log "bin/lib/fix-round-reap.sh missing, nothing claimed (the run limit cannot be counted)"; return 0; }
+  # shellcheck source=lib/fix-round-wait.sh
+  . "$H/bin/lib/fix-round-wait.sh" 2>/dev/null || frc_log "bin/lib/fix-round-wait.sh missing; no wait check"
   if ! declare -F jobs_configured >/dev/null || ! jobs_configured || [ -z "${HARNESS_SECRET:-}" ]; then
     frc_log "not configured (JOBS_URL/HARNESS_SECRET unset), nothing claimed"
     return 0
@@ -550,7 +567,7 @@ frc_tick() {
     rc=0; job=$(fix_round_claim "$box" "$stale" 2>>"$LOG") || rc=$?
     case "$rc" in
       0) ;;
-      2) break ;;
+      2) none=1; break ;;
       9) lost=$((lost + 1)); continue ;;
       *) failed="claim failed (outage)"; break ;;
     esac
@@ -572,6 +589,11 @@ frc_tick() {
   fi
   if [ "$claimed" -gt 0 ] || [ "$lost" -gt 0 ] || [ -n "$failed" ]; then
     frc_log "${drain:-tick} on $box: claimed $claimed, lost $lost race(s)${stale:+, stale_min $stale}${failed:+, $failed}"
+  fi
+  # THE WAIT SIGNAL (BH-10089): not after a failed claim (an outage).
+  if [ -z "$failed" ] && command -v frw_check >/dev/null 2>&1; then
+    running=$(frr_running "$H/locks")   # the count now, after this pass's spawns
+    frw_check "$box" "$runmax" "$running" "$([ -n "$none" ] && echo 0 || echo 1)"
   fi
   FRC_CLAIMED=$claimed
   exec 8>&-

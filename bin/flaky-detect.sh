@@ -113,6 +113,17 @@ command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$SLUG" || true
 SINCE=$(flaky_since_date "$DAYS")
 LOG="$H/logs/flaky-detect.log"; mkdir -p "$H/logs" 2>/dev/null
 
+# ── 0. the Playwright test level (BH-10652, bin/lib/flaky-e2e.sh) ────────────
+# Before the early exits below, so a repo with no red workflow head still gets
+# its per-test read. A project not in the settings row flaky_e2e.projects
+# returns at once.
+# shellcheck source=bin/lib/flaky-e2e.sh
+if . "$H/bin/lib/flaky-e2e.sh" 2>/dev/null; then
+  FE_LOG="$LOG" fe_detect "$TARGET" "$SLUG" "$SINCE" "$DRY" || true
+else
+  echo "$(STAMP) $SLUG: bin/lib/flaky-e2e.sh missing; Playwright test level skipped" >> "$LOG"
+fi
+
 # ── 1. the runs, paged ──────────────────────────────────────────────────────
 # `created=>=` is GitHub's own filter, so the window is enforced server-side and
 # a busy repo does not page forever. FLAKY_PAGES caps it anyway: a repo that

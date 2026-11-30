@@ -1,0 +1,61 @@
+        # Never a page and never a silence: a ts we cannot parse is a bug in
+        # this lane, not a dead backup, and it must not read as either.
+        echo "$(STAMP) backup freshness for $BFBOX is unknown — state/backup-last.json holds a ts that will not parse" >> "$H/logs/pipeline-health.log"
+        ;;
+    esac
+  done <<EOF
+$(bf_rows "$H" "$NOW" 2>/dev/null)
+EOF
+fi
+# <<< backup freshness
+
+# ── 16. Restore drill: a failed or stale drill (BH-1733, BH-400.3) ──────────
+# bin/restore-drill.sh restores the newest off-box backup onto a borrowed box
+# once a week and records the outcome in state/restore-drill-last.json (schema
+# pinned in that script's header). This block only READS that marker. It pages
+# when the last drill failed, or when no drill has passed in
+# RESTORE_DRILL_STALE_DAYS days, counted from last_ok_ts, or from first_run_ts
+# when none has ever passed. No marker, or one that will not parse, is one log
+# line and never a page. Both checks run every tick, so both keys retract.
+# >>> restore drill
+RD_MARK="$H/state/restore-drill-last.json"
+RD_DAYS="${RESTORE_DRILL_STALE_DAYS:-8}"
+case "$RD_DAYS" in
+  ''|*[!0-9]*|0) echo "$(STAMP) restore drill: RESTORE_DRILL_STALE_DAYS='$RD_DAYS' is not a positive whole number of days; using 8" >> "$H/logs/pipeline-health.log"
+     RD_DAYS=8 ;;
+esac
+if [ ! -f "$RD_MARK" ]; then
+  echo "$(STAMP) restore drill: no state/restore-drill-last.json yet, so there is nothing to check" >> "$H/logs/pipeline-health.log"
+elif ! RD_ROW=$(jq -er 'if type == "object" and has("verdict") then [(.verdict | tostring), ((.last_ok_ts // .first_run_ts) // "" | tostring), (.detail // "" | tostring | .[0:300])] | @tsv else error("no verdict") end' "$RD_MARK" 2>/dev/null); then
+  echo "$(STAMP) restore drill: state/restore-drill-last.json will not parse, so it is not paging on it" >> "$H/logs/pipeline-health.log"
+else
+  IFS=$'\t' read -r RD_VERDICT RD_BASE RD_DETAIL <<<"$RD_ROW"
+  [ "$RD_VERDICT" = FAIL ] && alert 86400 "restoredrillfail:hub" \
+    "The last restore drill failed: ${RD_DETAIL:-no detail given}. See logs/restore-drill.log on the hub."
+  case "$RD_BASE" in
+    ''|*[!0-9]*)
+      echo "$(STAMP) restore drill: the marker has no usable last_ok_ts or first_run_ts, so staleness is not checked" >> "$H/logs/pipeline-health.log" ;;
+    *)
+      RD_AGE=$(( NOW - RD_BASE ))
+      [ "$RD_AGE" -gt $(( RD_DAYS * 86400 )) ] && alert 86400 "restoredrillstale:hub" \
+        "No restore drill has passed in $(( RD_AGE / 86400 )) days (the limit is ${RD_DAYS}). The drill keeps failing or skipping, or it has stopped running."
+      ;;
+  esac
+fi
+# <<< restore drill
+
+# ── 17. A pause about to lapse: warn before it ends, never after ─────────────
+# A board pause is a pauses row with an expiry (bin/lib/pause.sh). The console's
+# pause_board used to send no ttl_s, so the worker's generic 24h default ended
+# the triage pause a day after the last pause and nothing said so until the
+# board was running again. This block reads the same cache pause_refresh keeps
+# (state/pauses.json, refreshed here first when the lib is on the box) and pages
+# once for each LIVE row whose expires_at falls inside PAUSE_EXPIRY_WARN_S
+# (default 7200, 0 = off). The key carries expires_at, so a renewed pause that
+# approaches its new end warns again. No cache, or one that will not parse, is
+# no warning, never an error.
+# >>> pause expiry warning
+PX_LEAD="${PAUSE_EXPIRY_WARN_S:-7200}"
+[[ "$PX_LEAD" =~ ^[0-9]+$ ]] || PX_LEAD=7200
+if [ "$PX_LEAD" -gt 0 ]; then
+  if ! command -v pause_refresh >/dev/null 2>&1 && [ -f "$H/bin/lib/pause.sh" ]; then

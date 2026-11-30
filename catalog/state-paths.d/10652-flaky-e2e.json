@@ -1,0 +1,3 @@
+[
+    {"path": "flaky-e2e", "class": "cache", "authority": "the ci_flakes rows bin/lib/flaky-e2e.sh writes (BH-10652)", "note": "state/flaky-e2e/: <project>.seen (the `<run id>:<attempt>` keys of E2E runs whose record artifacts were already read, pruned to the runs still listed in the window) and <project>.partial (failed-only (sha, test) pairs that a later run on the same sha may pair into a flake, pruned to the window). Both are written tmp+mv. Losing the directory costs re-reads of the window's runs and the evidence of a failed-only pair whose run is no longer read; the ci_flakes upsert keys keep every count right. Machine-local, never carried"}
+]

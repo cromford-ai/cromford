@@ -1,0 +1,83 @@
+  # cb_knob <ENV> <default> [project] — a settings row for this lane (per
+  # project first when one is named: lane.pipeline-health.<p>.<env>), then the
+  # environment, then the default. A value that is not a number is the default.
+  cb_knob() {
+    local v=""
+    if command -v lane_knob >/dev/null 2>&1; then
+      v=$(lane_knob pipeline-health "$1" "${3:-}" 2>/dev/null) || v=""
+    fi
+    [ -n "$v" ] || v="${!1:-}"
+    case "$v" in ''|*[!0-9.]*) v="$2" ;; esac
+    printf '%s' "$v"
+  }
+  # AUTOHALT IS ON BY DEFAULT (K1). It used to need flags/cost-autohalt-optin,
+  # which no box ever had, so the breaker paged and never braked. The kill
+  # switches are explicit: the switch cost-autohalt-off (BH-2433: the settings
+  # row switch.cost-autohalt-off[.<box>], and with no row flags/cost-autohalt-off,
+  # a file, no deploy), read FIRST, or the settings row
+  # lane.pipeline-health.cost_autohalt = 0 (lane-gate.sh's key prefix is
+  # `lane.`, not `lanes.`).
+  # WHAT A TRIP WRITES (BH-5526): the hold flag spend-hold-<p>, never the
+  # human pause paused-<p>. Only the build launch gate reads the hold
+  # (bin/lib/rb/gates.sh `budget launch gate`), so a held project starts no new
+  # build, and merges, reviews, migration applies, triage and admitted builds
+  # continue.
+  # HOW A HOLD IS LIFTED, said in every page: `flag_set spend-hold-<p> off`.
+  # The console's resume (resume_board) clears paused-<p> only. Deleting
+  # flags/spend-hold-<p> on the box does not lift it — flag_sync re-creates
+  # the file from the row.
+  CB_HOLD_PREFIX=spend-hold-
+  CB_RESUME_HOW="Lift the hold: bin/jobs-client.sh flag_set ${CB_HOLD_PREFIX}@P@ off (the console pause/resume is a different flag and does not lift it); deleting the file alone does not lift it, flag_sync re-creates it from the row"
+  # lane-switch.sh is loaded here, inside this block, because the suites that
+  # extract the block (cost-containment.k1, cost-autohalt-publish.bh-2397) run
+  # it without the top of the script; the shim answers exactly the file.
+  if ! command -v lane_switch >/dev/null 2>&1; then
+    for _CBL in "$(dirname "$0")/lib/lane-switch.sh" "$H/bin/lib/lane-switch.sh"; do
+      # shellcheck source=/dev/null
+      [ -r "$_CBL" ] && { . "$_CBL" 2>/dev/null || true; break; }
+    done
+    command -v lane_switch >/dev/null 2>&1 || lane_switch() { [ -f "$H/flags/$1" ]; }   # no lib: the file, as before
+  fi
+  cb_autohalt_off() { # prints why it is off; rc 0 when it is off
+    if lane_switch cost-autohalt-off file >/dev/null; then
+      case "${LANE_SWITCH_SRC:-legacy}" in
+        box-row)   echo "settings $(_ls_box_key cost-autohalt-off)" ;;
+        fleet-row) echo "settings switch.cost-autohalt-off" ;;
+        *)         echo "flags/cost-autohalt-off" ;;
+      esac
+      return 0
+    fi
+    [ "$(cb_knob COST_AUTOHALT 1)" = 0 ] && { echo "COST_AUTOHALT=0"; return 0; }
+    return 1
+  }
+  # cb_autohalt_effective — "on|off <flag-file|settings|env|default>" (BH-2397).
+  # On/off is cb_autohalt_off's own answer, and so are "flag-file" and a switch
+  # row's "settings": its reason names the file or the row, and that text is the
+  # only carrier (it runs in a $(...) subshell, so LANE_SWITCH_SRC does not reach
+  # here). No second read.
+  # Otherwise the source follows cb_knob.
+  # lane_knob falls through to the env and the registry default by itself, so
+  # "settings" means a settings row was really there. A value that is not a
+  # number is cb_knob's default, whichever rung it came from.
+  cb_autohalt_effective() {
+    local st=on src v key why=""
+    why=$(cb_autohalt_off) && st=off
+    if [ "$why" = "flags/cost-autohalt-off" ]; then src=flag-file
+    elif [ "${why#settings switch.}" != "$why" ]; then src=settings
+    else
+      v=""
+      if command -v lane_knob >/dev/null 2>&1; then
+        v=$(lane_knob pipeline-health COST_AUTOHALT 2>/dev/null) || v=""
+      fi
+      [ -n "$v" ] || v="${COST_AUTOHALT:-}"
+      case "$v" in
+        ''|*[!0-9.]*) src=default ;;
+        *) if declare -F _lg_setting_lookup >/dev/null 2>&1 \
+              && key=$(_lg_setting_key pipeline-health COST_AUTOHALT 2>/dev/null) \
+              && _lg_setting_lookup "$key" >/dev/null 2>&1; then src=settings
+           elif [ -n "${COST_AUTOHALT:-}" ]; then src=env
+           else src=default; fi ;;
+      esac
+    fi
+    printf '%s %s' "$st" "$src"
+  }

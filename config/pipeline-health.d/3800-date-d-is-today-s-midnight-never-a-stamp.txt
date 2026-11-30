@@ -1,0 +1,101 @@
+       # `date -d ""` is today's midnight, never a stamp: an empty detail contributes nothing
+       [ -n "$ROLL_D" ] && roll_take "$(date -u -d "$ROLL_D" +%s 2>/dev/null)" "ledger cost-rollup/last-success" ;;
+    2) ROLL_NOTE=" (no ledger row yet)" ;;
+    *) ROLL_NOTE=" (ledger unreadable)" ;;
+  esac
+  [ -s "$H/state/cost/last-success" ] \
+    && roll_take "$(date -u -d "$(head -1 "$H/state/cost/last-success")" +%s 2>/dev/null)" "state/cost/last-success"
+  [ -f "$H/state/cost/summary.json" ] \
+    && roll_take "$(stat -c %Y "$H/state/cost/summary.json" 2>/dev/null)" "summary.json mtime"
+  [ -n "$ROLL_TS" ] && ROLL_SRC="$ROLL_SRC$ROLL_NOTE"
+fi
+ROLL_STALE="$H/state/cost-rollup-stale"
+if [ -n "${ROLL_TS:-}" ]; then
+  ROLL_AGE=$(( NOW - ROLL_TS ))
+  if [ "$ROLL_AGE" -ge "$ROLL_MAX" ]; then
+    touch "$ROLL_STALE"
+    alert 86400 "costrollupstale:hub" \
+      "cost-rollup last succeeded $((ROLL_AGE/60))m ago ($ROLL_SRC), past $((ROLL_MAX/60))m — state/cost/ is frozen, so every \$/PR budget, the console cost panel and the daily digest are quoting numbers from then. Check: a wedged run holding locks/cost-rollup.lock (the rollup alerts on that too), a crashed python block (logs/agent-rules.log 'python rollup FAILED'), or the cron line itself."
+  elif [ -f "$ROLL_STALE" ]; then
+    # One resolve, once, the same shape the retraction epilogue writes.
+    rm -f "$ROLL_STALE"
+    alert_emit "[pipeline-health] RESOLVED costrollupstale:hub — cost-rollup succeeded $((ROLL_AGE/60))m ago"
+    echo "$(STAMP) RESOLVED costrollupstale:hub — cost-rollup succeeded $((ROLL_AGE/60))m ago" >> "$H/logs/pipeline-health.log"
+    jq --arg k "costrollupstale:hub" 'del(.[$k])' "$DEDUP" > "$DEDUP.tmp" && mv "$DEDUP.tmp" "$DEDUP"
+    "$H/bin/beat.sh" "$(jq -nc --arg akey "health:costrollupstale:hub" \
+      --arg l "[pipeline-health] RESOLVED costrollupstale:hub — cost-rollup succeeded $((ROLL_AGE/60))m ago" \
+      '{kind:"fleet_alert",project:"fleet",akey:$akey,resolved:true,line:$l}')" >/dev/null 2>&1 || true
+  fi
+fi
+# <<< cost rollup liveness
+
+# ── 10-bis. THE HUB HAS NOT SYNCED IN N HOURS ────────────────────────────────
+# bin/harness-sync.sh refuses to deploy a checkout with uncommitted bin/,
+# prompts/, rules/ or fleet.conf, on purpose: a force-reset of a box checkout
+# destroys somebody's work. The hole (BH-628) is what happens next. The refusal
+# was one identical ALERTS line per attempt, which the alert-triage deferral
+# spool swallows, and NOTHING ELSE noticed: check 8 compares the CHECKOUT's HEAD
+# to origin and fleet-propagate's ff-only pull keeps that current whether or not
+# the deploy ever lands, so the hub's LIVE bin/ froze for 16 hours behind a wall
+# of green checks. A cron that dirtied the checkout every morning at 04:30 made
+# that the normal state of the hub.
+#
+# So this reads the two facts harness-sync now writes down (success stamp,
+# refusal stamp + reason) and escalates: one line per hour with a GROWING hour
+# count rather than one line per tick, and a --critical lane-alert (Telegram,
+# DM when the monitor is off) once the freeze is past HUB_SYNC_CRITICAL_S.
+#
+# FAIL-OPEN. A refusal stamp that will not parse is treated as a stall with an
+# unknown age — a detector that goes quiet on a garbled file hides exactly the
+# wedge it exists to find. It is not escalated to critical, because "unknown"
+# is not "four hours".
+#
+# RESOLVES ITSELF, like costrollupstale above and for the same reason: kept out
+# of RETRACT_NS so this block owns one shared line fewer in a file ten lanes are
+# editing.
+# >>> hub sync stall (tests/pipeline-health-hub-sync-test.sh runs this block)
+HS_STALL_S="${HUB_SYNC_STALL_S:-3600}"
+HS_CRIT_S="${HUB_SYNC_CRITICAL_S:-14400}"
+HS_R="$H/state/harness-sync-last-refused"
+HS_S="$H/state/harness-sync-last-success"
+HS_MARK="$H/state/hub-sync-stalled"
+HS_STALLED=0; HS_AGE=""; HS_LINE=""
+if [ -s "$HS_R" ]; then
+  HS_RT=$(date -u -d "$(head -1 "$HS_R" 2>/dev/null)" +%s 2>/dev/null) || HS_RT=""
+  HS_ST=""
+  [ -s "$HS_S" ] && { HS_ST=$(date -u -d "$(head -1 "$HS_S" 2>/dev/null)" +%s 2>/dev/null) || HS_ST=""; }
+  HS_WHY=$(sed -n 2p "$HS_R" 2>/dev/null); [ -n "$HS_WHY" ] || HS_WHY="reason not recorded"
+  HS_SINCE=$(head -1 "$HS_S" 2>/dev/null)
+  if [ -z "$HS_RT" ]; then
+    HS_STALLED=1; HS_DUR="an unknown time"
+    HS_SINCE="${HS_SINCE:-never}"
+    HS_WHY="$HS_WHY (the refusal stamp's timestamp is unreadable: $(head -1 "$HS_R" 2>/dev/null))"
+  elif [ -z "$HS_ST" ]; then
+    HS_AGE=$(( NOW - HS_RT ))
+    [ "$HS_AGE" -ge "$HS_STALL_S" ] && HS_STALLED=1
+    HS_DUR="$((HS_AGE/3600))h"; HS_SINCE="never (this box has no successful sync on record)"
+  elif [ "$HS_RT" -gt "$HS_ST" ]; then
+    HS_AGE=$(( NOW - HS_ST ))
+    [ "$HS_AGE" -ge "$HS_STALL_S" ] && HS_STALLED=1
+    HS_DUR="$((HS_AGE/3600))h"
+  fi
+fi
+if [ "$HS_STALLED" = 1 ]; then
+  HS_LINE="the hub has not synced in $HS_DUR: every harness-sync since $HS_SINCE has been refused ($HS_WHY) — the hub's live bin/ is frozen at whatever it deployed then while the checkout and every box move on, so blocked-resolver, merge-conductor and the rest of the hub crons are running stale code. Fix: commit or discard the uncommitted files in /root/harness-checkout, then run bin/harness-sync.sh. Stamps: state/harness-sync-last-success, state/harness-sync-last-refused"
+  touch "$HS_MARK"
+  alert 3600 "hubsyncstall:hub" "$HS_LINE"
+  if [ -n "$HS_AGE" ] && [ "$HS_AGE" -ge "$HS_CRIT_S" ] && [ -x "$H/bin/lane-alert.sh" ]; then
+    "$H/bin/lane-alert.sh" --critical --id hubsyncstall:hub pipeline-health "$HS_LINE" >/dev/null 2>&1 || true
+  fi
+elif [ -f "$HS_MARK" ]; then
+  rm -f "$HS_MARK"
+  HS_BACK="the hub synced again at $(head -1 "$HS_S" 2>/dev/null || echo unknown)"
+  alert_emit "[pipeline-health] RESOLVED hubsyncstall:hub — $HS_BACK"
+  echo "$(STAMP) RESOLVED hubsyncstall:hub — $HS_BACK" >> "$H/logs/pipeline-health.log"
+  jq --arg k "hubsyncstall:hub" 'del(.[$k])' "$DEDUP" > "$DEDUP.tmp" && mv "$DEDUP.tmp" "$DEDUP"
+  "$H/bin/beat.sh" "$(jq -nc --arg akey "health:hubsyncstall:hub" \
+    --arg l "[pipeline-health] RESOLVED hubsyncstall:hub — $HS_BACK" \
+    '{kind:"fleet_alert",project:"fleet",akey:$akey,resolved:true,line:$l}')" >/dev/null 2>&1 || true
+  [ -x "$H/bin/lane-alert.sh" ] && "$H/bin/lane-alert.sh" --resolve --id hubsyncstall:hub \
+    pipeline-health "$HS_BACK" >/dev/null 2>&1
+fi

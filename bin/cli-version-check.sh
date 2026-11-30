@@ -87,7 +87,7 @@ TSV="$H/state/cli-versions-fleet.tsv"
 CATALOG="${CLI_CHECK_CATALOG:-$CHECKOUT/catalog/cli-min-versions.json}"
 [ -s "$CATALOG" ] || CATALOG="$H/catalog/cli-min-versions.json"
 SSH_CMD="${CLI_CHECK_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new}"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HERE/lib/std/log.sh"
 mkdir -p "$H/logs" "$H/state" 2>/dev/null
 AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 

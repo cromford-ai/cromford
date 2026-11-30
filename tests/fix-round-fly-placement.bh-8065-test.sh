@@ -23,7 +23,9 @@
 #   F4  a pool row of another fix id only: the put happens.
 #   F5  (c)-(k): no row, a lane row, the default row, halted, fly1, a box: row,
 #       settings outage, another project's row, a hub_only row: ONE --fix-here
-#       on the box and 0 queue POSTs.
+#       on the box and 0 queue POSTs. (c), (d), (e) and (j) run with
+#       FIX_ROUND_POOL_DEFAULT=0 (BH-10089): with the default off only the
+#       project row moves a round. (c2): no row and local routing, default on.
 #   F6  the queue read fails, then the put fails: nothing runs, nothing posts.
 #   M1  put -> queue_row_job_file -> job.json -> _run_job -> --run-pool -> ONE
 #       --fix-here with the row's args and record_in -> ONE finish as the
@@ -39,7 +41,13 @@
 #   R1-R4 the fly-pool reap: FINISHED -> done, SETUP_FAILED -> failed, a key /
 #       word mismatch -> failed + 1 alert, a dead machine and BUILD_DEFERRED ->
 #       failed, not requeued, 1 alert each.
-#   S1  the composed jobs schema seeds the project-6-os row (fly), and only it.
+#   F7  BH-10089, the pool default through the real tick: no row + pool|0 puts
+#       ONE pool row and runs no --fix-here; no row + local runs on the box; a
+#       box:<name> or box row wins; FIX_ROUND_POOL_DEFAULT=0 is the box; rows
+#       queued 200 min while the run limit holds them back give ONE wait alert
+#       that names the placement and the run limit, and a second tick none.
+#   S1  the composed jobs schema seeds the project-6-os row (fly) and the
+#       cromford row (fly, BH-10089), and no other.
 #
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/fix-round-fly-placement.bh-8065-test.sh
 set -uo pipefail
@@ -90,8 +98,9 @@ if route == "/api/fix-rounds/finish" and method == "POST":
     out(409, {"error": "not claimed by you"})
 if route == "/api/fix-rounds" and method == "GET":
     sel = [r for r in sorted(rows, key=lambda r: r["id"])
-           if ("project" not in q or r["project"] == q["project"]) and ("cap_key" not in q or r["cap_key"] == q["cap_key"])]
-    out(200, {"fix_round_jobs": sel, "truncated": False})
+           if all(k not in q or r.get(k) == q[k] for k in ("project", "cap_key", "box", "status"))]
+    lim = int(q.get("limit", "500"))
+    out(200, {"fix_round_jobs": sel[:lim], "truncated": len(sel) > lim})
 if route == "/api/queue" and method == "GET":
     if os.path.exists(f"{T}/queue.fail"): out(500, {"error": "fixture outage"})
     sel = [r for r in queue if r["project"] == q.get("project", r["project"]) and r["ticket_key"] == q.get("key", r["ticket_key"])]
@@ -149,7 +158,7 @@ chmod +x "$FAKE/curl"
 # ── the scratch harness (the box, and the machine runs the same tree) ────────
 fresh() {
   scratch_rm "$H"
-  rm -f "$T"/rows.json "$T"/queue.json "$T"/curl.log "$T"/settings.json "$T"/routing.json "$T"/*.fail "$T"/stub.* "$T/alerts"
+  rm -f "$T"/rows.json "$T"/queue.json "$T"/curl.log "$T"/settings.json "$T"/routing.json "$T"/*.fail "$T"/stub.* "$T/alerts" "$T/lalerts"
   mkdir -p "$H/bin/lib" "$H/env" "$H/logs" "$H/state" "$H/flags" "$H/locks"
   printf 'HARNESS_SECRET=fixture-secret\nJOBS_URL=https://jobs.invalid\nJOBS_RETRIES=0\n' > "$H/env/global.env"
   printf 'b1\n' > "$T/boxname"
@@ -181,6 +190,9 @@ EOF
     [ -r "$DIR/$s" ] || continue
     scratch_install_closure "$s" "$H" >/dev/null || { echo "closure install of $s failed"; exit 1; }
   done
+  # The wait alert (BH-10089) goes through bin/lane-alert.sh: recorded, not sent.
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/lalerts"\n' "$T" > "$H/bin/lane-alert.sh"
+  chmod +x "$H/bin/lane-alert.sh"
 }
 
 ARGS='["p","rk","a reason with spaces","https://u/1","rec","tk"]'
@@ -303,21 +315,28 @@ tick
 # ── F5: every other answer is the box, as before ─────────────────────────────
 f5() { # f5 <case> — the fixture is already set; one round here, no queue POST
   row 12 b1 queued 0 null
-  tick
+  # shellcheck disable=SC2086 # F5ENV is one optional KEY=VALUE
+  tick ${F5ENV:-}
   [ "$(stubs)" = 1 ] && ok || bad "F5 $1: THE POINT: one --fix-here on the box, got $(stubs): $(LOGF | tail -3)"
   [ "$(puts)" = 0 ] && ok || bad "F5 $1: no pool row put"
   [ "$(rowf 12 .result)" = done ] && ok || bad "F5 $1: the box finished the row done: $(rowf 12 .result)"
 }
-fresh; routing pool 0; f5 "(c) no row"
+# TEST-CHANGE (BH-10089): (c), (d), (e) and (j) pin "only the project row moves
+# a round" with the pool default off. With it on, no row + pool|0 is the pool
+# (F7a). (c2) keeps "no row is the box" for a project that is not pool-routed.
+f5off() { F5ENV=FIX_ROUND_POOL_DEFAULT=0 f5 "$1"; }
+fresh; routing pool 0; f5off "(c) no row, default off"
 grep -q '^GET /api/queue' "$T/curl.log" && bad "F5 (c) no pool row is read with no placement row" || ok
-fresh; routing pool 0; setting lane_placement.blocked-resolver-fix fly; f5 "(d) a lane row only"
-fresh; routing pool 0; setting lane_placement.default fly; f5 "(e) the default row"
+fresh; routing local 0; f5 "(c2) no row, local routing, default on"
+grep -q '^GET /api/queue' "$T/curl.log" && bad "F5 (c2) no pool row is read for a local project" || ok
+fresh; routing pool 0; setting lane_placement.blocked-resolver-fix fly; f5off "(d) a lane row only"
+fresh; routing pool 0; setting lane_placement.default fly; f5off "(e) the default row"
 fresh; fly_on; routing pool 1; f5 "(f) halted routing"
 LOGF | grep -q "lane_placement.blocked-resolver-fix.p=fly, but its routing is 'pool|1', not pool|0" && ok || bad "F5 (f) no routing line: $(LOGF)"
 fresh; fly_on; routing fly1 0; f5 "(g) fly1 routing"
 fresh; routing pool 0; setting lane_placement.blocked-resolver-fix.p box:box-project-6-os-1; f5 "(h) a box: row"
 fresh; fly_on; : > "$T/settings.fail"; f5 "(i) settings unreadable"
-fresh; routing pool 0; setting lane_placement.blocked-resolver-fix.project-3 fly; f5 "(j) another project's row"
+fresh; routing pool 0; setting lane_placement.blocked-resolver-fix.project-3 fly; f5off "(j) another project's row"
 fresh; routing pool 0; setting lane_placement.blocked-resolver-fix.hub_only "reads hub state"; f5 "(k) a hub_only row"
 
 # ── F6: the queue read fails, then the put fails: nothing ────────────────────
@@ -335,6 +354,41 @@ tick
 [ "$(stubs)" = 0 ] && [ "$(finishes)" = 0 ] && ok || bad "F6 a failed put runs nothing: stubs=$(stubs) finishes=$(finishes)"
 [ "$(rowf 12 .status)" = claimed ] && ok || bad "F6 the row stays claimed after a failed put"
 [ "$(LOGF | grep -c "$KEY: the queue put failed")" = 1 ] && ok || bad "F6 one put-failed line: $(LOGF)"
+
+# ── F7: BH-10089, the pool default through the real tick ─────────────────────
+fresh; routing pool 0
+row 12 b1 queued 0 null
+tick
+[ "$(puts)" = 1 ] && ok || bad "F7a no row + pool|0: THE POINT, one pool row put, got $(puts): $(LOGF | tail -3)"
+[ "$(jq -r '.key' <<<"$(grep '^POST /api/queue ' "$T/curl.log" | tail -1 | sed 's/^POST \/api\/queue //')" 2>/dev/null)" = "$KEY" ] && ok || bad "F7a the pool key is $KEY"
+[ "$(stubs)" = 0 ] && [ "$(finishes)" = 0 ] && ok || bad "F7a no --fix-here and no finish: stubs=$(stubs) finishes=$(finishes)"
+[ "$(rowf 12 .status)" = claimed ] && [ "$(rowf 12 .claimed_by)" = b1 ] && ok || bad "F7a the fix row stays claimed by b1"
+LOGF | grep -q "p: no placement row, pool-routed: fix rounds go to the Fly pool (default)" && ok || bad "F7a the default line: $(LOGF)"
+LOGF | grep -q "queued on the Fly pool as $KEY" && ok || bad "F7a the queued line: $(LOGF)"
+f7box() { # f7box <case> [env] — one --fix-here on the box, no put
+  row 12 b1 queued 0 null
+  # shellcheck disable=SC2086 # $2 is one optional KEY=VALUE
+  tick ${2:-}
+  [ "$(stubs)" = 1 ] && [ "$(puts)" = 0 ] && ok || bad "F7$1: one --fix-here, no put: stubs=$(stubs) puts=$(puts): $(LOGF | tail -3)"
+}
+fresh; routing local 0; f7box "b no row + local"
+fresh; routing pool 0; setting lane_placement.blocked-resolver-fix.p box:box-project-6-os-1; f7box "c row box:<name> + pool|0"
+fresh; routing pool 0; setting lane_placement.blocked-resolver-fix.p box; f7box "d row box + pool|0"
+fresh; routing pool 0; f7box "e no row + pool|0, FIX_ROUND_POOL_DEFAULT=0" FIX_ROUND_POOL_DEFAULT=0
+# F7f: rows queued 200 min, the run limit 0 holds every row back.
+fresh; routing pool 0
+OLD=$(date -u -d "@$(( $(cat "$T/now") - 200 * 60 ))" +%Y-%m-%dT%H:%M:%S.000Z)
+for i in 12 13 14; do row "$i" b1 queued 0 null; done
+jq --arg e "$OLD" 'map(.enqueued_at = $e)' "$T/rows.json" > "$T/rows.tmp" && mv "$T/rows.tmp" "$T/rows.json"
+tick FIX_ROUND_RUN_MAX=0
+NL=$(grep -c . "$T/lalerts" 2>/dev/null); NL=${NL:-0}
+[ "$NL" = 1 ] && ok || bad "F7f THE POINT: one wait alert, got $NL: $(cat "$T/lalerts" 2>/dev/null) $(LOGF | tail -3)"
+AL=$(head -1 "$T/lalerts" 2>/dev/null)
+[[ "$AL" == *"--id frc-wait:b1:p "*"p: 3 fix round(s) queued on b1"*"Placement: pool"*"FIX_ROUND_RUN_MAX=0"* ]] && ok || bad "F7f the alert names the count, the placement and the run limit: $AL"
+[ "$(stubs)" = 0 ] && [ "$(puts)" = 0 ] && ok || bad "F7f nothing claimed under run limit 0"
+tick FIX_ROUND_RUN_MAX=0
+NL=$(grep -c . "$T/lalerts" 2>/dev/null); NL=${NL:-0}
+[ "$NL" = 1 ] && ok || bad "F7f the second tick: no second alert, got $NL"
 
 # ── M1: the machine half, end to end ─────────────────────────────────────────
 RF="$T/runner-fns.sh"
@@ -584,8 +638,12 @@ grep -q "^put tproj $FX1" "$T/psink" 2>/dev/null && bad "R4 BUILD_DEFERRED on an
 SEED=$(grep -c "('lane_placement.blocked-resolver-fix.project-6-os','fly'," "$DIR/worker/jobs/schema.sql")
 [ "$SEED" = 1 ] && ok || bad "S1 one seed row lane_placement.blocked-resolver-fix.project-6-os=fly, got $SEED"
 grep -q "INSERT OR IGNORE INTO settings.*" "$DIR/worker/jobs/schema.d/"*-bh-8065-blocked-resolver-fix-project-6-fly.sql && ok || bad "S1 the seed is INSERT OR IGNORE (an operator value stays)"
+# TEST-CHANGE (BH-10089): the cromford row is seeded too (the 2026-11-25
+# 11:14Z hand setting made durable), so the count is 2 and both rows are named.
+SEED=$(grep -c "('lane_placement.blocked-resolver-fix.cromford','fly'," "$DIR/worker/jobs/schema.sql")
+[ "$SEED" = 1 ] && ok || bad "S1 one seed row lane_placement.blocked-resolver-fix.cromford=fly, got $SEED"
 ALL=$(grep -c "'lane_placement.blocked-resolver-fix" "$DIR/worker/jobs/schema.sql")
-[ "$ALL" = 1 ] && ok || bad "S1 no lane row and no other project row is seeded: $ALL rows"
+[ "$ALL" = 2 ] && ok || bad "S1 no lane row and no other project row is seeded: $ALL rows"
 
 echo "fix-round-fly-placement.bh-8065: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

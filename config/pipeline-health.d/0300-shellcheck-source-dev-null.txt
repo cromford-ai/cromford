@@ -1,0 +1,65 @@
+  # shellcheck source=/dev/null
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+# BH-5213: the lead lane's own-review rule (section 13d's stale-review reason).
+for _P in "$(dirname "$0")/lib/lead-stale-review.sh" "$H/bin/lib/lead-stale-review.sh"; do
+  # shellcheck source=bin/lib/lead-stale-review.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+# BH-1585: per-record PR reads over REST, and never again once merged.
+for _P in "$(dirname "$0")/lib/pr-terminal.sh" "$H/bin/lib/pr-terminal.sh"; do
+  # shellcheck source=bin/lib/pr-terminal.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+# BH-10349: the wake-gated cache of section 13d's status and reviews reads.
+for _P in "$(dirname "$0")/lib/ph-lu-memo.sh" "$H/bin/lib/ph-lu-memo.sh"; do
+  # shellcheck source=bin/lib/ph-lu-memo.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+# BH-8268: per-PR reads from the fleet's own PR record first, GitHub on a miss.
+for _P in "$(dirname "$0")/lib/ph-pr-record.sh" "$H/bin/lib/ph-pr-record.sh"; do
+  # shellcheck source=bin/lib/ph-pr-record.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+# BH-9938: the open lists, the stale-dequeue reads and the lead-unqueued status
+# go through prr_read pipeline-health (step: settings row
+# lane.pipeline-health.gh_source). Seam: bin/lib/prr-shadow.d/pipeline-health.sh.
+# With the lib or the seam missing, each read runs its inline GitHub body.
+for _P in "$(dirname "$0")/lib/prr-shadow.sh" "$H/bin/lib/prr-shadow.sh"; do
+  # shellcheck source=bin/lib/prr-shadow.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+command -v prr_seam_load >/dev/null 2>&1 && prr_seam_load pipeline-health
+# The step, resolved once (BH-9938 C1 prr_pin): this lane's row (lane_env_apply
+# exports it as GH_SOURCE), else the knob's default. A value a parent lane
+# pinned is not this lane's step, so prr_step skips it. GH_SOURCE_LANE tells
+# a child lane that the pair is not its own.
+declare -F prr_pin >/dev/null && prr_pin pipeline-health
+# BH-1585: the paged REST issue/PR lists the starved-project check reads.
+for _P in "$(dirname "$0")/lib/gh-rest-list.sh" "$H/bin/lib/gh-rest-list.sh"; do
+  # shellcheck source=bin/lib/gh-rest-list.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+# GitHub API budget guard for non-essential reads (stalepr, starved).
+if [ -r "$H/bin/lib/gh-budget.sh" ]; then # shellcheck source=bin/lib/gh-budget.sh
+  . "$H/bin/lib/gh-budget.sh"; fi
+# BH-5941: the per-project runner (pl_dispatch, pl_lock_take, pl_token).
+if [ -r "$H/bin/lib/project-lanes.sh" ]; then # shellcheck source=bin/lib/project-lanes.sh
+  . "$H/bin/lib/project-lanes.sh"; fi
+
+# >>> open list (BH-7616)
+# One open-PR list per repo per tick (BH-7397). A cron run reads it through
+# bin/lib/pr-snapshot.sh, the list the conductor, batch-resolve,
+# pr-state-reconcile and stuck-work share, and harness_pr_list follows
+# HPL_SNAPSHOT. A --sections run re-judges a PR a webhook just changed, so it
+# reads live, even when a parent exported HPL_SNAPSHOT.
+for _P in "$(dirname "$0")/lib/pr-snapshot.sh" "$H/bin/lib/pr-snapshot.sh"; do
+  # shellcheck source=bin/lib/pr-snapshot.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+PH_OPEN_CAP=100
+if [ -z "$PH_SECTIONS" ] && command -v prs_open_list >/dev/null 2>&1 && command -v _prs_on >/dev/null 2>&1 && _prs_on; then
+  export HPL_SNAPSHOT=1; PH_OPEN_CAP=1000
+else
+  unset HPL_SNAPSHOT
+fi

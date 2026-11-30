@@ -30,6 +30,10 @@ _trk_board_curl() {
     args+=(-X POST -H "Content-Type: application/json")
     line="$line -X POST -H 'Content-Type: application/json'"
     [ -n "$idem" ] && { args+=(-H "Idempotency-Key: $idem"); line="$line -H $(_trk_sq "Idempotency-Key: $idem")"; }
+    # TRK_BOARD_ORIGIN (optional context): the board's X-Origin header on a
+    # POST, one token of [A-Za-z0-9_.-]. Empty = no header, as before.
+    [[ "${TRK_BOARD_ORIGIN:-}" =~ ^[A-Za-z0-9_.-]{1,64}$ ]] \
+      && { args+=(-H "X-Origin: $TRK_BOARD_ORIGIN"); line="$line -H $(_trk_sq "X-Origin: $TRK_BOARD_ORIGIN")"; }
     args+=(--data-binary "@$data"); line="$line --data-binary @$(_trk_sq "$data")"
   fi
   line="$line $(_trk_sq "$url")"
@@ -177,8 +181,8 @@ trk_board_close_out() {
 # trk_board_create_ticket — the new tracker_create form (bin/lib/tracker.sh,
 # BH-7922) on the board's children route: POST <base>/boards/<first board
 # id>/tickets with {title, description} (the body, footers included), and the
-# idempotency key `create-<sha256 of title and body>`, so a retried create is
-# collapsed by the board. Relations are the text footers. The board takes no
+# idempotency key `create-<sha256 of title and body>` (or TRK_CREATE_IDEM when
+# the caller sets it), so a retried create is collapsed by the board. Relations are the text footers. The board takes no
 # labels: each --label is a relationErrors entry and the ticket is still
 # created. Prints {id, key, url, relationErrors}.
 trk_board_create_ticket() {
@@ -187,7 +191,10 @@ trk_board_create_ticket() {
   boards=$(TRK_DRY=0 _trk_board_curl GET "$TRK_BOARD_BASE/boards") || return 1
   bid=$(printf '%s' "$boards" | jq -r '(.boards? // .) | if type == "array" then (.[0].id // empty | tostring) else empty end' 2>/dev/null)
   [[ "$bid" =~ ^[A-Za-z0-9_.:-]+$ ]] || { printf 'tracker: board answered no board id\n' >&2; return 1; }
-  idem="create-$( { printf '%s\n' "$TRK_CREATE_TITLE"; cat "$TRK_CREATE_BODY"; } | sha256sum | cut -c1-64)"
+  # TRK_CREATE_IDEM (optional context): the caller's own key, one token of
+  # [A-Za-z0-9_.:-]. Empty = the content key, as before.
+  if [[ "${TRK_CREATE_IDEM:-}" =~ ^[A-Za-z0-9_.:-]{1,128}$ ]]; then idem="$TRK_CREATE_IDEM"
+  else idem="create-$( { printf '%s\n' "$TRK_CREATE_TITLE"; cat "$TRK_CREATE_BODY"; } | sha256sum | cut -c1-64)"; fi
   rel=$(printf '%s' "${TRK_CREATE_LABELS:-}" | jq -Rsc 'split("\n") | map(select(. != "") | "label \(.): board has no labels")')
   req=$(_trk_board_req) || return 1
   jq -n --arg t "$TRK_CREATE_TITLE" --rawfile d "$TRK_CREATE_BODY" '{title: $t, description: $d}' > "$req" 2>/dev/null \

@@ -40,6 +40,11 @@
 #               space-joined (`-` when empty) into CI_QUARANTINE, with the admin
 #               token on those calls only. 404 = POST, differs = PATCH.
 #   7 one tick line in logs/flaky-tier.log.
+#   8 the Playwright test level (BH-10652, bin/lib/flaky-e2e.sh fe_tier_all):
+#               for each project in the settings row flaky_e2e.projects, the
+#               same steps on its pw: rows (board ticket first, release on a
+#               closed ticket, the project's own repo variable), then one
+#               ticket per red Production QA page. Its own tick line follows.
 #
 #   bin/flaky-tier.sh cromford --dry-run    # every decision, no writes
 #
@@ -49,7 +54,7 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
 
-case "${1:-}" in -h|--help) sed -n '2,47p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,52p' "$0"; exit 0 ;; esac
 # >>> lane gate (BH-1165): flags/lane-off-flaky-tier or all-off exits 0; the
 # settings rows land in the env the knob reads below use. Both fail OPEN.
 # shellcheck disable=SC1091
@@ -315,5 +320,14 @@ if [ -n "$why" ]; then
   _ft_alert --id "flaky-tier-projection:$SLUG" --severity warn "flaky-tier $SLUG: CI_QUARANTINE not projected ($why); CI keeps the old value, retry next tick"
 else
   _ft_alert --resolve --id "flaky-tier-projection:$SLUG" "flaky-tier $SLUG: CI_QUARANTINE projected again"
+fi
+
+# ── 8. the Playwright test level (BH-10652) ─────────────────────────────────
+# After step 6, so nothing here can change CI_QUARANTINE.
+# shellcheck source=bin/lib/flaky-e2e.sh
+if . "$H/bin/lib/flaky-e2e.sh" 2>/dev/null; then
+  FE_DRY="$DRY" FE_NOW="$NOW" fe_tier_all
+else
+  say "flaky-e2e: bin/lib/flaky-e2e.sh missing; Playwright quarantine skipped"
 fi
 exit 0

@@ -326,6 +326,8 @@ _flaky_jobs_attributed() {
 }
 
 # The known-flake set, read from the ci_flakes ledger and cached per process.
+# A `pw:` test is a Playwright test id (bin/lib/flaky-e2e.sh): a log-parsed
+# name never matches it, so it is left out of the set.
 # A cache miss and an unreachable worker are the SAME answer here — the empty
 # set — and that is deliberate: with no evidence, nothing is a known flake and
 # every red counts, which is the direction a failure has to fall.
@@ -342,7 +344,7 @@ flaky_known_set() { # flaky_known_set <owner/repo> [since] [min]
     command -v metric_flakes_list >/dev/null 2>&1 && \
       rows=$(metric_flakes_list 2000 "$slug" "$since" 2>/dev/null || true)
     _FLAKY_KNOWN_SET=$(printf '%s\n' "$rows" | awk -F'\t' -v s="$since" -v r="$slug" -v m="$min" '
-      $6=="flake" && $1>=s && $2==r && $4!="" && $4 !~ /^job:/ {
+      $6=="flake" && $1>=s && $2==r && $4!="" && $4 !~ /^job:/ && $4 !~ /^pw:/ {
         k=$4 SUBSEP $5; if (!(k in seen)) { seen[k]=1; n[$4]++ }
       }
       END { for (t in n) if (n[t] >= m) print t }' 2>/dev/null)

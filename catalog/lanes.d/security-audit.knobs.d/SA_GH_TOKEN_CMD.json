@@ -1,0 +1,9 @@
+{
+  "env": "SA_GH_TOKEN_CMD",
+  "read_in": "bin/security-audit.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "settable": false,
+  "note": "no static default — the script computes it ($SELF/gh-token.sh). Read by bin/security-audit.sh as ${SA_GH_TOKEN_CMD:-$SELF/gh-token.sh}; called with --read <owner/repo> for a https://github.com target clone (BH-8841). The command that mints the clone token, a test seam: NOT settable from the control plane."
+}

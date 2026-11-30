@@ -1,0 +1,80 @@
+    # branch= filters on head_branch, so deployment_status and schedule runs
+    # that ran for main are included alongside push runs — a nightly prod suite
+    # that fails every night is exactly a perma-red check.
+    WRUNS=$(gh api -X GET "repos/$SSLUG/actions/runs" -f branch=main -f per_page=100 -f "created=>=$PR_SINCE" \
+      -q '[.workflow_runs[]? | {n:.name, p:.path, s:.status, c:.conclusion, t:.created_at, u:.html_url}]' 2>/dev/null) || continue
+    [ -n "$WRUNS" ] && [ "$WRUNS" != "[]" ] || continue
+    PERMARED=$(python3 - "$WRUNS" "$NOW" "${PERMARED_MIN_RUNS:-3}" "${PERMARED_MIN_DAYS:-3}" <<'PYEOF' 2>/dev/null
+import json, sys
+from datetime import datetime, timezone
+try:
+    runs = json.loads(sys.argv[1]); now = int(sys.argv[2]); min_runs = int(sys.argv[3]); min_days = int(sys.argv[4])
+except Exception:
+    sys.exit(0)
+RED = {"failure", "timed_out", "startup_failure"}
+def ts(s):
+    try: return int(datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+    except Exception: return 0
+by = {}
+for r in runs:
+    if not isinstance(r, dict) or r.get("s") != "completed": continue
+    c = r.get("c")
+    if c not in RED and c != "success": continue   # cancelled/skipped/neutral: not evidence
+    by.setdefault(r.get("p") or r.get("n") or "?", []).append((ts(r.get("t") or ""), c, r.get("n") or "?", r.get("u") or ""))
+for path, rs in sorted(by.items()):
+    rs.sort(reverse=True)
+    streak = []
+    for t, c, n, u in rs:
+        if c == "success": break
+        streak.append((t, n, u))
+    if len(streak) < min_runs: continue
+    oldest = streak[-1][0]
+    days = (now - oldest) // 86400
+    if days < min_days: continue
+    since = datetime.fromtimestamp(oldest, timezone.utc).strftime("%Y-%m-%d")
+    print("\t".join([path, streak[0][1], str(len(streak)), str(days), since, streak[0][2]]))
+PYEOF
+)
+    [ -n "$PERMARED" ] || continue
+    while IFS=$'\t' read -r WPATH WNAME WCOUNT WDAYS WSINCE WURL; do
+      [ -n "$WPATH" ] || continue
+      alert 86400 "permared:$SSLUG:$WPATH" \
+        "check $WNAME red $WDAYS days on $SSLUG — fix or delete ($WCOUNT consecutive red runs on main since $WSINCE, no success between; $WPATH; latest $WURL). Policy: docs/E2E-POLICY.md point 5"
+    done <<<"$PERMARED"
+  done
+  command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+fi
+# <<< perma-red check
+
+# ── 8b. Flake rate per repo: "CI is flaky lately" as a number ────────────────
+# Nothing in the fleet separated "red because broken" from "red because flaky"
+# until bin/flaky-detect.sh, and an unmeasured rate is a rate nobody can argue
+# about. This is the measurement, and it is ONLY a measurement: one line in
+# logs/pipeline-health.log, never an ALERTS page, because no one has yet decided
+# what rate is too high and a threshold invented here would train people to skim
+# the alert stream (the thing this whole lane exists to protect).
+#
+# The unit is the DISTINCT (workflow, head) red, not the ledger row: one red
+# head carries one row per failing test, so a repo with a chatty suite would
+# otherwise read as flakier than a repo with a quiet one purely on reporter
+# verbosity. 7d, hourly, DB-only — no GitHub call, because bin/flaky-detect.sh
+# already paid for that scan. Playwright test rows (workflow `playwright:`,
+# bin/lib/flaky-e2e.sh) are another unit and are skipped here.
+# >>> flake rate (tests/pipeline-health-flake-rate-test.sh runs this block)
+FR_STAMP="$H/state/flake-rate.stamp"
+if [ $(( NOW - $(cat "$FR_STAMP" 2>/dev/null || echo 0) )) -ge "${FLAKERATE_EVERY:-3600}" ]; then
+  echo "$NOW" > "$FR_STAMP"
+  if command -v metric_flakes_list >/dev/null 2>&1; then
+    FR_SINCE=$(date -u -d "@$(( NOW - 7 * 86400 ))" +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)
+    FR_LINE=$(metric_flakes_list 2000 "" "$FR_SINCE" 2>/dev/null | awk -F'\t' -v s="$FR_SINCE" '
+      $1>=s && $2!="" && $6!="" && $3 !~ /^playwright:/ {
+        k=$2 SUBSEP $3 SUBSEP $5
+        if (k in seen) { if ($6=="flake" && !(k in fl)) { fl[k]=1; f[$2]++ } ; next }
+        seen[k]=1; t[$2]++
+        if ($6=="flake") { fl[k]=1; f[$2]++ }
+      }
+      END { n=0; for (r in t) { printf "%s%s %d/%d (%d%%)", (n++?"  ":""), r, f[r]+0, t[r], 100*(f[r]+0)/t[r] } }')
+    [ -n "$FR_LINE" ] && \
+      echo "$(STAMP) flake rate 7d (flaky reds / all reds, distinct workflow+head): $FR_LINE" >> "$H/logs/pipeline-health.log"
+  fi
+fi

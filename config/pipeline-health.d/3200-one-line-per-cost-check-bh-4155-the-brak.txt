@@ -1,0 +1,113 @@
+    # ONE LINE PER COST CHECK (BH-4155): the brake's inputs as this tick read
+    # them, so a cap changed in the console is visible in the next check's
+    # line: where the budget came from, the ceiling, and per project the rate,
+    # the window, the budget and the decision (TRIP is rate >= budget, the
+    # costrate alert's predicate; `halt=<done|fail|already|rearm|off:…>` is
+    # added only when the rate also reached COST_AUTOHALT_MULTIPLE x budget and
+    # the pause was tried, so a TRIP with no halt= is an alert, not a pause;
+    # n/e = no window had enough PRs to divide by).
+    echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') cost budget: source $(cost_budget_source); ceiling \$$(cost_budget_ceiling); ${CB_SEEN:-no projects}" \
+      >> "$H/logs/pipeline-health.log"
+    # The projects the rate check could NOT judge, once a day, with the reason.
+    # A budget that silently declines to look at half the fleet is the previous
+    # threshold's failure in a quieter costume.
+    if [ -n "$CB_UNSEEN" ] || [ -n "$CB_THIN" ]; then
+      alert 86400 "costratenoeval:fleet" \
+        "the \$/PR budget could not be evaluated for: ${CB_UNSEEN:+repos no token on this box can count — $CB_UNSEEN (bin/lib/gh-repo-token.sh; summary.json merged_prs_token says which token was tried)}${CB_UNSEEN:+${CB_THIN:+; }}${CB_THIN:+too few merged PRs to divide by — $CB_THIN}. Those projects are spending and nothing is checking their unit price."
+    fi
+    # A cost-caps.conf row this grammar refuses is a threshold someone believes
+    # is in force and is not. Say so rather than running on the default.
+    CB_LEGACY=$(type cost_budget_legacy_rows >/dev/null 2>&1 && cost_budget_legacy_rows)
+    [ -n "${CB_LEGACY:-}" ] && alert 86400 "costcapsbadrows:fleet" \
+      "$(cost_budget_source) has row(s) this grammar does not accept and is IGNORING: $CB_LEGACY. The flat '<project> <usd>' form meant dollars per DAY and is gone; the file now takes 'budget <project> <usd_per_pr> [min_prs]', 'default <usd_per_pr> <min_prs>' and 'ceiling <usd_per_day>'. Those projects are on the default budget right now."
+
+    # ---- A2. SPEND WITH ZERO MERGES (K1, 2026-09-24) ------------------------
+    # The rate divides by merged PRs, so a project that spends and merges
+    # NOTHING was never judged: project-9 ran $643 over 7d with 0 merged and
+    # appeared only in the once-a-day "could not evaluate" line above. This is
+    # the absolute rule for that shape, per project, in two windows (M7 below
+    # is max(merged_prs_7d, merged_prs_24h) when the 7d count is known: a PR
+    # merged today is a merge this week whatever window the rollup's 7d count
+    # used. An unknown 7d count stays unknown (BH-7443: a failed 7d search
+    # plus a 24h 0 is not "0 merged in 7d"): the 7d rule does not judge it,
+    # and the 24h rule pages it but does not hold it):
+    #   7d:  delivery spend >= COST_ZM_7D_USD over 7d, M7 < COST_ZM_MIN_MERGES
+    #        -> HOLD (cb_halt: the rate halt's spend-hold flag/row, kill
+    #        switches, re-arm; new builds only, BH-5526)
+    #   24h: delivery spend >= COST_ZM_24H_USD over 24h, 24h merges < the min
+    #        -> HOLD only when M7 < the min as well. A project that merged this
+    #        week and not today is what a FLEET-WIDE merge stop looks like (CI
+    #        outage, MonkCI cap, a stuck queue, a quiet hour) and holding every
+    #        active board at once for it would be the breaker causing the
+    #        outage: that shape is paged, never held.
+    # SINCE THE LAST HALT. After a halt stamp (state/costhalt/<p>) a window is
+    # judged only once it lies wholly after the stamp — 24h after the halt for
+    # the 24h rule, 7d for the 7d rule — so a lifted project is not held
+    # again every day off the spend that got it held in the first place.
+    # Every threshold is a settings row, per project first
+    # (lane.pipeline-health.<p>.cost_zm_24h_usd). A merged count that could
+    # not be taken is NOT zero (the rate's rule): those projects stay in the
+    # "could not evaluate" line and are never held on a guess. Only fleet.conf
+    # projects are judged — the ledger's `fleet` bucket (orchestrator spend)
+    # never merges a PR and is not a board anyone could hold.
+    CB_FLEETP=" $(awk '!/^[[:space:]]*(#|$)/ {print $1}' "$H/fleet.conf" 2>/dev/null | tr '\n' ' ')"
+    while IFS=$'\t' read -r ZP ZS24 ZN24 ZS7 ZN7 ZSTAT; do
+      [ -n "$ZP" ] || continue
+      case "$ZP" in other|fleet) continue ;; esac
+      if [ -n "${CB_FLEETP// /}" ]; then case "$CB_FLEETP " in *" $ZP "*) ;; *) continue ;; esac; fi
+      [ "$ZSTAT" = unknown ] && continue
+      Z24=$(cb_knob COST_ZM_24H_USD 300 "$ZP"); Z7=$(cb_knob COST_ZM_7D_USD 400 "$ZP")
+      ZMIN=$(cb_knob COST_ZM_MIN_MERGES 1 "$ZP")
+      M7="$ZN7"
+      if [ "$ZN24" != null ] && [ "$M7" != null ]; then
+        if [ "${ZN24:-0}" -gt "${M7:-0}" ] 2>/dev/null; then M7="$ZN24"; fi
+      fi
+      ZAT=$(cat "$H/state/costhalt/$ZP" 2>/dev/null || echo 0)
+      case "$ZAT" in ''|*[!0-9]*) ZAT=0 ;; esac
+      ZOK24=1; ZOK7=1
+      if [ "$ZAT" -gt 0 ]; then
+        [ $(( NOW - ZAT )) -ge 86400 ] || ZOK24=0
+        [ $(( NOW - ZAT )) -ge 604800 ] || ZOK7=0
+      fi
+      ZWIN=""; ZPAUSE=0
+      if [ "$ZOK7" = 1 ] && [ "$M7" != null ] && awk -v s="$ZS7" -v z="$Z7" -v n="$M7" -v m="$ZMIN" \
+           'BEGIN{ exit !(z+0 > 0 && s+0 >= z+0 && n+0 < m+0) }'; then
+        ZWIN=7d; ZS="$ZS7"; ZN="$M7"; ZT="$Z7"; ZPAUSE=1
+      elif [ "$ZOK24" = 1 ] && [ "$ZN24" != null ] && awk -v s="$ZS24" -v z="$Z24" -v n="$ZN24" -v m="$ZMIN" \
+           'BEGIN{ exit !(z+0 > 0 && s+0 >= z+0 && n+0 < m+0) }'; then
+        ZWIN=24h; ZS="$ZS24"; ZN="$ZN24"; ZT="$Z24"
+        if [ "$M7" != null ] && awk -v n="$M7" -v m="$ZMIN" 'BEGIN{ exit !(n+0 < m+0) }'; then ZPAUSE=1; fi
+      fi
+      [ -n "$ZWIN" ] || continue
+      ZTOP=$(jq -r --arg p "$ZP" --arg w "$ZWIN" \
+        '(.projects[$p]["stages_" + $w] // {}) | to_entries | sort_by(-.value) | .[0:3]
+         | map("\(.key) $\(.value)") | join(", ")' "$CSUM" 2>/dev/null)
+      if [ "$ZPAUSE" = 1 ]; then
+        cb_halt "$ZP" "\$$ZS spend with $ZN merged PR(s) over $ZWIN (zero-merge breaker)"
+      elif cb_paused "$ZP" || cb_held "$ZP"; then
+        CB_HALT=already
+      else
+        CB_HALT="stop:$M7"
+      fi
+      case "$CB_HALT" in
+        already) continue ;;
+        done)  ZACT="NEW BUILDS HELD at ticket start (flags/$CB_HOLD_PREFIX$ZP). Merges, reviews, migration applies and builds already running continue. ${CB_RESUME_HOW//@P@/$ZP}; the breaker will not hold it again for ${CB_REARM_S}s." ;;
+        rearm) ZACT="this breaker already held it within the last ${CB_REARM_S}s (or an operator lifted it since) — not held again." ;;
+        fail)  ZACT="the hold row could NOT be written — hold it by hand: flag_set $CB_HOLD_PREFIX$ZP on, or pause it from the console (pause_board)." ;;
+        stop:null) ZACT="NOT paused: its 7d merge count could not be taken (merged_prs_7d null), so it is not held on a guess — check the queue and bin/cost-rollup.sh's merged count before holding it by hand." ;;
+        stop:*) ZACT="NOT paused: it has ${M7} merged in 7d, so a quiet 24h looks like a merge STOP (CI, the merge queue, a quiet hour) rather than a runaway — check the queue before holding it by hand." ;;
+        *)     ZACT="NOT paused: the autohalt is off (${CB_HALT#off:})." ;;
+      esac
+      cb_page 86400 "costzeromerge:$ZP" \
+        "$ZP spent \$$ZS delivery spend in $ZWIN with $ZN merged PR(s) (breaker: \$$ZT in $ZWIN with fewer than $ZMIN merged). Top stages: ${ZTOP:-none recorded}. $ZACT Numbers: state/cost/summary.json .projects[\"$ZP\"]." "$ZP"
+    done <<EOF
+$(jq -r '.projects | to_entries[]
+         | [ .key,
+             ((.value.delivery_cost_24h // .value.cost_24h // 0) | tostring),
+             ((.value.merged_prs_24h // "null") | tostring),
+             (((.value.cost_7d // 0) - (.value.product_7d // 0)) * 100 | round / 100 | tostring),
+             ((.value.merged_prs_7d // "null") | tostring),
+             (.value.merged_prs_status // "ok") ] | @tsv' "$CSUM" 2>/dev/null)
+EOF
+  fi
+

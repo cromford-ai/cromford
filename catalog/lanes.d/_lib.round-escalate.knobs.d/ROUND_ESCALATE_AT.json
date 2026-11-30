@@ -1,0 +1,12 @@
+{
+  "env": "ROUND_ESCALATE_AT",
+  "read_in": "bin/lib/round-escalate.sh",
+  "type": "int",
+  "default": 4,
+  "min": 0,
+  "max": 1000,
+  "unit": "build rounds",
+  "zero_means": "off: no previous-rounds block, no model change, no alert",
+  "required": false,
+  "note": "BH-10646. The build round (a round is a build row past PLAN: distinct build dirs of the ticket in the jobs ledger whose result line is not a park word, max'd with this box's non-park build dirs) from which the plan stage escalates. The kill switch is 0. Read as ${ROUND_ESCALATE_AT:-4}."
+}

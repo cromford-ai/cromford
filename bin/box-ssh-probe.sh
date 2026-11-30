@@ -44,7 +44,7 @@ command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit box-ssh-probe
 command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    box-ssh-probe
 
 LOG="$HARNESS/logs/box-ssh-probe.log"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HARNESS/bin/lib/std/log.sh" 2>/dev/null || true
 log() { echo "$(STAMP) box-ssh-probe: $*" >> "$LOG"; }
 mkdir -p "$HARNESS/locks" "$HARNESS/logs"
 exec 9>"$HARNESS/locks/box-ssh-probe.lock"

@@ -1,0 +1,3 @@
+[
+    {"path": "fix-round-wait", "class": "box-local", "authority": "the fix-round claim lane's wait-alert open markers (BH-10089)", "note": "state/fix-round-wait/<project>: one overwritten line (epoch, count) per project while its wait alert is open, written by bin/lib/fix-round-wait.sh frw_check after bin/lane-alert.sh answers 0 and removed on resolve, so at most one file per project this box owns. Losing it costs one repeated alert, which lane-alert.sh's --id state also suppresses. No growth, no retention job. Machine-local, never carried"}
+]

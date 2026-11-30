@@ -1,0 +1,8 @@
+{
+  "env": "E2E_FLAKE_WINDOW_DAYS",
+  "read_in": "bin/lib/flaky-e2e.sh",
+  "type": "int",
+  "default": 7,
+  "zero_means": null,
+  "note": "BH-10652. The days of ci_flakes evidence bin/lib/flaky-e2e.sh fe_tier counts distinct flaky shas over. Not a positive integer = the default, logged."
+}

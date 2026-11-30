@@ -1,0 +1,80 @@
+# <<< spend ceiling seed
+
+# ── 9a2. Lane spend push for Mission Control (BH-5526 C4) ───────────────────
+# Once per UTC day, after the spend alerts block above wrote today's p99 table,
+# bin/spend-lane-push.sh writes one D1 `ledgers` row per lane (kind spend_p99)
+# with its p99 and its alert line at SPEND_ALERT_P99_MULT x p99, the line the
+# spend alert judges. GET /api/metrics/lane-spend reads the rows for /costs.
+# The marker lane-pushed-<day> is written only on rc 0, so a partial failure
+# pushes again next tick (an upsert); a failed day raises one
+# spendlanepush:fleet alert. Nothing is refused or held by this block.
+# >>> spend lane push
+SP_DAY=$(date -u -d "@$NOW" +%Y%m%d)
+SP_BASE="$H/state/spend-alerts/baseline-$SP_DAY.tsv"
+SP_MARK="$H/state/spend-alerts/lane-pushed-$SP_DAY"
+if [ -f "$SP_BASE" ] && [ ! -f "$SP_MARK" ]; then
+  SP_MULT=$(sa_knob SPEND_ALERT_P99_MULT 1.5)
+  SP_REG=""
+  # shellcheck source=bin/lib/lanes-registry.sh
+  if [ -r "$H/bin/lib/lanes-registry.sh" ] && . "$H/bin/lib/lanes-registry.sh" 2>/dev/null; then
+    SP_REG=$(lanes_json_path "$H" 2>/dev/null) || SP_REG=""
+  fi
+  [ -n "$SP_REG" ] || SP_REG="$H/catalog/lanes.json"
+  SP_BIN="$(dirname "$0")/spend-lane-push.sh"; [ -x "$SP_BIN" ] || SP_BIN="$H/bin/spend-lane-push.sh"
+  SP_RC=0
+  SP_OUT=$("$SP_BIN" --baseline "$SP_BASE" --day "$SP_DAY" --mult "$SP_MULT" --registry "$SP_REG" 2>&1) || SP_RC=$?
+  while IFS= read -r _SPL; do
+    [ -n "$_SPL" ] && echo "$(STAMP) spend lane push: $_SPL" >> "$H/logs/pipeline-health.log"
+  done <<< "$SP_OUT"
+  if [ "$SP_RC" = 0 ]; then
+    for _SPF in "$H"/state/spend-alerts/lane-pushed-*; do
+      [ -f "$_SPF" ] && [ "$_SPF" != "$SP_MARK" ] && rm -f "$_SPF"
+    done
+    touch "$SP_MARK"
+  else
+    _SPE=$(grep -m1 '^error ' <<<"$SP_OUT" || true)
+    [ -n "$_SPE" ] || _SPE=$(grep -m1 . <<<"$SP_OUT" || true)
+    alert 86400 "spendlanepush:fleet" "the lane spend table for Mission Control was not pushed today: ${_SPE:-pusher rc $SP_RC}. /costs LANE SPEND shows no alert line for the lanes it missed; nothing is refused or held."
+  fi
+fi
+# <<< spend lane push
+
+# ── 9b. The cost rollup's own liveness ──────────────────────────────────────
+# bin/cost-rollup.sh is the ONLY writer of state/cost/, and every dollar figure
+# on every screen reads what it wrote. It logs one line per run into
+# logs/agent-rules.log and nothing has ever read it, so "the hourly refresh
+# stopped" was only discoverable by stat-ing the files — which someone did on
+# 2026-09-15, read a LOCAL 10:50 mtime as 10:50Z, and reported a five-hour stall
+# in a lane that had run 28 minutes earlier. Both halves of that are fixed here:
+# the rollup records an unambiguously-UTC last-success, and this pages when it
+# ages out.
+#
+# THE STAMP IS A ROW (BH-4158): ledgers cost-rollup/last-success, detail = the
+# ISO-Z time. The time used is the NEWEST of that row, a legacy
+# state/cost/last-success a box may still carry, and summary.json's mtime, which
+# the rollup rewrites on every successful run and pointedly does NOT rewrite when
+# its python block dies. A ledger that cannot be read is neither stale nor
+# absent: it just stops contributing, and ROLL_SRC says so. Neither file present
+# means there is no rollup here to watch, and then the ledger is not asked.
+#
+# RESOLVES ITSELF. The retraction epilogue only covers namespaces whose checks
+# run every tick and this one does, but it is kept out of RETRACT_NS and closed
+# locally instead: ten lanes are editing this file today and a shared-line edit
+# is a conflict nobody needs.
+# >>> cost rollup liveness
+ROLL_INT="${COST_ROLLUP_INTERVAL_S:-3600}"
+ROLL_MAX=$(( ROLL_INT * ${COST_ROLLUP_STALE_MULT:-2} ))
+ROLL_TS=""; ROLL_SRC=""
+if [ -f "$H/state/cost/summary.json" ] || [ -s "$H/state/cost/last-success" ]; then
+  ROLL_NOTE=""
+  roll_take() { # roll_take <epoch> <source> — keep the newer
+    case "$1" in ''|*[!0-9]*) return 0 ;; esac
+    if [ -z "$ROLL_TS" ] || [ "$1" -gt "$ROLL_TS" ]; then ROLL_TS="$1"; ROLL_SRC="$2"; fi
+  }
+  if command -v job_ledger_row >/dev/null 2>&1; then
+    ROLL_ROW=$(job_ledger_row cost-rollup last-success); ROLL_RC=$?
+  else
+    ROLL_ROW=""; ROLL_RC=1
+  fi
+  case "$ROLL_RC" in
+    0) ROLL_D=$(printf '%s' "$ROLL_ROW" | jq -r '.detail // empty' 2>/dev/null)

@@ -1833,7 +1833,8 @@ fi
 # head carries one row per failing test, so a repo with a chatty suite would
 # otherwise read as flakier than a repo with a quiet one purely on reporter
 # verbosity. 7d, hourly, DB-only — no GitHub call, because bin/flaky-detect.sh
-# already paid for that scan.
+# already paid for that scan. Playwright test rows (workflow `playwright:`,
+# bin/lib/flaky-e2e.sh) are another unit and are skipped here.
 # >>> flake rate (tests/pipeline-health-flake-rate-test.sh runs this block)
 FR_STAMP="$H/state/flake-rate.stamp"
 if [ $(( NOW - $(cat "$FR_STAMP" 2>/dev/null || echo 0) )) -ge "${FLAKERATE_EVERY:-3600}" ]; then
@@ -1841,7 +1842,7 @@ if [ $(( NOW - $(cat "$FR_STAMP" 2>/dev/null || echo 0) )) -ge "${FLAKERATE_EVER
   if command -v metric_flakes_list >/dev/null 2>&1; then
     FR_SINCE=$(date -u -d "@$(( NOW - 7 * 86400 ))" +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)
     FR_LINE=$(metric_flakes_list 2000 "" "$FR_SINCE" 2>/dev/null | awk -F'\t' -v s="$FR_SINCE" '
-      $1>=s && $2!="" && $6!="" {
+      $1>=s && $2!="" && $6!="" && $3 !~ /^playwright:/ {
         k=$2 SUBSEP $3 SUBSEP $5
         if (k in seen) { if ($6=="flake" && !(k in fl)) { fl[k]=1; f[$2]++ } ; next }
         seen[k]=1; t[$2]++

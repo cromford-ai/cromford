@@ -95,7 +95,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HERE/lib/std/log.sh"
 say()   { echo "grok-envelope-probe: $*"; }
 stop()  { # stop <rc> <what happened> <next step> — the one ALERTS line, then exit
   mkdir -p "$(dirname "$ALERTS")" 2>/dev/null

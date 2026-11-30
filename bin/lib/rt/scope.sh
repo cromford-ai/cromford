@@ -88,6 +88,15 @@ for _RTS_P in "$(dirname "${BASH_SOURCE[0]}")/../inapp-deps.sh" ${_RTS_R:+"$_RTS
   [ -r "$_RTS_P" ] && { . "$_RTS_P"; break; }
 done
 unset _RTS_P
+# BH-10280: the ready re-offer. bin/triage-gate.sh's step 1g answers `RUN
+# ready-unbuilt` on state/ready-reoffer/<p>/keys.tsv; inapp_released_lines
+# appends rro_take_lines. No lib = no line.
+# shellcheck source=bin/lib/ready-reoffer.sh
+for _RTS_P in "$(dirname "${BASH_SOURCE[0]}")/../ready-reoffer.sh" ${_RTS_R:+"$_RTS_R/bin/lib/ready-reoffer.sh"}; do
+  # shellcheck source=/dev/null
+  [ -r "$_RTS_P" ] && { . "$_RTS_P"; break; }
+done
+unset _RTS_P
 # BH-10303: the in-app advance skip (tas_run). No lib = both lanes run on every
 # call, exactly as before. tick_step is bin/lib/tick-steps.sh's mark, sourced by
 # bin/lib/rt/gate.sh; a caller that sources this file alone gets the no-op.
@@ -107,7 +116,7 @@ command -v rq_lines >/dev/null 2>&1 || rq_lines() {
 }
 
 inapp_released_lines() {
-  local bp old new cap out closed sc gr idl
+  local bp old new cap out closed sc gr idl rro
   # A Jira or Linear project has no in-app board, whatever column 4 says.
   _rts_trk_kind; [ -z "$_RTS_TK" ] || return 0
   bp=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" board_prefix 2>/dev/null) || bp=""
@@ -189,6 +198,12 @@ inapp_released_lines() {
   declare -F inapp_deps_take_lines >/dev/null 2>&1 && [ "$(inapp_deps_on "$HARNESS")" = 1 ] && {
     idl=$(inapp_deps_take_lines "$HARNESS" "$PROJECT" 2>/dev/null) || idl=""
     [ -n "$idl" ] && printf '%s\n' "$idl"
+  }
+  # BH-10280: ready tickets nothing ever built (bin/lib/ready-reoffer.sh).
+  # Prints only on a `ready-unbuilt` tick; on any other tick keys.tsv stays.
+  declare -F rro_take_lines >/dev/null 2>&1 && {
+    rro=$(rro_take_lines "$HARNESS" "$PROJECT" 2>/dev/null) || rro=""
+    [ -n "$rro" ] && printf '%s\n' "$rro"
   }
   return 0
 }
@@ -375,7 +390,7 @@ fi
 tick_step overlap_schedule  # BH-10303 TICK-STEPS boundary (bin/lib/tick-steps.sh)
 
 case "$GATE_REASON" in
-  board-changed|event-wake|split-ready|gate-reoffer|inapp-deps-ready)
+  board-changed|event-wake|split-ready|gate-reoffer|inapp-deps-ready|ready-unbuilt)
     # EVENT-WAKE IS A BOARD TICK (2026-09-14). bin/triage-gate.sh answers `RUN
     # event-wake` for a webhook delivery (docs/EVENTS.md §2) and returns BEFORE
     # its own board diff, so this arm used to skip it entirely: the default
@@ -389,9 +404,10 @@ case "$GATE_REASON" in
     # full SOP, which is what it did before this line existed.
     SCOPE_TRY=1
     # split-ready (BH-1655), gate-reoffer (BH-3829) and inapp-deps-ready
-    # (BH-3946) return from the gate before its board diff too.
+    # (BH-3946) and ready-unbuilt (BH-10280) return from the gate before its
+    # board diff too.
     case "$GATE_REASON" in
-      event-wake|split-ready|gate-reoffer|inapp-deps-ready)
+      event-wake|split-ready|gate-reoffer|inapp-deps-ready|ready-unbuilt)
         "$HARNESS/bin/triage-gate.sh" "$PROJECT" --pending >/dev/null 2>&1 || SCOPE_TRY=0 ;;
     esac
     TICK_SCOPE=""; DIFF_RC=1

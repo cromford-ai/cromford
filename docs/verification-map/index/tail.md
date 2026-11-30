@@ -97,7 +97,10 @@ same merge guard (exit 4 when a side edited the workflow by hand). Its row sits
 just before the render-split rows, so they stay last. The merge conductor driver
 `bin/merge-conductor.sh` (BH-10226) is the sixth: it is rendered from
 `config/merge-conductor.d/` (`.txt` fragments cut at comment-block starts) by
-the same `bin/render-split.sh --write`, so the one command renders all three
+the same `bin/render-split.sh --write`. The pipeline-health lane
+`bin/pipeline-health.sh` (BH-10648) is the seventh: it is rendered from
+`config/pipeline-health.d/` (`.txt` fragments cut at comment-block starts) by
+the same `bin/render-split.sh --write`, so the one command renders all four
 render-split rows.
 
 **`worker/jobs/schema.sql` is NOT in git** (BH-6005). It is composed from
@@ -148,3 +151,4 @@ column.
 | `bin/lib/rb/plan.sh` | `bin/render-split.sh --write` | committed |
 | `bin/fly-pool.sh` | `bin/render-split.sh --write` | committed |
 | `bin/merge-conductor.sh` | `bin/render-split.sh --write` | committed |
+| `bin/pipeline-health.sh` | `bin/render-split.sh --write` | committed |

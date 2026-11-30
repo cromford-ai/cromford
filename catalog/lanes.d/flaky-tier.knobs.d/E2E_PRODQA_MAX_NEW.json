@@ -1,0 +1,8 @@
+{
+  "env": "E2E_PRODQA_MAX_NEW",
+  "read_in": "bin/lib/flaky-e2e.sh",
+  "type": "int",
+  "default": 5,
+  "zero_means": null,
+  "note": "BH-10652. bin/lib/flaky-e2e.sh fe_prodqa: more red Production QA pages than this in one run = no page ticket and one warn alert flaky-e2e-prodqa-mass:<slug> (an outage, not a page defect). Not a positive integer = the default, logged."
+}

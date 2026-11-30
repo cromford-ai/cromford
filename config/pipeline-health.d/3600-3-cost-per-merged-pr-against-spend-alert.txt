@@ -1,0 +1,62 @@
+  # 3. cost per merged PR against SPEND_ALERT_PERPR_MULT x the fleet median, held SPEND_ALERT_PERPR_HOLD_S
+  SA_SUM="$H/state/cost/summary.json"
+  if [ -s "$SA_SUM" ] && [ -x "$SA_BIN" ]; then
+    if SA_PP=$("$SA_BIN" perpr --summary "$SA_SUM" --state "$SA_DIR/perpr-over.tsv" --now "$NOW" \
+        --mult "$SA_PERPR_MULT" --min-prs "$SA_PERPR_MIN_PRS" --hold-s "$SA_PERPR_HOLD_S" 2>/dev/null); then
+      while IFS=$'\t' read -r _SAX _SAR _SAM _SARA _SAFO; do
+        [ -n "$_SAX" ] || continue
+        if [ "$_SAX" = noeval ]; then
+          echo "$(STAMP) spend alerts: cost per merged PR not judged: $_SAM ($_SAR eligible)" >> "$H/logs/pipeline-health.log"
+          continue
+        fi
+        alert 86400 "spendperpr:$_SAX" "$_SAX costs \$$_SAR per merged PR over 7d, ${_SARA}x the fleet median of \$$_SAM, above ${SA_PERPR_MULT}x since $(date -u -d "@$_SAFO" '+%Y-%m-%d %H:%MZ'). This is an alert only: nothing is refused or held. Numbers: state/cost/summary.json .projects[\"$_SAX\"]."
+      done <<< "$SA_PP"
+    else
+      echo "$(STAMP) spend alerts: bin/spend-alerts.sh perpr could not read state/cost/summary.json; cost per merged PR not judged" >> "$H/logs/pipeline-health.log"
+    fi
+  fi
+fi
+# <<< spend alerts
+
+# ── 9a. Runaway spend ceiling seed (BH-5526 C3) ─────────────────────────────
+# Once per UTC day, after the spend alerts block above wrote today's p99 table,
+# bin/spend-ceiling-seed.sh writes `spend.ceiling.<lane>.day_usd` at
+# SPEND_CEILING_P99_MULT x p99 for each lane with SPEND_CEILING_MIN_DAYS (7 at
+# least) days of data. Insert-if-absent: a row that exists is never rewritten.
+# bin/lib/llm-gate.sh reads the rows. The marker ceiling-seeded-<day> is written
+# only on rc 0, so a partial failure retries next tick (written rows are kept).
+# >>> spend ceiling seed
+SC_SEED=$(sa_knob SPEND_CEILING_SEED 1)
+if [ "$SC_SEED" = 1 ]; then
+  SC_DAY=$(date -u -d "@$NOW" +%Y%m%d)
+  SC_BASE="$H/state/spend-alerts/baseline-$SC_DAY.tsv"
+  SC_MARK="$H/state/spend-alerts/ceiling-seeded-$SC_DAY"
+  if [ -f "$SC_BASE" ] && [ ! -f "$SC_MARK" ]; then
+    SC_MULT=$(sa_knob SPEND_CEILING_P99_MULT 3)
+    SC_MIN=$(sa_knob SPEND_CEILING_MIN_DAYS 7)
+    # The 7-day floor is the ticket's rule: no row lowers it.
+    awk -v d="$SC_MIN" 'BEGIN{exit !(d+0 >= 7)}' || SC_MIN=7
+    SC_REG=""
+    # shellcheck source=bin/lib/lanes-registry.sh
+    if [ -r "$H/bin/lib/lanes-registry.sh" ] && . "$H/bin/lib/lanes-registry.sh" 2>/dev/null; then
+      SC_REG=$(lanes_json_path "$H" 2>/dev/null) || SC_REG=""
+    fi
+    [ -n "$SC_REG" ] || SC_REG="$H/catalog/lanes.json"
+    SC_BIN="$(dirname "$0")/spend-ceiling-seed.sh"; [ -x "$SC_BIN" ] || SC_BIN="$H/bin/spend-ceiling-seed.sh"
+    SC_RC=0
+    SC_OUT=$("$SC_BIN" --baseline "$SC_BASE" --mult "$SC_MULT" --min-days "$SC_MIN" --registry "$SC_REG" 2>&1) || SC_RC=$?
+    while IFS= read -r _SCL; do
+      [ -n "$_SCL" ] && echo "$(STAMP) spend ceiling seed: $_SCL" >> "$H/logs/pipeline-health.log"
+    done <<< "$SC_OUT"
+    if [ "$SC_RC" = 0 ]; then
+      for _SCF in "$H"/state/spend-alerts/ceiling-seeded-*; do
+        [ -f "$_SCF" ] && [ "$_SCF" != "$SC_MARK" ] && rm -f "$_SCF"
+      done
+      touch "$SC_MARK"
+    else
+      _SCE=$(grep -m1 '^error ' <<<"$SC_OUT" || true)
+      [ -n "$_SCE" ] || _SCE=$(grep -m1 . <<<"$SC_OUT" || true)
+      alert 86400 "spendceilingseed:fleet" "spend ceilings were not seeded today: ${_SCE:-seeder rc $SC_RC}. No lane lost a ceiling it had; lanes without a row have none."
+    fi
+  fi
+fi

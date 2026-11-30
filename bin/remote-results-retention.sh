@@ -89,7 +89,7 @@ NOW=${RR_NOW:-$(date +%s)}
 TCD="$H/state/remote-results-terminal"
 AUDIT="$H/logs/remote-results-retention.log"
 mkdir -p "$H/logs" 2>/dev/null
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$H/bin/lib/std/log.sh" 2>/dev/null || true
 
 # retain_project <json dir> — one project, one audit line. The project is the
 # directory's name. Reads the directory; writes only the cache, the logs and

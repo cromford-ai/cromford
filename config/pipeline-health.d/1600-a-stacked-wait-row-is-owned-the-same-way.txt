@@ -1,0 +1,60 @@
+  # A STACKED_WAIT row is owned the same way as QUEUED (Lane D): it is based on
+  # its parent's branch, CLEAN against THAT, and waits for the parent to merge;
+  # the conductor's own STACKED_WAIT TTL pages if the chain wedges. Only for
+  # THIS head (lead MINOR 3 on #2215): a row left from an older head must not
+  # hide a stall on the new one, so it is read after the head is.
+  awk -F'\t' -v u="$PR" -v h="$SPH" '$8==u && $2=="STACKED_WAIT" && $4==h{f=1} END{exit !f}' \
+    "$H/state/merge-conductor/pr-state.tsv" 2>/dev/null && continue
+  FIRST=$(awk -v pr="$PR" -v h="$SPH" '$1==pr && $2==h {print $3; exit}' "$CLEANSEEN")
+  if [ -z "$FIRST" ]; then
+    grep -vF "$PR " "$CLEANSEEN" > "$CLEANSEEN.tmp"; echo "$PR $SPH $NOW" >> "$CLEANSEEN.tmp"; mv -f "$CLEANSEEN.tmp" "$CLEANSEEN"
+    continue
+  fi
+  # THE BAR IS max(SWEEPSTALL_SECS, 2 x the conductor's own cadence) (review of
+  # #2215): a project whose conductor ticks every mc_tick_secs is not stalled
+  # until it has had two ticks to act.
+  SWBAR="${SWEEPSTALL_SECS:-600}"; case "$SWBAR" in ''|*[!0-9]*) SWBAR=600 ;; esac
+  # The project that owns this repo, through the registry reader (review round
+  # 2 of #2215), never a hand-rolled read of fleet.conf's column layout.
+  SWPROJ=""
+  for SWP in ${PROJECTS:-$("$H/bin/fleet-conf.sh" --projects 2>/dev/null)}; do
+    [ "$("$H/bin/fleet-conf.sh" "$SWP" repo 2>/dev/null)" = "$SSLUG" ] && { SWPROJ="$SWP"; break; }
+  done
+  if command -v lane_knob >/dev/null 2>&1; then SWTICK=$(lane_knob merge-conductor MC_TICK_SECS "$SWPROJ" 2>/dev/null)
+  else SWTICK=0; fi
+  case "$SWTICK" in ''|*[!0-9]*) SWTICK=0 ;; esac
+  [ $((2 * SWTICK)) -gt "$SWBAR" ] && SWBAR=$((2 * SWTICK))
+  [ $(( NOW - FIRST )) -ge "$SWBAR" ] || continue
+  # A READY ROW HELD ON THIS HEAD IS NOT A STALL (2026-09-27; see the header).
+  if [ "$SWST" = READY ]; then
+    # A READY row HELD on this head: a fresh ready-why note (refreshed every tick
+    # the arm holds it; the file name is mc_handoff_id's), or a MERGE_HELD /
+    # dependency-gate line naming this head.
+    SWNOTE="$H/state/merge-conductor/ready-why/${SWKEY//[^A-Za-z0-9._-]/_}"
+    # A tick is the conductor's cadence (SWTICK, read above through the
+    # registry), never under its 5-minute cron.
+    SWT="$SWTICK"; [ "$SWT" -ge 300 ] || SWT=300
+    SWN=${SWEEPSTALL_HOLD_TICKS:-3}; case "$SWN" in ''|*[!0-9]*) SWN=3 ;; esac
+    SWTS=""; SWNH=""; SWNK=""; SWNT=""
+    [ -r "$SWNOTE" ] && IFS=$'\t' read -r SWTS SWNH SWNK SWNT < "$SWNOTE"
+    case "$SWTS" in ''|*[!0-9]*) SWTS=0 ;; esac
+    if [ "$SWNH" = "$SWHEAD" ] && [ $(( NOW - SWTS )) -le $(( SWN * SWT )) ]; then continue; fi
+    grep -F "$SWKEY " "$H/logs/merge-conductor.log" 2>/dev/null | grep -F "${SWHEAD:0:8}" \
+      | grep -E "$SWKEY (MERGE_HELD|READY and HELD by the PR-dependency gate)" >/dev/null && continue
+    # Not held: the reason to quote is this head's note gone stale, or else
+    # the conductor's last line about the PR.
+    [ -n "$SWNT" ] && [ "$SWNH" = "$SWHEAD" ] && SWWHY="$SWNT (ready-why note, $(( (NOW - SWTS) / 60 ))m old, head ${SWNH:0:8})"
+  fi
+  # THE CONDUCTOR'S OWN WORD FIRST (Lane D, 2026-09-24). The sweep's cron line is
+  # gone (BH-1388), so merge-sweep.log says nothing about any PR and every stall
+  # read "sweep never logged this PR — the silent-skip shape", including PRs the
+  # conductor had a named reason for. Its row (state since reason) and its last
+  # log line about the PR are the reason; NO row is the silent-skip shape.
+  CROW=$(awk -F'\t' -v u="$PR" '$8==u' "$H/state/merge-conductor/pr-state.tsv" 2>/dev/null | tail -1); CST=""
+  if [ -n "$CROW" ]; then
+    IFS=$'\t' read -r _ CST CSINCE _ _ _ CWHY _ <<<"$CROW"
+    CWORD="conductor row ${CST:-?} since ${CSINCE:-?} (${CWHY:--})"
+  else
+    CWORD="no conductor row for this PR — the silent-skip shape"
+  fi
+  CLINE=$(tail -c 4000000 "$H/logs/merge-conductor.log" 2>/dev/null | grep -F "$SSLUG#${PR##*/} " | tail -1)

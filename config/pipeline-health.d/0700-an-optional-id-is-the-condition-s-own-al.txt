@@ -1,0 +1,62 @@
+# An optional <id> is the condition's own alerts id (BH-4053): the helper keys
+# the console row on it, and past the cap the alias carries the re-beat there.
+alert_emit() { # alert_emit <text> [id] — one alert line, through the helper up to the cap
+  ALQ_N=$((ALQ_N + 1))
+  # Off the hub (BH-6892) every line is a POST to /api/alert-lines through the
+  # helper, past the cap too: a machine's ALERTS.log is read by nobody, and the
+  # hub's replay (bin/lib/alert-line-remote.sh alr_apply) notes the row there.
+  if [ -n "${LANE_RUN_ID:-}" ]; then
+    if [ -n "${2:-}" ]; then
+      HARNESS="$H" "$H/bin/alert-line.sh" --id "$2" --project "${PH_PROJECT:-}" "$1"
+    else
+      HARNESS="$H" "$H/bin/alert-line.sh" --project "${PH_PROJECT:-}" "$1"
+    fi
+    return 0
+  fi
+  if [ "$ALQ_N" -le "$ALQ_MAX" ]; then
+    if [ -n "${2:-}" ]; then
+      HARNESS="$H" "$H/bin/alert-line.sh" --id "$2" "$1"
+    else
+      HARNESS="$H" "$H/bin/alert-line.sh" "$1"
+    fi
+  else
+    # alert-writer overflow (BH-2364): past ALERT_LINE_TICK_MAX this tick the line rides the poll-commands re-beat, as before
+    echo "$(STAMP) $1" >> "$H/logs/ALERTS.log"
+    if [ -n "${2:-}" ]; then
+      ( HARNESS="$H"; . "$H/bin/lib/alert-state.sh" && alert_state_alias "$(STAMP) $1" "$2" ) 2>/dev/null || true
+    fi
+  fi
+}
+# <<< alert emit cap
+
+alert() { # alert <ttl-secs> <key> <line>
+  local ttl=$1 key=$2 line=$3 last aid
+  echo "$key" >> "$FIRED"
+  # Project runs share this file (BH-5941): read, compare and write under one
+  # short lock. A wait that expires goes on: a lost stamp re-pages, silence hides.
+  { flock -w 5 7 2>/dev/null
+    last=$(jq -r --arg k "$key" '.[$k] // 0' "$DEDUP")
+    [ $(( NOW - last )) -lt "$ttl" ] && return 0
+    jq --arg k "$key" --argjson t "$NOW" --argjson keep "${PH_DEDUP_KEEP_S:-0}" \
+      '.[$k]=$t | if $keep > 0 then with_entries(select((.value | type) == "number" and .value >= $t - $keep)) else . end' \
+      "$DEDUP" > "$DEDUP.tmp.$$" && mv "$DEDUP.tmp.$$" "$DEDUP"
+  } 7>"${DEDUP_LOCK:-$DEDUP.lock}"
+  # One console row per condition (BH-4053): the row is keyed on ph-<key>, so a
+  # changed PR list refreshes the row instead of opening one. Folded here, not
+  # only in alert-line.sh, so alertid, akey and alias are the same string.
+  aid="ph-$(printf '%s' "$key" | tr -c 'A-Za-z0-9_.-' '_' | cut -c1-117)"
+  alert_emit "[pipeline-health] $line" "$aid"
+  # Own log as well as ALERTS: this lane's findings were only ever readable by
+  # grepping them back out of the fleet-wide alert stream, so Mission Control's
+  # pipeline pane had no file to read (bin/fetch-log.sh which=pipeline).
+  echo "$(STAMP) $line" >> "$H/logs/pipeline-health.log"
+  # alertid too (BH-4054): without it this beat is keyed from its text, and a
+  # collapse rule (BH-3997's ph-awaitmerge) outranks the alias, so it opened a
+  # second row the epilogue's ph-<key> retraction never closes.
+  # Off the hub (BH-6892) there is no beat: the hub's replay of the line above
+  # carries the same ph-<key> id to the same console row.
+  [ -n "${LANE_RUN_ID:-}" ] && return 0
+  "$H/bin/beat.sh" "$(jq -nc --arg akey "health:$key" --arg id "$aid" --arg l "[pipeline-health] $line" \
+    '{kind:"fleet_alert",project:"fleet",akey:$akey,alertid:$id,line:$l}')" >/dev/null 2>&1 || true
+}
+

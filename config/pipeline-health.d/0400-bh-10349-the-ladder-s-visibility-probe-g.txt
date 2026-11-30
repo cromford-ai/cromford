@@ -1,0 +1,72 @@
+# BH-10349: the ladder's visibility probe (`gh api repos/<slug> -q .id`, about
+# 130 an hour from this lane: one per project run) answers from the repo-meta
+# memo until a push or repository wake for the repo (or REPO_META_BACKSTOP_S),
+# as in the five lanes of BH-10218. The App token is still minted for each
+# run; only the visibility GET is memoed. Only with the snapshot on: the memo's
+# change mark reads the wake mirror under state/pr-snapshot, and PR_SNAPSHOT=0
+# means this lane writes nothing there. Fail-open.
+if [ "${HPL_SNAPSHOT:-}" = 1 ]; then
+  { [ -r "$H/bin/lib/repo-meta.sh" ] && . "$H/bin/lib/repo-meta.sh" && repo_meta_arm; } 2>/dev/null || :
+fi
+# BH-9938: with the prr-shadow seam loaded, both helpers read through
+# prr_read pipeline-health (keys <slug>#open and <slug>#open:<max>); the record
+# window is PH_OPEN_CAP for ph_open_list and <max> for ph_open_rows. Without it,
+# the inline body below is the read.
+ph_open_list() { # ph_open_list <slug> — the raw REST open-PR rows on stdout; rc is the read's
+  local f rc=0
+  if command -v prr_read >/dev/null 2>&1 && command -v ph_prr >/dev/null 2>&1; then
+    ph_prr "$1#open" open "$1" "${PH_OPEN_CAP:-100}" list; return
+  fi
+  if [ "${HPL_SNAPSHOT:-}" != 1 ]; then gh api "repos/$1/pulls?state=open&per_page=100"; return; fi
+  f=$(mktemp "${TMPDIR:-/tmp}/ph-open.XXXXXX") || return 75
+  prs_open_list "$1" "$f" || rc=$?
+  [ "$rc" = 0 ] && cat "$f"
+  rm -f "$f"
+  return "$rc"
+}
+ph_open_rows() { # ph_open_rows <slug> <max> — the first <max> open-PR rows, gh_rest_pr_list_all's shape; rc is the read's
+  local f rc=0
+  if command -v prr_read >/dev/null 2>&1 && command -v ph_prr >/dev/null 2>&1; then
+    ph_prr "$1#open:$2" open "$1" "$2" rows; return
+  fi
+  if [ "${HPL_SNAPSHOT:-}" != 1 ]; then gh_rest_pr_list_all "$1" open "$2"; return; fi
+  f=$(mktemp "${TMPDIR:-/tmp}/ph-open.XXXXXX") || return 75
+  prs_open_list "$1" "$f" || rc=$?
+  [ "$rc" = 0 ] && { jq -c --argjson m "$2" '.[:$m]' "$f" || rc=75; }
+  rm -f "$f"
+  return "$rc"
+}
+# <<< open list
+
+# >>> run mode (BH-5941)
+# all       no arguments: every section, one process (an operator's run)
+# fleet     --dispatch, after the dispatch: the fleet sections only
+# project   --project <p>: the per-project sections for <p> only
+# sections  --sections <csv>: the named PR checks (BH-4055)
+mkdir -p "$H/logs" "$H/locks"
+PROJECTS=$(awk '$1!~/^#/ && NF>=2 {print $1}' "$H/fleet.conf" 2>/dev/null | grep -vE "redirect" || true)
+PH_MODE=all
+if [ -n "$PH_PROJECT_SET" ]; then
+  case "$PH_PROJECT" in
+    ''|.*|*[!A-Za-z0-9._-]*) PH_NOTP=1 ;;
+    *) case $'\n'"$PROJECTS"$'\n' in *$'\n'"$PH_PROJECT"$'\n'*) PH_NOTP=0 ;; *) PH_NOTP=1 ;; esac ;;
+  esac
+  if [ "$PH_NOTP" = 1 ]; then
+    echo "$(STAMP) --project '$PH_PROJECT' is not a project in fleet.conf — no run" >> "$H/logs/pipeline-health.log"
+    exit 2
+  fi
+  # The runner (bin/project-lane-run.sh) already holds the project lock on
+  # PL_LOCK_FD. A run started by hand takes the same lock, so a hand run and a
+  # dispatched run of one project never overlap.
+  if [ "${PL_LANE:-}" = pipeline-health ] && [ "${PL_PROJECT:-}" = "$PH_PROJECT" ] \
+     && [ -n "${PL_LOCK_FD:-}" ] && { : >&"$PL_LOCK_FD"; } 2>/dev/null; then
+    :
+  elif command -v pl_lock_take >/dev/null 2>&1; then
+    pl_lock_take pipeline-health "$PH_PROJECT" 9 || {
+      echo "$(STAMP) pipeline-health: a run of $PH_PROJECT is still live (locks/pipeline-health-$PH_PROJECT.lock held) — exiting"; exit 0; }
+  else
+    exec 9>"$H/locks/pipeline-health-$PH_PROJECT.lock"
+    flock -n 9 || {
+      echo "$(STAMP) pipeline-health: a run of $PH_PROJECT is still live (locks/pipeline-health-$PH_PROJECT.lock held) — exiting"; exit 0; }
+  fi
+  PH_MODE=project; PROJECTS="$PH_PROJECT"

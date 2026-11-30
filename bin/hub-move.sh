@@ -141,7 +141,7 @@ TARGET_JSON="$STATE/target.json"
 STEPS="$STATE/steps.tsv"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new)
 
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$SELF_DIR/lib/std/log.sh" || exit 2
 now_s() { printf '%s\n' "${HUB_MOVE_NOW:-$(date +%s)}"; }
 say() { echo "$(STAMP) [hub-move] $*"; }
 usage() { sed -n '6,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }

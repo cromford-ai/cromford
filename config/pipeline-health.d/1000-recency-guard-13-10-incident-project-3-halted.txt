@@ -1,0 +1,61 @@
+  # Recency guard (13:10 incident: project-3 halted on refusals 17h old — the last-2
+  # window must be CURRENT evidence, not history the deploy already answered).
+  NEWEST_REF=$(grep -E "\[pool/$P\] reaped.*BUILD_REFUSED" "$H/logs/fly-pool.log" 2>/dev/null | grep -vE "SKIP_CLOSED|SKIP_ACTOR" | tail -1 | awk '{print $1" "$2}' | tr -d Z)
+  REF_AGE=999999
+  [ -n "$NEWEST_REF" ] && REF_AGE=$(( NOW - $(date -u -d "$NEWEST_REF" +%s 2>/dev/null || echo 0) ))
+  if [ "${LASTTWO:-0}" -ge 2 ] && [ "$REF_AGE" -lt 3600 ] && [ ! -f "$H/flags/pool-halt-$P" ]; then
+    touch "$H/flags/pool-halt-$P"
+    # The row follows the file (BH-1373), only with the routing_rows knob on.
+    # Builder and app are read from the files, which are still the routing.
+    if command -v routing_set >/dev/null 2>&1 && routing_rows_on 2>/dev/null; then
+      _rb=local; flag_file_on builder-fly "$P" && { _rb=fly1; flag_file_on fly-pool "$P" && _rb=pool; }
+      routing_set "$P" "$_rb" "$(cat "$H/flags/fly-pool-app-$P" 2>/dev/null)" 1 >/dev/null 2>&1 \
+        || echo "$(STAMP) [pipeline-health] $P: pool halt written to flags/ but the routing row PUT failed. The file halt stands; the row still says halted=0 until the next successful write" >> "$H/logs/pipeline-health.log"
+    fi
+    alert 60 "poolhalt:$P" "$P: 2 consecutive pool builds REFUSED at the context gate — SPAWNS HALTED (flags/pool-halt-$P). A harness deploy clears it; each refused spawn costs ~10min of performance-8x."
+  fi
+done
+# <<< pool refusal halt
+
+# ── 4. Un-commented results >60m: built work whose close-out never happened ──
+# There is a ceiling as well as a floor (2026-09-15). This check had only the
+# >1h floor and never asked whether the ticket was already over, so a July
+# record was "owed a close-out" for eternity: 398 project-1 records with the
+# oldest at 652h, re-paging every time N drifted because N is in the alert key.
+# Two subtractions now come first, and both are RECORDED rather than silent:
+#   terminal — the PR merged, or closed unmerged, or the dir is SUPERSEDED
+#              (bin/lib/closeout-terminal.sh, one function shared with
+#              bin/sweep-stale-builds.sh so the two lanes agree)
+#   aged out — the RESULT is older than CLOSEOUT_AGE_OUT_H (default 168h);
+#              the dir goes into state/closeout-aged-out.tsv once, forever
+# Aged-out dirs never hit the network — 800 records x 2 HTTP calls every ten
+# minutes is exactly the spend this is here to stop — so only sub-week records
+# without a close-out are ever looked up.
+# >>> no board close-out (tests/pipeline-health-closeout-ageout-test.sh runs this block)
+CLOSEOUT_TSV="$H/state/closeout-aged-out.tsv"
+CLOSEOUT_LOCK="$CLOSEOUT_TSV.lock"   # the lock the @rows apply takes (BH-6892)
+CLOSEOUT_AGE_S=$(closeout_age_out_s 2>/dev/null) || CLOSEOUT_AGE_S=604800
+CO_EU_RE='^PR_CREATED *(\||$)'
+for P in $PROJECTS; do
+  N=0; NAGED=0; NTERM=0; OLDEST=""
+  # The skip set (BH-5941, bin/lib/closeout-terminal.sh): a dir already aged out
+  # with this RESULT mtime is counted and not read again. No lib, no skip.
+  CO_SKIP_ON=0
+  if type closeout_skip_load >/dev/null 2>&1; then
+    CO_SKIP_ON=1; CO_SKIP_F=$(closeout_skip_file "$H" "$P")
+    closeout_skip_load "$CO_SKIP_F"
+    closeout_mtimes "$H"/builds/$P-*/RESULT "$H"/builds/pool-$P-*/RESULT
+  fi
+  for D in "$H"/builds/$P-* "$H"/builds/pool-$P-*; do
+    [ -f "$D/RELAYED" ] && continue   # custody moved to the owning box's copy
+    # A DEFERRAL OWES NOBODY A CLOSE-OUT (2026-09-11). bin/fly-pool.sh keeps the
+    # build dir of a machine that stood down (a refused claim, a busy slot) for
+    # audit and re-queues the ticket instead of relaying a result — so that dir
+    # has a RESULT, will never have a COMMENTED, and without this it would page
+    # here every hour for a build that never ran. The sentinel is the primary
+    # test; the RESULT head covers dirs written before the sentinel existed.
+    [ -f "$D/DEFERRED" ] && continue
+    if [ "$CO_SKIP_ON" = 1 ] && [ ! -f "$D/COMMENTED" ] \
+       && closeout_skip_hit "${D##*/}" "$NOW" "$CLOSEOUT_AGE_S" >/dev/null; then
+      NAGED=$((NAGED+1)); continue
+    fi

@@ -1,0 +1,66 @@
+  # <<< cb halt
+  CSUM="$H/state/cost/summary.json"
+
+  # ---- A. the RATE ---------------------------------------------------------
+  if [ -s "$CSUM" ] && type cost_budget_for >/dev/null 2>&1; then
+    CB_UNSEEN=""; CB_THIN=""; CB_SEEN=""
+    while IFS=$'\t' read -r RP RS24 RN24 RS7 RN7 RSTAT; do
+      [ -n "$RP" ] || continue
+      read -r RBUD RMIN <<<"$(cost_budget_for "$RP")"
+      # 24h first — it is the window the budget is written for. 7d is the
+      # fallback for a project that ships a few PRs a week, where a 24h count
+      # is noise; both are compared against the same $/PR number because a unit
+      # price does not change with the length of the window you measure it over.
+      RWIN=""; RSPEND=0; RPRS=0
+      if [ "${RN24:-null}" != null ] && [ "${RN24:-0}" -ge "$RMIN" ] 2>/dev/null; then
+        RWIN=24h; RSPEND="$RS24"; RPRS="$RN24"
+      elif [ "${RN7:-null}" != null ] && [ "${RN7:-0}" -ge "$RMIN" ] 2>/dev/null; then
+        RWIN=7d; RSPEND="$RS7"; RPRS="$RN7"
+      fi
+      if [ -z "$RWIN" ]; then
+        CB_SEEN="${CB_SEEN:+$CB_SEEN; }$RP n/e"
+        # Two different silences, kept apart: a repo nobody can count, and a
+        # repo that simply did not ship enough PRs to divide by.
+        if [ "$RSTAT" = unknown ]; then
+          CB_UNSEEN="${CB_UNSEEN:+$CB_UNSEEN, }$RP"
+        elif awk -v v="${RS24:-0}" 'BEGIN{ exit !(v+0 > 0) }'; then
+          CB_THIN="${CB_THIN:+$CB_THIN, }$RP (${RN24:-0} merged/24h, ${RN7:-0}/7d, needs $RMIN; \$${RS24} spent)"
+        fi
+        continue
+      fi
+      RRATE=$(awk -v s="$RSPEND" -v n="$RPRS" 'BEGIN{ printf "%.2f", (n>0)? s/n : 0 }')
+      if ! awk -v r="$RRATE" -v b="$RBUD" 'BEGIN{ exit !(r+0 >= b+0) }'; then
+        CB_SEEN="${CB_SEEN:+$CB_SEEN; }$RP \$$RRATE/PR $RWIN vs \$$RBUD/PR ok"
+        continue
+      fi
+      CB_SEEN="${CB_SEEN:+$CB_SEEN; }$RP \$$RRATE/PR $RWIN vs \$$RBUD/PR TRIP"
+      RTOP=$(jq -r --arg p "$RP" --arg w "$RWIN" \
+        '(.projects[$p]["stages_" + $w] // .projects[$p].stages_7d // {})
+         | to_entries | sort_by(-.value) | .[0:3]
+         | map("\(.key) $\(.value)") | join(", ")' "$CSUM" 2>/dev/null)
+      alert 86400 "costrate:$RP" \
+        "$RP is costing \$$RRATE per merged PR over $RWIN (\$$RSPEND delivery spend / $RPRS merged PRs) against a budget of \$$RBUD/PR. Top stages: ${RTOP:-none recorded}. This is a RATE, not a total — a busy day does not trip it, work getting more expensive does. Budget: $(cost_budget_source). Numbers: state/cost/summary.json .projects[\"$RP\"]."
+      # The halt is a 2x call on the RATE: a project paying double the unit
+      # price for every PR is the shape that justifies holding its new builds,
+      # and "spent twice a daily number" never was. ON by default since K1
+      # (cb_halt). It stops no work already in progress (BH-5526).
+      RMULT=$(cb_knob COST_AUTOHALT_MULTIPLE 2)
+      if awk -v r="$RRATE" -v b="$RBUD" -v m="$RMULT" 'BEGIN{ exit !(r+0 >= m*b) }'; then
+        cb_halt "$RP" "\$$RRATE/PR over $RWIN (cost autohalt)"
+        CB_SEEN="$CB_SEEN halt=$CB_HALT"
+        case "$CB_HALT" in
+          done) cb_page 86400 "costhalt:$RP" \
+            "$RP at ${RMULT}x its \$$RBUD/PR budget (\$$RRATE/PR over $RWIN) — NEW BUILDS HELD at ticket start (flags/$CB_HOLD_PREFIX$RP). Merges, reviews, migration applies and builds already running continue. The autohalt is on by default — kill switch flags/cost-autohalt-off or the settings row lane.pipeline-health.cost_autohalt=0. ${CB_RESUME_HOW//@P@/$RP}; the breaker will not hold it again for ${CB_REARM_S}s." "$RP" ;;
+          fail) cb_page 3600 "costhaltfail:$RP" \
+            "$RP at ${RMULT}x its \$$RBUD/PR budget (\$$RRATE/PR over $RWIN) but the hold row could not be written (no jobs client here, or the worker refused the PUT) — hold it by hand: flag_set $CB_HOLD_PREFIX$RP on, or pause it from the console (pause_board)" "$RP" ;;
+        esac
+      fi
+    done <<EOF
+$(jq -r '.projects | to_entries[] | select(.key != "other")
+         | [ .key,
+             ((.value.delivery_cost_24h // .value.cost_24h // 0) | tostring),
+             ((.value.merged_prs_24h // "null") | tostring),
+             (((.value.cost_7d // 0) - (.value.product_7d // 0)) * 100 | round / 100 | tostring),
+             ((.value.merged_prs_7d // "null") | tostring),
+             (.value.merged_prs_status // "ok") ] | @tsv' "$CSUM" 2>/dev/null)
+EOF

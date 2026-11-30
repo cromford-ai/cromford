@@ -1,0 +1,10 @@
+{
+  "libs": [
+    {
+      "id": "round-escalate",
+      "file": "bin/lib/round-escalate.sh",
+      "note": "BH-10646. From build round ROUND_ESCALATE_AT the PLAN stage (config/rb-plan.d/1350 and 1550, rendered into bin/lib/rb/plan.sh) carries every earlier round's result, verdict, [BLOCK ...] findings and red suites into the plan prompt, asks the planner for a ROUND-ESCALATE: replan|split|same line, runs EXECUTE and FIX on the build.escalated model route, and sends one warn alert per ticket per round. re_knobs calls lib_env_apply round-escalate in a subshell, so a fail-closed exit never reaches the build. The rule never stops a build. Note: docs/notes/2026-11-28-BH-10646-round-escalate.md.",
+      "knobs": []
+    }
+  ]
+}

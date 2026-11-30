@@ -1,0 +1,8 @@
+{
+  "env": "E2E_FLAKE_MAX_RUNS",
+  "read_in": "bin/lib/flaky-e2e.sh",
+  "type": "int",
+  "default": 400,
+  "zero_means": null,
+  "note": "BH-10652. bin/flaky-detect.sh (bin/lib/flaky-e2e.sh fe_detect): the most unread E2E runs whose record artifacts are read per project per tick, newest first. The rest stay unread for the next tick and the log line says capped=N. Not a positive integer = the default, logged."
+}

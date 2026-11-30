@@ -1,0 +1,65 @@
+# IT WATCHES THE MERGE CONDUCTOR, NOT THE SWEEP (2026-09-27). bin/merge-sweep.sh
+# stopped running about 09-23; the conductor lands every PR. Reading
+# logs/merge-sweep.log after that turned every PR the conductor was holding ON
+# PURPOSE into "sweep never logged this PR": 816 false pages over 69 PRs from
+# 09-26. So the conductor's own row (state/merge-conductor/pr-state.tsv) decides:
+#   no row at all          the conductor does not know the PR: PAGE
+#   READY                  PAGE only when the conductor logged no hold for THIS
+#                          head in the last SWEEPSTALL_HOLD_TICKS ticks: a
+#                          ready-why note (mc_ready_why, bin/lib/mc/classify.sh)
+#                          or a MERGE_HELD / PR-dependency-gate line
+#   STACKED_WAIT           the conductor's when the row is for THIS head (an
+#                          older head's row does not hide a stall: #2215)
+#   any other state        the conductor's (BLOCKED_HUMAN, QUEUED, WAIT_CI,
+#                          HEAD_MOVED …): it holds them and its own TTL pages
+# The page quotes the conductor's last reason line about the PR; READY goes to
+# the warn digest (Lane D), no row at all pages.
+# >>> sweep should have landed (tests/pipeline-health-detectors-test.sh runs this block)
+CLEANSEEN="$H/state/sweep-clean-seen.txt"; touch "$CLEANSEEN" 2>/dev/null
+SWEEPDONE="$H/state/merge-sweep-done.txt"
+# BH-1585: `pool-*-*` is a subset of `*-*`; visit each record once, not twice.
+declare -A SWEEP_SEEN=()
+PR_URL_RE='https://github.com/[^ ]+/pull/[0-9]+'
+for D in "$H"/builds/pool-*-*/ "$H"/builds/*-*/; do
+  [ -n "${SWEEP_SEEN[$D]:-}" ] && continue
+  SWEEP_SEEN[$D]=1
+  [ -f "$D/RESULT" ] || continue
+  # No fork per record (BH-6044): `read` and a bash match, not head and grep.
+  R=""; { IFS= read -r R < "$D/RESULT"; } 2>/dev/null
+  case "$R" in "PR_CREATED https://"*) ;; *) continue ;; esac
+  PR=""; [[ "$R" =~ $PR_URL_RE ]] && PR="${BASH_REMATCH[0]}"
+  [ -n "$PR" ] || continue
+  # BH-1643: a PR batch-resolve closed against a train is ledgered merged and
+  # sweep-done forever, yet it can be REOPENED. Those skip every "handled" answer
+  # below and go to the live read, which prt_read caches (a fresh `closed` marker).
+  BATCHED=0; grep -qxF "$PR" "$H/state/batch-closed.txt" 2>/dev/null && BATCHED=1
+  [ "$BATCHED" = 0 ] && grep -qxF "$PR" "$SWEEPDONE" 2>/dev/null && continue   # ledgered: the sweep has handled it
+  # BH-1585: a record whose PR is known merged costs no call (bin/lib/pr-terminal.sh
+  # persists that on the record). Without the lib the check reads nothing rather
+  # than going back to a `gh pr view` per record every ten minutes.
+  command -v prt_read >/dev/null 2>&1 || continue
+  if [ "$BATCHED" = 1 ]; then
+    grep -q '^closed ' "$D/pr-terminal" 2>/dev/null && prt_known_terminal "$D" "$PR" && continue
+  else
+    prt_known_terminal "$D" "$PR" && continue
+  fi
+  # AND THE MERGE LEDGER, which since BH-1388 is the DURABLE half of "handled".
+  # The hub's merge-sweep cron line is gone, so state/merge-sweep-done.txt stops
+  # growing and the merge conductor's own ledger row (mc_settle_merged) is the
+  # only record that a PR was landed. Asked AFTER the file and the record's
+  # terminal marker because both are free and this block loops over every
+  # PR_CREATED record every ten minutes: a ledger-first order would spend
+  # hundreds of worker GETs a tick on PRs they already answer (D21). The
+  # decision is identical either way —
+  #   rc 0  ledgered merged under `merge` OR `pr_merged`: handled, skip, and
+  #         persist it as the record's terminal marker (the format prt_read
+  #         writes) so the next tick answers from the file, not the worker;
+  #   rc 2  a real miss (a `closed` row from bin/reconcile-prs.sh is one):
+  #         fall through to today's classification;
+  #   rc 1  an outage: also today's classification, never read as "merged".
+  # The `type` guard keeps a box with no jobs client on exactly today's path.
+  if [ "$BATCHED" = 0 ] && type merge_ledger_has >/dev/null 2>&1 && merge_ledger_has "$PR"; then
+    printf 'merged %s %s\n' "$(date +%s)" "$PR" > "$D/pr-terminal.tmp" 2>/dev/null \
+      && mv -f "$D/pr-terminal.tmp" "$D/pr-terminal" 2>/dev/null
+    continue
+  fi

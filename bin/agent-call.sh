@@ -458,6 +458,28 @@ command -v lane_switch >/dev/null 2>&1 || lane_switch() { [ -f "$HARNESS/flags/$
 # before any of them is read. No row exports nothing, and neither does a box
 # without lane-gate.sh or with LANE_GATE_DISABLE=1: the call runs as before.
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply agent-call; } || true
+# THE STAGE RULES (BH-10908, bin/lib/stage-rules.sh, docs/STAGE-RULES.md).
+# With the knob row rules.stage_render.<project>.enabled = 1, a listed stage
+# uses its stage render in place of the full ~/.claude/CLAUDE.md. $OUT.rules
+# records the outcome of THIS call (knob on only): `stage <stage> <hash12>
+# <file>` or `full <reason>`. Knob off, or no lib: SR_KIND=full, no record,
+# every argv as before.
+rm -f "$OUT.rules" 2>/dev/null
+SR_KIND=full; SR_FILE=""; SR_REASON=""; SR_ON=0; SR_HASH=""
+# shellcheck source=bin/lib/stage-rules.sh
+if   [ -r "$(dirname "$0")/lib/stage-rules.sh" ]; then . "$(dirname "$0")/lib/stage-rules.sh" || true
+elif [ -r "$HARNESS/bin/lib/stage-rules.sh" ];    then . "$HARNESS/bin/lib/stage-rules.sh" || true; fi
+command -v sr_resolve >/dev/null 2>&1 && sr_resolve "$STAGE" "$PROJECT"
+sr_record() { # sr_record — the $OUT.rules line for the current SR_* values
+  [ "${SR_ON:-0}" = 1 ] || return 0
+  if [ "$SR_KIND" = stage ]; then
+    printf 'stage %s %s %s\n' "$STAGE" "${SR_HASH:0:12}" "$SR_FILE" > "$OUT.rules" 2>/dev/null
+  else
+    printf 'full %s\n' "$SR_REASON" > "$OUT.rules" 2>/dev/null
+  fi
+  return 0
+}
+sr_record
 # THE HEADLESS SESSION PROFILE (P1, bin/lib/session-profile.sh): per-stage cache
 # TTL, strict MCP, user plugins off, per-machine prompt sections out of the
 # cached prefix. DARK until SESSION_PROFILE_STAGES names a stage (a
@@ -2171,7 +2193,13 @@ rules_append() { # rules_append <runner> -> full AGENT_SYSTEM_APPEND for that ru
     printf '%s' "${AGENT_SYSTEM_APPEND:-}"; return 0
   fi
   [ "$runner" = "claude" ] && { printf '%s' "${AGENT_SYSTEM_APPEND:-}"; return 0; }
-  rules=$("$HARNESS/bin/sync-agent-rules.sh" render 2>/dev/null) || rules=""
+  # STAGE RULES (BH-10908): the stage render inside the same header and footer.
+  # A failed --file render falls back to the full file and says so in $OUT.rules.
+  if [ "${SR_KIND:-full}" = stage ] && [ -n "${SR_FILE:-}" ]; then
+    rules=$("$HARNESS/bin/sync-agent-rules.sh" render --file "$SR_FILE" 2>/dev/null) || rules=""
+    [ -n "$rules" ] || { SR_KIND=full; SR_REASON=render-file-failed; sr_record; }
+  fi
+  [ -n "$rules" ] || { rules=$("$HARNESS/bin/sync-agent-rules.sh" render 2>/dev/null) || rules=""; }
   if [ -z "$rules" ]; then
     # Never let a fallback run rule-less and silent about it.
     echo "$(STAMP) [$PROJECT] $STAGE $runner: machine rules unavailable — running WITHOUT ~/.claude/CLAUDE.md" >> "$ALERTS"
@@ -3020,7 +3048,23 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # consult line rides the ONE --append-system-prompt, and only on an
         # attempt that carries the flag: PROMPT (and so PROMPT_SHA, the call-guard
         # fingerprint) is never touched.
-        local _adv="" _append="${AGENT_SYSTEM_APPEND:-}"
+        local _adv="" _append="${AGENT_SYSTEM_APPEND:-}" _srx="" _srt="" _srcd=""
+        # STAGE RULES (BH-10908): the stage text goes FIRST on the one append,
+        # and the user CLAUDE.md is excluded through claudeMdExcludes. Both or
+        # neither: when the exclude file cannot be written, the call keeps the
+        # full file and records `full exclude-failed`.
+        if [ "${SR_KIND:-full}" = stage ]; then
+          _srcd=$( eval "$ACCT_EXPORTS" 2>/dev/null; printf '%s' "${CLAUDE_CONFIG_DIR:-}" )
+          _srcd="${_srcd:-$HOME/.claude}/CLAUDE.md"
+          if [ "$_srcd" = "$HOME/.claude/CLAUDE.md" ]; then _srx=$(sr_exclude_settings "$_srcd")
+          else _srx=$(sr_exclude_settings "$_srcd" "$HOME/.claude/CLAUDE.md"); fi
+          [ -n "$_srx" ] && _srt=$(cat "$SR_FILE" 2>/dev/null)
+          if [ -n "$_srx" ] && [ -n "$_srt" ]; then
+            _append="$_srt${_append:+$'\n\n'$_append}"
+          else
+            _srx=""; SR_KIND=full; SR_REASON=exclude-failed; sr_record
+          fi
+        fi
         [ "$TOOL_FENCED" != 1 ] && [ -z "$ADV_DROPPED" ] && _adv=$(advisor_for_call "$STAGE" "$PROJECT" "$cm")
         ADV_ATTEMPT="$_adv"
         if [ -n "$_adv" ]; then
@@ -3111,6 +3155,10 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         #      last for the merge-failure fallback.
         compact_recheck_settings "$STAGE" "$PROJECT" "$OUT" 2>/dev/null || CR_SETTINGS=""
         [ -n "${CR_SETTINGS:-}" ] && [ -f "$CR_SETTINGS" ] && _sets+=("$CR_SETTINGS")
+        #   7. STAGE RULES exclude (BH-10908): claudeMdExcludes for the user
+        #      CLAUDE.md, set above only when the stage text is on the append.
+        #      Before the guard, which stays last.
+        [ -n "$_srx" ] && [ -f "$_srx" ] && _sets+=("$_srx")
         # ACT-TIME IRON-LAW GUARD (SDLC item 1, 2026-08-29). A PreToolUse hook
         # that mechanically DENIES the five irreversible families on the build
         # and triage lanes — merging a PR, pushing main, prisma at a live DB, a

@@ -1,0 +1,62 @@
+  # ---- B. the fleet daily ceiling: the absolute brake ----------------------
+  # Straight from the boxes' own cost_usd column, so it sees a runaway inside
+  # the hour rather than waiting for the rollup. Never quoted as fleet spend
+  # anywhere else: it is a brake's number, not a report's.
+  #
+  # WHERE THE ROWS COME FROM (K1, BH-2527). The harness-jobs cost_rows table
+  # (bin/lib/cost-rows-read.sh): every box that runs the cost-rows-push lane,
+  # which is the fleet topology as the DB knows it, and the Fly builders' rows
+  # the hub ingests. No box is reached over the tailnet. When the table cannot
+  # be read the brake runs on this box's own ledger only, the page says LOCAL
+  # ONLY, and one ALERTS line a day says the fleet brake is partial — a partial
+  # brake beats none, and it must never read as the fleet's total.
+  #
+  # UNPRICED ROWS COUNT (K1). A row with an empty cost_usd used to add nothing,
+  # so a runner the ledger cannot price spent against this brake invisibly. For
+  # the brake's arithmetic only, such a row is priced PESSIMISTICALLY: its
+  # model's own rates (cliff included), the price table's top rate per
+  # component for a model the table does not know, and COST_UNPRICED_ROW_USD
+  # for an rc-0 call that reported no usage at all. A FAILED call with no usage
+  # was never billed and adds nothing. A priced 0 stays 0.
+  CBCEIL=4000
+  type cost_budget_ceiling >/dev/null 2>&1 && CBCEIL=$(cost_budget_ceiling)
+  CUT=$(date -u -d "@$(( NOW - 86400 ))" '+%Y-%m-%dT%H:%M:%SZ')
+  HCUT=$(date -u -d "@$(( NOW - 3600 ))" '+%Y-%m-%dT%H:%M:%SZ')
+  CBTMP=$(mktemp); CBRAW=$(mktemp); CBRATES=$(mktemp)
+  if ! command -v cost_rows_fetch >/dev/null 2>&1; then
+    for _CBL in "$(dirname "$0")/lib/cost-rows-read.sh" "$H/bin/lib/cost-rows-read.sh"; do
+      # shellcheck source=/dev/null
+      [ -r "$_CBL" ] && { . "$_CBL"; break; }
+    done
+  fi
+  CBSRC=""
+  if command -v cost_rows_fetch >/dev/null 2>&1 && command -v cost_rows_db_enabled >/dev/null 2>&1 \
+     && cost_rows_db_enabled && cost_rows_fetch "$CBRAW" "$CUT" 2>/dev/null; then
+    CBSRC="cost_rows table, $(wc -l < "$CBRAW.boxes" 2>/dev/null | tr -d ' ') box(es) pushing"
+  else
+    cat "$H/logs/cost.csv" > "$CBRAW" 2>/dev/null || : > "$CBRAW"
+    CBSRC="LOCAL ONLY — cost_rows unreadable, other boxes' spend is NOT in this total"
+    CBBLIND="$H/flags/alerted-costceiling-blind-$(date -u +%Y%m%d)"
+    if [ ! -f "$CBBLIND" ]; then
+      mkdir -p "$H/flags" 2>/dev/null && touch "$CBBLIND" 2>/dev/null
+      alert_emit "[pipeline-health] the fleet cost ceiling is LOCAL ONLY: cost_rows could not be read (or the read is disarmed), so the 24h brake is summing this box's logs/cost.csv and no other box's spend. The fleet brake is partial until the harness-jobs worker answers; the reason is in logs/agent-rules.log [cost-rows-read]."
+    fi
+  fi
+  rm -f "$CBRAW.boxes"
+  CB_UNPR_USD=$(cb_knob COST_UNPRICED_ROW_USD 2)
+  CB_UNPR_MAX=$(cb_knob COST_UNPRICED_RUNNER_HOUR_MAX 60)
+  { type cost_budget_rates_tsv >/dev/null 2>&1 && cost_budget_rates_tsv; } > "$CBRATES" 2>/dev/null
+  # THE TOTAL'S LABEL IS NOT A PROJECT NAME. The ledger carries a project
+  # literally called `fleet` (orchestrator/remediation spend, ~$137/24h on
+  # 2026-09-15), so a total row labelled "fleet" made the total and that
+  # project indistinguishable. Project rows are "P <project> <usd>", and TOTAL,
+  # UNPRICED and RUNNER lines can never be read as one.
+  awk -F, -v cut="$CUT" -v hcut="$HCUT" -v dflt="$CB_UNPR_USD" -v rf="$CBRATES" '
+    BEGIN { while ((getline ln < rf) > 0) {
+              if (split(ln, a, "\t") < 5) continue
+              P[a[1]] = a[2]+0; C[a[1]] = a[3]+0; R[a[1]] = a[4]+0; W[a[1]] = a[5]+0; K[a[1]] = a[6] } }
+    NF < 13 || $1 !~ /^[0-9][0-9][0-9][0-9]-/ || $1 < cut { next }
+    $13 != "" { if ($13+0 > 0) { s[$3] += $13; t += $13 }; next }
+    { i = $9+0; o = $10+0; cr = $11+0; cw = $12+0; has = (i + o + cr + cw > 0)
+      if (!has && $7 != "" && $7 != "0") next
+      if ($1 >= hcut) ur[$5]++

@@ -1,0 +1,75 @@
+  # `set -a; . env/global.env` above can reset GH_TOKEN: re-arm the project's own.
+  command -v pl_token >/dev/null 2>&1 && pl_token >/dev/null 2>&1 || true
+elif [ -n "$PH_DISPATCH" ]; then
+  PH_SPREAD="${PH_DISPATCH_SPREAD_SECS:-540}"
+  case "$PH_SPREAD" in
+    ''|*[!0-9]*) echo "$(STAMP) PH_DISPATCH_SPREAD_SECS='$PH_SPREAD' is not a whole number — using 540" >> "$H/logs/pipeline-health.log"
+       PH_SPREAD=540 ;;
+  esac
+  if command -v pl_dispatch >/dev/null 2>&1; then
+    # Before the fleet lock: a live fleet run never stops a project dispatch.
+    PH_DLINE=$(pl_dispatch pipeline-health "$PH_SPREAD" "$H/bin/pipeline-health.sh" --project)
+    echo "$(STAMP) $PH_DLINE" >> "$H/logs/pipeline-health.log"
+    PH_MODE=fleet
+  else
+    echo "$(STAMP) project-lanes.sh not loaded — this tick runs every section in one process" >> "$H/logs/pipeline-health.log"
+  fi
+elif [ -n "$PH_SECTIONS" ]; then
+  PH_MODE=sections
+fi
+ph_proj()  { case "$PH_MODE" in all|project) return 0 ;; esac; return 1; }
+ph_fleet() { case "$PH_MODE" in all|fleet) return 0 ;; esac; return 1; }
+# <<< run mode
+
+# >>> sections filter (BH-4055)
+# PH_SECTIONS narrows the run to the PR checks; PH_ALL=1 is the full cron run.
+PH_KNOWN="stalepr leadunqueued"
+PH_SEL=""
+if [ -n "$PH_SECTIONS" ]; then
+  for _S in ${PH_SECTIONS//,/ }; do
+    case " $PH_KNOWN " in
+      *" $_S "*) case " $PH_SEL " in *" $_S "*) ;; *) PH_SEL="${PH_SEL:+$PH_SEL }$_S" ;; esac ;;
+      *) mkdir -p "$H/logs"; echo "$(STAMP) sections: unknown section '$_S' dropped" >> "$H/logs/pipeline-health.log" ;;
+    esac
+  done
+  if [ -z "$PH_SEL" ]; then
+    mkdir -p "$H/logs"; echo "$(STAMP) sections run '$PH_SECTIONS' names no known section — nothing run" >> "$H/logs/pipeline-health.log"
+    exit 0
+  fi
+fi
+PH_ALL=0; [ -z "$PH_SECTIONS" ] && PH_ALL=1
+ph_on() {
+  case "$PH_MODE" in
+    project) [ "$1" = stalepr ] ;;
+    fleet)   [ "$1" = leadunqueued ] ;;
+    *) [ "$PH_ALL" = 1 ] || case " $PH_SEL " in *" $1 "*) return 0 ;; *) return 1 ;; esac ;;
+  esac
+}
+# Dedupe, never a queue (D33): a run that finds a run in flight leaves it to
+# that run or the next cron tick; no run waits. A project run holds its own
+# lock on fd 9 (above): opening the fleet lock on fd 9 would drop it.
+mkdir -p "$H/locks"
+if [ "$PH_MODE" != project ]; then
+exec 9>"$H/locks/pipeline-health.lock"
+if [ "$PH_ALL" = 1 ]; then
+  # A full run never waits on and never skips for a sections run (main's rule,
+  # lead review lr-5990): a PR-closed wake's sections run holds this lock, and
+  # skipping here would cancel that tick's fleet sections. Full-vs-full overlap
+  # is the fd 7 lock below.
+  flock -n 9 || true
+  # ONE FULL RUN AT A TIME (BH-6044). The cron run never waits on a sections
+  # run, and it used to never wait on another full run either: on 2026-10-11
+  # four full runs overlapped on the hub (ages 1,180-2,979 s), each walking
+  # every build record, while the hub sat at load 168 on 8 vCPUs. A full run
+  # that finds one in flight now leaves the tick to it. Its own lock, so a
+  # sections run still never delays the cron run.
+  # Only a HELD lock skips: flock -E 75 answers 75 for that and nothing else, so
+  # a box where flock is missing or fails runs, as the shared lock above does.
+  # Any detached launch from this script must close fd 7 (7>&-), or it keeps this lock and every later full run skips.
+  exec 7>"$H/locks/pipeline-health-full.lock"
+  flock -n -E 75 7 2>/dev/null; _ph_frc=$?
+  [ "$_ph_frc" = 75 ] && { echo "$(STAMP) full run skipped, another full run is in flight" >> "$H/logs/pipeline-health.log"; exit 0; }
+else
+  flock -n 9 || { echo "$(STAMP) sections run skipped, a run is in flight" >> "$H/logs/pipeline-health.log"; exit 0; }
+fi
+fi

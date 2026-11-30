@@ -1,0 +1,79 @@
+      # BH-10349: the cached answer first (see LUMEMO_ON above).
+      LUHIT=0; LUT0=""
+      if [ "$LUMEMO_ON" = 1 ] && phlu_get "$SLUG" status "$NUM" "$LUHEAD" "$LUMF"; then
+        LUST=$(cat "$LUMF"); LUHIT=1
+      fi
+      if [ "$LUHIT" = 0 ]; then
+      [ "$LUMEMO_ON" = 1 ] && LUT0=$(phlu_t0)
+      # BH-9938: through prr_read pipeline-health (key <slug>#<n>@<sha12>:status)
+      # when the seam is loaded, else the inline GitHub read.
+      if command -v prr_read >/dev/null 2>&1 && command -v ph_prr >/dev/null 2>&1; then
+        LUST=$(ph_prr "$SLUG#$NUM@${LUHEAD:0:12}:status" status "$SLUG" "$NUM" "$LUHEAD") || { lu_carry "leadunqueued:$SLUG#$NUM:"; continue; }
+      else
+        LUST=$(gh api "repos/$SLUG/commits/$LUHEAD/status" 2>/dev/null) || { lu_carry "leadunqueued:$SLUG#$NUM:"; continue; }
+      fi
+      fi
+      LUAT=$(printf '%s' "$LUST" | jq -r 'if type == "object" then . else error("not a status") end
+        | ([.statuses[]? | select(.context == "lead-verdict")] | first) as $l
+        | ([.statuses[]? | select(.context == "harness-verdict")] | first) as $b
+        | if $l != null and ($l.state == "failure" or $l.state == "error") then ""
+          elif $l != null and $l.state == "success" then ($l.updated_at // $l.created_at // "")
+          elif $b != null and $b.state == "success" then ($b.updated_at // $b.created_at // "")
+          else "" end' 2>/dev/null) \
+        || { lu_carry "leadunqueued:$SLUG#$NUM:"; continue; }
+      # A read that parsed is stored (BH-10349); a cached one is not stored again.
+      if [ "$LUMEMO_ON" = 1 ] && [ "$LUHIT" = 0 ]; then
+        printf '%s' "$LUST" | phlu_put "$SLUG" status "$NUM" "$LUHEAD" "$LUT0"
+      fi
+      [ -n "$LUAT" ] || continue
+      LUTS=$(date -u -d "$LUAT" +%s 2>/dev/null) || { lu_carry "leadunqueued:$SLUG#$NUM:"; continue; }
+      LUAGE=$(( NOW - LUTS ))
+      [ "$LUAGE" -ge $(( LUMIN * 60 )) ] || continue
+      # BH-5213: blocked only by the lead lane's own BLOCK review on an older
+      # head is its own reason, `stale-review`, with its own fix. A failed or
+      # absent read falls back to the generic page below, never to silence.
+      LUSR=""; LURV=""
+      if command -v lsr_stale >/dev/null 2>&1 && LURV=$(mktemp "${TMPDIR:-/tmp}/ph-lurv.XXXXXX") \
+         && ph_lu_reviews "$SLUG" "$NUM" "$LUHEAD" "$LURV"; then
+        LUSR=$(lsr_stale "$LURV" "$LUHEAD" | awk -F'\t' '{printf "%s%s@%s", (NR>1?",":""), $1, substr($2,1,12)}')
+      fi
+      [ -z "$LURV" ] || rm -f "$LURV"
+      if [ -n "$LUSR" ]; then
+        alert 604800 "leadunqueued:$SLUG#$NUM:${LUHEAD:0:12}:stale-review" \
+          "$SLUG #$NUM reason=stale-review: lead-verdict success on ${LUHEAD:0:12} for $((LUAGE/60))m, but the lead lane's own CHANGES_REQUESTED review(s) $LUSR on an older head still stand, so Mergify's #changes-requested-reviews-by=0 keeps it out of the queue; prs=$SLUG#$NUM; dismiss them: bin/lead-stale-review-sweep.sh $SLUG: https://github.com/$SLUG/pull/$NUM"
+        continue
+      fi
+      alert 604800 "leadunqueued:$SLUG#$NUM:${LUHEAD:0:12}" \
+        "$SLUG #$NUM has lead-verdict success on ${LUHEAD:0:12} for $((LUAGE/60))m and is not in the merge queue (labels: $LULBL); prs=$SLUG#$NUM; the conductor enqueues a lead-cleared head through mc_enqueue_mergify — check logs/merge-conductor.log for it: https://github.com/$SLUG/pull/$NUM"
+    done <<<"$LUROWS"
+  done
+  command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+fi
+[ -z "$LUMF" ] || rm -f "$LUMF"
+# <<< lead merge unqueued
+fi # ph_on leadunqueued
+
+if ph_fleet; then
+# ── 14. Perma-red check on main (E2E policy, the operator 2026-09-12, point 5). A
+# workflow that has been red on main for days is not a signal any more: every
+# PR inherits its red, UNSTABLE stops meaning anything, and the sweep's
+# discounts grow a new special case per repo (project-4's E2E discount is exactly
+# this shape). The policy is "fixed or deleted within 3 days"; this is the
+# detector for the fleet side of that promise. Deterministic: the Actions API
+# for runs on main, grouped by workflow file; a workflow pages when its newest
+# concluded runs form an unbroken red streak (failure / timed_out /
+# startup_failure) of >=3 runs whose oldest member is >=3 days old. cancelled,
+# skipped and neutral runs are neither red nor green and do not break a
+# streak; a success ends it. ONE alert per (repo, workflow) per day (86400s
+# TTL under the permared: key). Hourly, not per tick: one API call per repo is
+# plenty for a condition measured in days. Not in RETRACT_NS for that reason.
+# >>> perma-red check (tests/pipeline-health-permared-test.sh runs this block)
+PR_STAMP="$H/state/permared.stamp"
+if [ $(( NOW - $(cat "$PR_STAMP" 2>/dev/null || echo 0) )) -ge "${PERMARED_EVERY:-3600}" ]; then
+  echo "$NOW" > "$PR_STAMP"
+  PR_SINCE=$(date -u -d "@$(( NOW - 30 * 86400 ))" +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)
+  for P in $PROJECTS; do
+    SSLUG=$("$H/bin/fleet-conf.sh" "$P" repo 2>/dev/null); [ -n "$SSLUG" ] && [ "$SSLUG" != "-" ] || continue
+    if command -v gh_repo_use_token >/dev/null 2>&1; then
+      gh_repo_use_token "$SSLUG" || { gh_repo_invisible_alert pipeline-health "$SSLUG" "$P: perma-red check cannot list its workflow runs"; continue; }
+    fi

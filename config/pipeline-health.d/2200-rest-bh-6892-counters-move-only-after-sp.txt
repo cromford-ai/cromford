@@ -1,0 +1,71 @@
+      # REST (BH-6892). Counters move only after spr_stale_commits returns, and
+      # its rows go through a file: a $( ) would lose the counters and the cache.
+      spr_budget_init; SPCF="$H/state/pipeline-health/$P/patch-ids.tsv"; SPJ=0; SPLEFT=0
+      while IFS=$'\t' read -r NUM SPB SPURL; do
+        if [ "$SPLEFT" -gt 0 ]; then sp_carry "staleparent:$P:$NUM"; SPLEFT=$((SPLEFT + 1)); continue; fi
+        spr_stale_commits "$SLUG" "$SPB" "$NUM" "$SPCF" > "$FIRED.sp" 2>/dev/null; SPRC=$?
+        case "$SPRC" in
+          0) SPJ=$((SPJ + 1)) ;;
+          2) sp_carry "staleparent:$P:"
+             echo "$(STAMP) stale-parent rest $P: the $SPB commit list is past 3 pages, project carried" >> "$H/logs/pipeline-health.log"
+             break ;;
+          3) sp_carry "staleparent:$P:$NUM"; SPLEFT=1; continue ;;
+          *) sp_carry "staleparent:$P:$NUM"; continue ;;
+        esac
+        SPHIT=$(cat "$FIRED.sp")
+        [ -n "$SPHIT" ] && sp_page "$P" "$NUM" "$SPB" "$SPURL" "$SPHIT"
+      done <<<"$SPROWS"
+      rm -f "$FIRED.sp"
+      spr_cache_save "$SPCF" 2>/dev/null || true
+      [ "$SPLEFT" -gt 0 ] && echo "$(STAMP) stale-parent rest $P: diff budget spent, $SPLEFT PR(s) left for next tick" >> "$H/logs/pipeline-health.log"
+      echo "$(STAMP) stale-parent rest $P: judged $SPJ PR(s), $SPR_FETCHED diff(s) fetched, $SPR_CACHED cached" >> "$H/logs/pipeline-health.log"
+      continue
+    fi
+    SPDEF=$(head -n 1 <<<"$SPROWS" | cut -f2)
+    SPREFS=("+refs/heads/$SPDEF:refs/remotes/origin/$SPDEF")
+    while IFS=$'\t' read -r NUM _ _; do SPREFS+=("+refs/pull/$NUM/head:refs/ph-stale/$NUM"); done <<<"$SPROWS"
+    git -C "$SPREPO" for-each-ref --format='%(refname)' refs/ph-stale/ 2>/dev/null \
+      | while IFS= read -r SPR; do git -C "$SPREPO" update-ref -d "$SPR" 2>/dev/null; done
+    git -C "$SPREPO" fetch -q origin "${SPREFS[@]}" 2>/dev/null || { sp_carry "staleparent:$P:"; continue; }
+    while IFS=$'\t' read -r NUM SPB SPURL; do
+      SPHIT=$(sp_stale_commits "$SPREPO" "refs/remotes/origin/$SPB" "refs/ph-stale/$NUM") || { sp_carry "staleparent:$P:$NUM"; continue; }
+      [ -n "$SPHIT" ] || continue
+      sp_page "$P" "$NUM" "$SPB" "$SPURL" "$SPHIT"
+    done <<<"$SPROWS"
+  done
+  command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+fi
+# <<< stale parent
+
+# ── 13f. Two silent stalls (BH-6308). #6000 sat a day on a HOLD that named a
+# Mac session nobody ran, and #5240's hard dependents waited on it after its
+# last slice merged; nothing paged either one. Per project: ONE search for open
+# ai-build issues with HOLD in a comment (capped at STALL_MAX_THREADS, page-cut
+# alert past it), then bin/lib/stall-alerts.sh judges each thread
+# (stalehold:<p>:<n>); and ONE open ai-build issue list, whose hard Blocked-by
+# pairs are judged against the parent's merged slices
+# (stalledblocker:<p>:<child>:<parent>). Read-only. Runs every tick, so both are
+# in RETRACT_NS; a skipped or failed read carries the standing keys.
+# >>> stall alerts (BH-6308) (tests/stall-alerts.bh-6308-test.sh runs this block)
+command -v ph_open_rows >/dev/null 2>&1 || ph_open_rows() { gh_rest_pr_list_all "$1" open "$2"; }
+st_carry() { awk -v p="$1" 'index($0, p) == 1' "$ACTIVE" >> "$FIRED" 2>/dev/null || true; }
+STH=0; STP=0; STMAX=30; STW=12; STPART=""; STSRCH=0; STF=$(mktemp "${TMPDIR:-/tmp}/ph-stall.XXXXXX") || STF=""
+# shellcheck source=bin/lib/stall-alerts.sh
+if [ -r "$H/bin/lib/stall-alerts.sh" ] && . "$H/bin/lib/stall-alerts.sh"; then
+  STH=$(stall_knob STALL_HOLD_CHECK); STP=$(stall_knob STALL_PARENT_CHECK)
+  STMAX=$(stall_knob STALL_MAX_THREADS); STW=$(stall_knob STALL_OWNER_WINDOW_H)
+fi
+if [ -z "$STF" ] || ! command -v stall_parent_judge >/dev/null 2>&1 || gh_budget_low pipeline-health; then
+  st_carry "stalehold:"; st_carry "stalledblocker:"
+elif [ "$STH" = 1 ] || [ "$STP" = 1 ]; then
+  for P in $PROJECTS; do
+    SLUG=$(awk -v p="$P" '$1==p{print $2}' "$H/fleet.conf")
+    case "$SLUG" in */*) ;; *) continue ;; esac
+    STPFX=$(preplan_key_prefix "$H" "$P") && { ! command -v gh_repo_use_token >/dev/null 2>&1 || gh_repo_use_token "$SLUG"; } \
+      || { st_carry "stalehold:$P:"; st_carry "stalledblocker:$P:"; continue; }
+    STPRS=""
+    if [ "$STH" = 1 ]; then
+      STC=$(stall_hold_candidates "$SLUG"); STRC=$?; STSRCH=$((STSRCH + 1))
+      [ "$STRC" = 1 ] && { st_carry "stalehold:$P:"; STC='[]'; }
+      if [ "$STRC" = 2 ] || [ "$(jq 'length' <<<"$STC")" -gt "$STMAX" ]; then
+        alert 21600 "stalehold:$P:page-cut" "$P: the stale HOLD check found more HOLD threads than it reads in one tick ($STMAX, STALL_MAX_THREADS, or a search past 100); the rest were not judged this tick"

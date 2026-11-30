@@ -1,0 +1,101 @@
+  # Skipped, not cleared (BH-4054): last run's starved: keys carry.
+  grep -a '^starved:' "${ACTIVE:-/dev/null}" >> "${FIRED:-/dev/null}" 2>/dev/null || true
+fi
+# <<< starved project
+
+# ── 13b. A queued ROW nothing will ever claim (BH-3316). Check 1 reads only the
+# queue FILES, and check 13 counts any queued row as work in hand, so five
+# `target=local` rows on a pool-routed project sat 6h with no page: nothing
+# claims a local row there. Judged on the D1 rows against the project's routing
+# (queue_routing_facts: the routing row, flags/ as fallback). A row pages once it
+# is STRANDED_QUEUE_MIN minutes old (the settings row; default 60). A queue
+# outage skips the project, it never reads as clean. Runs every tick, so it is
+# in RETRACT_NS and a retargeted row retracts its page.
+# >>> stranded queue row (BH-3316)
+if type queue_list >/dev/null 2>&1 && type queue_routing_facts >/dev/null 2>&1; then
+  SQMIN="${STRANDED_QUEUE_MIN:-60}"
+  case "$SQMIN" in ''|*[!0-9]*) SQMIN=60 ;; esac
+  for P in $PROJECTS; do
+    SQROWS=$(queue_list "$P" queued "" "" 500) || continue
+    [ -n "$SQROWS" ] || continue
+    SQRF=$(queue_routing_facts "$P") || continue
+    SQN=0
+    while IFS=$'\t' read -r _ SQK _ SQST SQTG _ _ SQEN _; do
+      [ -n "${SQK:-}" ] || continue
+      SQN=$((SQN+1))
+      [ "$SQST" = queued ] || continue
+      case "${SQEN:-}" in ''|-) continue ;; esac
+      [ -n "$SQEN" ] && SQTS=$(date -u -d "$SQEN" +%s 2>/dev/null) || continue
+      SQAGE=$(( NOW - SQTS ))
+      [ "$SQAGE" -ge $(( SQMIN * 60 )) ] || continue
+      SQWHY=$(queue_target_stranded "$SQRF" "$SQTG") || continue
+      alert 7200 "strandedqueue:$P:$SQK" \
+        "$P $SQK queued $((SQAGE/60))m target=$SQTG and nothing will claim it ($SQWHY). Retarget: queue-done $P $SQK done \"retarget\" then queue-put $P $SQK <ticket> fly"
+    done <<<"$SQROWS"
+    [ "$SQN" -ge 500 ] && alert 7200 "strandedqueue:$P:page-cut" \
+      "$P: the stranded-queue check read a full page of 500 queued rows; rows past it were not judged this tick"
+  done
+fi
+# <<< stranded queue row
+
+# >>> no progress (BH-5967)
+# TWO PER-PROJECT COUNTS, AND A PAGE WHEN EITHER STANDS ABOVE 0 FOR TWO HOURS.
+# On 2026-10-10, 39 cromford tickets had no blocker and no build for
+# hours, and 9 approved stacked PRs sat parked, with no page for either.
+#   stranded  open ai-build tickets with no owner and no build attempt in
+#             STRANDED_IDLE_MIN, as the stranded watch's last run for the
+#             project counted them (state/stranded-watch/<p>/.count, written by
+#             bin/orphan-reconcile.sh --stranded). A count older than
+#             PH_NOPROGRESS_COUNT_MAX_AGE_S is not read: no number is not 0.
+#   parked    PRs whose conductor row is BLOCKED_HUMAN or RED_TWICE, read from
+#             state/merge-conductor/pr-state.tsv by the project's repo.
+# The clock is state/pipeline-health/noprogress/<p>.<metric> (the epoch the
+# count first stood above 0); it goes when the count is 0. One alert per
+# condition per day while it stands (alert's TTL), and the epilogue retracts it
+# when it clears (noprogress is in RETRACT_NS).
+NP_MIN="${PH_NOPROGRESS_ALERT_MIN:-120}"
+case "$NP_MIN" in ''|*[!0-9]*) NP_MIN=120 ;; esac
+NP_MAXAGE="${PH_NOPROGRESS_COUNT_MAX_AGE_S:-5400}"
+case "$NP_MAXAGE" in ''|*[!0-9]*) NP_MAXAGE=5400 ;; esac
+NP_DIR="$H/state/pipeline-health/noprogress"
+mkdir -p "$NP_DIR" 2>/dev/null
+NP_LINE=""
+for P in $PROJECTS; do
+  NP_S="-"; NP_K="-"
+  NPF="$H/state/stranded-watch/$P/.count"
+  if [ -r "$NPF" ]; then
+    NP_AT=""; NP_N=""
+    IFS=$'\t' read -r NP_AT NP_N _ < "$NPF"
+    case "${NP_AT:-x}${NP_N:-x}" in
+      *[!0-9]*) ;;
+      *) [ $(( NOW - NP_AT )) -le "$NP_MAXAGE" ] && NP_S="$NP_N" ;;
+    esac
+  fi
+  NP_SLUG=$(awk -v p="$P" '$1==p {print $2; exit}' "$H/fleet.conf" 2>/dev/null)
+  if [ -n "$NP_SLUG" ] && [ "$NP_SLUG" != "-" ] && [ -r "$H/state/merge-conductor/pr-state.tsv" ]; then
+    NP_K=$(awk -F'\t' -v s="$NP_SLUG#" 'index($1, s) == 1 && ($2 == "BLOCKED_HUMAN" || $2 == "RED_TWICE") {n++} END {print n+0}' \
+      "$H/state/merge-conductor/pr-state.tsv" 2>/dev/null)
+  fi
+  [ "$NP_S$NP_K" = "--" ] && continue
+  NP_LINE="${NP_LINE:+$NP_LINE }$P=stranded:$NP_S,parked:$NP_K"
+  for NP_M in stranded parked; do
+    if [ "$NP_M" = stranded ]; then NP_V="$NP_S"; else NP_V="$NP_K"; fi
+    NP_CLK="$NP_DIR/$P.$NP_M"
+    case "$NP_V" in
+      -) continue ;;
+      0) rm -f "$NP_CLK"; continue ;;
+    esac
+    [ -s "$NP_CLK" ] || printf '%s\n' "$NOW" > "$NP_CLK"
+    NP_SINCE=$(head -n 1 "$NP_CLK" 2>/dev/null); case "$NP_SINCE" in ''|*[!0-9]*) NP_SINCE="$NOW" ;; esac
+    NP_AGE=$(( NOW - NP_SINCE ))
+    [ "$NP_AGE" -ge $(( NP_MIN * 60 )) ] || continue
+    if [ "$NP_M" = stranded ]; then
+      alert 86400 "noprogress:$P:stranded" \
+        "$P: $NP_V open ai-build ticket(s) with no blocker and no build attempt, above 0 for $((NP_AGE / 60)) min (PH_NOPROGRESS_ALERT_MIN=$NP_MIN). The stranded watch re-offers them (logs/$P.log, 'stranded:' lines); a count that does not fall means the re-offers do not build."
+    else
+      alert 86400 "noprogress:$P:parked" \
+        "$P: $NP_V PR(s) parked BLOCKED_HUMAN or RED_TWICE in the conductor, above 0 for $((NP_AGE / 60)) min (PH_NOPROGRESS_ALERT_MIN=$NP_MIN). Read state/merge-conductor/pr-state.tsv for the reasons; the resolver's per-project run owns them."
+    fi
+  done
+done
+[ -z "$NP_LINE" ] || echo "$(STAMP) no-progress counts: $NP_LINE" >> "$H/logs/pipeline-health.log"

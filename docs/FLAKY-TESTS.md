@@ -329,6 +329,53 @@ Tests: `tests/flaky-tier.bh-3686-test.sh`.
 
 ---
 
+## Playwright test level (BH-10652)
+
+`bin/lib/flaky-e2e.sh` adds one ledger level below the workflow: one Playwright
+test id per row. It serves product repos whose E2E workflow uploads per-test
+record files (project-3: `e2e-result-shard-N` artifacts with `record.json`, from
+`scripts/ci/e2e-rerun.mjs`). Every path and the project list are `settings`
+rows (`flaky_e2e.projects`, `flaky_e2e.<project>.*`), so a second project needs
+rows and no code.
+
+- **Reader.** `bin/flaky-detect.sh <project>` reads the record files of the
+  E2E workflow's runs (at most `E2E_FLAKE_MAX_RUNS` unread runs a tick) and
+  writes a `ci_flakes` row per (test id, sha): workflow `playwright:<spec
+  file>`, test `pw:<test id>`, kind `flake`. Evidence is a test that failed and
+  passed on one sha (a retry in one record, two records, or a failure plus a
+  green run of the workflow on that sha), or a test that failed on a main push
+  run when `compare <newest earlier green main run>...<sha>` changed no file
+  named the test's spec file. A failed-only pair waits in
+  `state/flaky-e2e/<project>.partial` for a later run on the same sha.
+- **Quarantine.** `bin/flaky-tier.sh` step 8 counts distinct flaky shas per
+  test over `E2E_FLAKE_WINDOW_DAYS`. A test at `E2E_FLAKE_SHAS` or more gets ONE
+  ticket on the project's board FIRST (`Idempotency-Key:
+  flake-<sha256(test id)[:16]>-g<generation>`, `X-Origin: harness_triage`;
+  the generation is 1 + the test's past activations), then an active
+  `flaky_quarantine` row with actor `flaky-e2e`. At most `E2E_QUARANTINE_MAX`
+  tests are active at one time; a candidate past the cap is held (no ticket,
+  no row). A spec that matches a glob of `flaky_e2e.<project>.protected` is
+  never quarantined. The record's file is matched as a path under
+  `flaky_e2e.<project>.spec_root` (`e2e/`): a leading `./` and an absolute
+  runner prefix are stripped. A file with no reading under the root (for
+  example a testDir-relative path), or no root row, is protected, and evidence
+  (b) counts its spec as changed. `E2E_QUARANTINE_MAX=0` is the kill switch.
+- **Release.** An active `flaky-e2e` row whose board ticket reads closed (done,
+  closed, cancelled, archived) is set inactive. A row written by a person on
+  `/ci` is never released automatically.
+- **Projection.** The active rows, minus protected specs, at most
+  `E2E_QUARANTINE_MAX`, go to the repo variable named by
+  `flaky_e2e.<project>.variable` (`E2E_QUARANTINE`) as a JSON array of test ids,
+  `[]` when empty. project-3 TK-977 makes `e2e.yml` read it.
+- **Production QA.** The newest completed run of
+  `flaky_e2e.<project>.prodqa_workflow` on main: each red page (a failed spec)
+  gets one board ticket (`prodqa-<sha256(page)[:16]>-g<n>`), recorded in the
+  ledger kind `e2e_prodqa`. A page whose ticket is open gets no second ticket;
+  after it is closed, a red page gets generation n+1. More than
+  `E2E_PRODQA_MAX_NEW` red pages in one run files none and sends one warn alert.
+- `bin/pipeline-health.sh`'s rate and `flaky_known_set` skip these rows.
+  Pinned by `tests/flaky-e2e-ledger.bh-10652-test.sh`.
+
 ## Tuning
 
 | env | default | what it does |

@@ -1,0 +1,60 @@
+# <<< sections filter
+
+DEDUP="$H/state/health-alerted.json"
+DEDUP_LOCK="$DEDUP.lock"
+NOW=$(date +%s)
+# >>> machine dedup (BH-6892)
+# On a lane-run machine (LANE_RUN_ID set) a project run keeps its TTL stamps in
+# state/pipeline-health/<p>/alerted.json, which its write-back carries: a JSON
+# map cannot ride as @rows, and N project runs writing the fleet file would
+# conflict on every tick. The first run seeds it from the snapshot's fleet file
+# with this project's keys (second ':' field) and its leadunqueued:<slug># keys.
+# A stamp older than 8 days is dropped at the seed and on each write: the
+# largest TTL here is 604800 s, so such a stamp can never suppress a page.
+# The lock is under locks/, which a write-back never carries.
+PH_DEDUP_KEEP_S=0
+if [ -n "${LANE_RUN_ID:-}" ] && [ "$PH_MODE" = project ]; then
+  DEDUP="$H/state/pipeline-health/$PH_PROJECT/alerted.json"
+  # gh_repo_invisible_alert keeps its once-a-day flag here, not in flags/.
+  export GHRT_FLAG_DIR="$H/state/pipeline-health/$PH_PROJECT"
+  DEDUP_LOCK="$H/locks/ph-alerted-$PH_PROJECT.lock"
+  PH_DEDUP_KEEP_S=691200
+  if [ ! -s "$DEDUP" ]; then
+    mkdir -p "${DEDUP%/*}"
+    PH_SLUG=$(awk -v p="$PH_PROJECT" '$1==p{print $2}' "$H/fleet.conf" 2>/dev/null)
+    jq --arg p "$PH_PROJECT" --arg lu "leadunqueued:${PH_SLUG,,}#" --arg slug "$PH_SLUG" \
+       --argjson now "$NOW" --argjson keep "$PH_DEDUP_KEEP_S" '
+      with_entries(select((((.key | split(":"))[1]) == $p
+                           or ($slug != "" and (.key | ascii_downcase | startswith($lu))))
+                          and (.value | type) == "number" and .value >= $now - $keep))' \
+      "$H/state/health-alerted.json" > "$DEDUP.tmp.$$" 2>/dev/null && mv -f "$DEDUP.tmp.$$" "$DEDUP" \
+      || { rm -f "$DEDUP.tmp.$$"; echo '{}' > "$DEDUP"; }
+  fi
+fi
+# <<< machine dedup
+[ -s "$DEDUP" ] || echo '{}' > "$DEDUP"
+
+# Retraction bookkeeping (the operator 2026-08-21, deterministic): every alert() call
+# records that its CONDITION held this run (even when the TTL dedupe suppresses
+# the page). The epilogue compares against last run's set and RETRACTS alerts
+# whose condition cleared — 3 of 5 "needs a human" items handed to the operator on
+# 2026-08-21 were already resolved (merged PRs still flagged as aging). Only
+# namespaces whose checks run EVERY tick are retractable; throttled checks
+# (costcap et al under a stamp) would false-retract on the ticks they skip.
+FIRED="$H/state/health-fired.$$"; : > "$FIRED"
+ACTIVE="$H/state/health-active.txt"; touch "$ACTIVE"
+RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed"
+# BH-5941: the per-project namespaces. Each key is <ns>:<project>[:…]; a project
+# run owns its own, the fleet run owns every other key (the epilogue).
+PH_PROJ_NS="stuckqueue poolhalt uncommented emptyurl staleremote tickloop stalepr starved strandedqueue staledequeue staleparent noprogress stalehold stalledblocker"
+
+# >>> alert emit cap (BH-2364)
+# Every [pipeline-health] line goes through bin/alert-line.sh, which notes
+# the alerts row at emit time. One tick can fire dozens (a line per aging PR,
+# ~35 RESOLVED lines at once), so past ALERT_LINE_TICK_MAX (the alerts conf
+# row, default 20) a tick's remaining lines are plain appends, which the
+# poll-commands re-beat notes a minute later exactly as it did before. Read in
+# a subshell so alert-state.sh's globals stay out of this lane's scope.
+ALQ_MAX=$( HARNESS="$H"; . "$H/bin/lib/alert-state.sh" 2>/dev/null; alert_cfg ALERT_LINE_TICK_MAX 20 2>/dev/null )
+case "$ALQ_MAX" in ''|*[!0-9]*) ALQ_MAX=20 ;; esac
+ALQ_N=0

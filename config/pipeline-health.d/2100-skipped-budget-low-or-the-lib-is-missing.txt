@@ -1,0 +1,72 @@
+  # Skipped (budget low, or the lib is missing), not cleared (BH-4054).
+  grep -a '^staledequeue:' "${ACTIVE:-/dev/null}" >> "${FIRED:-/dev/null}" 2>/dev/null || true
+fi
+# <<< stale dequeue
+
+# ── 13e. An open PR that still carries its parent's OLD commits (BH-5234).
+# #5053 sat on main with #5010's pre-rebase copies of two commits beside the
+# landed ones, and an add/add on every file #5010 added; nothing said so. Per
+# project with a hub clone, ONE list of open PRs based on the default branch and
+# ONE fetch of their heads (capped at STALE_PARENT_MAX_PRS, page-cut alert past
+# it), then bin/lib/stale-parent.sh sp_stale_commits on each: a commit whose
+# patch-id is already on the default branch under another sha. Read-only, a
+# page and never a push. Runs every tick, so it is in RETRACT_NS; a failed read
+# or fetch carries that project's standing keys (a skip is never a clear).
+# On a lane-run machine (LANE_RUN_ID set, BH-6892) there is no hub clone: the
+# same verdict comes from GitHub REST through bin/lib/stale-parent-rest.sh
+# (patch-ids of REST diffs, cached in state/pipeline-health/<p>/patch-ids.tsv,
+# at most STALE_PARENT_REST_DIFF_MAX diff reads per project per tick), and no
+# git command runs on $HUB_REPOS.
+# >>> stale parent (BH-5234) (tests/stale-parent-detect.bh-5234-test.sh runs this block)
+command -v ph_open_list >/dev/null 2>&1 || ph_open_list() { gh api "repos/$1/pulls?state=open&per_page=100"; }
+sp_carry() { awk -v p="$1" 'index($0, p) == 1' "$ACTIVE" >> "$FIRED" 2>/dev/null || true; }
+# sp_page <P> <NUM> <base> <url> <rows> — the one page for a PR's stale commits.
+sp_page() {
+  local k last pairs
+  k=$(grep -c . <<<"$5")
+  last=$(tail -n 1 <<<"$5" | cut -f1)
+  pairs=$(awk -F'\t' 'NR <= 3 {printf "%s%s=%s \"%s\"", (NR > 1 ? ", " : ""), substr($1, 1, 8), substr($2, 1, 8), $3} END {if (NR > 3) printf ", …"}' <<<"$5")
+  alert 21600 "staleparent:$1:$2" \
+    "$1 #$2 stale-parent: carries $k commit(s) already on $3 under another sha ($pairs) — run git rebase --onto origin/$3 $last on its branch, or let the conductor restack it: $4"
+}
+SPCHK=1; SPMAX=30
+# shellcheck source=bin/lib/stale-parent.sh
+if [ -r "$H/bin/lib/stale-parent.sh" ] && . "$H/bin/lib/stale-parent.sh"; then
+  SPCHK=$(sp_knob STALE_PARENT_CHECK); SPMAX=$(sp_knob STALE_PARENT_MAX_PRS)
+fi
+SPREST=""
+if [ -n "${LANE_RUN_ID:-}" ]; then
+  # shellcheck source=bin/lib/stale-parent-rest.sh
+  [ -r "$H/bin/lib/stale-parent-rest.sh" ] && . "$H/bin/lib/stale-parent-rest.sh" \
+    && command -v spr_stale_commits >/dev/null 2>&1 && SPREST=1
+fi
+if [ "$SPCHK" = 0 ]; then
+  :
+elif gh_budget_low pipeline-health || ! command -v sp_stale_commits >/dev/null 2>&1 \
+     || { [ -n "${LANE_RUN_ID:-}" ] && [ -z "$SPREST" ]; }; then
+  sp_carry "staleparent:"
+else
+  for P in $PROJECTS; do
+    if [ -z "$SPREST" ]; then
+      SPREPO="${HUB_REPOS:-/root/repos}/$P"
+      [ -d "$SPREPO/.git" ] || continue
+    fi
+    SLUG=$(awk -v p="$P" '$1==p{print $2}' "$H/fleet.conf")
+    case "$SLUG" in */*) ;; *) continue ;; esac
+    if command -v gh_repo_use_token >/dev/null 2>&1; then gh_repo_use_token "$SLUG" || { sp_carry "staleparent:$P:"; continue; }; fi
+    SPLIST=$(ph_open_list "$SLUG" 2>/dev/null) || { sp_carry "staleparent:$P:"; continue; }
+    SPROWS=$(printf '%s' "$SPLIST" | jq -r 'if type == "array" then . else error("not a list") end
+      | (length | tostring), (.[] | select(.base.ref == (.base.repo.default_branch // "main"))
+      | [.number, .base.ref, .html_url] | @tsv)' 2>/dev/null) || { sp_carry "staleparent:$P:"; continue; }
+    SPLEN=$(head -n 1 <<<"$SPROWS"); SPROWS=$(tail -n +2 <<<"$SPROWS")
+    [ -n "$SPROWS" ] || continue
+    if [ "${SPLEN:-0}" -ge "${PH_OPEN_CAP:-100}" ]; then
+      alert 21600 "staleparent:$P:page-cut" "$P: the stale-parent check read a full page of ${PH_OPEN_CAP:-100} open PRs; PRs past it were not judged this tick"
+      sp_carry "staleparent:$P:"
+    fi
+    if [ "$(grep -c . <<<"$SPROWS")" -gt "$SPMAX" ]; then
+      alert 21600 "staleparent:$P:page-cut" "$P: the stale-parent check has more than $SPMAX open PRs on the default branch (STALE_PARENT_MAX_PRS); PRs past the ${SPMAX}th were not judged this tick"
+      sp_carry "staleparent:$P:"
+      SPROWS=$(head -n "$SPMAX" <<<"$SPROWS")
+    fi
+    if [ -n "$SPREST" ]; then

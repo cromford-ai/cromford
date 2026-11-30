@@ -1,0 +1,71 @@
+# <<< flake rate
+
+# ── 8c. Merge-queue batches per day: full mode vs batch-selected (BH-6407) ───
+# #6371: 12 of 13 batches ran the whole corpus after #5454, and nothing counted
+# it. One GET /api/ci-batches per CI_BATCH_MODES_EVERY, one line in
+# logs/pipeline-health.log. A measurement only, never a page, same reason as 8b.
+# A count it could not take reads `unknown (<why>)`, never 0.
+# >>> ci batch modes (BH-6407) (tests/pipeline-health-ci-batch-modes.bh-6407-test.sh runs this block)
+CBM_STAMP="$H/state/ci-batch-modes.stamp"
+CBM_EVERY="${CI_BATCH_MODES_EVERY:-3600}"; case "$CBM_EVERY" in ''|*[!0-9]*) CBM_EVERY=3600 ;; esac
+CBM_D="${CI_BATCH_MODES_DAYS:-7}"
+{ [[ "$CBM_D" =~ ^[0-9]+$ ]] && [ "$CBM_D" -ge 1 ] && [ "$CBM_D" -le 30 ]; } || CBM_D=7
+if ! command -v ci_batch_modes_eval >/dev/null 2>&1 && [ -r "$H/bin/lib/ci-batch-modes.sh" ]; then
+  # shellcheck source=bin/lib/ci-batch-modes.sh
+  . "$H/bin/lib/ci-batch-modes.sh"
+fi
+if command -v ci_batch_modes_eval >/dev/null 2>&1 && command -v _jobs_req >/dev/null 2>&1 \
+   && [ $(( NOW - $(cat "$CBM_STAMP" 2>/dev/null || echo 0) )) -ge "$CBM_EVERY" ]; then
+  echo "$NOW" > "$CBM_STAMP"
+  CBM_TODAY=$(date -u -d "@$NOW" +%Y-%m-%d)
+  CBM_SINCE=$(date -u -d "@$(( NOW - (CBM_D - 1) * 86400 ))" +%Y-%m-%d)
+  CBM_WHY=""
+  if ! CBM_JSON=$(_jobs_req GET "/api/ci-batches?since=$CBM_SINCE&limit=5000" 2>/dev/null); then
+    CBM_WHY="no answer from GET /api/ci-batches"
+  else
+    CBM_LINE=$(ci_batch_modes_eval "$CBM_JSON" "$CBM_SINCE" "$CBM_TODAY"); CBM_RC=$?
+    case "$CBM_RC" in 0) ;; 2) CBM_WHY="answer truncated" ;; *) CBM_WHY="answer not a ci-batches list" ;; esac
+  fi
+  if [ -z "$CBM_WHY" ]; then
+    echo "$(STAMP) ci batch modes ${CBM_D}d (merge-queue batches per UTC day of completed_at): $CBM_LINE" >> "$H/logs/pipeline-health.log"
+  else
+    echo "$(STAMP) ci batch modes ${CBM_D}d: unknown ($CBM_WHY)" >> "$H/logs/pipeline-health.log"
+  fi
+fi
+# <<< ci batch modes
+
+# ── 8d. Self-check refusals after PR open, per UTC day (BH-6393) ─────────────
+# The builder now runs every pr-self-check rule before it opens or edits the
+# PR, so a refusal the hub enqueue still finds after open is what that step
+# missed. Counted from the enqueue's own hold files: one
+# state/lead-review-enqueue/selfcheck-<SAFE>-<N>-<H12> per refused (PR, head),
+# line 1 the epoch of its first refusal. The enqueue deletes them after 7
+# days, so 7 days is the window. A measurement, never a page. A box with no
+# enqueue state says `not counted`, never 0.
+# >>> self-check post-open count (BH-6393) (tests/builder-self-check-prepush.bh-6393-test.sh runs this block)
+PSO_STAMP="$H/state/psc-postopen.stamp"
+if [ $(( NOW - $(cat "$PSO_STAMP" 2>/dev/null || echo 0) )) -ge 3600 ]; then
+  echo "$NOW" > "$PSO_STAMP"
+  PSO_DIR="$H/state/lead-review-enqueue"
+  if [ -d "$PSO_DIR" ]; then
+    PSO_COUNTS=$(for PSO_F in "$PSO_DIR"/selfcheck-*; do
+        [ -f "$PSO_F" ] || continue
+        PSO_N="${PSO_F##*/}"
+        case "$PSO_N" in selfcheck-notes-*) continue ;; esac
+        PSO_E=$(head -1 "$PSO_F" 2>/dev/null)
+        [[ "$PSO_E" =~ ^[0-9]+$ ]] || continue
+        printf '%s %s\n' "$PSO_E" "${PSO_N%-*}"
+      done | awk -v now="$NOW" '
+        { d = int(now / 86400) - int($1 / 86400); if (d < 0 || d > 6) next
+          h[d]++; if (!((d, $2) in s)) { s[d, $2] = 1; p[d]++ } }
+        END { for (i = 0; i < 7; i++) print i, h[i] + 0, p[i] + 0 }')
+    PSO_LINE=""
+    while read -r PSO_I PSO_H PSO_P; do
+      [ -n "$PSO_I" ] || continue
+      PSO_LINE="$PSO_LINE $(date -u -d "@$(( NOW - PSO_I * 86400 ))" +%Y-%m-%d) $PSO_H/$PSO_P"
+    done <<<"$PSO_COUNTS"
+    echo "$(STAMP) self-check refusals after PR open by UTC day (heads/PRs):$PSO_LINE" >> "$H/logs/pipeline-health.log"
+  else
+    echo "$(STAMP) self-check refusals after PR open: not counted (no state/lead-review-enqueue on this box)" >> "$H/logs/pipeline-health.log"
+  fi
+fi

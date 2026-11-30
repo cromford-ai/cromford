@@ -1,0 +1,62 @@
+  # THE CONDUCTOR'S ROW DECIDES (see the header). QUEUED is sitting in the merge
+  # queue, where OPEN + CLEAN is its NORMAL shape; STACKED_WAIT and
+  # BLOCKED_HUMAN are parks the conductor owns and pages on by its own TTL, and
+  # so is every other non-READY state. Row layout: key state since head
+  # reviewed alerted reason url; the LAST row for the URL wins.
+  SWROW=$(awk -F'\t' -v u="$PR" '$8==u{r=$1 "\t" $2 "\t" $4} END{if (r != "") print r}' \
+    "$H/state/merge-conductor/pr-state.tsv" 2>/dev/null)
+  IFS=$'\t' read -r SWKEY SWST SWHEAD <<<"$SWROW"
+  SWWHY=""
+  if [ -n "$SWROW" ]; then
+    # STACKED_WAIT is judged below, once the live head is read (a row left from
+    # an older head must not hide a stall on this one: lead MINOR 3 on #2215).
+    case "$SWST" in READY|STACKED_WAIT) ;; *) continue ;; esac
+  fi
+  # Verdict, in the sweep's own order: the ledger when it has a row, the record when not.
+  SV=""
+  if type job_verdict >/dev/null 2>&1; then
+    if SLV=$(job_verdict "$PR"); then SV=$(cut -f1 <<<"$SLV"); fi
+  fi
+  [ -n "$SV" ] || { verdict_is APPROVE -L "$D/review.md" 2>/dev/null && SV=APPROVE; }
+  [ "$SV" = APPROVE ] || continue
+  SSLUG=$(sed -E 's|https://github.com/([^/]+/[^/]+)/pull/.*|\1|' <<<"$PR")
+  if command -v gh_repo_use_token >/dev/null 2>&1; then
+    gh_repo_use_token "$SSLUG" || { gh_repo_invisible_alert pipeline-health "$SSLUG" "cannot check approved $PR (record $(basename "$D")) — the sweep cannot see it either"; continue; }
+  fi
+  # ONE REST read (ETag: an unchanged PR answers 304). A merged/closed answer is
+  # persisted on the record by prt_read; an unreadable one (75) is SST="" and
+  # takes the not-CLEAN arm below, exactly as the old silent read did.
+  # The fleet's PR record answers first (bin/lib/ph-pr-record.sh). A hit sets
+  # what prt_read would: the terminal marker (rc 3) or SST in prt_fields' word
+  # order. An open row with no mergeable_state is a miss, never CLEAN. A miss
+  # is the REST read below, and its answer is written back to the record.
+  SPJ=$(mktemp "${TMPDIR:-/tmp}/health-pr.XXXXXX") || continue
+  SPRC=""; SST=""; SPNUM="${PR##*/}"
+  if command -v ph_prr_read >/dev/null 2>&1 && SPROW=$(ph_prr_read "$SSLUG" "$SPNUM" state head_sha); then
+    read -r SPRS SPRM SPRR SPRH < <(jq -r '[.state, (.mergeable_state // "-"), (.head_ref // "-"), .head_sha] | join(" ")' <<<"$SPROW" 2>/dev/null)
+    case "${SPRS:-}" in
+      merged|closed)
+        printf '%s %s %s\n' "$SPRS" "$(date +%s)" "$PR" > "$D/pr-terminal.tmp" 2>/dev/null \
+          && mv -f "$D/pr-terminal.tmp" "$D/pr-terminal" 2>/dev/null
+        SPRC=3 ;;
+      open)
+        if [ "${SPRM:--}" != - ]; then
+          rm -f "$D/pr-terminal" 2>/dev/null; SPRC=0; SST="OPEN ${SPRM^^} - $SPRR $SPRH"
+        else
+          ph_prr_miss "$SSLUG" "$SPNUM" no-field mergeable_state
+        fi ;;
+      *) ph_prr_miss "$SSLUG" "$SPNUM" unreadable ;;
+    esac
+  fi
+  if [ -z "$SPRC" ]; then
+    SPRC=0; prt_read "$D" "$PR" "$SPJ" || SPRC=$?
+    [ "$SPRC" = 0 ] && SST=$(prt_fields "$SPJ")
+    case "$SPRC" in 0|3) command -v ph_prr_writeback >/dev/null 2>&1 && ph_prr_writeback "$SSLUG" "$SPNUM" "$SPJ" ;; esac
+  fi
+  rm -f "$SPJ"
+  read -r SPS SPM _ _ SPH <<<"$SST"
+  if [ "${SPS:-}" != "OPEN" ] || [ "${SPM:-}" != "CLEAN" ]; then
+    # Not (or no longer) in the state: forget the stamp so a later CLEAN restarts the clock.
+    grep -qF "$PR " "$CLEANSEEN" && { grep -vF "$PR " "$CLEANSEEN" > "$CLEANSEEN.tmp"; mv -f "$CLEANSEEN.tmp" "$CLEANSEEN"; }
+    continue
+  fi

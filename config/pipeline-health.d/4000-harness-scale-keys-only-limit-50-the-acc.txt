@@ -1,0 +1,63 @@
+      # Harness-scale keys only (limit >= $50) — the account also holds dozens
+      # of small personal keys that would nag forever. Warn under 15% remaining
+      # AND under $50 absolute — big keys get $ headroom, small keys no noise.
+      echo "$ORKEYS" | jq -r '.data[] | select(.limit != null and .limit >= 50 and .disabled != true)
+        | [(.name // .label), .limit, .usage] | @tsv' 2>/dev/null | \
+      while IFS=$'\t' read -r KLABEL KLIMIT KUSAGE; do
+        LEFT=$(awk -v l="$KLIMIT" -v u="$KUSAGE" 'BEGIN{printf "%.2f", l-u}')
+        LOW=$(awk -v l="$KLIMIT" -v left="$LEFT" 'BEGIN{print (left < 50 && left < 0.15*l) ? 1 : 0}')
+        [ "$LOW" = 1 ] && alert 21600 "orcredit:$KLABEL" \
+          "OpenRouter key '$KLABEL' down to \$$LEFT of \$$KLIMIT — large-max_tokens calls start failing as billing_error ('No output generated') well before \$0; raise the limit (PATCH via env/openrouter.env provisioning key) or expect the project-4-triage failure signature"
+      done
+    fi
+  fi
+fi
+
+# ── 8. Fleet checkout freshness: a box building on old rules is invisible ────
+# An orchestrator-initiated rollout moves checkouts ON PURPOSE, one box at a
+# time — 2026-08-27 that paged a wall of driftfail mid-rollout while the hub
+# checkout was deliberately parked on a fix branch. The orchestrator touches
+# flags/orchestrator-sync-in-progress before a fleet sync (and removes it
+# after); while the flag is fresh (<45 min) drift is the rollout's own
+# progress: the page is suppressed (logged only).
+# The mtime TTL means a forgotten flag cannot silence real drift for good.
+#
+# Remote boxes are judged by bin/fleet-version-check.sh (BH-7191); only the
+# hub's own checkout is auto-healed here.
+# >>> fleet checkout freshness (tests/pipeline-health-box-head.bh-2529-test.sh runs this block)
+OSYNC_FRESH=0
+if [ -f "$H/flags/orchestrator-sync-in-progress" ]; then
+  OSYNC_TS=$(stat -c %Y "$H/flags/orchestrator-sync-in-progress" 2>/dev/null || echo 0)
+  [ $(( NOW - OSYNC_TS )) -lt 2700 ] && OSYNC_FRESH=1
+fi
+HCO="${HARNESS_CHECKOUT:-/root/harness-checkout}"
+git -C "$HCO" fetch origin main -q 2>/dev/null
+ORIGIN=$(git -C "$HCO" rev-parse --short origin/main 2>/dev/null)
+HEAD=$(git -C "$HCO" rev-parse --short HEAD 2>/dev/null)
+if [ -n "$HEAD" ] && [ -n "$ORIGIN" ] && [ "$HEAD" != "$ORIGIN" ]; then
+  # AUTO-HEAL (2026-08-15, the operator: "is it fixing these?"): drift's remedy is the
+  # idempotent deploy the alert used to name. ff-only pull cannot lose work;
+  # diverged/dirty checkouts refuse inside harness-sync and fall through to
+  # the alert. Only a FAILED heal reaches Telegram.
+  "$H/bin/harness-sync.sh" deploy >/dev/null 2>&1
+  HEAD=$(git -C "$HCO" rev-parse --short HEAD 2>/dev/null)
+  if [ "$HEAD" = "$ORIGIN" ]; then
+    echo "$(STAMP) [pipeline-health] local drift auto-healed -> $ORIGIN" >> "$H/logs/agent-rules.log"
+  elif [ "$OSYNC_FRESH" = 1 ]; then
+    echo "$(STAMP) driftfail:local suppressed — orchestrator sync in progress (${HEAD:-unreadable} vs $ORIGIN)" >> "$H/logs/pipeline-health.log"
+  else
+    alert 5400 "driftfail:local:$ORIGIN" "local checkout STILL at ${HEAD:-unreadable} after an auto-heal attempt (origin $ORIGIN) — diverged or dirty; needs a look"
+  fi
+fi
+# <<< fleet checkout freshness
+
+# ── 8c. Mission Control behind main: Pages serves an old console ─────────────
+# The live console sat 15 days on dee684a1 while about 230 console-ui commits
+# merged (BH-3554), and nothing here looked. This reads the Cloudflare Pages
+# PRODUCTION deployment's commit hash and compares it with main's newest
+# first-parent console-ui commit (bin/lib/console-pages.sh, the same key
+# bin/console-pages-deploy.sh deploys), and pages once Pages has trailed it for
+# CONSOLE_PAGES_DRIFT_S. It sits after the freshness block because that block
+# sets HCO and fetches origin/main; above it HCO is unbound and set -u would
+# end the whole lane.
+#

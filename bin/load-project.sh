@@ -29,7 +29,10 @@
 #      so the hub picks the onboarding up on its next fleet-propagate tick and
 #      runs bin/fly-onboard.sh there. Opt-in, and it queues rather than doing it
 #      inline: onboarding needs the hub's flyctl session, which this command has
-#      no way to reach from a Mac (BH-662)
+#      no way to reach from a Mac (BH-662). It also writes the settings row
+#      lane_placement.blocked-resolver-fix.<p>=fly when the row is absent, so
+#      the project's fix rounds run on the Fly pool (BH-10089); an operator
+#      value is kept, and a failed read or write is one WARN line
 #   5. over ssh to the box: pulls /root/harness-checkout, syncs runtime, writes
 #      an env stub, runs bootstrap-machine.sh <project> (crons, clone, smoke)
 #   1b. (--field <name>=<value>, repeatable; BH-10668) the project fields of
@@ -464,6 +467,23 @@ if [ "$FLY" = 1 ]; then
   else
     printf '%s %s\n' "$PROJECT" "$(date -u +%FT%TZ)" >> "$QUEUE"
     echo "$QUEUE: queued $PROJECT for Fly builder-pool onboarding"
+  fi
+  # The fix-round placement row (BH-10089). Absent: write fly. Set: keep it. A
+  # failure is a WARN, not FATAL: frp_placed's pool default
+  # (FIX_ROUND_POOL_DEFAULT) covers a pool-routed project with no row.
+  FRP_ROW="lane_placement.blocked-resolver-fix.$PROJECT"
+  FRP_RC=0; FRP_VAL=$(bin/jobs-client.sh setting-get "$FRP_ROW" 2>/dev/null) || FRP_RC=$?
+  FRP_VAL=$(printf '%s' "$FRP_VAL" | tr -d '\n')
+  if [ "$FRP_RC" = 0 ] && [ -n "$FRP_VAL" ]; then
+    echo "settings: $FRP_ROW kept ('$FRP_VAL')"
+  elif [ "$FRP_RC" = 0 ] || [ "$FRP_RC" = 2 ]; then
+    if bin/jobs-client.sh setting-set "$FRP_ROW" fly "load-project --fly (BH-10089)" >/dev/null 2>&1; then
+      echo "settings: $FRP_ROW=fly"
+    else
+      echo "WARN: could not write $FRP_ROW (bin/jobs-client.sh setting-set failed); fix rounds still go to the pool by default once routing is pool|0 (FIX_ROUND_POOL_DEFAULT)"
+    fi
+  else
+    echo "WARN: could not write $FRP_ROW (the settings read failed, rc $FRP_RC); fix rounds still go to the pool by default once routing is pool|0 (FIX_ROUND_POOL_DEFAULT)"
   fi
 fi
 

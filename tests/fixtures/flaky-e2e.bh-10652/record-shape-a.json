@@ -1,0 +1,14 @@
+{
+  "sha": "0000000000000000000000000000000000000a01",
+  "shard": "1/4",
+  "tests": [
+    { "id": "e2e/members/list.spec.ts > lists members", "file": "e2e/members/list.spec.ts", "title": "lists members",
+      "status": "passed", "attempts": [ { "status": "failed", "durationMs": 9120 }, { "status": "passed", "durationMs": 4310 } ] },
+    { "id": "e2e/members/detail.spec.ts > opens a member", "file": "e2e/members/detail.spec.ts", "title": "opens a member",
+      "status": "passed", "attempts": [ { "status": "passed", "durationMs": 2210 } ] },
+    { "id": "e2e/events/rsvp.spec.ts > rsvps", "file": "e2e/events/rsvp.spec.ts", "title": "rsvps",
+      "status": "failed", "attempts": [ { "status": "failed" }, { "status": "timedOut" } ] },
+    { "id": "e2e/events/skip.spec.ts > skipped", "file": "e2e/events/skip.spec.ts", "title": "skipped",
+      "status": "skipped", "attempts": [] }
+  ]
+}

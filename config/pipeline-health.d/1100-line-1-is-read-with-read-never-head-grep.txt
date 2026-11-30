@@ -1,0 +1,72 @@
+    # Line 1 is read with `read`, never `head | grep` (BH-6044): this loop visits
+    # every build record of every project, and two forks per record kept the hub
+    # CPU starved.
+    R1=""; [ -f "$D/RESULT" ] && { IFS= read -r R1 < "$D/RESULT"; } 2>/dev/null
+    case "$R1" in BUILD_DEFERRED*) continue ;; esac
+    [ -f "$D/RESULT" ] && [ ! -f "$D/COMMENTED" ] || continue
+    # run-build's watcher-side QUEUED_FLY dir is a routing stub, not a second
+    # board close-out. Keep it visible while custody is uncertain, but once a
+    # newer exact-key pool result is RELAYED the owning box has the real result
+    # and only that successor is owed a close-out.
+    "$H/bin/queued-fly-relayed.sh" "$P" "$D" && continue
+    AGE=$(( NOW - $(stat -c %Y "$D/RESULT") ))
+    [ "$AGE" -gt 3600 ] || continue
+    if [ "$AGE" -gt "$CLOSEOUT_AGE_S" ]; then
+      NAGED=$((NAGED+1))
+      if type closeout_record_aged >/dev/null 2>&1 && \
+        closeout_record_aged "$CLOSEOUT_TSV" "$CLOSEOUT_LOCK" "$P" "$(basename "$D")" "$R1" \
+          "aged-out >$((CLOSEOUT_AGE_S/3600))h ($((AGE/3600))h)" && [ "$CO_SKIP_ON" = 1 ]; then
+        CO_K=aged; [[ $R1 =~ $CO_EU_RE ]] && CO_K=emptyurl
+        closeout_skip_add "$CO_SKIP_F" "${D##*/}" "$((NOW - AGE))" "$CO_K"
+      fi
+      continue
+    fi
+    if type closeout_terminal >/dev/null 2>&1 && \
+       closeout_terminal "$(closeout_pr_url "$R1")" "$D" >/dev/null 2>&1; then
+      NTERM=$((NTERM+1)); continue
+    fi
+    N=$((N+1)); OLDEST="$(basename "$D") ($((AGE/3600))h)"
+  done
+  [ "$CO_SKIP_ON" = 1 ] && closeout_skip_prune "$CO_SKIP_F"
+  # The summary goes to this lane's own log and nowhere else. A summary that
+  # pages would be the problem restated.
+  [ $((NAGED+NTERM+N)) -gt 0 ] && \
+    echo "$(STAMP) $P close-out: aged-out $NAGED, terminal $NTERM, still-open $N${OLDEST:+, oldest $OLDEST}" \
+      >> "$H/logs/pipeline-health.log"
+  [ "$N" -gt 0 ] && alert 7200 "uncommented:$P:$N" \
+    "$P has $N build result(s) >1h with no board close-out (aged-out $NAGED, terminal $NTERM ignored), oldest $OLDEST — the sweep is not clearing them (the project-1-wedge signature)"
+done
+# <<< no board close-out
+
+# ── 5. Partial-data tripwires: shapes that already burned us once ────────────
+# PR_CREATED with an empty URL (should be extinct since the --head fix).
+# Same age-out as check 4, and ONE key per project instead of one per record:
+# the old emptyurl:<dir> shape meant three July/August dirs each paged on their
+# own 6h clock with nothing anyone could do about them. The namespace is
+# unchanged, so the retraction epilogue resolves those three old keys on the
+# first run after this deploys and then stays quiet.
+# >>> empty url (tests/pipeline-health-closeout-ageout-test.sh runs this block)
+CLOSEOUT_TSV="$H/state/closeout-aged-out.tsv"
+CLOSEOUT_LOCK="$CLOSEOUT_TSV.lock"   # the lock the @rows apply takes (BH-6892)
+CLOSEOUT_AGE_S=$(closeout_age_out_s 2>/dev/null) || CLOSEOUT_AGE_S=604800
+EMPTY_URL_RE='^PR_CREATED *(\||$)'
+for P in $PROJECTS; do
+  EAGED=0; EOPEN=0; ENAMES=""
+  CO_SKIP_ON=0
+  if type closeout_skip_load >/dev/null 2>&1; then
+    CO_SKIP_ON=1; CO_SKIP_F=$(closeout_skip_file "$H" "$P")
+    closeout_skip_load "$CO_SKIP_F"
+    closeout_mtimes "$H"/builds/$P-*/RESULT "$H"/builds/pool-$P-*/RESULT
+  fi
+  for D in "$H"/builds/pool-$P-* "$H"/builds/$P-*; do
+    [ -f "$D/RELAYED" ] && continue   # custody moved to the owning box's copy
+    [ -f "$D/RESULT" ] && [ ! -f "$D/COMMENTED" ] || continue
+    if [ "$CO_SKIP_ON" = 1 ] && closeout_skip_hit "${D##*/}" "$NOW" "$CLOSEOUT_AGE_S" >/dev/null; then
+      [ "${CO_SKIP[${D##*/}]#*$'\t'}" = emptyurl ] && EAGED=$((EAGED+1))
+      continue
+    fi
+    E1=""; { IFS= read -r E1 < "$D/RESULT"; } 2>/dev/null   # no fork per record (BH-6044)
+    [[ "$E1" =~ $EMPTY_URL_RE ]] || continue
+    EAGE=$(( NOW - $(stat -c %Y "$D/RESULT") ))
+    if [ "$EAGE" -gt "$CLOSEOUT_AGE_S" ]; then
+      EAGED=$((EAGED+1))

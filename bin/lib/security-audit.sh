@@ -25,6 +25,15 @@
 #                                     with the same target and skill sha; rc 1 none
 #   sa_next_run <out> <project>       the lowest unused run number
 #   sa_summary_write <path> <json>    validates the JSON, then tmp + mv
+#   sa_url_strip <url>                the url with the userinfo (user:pass@,
+#                                     token@) of an http(s) url removed; every
+#                                     other url unchanged (BH-8841)
+#   sa_github_slug <url>              owner/repo for https://github.com/<o>/<r>
+#                                     [.git][/]; rc 1 for every other url
+#   sa_git_auth <token|""> <git args...>
+#                                     git -c credential.helper= <args> with no
+#                                     prompt, the token as an http.extraHeader in
+#                                     the env of a subshell only; git's rc
 
 sa_conf_get() { # sa_conf_get <conf> <key>
   local conf="${1:-}" key="${2:-}" line
@@ -206,4 +215,40 @@ sa_summary_write() { # sa_summary_write <path> <json>
   printf '%s' "$json" | jq -e 'type == "object"' >/dev/null 2>&1 || { echo "security-audit: summary is not a JSON object" >&2; return 1; }
   tmp="$path.tmp.$$"
   printf '%s' "$json" | jq . > "$tmp" && mv -f "$tmp" "$path"
+}
+
+sa_url_strip() { # sa_url_strip <url>
+  local url="${1:-}" scheme rest auth path
+  if [[ "$url" =~ ^([Hh][Tt][Tt][Pp][Ss]?://)([^/]*@[^/]*)(.*)$ ]]; then
+    scheme="${BASH_REMATCH[1]}" auth="${BASH_REMATCH[2]}" path="${BASH_REMATCH[3]}"
+    rest="${auth##*@}"
+    printf '%s\n' "$scheme$rest$path"
+  else
+    printf '%s\n' "$url"
+  fi
+}
+
+sa_github_slug() { # sa_github_slug <url> — owner/repo, rc 1 when not a github https url
+  local re='^[Hh][Tt][Tt][Pp][Ss]://[Gg][Ii][Tt][Hh][Uu][Bb]\.[Cc][Oo][Mm]/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/?$' repo
+  [[ "${1:-}" =~ $re ]] || return 1
+  repo="${BASH_REMATCH[2]%.git}"
+  [ -n "$repo" ] || return 1
+  printf '%s/%s\n' "${BASH_REMATCH[1]}" "$repo"
+}
+
+# The header rides in exported GIT_CONFIG_* of a subshell (the design of
+# bin/lib/lane-run-code.sh): no argv, url or log holds the token, and the
+# caller's shell keeps no GIT_CONFIG_* value. An inherited entry stays.
+sa_git_auth() { # sa_git_auth <token|""> <git args...>
+  local tok="${1:-}"; shift
+  (
+    if [ -n "$tok" ]; then
+      n="${GIT_CONFIG_COUNT:-0}"
+      export "GIT_CONFIG_KEY_$n=http.extraHeader"
+      export "GIT_CONFIG_VALUE_$n=Authorization: Basic $(printf 'x-access-token:%s' "$tok" | base64 -w 0)"
+      export GIT_CONFIG_COUNT=$((n + 1))
+    fi
+    export GIT_TERMINAL_PROMPT=0
+    exec git -c credential.helper= "$@"
+  )
 }

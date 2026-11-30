@@ -1,0 +1,46 @@
+# >>> active stamp (BH-4056)
+# The touch at the top of the pass makes $ACTIVE's mtime "a pass STARTED", so
+# a reader cannot tell this pass's keys from a dead pass's leftovers by mtime.
+# This stamp is written only once the mv above has landed: when the completed
+# pass ran, how many keys it left, and which namespaces it retracts. The groom
+# (bin/ph_active.py) resolves nothing unless the stamp is fresh and its n
+# matches the file. A failed write leaves the old stamp, which only makes the
+# groom hold, so it never fails the pass.
+# Not on a lane-run machine (BH-6892): the stamp counts the whole file, and a
+# machine holds one project's lines. The hub's fleet run keeps writing it.
+if [ ! -e "$FIRED.sorted" ] && [ -z "${LANE_RUN_ID:-}" ]; then
+  jq -nc --argjson at "$(date +%s)" --argjson n "$(( $(wc -l < "$ACTIVE") ))" --arg ns "$RETRACT_NS" \
+    '{at:$at,n:$n,retract_ns:$ns}' > "$H/state/health-active.stamp.tmp" 2>/dev/null \
+    && mv -f "$H/state/health-active.stamp.tmp" "$H/state/health-active.stamp" \
+    || rm -f "$H/state/health-active.stamp.tmp"
+fi
+# <<< active stamp
+} 6>"$ACTIVE.lock"
+while IFS= read -r K; do
+  [ -n "$K" ] || continue
+  RAID="ph-$(printf '%s' "$K" | tr -c 'A-Za-z0-9_.-' '_' | cut -c1-117)"
+  if [ -n "${LANE_RUN_ID:-}" ]; then
+    # Off the hub (BH-6892): ONE line, posted with severity resolved. The hub
+    # replays it as `alert-line.sh --severity resolved --id <RAID>`, whose beat
+    # carries resolved:true and closes the row alert() opened under that id.
+    HARNESS="$H" "$H/bin/alert-line.sh" --severity resolved --id "$RAID" --project "${PH_PROJECT:-}" \
+      "[pipeline-health] RESOLVED $K — condition no longer holds"
+  else
+    alert_emit "[pipeline-health] RESOLVED $K — condition no longer holds"
+  fi
+  echo "$(STAMP) RESOLVED $K — condition no longer holds" >> "$H/logs/pipeline-health.log"
+  { flock -w 5 7 2>/dev/null
+    jq --arg k "$K" 'del(.[$k])' "$DEDUP" > "$DEDUP.tmp.$$" && mv "$DEDUP.tmp.$$" "$DEDUP"
+  } 7>"${DEDUP_LOCK:-$DEDUP.lock}"
+  [ -n "${LANE_RUN_ID:-}" ] && continue
+  "$H/bin/beat.sh" "$(jq -nc --arg akey "alert:$RAID" --arg id "$RAID" --arg l "[pipeline-health] RESOLVED $K — condition no longer holds" \
+    '{kind:"alert",project:"fleet",akey:$akey,alertid:$id,resolved:true,line:$l}')" >/dev/null 2>&1 || true
+  "$H/bin/beat.sh" "$(jq -nc --arg akey "health:$K" --arg l "[pipeline-health] RESOLVED $K — condition no longer holds" \
+    '{kind:"fleet_alert",project:"fleet",akey:$akey,resolved:true,line:$l}')" >/dev/null 2>&1 || true
+done < "$FIRED.retract"
+rm -f "$FIRED.retract"
+rm -f "$FIRED"
+
+# The per-project tick time (BH-5938 asked to measure it).
+[ "$PH_MODE" = project ] && echo "$(STAMP) pipeline-health project $PH_PROJECT: run done in $(( $(date +%s) - NOW ))s" >> "$H/logs/pipeline-health.log"
+exit 0

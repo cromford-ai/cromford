@@ -1,0 +1,75 @@
+  # PUBLISHED FROM THE HUB ONLY, every time this block runs, as the settings row
+  # the console's COST BREAKER card reads (it cannot see the env or the flag
+  # file). updated_at is the "as of". Fail-soft: a failed write is one log line
+  # and changes no halt and no exit code.
+  if declare -F setting_set >/dev/null 2>&1; then
+    if ! declare -F is_hub_box >/dev/null 2>&1; then
+      for _CBL in "$(dirname "$0")/lib/hub-box.sh" "$H/bin/lib/hub-box.sh"; do
+        # shellcheck source=/dev/null
+        [ -r "$_CBL" ] && { . "$_CBL" 2>/dev/null; break; }
+      done
+    fi
+    if declare -F is_hub_box >/dev/null 2>&1 && is_hub_box "$(local_box_name)"; then
+      CB_EFF=$(cb_autohalt_effective)
+      setting_set cost.autohalt.effective "$CB_EFF" \
+        "BH-2397: what pipeline-health's autohalt actually does on the hub, written each run" >/dev/null 2>&1 \
+        || echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') cost.autohalt.effective not written ($CB_EFF): worker unreachable or refused; the console shows the last value it has" \
+          >> "$H/logs/pipeline-health.log"
+    fi
+  fi
+  # cb_halt <project> <flag reason> — hold NEW builds of the project at the
+  # ticket boundary (spend-hold-<p>, BH-5526). Work already in progress is not
+  # stopped. Sets CB_HALT: done | fail | rearm | already | off:<why>.
+  # ALREADY PAUSED OR HELD (a human pause, or an earlier hold): nothing is
+  # written — no second hold, no overwritten reason, no stamp — and the caller
+  # does not page. A human pause already stops new builds, and what it does to
+  # in-flight work is the human's decision.
+  # RE-ARM: a hold stamps state/costhalt/<p>; inside COST_AUTOHALT_REARM_S of
+  # that stamp the breaker does not hold the project again, so an operator who
+  # lifted it is not overruled by the same 24h/7d window.
+  # >>> cb halt
+  # cb_paused: rc 0 when paused-<p> is ON. paused-<p> is a harness_flags row
+  # (BH-4153), read with flag_has, not flag_active: an UNKNOWN answer (worker
+  # down, nothing cached) is not "already paused" here, or the hold below
+  # would never be tried during an outage and its failure never paged.
+  cb_paused() {
+    if command -v flag_has >/dev/null 2>&1; then flag_has "paused-$1" >/dev/null 2>&1 && return 0; fi
+    [ -e "$H/flags/paused-$1" ]
+  }
+  cb_held() { # rc 0 when spend-hold-<p> is active (the row via flag_active, else the file)
+    if command -v flag_active >/dev/null 2>&1; then flag_active "$CB_HOLD_PREFIX$1" >/dev/null 2>&1 && return 0; fi
+    [ -e "$H/flags/$CB_HOLD_PREFIX$1" ]
+  }
+  cb_halt() {
+    local p="$1" why="$2" off at
+    CB_REARM_S=$(cb_knob COST_AUTOHALT_REARM_S 86400)
+    if cb_paused "$p" || cb_held "$p"; then CB_HALT=already; return 0; fi
+    if off=$(cb_autohalt_off); then CB_HALT="off:$off"; return 0; fi
+    at=$(cat "$H/state/costhalt/$p" 2>/dev/null || echo 0)
+    case "$at" in ''|*[!0-9]*) at=0 ;; esac
+    if [ "$at" -gt 0 ] && [ $(( NOW - at )) -lt "${CB_REARM_S%.*}" ]; then CB_HALT=rearm; return 0; fi
+    CB_HALT=done
+    # The hold is a flag ROW (BH-1373): flag_set PUTs the row the owning box's
+    # launch gate reads through flag_active, then writes flags/spend-hold-<p>
+    # (BH-5004). A PUT that fails still writes the file and returns 1, and that
+    # pages as a failed hold.
+    # No client here = no row = FAIL CLOSED to the costhaltfail page (BH-2529).
+    # There is no ssh-touch fallback: a file on the owning box is state nothing
+    # else reads, and "held" is never reported without the row behind it.
+    # A FAILED PUT LEAVES NO FILE HERE (BH-2599). flag_set touched
+    # flags/spend-hold-<p> on THIS box before its PUT failed. This box owns no
+    # project, so that file held nothing, and at the next check cb_held would
+    # read it as `already` and stop the costhaltfail page. cb_held had just
+    # answered false, so the file was absent before the call and removing it
+    # restores the prior state exactly: the next check retries and re-pages.
+    # The owning box brakes itself during an outage (bin/cost-local-brake.sh).
+    if command -v flag_set >/dev/null 2>&1; then
+      flag_set "$CB_HOLD_PREFIX$p" on "$why" >/dev/null 2>&1 || CB_HALT=fail
+      [ "$CB_HALT" = fail ] && rm -f "$H/flags/$CB_HOLD_PREFIX$p"
+    else
+      CB_HALT=fail
+    fi
+    if [ "$CB_HALT" = done ]; then
+      mkdir -p "$H/state/costhalt" && echo "$NOW" > "$H/state/costhalt/$p"
+    fi
+  }

@@ -18,7 +18,12 @@
 # What one run does, in this order:
 #   1. clones the target's main into <out>/<project>/.scratch-<pid> (never the
 #      live checkout); the url is SA_REPO_URL, else the live checkout's origin
-#      url, else https://github.com/<fleet.conf slug>
+#      url, else https://github.com/<fleet.conf slug>. Any user:pass@ or
+#      token@ in an http(s) url is removed first (BH-8841); a
+#      https://github.com/<owner>/<repo> url is cloned with a fresh
+#      `bin/gh-token.sh --read <owner/repo>` token as an http.extraHeader in
+#      the clone's env only, and with no token the run stops (rc 4, failed
+#      reason `no credential for <owner/repo>`). git never prompts
 #   2. dedup: prints `SKIP already-audited <summary>` and exits 0 with no call
 #      when a run-*/summary.json has the same sha, skill_sha, stopped=completed
 #   3. clones the skill repo, checks out skill_sha and refuses (rc 3) when HEAD
@@ -37,9 +42,10 @@
 #   7. runs the skill's validate-findings.cjs and validate-coverage-ledger.cjs
 #      and writes summary.json; the clones are removed on exit
 # Exit: 0 completed, capped, incomplete, dedup skip or already running; 2 usage or bad cap; 3 pin refused;
-#       4 clone or install failed; 5 the agent call failed.
+#       4 clone or install failed, or no credential for the clone; 5 the agent call failed.
 # Test seams: SA_REPO_URL, SA_CONF, SA_MINUTE_S (seconds per cap minute, 60),
-# SA_POLL_S, SA_KILL_GRACE_S, SA_AGENT_CALL. The default path is the real
+# SA_POLL_S, SA_KILL_GRACE_S, SA_GH_TOKEN_CMD (default: the real bin/gh-token.sh),
+# SA_AGENT_CALL. The default path of SA_AGENT_CALL is the real
 # bin/agent-call.sh.
 set -uo pipefail
 
@@ -173,8 +179,17 @@ if [ -z "$URL" ]; then
   [ -n "$slug" ] && URL="https://github.com/$slug"
 fi
 [ -n "$URL" ] || fail 4 "no repo url for $PROJECT (SA_REPO_URL, the live checkout, fleet.conf)"
-git clone -q --depth 1 --branch main --no-tags "$URL" "$SCRATCH" >/dev/null 2>&1 \
-  || fail 4 "clone of $PROJECT main failed"
+# An origin url can hold an embedded token that has expired (BH-8841): strip it,
+# and give a github url a fresh read token as a header, never in the url.
+URL=$(sa_url_strip "$URL")
+TOK=""
+if SLUG=$(sa_github_slug "$URL"); then
+  TOK=$("${SA_GH_TOKEN_CMD:-$SELF/gh-token.sh}" --read "$SLUG" 2>/dev/null)
+  [ -n "$TOK" ] || fail 4 "no credential for $SLUG"
+fi
+sa_git_auth "$TOK" clone -q --depth 1 --branch main --no-tags "$URL" "$SCRATCH" >/dev/null 2>&1 \
+  || { TOK=""; fail 4 "clone of $PROJECT main failed"; }
+TOK=""
 SHA=$(git -C "$SCRATCH" rev-parse HEAD 2>/dev/null) || fail 4 "no HEAD in the clone of $PROJECT"
 
 # ── 2. dedup before spend ────────────────────────────────────────────────────

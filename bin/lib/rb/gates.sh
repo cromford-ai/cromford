@@ -204,7 +204,7 @@ RB_TOKEN_REDACT() {
 # reason this script stops.
 HARNESS_SUITE_RUN() {
   local outfile="$1" phase="$2" script mode rc t0 stage reason prelude pgrc disk
-  local pgon serial=0 rc0 n0 prc why rerun=() guards
+  local pgon serial=0 rc0 n0 prc why rerun=() guards hh
   local pgenv=() cerc=0
   local sel="$BUILD/test-select-$phase.txt" err="$BUILD/test-select-$phase.err"
   local FILES=()
@@ -291,6 +291,15 @@ HARNESS_SUITE_RUN() {
   # in the build dir and the record in pipeline.log can never disagree.
   echo "HARNESS_SUITE: $mode — npm run $script" > "$BUILD/$outfile"
   [ -n "$guards" ] && echo "HARNESS_GUARDS: $guards" >> "$BUILD/$outfile"
+  # The head this run tests, as the impact arm writes it: the pre-PR verify
+  # (bin/lib/prepr-verify.sh) reuses a green record only on this exact head.
+  if [ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ]; then
+    if [ -z "$(git status --porcelain 2>/dev/null)" ] && hh=$(git rev-parse HEAD 2>/dev/null); then
+      echo "HARNESS_HEAD: $hh" >> "$BUILD/$outfile"
+    else
+      echo "HARNESS_HEAD: dirty" >> "$BUILD/$outfile"
+    fi
+  fi
   echo "$(STAMP) [$PROJECT/$KEY] HARNESS-VERIFY $phase (npm run $script) $mode" >> "$BUILD/pipeline.log"
   # command -v, because a block test may source this block without the timing
   # one. A stage that cannot be timed is a missing log line, never a stopped run.

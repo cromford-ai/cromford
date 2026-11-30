@@ -35,8 +35,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -98,6 +98,8 @@ tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:137
 tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:157
 tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:197
 tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:217
+tests/flaky-e2e-ledger.bh-10652-test.sh:generic-api-key:67
+tests/flaky-e2e-ledger.bh-10652-test.sh:generic-api-key:68
 tests/fly-image-cli-pin.bh-9911-test.sh:generic-api-key:54
 tests/fly-pool-machine-pull.bh-7430-test.sh:generic-api-key:440
 tests/fly-sha-flags.bh-7191-test.sh:curl-auth-header:382

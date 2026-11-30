@@ -61,6 +61,11 @@ command -v triage_hot_intake >/dev/null 2>&1 && triage_hot_intake
 # Gate release (BH-3825): free and deterministic, before the cost gate.
 [ -x "$HARNESS/bin/gate-release.sh" ] && "$HARNESS/bin/gate-release.sh" "$PROJECT" >/dev/null 2>&1 || true
 
+# Ready re-offer (BH-10280): free and deterministic, before the cost gate. It
+# lists the in-app tickets that are ready on the team's turn with no owner into
+# state/ready-reoffer/<p>/keys.tsv; the gate's step 1g reads that file.
+[ -r "$HARNESS/bin/lib/ready-reoffer.sh" ] && ( . "$HARNESS/bin/lib/ready-reoffer.sh" && rro_scan "$HARNESS" "$PROJECT" ) </dev/null >/dev/null 2>&1 || true
+
 rt_gate_pat_note_alert
 tick_step gate  # BH-10303: the free pre-gate work ends here
 # Deterministic gate (cost lever): skip the LLM session when nothing changed.

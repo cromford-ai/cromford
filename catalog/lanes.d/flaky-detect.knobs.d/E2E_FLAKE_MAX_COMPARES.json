@@ -1,0 +1,8 @@
+{
+  "env": "E2E_FLAKE_MAX_COMPARES",
+  "read_in": "bin/lib/flaky-e2e.sh",
+  "type": "int",
+  "default": 50,
+  "zero_means": null,
+  "note": "BH-10652. bin/lib/flaky-e2e.sh fe_detect: the most GitHub compare reads per project per tick for the failed-on-main evidence. A pair past it waits for the next tick and the log says compares_capped=N. Not a positive integer = the default, logged."
+}

@@ -1,0 +1,8 @@
+# catalog/splits.d/bh-10648-pipeline-health.tsv — the pipeline-health lane bin/pipeline-health.sh
+# is a committed render of config/pipeline-health.d/ (bin/render-split.sh, BH-10648, C0 #10662).
+# Mode 755: the lane is executed. Extension txt (the default, so 3 fields): the fragments are
+# slices of one script, many of them inside function bodies, not scripts on their own.
+# EDIT the fragments, never the render. The fragments were made once by this exact command:
+# cut: bin/render-split.sh --cut bin/pipeline-health.sh --min-lines 60 --at '^ *# '
+# <render path> TAB <fragment dir>/ TAB <octal mode>
+bin/pipeline-health.sh	config/pipeline-health.d/	755

@@ -1,0 +1,63 @@
+# It runs every tick, so the key retracts when the rate recovers. No answer, or
+# one that will not parse, is UNKNOWN: no line, no alert, and the keys that were
+# active stay active, because an outage is not the condition clearing.
+# >>> preplan hit rate (BH-3437)
+PH_MIN="${PREPLAN_HIT_ZERO_MIN_BUILDS:-10}"
+[[ "$PH_MIN" =~ ^[0-9]+$ ]] || PH_MIN=10
+PH_W="${PREPLAN_HIT_WINDOW_DAYS:-7}"
+{ [[ "$PH_W" =~ ^[0-9]+$ ]] && [ "$PH_W" -ge 1 ] && [ "$PH_W" -le 30 ]; } || PH_W=7
+if ! command -v preplan_hitrate_eval >/dev/null 2>&1 && [ -r "$H/bin/lib/preplan-hitrate.sh" ]; then
+  # shellcheck source=bin/lib/preplan-hitrate.sh
+  . "$H/bin/lib/preplan-hitrate.sh"
+fi
+PH_OK=0
+if command -v preplan_hitrate_eval >/dev/null 2>&1 && command -v _jobs_req >/dev/null 2>&1 \
+   && PH_JSON=$(_jobs_req GET "/api/preplans/adoption?days=$PH_W" 2>/dev/null) \
+   && PH_OUT=$(preplan_hitrate_eval "$PH_JSON" "$PH_MIN"); then
+  PH_OK=1
+  while read -r PH_TAG PH_P PH_REST; do
+    case "$PH_TAG" in
+      LOG) echo "$(STAMP) pre-plan hit rate ${PH_W}d: $PH_P $PH_REST" >> "$H/logs/pipeline-health.log" ;;
+      ZERO) alert_digest 21600 "preplanzero:$PH_P" \
+        "pre-plan hit rate 0% for $PH_P over $PH_REST builds in ${PH_W}d — pool builds are planning from scratch (GET /api/preplans/adoption?project=$PH_P)" ;;
+    esac
+  done <<<"$PH_OUT"
+fi
+[ "$PH_OK" = 1 ] || grep '^preplanzero:' "$ACTIVE" >> "$FIRED" 2>/dev/null || true
+# <<< preplan hit rate
+fi # PH_ALL
+
+# ── Wake classes armed but not driven (BH-4060) ───────────────────────────────
+# A `wake-lanes-<class>` flag is on, yet bin/wake-loop.sh has not logged its
+# `wake classes armed:` line for WAKE_ARMED_WATCH_S (registry default 3600, 0 =
+# off): an operator armed a class and nothing is driving it. One page, keyed
+# wakearmed:hub whatever the classes or the age, so the console keeps ONE row
+# (BH-4053) and the line text refreshes it. Runs every tick and retracts when the
+# line returns or the flags go. bin/lib/wake-armed-watch.sh decides; an answer it
+# cannot give (no flag_active, no lib) is UNKNOWN and carries a standing key.
+if [ "$PH_MODE" != project ]; then
+# >>> wake classes armed (BH-4060)
+WA_WIN="${WAKE_ARMED_WATCH_S:-}"
+if ! command -v wake_armed_watch_eval >/dev/null 2>&1 && [ -r "$H/bin/lib/wake-armed-watch.sh" ]; then
+  # shellcheck source=bin/lib/wake-armed-watch.sh
+  . "$H/bin/lib/wake-armed-watch.sh"
+fi
+case "$WA_WIN" in
+  ''|*[!0-9]*) echo "$(STAMP) WAKE_ARMED_WATCH_S='$WA_WIN' is not a whole number — wake armed watch off" >> "$H/logs/pipeline-health.log"
+     WA_OUT="SKIP off" ;;
+  *) WA_OUT=$(HARNESS="$H" wake_armed_watch_eval "$WA_WIN" "$NOW" 2>/dev/null) || WA_OUT="SKIP unknown" ;;
+esac
+read -r WA_TAG WA_AGE WA_CLS <<<"$WA_OUT"
+case "$WA_TAG" in
+  FIRE) [ "$WA_AGE" = never ] && WA_AGE="at all" || WA_AGE="for ${WA_AGE}s"
+    alert 3600 "wakearmed:hub" "wake classes armed flag(s) $WA_CLS set but bin/wake-loop.sh has not logged 'wake classes armed:' $WA_AGE — the wake lanes are not being driven; check flag_active and logs/wake-loop.log on the hub" ;;
+  SKIP) [ "$WA_AGE" = unknown ] && { grep '^wakearmed:' "$ACTIVE" >> "$FIRED" 2>/dev/null || true; } ;;
+esac
+# <<< wake classes armed
+# >>> discovery-daily missed run (BH-9795)
+# A project with the discovery-daily lane on and no done run row for yesterday:
+# ONE warn per project per day (key discovery-missed:<p>:<day>) through
+# alert_digest (BH-9820), fired every tick while it is open. It closes when a
+# later day's run is done, and then the epilogue retracts it (discovery-missed
+# is in RETRACT_NS). The lib decides.
+if ! command -v dd_missed_check >/dev/null 2>&1 && [ -r "$H/bin/lib/discovery-missed.sh" ]; then

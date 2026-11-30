@@ -1485,6 +1485,24 @@ esac
 # <<< plan malformed hold
 echo "$(STAMP) [$PROJECT/$KEY] PLAN ($PLAN_MODEL)" >> "$BUILD/pipeline.log"
 BB planning
+# >>> round escalate (BH-10646)
+# FROM BUILD ROUND ROUND_ESCALATE_AT (default 4) THE PLAN CHANGES APPROACH. The
+# plan prompt gets every earlier round's result, verdict, [BLOCK ...] findings
+# and red suites (appended to REPLAN_LINE, the slot prompts/stages/plan.md
+# already renders), and the planner must write a ROUND-ESCALATE: line. One warn
+# alert per ticket per round. bin/lib/round-escalate.sh decides once per build
+# dir ($BUILD/round-escalate.txt). A box without the lib, an unknown round or
+# ROUND_ESCALATE_AT=0 leaves the prompt as it is: the rule never stops a build.
+if [ -r "$HARNESS/bin/lib/round-escalate.sh" ] && . "$HARNESS/bin/lib/round-escalate.sh" 2>/dev/null \
+   && command -v re_decide >/dev/null 2>&1; then
+  if [ "$(re_decide "$PROJECT" "$KEY" "$BUILD" 2>/dev/null)" = 1 ]; then
+    RE_NOTE=$(re_plan_note "$PROJECT" "$KEY" "$BUILD" 2>/dev/null) || RE_NOTE=""
+    [ -n "$RE_NOTE" ] && REPLAN_LINE="${REPLAN_LINE:-}$RE_NOTE"
+    re_alert_once "$PROJECT" "$KEY" "$(_re_get "$BUILD" round)" "$BUILD" >/dev/null 2>&1 || true
+    unset RE_NOTE
+  fi
+fi
+# <<< round escalate (BH-10646)
 # >>> ticket fingerprint write
 # Written on EVERY re-plan, next to the planner it describes: a build that died
 # mid-PLAN and got resumed writes a NEW plan against the CURRENT thread, and a
@@ -1635,6 +1653,21 @@ fi
 
 fi  # end PLAN checkpoint
 
+# >>> round escalate models (BH-10646)
+# After the PLAN checkpoint, so it runs on the fresh arm and on a resumed
+# plan: an escalated build (re_decide, cached in $BUILD/round-escalate.txt)
+# runs EXECUTE and FIX on the build.escalated model route, and the planner's
+# ROUND-ESCALATE: choice is logged. A route that does not resolve keeps the
+# normal models (one pipeline.log line); a missing choice is logged, never
+# refused. Nothing here stops the build.
+if command -v re_decide >/dev/null 2>&1 \
+   || { [ -r "$HARNESS/bin/lib/round-escalate.sh" ] && . "$HARNESS/bin/lib/round-escalate.sh" 2>/dev/null; }; then
+  if [ "$(re_decide "$PROJECT" "$KEY" "$BUILD" 2>/dev/null)" = 1 ]; then
+    re_models "$PROJECT" "$BUILD" 2>/dev/null || true
+    re_choice_check "$BUILD" "$BUILD/plan.md" 2>/dev/null || true
+  fi
+fi
+# <<< round escalate models (BH-10646)
 # >>> cross-repo-read gate (BH-5910)
 # A plan that declares `CROSS-REPO-READ: <owner>/<repo>` for a repo every token
 # of this build answers 404 on stops HERE, not after an execute that ends with an

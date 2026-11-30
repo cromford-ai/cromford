@@ -115,7 +115,7 @@ command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit console-previe
 command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    console-preview-deploy
 . "$H/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-$H}/env"; }; HENV=$(harness_env_dir "$H")
 CFENV="$HENV/cloudflare.env"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$H/bin/lib/std/log.sh" 2>/dev/null || true
 log() { echo "$(STAMP) console-preview: $*"; }
 
 # Not the hub: silent, before any network call.

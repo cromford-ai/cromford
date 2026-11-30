@@ -55,7 +55,7 @@ LED="$H/state/gh-rest-ledger"
 SENT="$H/state/gh-ledger-push.sent"
 FAILS="$H/state/gh-ledger-push.fails"
 LOG="$H/logs/gh-ledger-push.log"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$H/bin/lib/std/log.sh" 2>/dev/null || true
 # The worker's own per-request ceiling (worker/jobs/src/routes/gh-ledger.js
 # GH_LEDGER_MAX_ROWS) — a wire bound, not a tunable.
 CHUNK_ROWS=2000

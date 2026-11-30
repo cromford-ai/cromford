@@ -1,0 +1,64 @@
+# <<< hub sync stall
+
+# ── 10b. A hub repo that is a SHALLOW clone (BH-517) ────────────────────────
+# /root/repos/<project> is the checkout the merge conductor rebases in. Cloned
+# with a --depth — which is how the 2026-09-15 restore was done by hand — it has
+# no merge base with origin/main for any PR that forked before the boundary, so
+# `git merge origin/main` answers "refusing to merge unrelated histories" with
+# zero unmerged paths and the PR loops NEEDS_REBASE. Seven of them did in 24h
+# and nothing anywhere named the reason. This is the deterministic question
+# nobody was asking: is the hub's clone complete?
+# >>> hub repo shallow (tests/pipeline-health-repo-shallow-test.sh runs this block)
+HUB_REPOS="${HUB_REPOS:-/root/repos}"
+for SHF in "$HUB_REPOS"/*/.git/shallow; do
+  [ -f "$SHF" ] || continue
+  RP=$(basename "$(dirname "$(dirname "$SHF")")")
+  SHN=$(wc -l < "$SHF" 2>/dev/null | tr -d ' ')
+  alert 86400 "hubreposhallow:$RP" \
+    "hub-repo-shallow-$RP: $HUB_REPOS/$RP is a SHALLOW clone (${SHN:-?} boundary commit(s) in .git/shallow) — every conductor rebase of a PR that forked before the boundary fails 'refusing to merge unrelated histories' and loops NEEDS_REBASE (BH-517). Fix: git -C $HUB_REPOS/$RP fetch --unshallow origin (seconds on a blob:none clone); the conductor also heals it on its next rebase of that repo. Never clone /root/repos/<project> with --depth."
+done
+# <<< hub repo shallow
+
+# ── 11. /tmp headroom: a full tmpfs kills EVERY lane at once and looks like a
+# vendor outage (2026-08-20: alert-triage burned through grok, codex,
+# OpenRouter AND Fireworks in one minute — all ENOSPC on their output files;
+# the health layer itself never noticed). Alert at TMP_FULL_PCT (80 by default),
+# and self-heal the known bulk classes first: stale worktree/scratch dirs older
+# than a day, mc-rebase-* included (the conductor's hub-clone rebase scratch —
+# a live rebase never lasts a day, so an aged one is orphaned).
+#
+# The line NAMES the top consumer, because "/tmp is full" sends whoever reads it
+# straight back to the box to run du. The key carries the host and is in
+# RETRACT_NS, so the epilogue writes RESOLVED when the tmpfs drains — the old
+# bare `tmpfull` key had no colon and could never have matched.
+#
+# A df that gives NO reading is not a full disk: no alert, no self-clean, one
+# line in pipeline-health.log saying the reading is missing. Silence there would
+# be indistinguishable from a healthy box.
+# >>> tmp headroom (tests/pipeline-health-tmp-guard-test.sh runs this block)
+TMP_ROOT="${HEALTH_TMP_ROOT:-/tmp}"; TMP_PCT="${TMP_FULL_PCT:-80}"
+_tmp_pcent() { df --output=pcent "$TMP_ROOT" 2>/dev/null | tail -1 | tr -dc '0-9'; }
+TMPUSE=$(_tmp_pcent)
+if [ -z "$TMPUSE" ]; then
+  echo "$(STAMP) tmp headroom: df gave no reading for $TMP_ROOT — no alert, nothing cleaned (a missing reading is not a full disk)" >> "$H/logs/pipeline-health.log"
+elif [ "$TMPUSE" -ge "$TMP_PCT" ]; then
+  find "$TMP_ROOT" -maxdepth 1 \( -name "wt-*" -o -name "tmp.*" -o -name "old-baseline-*" -o -name "lander-*" -o -name "mc-rebase-*" \) -mmin +1440 -exec rm -rf {} + 2>/dev/null
+  TMPUSE=$(_tmp_pcent)
+  if [ -n "$TMPUSE" ] && [ "$TMPUSE" -ge "$TMP_PCT" ]; then
+    TMPTOP=$(du -xs "$TMP_ROOT"/* 2>/dev/null | sort -rn | head -1 | awk '{print $2" ("$1"K)"}')
+    alert 7200 "tmpfull:$(hostname -s)" \
+      "$TMP_ROOT at ${TMPUSE}% after self-clean — top consumer ${TMPTOP:-unknown}; agent lanes fail with ENOSPC masquerading as vendor outages; clear it (du -xsh $TMP_ROOT/*)"
+  fi
+fi
+# <<< tmp headroom
+
+# ── 10. OpenRouter key headroom: pre-auth starves BEFORE the balance hits 0 ──
+# The Aug-16/17 project-4 outage: a 128k-max_tokens request pre-authorizes
+# max_tokens × price against the key's REMAINING credit, so a key dies for big
+# calls with dollars still on it, and the SDK melts the error into "No output
+# generated". Alert while there is still runway. Provisioning key: env/openrouter.env.
+if [ -f "$HENV/openrouter.env" ]; then
+  ORPK=$(grep -m1 '^OPENROUTER_PROVISIONING_KEY=' "$HENV/openrouter.env" | cut -d= -f2-)
+  if [ -n "$ORPK" ]; then
+    ORKEYS=$(timeout 20 curl -sf -H "Authorization: Bearer $ORPK" https://openrouter.ai/api/v1/keys 2>/dev/null)
+    if [ -n "$ORKEYS" ]; then

@@ -33,6 +33,7 @@
 #   CALLERS_SECTION CK_BASE CK_RC CK_SUM RB_BUILT_SHA
 #   SQUASH_OK TBR_DETAIL TBR_OLD TBR_PUBLISHED TBR_REMOTE TBR_SLUG TBR_VERDICT
 #   MNR_OUT MNR_RC MNR_SECTION PREPR_SECTION _MNR_L
+#   PV_SC_N0 _PV_RC PV_TC_RUNS PV_STOP_RED PV_STOP_CNR PV_RUNS PV_CNR_MAX PV_FILE PV_CLASS
 # shellcheck shell=bash
 
 rb_pr() {
@@ -244,6 +245,14 @@ if [ -n "${BRANCH:-}" ] && ! git rev-parse -q --verify "refs/remotes/origin/$BRA
 fi
 # <<< ticket branch resume
 
+# >>> prepr verify lib (BH-9434)
+# No PR on an unverified head: the suite on the final head, a retry of a
+# typecheck that did not finish, and the self-check stop (bin/lib/prepr-verify.sh).
+# No lib on the box: every call below is skipped and the build runs as before.
+# shellcheck source=bin/lib/prepr-verify.sh
+command -v pv_block >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/prepr-verify.sh" ] && . "$HARNESS/bin/lib/prepr-verify.sh" 2>/dev/null; }
+# <<< prepr verify lib (BH-9434)
+
 # >>> pre-pr rebase
 T_REBASE=$(STAGE_START)
 # STACKED (2026-09-14): $BASE is the parent's branch, so this is a rebase onto
@@ -425,6 +434,7 @@ if [ -n "$RB_MAIN" ] && [ -n "$RB_MB" ] && [ "$RB_MAIN" != "$RB_MB" ]; then
   fi
   if { if [ "$RB_UPDATE" = merge ]; then git merge --no-edit "origin/$BASE"; else git rebase "origin/$BASE"; fi; } >> "$BUILD/pipeline.log" 2>&1; then
     rebase_typecheck
+    command -v pv_tc_retry >/dev/null 2>&1 && pv_tc_retry   # BH-9434: retry a crash once on a clean state
     if [ "$TC_OK" = 1 ]; then
       # Head-bound approval (SDLC item 1): a CLEAN rebase this pipeline performed
       # itself, typechecked green, carries the reviewed tree onto a newer base —
@@ -509,6 +519,7 @@ if [ -n "$RV_KIND" ] && [ "${RV_MODE:-block}" = block ]; then
       RV_WHY="the branch must take origin/$BASE by merge, and the pre-update head is no longer in HEAD"; return 1
     fi
     rebase_typecheck
+    command -v pv_tc_retry >/dev/null 2>&1 && pv_tc_retry   # BH-9434
     [ "$TC_OK" = 1 ] || [ -n "$TC_INCONCLUSIVE" ] || { RV_WHY="the typecheck is red"; return 1; }
     return 0
   }
@@ -1007,6 +1018,20 @@ echo "$(STAMP) [$PROJECT/$KEY] PR (tier $TIER)" >> "$BUILD/pipeline.log"
 # THE TOKEN IS RE-READ HERE, not inherited from minute zero: this is the push the
 # 2026-09-14 incident rejected, and the retry below re-reads it again because ten
 # seconds is exactly long enough for a rotation to have landed.
+# >>> pre-pr verify (BH-9434)
+# The builder gate runs on the head that is pushed, after the pre-PR update
+# onto origin/$BASE and every fix round (bin/lib/prepr-verify.sh pv_block).
+# Red after its fix rounds: REVIEW_BLOCKED prepr-verify (exit 6). Could-not-run
+# after its retry, or a rebase typecheck that did not finish: BUILD_DEFERRED
+# (exit 3), one BOX FAULT alert. Nothing is pushed and no PR opens. The stops
+# are settings rows run_build.verify.* (default on; 0 = the old behaviour).
+if command -v pv_block >/dev/null 2>&1; then
+  pv_block; _PV_RC=$?
+  [ "$_PV_RC" = 0 ] || exit "$_PV_RC"
+else
+  echo "$(STAMP) [$PROJECT/$KEY] prepr-verify skipped (no lib bin/lib/prepr-verify.sh on $(hostname))" >> "$BUILD/pipeline.log"
+fi
+# <<< pre-pr verify (BH-9434)
 # >>> pre-pr squash (tests/run-build-checkpoint.bh-1319-test.sh drives this block)
 # Last call on tidying: normally a no-op, because the execute stage already
 # squashed its own checkpoints. It matters for the build that took a fix round
@@ -1612,6 +1637,9 @@ PR_SUBJECT=${PR_SUBJECT:0:80}
 # The REST rung posts the body from a file, and `--body-file` is what rung 1
 # wants anyway, so the body is written once and every rung reads the same bytes.
 PR_BODY_FOR "$EVIDENCE_SECTION" > "$BUILD/pr-body.md"
+# >>> self-check stop mark (BH-9434)
+PV_SC_N0=$( { wc -l < "$BUILD/self-check-prepush.txt"; } 2>/dev/null | tr -d ' ' ); PV_SC_N0=${PV_SC_N0:-0}
+# <<< self-check stop mark (BH-9434)
 # >>> pr body fix round
 # BH-5790 / BH-6393: THE BODY CARRIES WHAT THE LEAD REVIEW WOULD BLOCK ON, and
 # the builder checks it before the hub does. Every row of
@@ -1627,7 +1655,10 @@ PR_BODY_FOR "$EVIDENCE_SECTION" > "$BUILD/pr-body.md"
 #     `## Pre-open check: refusals left`. That heading must never match the
 #     acceptance/self-check/evidence/why section matchers, or a finding would
 #     score as a section.
-# The PR opens (or its body is edited) either way. Phase `edit` is the settle
+# In the open phase a refusal that is left stops the build after this span
+# (`# >>> self-check stop (BH-9434)`, row
+# run_build.verify.stop_on_self_check_refusal; 0 = the PR opens with the
+# findings, as before). The edit phase never stops. Phase `edit` is the settle
 # stage's `gh pr edit` (bin/lib/rb/result.sh): its body is rendered fresh, so
 # the open-time fix sections are inserted again, never bought again. One line
 # per phase goes to $BUILD/self-check-prepush.txt. PR_SELF_CHECK=0 turns the
@@ -1740,6 +1771,14 @@ fi
 # <<< claim drift
 _pr_self_check_prepush "$BUILD/pr-body.md" open
 # <<< pr body fix round
+# >>> self-check stop (BH-9434)
+# A self-check that still refuses after its tries opens no PR (the branch is
+# already pushed): REVIEW_BLOCKED pr-self-check, exit 6. Row
+# run_build.verify.stop_on_self_check_refusal=0 is the old behaviour.
+if command -v pv_self_check_stop >/dev/null 2>&1; then
+  pv_self_check_stop "${PV_SC_N0:-0}" || exit 6
+fi
+# <<< self-check stop (BH-9434)
 # BH-6672: the body carries suite output and evidence; no token shape is sent.
 RB_TOKEN_REDACT "$BUILD/pr-body.md"
 # >>> pr-open hold gate (tests/pool-hold-yield.bh-6091-test.sh drives this block)

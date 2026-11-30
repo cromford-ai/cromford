@@ -1,0 +1,11 @@
+{
+  "env": "FIX_ROUND_WAIT_ALERT_MIN",
+  "type": "int",
+  "default": 120,
+  "min": 0,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": "off",
+  "read_in": "bin/lib/fix-round-wait.sh",
+  "note": "BH-10089: a claim pass that may leave rows waiting (held back by FIX_ROUND_RUN_MAX, or FIX_ROUND_CLAIM_MAX reached) reads this box's queued fix rows once. A project with rows queued longer than this many minutes gets ONE warn alert, id frc-wait:<box>:<project>, that names the count, the oldest age, the placement and the run limit; the next pass sends no second alert, and one resolve follows when no row waits past the limit. 120 is past one full round (BR_FIX_AGENT_TIMEOUT + BR_FIX_VERIFY_TIMEOUT + BR_FIX_HOP_MARGIN = 110 min at the defaults). 0 = off: no read, no alert."
+}

@@ -42,8 +42,10 @@ bin/render-split.sh --check
 | `1100-preplan-outcome-event-bh-2543.txt` | preplan outcome event (BH-2543) |
 | `1200-ticket-fingerprint.txt` | ticket fingerprint |
 | `1300-plan-launch.txt` | plan launch |
+| `1350-round-escalate.txt` | round escalate (BH-10646) |
 | `1400-ticket-fingerprint-write.txt` | ticket fingerprint write |
 | `1500-plan-empty-output-verdict.txt` | plan empty-output verdict |
+| `1550-round-escalate-models.txt` | round escalate models (BH-10646) |
 | `1600-cross-repo-read-gate-bh-5910.txt` | cross-repo-read gate (BH-5910) |
 | `1700-plan-malformed-terminal.txt` | plan malformed terminal |
 | `1800-replan-comment-bh-3955.txt` | replan comment (BH-3955) |

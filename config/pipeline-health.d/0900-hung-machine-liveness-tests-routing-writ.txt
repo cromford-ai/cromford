@@ -1,0 +1,62 @@
+# >>> hung machine liveness (tests/routing-writers.bh-1373-test.sh runs this block)
+grep -E "spawned [0-9a-f]{14}" "$H/logs/fly-pool.log" 2>/dev/null | tail -30 | while read -r LN; do
+  MID=$(grep -oE "[0-9a-f]{14}" <<<"$LN" | head -1)
+  TS=$(date -u -d "$(awk '{print $1" "$2}' <<<"$LN" | tr -d Z)" +%s 2>/dev/null) || continue
+  [ $(( NOW - TS )) -lt 12600 ] && continue   # 3.5h: real builds run 2h+; only flag what no build explains
+  grep -qE "reaped .* from $MID" "$H/logs/fly-pool.log" && continue
+  # LIVENESS PROBE (2026-08-15: TK-71's retry was 3.6h in but two minutes from
+  # its security-fix round when this check paged — long is not hung). A machine
+  # whose build artifacts moved in the last 20m is slow-but-alive: log quietly,
+  # never page. Probe failure falls through to the alert — fail loud.
+  PROJ=$(grep -oE "\[pool/[a-z-]+\]" <<<"$LN" | tr -d '[]' | cut -d/ -f2)
+  # 2026-08-25: a DESTROYED machine never earns a "reaped" line, so the ghost
+  # re-alerted every tick for hours (TK-103's machine paged 3x AFTER I destroyed
+  # it). Ask Fly for the machine's state before probing liveness: gone is not hung.
+  if [ -n "$PROJ" ]; then
+    # The probe itself (and the purged-is-gone-too lesson) lives in
+    # bin/fly-machine-state.sh: the hungmachine remediation handler asks the
+    # same question, and two copies of it would drift.
+    MSTATE=$("$H/bin/fly-machine-state.sh" "$PROJ" "$MID" 2>/dev/null || echo unknown)
+    if [ "$MSTATE" = "destroyed" ] || [ "$MSTATE" = "stopped" ] || [ "$MSTATE" = "purged" ]; then
+      echo "$(STAMP) [pipeline-health] $MID unreaped but Fly says state=$MSTATE — machine is gone, not hung; no alert" >> "$H/logs/agent-rules.log"
+      continue
+    fi
+  fi
+  ALIVE=""
+  # The pool app through the routing accessor (BH-1373): with the routing_rows
+  # knob on it syncs the files from the row first; either way the FILE answers.
+  APP=""
+  if [ -n "$PROJ" ]; then
+    if command -v routing_pool_app >/dev/null 2>&1; then APP=$(routing_pool_app "$PROJ" 2>/dev/null || true)
+    else APP=$(cat "$H/flags/fly-pool-app-$PROJ" 2>/dev/null); fi
+  fi
+  if [ -n "$APP" ]; then
+    TV="FLY_API_TOKEN_$(echo "$PROJ" | tr '[:lower:].-' '[:upper:]__')"
+    ALIVE=$( set -a; . "$HENV/fly.env" 2>/dev/null; set +a; \
+      FLY_ACCESS_TOKEN="${!TV:-}" PATH="/root/.fly/bin:$PATH" \
+      timeout 45 flyctl ssh console -a "$APP" --machine "$MID" \
+        -C "/bin/sh -c 'find /data/harness/builds /run/harness -newermt \"-20 minutes\" -type f 2>/dev/null | head -1'" 2>/dev/null | tail -1 )
+  fi
+  if [ -n "$ALIVE" ]; then
+    echo "$(STAMP) [pipeline-health] $MID unreaped $(( (NOW-TS)/60 ))m but ALIVE (artifacts moving) — long build, not hung" >> "$H/logs/agent-rules.log"
+  else
+    alert 10800 "hungmachine:$MID" "pool machine $MID spawned $(( (NOW-TS)/60 ))m ago, never reaped (>3.5h) and NO artifact movement in 20m — hung or orphaned ($LN)"
+  fi
+done
+# <<< hung machine liveness
+fi # ph_fleet
+
+if ph_proj; then
+# ── 3. Consecutive gate refusals: stop paying to spawn machines that refuse ──
+# >>> pool refusal halt (tests/pipeline-health-skip-closed.bh-637-test.sh runs this block)
+for P in $PROJECTS; do
+  # SKIP_CLOSED refusals do not count (BH-637). This check's own alert says what
+  # it is for — "REFUSED at the context gate", a machine we paid ~10 minutes of
+  # performance-8x for and that then declined to build. A closed-issue refusal is
+  # the opposite: the build system correctly declining to rebuild shipped work,
+  # and two shipped tickets in a row is a normal day. Counted, the first wave of
+  # stale `ai-build` labels would halt a project's spawns until a harness deploy
+  # cleared the flag — worse than the rebuild the skip prevents.
+  # SKIP_ACTOR (BH-4490) is excluded for the same reason: the trigger actor gate
+  # ignoring a bot's label is a decision, not a pool that will not build.
+  LASTTWO=$(grep -E "\[pool/$P\] reaped" "$H/logs/fly-pool.log" 2>/dev/null | tail -2 | grep "BUILD_REFUSED" | grep -vcE "SKIP_CLOSED|SKIP_ACTOR" || true)

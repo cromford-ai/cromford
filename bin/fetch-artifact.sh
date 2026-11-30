@@ -97,7 +97,7 @@ if [ "$PROJECT" = "--error" ]; then
 fi
 
 JLOG="$HARNESS/logs/console-commands.log"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$(dirname "$0")/lib/std/log.sh" 2>/dev/null || true
 # Sanitised, not quoted: a newline from the console would forge journal lines.
 jsafe() { printf %s "${1:-}" | tr -dc 'A-Za-z0-9_.:/-' | head -c 64; }
 journal() { mkdir -p "$HARNESS/logs"

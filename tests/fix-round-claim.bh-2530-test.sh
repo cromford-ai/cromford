@@ -101,8 +101,10 @@ fresh() {
   cp "$DIR/bin/fix-round-claim.sh" "$H/bin/fix-round-claim.sh"
   cp "$DIR/bin/jobs-client.sh" "$H/bin/"
   cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
+  # TEST-CHANGE (BH-10089): the tick sources bin/lib/fix-round-wait.sh (the wait
+  # signal); without it the tick logs "missing" and (b) is no longer a quiet tick.
   cp "$DIR/bin/lib/fix-round-queue.sh" "$DIR/bin/lib/hub-box.sh" "$DIR/bin/lib/lane-gate.sh" \
-     "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/fix-round-reap.sh" "$H/bin/lib/"
+     "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/fix-round-reap.sh" "$DIR/bin/lib/fix-round-wait.sh" "$H/bin/lib/"
   printf 'HARNESS_SECRET=test-secret\nJOBS_URL=https://jobs.invalid\nJOBS_RETRIES=0\n' > "$H/env/global.env"
   printf 'b1\n' > "$T/boxname"
   echo ok > "$T/stub.mode"

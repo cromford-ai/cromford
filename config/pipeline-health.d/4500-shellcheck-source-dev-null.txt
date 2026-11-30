@@ -1,0 +1,60 @@
+    # shellcheck source=/dev/null
+    . "$H/bin/lib/pause.sh" >/dev/null 2>&1 || true
+  fi
+  command -v pause_refresh >/dev/null 2>&1 && { pause_refresh >/dev/null 2>&1 || true; }
+  jq -r --argjson now "$NOW" --argjson lead "$PX_LEAD" '
+      .pauses[]? | select(.ended_at == null)
+      | . as $r | ((try ($r.expires_at | sub("\\.[0-9]+"; "") | fromdateiso8601) catch 0) | floor) as $e
+      | select($e > $now and $e - $now <= $lead)
+      | [($r.scope // "" | tostring), ($r.what // "" | tostring), ($r.expires_at | tostring), (($e - $now) / 60 | floor | tostring),
+         ($r.actor // "" | tostring), ($r.reason // "" | tostring | gsub("[\t\r\n]+"; " ") | .[0:200])] | @tsv' \
+      "$H/state/pauses.json" 2>/dev/null |
+  while IFS=$'\t' read -r PX_SCOPE PX_WHAT PX_EXP PX_MIN PX_ACTOR PX_REASON; do
+    [ -n "$PX_SCOPE" ] && [ -n "$PX_WHAT" ] || continue
+    alert 86400 "pauseexpiry:$PX_SCOPE:$PX_WHAT:$PX_EXP" \
+      "the $PX_WHAT pause on $PX_SCOPE expires at $PX_EXP (in ${PX_MIN}m) and $PX_SCOPE resumes then. Set by ${PX_ACTOR:-unknown}: ${PX_REASON:-no reason}. Pause it again (pause_board / pause_set with ttl_s) to keep it held, or let it lapse on purpose."
+  done
+fi
+# <<< pause expiry warning
+
+# ── 17b. The factory stop: said every tick, one warn digest per 6h ───────────
+# While settings row switch.factory-stop is on (BH-3687), one state line per
+# tick in this log and a warn digest (never a page) keyed factorystop:on. A
+# read that did not answer is one `state unknown` line and no alert. No other
+# detector is muted by the stop. No lib: nothing here.
+# >>> factory stop state (BH-3687)
+if ! command -v factory_stop_status >/dev/null 2>&1 && [ -f "$H/bin/lib/factory-stop.sh" ]; then
+  # shellcheck source=/dev/null
+  . "$H/bin/lib/factory-stop.sh" >/dev/null 2>&1 || true
+fi
+if command -v factory_stop_status >/dev/null 2>&1; then
+  FS_ROW=$(factory_stop_status); FS_RC=$?
+  FS_STATE=$(printf '%s' "$FS_ROW" | cut -f1)
+  [ "$FS_RC" = 0 ] || FS_STATE=unknown
+  case "$FS_STATE" in
+    on)
+      FS_SINCE=$(printf '%s' "$FS_ROW" | cut -f2)
+      FS_ACTOR=$(printf '%s' "$FS_ROW" | cut -f3)
+      FS_WHY=$(printf '%s' "$FS_ROW" | cut -f4)
+      FS_DUR=""
+      if [ -n "$FS_SINCE" ] && FS_EP=$(date -u -d "$FS_SINCE" +%s 2>/dev/null); then
+        FS_DUR=$(factory_stop_dur $(( NOW - FS_EP ))) || FS_DUR=""
+      fi
+      FS_TXT="${FS_SINCE:-unknown} (${FS_DUR:-age unknown}) by ${FS_ACTOR:-unknown}"
+      echo "$(STAMP) factory-stop: ON since $FS_TXT — ${FS_WHY:-no reason given}" >> "$H/logs/pipeline-health.log"
+      alert_digest 21600 "factorystop:on" "factory-stop is ON since $FS_TXT: ${FS_WHY:-no reason given}"
+      ;;
+    unknown) echo "$(STAMP) factory-stop: state unknown" >> "$H/logs/pipeline-health.log" ;;
+  esac
+fi
+# <<< factory stop state
+
+# ── 18. Pre-plan hit rate: are pool builds adopting the plans we paid for ─────
+# One GET /api/preplans/adoption per tick (BH-3437). The line in
+# logs/pipeline-health.log is adopted / (adopted + stale + miss) per project
+# over PREPLAN_HIT_WINDOW_DAYS; bin/lib/preplan-hitrate.sh says why OFF is left
+# out. A project with at least PREPLAN_HIT_ZERO_MIN_BUILDS builds and not one
+# hit is a warn digest keyed preplanzero:<p>, never a page: a 0% rate costs a
+# PLAN session per build, not correctness. cromford ran 0 / 76 for a week
+# and project-5 0 / 42 with nothing saying so.
+#

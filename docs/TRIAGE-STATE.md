@@ -543,6 +543,64 @@ ended `claim refused: ticket :: ticket max 1 already running` in
   ` — building: <keys>`. A census outage:
   `triage shards: running-build census unreadable — no key skipped for a running build this tick (the claim stays the backstop)`.
 
+## Ready re-offer (BH-10280)
+
+`bin/lib/ready-reoffer.sh`, in-app boards only, no model call. A ticket that
+is todo + waitingOn team + triageVerdict ready, and whose inputs did not move,
+stays `skip unchanged:*` and the change gate answers SKIP. project-3 TK-751,
+TK-752, TK-757 and TK-885 waited 2 to 7 days like that with no build.
+
+- **Scan.** `rt_gate` (`bin/lib/rt/gate.sh`) calls `rro_scan` once per tick,
+  before the gate, in a fail-open subshell. It reads the gate's stored board
+  view (`state/<p>.gate.pending`, else `state/<p>.gate.json`) and writes the
+  eligible keys to `state/ready-reoffer/<p>/keys.tsv`.
+- **Eligible.** In the ready set for `TRIAGE_READY_REOFFER_MIN` minutes
+  (first-seen ledger `seen.tsv`), no offer in the last
+  `TRIAGE_READY_REOFFER_MIN` minutes, and fewer than `TRIAGE_READY_REOFFER_MAX`
+  offers in 24h. A failed shard (`<id>.shardfail`, written by
+  `bin/triage-shard.sh` on rc != 0) is offered on the next tick. A `defer`
+  whose reason names a rate limit is offered `TRIAGE_READY_REOFFER_RL_WAIT_MIN`
+  minutes after its `triaged_at`, never before. Another defer follows the plain
+  rule.
+- **Dropped**, cheapest first, one `READY_REOFFER_DROP <KEY> <why>` line each:
+  a held build-key or triage-key lock (`building:`), a running build in the
+  jobs ledger (one census read per tick), a queue row queued/claimed/ready/held
+  (`queue-row:`), a phase plan_blocked/abandoned/ejected/in_queue (`phase:`),
+  an open PR (`open-pr:`), the strict client-court guard (`client-court:`), a
+  HOLD comment or label (`held:`, `bin/lib/hold.sh` over the thread; our own
+  comments do not count), a cross-harness lock 409 (`lock:409`). An unreadable
+  read (`unreadable:queue|pr|hold`) skips the key for this tick only. A census
+  that cannot be read offers nothing this tick. The remote reads cover at most
+  `TRIAGE_READY_REOFFER_PROBE_MAX` keys per tick, oldest first.
+- **Gate.** `bin/triage-gate.sh` step 1g answers `RUN ready-unbuilt` on a
+  non-empty `keys.tsv` younger than `TRIAGE_READY_REOFFER_MIN`; an older file is
+  deleted unread. It sits before step 2 (`SKIP queue-unchanged`).
+- **Scope.** On a `ready-unbuilt` tick, `inapp_released_lines`
+  (`bin/lib/rt/scope.sh`) appends `rro_take_lines`: per key, the epoch goes to
+  `offers/<id>` first, then the log line, then one shard unit
+  `board gate: REOFFER <id> "<title>" (ready-unbuilt: <KEY> ...; re-offer <n> of <max> in 24h. ...)`.
+  The tick is triage-state observe-only (`_ts_enforce_reason` does not list
+  `ready-unbuilt`), so the unchanged key reaches its shard.
+- **Cap.** At `TRIAGE_READY_REOFFER_MAX` offers in 24h a key is not offered and
+  ONE warn alert `ready-reoffer-<p>-<KEY>` names it and its last decision
+  (marker `<id>.alerted`, deleted when the count drops under the cap).
+- **Read it.** `grep READY_REOFFER logs/<p>.log`:
+  `READY_REOFFER <KEY> age=<min> last=<state>` (the line entered this tick's
+  scope; the shard's own `shard <id> rc=` line says it ran).
+
+| Knob (`lib.ready-reoffer[.<p>].<knob>`) | Default | Meaning |
+|---|---|---|
+| `TRIAGE_READY_REOFFER` | 1 | 0 = off: no scan, no state, no line, no gate answer |
+| `TRIAGE_READY_REOFFER_MIN` | 30 | minutes in the ready set before the first offer, and between two offers |
+| `TRIAGE_READY_REOFFER_MAX` | 4 | offers per key per 24h |
+| `TRIAGE_READY_REOFFER_RL_WAIT_MIN` | 60 | minutes after a rate-limit defer |
+| `TRIAGE_READY_REOFFER_PROBE_MAX` | 10 | keys per tick that get the remote reads |
+
+State and retention, all under `state/ready-reoffer/<p>/`: `seen.tsv` holds
+only the current candidates; `keys.tsv` is one-shot; `offers/<id>` keeps the
+epochs inside 24h and is deleted when the key left the set and has none;
+`<id>.shardfail` is deleted by the take or after 24h; `<id>.alerted` as above.
+
 ## Lanes that act (BH-9556)
 
 The NEEDS sweep, the scheduler and the unblock lane act by default, each with

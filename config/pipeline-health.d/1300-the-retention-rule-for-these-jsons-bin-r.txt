@@ -1,0 +1,69 @@
+  # The retention rule for these jsons (bin/remote-results-retention.sh), once
+  # per project per REMOTE_RESULTS_RETENTION_EVERY_S. It writes its own audit
+  # line; its exit code never changes this lane.
+  SR_STAMP="$SR_TCD/$P.stamp"
+  if [ -x "$H/bin/remote-results-retention.sh" ] && { [ ! -f "$SR_STAMP" ] \
+       || [ $(( NOW - $(stat -c %Y "$SR_STAMP" 2>/dev/null || echo 0) )) -ge "$SR_RET_EVERY" ]; }; then
+    mkdir -p "$SR_TCD" 2>/dev/null && touch -d "@$NOW" "$SR_STAMP" 2>/dev/null
+    "$H/bin/remote-results-retention.sh" --project "$P" >/dev/null 2>>"$H/logs/remote-results-retention.err" || true
+  fi
+done
+# <<< staleremote
+
+# ── 6. Wasted-tick loop: same gate reason, zero action, 8+ consecutive ticks ─
+for P in $PROJECTS; do
+  LOGF="$H/logs/$P.log"; [ -f "$LOGF" ] || continue
+  STREAK=$(grep -aE "rc=(0|skip) ::" "$LOGF" | tail -8 | grep -cE "new=0 (triaged|actionable)=0 buildable=0 built=0 commented=0.*gate=(queue-pending|results-sweep|remote-results-pending)" || true)
+  [ "${STREAK:-0}" -ge 8 ] && alert 10800 "tickloop:$P" \
+    "$P: 8 consecutive zero-action paid ticks on a work-pending gate — a session keeps re-concluding nothing; check what it thinks it is waiting for (this is the \$0.40x200 pattern)"
+done
+fi # PH_ALL
+
+if ph_on stalepr; then
+# >>> stalepr detector (tests/pipeline-health-detectors-test.sh runs this block)
+if ! gh_budget_low pipeline-health; then
+# ── 7. Harness tier-2 PRs waiting >12h: built work with no merge owner ───────
+for P in $PROJECTS; do
+  SLUG=$(awk -v p="$P" '$1==p{print $2}' "$H/fleet.conf")
+  [ -n "$SLUG" ] || continue
+  # A repo the token cannot list is an ALERT, never an empty loop (2026-09-12):
+  # this very check ran for days over project-5 with a 404 under 2>/dev/null.
+  if command -v gh_repo_use_token >/dev/null 2>&1; then
+    gh_repo_use_token "$SLUG" || { gh_repo_invisible_alert pipeline-health "$SLUG" "$P: aging-PR check (stalepr) skipped, no PR seen"
+      [ -n "${FIRED:-}" ] && echo "+=stalepr:$P" >> "$FIRED"; continue; }
+  fi
+  # A draft is not merge-owned work: it cannot be merged until someone takes it
+  # out of draft, so it never fits "built work with no merge owner" (2026-09-13,
+  # the project-1 #630 wave: intentionally-draft, alerting every 6h).
+  LISTED=$(harness_pr_list "$SLUG" open number,createdAt,title,isDraft 2>/dev/null) || \
+    { command -v gh_repo_list_failed >/dev/null 2>&1 && gh_repo_list_failed pipeline-health "$SLUG" "$P: aging-PR check (stalepr) skipped this tick"
+      [ -n "${FIRED:-}" ] && echo "+=stalepr:$P" >> "$FIRED"; continue; }
+  # BH-3997: the same PRs as ` prs=<owner/repo>#<n>,…`, at the END of the line,
+  # for bin/alerts-merge-resolve.sh (and the ph-awaitmerge collapse key).
+  IFS=$'\t' read -r STALE PRS < <(printf '%s' "$LISTED" | \
+    jq -r --argjson cutoff $(( NOW - 43200 )) --arg slug "$SLUG" '[.[] | select((.createdAt | fromdateiso8601) < $cutoff and (.isDraft != true))]
+      | [(map("#\(.number)") | join(",")), (map("\($slug)#\(.number)") | join(","))] | @tsv' 2>/dev/null)
+  [ -n "$STALE" ] && [ "$STALE" != "" ] && alert 21600 "stalepr:$P" \
+    "$P: harness PR(s) $STALE open >12h awaiting merge — built work aging into the next watchdog owed-tickets alert prs=$PRS"
+done
+command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+else
+  # A SKIPPED CHECK IS NOT A CLEARED ONE (BH-4054): carry last run's keys into
+  # this run's set, so the epilogue neither retracts them nor drops their stamp.
+  # The marker is resolved under the ACTIVE lock in the epilogue (BH-6616).
+  [ -n "${FIRED:-}" ] && echo "+^stalepr:" >> "$FIRED"
+fi
+# <<< stalepr detector
+fi # ph_on stalepr
+
+if ph_fleet; then
+# ── 12. Sweep should have landed: a CLEAN, Fable-approved PR the sweep never merged
+# (2026-09-12, the 10-hour project-5 loss). Six APPROVE'd PRs sat open and
+# mergeable for days; bin/merge-sweep.sh skipped every one of them silently
+# because its token could not see the repo, and nothing detected "approved +
+# CLEAN + still open" as a state. Enumerated exactly like the sweep (build dirs
+# with a PR_CREATED RESULT), verdict from the same lookup order (jobs ledger,
+# then the record's review.md), state from gh on whichever token can see the
+# repo. GitHub has no "mergeable since", so first-seen-CLEAN is written down per
+# (PR, head) and the alert fires once that stamp is 30 minutes old.
+#

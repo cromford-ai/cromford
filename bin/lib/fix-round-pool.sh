@@ -8,12 +8,19 @@
 # On box-project-6-os-1 that round died with rc 137 (SIGKILL). Builds, rebases
 # and lead reviews of that project already run on the Fly pool.
 #
-# THE ROW. lane_placement.blocked-resolver-fix.<project> = fly
-# (bin/lib/lane-placement.sh, the project row only: a lane row or the default
-# row never moves a round). The project must be pool-routed
-# (queue_routing_facts = pool|0), because only bin/fly-pool.sh runs an FXR- row.
-# Any other answer, no row, or a settings outage is the project box, as before.
-# KILL KNOB: set the row to box.
+# THE ROW. lane_placement.blocked-resolver-fix.<project> (the project row only:
+# a lane row or the default row never moves a round). The project must be
+# pool-routed (queue_routing_facts = pool|0), because only bin/fly-pool.sh runs
+# an FXR- row. frp_placed answers:
+#   row fly (trimmed, any case) + pool|0           the pool
+#   row fly + any other routing                    the box, one log line
+#   any other row value (box, box:<name>, hub, '') the box: an explicit row wins
+#   no row (BH-10089) + pool|0 + FIX_ROUND_POOL_DEFAULT=1
+#                                                  the pool, one log line
+#   no row + another routing, the knob not 1, a hub_only row,
+#   a settings outage, a name that is no settings key part   the box
+# KILL KNOBS: the project row box (one project);
+# lane.fix-round-claim.FIX_ROUND_POOL_DEFAULT=0 (the default, fleet-wide).
 #
 # THE ROW KIND. The box still CLAIMS the fix_round_jobs row; it then puts ONE
 # build_queue row and runs nothing here:
@@ -49,6 +56,7 @@
 #                              timeout (BH-9906; a stale re-offer keeps n, so it
 #                              keeps its key and its "no second round" guard)
 #   frp_placed <project>       rc 0 when the project's fix rounds go to the pool.
+#                              Sets FRP_WHY (the reason, for the wait alert).
 #                              One settings read set a project a process (cached).
 #   frp_put <id> <box> <project> <cap_key> <attempt> [<requeues>]
 #                              the read and the put above. Sets FRP_WORD, FRP_KEY,
@@ -56,7 +64,8 @@
 #                              word but deferred.
 # Log: the caller's frc_log. The root is never read here.
 
-declare -A _FRP_PLACE=()
+# -g: bin/lib/fix-round-wait.sh may source this lib inside a function.
+declare -gA _FRP_PLACE=() _FRP_WHY=()
 
 _frp_log() { if command -v frc_log >/dev/null 2>&1; then frc_log "$*"; else printf '%s\n' "$*" >&2; fi; }
 
@@ -70,22 +79,54 @@ frp_key() {
 }
 
 frp_placed() {
-  local p="${1:-}" f
+  local p="${1:-}" f v rc key k
+  FRP_WHY=""
   [ -n "$p" ] || return 1
   if [ -z "${_FRP_PLACE[$p]+x}" ]; then
-    _FRP_PLACE[$p]=0
+    _FRP_PLACE[$p]=0; _FRP_WHY[$p]="bin/lib/lane-placement.sh not loaded"
+    key="lane_placement.blocked-resolver-fix.$p"
     if command -v lp_decide >/dev/null 2>&1; then
       lp_decide blocked-resolver-fix "$p"
-      if [ "$LP_PLACE" = fly ] && [ "$LP_WHY" = "lane_placement.blocked-resolver-fix.$p=fly" ]; then
+      if [ "$LP_PLACE" = fly ] && [ "$LP_WHY" = "$key=fly" ]; then
         f=$(queue_routing_facts "$p" 2>/dev/null)
         if [ "$f" = "pool|0" ]; then
-          _FRP_PLACE[$p]=1
+          _FRP_PLACE[$p]=1; _FRP_WHY[$p]="$LP_WHY"
         else
+          _FRP_WHY[$p]="$LP_WHY, routing '${f:-unreadable}'"
           _frp_log "$p: $LP_WHY, but its routing is '${f:-unreadable}', not pool|0; fix rounds run on this box"
         fi
+      elif [[ $LP_WHY == "hub_only: "* ]]; then
+        _FRP_WHY[$p]="$LP_WHY"
+      elif ! command -v _setting_key_ok >/dev/null 2>&1 || ! _setting_key_ok "$key"; then
+        _FRP_WHY[$p]="project name not a settings key"
+      else
+        v=$(setting_get "$key"); rc=$?
+        case "$rc" in
+          0) _FRP_WHY[$p]="$key='$v' (explicit row)" ;;
+          2) # No project row: the pool default (BH-10089).
+             if v=$(lp_hub_only_reason blocked-resolver-fix); then
+               _FRP_WHY[$p]="hub_only: $v"
+             else
+               # FIX_ROUND_POOL_DEFAULT: lane.fix-round-claim.FIX_ROUND_POOL_DEFAULT (registry default 1; no answer = 0, the box)
+               k=""; command -v lane_knob >/dev/null 2>&1 && k=$(lane_knob fix-round-claim FIX_ROUND_POOL_DEFAULT "$p")
+               if [ "$k" != 1 ]; then
+                 _FRP_WHY[$p]="no project row; FIX_ROUND_POOL_DEFAULT='$k'"
+               else
+                 f=$(queue_routing_facts "$p" 2>/dev/null)
+                 if [ "$f" = "pool|0" ]; then
+                   _FRP_PLACE[$p]=1; _FRP_WHY[$p]="no project row; pool-routed (pool|0), FIX_ROUND_POOL_DEFAULT=1"
+                   _frp_log "$p: no placement row, pool-routed: fix rounds go to the Fly pool (default)"
+                 else
+                   _FRP_WHY[$p]="no project row; routing '${f:-unreadable}'"
+                 fi
+               fi
+             fi ;;
+          *) _FRP_WHY[$p]="settings unreadable" ;;
+        esac
       fi
     fi
   fi
+  FRP_WHY="${_FRP_WHY[$p]}"
   [ "${_FRP_PLACE[$p]}" = 1 ]
 }
 

@@ -1,0 +1,82 @@
+# <<< stall alerts
+fi # PH_ALL
+
+# ── 13d. A lead-cleared PR that never reached the queue (BH-3778). Ten PRs sat
+# 17h on 2026-10-01 with a lead MERGE-WITH-NOTES and `lead-verdict: success` on
+# their head and no live queue entry, and nothing paged: section 12 skips any
+# row that is not READY and reads only a builder APPROVE, and 13c only reads a
+# `dequeued` payload. The status is published only for a lead/human MERGE or by
+# the conductor's own enqueue, and withheld on a protected path, so a success
+# older than LEAD_MERGE_UNQUEUED_MIN minutes (the settings row; default 30) on
+# an open, non-draft PR based on the default branch that Mergify is not visibly
+# holding (no queued / checking label) is a PR that should be in the queue. The
+# repos are lead-review-land's LEAD_REVIEW_AUTO_REPOS. One list read per repo,
+# one status read per candidate, capped at 30 per repo with a page-cut alert.
+# Any failed read skips that PR or repo; it is never read as clean. Runs every
+# tick, so it is in RETRACT_NS and a queued or merged PR retracts its page. A
+# skip is not a clear, so every skip (budget gate, a knob that fails closed, a
+# repo or PR left unread, a PR past the cap) carries its standing keys into
+# $FIRED: the epilogue only RESOLVEs a key a read actually found clean.
+if ph_on leadunqueued; then
+# >>> lead merge unqueued (BH-3778)
+command -v ph_open_list >/dev/null 2>&1 || ph_open_list() { gh api "repos/$1/pulls?state=open&per_page=100"; }
+lu_carry() { printf '+^%s\n' "$1" >> "$FIRED"; }
+# BH-10349: the wake-gated answer cache (bin/lib/ph-lu-memo.sh) for the status
+# and reviews reads. A stored answer is used only for the same head, with no
+# `checks` (status) or `pr` (reviews) wake since its read started, inside
+# PH_LU_MEMO_BACKSTOP_S. A --sections run re-judges a PR a webhook just
+# changed, so it reads live. With the snapshot off (HPL_SNAPSHOT unset,
+# PR_SNAPSHOT=0) it reads live too: the wake gate reads the mirror under
+# state/pr-snapshot. No lib (an extracted block, a box without it) = no
+# cache, every read as before.
+LUMEMO_ON=0; LUMF=""
+if [ "${PH_MODE:-}" != sections ] && [ "${HPL_SNAPSHOT:-}" = 1 ] && command -v phlu_on >/dev/null 2>&1 && phlu_on \
+   && LUMF=$(mktemp "${TMPDIR:-/tmp}/ph-lumemo.XXXXXX"); then
+  LUMEMO_ON=1
+  phlu_gc
+fi
+# ph_lu_reviews <slug> <n> <head> <out> — the PR's reviews into <out>; rc 1 = not read.
+ph_lu_reviews() {
+  local t0=""
+  if [ "$LUMEMO_ON" = 1 ]; then
+    phlu_get "$1" reviews "$2" "$3" "$4" && return 0
+    t0=$(phlu_t0)
+  fi
+  gh api "repos/$1/pulls/$2/reviews?per_page=100" > "$4" 2>/dev/null || return 1
+  if [ "$LUMEMO_ON" = 1 ] && jq -e 'type == "array"' "$4" >/dev/null 2>&1; then
+    phlu_put "$1" reviews "$2" "$3" "$t0" < "$4"
+  fi
+  return 0
+}
+if gh_budget_low pipeline-health; then
+  lu_carry "leadunqueued:"
+else
+  # In a subshell: lead-review-land's knobs stay out of this lane's env, and a
+  # required knob that fails closed (exit 75) empties the list, never this run.
+  LUREPOS=$( command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply lead-review-land >/dev/null 2>&1
+             printf '%s' "${LEAD_REVIEW_AUTO_REPOS:-}" ) || { lu_carry "leadunqueued:"; LUREPOS=""; }
+  LUMIN="${LEAD_MERGE_UNQUEUED_MIN:-30}"
+  case "$LUMIN" in ''|*[!0-9]*|0) LUMIN=30 ;; esac
+  for SLUG in $LUREPOS; do
+    case "$SLUG" in */*) ;; *) continue ;; esac
+    if command -v gh_repo_use_token >/dev/null 2>&1; then
+      gh_repo_use_token "$SLUG" || { lu_carry "leadunqueued:$SLUG#"; lu_carry "leadunqueued:$SLUG:"; continue; }
+    fi
+    LULIST=$(ph_open_list "$SLUG" 2>/dev/null) \
+      || { lu_carry "leadunqueued:$SLUG#"; lu_carry "leadunqueued:$SLUG:"; continue; }
+    LUROWS=$(printf '%s' "$LULIST" | jq -r 'if type == "array" then .[] else error("not a list") end
+      | select((.draft // false) | not)
+      | select(.base.ref == (.base.repo.default_branch // "main"))
+      | select([.labels[]?.name] | any(. == "queued" or . == "checking") | not)
+      | [.number, .head.sha, ([.labels[]?.name] | join(",") | if . == "" then "-" else . end)] | @tsv' 2>/dev/null) \
+      || { lu_carry "leadunqueued:$SLUG#"; lu_carry "leadunqueued:$SLUG:"; continue; }
+    LUN=0
+    while IFS=$'\t' read -r NUM LUHEAD LULBL; do
+      [ -n "${NUM:-}" ] && [ -n "${LUHEAD:-}" ] || continue
+      LUN=$((LUN+1))
+      if [ "$LUN" -gt 30 ]; then
+        [ "$LUN" -eq 31 ] && alert 7200 "leadunqueued:$SLUG:page-cut" \
+          "$SLUG: the lead-merge-unqueued check has more than 30 open PRs to read; PRs past the 30th were not judged this tick"
+        lu_carry "leadunqueued:$SLUG#$NUM:"
+        continue
+      fi

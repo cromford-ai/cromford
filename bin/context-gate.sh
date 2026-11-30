@@ -56,7 +56,7 @@ CHECKOUT="${HARNESS_CHECKOUT:-/root/harness-checkout}"
 command -v ls_isolated >/dev/null 2>&1 || ls_isolated() { [ -f "$HARNESS/flags/$2" ]; }
 # shellcheck disable=SC1091
 . "$HARNESS/bin/lib/self-heal.sh" 2>/dev/null || true
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HARNESS/bin/lib/std/log.sh" 2>/dev/null || true
 note() { echo "$(STAMP) [$PROJECT] context gate: $*" >> "$HARNESS/logs/agent-rules.log"; }
 
 if ls_isolated lane_switch context-gate-disabled file; then

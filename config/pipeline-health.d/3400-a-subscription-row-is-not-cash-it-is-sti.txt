@@ -1,0 +1,76 @@
+      # A subscription row is not cash: it is still unpriced (the flood count
+      # above sees it) but it adds nothing to the brake.
+      if ($14 == "subscription") next
+      m = ""
+      if (has) m = ($6 in P) ? $6 : (("__MAX__" in P) ? "__MAX__" : "")
+      if (m == "") u = dflt + 0
+      else { u = i*P[m] + o*C[m] + cr*R[m] + cw*W[m]; if (K[m] != "" && i + cr > K[m]+0) u *= 2 }
+      s[$3] += u; t += u; up += u; un++ }
+    END { for (p in s) printf "P %s %.2f\n", p, s[p]
+          printf "TOTAL %.2f\n", t+0
+          printf "UNPRICED %.2f %d\n", up+0, un+0
+          for (r in ur) printf "RUNNER %s %d\n", r, ur[r] }' "$CBRAW" > "$CBTMP"
+  CBFLEET=$(awk '$1=="TOTAL"{print $2}' "$CBTMP")
+  read -r _ CBUP CBUN <<<"$(grep '^UNPRICED ' "$CBTMP")"
+  if [ -n "${CBFLEET:-}" ] && awk -v v="$CBFLEET" -v c="$CBCEIL" 'BEGIN{ exit !(v+0 >= c+0) }'; then
+    CBTOP=$(awk '$1=="P"' "$CBTMP" | sort -k3 -gr | head -3 | awk '{printf "%s $%s, ", $2, $3}' | sed 's/, $//')
+    CBUNP=""
+    [ "${CBUN:-0}" -gt 0 ] 2>/dev/null && CBUNP=" \$$CBUP of it is $CBUN unpriced row(s) priced pessimistically (the model's own rate, the price table's top rate for an unknown model, \$$CB_UNPR_USD for a call that reported no usage)."
+    cb_page 86400 "costceiling:fleet" \
+      "the fleet has spent \$$CBFLEET in 24h against a HARD CEILING of \$$CBCEIL (ceiling: $(type cost_budget_source >/dev/null 2>&1 && cost_budget_source || echo built-in)). Biggest: ${CBTOP:-unattributed}.$CBUNP Rows: $CBSRC. This is the absolute brake, not the \$/PR budget — over it, the question is what is running, not what it costs per PR (state/cost, logs/cost.csv)."
+  fi
+  # ---- C. an unpriced FLOOD from one runner (K1) ---------------------------
+  # More than COST_UNPRICED_RUNNER_HOUR_MAX rows in the last hour that the
+  # ledger could not price, from one runner: money nobody can see, arriving
+  # now. bin/cost-reconcile.sh logs the same shape hourly on the untriaged
+  # path; this is its critical page, on the direct path.
+  while read -r _ CBR CBRN; do
+    [ -n "${CBR:-}" ] || continue
+    [ "$CBRN" -gt "${CB_UNPR_MAX%.*}" ] 2>/dev/null || continue
+    cb_page 86400 "costunpriced:$CBR" \
+      "runner $CBR wrote $CBRN unpriced cost rows in the last hour (more than $CB_UNPR_MAX): calls the ledger could not price, so no dollar view shows them. The fleet ceiling now counts each one pessimistically; the fix is that runner's usage capture or a catalog/model-prices.json row (docs/COST.md, Cost-capture parity). Rows: $CBSRC."
+  done < <(grep '^RUNNER ' "$CBTMP")
+  rm -f "$CBTMP" "$CBRAW" "$CBRATES"
+fi
+# <<< cost budget
+
+# ── 9a. Spend alerts against a key's OWN history and the fleet (BH-5526 C2) ──
+# The cost budget block above compares a project with a FIXED hand budget
+# (catalog/cost-caps.conf). This block compares each project and each lane with
+# its own p99 daily spend over the last SPEND_ALERT_DAYS complete UTC days of
+# cost_rows, and each project's cost per merged PR (7d) with the fleet median.
+# bin/spend-alerts.sh does the arithmetic; this block only raises alert().
+#
+# ALERTS, NOT STOPS. Nothing here calls flag_set, cb_halt, page_critical or
+# setting_set, and nothing writes flags/. A key alerts at most once a day
+# (alert() TTL 86400 per key). The keys are not in RETRACT_NS: the check runs
+# under its own stamp, not every tick.
+#
+# UNREADABLE IS NOT $0. A failed or disarmed cost_rows read writes no baseline
+# and judges nothing; it raises one spendalertnoeval:fleet alert a day instead.
+# The p99 table is cached per UTC day in state/spend-alerts/baseline-<day>.tsv
+# (one 14-day read a day); today's total is one since-midnight read a run.
+# >>> spend alerts
+sa_knob() { # sa_knob <ENV> <default> — settings row, then env, then default; not a number = default
+  local v=""
+  if command -v lane_knob >/dev/null 2>&1; then
+    v=$(lane_knob pipeline-health "$1" 2>/dev/null) || v=""
+  fi
+  [ -n "$v" ] || v="${!1:-}"
+  case "$v" in ''|*[!0-9.]*) v="$2" ;; esac
+  printf '%s' "$v"
+}
+SA_STAMP="$H/state/spend-alerts.stamp"
+SA_INT=$(sa_knob SPEND_ALERT_INTERVAL_S 3600)
+if [ $(( NOW - $(cat "$SA_STAMP" 2>/dev/null || echo 0) )) -ge "${SA_INT%.*}" ]; then
+  echo "$NOW" > "$SA_STAMP"
+  SA_DIR="$H/state/spend-alerts"; mkdir -p "$SA_DIR"
+  SA_P99_MULT=$(sa_knob SPEND_ALERT_P99_MULT 1.5)
+  SA_DAYS=$(sa_knob SPEND_ALERT_DAYS 14)
+  SA_MIN_DAYS=$(sa_knob SPEND_ALERT_MIN_DAYS 7)
+  SA_PERPR_MULT=$(sa_knob SPEND_ALERT_PERPR_MULT 3)
+  SA_PERPR_MIN_PRS=$(sa_knob SPEND_ALERT_PERPR_MIN_PRS 3)
+  SA_PERPR_HOLD_S=$(sa_knob SPEND_ALERT_PERPR_HOLD_S 172800)
+  SA_BIN="$(dirname "$0")/spend-alerts.sh"; [ -x "$SA_BIN" ] || SA_BIN="$H/bin/spend-alerts.sh"
+  if ! command -v cost_rows_fetch >/dev/null 2>&1; then
+    for _SAL in "$(dirname "$0")/lib/cost-rows-read.sh" "$H/bin/lib/cost-rows-read.sh"; do

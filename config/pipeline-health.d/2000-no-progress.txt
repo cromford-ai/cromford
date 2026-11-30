@@ -1,0 +1,73 @@
+# <<< no progress
+
+# ── 13c. A labelled PR Mergify dequeued and nobody fixed (BH-3480). The
+# conductor requeues a dequeued head once a fresh verdict binds a NEW head
+# (bin/lib/mc-stale-dequeue.sh); a PR still on the head Mergify threw out needs
+# a push or a hand requeue, and until this block nothing said so (#3396 sat 1.5h
+# with merge-queue on and its row reading QUEUED). One list read per repo, one
+# comments read per labelled PR Mergify is not visibly holding (no queued /
+# checking label), capped at 30 per repo with a page-cut alert. Any failed read
+# skips that PR or repo; it is never read as clean. Runs every tick, so it is
+# in RETRACT_NS and a requeued or merged PR retracts its page.
+# >>> stale dequeue (BH-3480)
+# BH-9938: the label list, the payload and the head commit time go through
+# prr_read pipeline-health when the seam is loaded (ph_prr; keys
+# <slug>#labels:merge-queue, <slug>#<n>:payload, <slug>#<n>@<sha12>:hct), else
+# the inline GitHub read runs. ph_sdl_list is the label list's GitHub read.
+ph_sdl_list() { gh api "repos/$1/issues?labels=merge-queue&state=open&per_page=100" 2>/dev/null; }
+sd_prr() { command -v prr_read >/dev/null 2>&1 && command -v ph_prr >/dev/null 2>&1; }
+if ! gh_budget_low pipeline-health && [ -r "$H/bin/lib/mc-stale-dequeue.sh" ]; then
+  # shellcheck source=bin/lib/mc-stale-dequeue.sh
+  . "$H/bin/lib/mc-stale-dequeue.sh"
+  SDMIN="${STALE_DEQUEUE_MIN:-30}"
+  case "$SDMIN" in ''|*[!0-9]*|0) SDMIN=30 ;; esac
+  for P in $PROJECTS; do
+    SLUG=$(awk -v p="$P" '$1==p{print $2}' "$H/fleet.conf")
+    [ -n "$SLUG" ] || continue
+    # The repo's own identity, as the stalepr block arms it; a repo the token
+    # cannot see is skipped here (stalepr already pages that).
+    if command -v gh_repo_use_token >/dev/null 2>&1; then gh_repo_use_token "$SLUG" || continue; fi
+    if sd_prr; then
+      SDLIST=$(ph_prr "$SLUG#labels:merge-queue" sdl "$SLUG") || continue
+    else
+      SDLIST=$(ph_sdl_list "$SLUG") || continue
+    fi
+    SDNUMS=$(printf '%s' "$SDLIST" | jq -r 'if type == "array" then .[] else error("not a list") end
+      | select(.pull_request != null)
+      | select([.labels[]?.name] | any(. == "queued" or . == "checking") | not) | .number' 2>/dev/null) || continue
+    SDN=0
+    for NUM in $SDNUMS; do
+      SDN=$((SDN+1))
+      if [ "$SDN" -gt 30 ]; then
+        alert 7200 "staledequeue:$P:page-cut" \
+          "$P: the stale-dequeue check has more than 30 labelled PRs to read; PRs past the 30th were not judged this tick"
+        break
+      fi
+      if sd_prr; then
+        SDPL=$(ph_prr "$SLUG#$NUM:payload" payload "$SLUG" "$NUM") || continue
+      else
+        SDPL=$(sdq_payload_last "$SLUG" "$NUM") || continue
+      fi
+      IFS=$'\t' read -r SDST SDT _ <<<"$SDPL"
+      [ "$SDST" = dequeued ] || continue
+      SDAGE=$(( NOW - SDT ))
+      [ "$SDAGE" -ge $(( SDMIN * 60 )) ] || continue
+      # The fleet's PR record first (bin/lib/ph-pr-record.sh); GitHub on a miss.
+      if command -v ph_prr_read >/dev/null 2>&1 && SDROW=$(ph_prr_read "$SLUG" "$NUM" head_sha); then
+        SDHEAD=$(jq -r '.head_sha // empty' <<<"$SDROW")
+      else
+        SDHEAD=$(gh api "repos/$SLUG/pulls/$NUM" --jq '.head.sha' 2>/dev/null) || continue
+      fi
+      [ -n "$SDHEAD" ] || continue
+      if sd_prr; then
+        SDHE=$(ph_prr "$SLUG#$NUM@${SDHEAD:0:12}:hct" hct "$SLUG" "$NUM" "$SDHEAD") || continue
+      else
+        SDHE=$(sdq_head_pushed_epoch "$SLUG" "$SDHEAD") || continue
+      fi
+      [ "$SDHE" -le "$SDT" ] || continue
+      alert 7200 "staledequeue:$P:$NUM" \
+        "$P #$NUM dequeued by Mergify $((SDAGE/60))m ago (payload updated $(date -u -d "@$SDT" +%Y-%m-%dT%H:%M:%SZ)) with no new head since; the conductor requeues a head once when a fresh verdict binds it — push a fix or requeue by hand: https://github.com/$SLUG/pull/$NUM"
+    done
+  done
+  command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+else

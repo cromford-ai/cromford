@@ -41,7 +41,7 @@ BIN="$HARNESS/bin"
 # shellcheck disable=SC1091
 . "$HARNESS/bin/lib/lane-switch.sh" 2>/dev/null || true
 command -v ls_isolated >/dev/null 2>&1 || ls_isolated() { [ -f "$HARNESS/flags/$2" ]; }
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HARNESS/bin/lib/std/log.sh" 2>/dev/null || true
 say() { echo "$(STAMP) [fly-kill] $*"; }
 
 [ -f "$FLYENV" ] || { echo "$FLYENV missing — hub-only"; exit 0; }

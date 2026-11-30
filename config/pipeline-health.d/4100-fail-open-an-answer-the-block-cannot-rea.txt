@@ -1,0 +1,69 @@
+# FAIL-OPEN. An answer the block cannot read (curl failure, success=false, a
+# production deploy with no commit hash) is counted, and past
+# CONSOLE_PAGES_DRIFT_UNREADABLE_N ticks it pages on its own key: silence is
+# never the answer to an outage. The token is read only inside the subshell
+# that calls curl, and reaches curl on stdin, never argv.
+#
+# RESOLVES ITSELF, like hub sync stall: kept out of RETRACT_NS so this block
+# edits no shared line.
+# >>> console pages drift (BH-3554) (tests/pipeline-health-console-drift.bh-3554-test.sh runs this block)
+CPD_S="${CONSOLE_PAGES_DRIFT_S:-7200}"
+case "$CPD_S" in ''|*[!0-9]*) CPD_S=7200 ;; esac
+CPD_S=$((10#$CPD_S))
+CPD_N="${CONSOLE_PAGES_DRIFT_UNREADABLE_N:-3}"
+case "$CPD_N" in ''|*[!0-9]*) CPD_N=3 ;; esac
+CPD_N=$((10#$CPD_N)); [ "$CPD_N" -ge 1 ] || CPD_N=3
+CPD_MARK="$H/state/console-pages-drift"
+CPD_UNR="$H/state/console-pages-drift.unreadable"
+CPD_ENV="$HENV/cloudflare.env"
+cpd_resolve() { # cpd_resolve <key> <text> — the one RESOLVED shape hub sync stall uses
+  alert_emit "[pipeline-health] RESOLVED $1 — $2"
+  echo "$(STAMP) RESOLVED $1 — $2" >> "$H/logs/pipeline-health.log"
+  jq --arg k "$1" 'del(.[$k])' "$DEDUP" > "$DEDUP.tmp" && mv "$DEDUP.tmp" "$DEDUP"
+  "$H/bin/beat.sh" "$(jq -nc --arg akey "health:$1" --arg l "[pipeline-health] RESOLVED $1 — $2" \
+    '{kind:"fleet_alert",project:"fleet",akey:$akey,resolved:true,line:$l}')" >/dev/null 2>&1 || true
+}
+if [ "$CPD_S" -gt 0 ] && [ -f "$CPD_ENV" ] && [ -d "${HCO:-}/console-ui" ]; then
+  declare -F console_pages_want >/dev/null 2>&1 || . "$H/bin/lib/console-pages.sh" 2>/dev/null \
+    || . "$(dirname "${BASH_SOURCE[0]}")/lib/console-pages.sh" 2>/dev/null
+  if ! declare -F console_pages_want >/dev/null 2>&1; then
+    echo "$(STAMP) console pages drift skipped: bin/lib/console-pages.sh missing" >> "$H/logs/pipeline-health.log"
+  else
+    CPD_JSON=$( set -a; . "$CPD_ENV" 2>/dev/null; set +a
+      acct=$(console_pages_account_id "$HCO") || exit 3
+      [ -n "${CLOUDFLARE_API_TOKEN-}" ] || exit 4
+      printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" \
+        | curl -sS --max-time 20 -H @- \
+          "https://api.cloudflare.com/client/v4/accounts/$acct/pages/projects/$(console_pages_project)" 2>/dev/null
+    ); CPD_RC=$?
+    CPD_DEP=""; CPD_WHY=""
+    if [ "$CPD_RC" = 3 ]; then CPD_WHY="no account id (CLOUDFLARE_ACCOUNT_ID unset, none in worker/jobs/wrangler.jsonc)"
+    elif [ "$CPD_RC" = 4 ]; then CPD_WHY="no CLOUDFLARE_API_TOKEN in env/cloudflare.env"
+    elif [ "$CPD_RC" != 0 ]; then CPD_WHY="curl failed (rc $CPD_RC)"
+    elif ! CPD_OK=$(jq -r '.success == true' <<<"$CPD_JSON" 2>/dev/null); then CPD_WHY="the API answer is not JSON"
+    elif [ "$CPD_OK" != true ]; then
+      CPD_ERR=$(jq -r '((.errors[0].code // "?") | tostring) + " " + (.errors[0].message // "no message")' <<<"$CPD_JSON" 2>/dev/null)
+      CPD_WHY="API answered success=false: ${CPD_ERR:0:120}"
+    else
+      CPD_DEP=$(jq -r '.result.canonical_deployment.deployment_trigger.metadata.commit_hash // empty' <<<"$CPD_JSON" 2>/dev/null)
+      [ -n "$CPD_DEP" ] || CPD_DEP=$(jq -r 'if .result.latest_deployment.environment == "production"
+        then .result.latest_deployment.deployment_trigger.metadata.commit_hash // empty else empty end' <<<"$CPD_JSON" 2>/dev/null)
+      [[ "$CPD_DEP" =~ ^[0-9a-f]{7,40}$ ]] \
+        || { CPD_DEP=""; CPD_WHY="production deployment carries no usable commit hash (deployed without --commit-hash?)"; }
+    fi
+    CPD_C=$(cat "$CPD_UNR" 2>/dev/null)
+    case "$CPD_C" in ''|*[!0-9]*) CPD_C=0 ;; esac
+    CPD_C=$((10#$CPD_C))
+    if [ -n "$CPD_WHY" ]; then
+      CPD_C=$((CPD_C + 1)); echo "$CPD_C" > "$CPD_UNR"
+      [ "$CPD_C" -ge "$CPD_N" ] && alert 3600 "consolepagesdrift:unreadable" "Mission Control drift check cannot read Cloudflare for $CPD_C ticks: $CPD_WHY. Pages project $(console_pages_project); token file env/cloudflare.env"
+    else
+      [ "$CPD_C" -ge "$CPD_N" ] && cpd_resolve "consolepagesdrift:unreadable" "the drift check reads the Pages project $(console_pages_project) again"
+      rm -f "$CPD_UNR"
+      CPD_WANT=$(console_pages_want "$HCO" origin/main) || CPD_WANT=""
+      if [ -z "$CPD_WANT" ]; then
+        echo "$(STAMP) console pages drift skipped: no console-ui commit on origin/main in $HCO" >> "$H/logs/pipeline-health.log"
+      else
+        CPD_BEHIND=0; CPD_T=""; CPD_PEND_N=0; CPD_OLD="oldest"
+        if [ "$CPD_DEP" = "$CPD_WANT" ]; then :
+        elif ! git -C "$HCO" cat-file -e "$CPD_DEP^{commit}" 2>/dev/null; then

@@ -1,0 +1,2 @@
+# BH-10700: the warning-tier script itself is the first file held to the tier.
+bin/ci-shellcheck-warning.sh

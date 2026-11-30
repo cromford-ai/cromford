@@ -130,12 +130,21 @@ export const routes = [
         if (!(limit >= 1 && limit <= LIST_MAX)) return json(400, { error: `limit must be an integer from 1 to ${LIST_MAX}` });
       }
       await ensureTable(env, "fix_round_jobs");
-      const rows = await env.DB.prepare(
-        `SELECT * FROM fix_round_jobs
+      // BH-10089: with a box, `box=?3` is a plain equality so SQLite can SEARCH
+      // fix_round_jobs_box(box, status); the `(?3 IS NULL OR box=?3)` form
+      // scans the table. The box-wait read (bin/lib/fix-round-wait.sh) sends
+      // box + status. Same filters, order, limit and output either way.
+      const box = q.get("box");
+      const rows = await env.DB.prepare(box !== null
+        ? `SELECT * FROM fix_round_jobs
+           WHERE box=?3 AND (?4 IS NULL OR status=?4)
+             AND (?1 IS NULL OR project=?1) AND (?2 IS NULL OR cap_key=?2)
+           ORDER BY id ASC LIMIT ?5`
+        : `SELECT * FROM fix_round_jobs
          WHERE (?1 IS NULL OR project=?1) AND (?2 IS NULL OR cap_key=?2)
            AND (?3 IS NULL OR box=?3) AND (?4 IS NULL OR status=?4)
          ORDER BY id ASC LIMIT ?5`
-      ).bind(q.get("project"), q.get("cap_key"), q.get("box"), status, limit + 1).all();
+      ).bind(q.get("project"), q.get("cap_key"), box, status, limit + 1).all();
       const all = rows.results || [];
       return json(200, {
         fix_round_jobs: all.slice(0, limit).map(rowOut),

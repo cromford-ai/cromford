@@ -1,0 +1,11 @@
+{
+  "env": "ROUND_ESCALATE_NOTES_MAX",
+  "read_in": "bin/lib/round-escalate.sh",
+  "type": "int",
+  "default": 4000,
+  "min": 200,
+  "max": 20000,
+  "unit": "characters",
+  "required": false,
+  "note": "BH-10646. The most characters of previous-rounds notes the plan prompt gets on an escalated round (cut by character, never mid-character). It also bounds the artifact reads: the notes loop stops once it is full. 4000 matches the replan-amendment cut in the same prompt slot. Read as ${ROUND_ESCALATE_NOTES_MAX:-4000}."
+}

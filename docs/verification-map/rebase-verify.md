@@ -38,6 +38,30 @@ fetch and the old REBASE_CONFLICT / REBASE_VERIFY_FAILED notes. Not in this
 slice: the pool reap rebase before a PR open (item 3) and the stale-build reaper
 (items 4 to 7) of BH-9406.
 
+**No PR on an unverified head (BH-9434).** Three more stops sit after the
+BH-9406 gate. Their code is `bin/lib/prepr-verify.sh`, sourced by
+`# >>> prepr verify lib (BH-9434)`. Each stop is a settings row, default 1
+(on). A row that cannot be read is on. A per-project row
+`run_build.verify.<name>.<project>` is read first. The seed is
+`worker/jobs/schema.d/202611291509-bh-9434-run-build-verify-knobs.sql`.
+
+| answer | when | stop row |
+|---|---|---|
+| `BUILD_DEFERRED prepr-verify could-not-run: rebase typecheck on <host> (<cause>) after N run(s) — no PR opened` (exit 3) | an INCONCLUSIVE rebase typecheck (`typecheck did not finish`) stays INCONCLUSIVE after `cnr_retries` retries on a clean state (`pv_tc_retry`, in `# >>> rebase verify` and `rebase_recheck`) | `stop_on_could_not_run` |
+| `BUILD_DEFERRED prepr-verify could-not-run: builder gate on <host> (<cause>) after N run(s) — no PR opened` (exit 3) | `# >>> pre-pr verify (BH-9434)` ran `HARNESS_SUITE_RUN harness-suite-prepr.txt prepr` on the head that is pushed, and it was could-not-run (ENOSPC, OOM 137, timeout 124, no `HARNESS_EXIT`) after `cnr_retries` retries on a clean state. 1 `BOX FAULT on <host>` ALERTS line, no push | `stop_on_could_not_run` |
+| `REVIEW_BLOCKED prepr-verify: the builder gate is red on <sha> (origin/<base> <sha>) after N fix round(s); see …/prepr-verify-block.txt` (exit 6) | the suite is red, and `fix_rounds` fix rounds (`fix_timeout_s` each) did not make it green. HEAD is reset to the head before round 1. 1 ALERTS line, 1 `escalate_block` | `stop_on_red` |
+| `REVIEW_BLOCKED pr-self-check: refused after N tries: <rules>; see …/self-check-block.txt` (exit 6) | a new `open … verdict=refused` line in `self-check-prepush.txt` after `# <<< pr body fix round`. The branch is already pushed; `gh pr create` is not called. A stack-wait refusal (`PSC_STACK_STOP`) is not stopped | `stop_on_self_check_refusal` |
+
+A green suite record (`harness-suite.txt`, `-fix`, `-head`) whose
+`HARNESS_HEAD:` line is the current clean HEAD is reused, and no suite runs.
+The npm arm of `HARNESS_SUITE_RUN` writes that line too since BH-9434. A green
+run adds `## Pre-PR verify` to the PR body (the record and the tree sha).
+`no-test-script` and an impact-gate exit 2 do not stop. Limits:
+`run_build.verify.fix_rounds` 0..3 (fallback 1), `fix_timeout_s` 60..7200
+(fallback 1800), `cnr_retries` 0..3 (fallback 1). ROLLBACK: `UPDATE settings
+SET value='0' WHERE key='run_build.verify.<stop>'` restores the old behaviour
+of that stop.
+
 **How an operator reaches it:** it is not its own cron lane — it runs inside
 every build, after the review lenses and before the tier classification. On a
 box, per build directory `builds/<project>-<KEY>-<stamp>/`:
@@ -73,6 +97,8 @@ later `--max-old-space-size` wins in V8.
 | `bin/merge-sweep.sh` parking an INCONCLUSIVE note and releasing it on a green CI Typecheck | `bash tests/rebase-verify-test.sh` section 2 |
 | the approval-carry blocks nested inside this stage | `bash tests/head-bound-approval-test.sh` section 1j |
 | the fetch retry and defer, the fix round, REVIEW_BLOCKED rebase-verify and `note` mode, the whole `# >>> pre-pr rebase` block run as production does | `HARNESS_TEST_SANDBOX=1 bash tests/rebase-verify.bh-9406-test.sh` (cases F1-F6, G1-G16, RT1-RT2) |
+| the BH-9434 stops: knobs, the suite class table, the reuse rule, the typecheck retry, the defer and the block, through the real `# >>> harness suite run`, `# >>> pre-pr rebase` and `# >>> pre-pr verify (BH-9434)` blocks | `HARNESS_TEST_SANDBOX=1 bash tests/prepr-verify.bh-9434-test.sh` (K1-K7, C1-C14, CS1, H1, R1-R6, V1-V12, I1-I5, B1) |
+| the self-check stop, through the real `# >>> pr body fix round` span | `HARNESS_TEST_SANDBOX=1 bash tests/self-check-stop.bh-9434-test.sh` (S1-S8) |
 
 **What must never regress:**
 

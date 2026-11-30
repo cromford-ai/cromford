@@ -1,0 +1,8 @@
+{
+  "env": "E2E_QUARANTINE_MAX",
+  "read_in": "bin/lib/flaky-e2e.sh",
+  "type": "int",
+  "default": 5,
+  "zero_means": "off",
+  "note": "BH-10652. The most Playwright tests quarantined at one time per project; a candidate past it is held (no ticket, no row). 0 is the kill switch: nothing new is quarantined, no flake ticket is filed and the repo variable is projected as []. Release still runs. Not a non-negative integer = the default, logged."
+}

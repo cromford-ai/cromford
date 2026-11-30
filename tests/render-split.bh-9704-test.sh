@@ -63,7 +63,7 @@ git -C "$DIR" show "HEAD:$RENDER" > "$T/head.sh"
 cmp -s "$T/golden.sh" "$DIR/$RENDER" && ok || bad "R1: the print must equal the working-tree $RENDER"
 grep -qxF "$RENDER	$FDIR/	644" "$DIR/$REG" && ok || bad "R1: $REG must hold the row $RENDER TAB $FDIR/ TAB 644"
 n=0; for f in "$DIR/$FDIR"/*.txt; do [ -f "$f" ] && n=$((n + 1)); done
-[ "$n" = 24 ] && ok || bad "R1: $FDIR/ must hold 24 fragments, has $n"
+[ "$n" = 26 ] && ok || bad "R1: $FDIR/ must hold 26 fragments, has $n"
 G="$T/golden"
 mkdir -p "$G/catalog/splits.d" "$G/bin/lib/rb" "$G/config"
 cp -r "$DIR/$FDIR" "$G/config/"

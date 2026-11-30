@@ -1,0 +1,62 @@
+      # shellcheck source=/dev/null
+      [ -r "$_SAL" ] && { . "$_SAL"; break; }
+    done
+  fi
+  SA_DAY=$(date -u -d "@$NOW" +%F); SA_MID="${SA_DAY}T00:00:00Z"
+  SA_BASE="$SA_DIR/baseline-${SA_DAY//-/}.tsv"
+  SA_RAW=$(mktemp); SA_WHY=""
+  if ! command -v cost_rows_fetch >/dev/null 2>&1 || ! command -v cost_rows_db_enabled >/dev/null 2>&1 \
+     || ! cost_rows_db_enabled; then
+    SA_WHY="the cost_rows read is not armed on this box"
+  elif [ ! -x "$SA_BIN" ]; then
+    SA_WHY="bin/spend-alerts.sh is missing"
+  fi
+  # 1. the p99 table, once per UTC day; written whole or not at all
+  if [ -z "$SA_WHY" ] && [ ! -f "$SA_BASE" ]; then
+    if ! cost_rows_fetch "$SA_RAW" "$(date -u -d "$SA_DAY -$SA_DAYS days" +%F)T00:00:00Z" "$SA_MID" 2>/dev/null; then
+      SA_WHY="cost_rows could not be read for the last $SA_DAYS days (logs/agent-rules.log [cost-rows-read])"
+    elif ! "$SA_BIN" baseline --rows "$SA_RAW" --until "$SA_DAY" --days "$SA_DAYS" --min-days "$SA_MIN_DAYS" > "$SA_BASE.tmp" 2>/dev/null; then
+      SA_WHY="bin/spend-alerts.sh baseline could not read the $SA_DAYS-day cost_rows"
+    else
+      mv -f "$SA_BASE.tmp" "$SA_BASE"
+    fi
+    rm -f "$SA_BASE.tmp" "$SA_RAW.boxes"
+  fi
+  for _SAF in "$SA_DIR"/baseline-*.tsv; do
+    [ -f "$_SAF" ] && [ "$_SAF" != "$SA_BASE" ] && rm -f "$_SAF"
+  done
+  # 2. today's spend per project and lane against 1.5x (SPEND_ALERT_P99_MULT) its p99
+  # 2a (BH-6175): first, today's billed calls stored with no cost, one
+  # spendunpriced:<lane> alert per lane a day. A failed read of them does not
+  # stop the p99 check on the same file.
+  SA_UWHY=""
+  if [ -z "$SA_WHY" ] && [ -f "$SA_BASE" ]; then
+    if ! cost_rows_fetch "$SA_RAW" "$SA_MID" 2>/dev/null; then
+      SA_WHY="cost_rows could not be read for today (logs/agent-rules.log [cost-rows-read])"
+    else
+      if SA_UNP=$("$SA_BIN" unpriced --rows "$SA_RAW" --since "$SA_MID" 2>/dev/null); then
+        while IFS=$'\t' read -r _SAL _SAN _SAPR _SAPJ; do
+          [ -n "$_SAL" ] || continue
+          alert 86400 "spendunpriced:$_SAL" "lane $_SAL wrote $_SAN unpriced cost row(s) today (UTC): $_SAPR; projects $_SAPJ. Each is a billed call stored with no cost_usd, so the Costs page, the llm-spend caps and this lane's spend ceiling read it as \$0. Fix the call site's usage capture or price row (docs/COST.md#cost-capture-parity). This is an alert only: nothing is refused or held."
+        done <<< "$SA_UNP"
+      else
+        SA_UWHY="bin/spend-alerts.sh unpriced could not read today's cost_rows"
+      fi
+      if ! SA_OVER=$("$SA_BIN" over --rows "$SA_RAW" --baseline "$SA_BASE" --since "$SA_MID" --mult "$SA_P99_MULT" 2>/dev/null); then
+        SA_WHY="bin/spend-alerts.sh over could not read today's cost_rows"
+      else
+        while IFS=$'\t' read -r _SAX _SAK _SAT _SAP _SATH _SAD; do
+          [ -n "$_SAK" ] || continue
+          alert 86400 "spendp99:$_SAX:$_SAK" "$_SAX $_SAK has spent \$$_SAT today (UTC) against an alert line of \$$_SATH (${SA_P99_MULT}x its p99 daily spend of \$$_SAP over $_SAD days of cost_rows). This is an alert only: nothing is refused or held."
+        done <<< "$SA_OVER"
+      fi
+    fi
+    rm -f "$SA_RAW.boxes"
+  fi
+  rm -f "$SA_RAW"
+  # One noeval key: when both reads failed, the one line names both.
+  if [ -n "$SA_WHY" ]; then
+    alert 86400 "spendalertnoeval:fleet" "spend alerts were not evaluated: $SA_WHY${SA_UWHY:+; $SA_UWHY}. No project or lane was judged against its p99; this is not a \$0 day."
+  elif [ -n "$SA_UWHY" ]; then
+    alert 86400 "spendalertnoeval:fleet" "spend alerts were not evaluated: $SA_UWHY. Unpriced cost rows were not counted; the p99 check ran. This is not a day with no unpriced calls."
+  fi

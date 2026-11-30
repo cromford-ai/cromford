@@ -75,7 +75,7 @@ command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    pool-tick-summ
 . "$HARNESS/bin/lib/sg-day-counts.sh" 2>/dev/null || true
 
 LOG="$HARNESS/logs/pool-tick-summary.log"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HARNESS/bin/lib/std/log.sh" 2>/dev/null || true
 log() { echo "$(STAMP) pool-tick-summary: $*" >> "$LOG"; }
 mkdir -p "$HARNESS/locks" "$HARNESS/logs"
 exec 9>"$HARNESS/locks/pool-tick-summary.lock"

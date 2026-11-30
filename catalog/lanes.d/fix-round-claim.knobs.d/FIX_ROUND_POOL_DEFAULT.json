@@ -1,0 +1,11 @@
+{
+  "env": "FIX_ROUND_POOL_DEFAULT",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "read_in": "bin/lib/fix-round-pool.sh",
+  "note": "BH-10089: 1 = a pool-routed project (queue_routing_facts pool|0) with no lane_placement.blocked-resolver-fix.<project> row runs its fix rounds on the Fly pool. 0 = only an explicit fly row moves a round (the BH-8065 behaviour). An explicit project row always wins: fly = the pool, any other value = the project box. Per-project kill: set lane_placement.blocked-resolver-fix.<project> to box."
+}

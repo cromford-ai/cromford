@@ -1,0 +1,8 @@
+{
+  "env": "E2E_FLAKE_SHAS",
+  "read_in": "bin/lib/flaky-e2e.sh",
+  "type": "int",
+  "default": 3,
+  "zero_means": null,
+  "note": "BH-10652. bin/flaky-tier.sh step 8 (bin/lib/flaky-e2e.sh fe_tier): a Playwright test with flake evidence on this many distinct shas in E2E_FLAKE_WINDOW_DAYS is a quarantine candidate. Not a positive integer = the default, logged."
+}

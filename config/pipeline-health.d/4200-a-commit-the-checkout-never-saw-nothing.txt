@@ -1,0 +1,87 @@
+          # A commit the checkout never saw: nothing to count, so age from main's.
+          CPD_BEHIND=1; CPD_PEND_N="?"; CPD_OLD="Pages' commit is unknown to the hub checkout, main's console-ui commit"
+          CPD_T=$(git -C "$HCO" log -1 --format=%ct "$CPD_WANT" 2>/dev/null)
+        else
+          # Empty covers a deploy AHEAD of main, one whose console-ui tree main
+          # already equals, and a short hash of WANT (git resolves it here).
+          CPD_PEND=$(git -C "$HCO" rev-list --first-parent "$CPD_DEP..origin/main" -- console-ui 2>/dev/null)
+          if [ -n "$CPD_PEND" ]; then
+            CPD_BEHIND=1; CPD_PEND_N=$(grep -c . <<<"$CPD_PEND")
+            CPD_T=$(git -C "$HCO" log -1 --format=%ct "${CPD_PEND##*$'\n'}" 2>/dev/null)
+          fi
+        fi
+        case "$CPD_T" in ''|*[!0-9]*) CPD_T=$NOW ;; esac
+        CPD_AGE=$(( NOW - CPD_T ))
+        if [ "$CPD_BEHIND" = 1 ]; then
+          if [ "$CPD_AGE" -ge "$CPD_S" ]; then
+            touch "$CPD_MARK"
+            alert 3600 "consolepagesdrift:hub" "Mission Control is behind main: Pages serves ${CPD_DEP:0:7}, main's console-ui is at ${CPD_WANT:0:7} ($CPD_PEND_N undeployed console-ui merges, $CPD_OLD $((CPD_AGE/3600))h old). bin/console-pages-deploy.sh should have deployed it — see logs/console-pages-deploy.log; hand fallback: skills/console-deploy"
+          fi
+        elif [ -f "$CPD_MARK" ]; then
+          rm -f "$CPD_MARK"
+          cpd_resolve "consolepagesdrift:hub" "Pages serves ${CPD_DEP:0:7}, main's console-ui is deployed"
+        fi
+      fi
+    fi
+  fi
+fi
+# <<< console pages drift
+
+# ── 8d. The CI worker deploy went red ────────────────────────────────────────
+# Worker deploys left the hub for the `Deploy workers` workflow (BH-3905), and
+# the main-red detector skips any workflow named deploy, so a red deploy run on
+# main would say nothing while the live workers and console go stale. Hourly
+# (DEPLOY_WORKERS_EVERY, state/deploy-workers.stamp): ONE gh_rest read of the
+# newest completed main run; anything but success pages, a later success
+# resolves it. A 404 (the workflow is not on main yet) and no completed run are
+# silent. An unverifiable GitHub (rc 75) or an unreadable answer logs a line and
+# leaves the stamp alone, so the next tick asks again. Resolves itself, like the
+# console drift block above, whose cpd_resolve it reuses; not in RETRACT_NS.
+# >>> deploy workers run (BH-3905) (tests/pipeline-health-deploy-run.bh-3905-test.sh runs this block)
+# BH-4080: the harness repo is the deployment's own (bin/lib/deployment.sh,
+# HARNESS_REPO), sourced here because the suite runs this block extracted.
+# shellcheck source=bin/lib/deployment.sh
+. "${HARNESS_DEPLOYMENT_FILE-$H/bin/lib/deployment.sh}" 2>/dev/null || :
+DW_SLUG="$HARNESS_REPO"
+DW_EVERY="${DEPLOY_WORKERS_EVERY:-3600}"
+case "$DW_EVERY" in ''|*[!0-9]*) DW_EVERY=3600 ;; esac
+DW_EVERY=$((10#$DW_EVERY))
+DW_STAMP="$H/state/deploy-workers.stamp"
+DW_MARK="$H/state/deploy-workers.red"
+DW_LAST=$(cat "$DW_STAMP" 2>/dev/null)
+case "$DW_LAST" in ''|*[!0-9]*) DW_LAST=0 ;; esac
+if [ $(( NOW - 10#$DW_LAST )) -ge "$DW_EVERY" ] && command -v gh_rest >/dev/null 2>&1; then
+  DW_SEE=1
+  if command -v gh_repo_use_token >/dev/null 2>&1; then gh_repo_use_token "$DW_SLUG" || DW_SEE=0; fi
+  if [ "$DW_SEE" = 0 ]; then
+    echo "$(STAMP) deploy workers check skipped: no GitHub credential can see $DW_SLUG" >> "$H/logs/pipeline-health.log"
+  elif DW_F=$(mktemp "${TMPDIR:-/tmp}/health-deployworkers.XXXXXX"); then
+    # A FILE, never a $( ): GH_REST_REASON must survive into this shell.
+    DW_RC=0
+    gh_rest GET "repos/$DW_SLUG/actions/workflows/deploy-workers.yml/runs?branch=main&status=completed&per_page=1" > "$DW_F" || DW_RC=$?
+    if [ "$DW_RC" = 44 ]; then
+      echo "$NOW" > "$DW_STAMP"
+    elif [ "$DW_RC" != 0 ]; then
+      echo "$(STAMP) deploy workers check skipped: GitHub unverifiable (${GH_REST_REASON:-rc $DW_RC})" >> "$H/logs/pipeline-health.log"
+    elif ! DW_RUN=$(jq -er '.workflow_runs | if type != "array" then error("no workflow_runs") elif length == 0 then "none"
+        else .[0] | [(.id | tostring), (.head_sha // ""), (.conclusion // "null"), (.html_url // "")] | @tsv end' "$DW_F" 2>/dev/null); then
+      echo "$(STAMP) deploy workers check skipped: the runs answer is unreadable" >> "$H/logs/pipeline-health.log"
+    elif [ "$DW_RUN" = none ]; then
+      echo "$NOW" > "$DW_STAMP"
+    else
+      IFS=$'\t' read -r DW_ID DW_SHA DW_CONC DW_URL <<<"$DW_RUN"
+      echo "$NOW" > "$DW_STAMP"
+      if [ "$DW_CONC" = success ]; then
+        if [ -f "$DW_MARK" ]; then
+          rm -f "$DW_MARK"
+          cpd_resolve "deployworkers:$DW_SLUG" "Deploy workers run $DW_ID on main ${DW_SHA:0:7} succeeded"
+        fi
+      else
+        touch "$DW_MARK"
+        alert 3600 "deployworkers:$DW_SLUG" "Deploy workers run $DW_ID on main ${DW_SHA:0:7} ended $DW_CONC: LIVE WORKERS/CONSOLE MAY BE STALE; $DW_URL"
+      fi
+    fi
+    rm -f "$DW_F"
+  fi
+  command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+fi

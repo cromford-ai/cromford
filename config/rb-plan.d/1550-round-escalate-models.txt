@@ -1,0 +1,15 @@
+# >>> round escalate models (BH-10646)
+# After the PLAN checkpoint, so it runs on the fresh arm and on a resumed
+# plan: an escalated build (re_decide, cached in $BUILD/round-escalate.txt)
+# runs EXECUTE and FIX on the build.escalated model route, and the planner's
+# ROUND-ESCALATE: choice is logged. A route that does not resolve keeps the
+# normal models (one pipeline.log line); a missing choice is logged, never
+# refused. Nothing here stops the build.
+if command -v re_decide >/dev/null 2>&1 \
+   || { [ -r "$HARNESS/bin/lib/round-escalate.sh" ] && . "$HARNESS/bin/lib/round-escalate.sh" 2>/dev/null; }; then
+  if [ "$(re_decide "$PROJECT" "$KEY" "$BUILD" 2>/dev/null)" = 1 ]; then
+    re_models "$PROJECT" "$BUILD" 2>/dev/null || true
+    re_choice_check "$BUILD" "$BUILD/plan.md" 2>/dev/null || true
+  fi
+fi
+# <<< round escalate models (BH-10646)

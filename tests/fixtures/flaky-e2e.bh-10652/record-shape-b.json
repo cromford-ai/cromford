@@ -1,0 +1,9 @@
+[
+  { "location": { "file": "e2e/finance/invoices.spec.ts", "line": 12 }, "title": "creates an invoice",
+    "outcome": "flaky", "results": [ { "status": "failed" }, { "status": "passed" } ] },
+  { "location": { "file": "e2e/finance/refunds.spec.ts", "line": 4 }, "title": "refunds",
+    "outcome": "expected", "results": [ { "status": "passed" } ] },
+  { "location": { "file": "e2e/finance/payouts.spec.ts", "line": 8 }, "title": "pays out",
+    "outcome": "unexpected", "results": [ { "status": "failed" } ] },
+  { "outcome": "unexpected", "results": [ { "status": "failed" } ] }
+]

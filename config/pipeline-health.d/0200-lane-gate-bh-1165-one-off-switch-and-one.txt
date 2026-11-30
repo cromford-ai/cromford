@@ -1,0 +1,60 @@
+# >>> lane gate (BH-1165) — one off-switch and one source of numbers for this
+# lane. lane_gate_or_exit exits 0 when flags/all-off, flags/lane-off-pipeline-health
+# (or a pause_flags row driving either) is set; lane_env_apply then puts this
+# lane's settings rows into the environment its own ${KNOB:-default} reads use.
+# Both fail OPEN: an unreachable worker leaves the lane exactly as it is today.
+# Registry: catalog/lanes.json. Operator: bin/harness-ctl.sh off pipeline-health.
+# shellcheck disable=SC1091
+. "${HARNESS:-/root/harness}/bin/lib/lane-gate.sh" 2>/dev/null || true
+# The ONE verdict reader (bin/lib/verdict-parse.sh, BH-1625). Missing, every
+# verdict reads unknown — never APPROVE.
+. "${HARNESS:-/root/harness}/bin/lib/verdict-parse.sh" 2>/dev/null \
+  || . "$(dirname "${BASH_SOURCE[0]}")/lib/verdict-parse.sh" 2>/dev/null || true
+command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit pipeline-health
+command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    pipeline-health
+STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+# The jobs ledger (c1's verdict lookup, c2's running/queued rows) and the gh
+# repo-token helper (2026-09-12). HARNESS_SECRET lives in global.env; cron does
+# not source it for us. Every one of these is fail-open: absent file, absent
+# function, no change to any check that predates them.
+if [ -f "$HENV/global.env" ]; then set -a; # shellcheck disable=SC1091
+  . "$HENV/global.env"; set +a; fi
+# AND AGAIN, BELOW THE ENV LOAD (BH-1165 review). `set -a; . env/global.env`
+# re-assigns every name it carries, so the call above lost each knob the box's
+# env file also sets — the settings row was gone, the page went on reporting
+# `source: settings`, and nothing errored: the exact shape this ticket exists to
+# end. The call above still earns its place: the knobs this lane reads BEFORE
+# this line have no other way to see a row. Applying twice is idempotent (the
+# settings cache is already warm) and section 16 of tests/lanes-registry-test.sh
+# is the ordering.
+command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    pipeline-health
+if [ -f "$H/bin/jobs-client.sh" ]; then # shellcheck source=/dev/null
+  . "$H/bin/jobs-client.sh"; fi
+# Section 5's staleremote check asks the ledger about a json whose build folder
+# is gone (BH-7582). Absent, that check pages exactly as it did before.
+if [ -r "$H/bin/lib/remote-results-ledger.sh" ]; then # shellcheck source=bin/lib/remote-results-ledger.sh
+  . "$H/bin/lib/remote-results-ledger.sh"; fi
+# Check 1's escalation (BH-9818): the 5th unchanged firing of a stuck queue
+# goes to the operator channel once, then the repeat stops. Absent, check 1
+# pages exactly as it did before.
+if [ -r "$H/bin/lib/stuckqueue-escalate.sh" ]; then # shellcheck source=bin/lib/stuckqueue-escalate.sh
+  . "$H/bin/lib/stuckqueue-escalate.sh"; fi
+# ...and names the gate that holds the key (BH-9863). Absent, check 1 pages
+# with its old tail.
+if [ -r "$H/bin/lib/stuckqueue-gate.sh" ]; then # shellcheck source=bin/lib/stuckqueue-gate.sh
+  . "$H/bin/lib/stuckqueue-gate.sh"; fi
+# ...and, before it pages, the owning box's rr-consumed row (BH-8364). Absent,
+# the check pages exactly as it did before.
+if [ -r "$H/bin/lib/rr-relay.sh" ]; then # shellcheck source=bin/lib/rr-relay.sh
+  . "$H/bin/lib/rr-relay.sh"; fi
+if [ -r "$H/bin/lib/gh-repo-token.sh" ]; then # shellcheck source=bin/lib/gh-repo-token.sh
+  . "$H/bin/lib/gh-repo-token.sh"; fi
+# Checks 4 and 5: is this record's close-out still owed, or is the ticket over?
+if [ -r "$H/bin/lib/closeout-terminal.sh" ]; then # shellcheck source=bin/lib/closeout-terminal.sh
+  . "$H/bin/lib/closeout-terminal.sh"; fi
+# WHOSE PRs ARE OURS. The harness author SET (bin/lib/gh-pr-list.sh,
+# HARNESS_PR_AUTHORS) — since bin/gh-token.sh went live a harness PR is authored
+# by the GitHub App (`app/cromford`) as often as by the PAT, and a
+# hardcoded login matches only half of them (2026-09-14, project-5 #696/#697).
+# shellcheck source=bin/lib/gh-pr-list.sh
+for _P in "$(dirname "$0")/lib/gh-pr-list.sh" "$H/bin/lib/gh-pr-list.sh"; do

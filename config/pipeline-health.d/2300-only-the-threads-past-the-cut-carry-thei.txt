@@ -1,0 +1,61 @@
+        # Only the threads past the cut carry their keys (lead review lr-6333):
+        # a judged thread that a person RESUMEd still retracts its page. A search
+        # past 100 has threads this tick never listed, so it carries them all.
+        if [ "$STRC" = 2 ]; then st_carry "stalehold:$P:"
+        else
+          while IFS= read -r N; do st_carry "stalehold:$P:$N"; done < <(jq -r --argjson m "$STMAX" '.[$m:][] | .number' <<<"$STC" 2>/dev/null)
+        fi
+      fi
+      while IFS=$'\t' read -r N STURL; do
+        gh_rest_issue_comments "$SLUG" "$N" 200 > "$STF" || { st_carry "stalehold:$P:$N"; continue; }
+        # A THREAD AT THE READ CAP IS CUT SHORT (lead review lr-6333): the list
+        # is oldest first, so the newest HOLD or RESUME can be past comment 200.
+        # It is not judged this tick, and its standing key is carried.
+        [ "$(jq 'length' "$STF" 2>/dev/null)" -lt 200 ] 2>/dev/null || { st_carry "stalehold:$P:$N"; continue; }
+        STCM=$(cat "$STF")
+        STJ=$(stall_hold_judge "$(jq -c --argjson n "$N" '.[] | select(.number == $n)' <<<"$STC")" "$STCM" "$NOW")
+        [ $? = 2 ] && { st_carry "stalehold:$P:$N"; continue; }
+        IFS=$'\t' read -r STV STAGE STAT STAU STLN <<<"$STJ"
+        [ "$STV" = stale ] || continue
+        [ -n "$STPRS" ] || { ph_open_rows "$SLUG" 200 > "$STF" && STPRS=$(cat "$STF") || STPRS='?'; }
+        [ -n "$STPART" ] || STPART=$(_jobs_req GET "/api/participants?status=approved" 2>/dev/null) || STPART='?'
+        STO=$(stall_owner_active "$P" "$SLUG" "$N" "$STPFX-$N" "$STLN" "$NOW" "$STPRS" "$STPART") && continue
+        STO=$(cut -f2- <<<"$STO")
+        alert 21600 "stalehold:$P:$N" "$P #$N: HOLD is $((STAGE / 3600))h old and its owner is not active: \"$STLN\" (by $STAU, $STAT). No live agent named in it, no build in ${STW}h, no PR push in ${STW}h${STO:+; $STO}. If the hold is stale, comment RESUME on $STURL."
+      done < <(jq -r --argjson m "$STMAX" '.[:$m][] | [.number, .html_url] | @tsv' <<<"$STC" 2>/dev/null)
+    fi
+    if [ "$STP" = 1 ]; then
+      gh_rest_issue_list "$SLUG" open ai-build 200 > "$STF" && STOPEN=$(cat "$STF") || { st_carry "stalledblocker:$P:"; STOPEN='[]'; }
+      [ "$(jq 'length' <<<"$STOPEN")" -ge 200 ] && st_carry "stalledblocker:$P:"
+      # ONE JUDGE PER PARENT A TICK, AND AT MOST STALL_MAX_THREADS PARENTS
+      # (lead review lr-6333). The judge reads two timelines and does not use
+      # the child, so children of one parent share its answer. A parent past
+      # the cap is not judged this tick: its pair keys are carried and one
+      # page-cut alert says so, the same shape as the HOLD threads above.
+      unset STPJ STPJRC; declare -A STPJ=() STPJRC=(); STPCUT=0
+      while IFS=$'\t' read -r CHILD STB64; do
+        for PARENT in $(stall_hard_blockers "$(base64 -d <<<"$STB64")"); do
+          [ -n "$STPRS" ] || { ph_open_rows "$SLUG" 200 > "$STF" && STPRS=$(cat "$STF") || STPRS='?'; }
+          if [ -z "${STPJRC[$PARENT]+x}" ]; then
+            if [ "${#STPJRC[@]}" -ge "$STMAX" ]; then
+              STPCUT=1; st_carry "stalledblocker:$P:$CHILD:$PARENT"; continue
+            fi
+            STPJ[$PARENT]=$(stall_parent_judge "$P" "$SLUG" "$CHILD" "$PARENT" "$NOW" "$STOPEN" "$STPRS" "$STPFX"); STPJRC[$PARENT]=$?
+          fi
+          STJ=${STPJ[$PARENT]}; STRC=${STPJRC[$PARENT]}
+          [ "$STRC" = 2 ] && st_carry "stalledblocker:$P:$CHILD:$PARENT"
+          [ "$STRC" = 0 ] || continue
+          IFS=$'\t' read -r _ PRURL STAGE <<<"$STJ"
+          alert 21600 "stalledblocker:$P:$CHILD:$PARENT" "$P #$CHILD waits on hard Blocked-by #$PARENT, but #$PARENT is still open: its last slice $PRURL merged $((STAGE / 3600))h ago, and it has no open PR and no running build. If its scope is done, close #$PARENT; else file the rest as a child issue."
+        done
+      done < <(jq -r '.[] | [.number, ((.body // "") | @base64)] | @tsv' <<<"$STOPEN" 2>/dev/null)
+      [ "$STPCUT" = 1 ] && alert 21600 "stalledblocker:$P:page-cut" "$P: the stalled-blocker check found more hard-blocking parents than it judges in one tick ($STMAX, STALL_MAX_THREADS); the rest were not judged this tick"
+    fi
+  done
+  command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+  # BH-10350: the HOLD search still runs, and says why. It is an issue search
+  # over comment text, and no record holds issue comments (the issue record
+  # is BH-10199). One line per tick.
+  [ "$STSRCH" -gt 0 ] && echo "$(STAMP) stall hold: $STSRCH HOLD search read(s), reason=issue-comment-text (no record holds issue comments; the issue record is BH-10199)" >> "$H/logs/pipeline-health.log"
+fi
+[ -z "$STF" ] || rm -f "$STF"

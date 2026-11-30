@@ -1,0 +1,77 @@
+# <<< deploy workers run
+
+# ── 14. Over the effective build ceiling: more builds running than may run ───
+# (2026-09-12.) The mirror image of 13, and the question that could not be
+# answered when project-5 was seen running twelve builds at once: is that
+# allowed? It took three files and an ssh hop to find out that it was — the
+# schema SEEDS repo/*/build=1 with INSERT OR IGNORE while the live row had been
+# raised to 20 — and nothing anywhere would have said so if it had NOT been.
+#
+# A cap nothing checks is a wish. This is the invariant: running `build` rows
+# for a project, against the effective limit bin/concurrency-plan.sh computes
+# from every cap that applies on that project's route. The limit is READ, never
+# recomputed here; a second copy of that arithmetic is the whole defect this
+# lane exists to end.
+#
+# Only a project whose ceiling is knowable from the hub is checked: on the pool
+# route the caps that bind are fleet-wide (the DB rule and the pool cap), while
+# a local-route project's ceiling lives in flags on ITS OWN box, so a number
+# read here would be this machine's and an alert from it would be a guess.
+# "unlimited" is skipped for the same reason a missing rule is: no rule, no
+# violation.
+# >>> build over cap
+if [ -x "$H/bin/concurrency-plan.sh" ] && type _jobs_req >/dev/null 2>&1; then
+  CPLAN=$("$H/bin/concurrency-plan.sh" --json 2>/dev/null) || CPLAN=""
+  if [ -n "$CPLAN" ]; then
+    while IFS=$'\t' read -r CP CEFF CWHY; do
+      [ -n "$CP" ] || continue
+      JR=$(_jobs_req GET "/api/jobs?project=$CP&limit=200") || continue
+      NRUN=$(printf '%s' "$JR" | jq '[.jobs[]? | select(.kind=="build" and .status=="running")] | length' 2>/dev/null)
+      case "$NRUN" in ''|*[!0-9]*) continue ;; esac
+      [ "$NRUN" -gt "$CEFF" ] || continue
+      alert 3600 "overcap:$CP" \
+        "$CP has $NRUN build(s) RUNNING against an effective ceiling of $CEFF ($CWHY). Either a cap is being bypassed or the caps disagree — bin/concurrency-plan.sh $CP shows every one of them, and bin/concurrency-apply.sh --dry-run proposes the set that would hold."
+    done <<EOF
+$(printf '%s' "$CPLAN" | jq -r '.[] | select(.route=="pool") | select(.effective != "unlimited") | [.project, .effective, .bound_by] | @tsv' 2>/dev/null)
+EOF
+  fi
+fi
+
+# ── 15. Backup freshness: the quietest failure in the fleet ──────────────────
+# (2026-09-20, #399.) After the hub wipe (#388) every box ships an off-box copy
+# every 15 minutes (bin/state-backup.sh, 5,20,35,50), stamped only after
+# head-object confirms the remote size. Nothing raises an error when that stops:
+# a box whose uploader died looks, from every other angle, exactly like one
+# whose uploader ran. The stamp's AGE is the only signal, and until now nothing
+# read it.
+#
+# WHAT PAGES AND WHAT MUST NOT. bin/state-backup.sh ships UNCONFIGURED on
+# purpose (the BACKUP_* keys are a handoff) and already writes one ALERTS line
+# per UTC day about it, and a lane can be switched off deliberately. Paging
+# hourly per box for either would be the 05:26 phone-spam shape all over again —
+# they are carried as state and never alerted. Only two conditions page: an
+# uploader that HAS worked and has now fallen behind, and a box that should be
+# stamping and never has.
+# >>> backup freshness
+# Sourced HERE and not with the libraries at the top on purpose: the markers are
+# what tests/backup-freshness-test.sh extracts and runs, so a block that pulled
+# its reader from outside them would be tested against nothing at all.
+for _BFL in "$H/bin/lib/backup-freshness.sh" "$(dirname "$0")/lib/backup-freshness.sh"; do
+  # shellcheck source=bin/lib/backup-freshness.sh
+  [ -r "$_BFL" ] && { . "$_BFL"; break; }
+done
+if command -v bf_rows >/dev/null 2>&1; then
+  BF_STALE=$(bf_stale_min)
+  while IFS=$'\t' read -r BFBOX BFSTATE BFAGE; do
+    [ -n "$BFBOX" ] || continue
+    case "$BFSTATE" in
+      ok)
+        case "$BFAGE" in ''|*[!0-9]*) continue ;; esac
+        [ "$BFAGE" -gt "$BF_STALE" ] && alert 3600 "backupstale:$BFBOX" \
+          "$BFBOX has no verified off-box backup for ${BFAGE}m (stale past ${BF_STALE}m; bin/state-backup.sh runs 5,20,35,50). The stamp is written only after the remote copy is verified, so this means uploads are failing, not just slow — logs/state-backup.log on that box names the stage."
+        ;;
+      missing)
+        alert 3600 "backupmissing:$BFBOX" \
+          "$BFBOX has NEVER written state/backup-last.json, and is neither switched off nor flagged unconfigured — bin/state-backup.sh has not completed one verified upload there. Nothing of that box is off-box: a wipe like #388 would be unrecoverable."
+        ;;
+      unknown)

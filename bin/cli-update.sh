@@ -157,7 +157,7 @@ LINK_DIRS="${CLI_UPDATE_LINK_DIRS:-/usr/local/bin /usr/bin}"
 CLIS="${CLI_UPDATE_CLIS:-claude codex grok}"
 GROK_LAUNCHER="$HOMEDIR/.grok/bin/grok"
 TO="${CLI_UPDATE_TIMEOUT:-600}"
-STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
+. "$HERE/lib/std/log.sh"
 mkdir -p "$H/logs" "$H/state" 2>/dev/null
 
 # Command output is a transcript of an installer, and installers echo their
