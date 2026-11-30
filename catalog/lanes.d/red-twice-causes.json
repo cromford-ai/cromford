@@ -1,0 +1,95 @@
+{
+  "id": "red-twice-causes",
+  "name": "RED_TWICE cause tickets and Done-when metric",
+  "scope": "hub",
+  "script": "bin/red-twice-causes.sh",
+  "cadence": "7 7 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-red-twice-causes",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "RED_TWICE_FILE_REPOS",
+      "type": "string",
+      "default": "example-org/project-6",
+      "zero_means": null,
+      "required": false,
+      "note": "BH-10974: the repos, comma or space separated owner/repo. Per repo the lane writes one metric line a day and files its top RED_TWICE causes as issues on that repo. NOT settable from the control plane (a repo list in a root lane): set it in env/global.env.",
+      "settable": false
+    },
+    {
+      "env": "RED_TWICE_FILE_TOP",
+      "type": "int",
+      "default": 2,
+      "min": 0,
+      "max": 5,
+      "zero_means": "off",
+      "note": "BH-10974: at most this many causes (report group rows, count desc, then cause key) are filed per repo per run. 0 = off: metric only, no report call, no issue list, no issue filed."
+    },
+    {
+      "env": "RED_TWICE_FILE_MIN_COUNT",
+      "type": "int",
+      "default": 3,
+      "min": 2,
+      "max": 100,
+      "zero_means": null,
+      "note": "BH-10974: a report group is a cause only when this many PRs or more share it in the window. A group of 1 or 2 is one PR's own bug."
+    },
+    {
+      "env": "RED_TWICE_FILE_COOLDOWN_DAYS",
+      "type": "int",
+      "default": 14,
+      "min": 1,
+      "max": 90,
+      "zero_means": null,
+      "note": "BH-10974: a cause whose issue was closed less than this many days ago is not filed again (cooling). Two times the 7-day window, so the old events of a merged fix age out first."
+    },
+    {
+      "env": "RED_TWICE_FILE_LABELS",
+      "type": "string",
+      "default": "ai-build,red-twice-cause",
+      "zero_means": null,
+      "required": false,
+      "note": "BH-10974: labels on a filed issue, comma separated. red-twice-cause is always added (the dedup list reads it). Leave out ai-build to have a person start the build."
+    },
+    {
+      "env": "RED_TWICE_FILE_LIST_MAX",
+      "type": "int",
+      "default": 200,
+      "min": 50,
+      "max": 1000,
+      "zero_means": null,
+      "note": "BH-10974: the dedup list of red-twice-cause issues (open and closed) reads at most this many rows. A list at the cap stops the run (stopped=issue-list): it never files blind."
+    },
+    {
+      "env": "RED_TWICE_CAUSES_NOW",
+      "type": "string",
+      "default": "",
+      "settable": false,
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam: the epoch the lane uses as now (window, day stamp, cooldown), only when HARNESS_TEST_SANDBOX=1. NOT settable from the control plane."
+    },
+    {
+      "env": "HARNESS_TEST_SANDBOX",
+      "type": "string",
+      "default": "",
+      "settable": false,
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam gate: the lane honors RED_TWICE_CAUSES_NOW only when this is 1. Never set on a box, and NOT settable from the control plane."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/red-twice-causes.log"
+  }
+}

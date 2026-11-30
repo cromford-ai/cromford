@@ -1,3 +1,17 @@
+# <<< stalepr detector
+fi # ph_on stalepr
+
+if ph_fleet; then
+# ── 12. Sweep should have landed: a CLEAN, Fable-approved PR the sweep never merged
+# (2026-09-12, the 10-hour project-5 loss). Six APPROVE'd PRs sat open and
+# mergeable for days; bin/merge-sweep.sh skipped every one of them silently
+# because its token could not see the repo, and nothing detected "approved +
+# CLEAN + still open" as a state. Enumerated exactly like the sweep (build dirs
+# with a PR_CREATED RESULT), verdict from the same lookup order (jobs ledger,
+# then the record's review.md), state from gh on whichever token can see the
+# repo. GitHub has no "mergeable since", so first-seen-CLEAN is written down per
+# (PR, head) and the alert fires once that stamp is 30 minutes old.
+#
 # IT WATCHES THE MERGE CONDUCTOR, NOT THE SWEEP (2026-09-27). bin/merge-sweep.sh
 # stopped running about 09-23; the conductor lands every PR. Reading
 # logs/merge-sweep.log after that turned every PR the conductor was holding ON

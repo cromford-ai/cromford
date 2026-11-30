@@ -49,6 +49,8 @@ Layout: repos live in `/root/repos/<project>`, harness scripts in `/root/harness
 - [Schema and hot files (BH-9925)](#schema-and-hot-files-bh-9925)
 - [Navigation registry (BH-10233)](#navigation-registry-bh-10233)
 - [Repair runs only the tied tests (BH-10204)](#repair-runs-only-the-tied-tests-bh-10204)
+- [Queue-solo (BH-10643)](#queue-solo-bh-10643)
+- [Never edit a rendered file (BH-11027)](#never-edit-a-rendered-file-bh-11027)
 
 ## Iron guardrails (this machine)
 
@@ -358,3 +360,19 @@ REPAIR TESTS (BH-10204, 2026-11-26). A repair is a fix round on a branch that a 
 Verify a repair with `"$HARNESS/bin/verify-repair.sh"`. Never `npm run build`, `pnpm test:unit` or `npx vitest run` with no file in a fix round. A PreToolUse hook refuses those commands in a fix round. The knob `REPAIR_SELECT=0` (row `lib.repair-tests[.<project>].repair_select`) turns the rule off.
 - A project selector is `scripts/ci/plan.mjs`: input `--changed <file>` (one path per line) and an optional `--failed <file>`, output JSON `{"plan":"all"|"files","reason":"...","files":[...]}`. Without it, `bin/lib/test-select.sh` uses its own map (`tests/impact-map.json`, `tests/static-guards.txt`).
 - In cromford the always set (`catalog/test-impact-always.txt`) holds the whole-repo lints `tracker-direct-calls-ratchet.bh-7919` and `gh-rest-no-subshell-lint.sh`. The other whole-repo lints, `lanes-registry-test.sh`, `no-state-files.bh-4159`, `no-flag-files.bh-4154`, `say-is-a-function-not-tts-test.sh` and `bin/render-split.sh --check` (`tests/render-split.bh-9704-test.sh`), are not in the always set (it has a size bound). The merge queue runs them.
+
+## Queue-solo (BH-10643)
+
+QUEUE-SOLO (operator rule, the operator, 2026-11-28). The `solo` queue runs one PR at a time. A hand-added `queue-solo` label costs the queue a full CI run per PR.
+1. Do not add the `queue-solo` label by hand. Queue a PR with the `merge-queue` label only.
+2. Exception: a PR that touches `.github/`, the Mergify config (`.mergify.yml`, `config/mergify/`) or the merge conductor and queue code. The settings row `queue_risk.globs.solo_paths` lists these paths, and such a PR routes solo by itself.
+3. To change routing, change a `queue_risk.*` settings row. Do not add a label.
+- The conductor records the source of each `queue-solo` label (scorer, batch-victim, manual). A manual label on a PR outside the exception paths sends one `QRISK_MANUAL_SOLO` warn alert. Nothing removes it.
+
+## Never edit a rendered file (BH-11027)
+
+RENDERED FILES (BH-11027, 2026-11-30). A rendered file is made from a fragment dir. A build never edits it by hand. On 2026-11-29/30 one PR hand-edited `bin/pipeline-health.sh` while another PR split it into `config/pipeline-health.d/`. Each PR was green alone, and every merge batch that held both was red.
+- Edit the fragment in the fragment dir, then run the render and commit both.
+- The registry is the source of truth: every row of `catalog/splits.d/*.tsv` (`<render> TAB <fragment dir>/`, render with `bin/render-split.sh --write`), plus `rules/CLAUDE.md` (`rules/topics/`, `bin/render-rules.sh --write`), `.github/workflows/harness-ci.yml` (`config/harness-ci/`, `bin/render-ci-workflow.sh --write`) and `docs/PR-OWNERSHIP.md` (`docs/PR-OWNERSHIP.d/`, `bin/render-doc-sections.sh --write`).
+- A plan names the fragment as the file to touch, and the render beside it.
+- The rules-pack component `render-hand-edit` (`bin/render-hand-edit-lint.sh`) makes a PR red when it changes a render but no file in its fragment dir.

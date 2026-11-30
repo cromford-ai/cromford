@@ -1,0 +1,37 @@
+{
+  "libs": [
+    {
+      "id": "cli-end-reason",
+      "file": "bin/lib/cli-end-reason.sh",
+      "note": "BH-10764. cer_note puts the claude CLI's own end reason on the cost row note of a call that exited non-zero, as the LAST field `end=<subtype>/<is_error>/<first error line>`. The rc stays the CLI's rc. GET /api/metrics/rc-spend groups the non-zero spend by it. Applied by bin/agent-call.sh through lib_env_apply cli-end-reason. cer_success_rc1 (BH-10764 T3) makes a claude call that exited 1 with a success envelope (subtype success, is_error false, a non-empty result) a finished call: rc 0, `cli_rc=1` on the note, no next-model re-buy.",
+      "knobs": [
+        {
+          "env": "CLI_END_ERR_MAX",
+          "read_in": "bin/lib/cli-end-reason.sh",
+          "type": "int",
+          "default": 120,
+          "min": 40,
+          "max": 400,
+          "unit": "chars",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "The first error line on the row note is cut to this many characters after the scrub. A value that is not a number falls back to 120. Settings key lib.cli-end-reason.cli_end_err_max."
+        },
+        {
+          "env": "CLI_RC1_AS_FINISHED",
+          "read_in": "bin/lib/cli-end-reason.sh",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "unit": "switch",
+          "zero_means": "off",
+          "required": false,
+          "settable": true,
+          "note": "1: a claude call that exited 1 with a success envelope (subtype success, is_error false, a non-empty result) is recorded as finished (rc 0, cli_rc=1 on the cost row note) and the ladder does not re-buy it on the next model. A value that is not 0 reads as 1. Settings key lib.cli-end-reason.cli_rc1_as_finished."
+        }
+      ]
+    }
+  ]
+}

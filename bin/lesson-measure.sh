@@ -72,6 +72,8 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/lib/gh-rest-var.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest-list.sh" 2>/dev/null || true
   . "$SELF/lib/pr-trailers.sh" 2>/dev/null || true
+  # BH-10696: plan-contract.md is a split render; a removal writes fragment + render.
+  . "$SELF/lib/split-pair.sh" 2>/dev/null || true
 }
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$SELF/lib/deployment.sh}" 2>/dev/null || exit 0
@@ -295,9 +297,33 @@ lm_drop() {
 
 # lm_open_removal <row-json>: the REST-only PR that removes the bullets. Sets
 # DELIVER_STEP on failure, DELIVER_NUM / DELIVER_URL on a 201.
+# BH-10696: when the listing of prompts/plan-contract.d at BASE answers 200,
+# the §10 fragment (`NNNN-10-*`) loses the same bullets (lm_drop), the pair
+# must equal the render drop (sp2_check_pair), and the fragment is PUT before
+# the render; the PR opens only after both. A 404 is the old one-file path; any
+# other answer fails with DELIVER_STEP=fragments, retried next tick.
 lm_open_removal() {
-  local l="$1" id cat br head bsha url rc
+  local l="$1" id cat br head bsha fsha fpath="" fname url rc lrc=0 fdir="${PLAN_FILE%.md}.d"
   id=$(jq -r .id <<<"$l"); cat=$(jq -r .category <<<"$l")
+  SP2_WHY=""
+  sp2_listing "$fdir" "$BASE" "$TMPD/frag-list.json" || lrc=$?
+  case "$lrc" in
+    0)
+      fname=$(sp2_frag_by_slug "$TMPD/frag-list.json" '^[0-9]{4}-10-') || { DELIVER_STEP="fragments (no single §10 fragment in $fdir)"; return 1; }
+      fpath="$fdir/$fname"
+      rest "$TMPD/frag.json" GET "repos/$REPO/contents/$fpath?ref=$BASE"
+      if [ "$RC" != 0 ] || ! jq -er '.content' "$TMPD/frag.json" 2>/dev/null | base64 -d > "$TMPD/frag.orig" 2>/dev/null || [ ! -s "$TMPD/frag.orig" ]; then
+        DELIVER_STEP="fragments ($fname: $(why))"; return 1
+      fi
+      rc=0; lm_drop "$cat" "$TMPD/frag.orig" "$TMPD/frag.new" || rc=$?
+      tail -n +2 "$TMPD/frag.orig" > "$TMPD/frag.ob"; tail -n +2 "$TMPD/frag.new" > "$TMPD/frag.nb"
+      if [ "$rc" != 0 ] || [ "$(head -n1 "$TMPD/frag.orig")" != "$(head -n1 "$TMPD/frag.new")" ] \
+         || ! sp2_check_pair "$TMPD/orig.md" "$TMPD/frag.ob" "$TMPD/frag.nb" "$TMPD/new.md"; then
+        DELIVER_STEP=fragment-pair; return 1
+      fi ;;
+    3) ;;
+    *) DELIVER_STEP="fragments (${SP2_WHY:-no split-pair lib})"; return 1 ;;
+  esac
   rest "$TMPD/head.json" GET "repos/$REPO/git/ref/heads/$BASE"
   if [ "$RC" != 0 ] || ! head=$(jq -er '.object.sha' "$TMPD/head.json" 2>/dev/null); then DELIVER_STEP="head ($(why))"; return 1; fi
   # main's sha in the name: a retry after a close never reuses an old branch.
@@ -312,6 +338,14 @@ lm_open_removal() {
   fi
   rest "$TMPD/blob.json" GET "repos/$REPO/contents/$PLAN_FILE?ref=$br"
   if [ "$RC" != 0 ] || ! bsha=$(jq -er '.sha' "$TMPD/blob.json" 2>/dev/null); then DELIVER_STEP="contents-branch ($(why))"; return 1; fi
+  if [ -n "$fpath" ]; then
+    rest "$TMPD/fblob.json" GET "repos/$REPO/contents/$fpath?ref=$br"
+    if [ "$RC" != 0 ] || ! fsha=$(jq -er '.sha' "$TMPD/fblob.json" 2>/dev/null); then DELIVER_STEP="contents-branch ($fpath: $(why))"; return 1; fi
+    jq -nc --arg m "lesson-measure: remove the $cat plan lesson (superseded), fragment" --arg c "$(base64 -w0 < "$TMPD/frag.new")" --arg s "$fsha" --arg b "$br" \
+      '{message:$m, content:$c, sha:$s, branch:$b}' > "$TMPD/fput.in"
+    rest "$TMPD/fput.out" PUT "repos/$REPO/contents/$fpath" --input "$TMPD/fput.in"
+    if [ "$RC" != 0 ]; then DELIVER_STEP="contents-fragment ($(why))"; return 1; fi
+  fi
   jq -nc --arg m "lesson-measure: remove the $cat plan lesson (superseded)" --arg c "$(base64 -w0 < "$TMPD/new.md")" --arg s "$bsha" --arg b "$br" \
     '{message:$m, content:$c, sha:$s, branch:$b}' > "$TMPD/put.in"
   rest "$TMPD/put.out" PUT "repos/$REPO/contents/$PLAN_FILE" --input "$TMPD/put.in"

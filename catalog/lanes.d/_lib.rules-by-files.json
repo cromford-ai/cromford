@@ -1,0 +1,21 @@
+{
+  "libs": [
+    {
+      "id": "rules-by-files",
+      "file": "bin/lib/rules-by-files.sh",
+      "note": "BH-10696. EXECUTE, the EXECUTE resume and REVIEW read only the sections of prompts/build-discipline.md whose `applies:` globs match the stage's files (the plan's planned-files.txt, the diff names), plus every `applies: always` section. rbf_apply resolves the knob through lib_env_apply, then the env, then the code fallback 1 in bin/lib/rules-by-files.sh, which equals the default here.",
+      "knobs": [
+        {
+          "env": "RULES_BY_FILES",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "zero_means": "off",
+          "required": true,
+          "note": "Settings row lib.rules-by-files.rules_by_files. 1: the stage prompt points at $BUILD/rules/build-discipline.<stage>.md, the selected sections, and pipeline.log gets one RULES_BY_FILES line. 0: every stage reads the full prompts/build-discipline.md, the prompt is byte-identical to the one before BH-10696, and no log line is written."
+        }
+      ]
+    }
+  ]
+}

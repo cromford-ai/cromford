@@ -1,0 +1,2 @@
+applies: **/*.tsx **/*.jsx **/*.css app/** components/** console-ui/** src/app/** src/components/**
+- **D22 The touched-file iron laws are findings at the level the REVIEW LEVELS rule gives them (BH-7123): a BLOCK on a core flow a user cannot finish, a [NOTE] everywhere else:** sortable headers sorting the displayed value, no dead identity rows, no native dialogs, 375px no-body-scroll — on every file you touch, verified, not assumed.

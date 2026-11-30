@@ -11,7 +11,9 @@
 #            state/rule-adopt/enqueued-<n>-<sha12> = already queued, skipped.
 #   guard    gh_rest GET compare/main...<head>: every non-merge commit authored
 #            by harness@box, every file prompts/build-discipline.md
-#            (modified) or prompts/rule-evidence/D<n>.json (added), at least one
+#            (modified), a new fragment prompts/build-discipline.d/NNNN-<slug>.md
+#            (added, BH-10696: the render is split) or
+#            prompts/rule-evidence/D<n>.json (added), at least one
 #            evidence file, each lint-backed with a check and its own D-number.
 #            Otherwise one warn rule-adopt-foreign-<n>-<sha12>. A truncated
 #            compare or a failed evidence read is unreadable, never foreign.
@@ -111,8 +113,9 @@ guard() {
     elif ([.commits[] | select((.parents|length) < 2) | select(.commit.author.email != "harness@box")] | length) > 0
       then "a non-merge commit is not authored by harness@box"
     elif ([.files[] | select(((.filename == "prompts/build-discipline.md" and .status == "modified")
-      or ((.filename | test("^prompts/rule-evidence/D[0-9]+\\.json$")) and .status == "added")) | not)] | length) > 0
-      then "it changes a file other than prompts/build-discipline.md or a new prompts/rule-evidence/D<n>.json"
+      or ((.filename | test("^prompts/rule-evidence/D[0-9]+\\.json$")) and .status == "added")
+      or ((.filename | test("^prompts/build-discipline\\.d/[0-9]{4}-[a-z0-9][a-z0-9-]*\\.md$")) and .status == "added")) | not)] | length) > 0
+      then "it changes a file other than prompts/build-discipline.md, a new prompts/build-discipline.d/NNNN-<slug>.md fragment or a new prompts/rule-evidence/D<n>.json"
     elif ([.files[] | select(.filename | startswith("prompts/rule-evidence/"))] | length) == 0
       then "it adds no prompts/rule-evidence/D<n>.json"
     else "" end' "$WORK/cmp" 2>/dev/null) || WHY=unreadable

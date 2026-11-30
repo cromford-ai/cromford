@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── RC 1 SPEND ALERT (BH-10764) ──────────────────────────────────────────────
+# Daily at 06:20Z: one read of GET /api/metrics/rc-spend?rc=1 over the trailing
+# 7 days (from RC1_SPEND_ALERT_FROM at the earliest). One warn alert per UTC day
+# per rc 1 group (project, stage, CLI end reason) above RC1_SPEND_ALERT_USD
+# ($50). Deduped by state/rc1-spend-alert/<id>. It gates no other lane.
+# Kill: flags/lane-off-rc1-spend-alert. Log: logs/rc1-spend-alert.log.
+# docs/notes/2026-11-28-BH-10764-rc1-spend.md.
+20 6 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/rc1-spend-alert.sh >/dev/null 2>&1

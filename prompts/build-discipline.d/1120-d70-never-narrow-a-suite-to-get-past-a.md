@@ -1,0 +1,3 @@
+applies: always
+- **D70 Never narrow a suite to get past a `HARNESS_FAULT`.** A `HARNESS_FAULT:` line (for example `HARNESS_FAULT: pg-setup (npm run <s> rc=N)`) means the harness could not run the suite. The exit is `could-not-run`. Do not narrow the SQL dir, the migration set or the test file set to get past it (for example `MK_SQL_DIR` without the file that fails). Do not skip the step that failed. Report the fault in the PR body and in the board comment: quote the line and say the suite did not run. A green run on a narrowed set is no evidence. On project-6 a narrowed `MK_SQL_DIR` hid a missing pgvector for two weeks.
+

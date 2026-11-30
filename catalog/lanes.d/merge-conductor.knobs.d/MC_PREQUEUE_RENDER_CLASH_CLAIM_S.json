@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_RENDER_CLASH_CLAIM_S",
+  "read_in": "bin/lib/mc-prequeue.d/render-clash.sh",
+  "type": "int",
+  "default": 600,
+  "min": 0,
+  "max": 3600,
+  "unit": "s",
+  "zero_means": "off",
+  "note": "BH-11027 item 2: a head that passes the render-clash check and touches a render writes a claim (state/merge-conductor/prequeue/render-clash/claims/). Another PR's claim younger than this many seconds counts as queued, so two PR workers in one tick do not both enqueue a clashing pair before either has its queue label. 0 = no claims (only the queue label counts). Per project: lane.merge-conductor.<project>.mc_prequeue_render_clash_claim_s."
+}

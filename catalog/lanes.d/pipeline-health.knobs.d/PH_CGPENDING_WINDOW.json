@@ -1,0 +1,11 @@
+{
+  "env": "PH_CGPENDING_WINDOW",
+  "read_in": "bin/lib/ph-cg-pending.sh",
+  "type": "int",
+  "default": 6,
+  "min": 1,
+  "max": 200,
+  "unit": "lines",
+  "zero_means": null,
+  "note": "BH-10452: bin/lib/ph-cg-pending.sh reads a project's last this many `rc=` lines of logs/<p>.log for `rc=74 :: call-guard refused with work pending`. A non-number falls back to 6."
+}

@@ -31,6 +31,16 @@ QR_LIB="$DIR/bin/lib/queue-risk.sh"
 # whether a test path already exists).
 R="$T/r"; mkdir -p "$R/tests" "$R/bin/lib"
 touch "$R/tests/old-thing.bh-1-test.sh"
+# BH-10643: a bin/lib/ path counts shared_lib only when 3 top-level lanes source
+# it. Every bin/lib/<x>.sh this suite routes is sourced by 3 lanes in each root.
+qr_lanes() {
+  local root="$1" lib i
+  mkdir -p "$root/bin"
+  for lib in foo a b c; do
+    for i in 1 2 3; do printf '#!/bin/bash\n. "$H/bin/lib/%s.sh"\n' "$lib" > "$root/bin/lane-$lib-$i.sh"; done
+  done
+}
+qr_lanes "$R"
 ROWS="$T/rows"; : > "$ROWS"
 # setting_get from $ROWS (`key<TAB>value`): no line is rc 2 (no row), the value
 # __RC1__ is rc 1 (an outage).
@@ -148,7 +158,7 @@ O=$(sc 10 1 worker/jobs/schema.d/0100-x.sql)
 
 # ── the seeds: every queue_risk.* row in schema.sql equals the lib's fallback ─
 SEEDS=$(grep -o "('queue_risk\.[a-z_.]*','[^']*'" "$DIR/worker/jobs/schema.sql" | sed "s/^('//; s/','/\t/; s/'$//")
-[ "$(grep -c . <<<"$SEEDS")" = 22 ] && ok || bad "seeds: 22 queue_risk.* rows (11 weights, 6 globs, threshold, 3 size limits, mode): $(grep -c . <<<"$SEEDS")"
+[ "$(grep -c . <<<"$SEEDS")" = 29 ] && ok || bad "seeds: 29 queue_risk.* rows (11 weights, 8 globs, threshold, 3 size limits, mode; BH-10643's shared_lib_min_lanes, solo_share_max, solo_share_hours, share_read_limit, source_read_limit): $(grep -c . <<<"$SEEDS")"
 DRIFT=$( ( . "$QR_LIB"
   while IFS=$'\t' read -r k v; do
     case "$k" in
@@ -158,6 +168,11 @@ DRIFT=$( ( . "$QR_LIB"
       queue_risk.size_lines) d=QR_SIZE_LINES_DEFAULT ;;
       queue_risk.size_lines_big) d=QR_SIZE_LINES_BIG_DEFAULT ;;
       queue_risk.size_files) d=QR_SIZE_FILES_DEFAULT ;;
+      queue_risk.shared_lib_min_lanes) d=QR_SHARED_LIB_MIN_LANES_DEFAULT ;;
+      queue_risk.solo_share_max) d=QR_SOLO_SHARE_MAX_DEFAULT ;;
+      queue_risk.solo_share_hours) d=QR_SOLO_SHARE_HOURS_DEFAULT ;;
+      queue_risk.share_read_limit) d=QR_SHARE_READ_LIMIT_DEFAULT ;;
+      queue_risk.source_read_limit) d=QR_SOURCE_READ_LIMIT_DEFAULT ;;
       queue_risk.mode) [ "$v" = shadow ] || echo "mode seed '$v' (want shadow: the back-test routed 76% solo)"; continue ;;
       *) echo "unknown seed $k"; continue ;;
     esac
@@ -176,6 +191,7 @@ SLUG=example-org/cromford
 HEAD1=aaaaaaaa11111111111111111111111111111111
 HEAD2=bbbbbbbb22222222222222222222222222222222
 H="$T/h"; mkdir -p "$H/bin" "$H/logs" "$H/state/merge-conductor" "$H/config/mergify/repos" "$H/tests" "$T/tmp" "$T/fakebin"
+qr_lanes "$H"
 G="$T/gh"; mkdir -p "$G"
 cp "$DIR/tests/lib/rest-emit.sh" "$T/fakebin/restpr"; chmod +x "$T/fakebin/restpr"
 # The stub gh: the PR read ($G/labels, $G/title, $G/adds; $G/pr-500 and

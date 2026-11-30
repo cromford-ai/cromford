@@ -1,0 +1,4 @@
+# GH LANE BUDGET (BH-9595): each box pushes its per-lane GitHub REST call
+# deltas per UTC hour; the gate reads the fleet sum of the hour back.
+POST /api/gh-lane-budget/spend
+GET /api/gh-lane-budget

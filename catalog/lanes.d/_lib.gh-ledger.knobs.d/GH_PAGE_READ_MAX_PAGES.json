@@ -1,0 +1,10 @@
+{
+  "env": "GH_PAGE_READ_MAX_PAGES",
+  "read_in": "bin/lib/block-gate.sh",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "unit": "pages",
+  "required": false,
+  "note": "BH-10467. The most 100-item pages bg_read (bin/lib/block-gate.sh) and sdq_payload_last (bin/lib/mc-stale-dequeue.sh) read one GET at a time (so the gh shim cache can serve them) before they fail closed: a thread longer than this is a failed read, never a short list. Read from the environment; a non-numeric or 0 value acts as the code fallback 10."
+}

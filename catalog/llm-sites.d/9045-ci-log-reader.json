@@ -1,0 +1,20 @@
+[
+    {
+        "id": "ci-log-reader",
+        "script": "bin/blocked-resolver.d/bh-9045-ci-log-handle.sh",
+        "marker": "AGENT_CALL_ROLE=ci.log-reader",
+        "kind": "agent-call",
+        "lane": "blocked-resolver",
+        "stage": "ci-log-reader",
+        "project": "$p",
+        "runners": [
+            "ladder"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "the resolver record: cilh_state=attempted and cilh_fp=<sha256 of the log files> are written before the call, and a record whose cilh_fp matches is never bought again (ok reuses cilh_summary; any other state falls back to the raw excerpt). AGENT_CALL_GUARD_STAGE=ci-log-reader with AGENT_CALL_FP cilog:<slug>@<head12>~<fp16> is passed too; the call guard enforces it only when CALL_GUARD_STAGES lists ci-log-reader (not in the default list)",
+        "deterministic_candidate": null,
+        "note": "BH-9045: in a ci-red fix round (br_fix_round), while ci_log_handles.<project>.enabled (or the global ci_log_handles.enabled, seeded 0) reads 1. One no-tools call per new log fingerprint on route ci.log-reader (a copy of review.trivial rung 0), --max-budget-usd from ci_log_handles.call_budget_usd (fallback 0.05), timeout ci_log_handles.call_timeout_s (fallback 120). Row note cilh-reader; the round's execute row carries cilh=off|handle|raw.<why>."
+    }
+]

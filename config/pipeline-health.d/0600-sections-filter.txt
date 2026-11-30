@@ -43,10 +43,10 @@ fi
 # (costcap et al under a stamp) would false-retract on the ticks they skip.
 FIRED="$H/state/health-fired.$$"; : > "$FIRED"
 ACTIVE="$H/state/health-active.txt"; touch "$ACTIVE"
-RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed"
+RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed|cgpending"
 # BH-5941: the per-project namespaces. Each key is <ns>:<project>[:…]; a project
 # run owns its own, the fleet run owns every other key (the epilogue).
-PH_PROJ_NS="stuckqueue poolhalt uncommented emptyurl staleremote tickloop stalepr starved strandedqueue staledequeue staleparent noprogress stalehold stalledblocker"
+PH_PROJ_NS="stuckqueue poolhalt uncommented emptyurl staleremote tickloop stalepr starved strandedqueue staledequeue staleparent noprogress stalehold stalledblocker cgpending"
 
 # >>> alert emit cap (BH-2364)
 # Every [pipeline-health] line goes through bin/alert-line.sh, which notes

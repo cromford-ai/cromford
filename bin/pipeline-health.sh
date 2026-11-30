@@ -185,6 +185,19 @@ if [ -z "$PH_SECTIONS" ] && command -v prs_open_list >/dev/null 2>&1 && command 
 else
   unset HPL_SNAPSHOT
 fi
+PH_IRR_STEP="${GH_SOURCE_ISSUES:-}"
+for _P in "$(dirname "$0")/lib/issue-record-list.sh" "$H/bin/lib/issue-record-list.sh"; do
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+command -v irr_list_comments >/dev/null 2>&1 || PH_IRR_STEP=off
+if command -v prr_step >/dev/null 2>&1 && [ "$(prr_step pipeline-health)" = off ]; then PH_IRR_STEP=off; fi
+ph_issue_comments() {
+  if [ "$PH_IRR_STEP" != off ]; then
+    IRR_LANE=pipeline-health IRR_STEP="$PH_IRR_STEP" irr_list_comments "$@"
+  else
+    gh_rest_issue_comments "$@"
+  fi
+}
 # BH-10349: the ladder's visibility probe (`gh api repos/<slug> -q .id`, about
 # 130 an hour from this lane: one per project run) answers from the repo-meta
 # memo until a push or repository wake for the repo (or REPO_META_BACKSTOP_S),
@@ -377,10 +390,10 @@ fi
 # (costcap et al under a stamp) would false-retract on the ticks they skip.
 FIRED="$H/state/health-fired.$$"; : > "$FIRED"
 ACTIVE="$H/state/health-active.txt"; touch "$ACTIVE"
-RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed"
+RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed|cgpending"
 # BH-5941: the per-project namespaces. Each key is <ns>:<project>[:…]; a project
 # run owns its own, the fleet run owns every other key (the epilogue).
-PH_PROJ_NS="stuckqueue poolhalt uncommented emptyurl staleremote tickloop stalepr starved strandedqueue staledequeue staleparent noprogress stalehold stalledblocker"
+PH_PROJ_NS="stuckqueue poolhalt uncommented emptyurl staleremote tickloop stalepr starved strandedqueue staledequeue staleparent noprogress stalehold stalledblocker cgpending"
 
 # >>> alert emit cap (BH-2364)
 # Every [pipeline-health] line goes through bin/alert-line.sh, which notes
@@ -833,6 +846,11 @@ for P in $PROJECTS; do
   STREAK=$(grep -aE "rc=(0|skip) ::" "$LOGF" | tail -8 | grep -cE "new=0 (triaged|actionable)=0 buildable=0 built=0 commented=0.*gate=(queue-pending|results-sweep|remote-results-pending)" || true)
   [ "${STREAK:-0}" -ge 8 ] && alert 10800 "tickloop:$P" \
     "$P: 8 consecutive zero-action paid ticks on a work-pending gate — a session keeps re-concluding nothing; check what it thinks it is waiting for (this is the \$0.40x200 pattern)"
+done
+# BH-10452: a call-guard refusal with ready work pending (bin/lib/ph-cg-pending.sh).
+for _P in "$(dirname "$0")/lib/ph-cg-pending.sh" "$H/bin/lib/ph-cg-pending.sh"; do
+  # shellcheck source=bin/lib/ph-cg-pending.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
 done
 fi # PH_ALL
 
@@ -1530,6 +1548,9 @@ fi
 # in RETRACT_NS; a skipped or failed read carries the standing keys.
 # >>> stall alerts (BH-6308) (tests/stall-alerts.bh-6308-test.sh runs this block)
 command -v ph_open_rows >/dev/null 2>&1 || ph_open_rows() { gh_rest_pr_list_all "$1" open "$2"; }
+# BH-10199: the thread read goes through the issue record (block `issue record`);
+# without it (this block run alone) it is gh_rest_issue_comments, as before.
+command -v ph_issue_comments >/dev/null 2>&1 || ph_issue_comments() { gh_rest_issue_comments "$@"; }
 st_carry() { awk -v p="$1" 'index($0, p) == 1' "$ACTIVE" >> "$FIRED" 2>/dev/null || true; }
 STH=0; STP=0; STMAX=30; STW=12; STPART=""; STSRCH=0; STF=$(mktemp "${TMPDIR:-/tmp}/ph-stall.XXXXXX") || STF=""
 # shellcheck source=bin/lib/stall-alerts.sh
@@ -1560,7 +1581,7 @@ elif [ "$STH" = 1 ] || [ "$STP" = 1 ]; then
         fi
       fi
       while IFS=$'\t' read -r N STURL; do
-        gh_rest_issue_comments "$SLUG" "$N" 200 > "$STF" || { st_carry "stalehold:$P:$N"; continue; }
+        ph_issue_comments "$SLUG" "$N" 200 > "$STF" || { st_carry "stalehold:$P:$N"; continue; }
         # A THREAD AT THE READ CAP IS CUT SHORT (lead review lr-6333): the list
         # is oldest first, so the newest HOLD or RESUME can be past comment 200.
         # It is not judged this tick, and its standing key is carried.

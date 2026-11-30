@@ -98,7 +98,17 @@ for id in $K2_IDS; do
   jq '.knobs[-1]' "$f" > "$B/catalog/lanes.d/$id.knobs.d/$env.json"
   jq 'del(.knobs[-1])' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
 done
-lf="$B/catalog/lanes.d/_lib.call-guard.json"
+# The lib, like the lanes, must have no _lib.<id>.knobs.d yet: BH-10452 gave
+# call-guard fragments that sort before its last inline knob, so a moved knob
+# would land among them. Prefer call-guard, then any other lib with knobs.
+# TEST-CHANGE: the lib was hard-coded to call-guard.
+K2_LIB=$(for f in "$L/_lib.call-guard.json" $(cd "$L" && ls _lib.*.json | LC_ALL=C sort | sed "s|^|$L/|"); do
+           id=$(jq -r '.libs[0].id // empty' "$f" 2>/dev/null); [ -n "$id" ] || continue
+           [ -d "$L/_lib.$id.knobs.d" ] && continue
+           jq -e '(.libs[0].knobs // []) | length > 0' "$f" >/dev/null 2>&1 && basename "$f"
+         done | awk '!seen[$0]++' | head -1)
+[ -n "$K2_LIB" ] && ok || bad "K2 needs a lib with inline knobs and no knobs.d"
+lf="$B/catalog/lanes.d/$K2_LIB"
 lid=$(jq -r '.libs[0].id' "$lf"); env=$(jq -r '.libs[0].knobs[-1].env' "$lf")
 mkdir -p "$B/catalog/lanes.d/_lib.$lid.knobs.d"
 jq '.libs[0].knobs[-1]' "$lf" > "$B/catalog/lanes.d/_lib.$lid.knobs.d/$env.json"

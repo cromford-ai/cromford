@@ -1,0 +1,3 @@
+[
+    {"path": "rc1-spend-alert", "class": "box-local", "authority": "the once-a-day alert stamps of bin/rc1-spend-alert.sh (BH-10764)", "note": "state/rc1-spend-alert/<id>, one empty file per alert sent; the id carries the UTC day (rc1-spend-<project>-<stage>-<sha8>-<YYYYMMDD>). Written only after bin/alert-line.sh returns 0, and deleted after 8 days by the same run. The lane runs on the hub only (hub-lease), so the dedup belongs to that box. Losing the dir costs at most one repeat alert per group that day."}
+]

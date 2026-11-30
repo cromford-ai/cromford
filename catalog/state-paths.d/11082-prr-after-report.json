@@ -1,0 +1,3 @@
+[
+    {"path": "prr-after-report", "class": "box-local", "authority": "bin/prr-after-report.sh, the hub one-shot of BH-11082", "note": "state/prr-after-report/: posted (the comment URL and UTC time; the done stamp, tmp+mv) and alerted (the not-posted alert dedup, removed by a post). The durable record is the hidden marker on the #11082 thread, checked before every post. At most two files, never growing. Hub lane only, never carried"}
+]

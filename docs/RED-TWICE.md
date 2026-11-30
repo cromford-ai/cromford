@@ -142,13 +142,69 @@ reads on later ticks. A new head starts at 0.
 |---|---|---|
 | `MC_RED_EXCUSE_MAX` | 2 | excused reruns per (PR, head). `0` turns the gate off: every rung-2 red is RED_TWICE, as before BH-9425. Row `lane.merge-conductor.mc_red_excuse_max`. |
 
+## Cause tickets and the Done-when metric (BH-10974)
+
+`bin/red-twice-causes.sh` is the hub lane `red-twice-causes`, daily at 07:07
+UTC, 20 minutes after the report. It does two things per repo in
+`RED_TWICE_FILE_REPOS` (default `example-org/project-6`).
+
+1. The metric, 0 GitHub requests. It reads the conductor log and its
+   uncompressed rotations inside the report's window (`RED_TWICE_DAYS`, 7) and
+   writes ONE line a UTC day a repo in `logs/red-twice-causes.log`:
+
+   ```
+   <date> metric repo=<slug> days=<N> merged=<n> merged_red_twice=<n> share_pct=<n|-> transitions=<n>
+   ```
+
+   `merged` is the distinct PRs with a `-> MERGED head=` line. `merged_red_twice`
+   is those that also have a `-> RED_TWICE head=` line. `transitions` is the
+   `-> RED_TWICE` lines. These are the two numbers of the BH-9425 "Done when":
+   share 10% or less, transitions 10 or fewer a week.
+2. The cause tickets. It runs `bin/red-twice-report.sh --repo <slug> --dry-run`
+   and takes the `group` rows of that repo with count `RED_TWICE_FILE_MIN_COUNT`
+   (3) or more, by count, then cause key, the first `RED_TWICE_FILE_TOP` (2).
+   Each is filed as ONE issue on that repo, labels `RED_TWICE_FILE_LABELS`
+   (`ai-build,red-twice-cause`), with the marker
+   `<!-- red-twice-cause: <key> -->` in the body. The key is the first 12 hex of
+   `sha1("<slug>|<workflow>|<job>|<step>|<test>")`.
+
+Dedup: one list of the repo's `red-twice-cause` issues, open and closed. An
+open issue with the marker is `reused`. A closed one closed less than
+`RED_TWICE_FILE_COOLDOWN_DAYS` (14) ago is `cooling`. A list that fails or is
+at `RED_TWICE_FILE_LIST_MAX` (200) stops the run with nothing filed.
+
+Each run writes one line a repo, and one `filed` line per new issue:
+
+```
+<ts> run repo=<slug> groups=<n> eligible=<n> filed=<n> reused=<n> cooling=<n> failed=<n> dry_run=<0|1>[ stopped=<why>]
+<ts> filed repo=<slug> issue=<n> key=<key> count=<n> mark=<mark>
+```
+
+`stopped=` is `no-log` (no conductor log: no metric, the filing still runs),
+`budget` (`gh_budget_low`: no report call, no GitHub call), `report` (the
+report failed or printed no row it can read) or `issue-list`. `failed>0`, or a
+stop other than `budget`, sends ONE warn `bin/lane-alert.sh` line. `--dry-run`
+prints the metric and the would-file plan and writes nothing. `--groups <file>`
+reads a saved report output instead of running the report.
+`RED_TWICE_FILE_TOP=0` is metric only. Kill switch:
+`bin/harness-ctl.sh off red-twice-causes`.
+
+To read the before and after numbers on the hub:
+
+```bash
+grep ' metric repo=example-org/project-6 ' logs/red-twice-causes.log | tail -14
+```
+
 ## Check it on the hub
 
 ```bash
 bin/red-twice-report.sh --last 7d --repo example-org/project-6 --dry-run
+bin/red-twice-causes.sh --dry-run
+tail logs/red-twice-causes.log
 grep 'excused rerun\|RED_TWICE cause=' logs/merge-conductor.log
 grep 'class=main-red' logs/ci-rerun-gate.log
 ```
 
 Tests: `tests/red-twice-cause.bh-9425-test.sh`,
-`tests/red-twice-report.bh-9425-test.sh`, `tests/red-excuse.bh-9425-test.sh`.
+`tests/red-twice-report.bh-9425-test.sh`, `tests/red-excuse.bh-9425-test.sh`,
+`tests/red-twice-causes.bh-10974-test.sh`.

@@ -1,0 +1,6 @@
+# LANE STARTS (BH-10421): one row per lane start (event or timer), written by
+# bin/lib/lane-starts.sh ls_record from the lane gate, and the daily report
+# read by bin/lane-starts-report.sh and the console LANE STARTS panel.
+# Bearer-gated.
+POST /api/lane-starts
+GET /api/lane-starts/report

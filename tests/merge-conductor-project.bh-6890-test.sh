@@ -143,6 +143,7 @@ esac
 exit 0
 EOF
 chmod +x "$KB/gh"
+sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$KB/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last and bg_read read one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with an empty page
 # The curl wrapper: the fixture's verdict and lead answers, then the real
 # worker. A project-lease call writes `lease <op> <fence>` to events.txt; with
 # $KT/steal present, the FIRST renew is preceded by another holder taking the

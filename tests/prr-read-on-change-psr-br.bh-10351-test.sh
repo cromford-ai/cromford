@@ -49,9 +49,10 @@
 #   B20     a read under a close path (br_head_gate on the stack) stays live
 #   B21     BR_OPT_OFF=bh-10351-pr-field-record: today's read
 #
-# No vendor is called (BH-7563). Fixture clocks: PR_RECORD_NOW; the record's
-# age is the worker's age_s; the wake feed uses the box clock only as the 9937
-# rig does (prs_wake_seen bounds its window on it).
+# No vendor is called (BH-7563). Fixture clocks only: PR_RECORD_NOW,
+# PR_SNAPSHOT_WAKES_NOW (the wake mirror, BH-11082) and WAKE_BACKSTOP_NOW (the
+# marks), all on NOW0; the record's age is the worker's age_s. The suite exports
+# HARNESS_TEST_SANDBOX=1 itself, so the seams hold with or without the caller's.
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/prr-read-on-change-psr-br.bh-10351-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
@@ -176,10 +177,12 @@ exit 0
 EOF
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 
+NOW0=1795800000
 export PATH="$T/fakebin:$PATH" HARNESS="$H" HARNESS_SECRET=test-secret JOBS_URL=https://jobs.test \
   JOBS_RETRIES=0 TMPDIR="$T/tmp" LANE_GATE_DISABLE=1 GH_ETAG=0 LEAD_REVIEW_AUTO_REPOS=$R \
-  PR_STATE_RECONCILE_MAX_PER_SWEEP=30 PR_SNAPSHOT_TTL_S=600 HARNESS_TEST_SANDBOX=1 PR_RECORD_NOW=1795800000
-unset BOX_NAME JOBS_BOX HUB_BOX_NAME PR_SNAPSHOT GH_SOURCE GH_SOURCE_LANE PRR_SEEN_BACKSTOP_S WAKE_BACKSTOP WAKE_BACKSTOP_NOW GH_REASON
+  PR_STATE_RECONCILE_MAX_PER_SWEEP=30 PR_SNAPSHOT_TTL_S=600 HARNESS_TEST_SANDBOX=1 PR_RECORD_NOW="$NOW0" \
+  PR_SNAPSHOT_WAKES_NOW="$NOW0" WAKE_BACKSTOP_NOW="$NOW0"
+unset BOX_NAME JOBS_BOX HUB_BOX_NAME PR_SNAPSHOT GH_SOURCE GH_SOURCE_LANE PRR_SEEN_BACKSTOP_S WAKE_BACKSTOP GH_REASON
 
 sha() { printf '%040x' "$1"; }
 # pr <n> <head> [author] — an open PR on GitHub at <head>
@@ -201,7 +204,7 @@ seed() { SEEDN=$((SEEDN + 1)); jq -nc --arg r "$R" --argjson n "$1" --argjson f 
   '{repo:$r, number:$n, state:"gate", since:$s, reason:"seed"} + $f' >> "$T/events.jsonl"; }
 feed() {
   local r k y a now i=100
-  now=$(date +%s)  # determinism: ok the real prs_wake_seen bounds its window on the box clock
+  now=$NOW0
   mkdir -p "$SD"
   printf '%s\t1\t1\t%s\n' "$now" "$((now - 7200))" > "$SD/wakes.state"
   echo 500 > "$SD/wakes.wm"; : > "$SD/changed.tsv"
@@ -211,7 +214,7 @@ feed() {
   done
 }
 backdate() {
-  local now; now=$(date +%s)  # determinism: ok the marks hold the lane's own clock
+  local now=$NOW0
   [ -f "$SEEN" ] || return 0
   awk -F'\t' -v OFS='\t' -v e="$((now - $1))" -v n="${2:-}" '(n == "" || $1 == n) { $2 = e } { print }' "$SEEN" > "$SEEN.tmp" && mv "$SEEN.tmp" "$SEEN"
 }

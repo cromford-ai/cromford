@@ -83,6 +83,8 @@ EE_HEAD_START=$(git rev-parse -q --verify HEAD 2>/dev/null || echo -)
 CKPT_START
 # BH-7970: sp_render (bin/lib/stage-prompt.sh). A box without the lib refuses the stage below; it never sends an empty prompt.
 . "$HARNESS/bin/lib/stage-prompt.sh" 2>/dev/null || sp_render() { echo "stage-prompt: bin/lib/stage-prompt.sh not loaded" >&2; return 1; }
+# BH-10696: rbf_apply points the prompt at the build rules its files need. No lib: the full file.
+command -v rbf_apply >/dev/null 2>&1 || . "$HARNESS/bin/lib/rules-by-files.sh" 2>/dev/null || true
 # BH-9123 (BH-9064 C1): the execute checkpoint brief and resume (bin/lib/execute-checkpoint-brief.sh).
 # A box without the lib runs the execute stage as before.
 command -v ecb_write >/dev/null 2>&1 || . "$HARNESS/bin/lib/execute-checkpoint-brief.sh" 2>/dev/null || true
@@ -115,6 +117,7 @@ ECB_START_CHECKPOINT=""
 if command -v ecb_start_prompt >/dev/null 2>&1 && ecb_start_prompt SP_PROMPT_EXECUTE; then
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume: the ledger row carries checkpoint ${ECB_START_CHECKPOINT:-?} — the session starts from checkpoint-brief.md, not from the plan" >> "$BUILD/pipeline.log"
 fi
+command -v rbf_apply >/dev/null 2>&1 && rbf_apply execute SP_PROMPT_EXECUTE "$BUILD/planned-files.txt" || true
 CC execute "$EXECUTE_MODEL" "${EXECUTE_TIMEOUT_SECS:-7200}" "$BUILD/execute-run.txt" "$SP_PROMPT_EXECUTE"
 # <<< execute prompt
 # >>> execute result (tests/run-build-checkpoint-test.sh drives this block)
@@ -181,6 +184,7 @@ while command -v ecb_write >/dev/null 2>&1; do
   ecb_render_resume SP_PROMPT_RESUME "$BUILD" || {
     echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume: no execute-resume prompt on $(hostname) — no relaunch" >> "$BUILD/pipeline.log"
     break; }
+  command -v rbf_apply >/dev/null 2>&1 && rbf_apply execute-resume SP_PROMPT_RESUME "$BUILD/planned-files.txt" || true
   EX_SID=$(ecb_resume_sid "$BUILD") || EX_SID=""
   # A context kill never resumes its session: the resumed transcript already
   # carries the context that was killed, so the meter kills the first poll of

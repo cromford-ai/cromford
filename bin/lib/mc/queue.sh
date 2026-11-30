@@ -1513,7 +1513,7 @@ mc_enqueue_mergify() {
   # posts `harness-verdict`. Every other repo: `lead-verdict`, as before.
   LR_CTX=lead-verdict; command -v lr_clear_context >/dev/null 2>&1 && lr_clear_context "$slug" "$(mc_num_of_url "$url")" "$head"
   if command -v vs_publish >/dev/null 2>&1 \
-     && ! vserr=$(LEAD_VERDICT_CONTEXT="$LR_CTX" vs_publish "$slug" "$head" success "harness verdict cleared ${head:0:12} for the queue" "$url" 2>&1 >/dev/null); then
+     && ! vserr=$(LEAD_VERDICT_CONTEXT="$LR_CTX" LSR_AFTER_PUBLISH=0 vs_publish "$slug" "$head" success "harness verdict cleared ${head:0:12} for the queue" "$url" 2>&1 >/dev/null); then
     # vs_publish ran in a substitution, so its GH_REST_STATUS never reached
     # this shell: the HTTP answer is the one its stderr line names.
     vserr=$(head -1 <<<"$vserr")
@@ -1528,7 +1528,8 @@ mc_enqueue_mergify() {
   # still counts for #changes-requested-reviews-by=0, so it is dismissed here,
   # after a success publish and BEFORE the label (#8278 waited for a person).
   # Best effort: nothing on stdout (the rc 3/4 reason) or stderr, one conductor
-  # log line per review, the rc never changes.
+  # log line per review, the rc never changes. LSR_AFTER_PUBLISH=0 on the
+  # publish above keeps vs_publish's own hook (BH-10644) off: this runs once.
   if command -v vs_publish >/dev/null 2>&1 && [ -z "$vsnote" ]; then
     command -v lsr_dismiss_on_enqueue >/dev/null 2>&1 \
       || { [ -r "${BASH_SOURCE[0]%/*}/../lead-stale-review.sh" ] && . "${BASH_SOURCE[0]%/*}/../lead-stale-review.sh"; }

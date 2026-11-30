@@ -1,0 +1,12 @@
+{
+  "env": "TRIAGE_CG_AGE_BUCKET_S",
+  "read_in": "bin/lib/cg-pending.sh",
+  "type": "int",
+  "default": 3600,
+  "min": 60,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-10452: the age bucket of the pending-queue fingerprint (cg_pending_hash): an unchanged queue gets a new fingerprint once per bucket, so a stuck queue is re-offered at most about once per bucket. Read as ${TRIAGE_CG_AGE_BUCKET_S:-3600}. Row lib.call-guard.triage_cg_age_bucket_s (seeded 3600)."
+}

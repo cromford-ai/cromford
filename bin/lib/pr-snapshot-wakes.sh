@@ -63,6 +63,10 @@ PRSW_KEEP_S=259200
 
 _prsw_int() { case "${1:-}" in ''|*[!0-9]*) printf 0 ;; *) printf '%s' "$((10#$1))" ;; esac; }
 
+# _prsw_now — the wake mirror's clock: PR_SNAPSHOT_WAKES_NOW (epoch seconds)
+# under HARNESS_TEST_SANDBOX=1 only (a test seam, BH-11082), else date +%s.
+_prsw_now() { if [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [[ "${PR_SNAPSHOT_WAKES_NOW:-}" =~ ^[0-9]+$ ]]; then printf '%s' "$((10#$PR_SNAPSHOT_WAKES_NOW))"; else date +%s; fi; }
+
 # _prsw_state <dir> — sets PRSW_READ PRSW_COMPLETE PRSW_FRESH PRSW_COV (0 when absent)
 _prsw_state() {
   local r="" c="" f="" v=""
@@ -86,7 +90,7 @@ _prsw_summary_fresh() {
   local slug="$1" rows="$2" stale now repo last ep
   [ -n "$rows" ] || return 1
   stale=$(_prsw_int "${PR_SNAPSHOT_FEED_STALE_S:-}")
-  now=$(date +%s)
+  now=$(_prsw_now)
   while IFS=$'\t' read -r repo _ last _; do
     [ "$repo" = "$slug" ] || continue
     ep=$(jq -rn --arg a "$last" '$a | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null) || continue
@@ -115,7 +119,7 @@ _prsw_refresh() {
   local srows="" wmraw lid skip=0
   d=$(_prs_dir "$slug" 2>/dev/null) || return 1
   command -v _jobs_req >/dev/null 2>&1 || return 1
-  now=$(date +%s)
+  now=$(_prsw_now)
   ttl=$(_prsw_int "${PR_SNAPSHOT_TTL_S:-}")
   _prsw_state "$d"
   [ "$PRSW_READ" -gt 0 ] && [ $((now - PRSW_READ)) -ge 0 ] && [ $((now - PRSW_READ)) -lt "$ttl" ] && return 0
@@ -202,7 +206,7 @@ prs_wake_seen() {
   _prsw_refresh "$slug" || return 2
   _prsw_state "$d"
   [ "$PRSW_COMPLETE" = 1 ] && [ "$PRSW_FRESH" = 1 ] && [ "$PRSW_COV" -gt 0 ] || return 2
-  now=$(date +%s)
+  now=$(_prsw_now)
   floor=$((now - PRSW_KEEP_S)); [ "$PRSW_COV" -gt "$floor" ] && floor="$PRSW_COV"
   [ "$((10#$since))" -ge "$floor" ] || return 2
   [ -r "$d/changed.tsv" ] || return 1

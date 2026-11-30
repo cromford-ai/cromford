@@ -271,6 +271,17 @@ fi
 if [ -n "$CG_FP" ] && [ -n "${SHARD_MODEL:-}" ]; then
   CG_FP=$(printf '%s\nmodel=%s\n' "$CG_FP" "$SHARD_MODEL" | sha256sum | cut -c1-16)
 fi
+# BH-10452: the call's fingerprint also carries the pending queue and the box
+# health (bin/lib/cg-pending.sh cg_fp_tag), so a changed queue, the next age
+# bucket or a credential that recovers is new work. No lib: the board fp alone.
+# The kill row (CALL_GUARD_PENDING_FAIL=0) is the spend rollback: no tag.
+# shellcheck source=bin/lib/cg-pending.sh
+. "$HARNESS/bin/lib/cg-pending.sh" 2>/dev/null || :
+command -v cg_knobs_load >/dev/null 2>&1 && cg_knobs_load "$PROJECT"
+CG_FP_CALL="$CG_FP"
+if [ -n "$CG_FP" ] && [ "${CALL_GUARD_PENDING_FAIL:-1}" != 0 ] && command -v cg_fp_tag >/dev/null 2>&1; then
+  CG_FP_CALL="$CG_FP:$(cg_fp_tag "$HARNESS" "$PROJECT")"
+fi
 # THE UNTRUSTED-INPUT RULE (BH-4491) leads the prompt: the shard fetches its
 # ticket's thread itself. It goes into a sibling file, so the dispatcher's file
 # is left exactly as it wrote it; a box without the lib sends that file as is.
@@ -301,7 +312,7 @@ tsh_call() (
   GROK_EFFORT="${TSH_EFFORT:-${GROK_EFFORT:-}}" \
   AGENT_SYSTEM_APPEND="$TRIAGE_APPEND" \
   AGENT_CALL_GUARD_STAGE=triage-shard AGENT_CALL_TICKET="$KEY" \
-  AGENT_CALL_FP="${CG_FP:+$KEY:$CG_FP}" \
+  AGENT_CALL_FP="${CG_FP_CALL:+$KEY:$CG_FP_CALL}" \
   AGENT_CALL_ROW_NOTE="${TSH_TS_NOTE:-}" \
     lock_run_unheld "$HARNESS/bin/agent-call.sh" triage "$PROJECT" "$SHARD_MODEL" "$TO" "$OUT" "@$TSH_PF"
 )
@@ -364,16 +375,36 @@ fi
 #                       the fingerprint and still reaches it.
 #   counter-unreadable  a metered lane, the counter did not answer: nobody owns
 #                       the world, so the stamp comes off with the re-arm.
-CG_REFUSED=""; CG_PARK=""
+CG_REFUSED=""; CG_PARK=""; CG_PENDING=""
 CG_MARK=$(head -1 "$OUT" 2>/dev/null)
 # A refused RETRY is not this block's case: the first call ran and failed.
 if [ "$RC" -eq 74 ] && [ -z "$RETRY_REFUSED" ]; then
   case "$CG_MARK" in
     "AGENT_CALL_REFUSED call-guard repeat "*)
-      CG_REFUSED=1; REARM || true
+      CG_REFUSED=1
       # BH-3949: N of these on one fingerprint parks the ticket, below.
       CG_PARK=1
-      echo "$(STAMP) [$PROJECT/$KEY] triage shard: call-guard refused before the call (${CG_MARK:0:160}) — nothing called; stamp kept, ticket left in scope" >> "$LOG" ;;
+      # BH-10452: a refusal right after a could-not-read skip is not "the world
+      # was handled": the last verdict learned nothing, so the stamp comes off.
+      CG_LA=""; CG_LR=""
+      command -v _cgp_libs >/dev/null 2>&1 && _cgp_libs "$HARNESS" >/dev/null 2>&1
+      command -v cg_last_outcome >/dev/null 2>&1 \
+        && IFS=$'\t' read -r CG_LA CG_LR <<<"$(cg_last_outcome "$HARNESS" "$PROJECT" "$KEY")"
+      # The kill row at 0 keeps the stamp, as before BH-10452.
+      if [ "${CALL_GUARD_PENDING_FAIL:-1}" != 0 ] && [ "$CG_LA" = skip ] && command -v cnr_classify_text >/dev/null 2>&1 \
+         && [ "$(cnr_classify_text "$CG_LR")" = could-not-read ]; then
+        REARM_UNOWNED || true
+        echo "$(STAMP) [$PROJECT/$KEY] triage shard: call-guard refused; last verdict was a could-not-read skip — stamp cleared, ticket left in scope" >> "$LOG"
+      else
+        REARM || true
+        echo "$(STAMP) [$PROJECT/$KEY] triage shard: call-guard refused before the call (${CG_MARK:0:160}) — nothing called; stamp kept, ticket left in scope" >> "$LOG"
+      fi
+      # BH-10452: the shard's ticket has a ready-queue line: work waits. Counted
+      # and alerted (cg_pending_refused), and the shard line says so below.
+      if command -v cg_key_pending >/dev/null 2>&1 && cg_key_pending "$HARNESS" "$PROJECT" "$KEY"; then
+        CG_PENDING=1
+        cg_pending_refused "$HARNESS" "$PROJECT" "$KEY" "${TSH_GATE:-shard}" "$KEY:$CG_FP_CALL"
+      fi ;;
     "AGENT_CALL_REFUSED call-guard "*)
       CG_REFUSED=1; REARM_UNOWNED || true
       echo "$(STAMP) [$PROJECT/$KEY] triage shard: call-guard refused before the call (${CG_MARK:0:160}) — nothing called; stamp cleared, ticket left in scope" >> "$LOG" ;;
@@ -417,7 +448,7 @@ fi
   && ts_after_session "$HARNESS" "$PROJECT" "$RC" "$OUT" "$KEY" "$TSH_TS_HASH"
 # BH-3949: after the stamp above, so the park is the last write to the row.
 [ -n "${CG_PARK:-}" ] && command -v triage_park_on_refusal >/dev/null 2>&1 \
-  && triage_park_on_refusal "$HARNESS" "$PROJECT" "$KEY" "$CG_FP" "$CG_MARK"
+  && triage_park_on_refusal "$HARNESS" "$PROJECT" "$KEY" "$CG_FP_CALL" "$CG_MARK"
 # BH-9286: N `call-guard repeat` refusals IN A ROW on unchanged queue text
 # (TSH_QUEUE, this shard's queue lines from the dispatcher) drop the line and
 # write one alert; any other outcome resets the count. No TSH_QUEUE = no-op.
@@ -513,6 +544,8 @@ if [ -z "$SUMMARY" ] && [ "$RC" -ne 0 ] && command -v rf_first_error >/dev/null 
   [ -n "$F_ERR" ] && SUMMARY="error: $F_ERR"
 fi
 [ -n "$SUMMARY" ] || SUMMARY="$(tail -3 "$OUT" 2>/dev/null | tr '\n' ' ' | cut -c1-160)"
+# BH-10452: bin/lib/ph-cg-pending.sh reads this text off the shard line.
+[ -n "$CG_PENDING" ] && SUMMARY="call-guard refused with work pending (${CG_MARK:0:120})"
 SECS=$(( $(date +%s) - START ))
 # `rc=<n> :: <summary>` deliberately, in that order: bin/pipeline-health.sh's
 # no-op-streak detector (check "a lane buying ticks that conclude nothing") reads

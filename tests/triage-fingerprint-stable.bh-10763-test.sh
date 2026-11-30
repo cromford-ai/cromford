@@ -114,11 +114,15 @@ shard() { # shard <model> [nostamp] -> the AGENT_CALL_FP the shard handed agent-
 }
 MA=claude-fable-5-1; MB=claude-opus-5-5   # fixture data only, passed as TSH_MODEL
 C1=$(shard "$MA"); tick 120; C2=$(shard "$MA")
-[[ "$C1" =~ ^$K:[0-9a-f]{16}$ ]] && [ "$C1" = "$C2" ] && ok "S2 same stamp+model 2 min apart -> same call fp ($C1)" \
+# BH-10452 tags the call fp with the pending queue and the box health
+# (:q<8 hex>:h<8 hex>, bin/lib/cg-pending.sh cg_fp_tag); the board+model
+# half is still exactly 16 hex and is what M1 compares.
+FPRE="^$K:[0-9a-f]{16}(:q[0-9a-f]{8}:h[0-9a-f]{8})?$"
+[[ "$C1" =~ $FPRE ]] && [ "$C1" = "$C2" ] && ok "S2 same stamp+model 2 min apart -> same call fp ($C1)" \
   || bad "S2 the shard handed '$C1' then '$C2'"
 [ "$C1" = "$C2" ] && ok "N1b the same model passed twice keeps the call fp" || bad "N1b same model moved the call fp"
 CM=$(shard "$MB")
-[[ "$CM" =~ ^$K:[0-9a-f]{16}$ ]] && [ "$CM" != "$C1" ] && ok "M1 another model -> another call fp ($CM)" \
+[[ "$CM" =~ $FPRE ]] && [ "${CM%%:q*}" != "${C1%%:q*}" ] && ok "M1 another model -> another call fp ($CM)" \
   || bad "M1 a model change kept the call fp: '$C1' vs '$CM' — the ledger replays the old model's answer"
 CN=$(shard "$MA" nostamp)
 [ -z "$CN" ] && ok "N2 no stamp -> no caller fp" || bad "N2 a hand-launched shard handed '$CN'"

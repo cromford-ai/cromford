@@ -1,0 +1,40 @@
+{
+  "id": "lane-starts-report",
+  "name": "Lane starts report",
+  "scope": "hub",
+  "script": "bin/lane-starts-report.sh",
+  "cadence": "40 5 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-lane-starts-report",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "LANE_STARTS_REPORT_NOW",
+      "type": "string",
+      "default": "",
+      "settable": false,
+      "zero_means": null,
+      "note": "BH-10421: test seam, the lane clock in epoch seconds (the report reads the UTC day before it). Read by bin/lane-starts-report.sh only with HARNESS_TEST_SANDBOX=1; empty is the clock. A box never sets it."
+    },
+    {
+      "env": "HARNESS_TEST_SANDBOX",
+      "type": "string",
+      "default": "",
+      "settable": false,
+      "zero_means": null,
+      "note": "BH-10421: test seam gate. bin/lane-starts-report.sh reads LANE_STARTS_REPORT_NOW only when this is 1. A box never sets it."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/lane-starts-report.log"
+  }
+}

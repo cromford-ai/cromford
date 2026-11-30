@@ -1,0 +1,16 @@
+{
+ "ticket": "BH-10764",
+ "note": "The grouped rc spend read (src/routes/rc-spend.js, GET /api/metrics/rc-spend). It reads cost_rows only inside a window of at most metrics.rc_spend.max_window_days days (seed 8, clamped to 31), far inside cost_rows' hot floor, so it stays on the hot store. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/rc-spend.js",
+   "line_hint": 75,
+   "match": "SUM(COALESCE(cost_usd,0)) AS usd FROM cost_rows",
+   "table": "cost_rows",
+   "window": "at most metrics.rc_spend.max_window_days days (seed 8, max 31)",
+   "window_days": 31,
+   "class": "narrow",
+   "status": "hot-only"
+  }
+ ]
+}

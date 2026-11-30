@@ -1,0 +1,3 @@
+applies: tests/** test/** **/__tests__/** **/*.test.* **/*.spec.* e2e/** **/fixtures/** **/testdata/**
+- **D57 A test must pass on main after its PR merges.** Scope PR-only assertions with an empty-range skip: when `origin/main..HEAD` holds none of this ticket's commits, print a skip note and pass. `bin/pr-scoped-test-lint.sh` enforces this; `# pr-scoped: ok <reason>` on the line above waives one hit. W6 (bh-4969) diffed `.mergify.yml` against the merge base and blocked every later PR that touched it (#5527), and Q-SCOPE (bh-4584) required a BH-4584 commit in an empty range, so main and batch #5673 went red after #4675 merged.
+

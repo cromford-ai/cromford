@@ -59,6 +59,7 @@ case "$*" in
 esac
 EOF
 chmod +x "$T/fakebin/gh"
+sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$T/fakebin/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last reads one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with []
 
 drive() { # drive [env...]
   : > "$T/alerts.txt"; : > "$T/gh-calls.txt"

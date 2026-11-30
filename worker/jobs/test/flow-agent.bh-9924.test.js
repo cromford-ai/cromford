@@ -16,7 +16,7 @@
 //   W7  a D1 error is 503 with the table name, never an empty 200
 //   W9  before/after/detail are cut to the flow_agent.evidence_max_chars row
 //   W8  the 4 routes need the bearer; routes-build --print holds the family;
-//       flow-agent-panel.js exports []
+//       flow-agent-panel.js exports its 2 GET routes (filled by BH-9958)
 //   EXPLAIN at 50,000 flow_actions and 5,000 flow_waiting rows: each SQL uses
 //       its index, no full SCAN of a flow_ table
 //   SEED each seed row of the fragment reads back; no flow-diagnose route row
@@ -220,7 +220,7 @@ test('BH-9924 flow-agent routes', async (t) => {
     }
   });
 
-  await t.test('W8 the bearer gates every route; the family is rendered; the panel seam is empty', async () => {
+  await t.test('W8 the bearer gates every route; the family is rendered; the panel seam is filled', async () => {
     const { DB } = await openDb();
     for (const [m, p, b] of [['POST', '/api/flow-agent/claim', claimBody()], ['POST', '/api/flow-agent/record', {}],
       ['GET', '/api/flow-agent/count?project=a&ticket=B-1'], ['PUT', '/api/flow-agent/waiting', { project: 'a', rows: [] }]]) {
@@ -230,7 +230,8 @@ test('BH-9924 flow-agent routes', async (t) => {
     const out = execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/routes-build.mjs', import.meta.url)), '--print'], { encoding: 'utf8' });
     assert.match(out, /import \{ routes as f_bh_9924_flow_agent \} from "\.\/routes\/flow-agent\.js";/);
     const panel = await import('../src/routes/flow-agent-panel.js');
-    assert.deepEqual(panel.routes, []);
+    // TEST-CHANGE (BH-9958): the contract left this seam empty on purpose; #9958 fills it.
+    assert.deepEqual(panel.routes.map(([m, p]) => `${m} ${p}`), ['GET /api/flow-agent/panel', 'GET /api/flow-agent/actions']);
   });
 
   await t.test('EXPLAIN at 50,000 flow_actions and 5,000 flow_waiting rows uses the named index', async () => {

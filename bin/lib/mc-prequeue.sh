@@ -35,6 +35,9 @@
 # (mc-prequeue.d/restamp.sh, BH-6842) and pq_mignum
 # (mc-prequeue.d/migration-numbers.sh, BH-7671), which renumbers a head's added
 # migration whose number main or a queued PR took, pushes, and holds.
+# pq_clash (mc-prequeue.d/render-clash.sh, BH-11027 item 2) then holds a head
+# that changes a render (or its fragments) while a queued PR changes its
+# fragments (or the render): the pair never shares a Mergify batch.
 # A third, pq_fastlint (mc-prequeue.d/fast-lints.sh, BH-8473), runs after them,
 # also before the cache read and in both gate modes: a fast lint set on the
 # head merged onto the main tip. An item red there and green on main answers
@@ -83,6 +86,13 @@
 # older main's one. Rollback: the row to 0. Its default is NOT in
 # PQ_KNOB_DEFAULTS on purpose: that list is shared (BH-10022 conflicted on it),
 # and pq_knob reads an unset knob as "", which is not 0, so on.
+# MC_PREQUEUE_CNR_RETRY_MAX (BH-10645, default 3, 0 = off) caps that hold per
+# (PR, head): past that many retries the next could-not-run proceeds with the
+# queue-solo label and one warn (mc-prequeue.d/cnr-cap.sh).
+# MC_PREQUEUE_RENDER_CLASH (BH-11027, default 1, 0 = off) holds a head whose
+# render/fragment change clashes with a queued PR until that PR merges
+# (mc-prequeue.d/render-clash.sh; MC_PREQUEUE_RENDER_CLASH_CLAIM_S and
+# MC_PREQUEUE_RENDER_CLASH_QUEUED_MAX bound it).
 # MC_PREQUEUE_IMPACT_REUSE (BH-6924) 1 reuses an older main's green verdict when
 # the main move misses the PR's impact set; MC_PREQUEUE_IMPACT_MAX_S bounds the
 # age of that verdict (mc-prequeue.d/impact-reuse.sh).
@@ -209,11 +219,12 @@ _pq_over_hold() {
   _pq_end hold
 }
 
-# _pq_hooks_wanted <slug> — rc 0 when pq_restamp, pq_mignum or pq_fastlint can
+# _pq_hooks_wanted <slug> — rc 0 when pq_restamp, pq_mignum, pq_clash or pq_fastlint can
 #   act (their cheap *_wanted checks, no network).
 _pq_hooks_wanted() {
   { declare -F pq_restamp >/dev/null && { ! declare -F pq_restamp_wanted >/dev/null || pq_restamp_wanted "$1"; }; } \
     || { declare -F pq_mignum >/dev/null && pq_mignum_wanted; } \
+    || { declare -F pq_clash >/dev/null && pq_clash_wanted "$1"; } \
     || { declare -F pq_fastlint >/dev/null && pq_fastlint_wanted; }
 }
 
@@ -344,6 +355,13 @@ _pq_gate_verdict() {
     "held "*) PQ_WHY="migration number check held: ${mn#held }"; _pq_end hold; return 0 ;;
   esac
   pq_over && { _pq_over_hold "$head" "$b"; return 0; }
+  # BH-11027 item 2: a render/fragment clash with a queued PR holds this head
+  # until that PR merges (mc-prequeue.d/render-clash.sh). In this shell: it reads GitHub.
+  if declare -F pq_clash >/dev/null && pq_clash_wanted "$slug"; then
+    _PQ_RC=none; pq_call clash pq_clash "$slug" "$num" "$url" "$head" "$PQ_MAIN"
+    pq_over && { _pq_over_hold "$head" "$b"; return 0; }
+    case "$_PQ_RC" in "held "*) PQ_WHY="${_PQ_RC#held }"; _pq_end hold; return 0 ;; esac
+  fi
   # BH-8473: the fast lint set on the head merged onto PQ_MAIN. A red parks in
   # both gate modes, before the cache read; PQ_PATH stays empty. Its budget is
   # the call budget left minus MC_PREQUEUE_FAST_LINTS_RESERVE_S (default 10 s),
@@ -373,6 +391,10 @@ _pq_gate_verdict() {
   read -r st _ _ rest <<<"$line"
   # A could-not-run past its retry age is asked again, as a miss (pq_cnr_stale).
   PQ_CNR_FLOOR=0
+  # BH-10645: past the retry cap it proceeds solo, never asked again (mc-prequeue.d/cnr-cap.sh).
+  if [ "$st" = could-not-run ] && declare -F pq_cnr_cap >/dev/null && pq_cnr_cap "$slug" "$num" "$url" "$head" "$path"; then
+    st=cnr-capped
+  fi
   [ "$st" = could-not-run ] && pq_cnr_stale "$path" && { st=""; PQ_CNR_FLOOR="$_pq_cnr_mt"; }
   case "$st" in
     red)

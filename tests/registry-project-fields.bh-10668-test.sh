@@ -172,6 +172,7 @@ emitf() { jq -r --arg p "$1" --arg f "$2" '.projects[] | select(.project == $p) 
 # literals; then the seed is the only home and this pin has nothing to read.
 lit() { sed -nE "s/^[[:space:]]*$1\)[[:space:]].*$2=\"([^\"]*)\".*/\1/p" "$3" | head -1; }
 envlit() { sed -nE "s/^[[:space:]]*$1\)[[:space:]].*$2=\"\\$\\{([A-Z0-9_]+):-\\}\".*/\1/p" "$3" | head -1; }
+fcf() { FLEET_CONF="$DIR/fleet.conf" REGISTRY_SOURCE=file "$DIR/bin/fleet-conf.sh" "$1" "$2" 2>/dev/null; }
 S1N=0
 for P in project-1 project-2 project-3 project-4; do
   B=$(envlit "$P" BASE "$DIR/bin/triage-gate.sh"); K=$(envlit "$P" TOKEN "$DIR/bin/triage-gate.sh")
@@ -180,6 +181,10 @@ for P in project-1 project-2 project-3 project-4; do
   NS=$(sed -nE "s/^[[:space:]]*$P\)[[:space:]]+printf '([a-z]+)'.*/\1/p" "$DIR/bin/lib/ticket-lock.sh" | head -1)
   [ -n "$B$K$A$SD$KP$U$NS" ] || continue
   S1N=$((S1N + 1))
+  # BH-10837 (C1) took the triage-gate literals out. The gate now reads these
+  # three with bin/fleet-conf.sh, so with no literal the pin is that reader.
+  [ -n "$B" ] || B=$(fcf "$P" board_base_env); [ -n "$K" ] || K=$(fcf "$P" board_token_env)
+  [ -n "$A" ] || A=$(fcf "$P" self_actor)
   eq "S1 $P board_base_env" "$(emitf "$P" board_base_env)" "${B:-NULL}"
   eq "S1 $P board_token_env" "$(emitf "$P" board_token_env)" "${K:-NULL}"
   eq "S1 $P self_actor" "$(emitf "$P" self_actor)" "${A:-NULL}"

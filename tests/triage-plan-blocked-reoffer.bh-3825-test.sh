@@ -66,9 +66,19 @@ chmod +x "$H/bin/"*.sh 2>/dev/null
 cat > "$H/bin/fleet-conf.sh" <<'SH'
 #!/bin/bash
 [ -f "$HARNESS/fixture/issues-board" ] && [ "$2" = board_prefix ] && { echo -; exit 0; }
+# BH-10837: the registry lists project-4 with board_token_env (an in-app board);
+# a GitHub-Issues board is listed by no field, as in the real registry.
+if [ "$1" = --projects-with-field ]; then
+  [ "$2" = board_token_env ] && [ ! -f "$HARNESS/fixture/issues-board" ] && echo project-4
+  exit 0
+fi
 case "$1/$2" in
   project-4/repo) echo example-org/project-4 ;;
-  project-4/board_prefix) echo AR ;;
+  project-4/board_prefix) echo /api/accounting/requests-board ;;
+  # BH-10837: the gate reads the in-app board from these registry fields.
+  project-4/board_base_env) echo PROJECT_4_API_BASE ;;
+  project-4/board_token_env) echo PROJECT_4_INTERNAL_API_TOKEN ;;
+  project-4/self_actor) echo system-board Harness ;;
   *) exit 1 ;;
 esac
 SH

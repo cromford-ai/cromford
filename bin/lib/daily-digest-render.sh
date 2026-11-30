@@ -286,6 +286,10 @@ dd_render() {
        else "Break-it on \(.day // $d.day | s): \(.kinds.clean | num) clean, \(.kinds.failed | num) failed (\(.failed_cases | num) cases), \(.kinds.could_not_run | num) could-not-run; \(.kinds.none | num) lead reviews with no result (\(.tiered_none | num) medium/high). \($c)/"
        end) else empty end),
 
+      # Flow agent (BH-9924.11): only when the route answered .flow
+      (if has("flow") then (.flow | if .ok != true then "Flow agent: unreadable (\(.error // "unknown" | s | .[0:80]))"
+       else (.lines // [])[] | s end) else empty end),
+
       # Human verdicts by auth (BH-10595): only when the lane merged
       # .human_verdict_auth; a day with no human row prints nothing
       (if has("human_verdict_auth") then (.human_verdict_auth | if .ok != true then failed("Human verdicts"; "/")

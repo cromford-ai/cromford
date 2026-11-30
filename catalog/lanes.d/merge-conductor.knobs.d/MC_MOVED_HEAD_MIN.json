@@ -1,0 +1,12 @@
+{
+  "env": "MC_MOVED_HEAD_MIN",
+  "read_in": "bin/merge-conductor.d/bh-10644-moved-head.sh",
+  "type": "int",
+  "default": 20,
+  "min": 0,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": "off",
+  "note": "BH-10644: a PR whose live head has no verdict status and whose newest lead word on an older head is a MERGE is rebound (patch same, lead_carry) or gets one lead re-review request, once its head is this many minutes old in the conductor's view; the same interval spaces the re-checks of one head. It also turns on the one HOLD_REASON line per (PR, head) for a READY row the conductor did not enqueue. 0 = off: both are today's behaviour (no read, no state file, no line). A value that is not a whole number 0..1440 is the code fallback 20. Settings row: lane.merge-conductor.mc_moved_head_min.",
+  "settable": true
+}

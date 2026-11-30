@@ -76,6 +76,9 @@ GH_REST_QUOTA_SERVED=
 # The empty-budget rule (a timed lane sends no GET on a bucket that reads 0).
 # shellcheck source=bin/lib/gh-rest-empty.sh
 [ -r "$(dirname "${BASH_SOURCE[0]}")/gh-rest-empty.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/gh-rest-empty.sh" 2>/dev/null
+# BH-9595: the per-lane budget (glb_gate, glb_count). A box without the file keeps today's gate.
+# shellcheck source=bin/lib/gh-lane-budget.sh
+[ -r "$(dirname "${BASH_SOURCE[0]}")/gh-lane-budget.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/gh-lane-budget.sh" 2>/dev/null
 
 # The documented code fallback for the `gh.quota.reserve` settings row. 600 is
 # about six minutes of the measured burn: enough for the decision-critical reads
@@ -472,6 +475,8 @@ gh_quota_reserve() {
 # change: a caller of the gate other than gh_rest is exactly as before.
 _gh_quota_gate() {
   local _gqg_tok
+  # BH-9595: the refusal's reason word for gh_rest; empty = quota-reserve.
+  _GH_GATE_REASON=
   if [ -n "${1:-}" ] && command -v gh_default_token_for_path >/dev/null 2>&1 \
      && _gqg_tok=$(gh_default_token_for_path "$1"); then
     export GH_TOKEN="$_gqg_tok"
@@ -485,14 +490,17 @@ _gh_quota_gate_decide() { # [method]
   # The empty-budget rule (bin/lib/gh-rest-empty.sh): a timed lane's GET on a
   # bucket that reads 0. No method (an old caller) is never refused by it.
   if command -v _gh_empty_gate >/dev/null 2>&1 && ! _gh_empty_gate "${1:-}"; then return 1; fi
-  [ "${GH_REST_OPTIONAL:-0}" = 1 ] || return 0
-  _gh_quota_read
-  [ -n "${_GHQ_REM:-}" ] || return 0
-  [ -n "${_GHQ_RESET:-}" ] || return 0
-  [ "${_GHQ_STALE:-0}" = 0 ] || return 0
-  res=$(gh_quota_reserve)
-  [ "$_GHQ_REM" -lt "$res" ] || return 0
-  return 1
+  # The gh.quota.reserve rule: only a caller that marked itself optional.
+  if [ "${GH_REST_OPTIONAL:-0}" = 1 ]; then
+    _gh_quota_read
+    if [ -n "${_GHQ_REM:-}" ] && [ -n "${_GHQ_RESET:-}" ] && [ "${_GHQ_STALE:-0}" = 0 ]; then
+      res=$(gh_quota_reserve)
+      [ "$_GHQ_REM" -lt "$res" ] && return 1
+    fi
+  fi
+  # BH-9595: the lane's share of the hourly ceiling (bin/lib/gh-lane-budget.sh).
+  if command -v glb_gate >/dev/null 2>&1 && ! glb_gate "${1:-}"; then return 1; fi
+  return 0
 }
 
 # _gh_led_write <method> <path> <status> <counted> — ONE append-only line.
@@ -589,6 +597,8 @@ gh_ledger_append() {
   # bin/lib/gh-cache.sh replay, no request), `304`, `-` (no answer at all) and
   # `200` for any other answer — GitHub sent a full response, whatever its code.
   case "${4:-000}" in cache) served=cache ;; 304) served=304 ;; 000|'') served=- ;; *) served=200 ;; esac
+  # BH-9595: the lane's spend line (a bash append, no subprocess).
+  command -v glb_count >/dev/null 2>&1 && glb_count "${5:-1}" "${GH_REST_QUOTA_RESOURCE:-}" "$cls" "$hour"
   _gh_reason_norm_to reason "${GH_REASON:-}"
   line=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$ts" "$lane" "$proj" \
     "${2:--}" "$cls" "${4:-000}" "${5:-1}" "${GH_REST_QUOTA_REMAINING:--}" \

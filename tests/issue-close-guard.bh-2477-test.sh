@@ -261,5 +261,26 @@ W=$(mcs); RC=$?
   || bad "M4: an unknown must be rc 1 with no writes (rc=$RC w=$W patch=$(n_patch) post=$(n_post))"
 case "$W" in close-deferred:*) ok ;; *) bad "M4: an unknown must print close-deferred:* (got '$W')" ;; esac
 
+# R (BH-10702) [since] = the PR's merged_at: a reopen at or after it is
+# reopened:after-merge; a reopen before it, or no [since], is close; an open
+# child still wins; a failed or capped timeline read is unknown, never close.
+MAT=2026-09-25T17:56:00Z
+REOPEN_AFTER='[{"event":"closed","created_at":"2026-09-25T17:56:01Z"},{"event":"reopened","created_at":"2026-09-26T09:00:00Z"}]'
+reset; pr_body "$CLOSES_BODY"; timeline "$REOPEN_AFTER"
+W=$(guard "" "" "$MAT"); [ "$W" = reopened:after-merge ] && ok || bad "R1: a reopen after merged_at must be reopened:after-merge (got '$W')"
+reset; pr_body "$CLOSES_BODY"; timeline "$REOPEN_AFTER"
+W=$(guard ""); [ "$W" = close ] && ok || bad "R2: with no [since] the reopen is not read (got '$W')"
+reset; pr_body "$CLOSES_BODY"; timeline '[{"event":"reopened","created_at":"2026-09-20T09:00:00Z"}]'
+W=$(guard "" "" "$MAT"); [ "$W" = close ] && ok || bad "R3: a reopen before merged_at must still close (got '$W')"
+reset; pr_body "$CLOSES_BODY"
+timeline "$(jq -nc --argjson r "$REOPEN_AFTER" --argjson c "$(xref 2407 open 'Part of #2320')" '$r + [$c]')"
+W=$(guard "" "" "$MAT"); [ "$W" = 'slice:open-children:#2407' ] && ok || bad "R4: an open child still wins over a reopen (got '$W')"
+reset; pr_body "$CLOSES_BODY"; ghfx_route GET "repos/$S/issues/2320/timeline*" 502 '{}'
+W=$(guard "" "" "$MAT"); case "$W" in unknown:*) ok ;; *) bad "R5: a failed timeline read with [since] must be unknown:* (got '$W')" ;; esac
+reset; pr_body "$CLOSES_BODY"; export ISSUE_CLOSE_GUARD_PAGES=1
+timeline "$(jq -nc '[range(100) | {event:"labeled",created_at:"2026-09-01T00:00:00Z"}]')"
+W=$(guard "" "" "$MAT"); [ "$W" = unknown:timeline-capped ] && ok || bad "R6: a capped timeline with [since] must be unknown:timeline-capped (got '$W')"
+unset ISSUE_CLOSE_GUARD_PAGES
+
 echo "issue-close-guard (BH-2477): $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

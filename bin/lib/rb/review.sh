@@ -934,6 +934,12 @@ sp_render fix-round SP_FIX_ROUND || {
   exit 3
 }
 # <<< review prompt
+# >>> rules by files (BH-10696; tests/rules-by-files.bh-10696-test.sh drives this block)
+# REVIEW reads the build rules the diff's files need. A failed diff is an empty list: all sections.
+command -v rbf_apply >/dev/null 2>&1 || . "$HARNESS/bin/lib/rules-by-files.sh" 2>/dev/null || true
+git diff --name-only "$BASE"...HEAD > "$BUILD/rules-review-files.txt" 2>/dev/null || : > "$BUILD/rules-review-files.txt"
+command -v rbf_apply >/dev/null 2>&1 && rbf_apply review REVIEW_PROMPT "$BUILD/rules-review-files.txt" || true
+# <<< rules by files
 # BH-10204: a fix round verifies with bin/verify-repair.sh (the tied tests),
 # never the whole suite. A harness with no wrapper keeps the old sentence.
 RT_FIX_VERIFY_LINE=""

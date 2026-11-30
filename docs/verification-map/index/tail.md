@@ -100,8 +100,12 @@ just before the render-split rows, so they stay last. The merge conductor driver
 the same `bin/render-split.sh --write`. The pipeline-health lane
 `bin/pipeline-health.sh` (BH-10648) is the seventh: it is rendered from
 `config/pipeline-health.d/` (`.txt` fragments cut at comment-block starts) by
-the same `bin/render-split.sh --write`, so the one command renders all four
-render-split rows.
+the same `bin/render-split.sh --write`. The builder rules
+`prompts/build-discipline.md` and the plan contract `prompts/plan-contract.md`
+(BH-10696) are the eighth and ninth: each is rendered from its `.d/` dir of
+`md` fragments, whose `applies:` header line the render drops, by the same
+`bin/render-split.sh --write`, so the one command renders all six render-split
+rows.
 
 **`worker/jobs/schema.sql` is NOT in git** (BH-6005). It is composed from
 `worker/jobs/schema.d/NNNN-<name>.sql` by `bin/schema-build.sh` and is
@@ -152,3 +156,5 @@ column.
 | `bin/fly-pool.sh` | `bin/render-split.sh --write` | committed |
 | `bin/merge-conductor.sh` | `bin/render-split.sh --write` | committed |
 | `bin/pipeline-health.sh` | `bin/render-split.sh --write` | committed |
+| `prompts/build-discipline.md` | `bin/render-split.sh --write` | committed |
+| `prompts/plan-contract.md` | `bin/render-split.sh --write` | committed |

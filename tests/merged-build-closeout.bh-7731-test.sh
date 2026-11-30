@@ -13,6 +13,9 @@
 #   A4   a comment-once row already there: the close lands with no comment
 #   A5   a ledger that cannot answer is skip:ledger-read: no comment, no close
 #   M/D  the lab project: the PR match and the close-vs-keep rules
+#   R1   an issue reopened after its PR merged (a revert, or a person) is
+#        keep:reopened-after-merge and --apply never closes it; a reopen
+#        before the merge still closes (BH-10702 lead review lr-10869)
 #   X1   a bad flag exits 2, a board project exits 2, every list read failing exits 1
 #   L1   every stdout line has 6 TSV fields
 #   K1   a settings row for MBC_PR_PAGE_CAP changes the PR page cap
@@ -91,6 +94,8 @@ load_fixture() {
         broken)  ghfx_route GET "repos/$S/issues/$n/timeline*" 502 '{}' ;;
         child:*) ghfx_route GET "repos/$S/issues/$n/timeline*" 200 \
                    "$(jq -nc --argjson c "${tl#child:}" --arg b "Part of #$n" '[{event:"cross-referenced",source:{type:"issue",issue:{number:$c,state:"open",body:$b}}}]')" ;;
+        reopened:*) ghfx_route GET "repos/$S/issues/$n/timeline*" 200 \
+                   "$(jq -nc --arg at "${tl#reopened:}" '[{event:"closed",created_at:"2026-10-01T00:00:00Z"},{event:"reopened",created_at:$at}]')" ;;
         *)       ghfx_route GET "repos/$S/issues/$n/timeline*" 200 '[]' ;;
       esac
       ghfx_route POST   "repos/$S/issues/$n/comments" 201 '{"id":1}'
@@ -220,9 +225,19 @@ want 315  keep:slice:no-keyword          "D7 Closes #3150 near miss"
 want 316  keep:slice:open-children:#900  "D8 an open Part of child"
 want 317  skip:timeline-read             "D9 an unreadable timeline"
 want 319  skip:no-key                    "no key in the title and no launch line"
+want 320  keep:reopened-after-merge      "R1 reopened after the merge (a revert)"
+want 321  close                          "R1 reopened before the merge"
 awk -F'\t' '$3 == "#311" { print $6 }' "$OUT" | grep -qx 'https://github.com/example-org/lab/pull/3013' && ok || bad "M11: #311 names the newer PR #3013"
 grep -q -- '-X GET repos/example-org/lab/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=2' "$T/gh-argv.log" && ok \
   || bad "paging: a full page 1 reads page 2"
+
+# ── R1: --apply leaves the reopened-after-merge issue open ────────────────────
+fresh
+mbc --project lab --since "$SINCE" --apply
+[ "$(verdict 320)" = keep:reopened-after-merge ] && ok || bad "R1: apply keeps #320 (got '$(verdict 320)')"
+grep -qE -- '-X (POST|PATCH|DELETE) repos/example-org/lab/issues/320[/ ]' "$T/gh-argv.log" \
+  && bad "R1: #320 was commented, closed or stripped" || ok
+[ "$(verdict 321)" = closed ] && ok || bad "R1: #321 (reopened before the merge) closes (got '$(verdict 321)')"
 
 # ── X1: exit codes ────────────────────────────────────────────────────────────
 bash "$T/h/bin/merged-build-closeout.sh" --bogus >/dev/null 2>&1; RC=$?

@@ -1,0 +1,3 @@
+applies: worker/** **/*.sql prisma/** app/** src/** **/*.ts **/*.js **/*.mjs supabase/** migrations/** scripts/migrations/**
+- **D29 Platform-binary packages never load eagerly in a route.** A top-level import of a native/optional-platform dep (@ffprobe-installer, sharp-like binaries) makes the WHOLE route 500 when the binary isn't traced into the serverless bundle. Dynamic-import inside the exact branch that needs it, add the binary to outputFileTracingIncludes, and exercise the route once as-shipped (D7) on a payload that skips the heavy path. TK-70: every attachment save failed, including screenshots that never touch video analysis.
+

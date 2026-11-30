@@ -671,6 +671,32 @@ pr_fail() { # pr_fail <step> <what-to-do>
     && job_event "$JOB_ID" mine PR_FAILED "step=$step" >/dev/null 2>&1 || true
 }
 
+# rm_disc_add <draft> — run in a clone (cwd) that holds prompts/build-discipline.d/.
+# BH-10696: there the render prompts/build-discipline.md is split
+# (catalog/splits.d/bh-10696-prompts.tsv), so an append to the render alone is
+# red on `render-split --check`. The rules go in a NEW fragment
+# <highest NNNN + 10>-mined-<date>.md, `applies: always` (a machine never narrows
+# a rule), whose body is "\n" + the draft: the render then holds exactly the
+# bytes the old append gave. The clone's own bin/render-split.sh rewrites the
+# render, and both files are staged. Past 9999, an existing name or a refused
+# render: rc 1, and the step's fail call names it. Each step below calls it
+# only when the dir exists, else it keeps the old `>>` append.
+rm_disc_add() {
+  local draft="$1" fragdir=prompts/build-discipline.d frag last=0 n
+  for frag in "$fragdir"/[0-9][0-9][0-9][0-9]-*.md; do
+    [ -e "$frag" ] || continue
+    n=${frag#"$fragdir"/}; n=$((10#${n:0:4}))
+    [ "$n" -gt "$last" ] && last=$n
+  done
+  n=$((last + 10))
+  if [ "$n" -gt 9999 ]; then echo "rule-miner: no fragment number left in $fragdir (the next is $n, past 9999)" >&2; return 1; fi
+  frag=$(printf '%s/%04d-mined-%s.md' "$fragdir" "$n" "$DATE")
+  if [ -e "$frag" ]; then echo "rule-miner: $frag already exists" >&2; return 1; fi
+  { printf 'applies: always\n\n'; cat "$draft"; } > "$frag" \
+    && bin/render-split.sh --write prompts/build-discipline.md >&2 \
+    && git add "$frag" prompts/build-discipline.md
+}
+
 # >>> lint pr
 # The lint-backed PR (BH-3714): rules/mined-<date>-lint, off main, holding only
 # the lint rules and their evidence records. Same named steps and the same
@@ -712,8 +738,9 @@ if [ "$NLINT" -gt 0 ]; then
     # Step 2 — the append plus the lint evidence records, one commit.
     (cd "$WT" && mkdir -p "$RE_DIR" \
       && while IFS= read -r D; do cp "$MINDIR/evidence/$D.json" "$RE_DIR/" || exit 1; done < "$MINDIR/lint-backed-ds.txt" \
-      && { printf '\n'; cat "$LDRAFT"; } >> prompts/build-discipline.md \
-      && git add prompts/build-discipline.md "$RE_DIR" \
+      && if [ -d prompts/build-discipline.d ]; then rm_disc_add "$LDRAFT"
+         else { printf '\n'; cat "$LDRAFT"; } >> prompts/build-discipline.md && git add prompts/build-discipline.md; fi \
+      && git add "$RE_DIR" \
       && git -c user.name="rule-miner" -c user.email="harness@box" commit -qm "$LTITLE") 2>>"$PRLOG" \
       || lint_fail "git commit" "re-run rule-miner.sh, or append $LDRAFT and $MINDIR/evidence by hand"
     # Step 3 — push; --force-with-lease only on the miner-owned namespace.
@@ -824,8 +851,9 @@ else
   fi
   # Step 2 — append the draft and commit it.
   if ! (cd "$WT" \
-        && { printf '\n'; cat "$DRAFT"; } >> prompts/build-discipline.md \
-        && git add prompts/build-discipline.md && { [ ! -d "${RE_DIR:-prompts/rule-evidence}" ] || git add "${RE_DIR:-prompts/rule-evidence}"; } \
+        && if [ -d prompts/build-discipline.d ]; then rm_disc_add "$DRAFT"
+           else { printf '\n'; cat "$DRAFT"; } >> prompts/build-discipline.md && git add prompts/build-discipline.md; fi \
+        && { [ ! -d "${RE_DIR:-prompts/rule-evidence}" ] || git add "${RE_DIR:-prompts/rule-evidence}"; } \
         && git -c user.name="rule-miner" -c user.email="harness@box" \
              commit -qm "rules: mined from $N incidents week of $DATE") 2>>"$PRLOG"; then
     pr_fail "git commit" "re-run rule-miner.sh, or append $DRAFT to prompts/build-discipline.md by hand"

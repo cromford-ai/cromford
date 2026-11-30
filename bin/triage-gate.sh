@@ -197,11 +197,58 @@ command -v rq_fp_file >/dev/null 2>&1 || rq_fp_file() { cat "${1:-$HARNESS}/logs
 HARNESS_SELF_ACTORS=$(command -v harness_pr_authors_csv >/dev/null 2>&1 && harness_pr_authors_csv)
 [ -n "$HARNESS_SELF_ACTORS" ] || HARNESS_SELF_ACTORS="$HARNESS_OPERATOR_LOGIN"
 
-case "$PROJECT" in
-  project-1)   BASE="${PROJECT_1_API_BASE:-}"; TOKEN="${PROJECT_1_INTERNAL_API_TOKEN:-}"; BP="/api/board"; SELF_ACTORS="project-1 Team Harness" ;;
-  project-2) BASE="${PROJECT_2_APP_BASE:-}";       TOKEN="${PROJECT_2_INTERNAL_API_TOKEN:-}";       BP="/api/board"; SELF_ACTORS="project-2 Harness" ;;
-  project-3)       BASE="${PROJECT_3_APP_BASE:-}";     TOKEN="${PROJECT_3_INTERNAL_API_TOKEN:-}";     BP="/api/feature-board"; SELF_ACTORS="project-3 AI Harness" ;;
-  project-4)       BASE="${PROJECT_4_API_BASE:-}";     TOKEN="${PROJECT_4_INTERNAL_API_TOKEN:-}";     BP="/api/accounting/requests-board"; SELF_ACTORS="system-board Harness" ;;
+# The registry arm (BH-10837). A project that the registry LISTS with a
+# board_token_env field (fleet-conf.sh --projects-with-field: a real
+# `# @project-field` line on an active row) is an in-app board whose env-var
+# NAMES live in the registry. Membership is the list, never a single field
+# read: a reader that answers every field read for any project (a stub, junk)
+# lists nobody, so that project keeps the generic arm with no stderr line and
+# no alert. The fields: board_base_env and board_token_env (`# @project-field`
+# lines read with bin/fleet-conf.sh), the API path in the board_prefix column,
+# the comment author in self_actor.
+# The registry holds the name, never the value. An empty VALUE leaves BASE or
+# TOKEN empty, the fetch fails and the gate answers RUN (fail OPEN). A missing
+# or invalid field is one stderr line that names the project, the field and the
+# command that sets it, plus one ALERTS line per project and day (_bc_alert);
+# then the generic arm runs. A name that is not ^[A-Z][A-Z0-9_]{0,63}$ is never expanded.
+REG_ARM=0; _FC=""
+for _P in "$(dirname "$0")/fleet-conf.sh" "$HARNESS/bin/fleet-conf.sh"; do
+  [ -x "$_P" ] && { _FC="$_P"; break; }
+done
+_TV=""; _REG_LIST=""
+[ -z "$_FC" ] || _REG_LIST=$("$_FC" --projects-with-field board_token_env 2>/dev/null) || _REG_LIST=""
+if grep -qxF -- "$PROJECT" <<<"$_REG_LIST"; then
+  _TV=$("$_FC" "$PROJECT" board_token_env 2>/dev/null) || _TV=""
+  _BV=$("$_FC" "$PROJECT" board_base_env 2>/dev/null) || _BV=""
+  _SA=$("$_FC" "$PROJECT" self_actor 2>/dev/null) || _SA=""
+  _BPR=$("$_FC" "$PROJECT" board_prefix 2>/dev/null) || _BPR=""
+  _MISS=""
+  if ! [[ "$_TV" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]]; then _MISS=board_token_env
+  elif ! [[ "$_BV" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]]; then _MISS=board_base_env
+  elif [ -z "$_SA" ]; then _MISS=self_actor
+  elif [ "${_BPR#/}" = "$_BPR" ]; then _MISS=board_prefix
+  fi
+  if [ -z "$_MISS" ]; then
+    REG_ARM=1; BASE="${!_BV:-}"; TOKEN="${!_TV:-}"; BP="$_BPR"; SELF_ACTORS="$_SA"
+  else
+    if [ "$_MISS" = board_prefix ]; then
+      _MSG="project $PROJECT has board_token_env but no valid board_prefix (a path that starts with /) in the registry; set it with: bin/registry.sh add-project $PROJECT ... --prefix <path> (the board_prefix column of its row)"
+    else
+      _MSG="project $PROJECT has board_token_env but no valid $_MISS in the registry; set it with: bin/registry.sh set-project-field $PROJECT $_MISS <value>"
+    fi
+    echo "triage-gate: $_MSG" >&2
+    # One ALERTS line per project and day (board-creds.sh _bc_alert, the same
+    # flag as the generic arm's token lines). The generic arm runs next.
+    for _P in "$(dirname "$0")/lib/board-creds.sh" "$HARNESS/bin/lib/board-creds.sh"; do
+      # shellcheck source=/dev/null
+      [ -r "$_P" ] && { . "$_P"; break; }
+    done
+    command -v _bc_alert >/dev/null 2>&1 && _bc_alert "$PROJECT" "$_MSG; the gate uses the generic arm" triage-gate
+  fi
+fi
+
+case "$REG_ARM" in
+  1) : ;;
   *)
     # Generic arm (2026-08-18): any fleet.conf project whose board-prefix is
     # "-" is a GitHub-Issues board (project-5 and project-6 included: their

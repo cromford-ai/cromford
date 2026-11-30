@@ -1,0 +1,1 @@
+{"name":"lane-off-rc1-spend-alert","readers":["bin/rc1-spend-alert.sh"],"box_scoped":false,"what":"turns off the daily rc 1 spend alert lane (BH-10764): no rc-spend read and no alert"}

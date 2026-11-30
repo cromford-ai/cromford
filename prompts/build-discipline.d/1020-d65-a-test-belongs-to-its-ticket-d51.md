@@ -1,0 +1,3 @@
+applies: tests/** test/** **/__tests__/** **/*.test.* **/*.spec.* e2e/** **/fixtures/** **/testdata/**
+- **D65 A test belongs to its ticket (D51, enforced).** Put a new case in `tests/<topic>.<this-key>-test.sh`. Edit a test of another ticket only to change a premise this PR changes. Name it in the plan under `## Tests that must change`, and write `TEST-CHANGE: <path> — <the premise>` in a commit message; the PR body copies it. `bin/pr-self-check.sh` rule `test-ownership` refuses an edit to `tests/*.<other-key>-test.sh` with no such line. 49 of 297 conflict pairs in the 2026-10-06..13 study were test files edited by two PRs.
+

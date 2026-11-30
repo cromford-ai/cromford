@@ -972,7 +972,7 @@ _lg_single_run() {
 # lane_gate_or_exit <id> [project] — the whole gate. Returns 0 when the lane may
 # run; EXITS 0 when it may not. Either way this tick is now a row on the page.
 lane_gate_or_exit() {
-  local id="${1:-}" p="${2:-}" h stampd n tag
+  local _lg_outer="${LANE_GATE_RUN:-}" id="${1:-}" p="${2:-}" h stampd n tag
   [ "${LANE_GATE_DISABLE:-0}" = 1 ] && return 0
   [ -n "$id" ] || return 0
   # One run per (lane, project) first (BH-7422): a held run leaves before the
@@ -1025,6 +1025,8 @@ lane_gate_or_exit() {
       for n in $LANE_GATE_CHECKED; do _lg_flag_seen "$n" "$id" "$p" 0; done
       [ -z "${_LG_SR_LINE:-}" ] || _lg_run_log "$_LG_SR_LINE"
       _lg_liveness "$id" "$p" ran
+      # lane starts (BH-10421): one event|timer row, detached, rc 0 always (bin/lib/lane-starts.sh).
+      { command -v ls_record >/dev/null 2>&1 || . "$(_lg_h)/bin/lib/lane-starts.sh" 2>/dev/null; } && ls_record "$id" "$p" "$_lg_outer" || :
       return 0
     fi
   fi

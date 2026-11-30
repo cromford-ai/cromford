@@ -45,8 +45,8 @@ EOF
 ENV_A='ALPHA_APP_BASE=https://alpha.example\nALPHA_INTERNAL_API_TOKEN=tok-a\n'
 printf "$ENV_A" > "$H/env/alpha-app.env"
 printf 'BETA_API_BASE=https://beta.example\nBETA_INTERNAL_API_TOKEN=tok-b\n' > "$H/env/beta-app.env"
-# the sweep still loads its four env files by name and reads all four under
-# set -u (out of scope here); only project-1 is answered by the curl stub
+# the sweep loads the env file of each registry board (S1 adds project-1 to
+# the registry); only project-1 is answered by the curl stub
 printf 'PROJECT_1_API_BASE=https://m.example\nproject-1_INTERNAL_API_TOKEN=tok-m\n' > "$H/env/project-1.env"
 printf 'PROJECT_2_APP_BASE=https://t.example\nTA_INTERNAL_API_TOKEN=tok-t\n' > "$H/env/project-2.env"
 printf 'PROJECT_3_APP_BASE=https://o.example\nproject-3_INTERNAL_API_TOKEN=tok-o\n' > "$H/env/project-3.env"
@@ -232,6 +232,14 @@ run
   || bad "D10: knob 2h not honoured: $(cat "$H/logs/ALERTS.log")"
 
 # ══ S1 / S2. untriaged-sweep through the shared lib: legacy text, 1h, dedupe ══
+# The sweep takes its boards from the registry (BH-10837): project-1 gets a
+# row and its two env-name fields here, after the digest cases, so the digest's
+# --projects-with-board list above stays alpha-app and beta-app.
+cat >> "$H/fleet.conf" <<'EOF'
+project-1 example-org/project-1 https://m.example /api/board 3
+# @project-field project-1 board_base_env PROJECT_1_API_BASE
+# @project-field project-1 board_token_env PROJECT_1_INTERNAL_API_TOKEN
+EOF
 reset
 printf '%s' "[$(ticket f1 301 todo "" "$(ago 2h)"),$(ticket f2 302 todo "" "$(ago 45min)")]" > "$T/cx/m-tickets"
 run untriaged-sweep.sh; RC=$?

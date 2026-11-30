@@ -1,0 +1,5 @@
+# BH-10421: the in-app board receiver. An OPEN family (index.js OPEN_ROUTES):
+# a board app cannot send HARNESS_SECRET, so the route checks its own
+# X-Board-Signature HMAC (BOARD_WEBHOOK_SECRET). Matched on path alone, so a
+# GET reaches it and gets its 405.
+* /webhooks/board

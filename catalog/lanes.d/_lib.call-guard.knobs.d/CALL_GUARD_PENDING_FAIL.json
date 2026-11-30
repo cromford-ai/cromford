@@ -1,0 +1,13 @@
+{
+  "env": "CALL_GUARD_PENDING_FAIL",
+  "read_in": "bin/lib/cg-pending.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "switch",
+  "zero_means": "off: a refusal with pending work logs rc=skip as before BH-9555.2",
+  "required": false,
+  "settable": true,
+  "note": "BH-10452 kill row. 1 = a call-guard repeat refusal on a queue-pending or ts-deferred triage tick with ready work pending (or a shard whose ticket has a ready line) logs rc=74 :: call-guard refused with work pending, beats rc 74, posts one cg_pending_refusals row and raises one deduped alert. Read as ${CALL_GUARD_PENDING_FAIL:-1}. Row lib.call-guard.call_guard_pending_fail (seeded 1)."
+}

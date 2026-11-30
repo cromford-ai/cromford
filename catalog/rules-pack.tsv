@@ -40,4 +40,5 @@ fixture-hygiene	delta	cmd	bin/fixture-hygiene.sh check --tree . --base <fork>	-	
 tier-wording	delta	cmd	bin/lint-tier-wording.sh --base <fork> .	-	this diff adds no "tier-2 waits for a human" wording to rules or prompts
 name-guard	delta	suite	tests/name-guard.bh-8918-test.sh	python3	this diff adds no product-board deny term outside an allow-listed path (BH-8918)
 curl-bearer-argv	delta	cmd	bin/curl-bearer-argv-lint.sh --base <fork> .	-	an added line in bin/ puts authorization: Bearer $VAR on argv where ps shows it; send it from a 0600 header file (secret, BH-9946)
+render-hand-edit	delta	cmd	bin/render-hand-edit-lint.sh --base <fork> .	-	a render (a catalog/splits.d row, rules/CLAUDE.md, the CI workflow, docs/PR-OWNERSHIP.md) changed with none of its fragments: edit the fragment, then render (BH-11027)
 estate-limits	delta	builtin	rp_estate_limits	jq	an added line in bin/ defines a new STAMP/log/say/die, an unchecked flock or an awk money literal; catalog/estate-limits.json (BH-10657)

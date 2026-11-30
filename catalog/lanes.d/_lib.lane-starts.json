@@ -1,0 +1,10 @@
+{
+  "libs": [
+    {
+      "id": "lane-starts",
+      "file": "bin/lib/lane-starts.sh",
+      "note": "BH-10421. The lane-start writer: lane_gate_or_exit calls ls_record on its ran branch, and it posts one POST /api/lane-starts row per start that a wake launched (source event) or a cron tick claimed (source timer), for the lanes in LANE_STARTS_LANES and every lane with a catalog/lane-wakes.d file. Detached, rc 0 always. The knobs are one file each in _lib.lane-starts.knobs.d/.",
+      "knobs": []
+    }
+  ]
+}

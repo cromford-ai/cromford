@@ -24,7 +24,8 @@
 #     dedupe is lowercased (the worker's dedupe charset is lowercase).
 #
 # Decision of lwg_take (one line per take in logs/lane-wake-gate.log,
-# `<iso> lwg <lane> <scope> <verdict>`):
+# `<iso> lwg <lane> <scope> <verdict>`; the same verdict is left in LWG_VERDICT,
+# "" when the take gave none, for bin/lib/lane-starts.sh's missed count):
 #   mode off                         rc 0, no request, no line
 #   a ring was taken                 rc 0, run wake=<first id>
 #   no watermark file yet            rc 0, run first (rings only; watermark = pending)
@@ -144,6 +145,7 @@ _lwg_fail() {
 lwg_take() {
   local lane="${1:-}" scope="${2:-}" reg kinds repo="" wmf wm="" after=0 send body out rc
   local tmp first wmax verdict newwm=""
+  LWG_VERDICT=""
   case "$lane" in ''|*[!a-z0-9-]*) return 0 ;; esac
   case "$scope" in ''|.*|*[!a-z0-9._-]*) return 0 ;; esac
   _lwg_mode_set "$lane"
@@ -208,6 +210,7 @@ lwg_take() {
   else verdict=would-skip
   fi
   _lwg_log "lwg $lane $scope $verdict"
+  LWG_VERDICT=$verdict
   [ "$verdict" = skip ] && return 3
   return 0
 }

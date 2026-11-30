@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── RED_TWICE CAUSE TICKETS (BH-10974) ─────────────────────────────────────
+# Files the top RED_TWICE causes the report names (RED_TWICE_FILE_TOP, 2) as
+# issues on the repo (RED_TWICE_FILE_REPOS, example-org/project-6), deduped by a
+# body marker, and writes one Done-when metric line a day a repo in
+# logs/red-twice-causes.log. Daily at 07:07, 20 min after red-twice-report
+# (06:47), so the report's records make its report call ~0 requests.
+# gh_budget_low is asked first. Kill: bin/harness-ctl.sh off red-twice-causes.
+7 7 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/red-twice-causes.sh >/dev/null 2>&1

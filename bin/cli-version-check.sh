@@ -88,6 +88,8 @@ CATALOG="${CLI_CHECK_CATALOG:-$CHECKOUT/catalog/cli-min-versions.json}"
 [ -s "$CATALOG" ] || CATALOG="$H/catalog/cli-min-versions.json"
 SSH_CMD="${CLI_CHECK_SSH:-ssh -o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new}"
 . "$HERE/lib/std/log.sh"
+# shellcheck source=bin/lib/std/tmp.sh
+. "$HERE/lib/std/tmp.sh"
 mkdir -p "$H/logs" "$H/state" 2>/dev/null
 AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 
@@ -472,9 +474,15 @@ echo "$SUMMARY"; printf '%b\n' "$REPORT"
 
 # The fleet table into the DB, one request, fail-soft.
 if declare -F metric_cli_versions >/dev/null 2>&1 && [ "$(jq 'length' <<<"$ROWS" 2>/dev/null || echo 0)" -gt 0 ]; then
-  BODY=$(mktemp "${TMPDIR:-/tmp}/cli-versions.XXXXXX")
-  jq -c '{rows: .}' <<<"$ROWS" > "$BODY" 2>/dev/null
-  metric_cli_versions "$BODY" || echo "$(STAMP) DB push failed/skipped (http=${JOBS_HTTP:-none}); $TSV is the record" >> "$LOG"
-  rm -f "$BODY"
+  # std_mktemp (BH-11010): the EXIT trap removes the file if the push exits.
+  BODY=""
+  std_mktemp BODY "${TMPDIR:-/tmp}/cli-versions.XXXXXX" || BODY=""
+  if [ -z "$BODY" ]; then
+    echo "$(STAMP) DB push skipped: no temp file; $TSV is the record" >> "$LOG"
+  else
+    jq -c '{rows: .}' <<<"$ROWS" > "$BODY" 2>/dev/null
+    metric_cli_versions "$BODY" || echo "$(STAMP) DB push failed/skipped (http=${JOBS_HTTP:-none}); $TSV is the record" >> "$LOG"
+    rm -f "$BODY"
+  fi
 fi
 [ "$BEHIND" -eq 0 ] && [ "$UNREACH" -eq 0 ]

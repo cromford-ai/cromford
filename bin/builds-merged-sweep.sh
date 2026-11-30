@@ -9,8 +9,9 @@
 # MERGED PRs in the one `merged` list, so a closed-unmerged PR became a
 # merged=1/pr_merged console row (project-3 TK-166, PR #331). Nothing ever looked
 # at those rows again: /api/builds/unmerged offers merged=0 rows only. This is
-# the one-time (and safely re-runnable) sweep that does. It is NOT a cron lane;
-# an operator runs it on the hub, where env/cloudflare.env lives.
+# the (safely re-runnable) sweep that does. It runs hourly in acting mode from
+# `bin/post-merge-sweeps.sh` (BH-10702) on the hub, where env/cloudflare.env
+# lives; an operator can still run it by hand.
 #
 #   dry run (default) : reads and classifies, writes no beat and no ledger row.
 #   --apply           : one BEAT_STRICT=1 build beat per keyed closed-unmerged

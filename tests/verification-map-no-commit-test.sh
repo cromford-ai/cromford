@@ -215,15 +215,18 @@ if command -v mc_regen_table >/dev/null 2>&1; then
     "$(printf 'bin/lib/rb/plan.sh\tbin/render-split.sh --write')" \
     "$(printf 'bin/fly-pool.sh\tbin/render-split.sh --write')" \
     "$(printf 'bin/merge-conductor.sh\tbin/render-split.sh --write')" \
-    "$(printf 'bin/pipeline-health.sh\tbin/render-split.sh --write')")
-  # Of the last nine rows seven are still COMMITTED: rules/CLAUDE.md (BH-1336),
+    "$(printf 'bin/pipeline-health.sh\tbin/render-split.sh --write')" \
+    "$(printf 'prompts/build-discipline.md\tbin/render-split.sh --write')" \
+    "$(printf 'prompts/plan-contract.md\tbin/render-split.sh --write')")
+  # Of the last eleven rows nine are still COMMITTED: rules/CLAUDE.md (BH-1336),
   # a render five box scripts copy verbatim, and docs/PR-OWNERSHIP.md
   # (BH-5235.2), linked by path, .github/workflows/harness-ci.yml (BH-10228),
   # the render of config/harness-ci/, and bin/lib/rb/plan.sh (BH-9704), the render
   # of config/rb-plan.d/, and bin/fly-pool.sh (BH-9704 C1), the render of
   # config/fly-pool.d/, and bin/merge-conductor.sh (BH-10226), the render of
   # config/merge-conductor.d/, and bin/pipeline-health.sh (BH-10648), the
-  # render of config/pipeline-health.d/. worker/jobs/schema.sql, the composition of
+  # render of config/pipeline-health.d/, and prompts/build-discipline.md and
+  # prompts/plan-contract.md (BH-10696), the renders of their .d/ dirs. worker/jobs/schema.sql, the composition of
   # worker/jobs/schema.d/, is not in git since BH-6005 (BH-5239.4 deleted the
   # Cloud schema row), and catalog/state-paths.json is not in git (BH-8986). Each is declared here so a conflict on it is regenerated
   # instead of hand merged. GT-2 pins the same list; the two must not drift.

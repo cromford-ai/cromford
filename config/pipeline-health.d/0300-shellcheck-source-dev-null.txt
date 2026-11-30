@@ -63,3 +63,16 @@ if [ -z "$PH_SECTIONS" ] && command -v prs_open_list >/dev/null 2>&1 && command 
 else
   unset HPL_SNAPSHOT
 fi
+PH_IRR_STEP="${GH_SOURCE_ISSUES:-}"
+for _P in "$(dirname "$0")/lib/issue-record-list.sh" "$H/bin/lib/issue-record-list.sh"; do
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
+command -v irr_list_comments >/dev/null 2>&1 || PH_IRR_STEP=off
+if command -v prr_step >/dev/null 2>&1 && [ "$(prr_step pipeline-health)" = off ]; then PH_IRR_STEP=off; fi
+ph_issue_comments() {
+  if [ "$PH_IRR_STEP" != off ]; then
+    IRR_LANE=pipeline-health IRR_STEP="$PH_IRR_STEP" irr_list_comments "$@"
+  else
+    gh_rest_issue_comments "$@"
+  fi
+}

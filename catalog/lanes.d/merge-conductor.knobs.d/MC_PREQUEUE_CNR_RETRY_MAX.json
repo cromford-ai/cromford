@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_CNR_RETRY_MAX",
+  "read_in": "bin/lib/mc-prequeue.d/cnr-cap.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 100,
+  "unit": "retries",
+  "zero_means": "off",
+  "note": "BH-10645: the try cap of the BH-9919 could-not-run hold. A (PR, head) whose pre-queue gate could not run is held and asked again after MC_PREQUEUE_CNR_RETRY_S; once this many retries also could not run (its could-not-run records minus the first, on any main, counted in $MC_STATE_DIR/prequeue/cnr-tries/), the next could-not-run answers proceed: on a Mergify project the queue-solo label goes on first, and ONE warn alert with id pqcnr:<slug>#<n>@<head12> goes out. Each hold under the cap logs one PREQUEUE_CNR line. An unreadable try ledger holds (fail closed). 0 = off: BH-9919's hold as before, with no cap. Rollback: set lane.merge-conductor.mc_prequeue_cnr_retry_max to 0. Per project: lane.merge-conductor.<project>.mc_prequeue_cnr_retry_max."
+}

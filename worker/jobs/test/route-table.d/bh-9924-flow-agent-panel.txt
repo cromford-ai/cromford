@@ -1,0 +1,5 @@
+# BH-9924.10 (#9958): the console FLOW panel's two reads. panel lists the
+# waiting tickets of one project with each one's newest action; actions is one
+# ticket's action log. Read only, gated by the bearer.
+GET /api/flow-agent/panel
+GET /api/flow-agent/actions

@@ -35,6 +35,10 @@ CFP=$(printf '%s\nmodel=%s\n' "$FP" claude-fable-5-1 | sha256sum | cut -c1-16)
 S="$T/h"; FX="$T/fx"
 mkdir -p "$S/bin/lib/rt" "$S/logs" "$S/locks" "$S/state/triage-shards/$P" "$S/env" "$FX"
 scratch_install_closure bin/triage-shard.sh "$S" >/dev/null || exit 1
+# This suite pins the BH-3949 park on the board-stamp fp `<KEY>:<stamp>`. The
+# BH-10452 queue/health tag (bin/lib/cg-pending.sh) is pinned with the park in
+# tests/call-guard-pending.bh-10452-test.sh S2, so this tree runs without it.
+rm -f "$S/bin/lib/cg-pending.sh"
 printf '#!/bin/sh\necho "CONTRACT: end with DECISION lines."\n' > "$S/bin/triage-contract.sh"
 printf '#!/bin/sh\nexit 0\n' > "$S/bin/decision-log.sh"
 printf '#!/bin/sh\nexit 0\n' > "$S/bin/beat.sh"

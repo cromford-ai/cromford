@@ -99,7 +99,8 @@ execute, and they would share the shard's slots and be refused.
 ## Knobs
 
 Settings rows `lib.call-guard.<env lowercased>` (registry:
-`catalog/lanes.d/_lib.call-guard.json`), applied by `agent-call.sh` through
+`catalog/lanes.d/_lib.call-guard.json`; the BH-10452 knobs are files in
+`catalog/lanes.d/_lib.call-guard.knobs.d/`), applied by `agent-call.sh` through
 `lib_env_apply call-guard`.
 
 | Knob | Default | Meaning |
@@ -110,6 +111,10 @@ Settings rows `lib.call-guard.<env lowercased>` (registry:
 | `CALL_GUARD_WINDOW_S` | `86400` | Counting window. The worker clamps it to 60 s .. 7 days. |
 | `CALL_GUARD_FAIL_CLOSED_METERED` | `1` | Refuse metered calls when the counter is unreadable. |
 | `CALL_GUARD_TIMEOUT_S` | `5` | The claim's worker timeout. |
+| `CALL_GUARD_PENDING_FAIL` | `1` | BH-10452 kill row: a refusal with work pending is a failure. `0` = it logs `rc=skip` as before. Read in `bin/lib/cg-pending.sh`. |
+| `CALL_GUARD_PENDING_ALERT_S` | `3600` | At most one `call-guard-pending:<project>` alert per this many seconds. |
+| `TRIAGE_CG_AGE_BUCKET_S` | `3600` | The age bucket of the pending-queue fingerprint. |
+| `CG_HEALTH_TTL_S` | `60` | Seconds the box health vector is cached in `state/box-health.json`. `0` = read every call. |
 
 Narrowing the set is a row, not a deploy:
 `lib.call-guard.call_guard_stages = "review triage-shard mc-rereview"` turns
@@ -129,7 +134,8 @@ whose prompt changed needs a caller fingerprint (the plan hash) to be caught.
 | `bin/review-prs.sh` | `review` | `review-prs:<repo>#<pr>@<head sha>` |
 | `bin/review-autopilot.sh` (BH-3939) | `review-head` (K=1) | `review:<repo>#<pr>@<head sha>`, the shared per-head `review_fp` of `bin/lib/review-bought.sh` |
 | `mc_rereview` (`bin/lib/mc/rebase.sh`) | `mc-rereview` (K=5) | `mc-rereview:<repo>#<pr>@<head sha>` |
-| `bin/triage-shard.sh` | `triage-shard` | `<ticket>:<BH-1015 board-state digest>` (the dispatcher's stamp) |
+| `bin/triage-shard.sh` | `triage-shard` | `<ticket>:<BH-1015 board-state digest>:q<8 hex>:h<8 hex>` (the dispatcher's stamp, then `cg_fp_tag`, BH-10452) |
+| `bin/run-triage.sh` single session (`bin/lib/rt/launch.sh`, BH-10452) | `triage` | `triage:<project>:q<8 hex>:h<8 hex>:p<16 hex of the prompt>` on gate `RUN queue-pending` only; every other gate uses the fallback |
 | `bin/run-build.sh` `CC()` (`bin/lib/rb/plan.sh`, BH-2413) | `plan`, `execute`, `fix` | `<ticket>:th<title+body+thread hash>:m<origin/<base> sha>` for the plan and execute runs; a fix round appends `:<outfile>:t<HEAD tree>`. On a GitHub-issue project the thread is the whole comment thread, paged to 1000 comments (BH-2485); past 1000, or on any unread page, there is no fingerprint and the per-prompt fallback applies. No fingerprint when an input is missing |
 | every other caller | its stage | the fallback above |
 
@@ -172,6 +178,48 @@ What a refusal means to each:
   its flows were not covered; the verdict is still the deterministic drive's.
 - `bin/lead-review.sh` (`lead-review`, K=2 = the request plus its one retry,
   whose prompt is identical): rc 74..79 leaves the request for the next tick.
+
+### A refusal with work pending (BH-9555.2, BH-10452)
+
+`q<8 hex>` is `cg_pending_hash` (`bin/lib/cg-pending.sh`): the sorted keys of
+this project's pending ready-queue lines plus
+`floor(oldest_age_s / TRIAGE_CG_AGE_BUCKET_S)`. A line whose text says its PR
+is merged is not pending. The line bytes are not hashed, because sessions
+restamp them. The first-seen epoch of each key is in
+`state/cg-pending/<project>.seen`. `h<8 hex>` hashes the box health vector
+(`gh-app=ok,gh-pat=failing`, from `GET /api/box-read-failures`). So a changed
+queue, the next age bucket or a changed credential state is a new fingerprint.
+
+A `call-guard repeat` refusal on a triage tick with gate `RUN queue-pending`
+or `RUN ts-deferred` and a pending key is a failure, not a skip:
+
+- the project log line is `rc=74 :: call-guard refused with work pending`,
+  the run beat has rc 74, the lane tick is `failed` and the job is `failed`;
+- `cg_pending_refused` posts one `cg_pending_refusals` row
+  (`POST /api/cg-pending-refusals`). A failed POST logs
+  `cg-pending: counter row not written (rc N)`;
+- then it writes one warn alert, id `call-guard-pending:<project>`, at most once
+  per `CALL_GUARD_PENDING_ALERT_S`. The alert is written also when the POST
+  failed. The driver writes no raw `triage run exited rc=74` ALERTS line.
+
+With no pending key the refusal stays `rc=skip`, rc 0 (BH-4120). The kill row
+`lib.call-guard.call_guard_pending_fail = 0` restores today's behaviour
+everywhere, spend included: `rc=skip`, no queue fingerprint on the triage
+tick (no `AGENT_CALL_FP`, the fallback key), the board fp alone on a shard (no
+`:q..:h..` tag), and no could-not-read stamp clear.
+
+A shard refused with `repeat` whose ticket has a pending ready line does the
+same: the line is `shard <KEY> rc=74 :: call-guard refused with work pending`,
+and the row carries the key. A shard refusal right after a could-not-read skip
+(the newest `logs/decisions.log` line for the key is `skip` and
+`cnr_classify_text` says `could-not-read`) clears the spend stamp
+(`REARM_UNOWNED`) instead of keeping it: that verdict learned nothing.
+
+`bin/lib/ph-cg-pending.sh` (pipeline-health, namespace `cgpending`, project
+scoped, retractable) pages when at least `PH_CGPENDING_MIN` (1) of a project's
+last `PH_CGPENDING_WINDOW` (6) `rc=` lines are a refusal with work pending,
+TTL `PH_CGPENDING_TTL_S` (10800); the three are pipeline-health knobs. Verified by `tests/call-guard-pending.bh-10452-test.sh`
+and `tests/call-guard-shard-infra.bh-10452-test.sh`.
 
 ### BH-9818: the first repeat refusal parks the key
 

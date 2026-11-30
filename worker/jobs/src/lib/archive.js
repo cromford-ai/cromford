@@ -52,6 +52,8 @@ export const ARCHIVE_TABLES = {
   ticket_events: { key: ["id"], time: "at" },
   // BH-9554: the custody action log (routes/retention.d/bh-9554-custody.js).
   custody_actions: { key: ["id"], time: "at" },
+  // BH-9924.12: the flow agent action log (routes/retention.d/bh-9924-flow-agent.js).
+  flow_actions: { key: ["id"], time: "created_at" },
   ...BH9076_ARCHIVE_TABLES,
 };
 

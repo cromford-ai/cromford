@@ -42,6 +42,13 @@
 #   lead-land    bin/lead-review-land.sh (hub only; every repo)
 #                Both rung by bin/lib/lead-chain-wake.sh (BH-4057), one launch
 #                per drain, no cooldown; flags/lead-chain-wake-off stops both
+#   pr closed    bin/fly-pool-tick.sh, once per drain (hub, class
+#                wake-lanes-event-starts; bin/lib/wake-class-event-starts.sh)
+#   pr review submitted  BR_ONLY_PR=<repo>#<n> bin/blocked-resolver.sh <project>
+#                (hub, same class, at most WAKE_REVIEW_RESOLVER_MAX per drain)
+# A project whose settings row lane.wake-loop.<project>.wake_event_starts is 0
+# (knob WAKE_EVENT_STARTS, es_on) has its rows acked and starts no lane from
+# them; its cron lanes run as before (BH-10421).
 #
 # A CLOSURE IS ABOUT THE TICKETS IT RELEASED (the operator, 2026-09-15). Every wake names
 # the object that MOVED, and for a close or a merge that object is the one with
@@ -304,6 +311,23 @@ done
 # The one line that tells an operator reading logs/wake-loop.log which classes
 # this invocation is actually driving. Silence means none of them are.
 [ -n "$__wl_armed" ] && say "wake classes armed:$__wl_armed"
+
+# es_on <project> — BH-10421: may a wake row of this project start a lane?
+# rc 1 only when the knob WAKE_EVENT_STARTS (settings row
+# lane.wake-loop.<project>.wake_event_starts first) reads exactly 0. Empty,
+# unreadable or any other value is on: fail open to the behaviour before the
+# switch. Memoised per project per drain (drain() clears ES_ON), so a drain
+# pays one read and a changed row counts from the next drain.
+declare -A ES_ON
+es_on() {
+  local p="${1:-}" v=""
+  [ -n "$p" ] || return 0
+  if [ -z "${ES_ON[$p]:-}" ]; then
+    command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob wake-loop WAKE_EVENT_STARTS "$p" 2>/dev/null)
+    if [ "$v" = 0 ]; then ES_ON[$p]=0; else ES_ON[$p]=1; fi
+  fi
+  [ "${ES_ON[$p]}" = 1 ]
+}
 
 # class_on <class> — the answer built above, never a fresh flag read.
 class_on() {
@@ -1053,6 +1077,7 @@ conductor_owed_pay_keyed() {
 
 drain() {
   [ -f "$PAUSE" ] && return 0
+  ES_ON=()
   local ids=() rows n=0 scanned_top
   [ "$SEEDED" = 1 ] || seed_cursor || return 0
   # THE CLAIM (BH-2525.2). The worker scans above this box's cursor for rows in
@@ -1076,7 +1101,7 @@ drain() {
   # ONE PASS TO CLASSIFY, THEN LAUNCH. Every row is read first so that twenty
   # presses on one PR become one conductor run, not twenty racing ones.
   local want_conductor=0 conductor_prs="" conductor_all=0 sha_q="" lrepo="" pc_n=0 push_projects="" deploy_projects="" issue_projects=""
-  local dropped="" dropped_n=0 foreign="" foreign_n=0
+  local dropped="" dropped_n=0 foreign="" foreign_n=0 held="" held_n=0
   local want_lead_review=0 want_lead_land=0
   local id repo kind key event at project
   while IFS=$'\t' read -r id repo kind key event at; do
@@ -1114,6 +1139,13 @@ drain() {
            case " $foreign " in *" $repo "*) ;; *) foreign="$foreign $repo" ;; esac
            continue ;;
       esac
+    fi
+    # The per-project switch (BH-10421): the row is acked with the rest, and
+    # neither the kind dispatch nor a wake class sees it.
+    if ! es_on "$project"; then
+      held_n=$((held_n+1))
+      case " $held " in *" $project "*) ;; *) held="$held $project" ;; esac
+      continue
     fi
     case "$kind" in
       # Only the hub runs the conductor. Off the hub a pr/checks row still
@@ -1169,6 +1201,7 @@ drain() {
   [ "$n" -gt 0 ] || { cursor_move "$scanned_top"; return 0; }
   [ "$dropped_n" -gt 0 ] && say "dropped $dropped_n wake(s): not a fleet repo —$dropped"
   [ "$foreign_n" -gt 0 ] && say "dropped $foreign_n wake(s): another box owns the repo —$foreign"
+  [ "$held_n" -gt 0 ] && say "held $held_n wake(s): event starts off (lane.wake-loop.<project>.wake_event_starts=0) —$held"
 
   # A CHECKS WAKE NAMES A HEAD, NOT A PR (BH-3453). ONE awk pass maps each
   # queued sha to its owner/repo#n through the conductor's pr-state.tsv (col 1

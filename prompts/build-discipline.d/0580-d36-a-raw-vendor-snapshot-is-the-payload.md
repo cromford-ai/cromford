@@ -1,0 +1,3 @@
+applies: worker/** **/*.sql prisma/** app/** src/** **/*.ts **/*.js **/*.mjs supabase/** migrations/** scripts/migrations/**
+- **D36 A raw vendor snapshot is the payload minus the PII you already encrypt.** Writing the untouched vendor row next to `emailEnc` / `phoneEnc` makes the encryption decorative: export drops the ciphertext columns then ships `rawJson`, and every "stored encrypted" consent string is false. Strip those fields in the same write (`email`, `phoneNumbers`, names, nested `lead.email`); the HighLevel lane already does this. TK-269 stored email, phone, and name in `AttributionRecord.rawJson` while `/privacy` and `/disclosure` said they were stored encrypted.
+

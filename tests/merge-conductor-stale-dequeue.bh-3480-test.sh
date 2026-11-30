@@ -45,7 +45,8 @@ mcom() {
 (
   # shellcheck source=bin/lib/mc-stale-dequeue.sh
   . "$SDQ"
-  gh() { [ -s "$T/pfail" ] && return 1; cat "$T/pl.json"; }
+  # TEST-CHANGE: BH-10467 — sdq_payload_last reads one page per GET (-F page=N), not --paginate; this gh answers page N with the Nth array of pl.json and [] past the last one.
+  gh() { [ -s "$T/pfail" ] && return 1; local pg; pg=$(sed -n 's/.*page=\([0-9]*\).*/\1/p' <<<"$*"); jq -sc --argjson p "${pg:-1}" '.[$p - 1] // []' "$T/pl.json"; }
   : > "$T/pfail"
   # P1 — #3396 as the conductor saw it before the hand requeue: the "Queued —"
   #      pointer plus the dequeued status comment. updated_at is the time.
@@ -81,8 +82,11 @@ mcom() {
   sdq_payload_last o/r 1 >/dev/null; RC=$?
   [ "$RC" = 2 ] && echo ok || echo "bad P6: a failed comments read is rc 2 (got $RC)"
   : > "$T/pfail"
-  # P7 — --paginate prints one array per page; the newest across pages wins.
-  { printf '[%s]' "$(mcom dequeued $((NOW-3600)) $((NOW-3600)) 30)"; printf '[%s]' "$(mcom waiting $((NOW-100)) $((NOW-100)) 31)"; } > "$T/pl.json"
+  # P7 — the newest across pages wins. TEST-CHANGE: BH-10467 — page 1 is now a
+  #      full page (99 human comments + the dequeued one), so the page read goes
+  #      on to page 2, as GitHub's per_page=100 pages do.
+  { jq -c --argjson d "$(mcom dequeued $((NOW-3600)) $((NOW-3600)) 30)" '. + [$d]' <<<"$(jq -nc '[range(0;99) | {id: (900 + .), created_at: "2026-09-29T00:00:00Z", user: {login: "operator"}, body: "x"}]')"
+    printf '[%s]' "$(mcom waiting $((NOW-100)) $((NOW-100)) 31)"; } > "$T/pl.json"
   OUT=$(sdq_payload_last o/r 1)
   [ "$(cut -f1 <<<"$OUT")" = waiting ] && echo ok || echo "bad P7: two pages must be read as one list (got '$OUT')"
   # P8 — sdq_head_pushed_epoch: a committer date is an epoch; an empty or
@@ -211,6 +215,7 @@ exit 0
 SHIM
 } > "$T/fakebin/gh"
 chmod +x "$T/fakebin/gh"
+sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$T/fakebin/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last reads one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with []
 # The jobs worker: the standing verdict on PR 31 is whatever $T/verdict says.
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash

@@ -1,0 +1,3 @@
+applies: always
+- **D68 Never pipe a command into grep -q for a negative check; read the output first with grep -q X <<<"$(cmd)".** A negative check in a test must not feed a pipe into grep -q. With pipefail on, grep -q exits at the first match. The producer then takes SIGPIPE, so the pipeline fails and the ok branch runs. The check then passes in exactly the case it must catch. Capture the output first and match on it: write grep -q X <<<"$(cmd)", or put the output in a variable and test the variable. Before you open the PR, run `bin/test-determinism-lint.sh <file> ...` on each test file you added or changed. It must report no sigpipe-negative line.
+

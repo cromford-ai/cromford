@@ -22,12 +22,14 @@ import { RoutingPanel } from './RoutingPanel.js';
 import { PreplanAdoption } from './PreplanAdoption.js';
 import BuildQueuePanel from './BuildQueuePanel.js';
 import WaitingPanel from './WaitingPanel.js';
+import FlowPanel from './FlowPanel.js';
 import DeployQueuePanel from './DeployQueuePanel.js';
 import MergeTrainsPanel from './MergeTrainsPanel.js';
 import ConflictHotspotsPanel from './ConflictHotspotsPanel.js';
 import ContractChangesPanel from './ContractChangesPanel.js';
 import { SetupRunLink } from './SetupLine.js';
 import GateCountsPanel from './GateCountsPanel.js';
+import LaneStartsPanel from './LaneStartsPanel.js';
 import { ClientApprovalTag } from '../ui/ClientApprovalTag.js';
 import { approvalMap, approvalKeyFromPrUrl } from '../lib/client-approval.js';
 
@@ -177,6 +179,7 @@ export function ProjectScreen({ project }) {
       <${PauseDetail} rows=${shapePauses(pausesApi.data, Date.now()).rows} project=${project} paused=${paused} />
       <${MainRedBanner} project=${project} confirm=${confirm} />
       <${GateCountsPanel} project=${project}/>
+      <${LaneStartsPanel} project=${project}/>
 
       ${actionMsg ? html`
         <div class=${actionMsg.ok ? 'banner banner--warn' : 'banner'}
@@ -221,6 +224,9 @@ export function ProjectScreen({ project }) {
             <${BuildQueuePanel} project=${project}/>
             <${DeployQueuePanel} project=${project}/>
             <${MergeTrainsPanel} project=${project}/>
+          <//>
+          <${Section} title="FLOW" note="why ready tickets wait: one cause code per ticket and the flow agent's last action">
+            <${FlowPanel} project=${project}/>
           <//>
           <${Section} title="ROUTING" note="builder, pool and halt for this project, from the routing row">
             <${RoutingPanel} project=${project}/>

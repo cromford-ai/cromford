@@ -1,0 +1,2 @@
+applies: always
+- **D30 A builder's green claim is not evidence — only the harness's own run is.** The pipeline executes the repo's suite itself (`$BUILD/harness-suite.txt`); a claimed-green contradicted by HARNESS_EXIT is an instant BLOCK and a verification-integrity finding. (A builder shipped "done" with 13/16 of its own tests failing — the tests had never been executed; dangling references proved it.)

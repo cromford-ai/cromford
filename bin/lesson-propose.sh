@@ -70,6 +70,8 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/lib/gh-rest-var.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest-list.sh" 2>/dev/null || true
   . "$SELF/lib/pr-trailers.sh" 2>/dev/null || true
+  # BH-10696: the prompt files are split renders; a PR writes fragment + render.
+  . "$SELF/lib/split-pair.sh" 2>/dev/null || true
   # BH-7123 wave B: the ratchet floor (rl_judged_mode) and the judged-mode
   # resolver (rj_verdict_modes); a lesson never learns from a cowboy sprint.
   . "$SELF/lib/review-level.sh" 2>/dev/null || true
@@ -250,26 +252,32 @@ lp_body() {
 
 # lp_edit <target> <category> <draft-json> <in-file> <out-file>: the prompt
 # file with the lesson in it. rc 1 when the plan-contract anchor is missing.
+# The input is the render or its §10 fragment (BH-10696): a fragment has no
+# `## 11.`, so with no `- docs/OPERATING` bullet the lesson goes at the end of
+# the input, with the same blank line after it. The render always has `## 11.`,
+# so that branch never runs on it.
 lp_edit() {
   local target="$1" cat="$2" d="$3" in="$4" out="$5" line n title
   if [ "$target" = plan-lesson ]; then
     line="- $(jq -r '.text' <<<"$d" | tr '\n' ' ' | sed -E 's/ +$//') (lesson-propose: $cat)"
-    # Above the last §10 bullet that starts `- docs/OPERATING`; else above `## 11.`.
+    # Above the last §10 bullet that starts `- docs/OPERATING`; else above `## 11.`;
+    # else, when the input holds `## 10.`, at its end.
     # ENVIRON, never -v: awk -v reads backslash escapes in the model text.
     LP_LINE="$line" awk '
       BEGIN { L = ENVIRON["LP_LINE"] }
       { a[NR] = $0 }
-      /^## 10\./ { s = 1; next }
+      /^## 10\./ { s = 1; h10 = 1; next }
       /^## / && s { s = 0 }
       s && /^- docs\/OPERATING/ { anchor = NR }
       /^## 11\./ && !h11 { h11 = NR }
       END {
         at = anchor ? anchor : h11
-        if (!at) exit 1
+        if (!at && !h10) exit 1
         for (i = 1; i <= NR; i++) {
           if (i == at) { print L; if (!anchor) print "" }
           print a[i]
         }
+        if (!at) { print L; print "" }
       }' "$in" > "$out"
     return
   fi
@@ -281,13 +289,52 @@ lp_edit() {
   } > "$out"
 }
 
+# lp_frag <target> <category> <draft> <dir>: the fragment half of a split
+# prompt file (BH-10696), from the listing $TMPD/frag-list.json. Writes
+# $TMPD/frag.new and sets LP_FPATH. A builder-rule is a NEW fragment
+# `applies: always` + exactly the bytes lp_edit appended to the render; a
+# plan-lesson is the §10 fragment (`NNNN-10-*`) through the same lp_edit, and
+# the pair must equal the render edit (sp2_check_pair). rc 1 sets DELIVER_STEP.
+lp_frag() {
+  local target="$1" cat="$2" d="$3" dir="$4" name size
+  LP_FPATH=""
+  if [ "$target" = builder-rule ]; then
+    name=$(sp2_next_name "$TMPD/frag-list.json" "lesson-$cat") || { DELIVER_STEP="fragments (no fragment number left in $dir)"; return 1; }
+    size=$(wc -c < "$TMPD/orig")
+    if ! cmp -s -n "$size" "$TMPD/orig" "$TMPD/new"; then DELIVER_STEP=fragment-pair; return 1; fi
+    { printf 'applies: always\n'; tail -c +"$((size + 1))" "$TMPD/new"; } > "$TMPD/frag.new" || { DELIVER_STEP="fragments (write)"; return 1; }
+  else
+    name=$(sp2_frag_by_slug "$TMPD/frag-list.json" '^[0-9]{4}-10-') || { DELIVER_STEP="fragments (no single §10 fragment in $dir)"; return 1; }
+    if ! lp_contents "$dir/$name" "$TMPD/frag.orig"; then DELIVER_STEP="fragments ($name: $(why))"; return 1; fi
+    if ! lp_edit "$target" "$cat" "$d" "$TMPD/frag.orig" "$TMPD/frag.new"; then DELIVER_STEP=fragment-pair; return 1; fi
+    tail -n +2 "$TMPD/frag.orig" > "$TMPD/frag.ob"; tail -n +2 "$TMPD/frag.new" > "$TMPD/frag.nb"
+    if [ "$(head -n1 "$TMPD/frag.orig")" != "$(head -n1 "$TMPD/frag.new")" ] \
+       || ! sp2_check_pair "$TMPD/orig" "$TMPD/frag.ob" "$TMPD/frag.nb" "$TMPD/new"; then
+      DELIVER_STEP=fragment-pair; return 1
+    fi
+  fi
+  LP_FPATH="$dir/$name"
+}
+
 # lp_open_pr <category> <trigger> <draft> <fp> <path>: the REST-only PR. Sets
 # DELIVER_STEP on failure, DELIVER_NUM / DELIVER_URL on a 201.
+# A split target (BH-10696: the listing of <path minus .md>.d at BASE answers
+# 200) gets two PUTs on the branch, the fragment first and then the render, and
+# the PR only after both; a 404 is the old one-file path; any other answer
+# fails the delivery (DELIVER_STEP=fragments), so the next tick retries.
 lp_open_pr() {
-  local cat="$1" tr="$2" d="$3" fp="$4" path="$5" br head bsha url rc
+  local cat="$1" tr="$2" d="$3" fp="$4" path="$5" br head bsha fsha url rc target lrc=0
   br="harness/lesson-$cat-${fp:0:8}"
+  target=$(jq -r .target <<<"$d")
   if ! lp_contents "$path" "$TMPD/orig"; then DELIVER_STEP="contents-read ($(why))"; return 1; fi
-  if ! lp_edit "$(jq -r .target <<<"$d")" "$cat" "$d" "$TMPD/orig" "$TMPD/new"; then DELIVER_STEP=anchor; return 2; fi
+  if ! lp_edit "$target" "$cat" "$d" "$TMPD/orig" "$TMPD/new"; then DELIVER_STEP=anchor; return 2; fi
+  LP_FPATH=""; SP2_WHY=""
+  sp2_listing "${path%.md}.d" "$BASE" "$TMPD/frag-list.json" || lrc=$?
+  case "$lrc" in
+    0) lp_frag "$target" "$cat" "$d" "${path%.md}.d" || return 1 ;;
+    3) ;;
+    *) DELIVER_STEP="fragments (${SP2_WHY:-no split-pair lib})"; return 1 ;;
+  esac
   rest "$TMPD/head.json" GET "repos/$REPO/git/ref/heads/$BASE"
   if [ "$RC" != 0 ] || ! head=$(jq -er '.object.sha' "$TMPD/head.json" 2>/dev/null); then DELIVER_STEP="head ($(why))"; return 1; fi
   jq -nc --arg r "refs/heads/$br" --arg s "$head" '{ref:$r, sha:$s}' > "$TMPD/ref.in"
@@ -300,6 +347,20 @@ lp_open_pr() {
   fi
   rest "$TMPD/blob.json" GET "repos/$REPO/contents/$path?ref=$br"
   if [ "$RC" != 0 ] || ! bsha=$(jq -er '.sha' "$TMPD/blob.json" 2>/dev/null); then DELIVER_STEP="contents-branch ($(why))"; return 1; fi
+  if [ -n "$LP_FPATH" ]; then
+    # The fragment on the branch: 404 is a new file (no sha); a retry finds it.
+    fsha=""
+    rest "$TMPD/fblob.json" GET "repos/$REPO/contents/$LP_FPATH?ref=$br"
+    case "$RC" in
+      0) fsha=$(jq -er '.sha' "$TMPD/fblob.json" 2>/dev/null) || { DELIVER_STEP="contents-branch ($LP_FPATH: no sha)"; return 1; } ;;
+      44) ;;
+      *) DELIVER_STEP="contents-branch ($LP_FPATH: $(why))"; return 1 ;;
+    esac
+    jq -nc --arg m "lesson-propose: $(jq -r .title <<<"$d") ($cat), fragment" --arg c "$(base64 -w0 < "$TMPD/frag.new")" --arg s "$fsha" --arg b "$br" \
+      '{message:$m, content:$c, branch:$b} + (if $s == "" then {} else {sha:$s} end)' > "$TMPD/fput.in"
+    rest "$TMPD/fput.out" PUT "repos/$REPO/contents/$LP_FPATH" --input "$TMPD/fput.in"
+    if [ "$RC" != 0 ]; then DELIVER_STEP="contents-fragment ($(why))"; return 1; fi
+  fi
   jq -nc --arg m "lesson-propose: $(jq -r .title <<<"$d") ($cat)" --arg c "$(base64 -w0 < "$TMPD/new")" --arg s "$bsha" --arg b "$br" \
     '{message:$m, content:$c, sha:$s, branch:$b}' > "$TMPD/put.in"
   rest "$TMPD/put.out" PUT "repos/$REPO/contents/$path" --input "$TMPD/put.in"

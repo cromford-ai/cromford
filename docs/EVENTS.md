@@ -1020,3 +1020,7 @@ makes the decision.
 
 `pr` (opened, reopened, ready_for_review, synchronize) → `bin/lib/wake-class-pr-lead.sh` on the owning box → `lcw_ring lead-review` → the next drain → `bin/lead-review.sh tick`. On by default (`wc_pr_lead_default_on`). Kill: `lead_review.event_wake.enabled=0`, `flags/lead-chain-wake-off`, `flags/wake-lanes-off`. The `*/15` cron stays the backstop. Detail: [`notes/2026-11-14-BH-9582-pr-lead-wake-class.md`](notes/2026-11-14-BH-9582-pr-lead-wake-class.md).
 
+### 9.4 `event-starts`, start records and the per-project switch (BH-10421)
+
+`pr` closed → `bin/fly-pool-tick.sh` (once per drain); `pr` review submitted → `BR_ONLY_PR=<repo>#<n> bin/blocked-resolver.sh <project>` (at most `WAKE_REVIEW_RESOLVER_MAX` per drain). Hub only, `bin/lib/wake-class-event-starts.sh`, armed by `wake-lanes-event-starts` (off by default; arm it with the §9.1 steps). The row `lane.wake-loop.<project>.wake_event_starts=0` holds that project's wake rows (acked, no lane); cron still runs. The starts of the lanes in the `LANE_STARTS_LANES` knob and of each lane with a `catalog/lane-wakes.d` file are recorded as event or timer in `lane_starts` (`bin/lib/lane-starts.sh`); `bin/lane-starts-report.sh` writes the daily event share. `POST /webhooks/board` turns a signed in-app board change into an `issue` wake. Detail: [`notes/2026-11-27-BH-10421-event-starts.md`](notes/2026-11-27-BH-10421-event-starts.md).
+

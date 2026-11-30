@@ -1,0 +1,72 @@
+{
+  "id": "post-merge-sweeps",
+  "name": "Post-merge sweeps (closeout, builds, stale reviews)",
+  "scope": "hub",
+  "script": "bin/post-merge-sweeps.sh",
+  "cadence": "41 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-post-merge-sweeps",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "POST_MERGE_SWEEPS_BUILDS",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": "flag",
+      "zero_means": "off",
+      "required": false,
+      "read_in": "bin/post-merge-sweeps.sh",
+      "note": "BH-10702: the kill flag of the builds sweep. 1 = each hourly tick runs bin/builds-merged-sweep.sh --apply in acting mode (a builds row that says merged for a PR closed unmerged is corrected). Read in pms_flag; a value other than 0 or 1 reads as 1 and logs one line. Fallback 1. 0 = off: that sweep is not run and the log says `builds killed`."
+    },
+    {
+      "env": "POST_MERGE_SWEEPS_CLOSEOUT",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": "flag",
+      "zero_means": "off",
+      "required": false,
+      "read_in": "bin/post-merge-sweeps.sh",
+      "note": "BH-10702: the kill flag of the closeout sweep. 1 = each hourly tick runs bin/merged-build-closeout.sh --apply in acting mode (an open ai-build issue whose PR merged is closed; a close that failed is retried the next hour, with no hub build record). Read in pms_flag; a value other than 0 or 1 reads as 1 and logs one line. Fallback 1. 0 = off: that sweep is not run and the log says `closeout killed`."
+    },
+    {
+      "env": "POST_MERGE_SWEEPS_STALE_REVIEW",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": "flag",
+      "zero_means": "off",
+      "required": false,
+      "read_in": "bin/post-merge-sweeps.sh",
+      "note": "BH-10702: the kill flag of the stale-review sweep. 1 = each hourly tick runs bin/lead-stale-review-sweep.sh over each distinct fleet repo in acting mode (the lead lane's own stale BLOCK reviews are dismissed; a person's review is never touched). Read in pms_flag; a value other than 0 or 1 reads as 1 and logs one line. Fallback 1. 0 = off: that sweep is not run and the log says `stale-review killed`."
+    },
+    {
+      "env": "POST_MERGE_SWEEPS_TIMEOUT_S",
+      "type": "int",
+      "default": 900,
+      "min": 60,
+      "max": 3300,
+      "unit": "seconds",
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/post-merge-sweeps.sh",
+      "note": "BH-10702: the wall-clock limit of one sweep. timeout stops a sweep past it (rc 124, the log line says timeout, one alert id post-merge-sweeps-<kind>). 3 serial sweeps x 900 s stay inside the 1-hour cadence. A value that is not a positive integer reads as the fallback 900."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/post-merge-sweeps.log"
+  }
+}

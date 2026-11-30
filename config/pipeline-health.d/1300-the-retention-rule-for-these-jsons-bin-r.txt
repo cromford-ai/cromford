@@ -17,6 +17,11 @@ for P in $PROJECTS; do
   [ "${STREAK:-0}" -ge 8 ] && alert 10800 "tickloop:$P" \
     "$P: 8 consecutive zero-action paid ticks on a work-pending gate — a session keeps re-concluding nothing; check what it thinks it is waiting for (this is the \$0.40x200 pattern)"
 done
+# BH-10452: a call-guard refusal with ready work pending (bin/lib/ph-cg-pending.sh).
+for _P in "$(dirname "$0")/lib/ph-cg-pending.sh" "$H/bin/lib/ph-cg-pending.sh"; do
+  # shellcheck source=bin/lib/ph-cg-pending.sh
+  [ -r "$_P" ] && { . "$_P"; break; }
+done
 fi # PH_ALL
 
 if ph_on stalepr; then
@@ -53,17 +58,3 @@ else
   # The marker is resolved under the ACTIVE lock in the epilogue (BH-6616).
   [ -n "${FIRED:-}" ] && echo "+^stalepr:" >> "$FIRED"
 fi
-# <<< stalepr detector
-fi # ph_on stalepr
-
-if ph_fleet; then
-# ── 12. Sweep should have landed: a CLEAN, Fable-approved PR the sweep never merged
-# (2026-09-12, the 10-hour project-5 loss). Six APPROVE'd PRs sat open and
-# mergeable for days; bin/merge-sweep.sh skipped every one of them silently
-# because its token could not see the repo, and nothing detected "approved +
-# CLEAN + still open" as a state. Enumerated exactly like the sweep (build dirs
-# with a PR_CREATED RESULT), verdict from the same lookup order (jobs ledger,
-# then the record's review.md), state from gh on whichever token can see the
-# repo. GitHub has no "mergeable since", so first-seen-CLEAN is written down per
-# (PR, head) and the alert fires once that stamp is 30 minutes old.
-#

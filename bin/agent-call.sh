@@ -582,6 +582,23 @@ command -v project_account_exports   >/dev/null 2>&1 || project_account_exports(
 command -v project_account_live_matches >/dev/null 2>&1 || project_account_live_matches() { [ "$(auth_account_for_fp "$(auth_fp_for_runner claude 2>/dev/null)" 2>/dev/null)" = "$1" ]; }
 command -v project_account_alert_unavailable >/dev/null 2>&1 || project_account_alert_unavailable() { :; }
 command -v project_account_alert_resolve     >/dev/null 2>&1 || project_account_alert_resolve()     { :; }
+# THE CLI END REASON AND THE HEADROOM PRE-FLIGHT (BH-10764). cer_note puts the
+# claude CLI's own end reason on a non-zero row's note (`end=`); ehp_check
+# refuses a pinned own-account execute call when its meter says the dollars
+# are gone. A box whose sync has not landed them records no reason and runs
+# every call, as before.
+# shellcheck source=bin/lib/cli-end-reason.sh
+if   [ -r "$(dirname "$0")/lib/cli-end-reason.sh" ]; then . "$(dirname "$0")/lib/cli-end-reason.sh"
+elif [ -r "$HARNESS/bin/lib/cli-end-reason.sh" ];    then . "$HARNESS/bin/lib/cli-end-reason.sh"; fi
+command -v cer_note >/dev/null 2>&1 || cer_note() { :; }
+command -v cer_success_rc1 >/dev/null 2>&1 || cer_success_rc1() { return 1; }
+command -v cer_rc1_as_finished_on >/dev/null 2>&1 || cer_rc1_as_finished_on() { return 1; }
+# shellcheck source=bin/lib/exec-headroom.sh
+if   [ -r "$(dirname "$0")/lib/exec-headroom.sh" ]; then . "$(dirname "$0")/lib/exec-headroom.sh"
+elif [ -r "$HARNESS/bin/lib/exec-headroom.sh" ];    then . "$HARNESS/bin/lib/exec-headroom.sh"; fi
+command -v ehp_check >/dev/null 2>&1 || ehp_check() { return 0; }
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply cli-end-reason; } || true
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply exec-headroom; } || true
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply project-account; } || true
 # HOW A PROJECT PAYS FOR CLAUDE (BH-9334, BH-9676): the settings row
 # claude_auth.<project> is `oauth` (the default) or `api-key`. Same settings
@@ -2443,6 +2460,9 @@ ac_cost_row_write() {
   # pricer's own token, so the note's 200-char cut can only ever lose this one.
   local _RQ; _RQ=$(cost_row_model_note "$rmodel" "$MODEL")
   [ -n "$_RQ" ] && _ROW_NOTE="${_ROW_NOTE:+$_ROW_NOTE;}$_RQ"
+  # The CLI end reason (BH-10764) goes LAST, so a reader takes everything after
+  # `end=` (GET /api/metrics/rc-spend). Set only by the claude branch.
+  [ -n "${CLI_END_NOTE:-}" ] && _ROW_NOTE="${_ROW_NOTE:+$_ROW_NOTE;}$CLI_END_NOTE"
   ROW="$(date -u '+%Y-%m-%dT%H:%M:%SZ'),$(hostname),$PROJECT,$STAGE,$runner,$rmodel,$RC,$((T1-T0)),$IN,$OUTT,$CR,$CW,$USD,$BMODE,$AUTH_FP,$AUTH_ACCT,$(cost_csv_field "$SESSION_ID"),$ROW_SRC,$R_USD,$(COST_RUN_ID="$_RUNID" AGENT_CALL_TICKET="${ROW_TICKET:-}" AGENT_CALL_PR="${ROW_PR:-}" cost_row_tags),$(cost_csv_field "$_ROW_NOTE"),$(cost_row_lane),$(COST_GUARD_FP="${ROW_FP:-}" cost_row_guard_fp)"
   # FAIL LOUD, NOT SOFT (BH-406). A call that returned SUCCESS and reported no
   # usage at all is real money the ledger cannot see, and until now the only
@@ -2600,7 +2620,7 @@ ac_advisor_row_write() {
   # it was netted of them and this row carries exactly that share (split).
   [ "${ADV_ENV_MODE:-}" = skip ] && return 0
   local _TCB _TCL _trc=3 _TCM _TCN _TCF _TCU
-  local STAGE="$STAGE-advisor" rmodel="" IN="" OUTT="" CR="" CW="" USD="" ROW_SRC=none R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN="" CLIFF_ROUTE_NOTE="advisor"
+  local STAGE="$STAGE-advisor" rmodel="" IN="" OUTT="" CR="" CW="" USD="" ROW_SRC=none R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN="" CLIFF_ROUTE_NOTE="advisor" CLI_END_NOTE=""
   if [ "${ADV_ENV_MODE:-}" = split ]; then
     IFS='|' read -r IN OUTT CR CW USD rmodel <<<"$ADV_ENV_LINE"
     R_USD="$USD"; ROW_SRC=result-modelusage
@@ -2654,7 +2674,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # transcript path is known even when the run dies; ROW_SRC says where the
   # numbers on the row came from; R_* keep the CLI envelope's own reading so
   # the two stay comparable instead of one silently replacing the other.
-  local SESSION_ID="" ROW_SRC=none R_IN="" R_OUT="" R_CR="" R_CW="" R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN=""
+  local SESSION_ID="" ROW_SRC=none R_IN="" R_OUT="" R_CR="" R_CW="" R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN="" CLI_END_NOTE=""
   T0=$(date +%s); RC=1; ADV_ATTEMPT=""; ADV_USD=""; ADV_ENV_MODE=""; ADV_ENV_LINE=""
   # THE ACCOUNT SIDECAR IS THIS ATTEMPT'S, NEVER THE LAST ONE'S (BH-1090
   # review). $OUT is keyed on (PR, head) by the merge conductor, so a re-spawn
@@ -2843,6 +2863,14 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ'),$PROJECT,$STAGE,$MODEL,$_pin,pinned_unavailable" >> "$HARNESS/logs/account-routing.log"
       project_account_alert_unavailable "$PROJECT" "$_pin" agent-call
       [ -z "${ANY_RAN:-}" ] && printf 'AGENT_CALL_NO_HEADROOM pinned account %s has no token on this box\n' "$_pin" > "$OUT" 2>/dev/null
+      RC=76
+      return 76
+    fi
+    local _ehr=""
+    if ! _ehr=$(ehp_check "$PROJECT" "$STAGE" "$_pin"); then
+      echo "$(STAMP) [$PROJECT] $STAGE claude: headroom pre-flight refused pinned account $_pin (${_ehr:-no reason}), descending without a call" >> "$HARNESS/logs/failovers.log"
+      echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ'),$PROJECT,$STAGE,$MODEL,$_pin,headroom_preflight" >> "$HARNESS/logs/account-routing.log"
+      [ -z "${ANY_RAN:-}" ] && printf 'AGENT_CALL_NO_HEADROOM %s\n' "${_ehr:-pinned account $_pin has no dollar headroom}" > "$OUT" 2>/dev/null
       RC=76
       return 76
     fi
@@ -3369,6 +3397,13 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         else
           cat "$OUT.json" "$OUT.err" > "$OUT" 2>/dev/null
         fi
+        # The CLI's own end reason for a non-zero exit (BH-10764): it rides the
+        # row note as `end=`, and the rc stays the CLI's rc.
+        CLI_END_NOTE=""
+        if [ "$RC" -ne 0 ]; then
+          CLI_END_NOTE=$(cer_note "$OUT.json" "$OUT.err" "$RC")
+          [ -n "$CLI_END_NOTE" ] && echo "$(STAMP) [$PROJECT] $STAGE claude: rc $RC $CLI_END_NOTE" >> "$HARNESS/logs/failovers.log"
+        fi
         # THE ADVISOR IS FAIL-OPEN (BH-3491). A CLI that refuses --advisor at
         # launch (old CLI, a pairing or allowlist it rejects, no Fable consent)
         # ran no API turn and billed nothing, so the same model runs again at
@@ -3433,6 +3468,15 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
             "$STAGE" "$PROJECT" "$_TW" >> "$OUT"
           echo "$(STAMP) [$PROJECT] $STAGE claude: $cm stopped by the build tripwire ($_TW) — policy stop, no model escalation and no vendor failover" >> "$HARNESS/logs/failovers.log"
           break
+        fi
+        # A FINISHED SESSION IS NOT A FAILED CALL (BH-10764 T3). The CLI exited
+        # 1 but its envelope says success, is_error false, with a result: the
+        # session did its work. Routed as a failure, the next model family
+        # re-bought it ($481/week on project-3 and project-2). The raw rc
+        # stays on the row note as cli_rc=1. Knob CLI_RC1_AS_FINISHED.
+        if cer_rc1_as_finished_on && cer_success_rc1 "$OUT.json" "$RC"; then
+          CLI_END_NOTE="cli_rc=1;${CLI_END_NOTE}"; RC=0
+          echo "$(STAMP) [$PROJECT] $STAGE claude: $cm exited 1 with a success envelope — recorded as finished (cli_rc=1), no model escalation" >> "$HARNESS/logs/failovers.log"
         fi
         if [ "$RC" -eq 0 ]; then
           # A fable success after (or during) a cooldown clears it — credits are back.

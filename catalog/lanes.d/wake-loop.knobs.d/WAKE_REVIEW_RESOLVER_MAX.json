@@ -1,0 +1,12 @@
+{
+  "env": "WAKE_REVIEW_RESOLVER_MAX",
+  "read_in": "bin/lib/wake-class-event-starts.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 50,
+  "unit": "launches",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-10421: settings row lane.wake-loop.wake_review_resolver_max. The most one-PR blocked-resolver runs (BR_ONLY_PR) that the event-starts wake class starts in one drain for submitted reviews. A review over the cap gets one held line, and the resolver's own cron covers it. 0 = no resolver starts from a review. A value that is not a number is 3. Read by wc_event_starts_dispatch as ${WAKE_REVIEW_RESOLVER_MAX:-3}."
+}

@@ -21,7 +21,9 @@
     "## App signals: Sentry and PostHog per project (BH-9799)",
     "## Schema and hot files (BH-9925)",
     "## Navigation registry (BH-10233)",
-    "## Repair runs only the tied tests (BH-10204)"
+    "## Repair runs only the tied tests (BH-10204)",
+    "## Queue-solo (BH-10643)",
+    "## Never edit a rendered file (BH-11027)"
   ],
   "watcher": [],
   "plan": [

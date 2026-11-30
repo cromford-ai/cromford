@@ -1,0 +1,12 @@
+{
+  "env": "CG_HEALTH_TTL_S",
+  "read_in": "bin/lib/cg-pending.sh",
+  "type": "int",
+  "default": 60,
+  "min": 0,
+  "unit": "seconds",
+  "zero_means": "read every call",
+  "required": false,
+  "settable": true,
+  "note": "BH-10452: seconds the box health vector (GET /api/box-read-failures) is cached in state/box-health.json. Read as ${CG_HEALTH_TTL_S:-60}. Row lib.call-guard.cg_health_ttl_s (seeded 60)."
+}

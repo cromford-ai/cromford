@@ -82,7 +82,7 @@ _tp_put() {
 triage_park_on_refusal() {
   local h="${1:-}" p="${2:-}" k="${3:-}" fp="${4:-}" mark="${5:-}" cg row r paid max ih now body mk
   [ -n "$h" ] && [ -n "$p" ] && [ -n "$k" ] || return 0
-  case "$k$fp" in *[!A-Za-z0-9._-]*) return 0 ;; esac
+  case "$k$fp" in *[!A-Za-z0-9._:-]*) return 0 ;; esac
   _tp_knobs "$p"
   [ "$_TP_AFTER" -gt 0 ] && [ -n "$fp" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0

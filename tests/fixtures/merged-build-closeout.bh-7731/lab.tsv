@@ -20,3 +20,5 @@
 316	LB-316: d8	3018	LB-316: open child	ticket/lb-316	2026-10-20T06:00:00Z	Closes #316	code	child:900
 317	LB-317: d9	3019	LB-317: timeline down	ticket/lb-317	2026-10-20T06:00:00Z	Closes #317	code	broken
 319	no key in this title	-	-	-	-	-	-	none
+320	LB-320: r1	3020	LB-320: reverted	ticket/lb-320	2026-10-20T06:00:00Z	Closes #320	code	reopened:2026-10-21T09:00:00Z
+321	LB-321: r1b	3021	LB-321: reopened before	ticket/lb-321	2026-10-20T06:00:00Z	Closes #321	code	reopened:2026-10-19T09:00:00Z

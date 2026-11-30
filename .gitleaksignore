@@ -35,8 +35,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -54,6 +54,7 @@ tests/box-watch-lever.bh-10231-test.sh:generic-api-key:63
 tests/box-watch.bh-10231-test.sh:generic-api-key:146
 tests/br-pool-fixround-fetch.bh-8458-test.sh:github-pat:137
 tests/builds-retention-settled.bh-7931-test.sh:generic-api-key:286
+tests/call-guard-pending.bh-10452-test.sh:generic-api-key:53
 tests/ci-durations-missing-row.bh-5653-test.sh:curl-auth-header:68
 tests/ci-local.bh-6897-test.sh:generic-api-key:156
 tests/claude-cli-pin.bh-9911-test.sh:generic-api-key:49
@@ -111,6 +112,7 @@ tests/gh-budget-report-served.bh-8066-test.sh:generic-api-key:103
 tests/gh-cache-event-valid.bh-9451-test.sh:generic-api-key:38
 tests/gh-cache-prr-stamp.bh-10460-test.sh:generic-api-key:42
 tests/gh-default-auth-lanes-test.sh:generic-api-key:272
+tests/gh-page-reads.bh-10467-test.sh:generic-api-key:50
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:43
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:464
 tests/gh-token-live-test.sh:generic-api-key:26
@@ -189,6 +191,7 @@ tests/pool-tick-gate-counts.bh-9258-test.sh:generic-api-key:50
 tests/pool-tick-gate-counts.bh-9258-test.sh:generic-api-key:60
 tests/pool-tick-summary.bh-7709-test.sh:generic-api-key:71
 tests/pool-tick-summary.bh-7709-test.sh:generic-api-key:76
+tests/post-merge-sweeps.bh-10702-test.sh:generic-api-key:72
 tests/prebuild-repro-self-comment.bh-2133-test.sh:generic-api-key:43
 tests/prebuild-repro-skip.bh-2040-test.sh:generic-api-key:31
 tests/prebuild-repro-stop.bh-2043-test.sh:generic-api-key:32
@@ -250,6 +253,7 @@ worker/jobs/test/box-ssh.bh-7710.test.js:generic-api-key:14
 worker/jobs/test/br-attempts-indexes.bh-7801.test.js:generic-api-key:12
 worker/jobs/test/br-attempts.bh-7801.test.js:generic-api-key:17
 worker/jobs/test/break-it-daily.bh-10593.test.js:generic-api-key:23
+worker/jobs/test/cg-pending.bh-10452.test.js:generic-api-key:20
 worker/jobs/test/claude-cli-smoke.bh-9911.test.js:generic-api-key:23
 worker/jobs/test/conductor-state.bh-4156.test.js:generic-api-key:16
 worker/jobs/test/cost-breakdown-per-run-explain.bh-10694.test.js:generic-api-key:18
@@ -314,7 +318,7 @@ worker/jobs/test/retention-agent-call-ledger.bh-9064.test.js:generic-api-key:13
 worker/jobs/test/review-counts.bh-9154.test.js:generic-api-key:30
 worker/jobs/test/review-tiers.bh-6969.test.js:generic-api-key:25
 worker/jobs/test/route-keyed.bh-5788.test.js:generic-api-key:130
-worker/jobs/test/route-registry.bh-4607.test.js:generic-api-key:161
+worker/jobs/test/route-registry.bh-4607.test.js:generic-api-key:166
 worker/jobs/test/routes/cost-breakdown-per-run.bh-10694.test.js:generic-api-key:15
 worker/jobs/test/routes/cost.test.js:generic-api-key:136
 worker/jobs/test/scheduler-ready.bh-6979.test.js:generic-api-key:19

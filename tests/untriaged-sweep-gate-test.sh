@@ -36,10 +36,27 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
 H="$T/h"
 mkdir -p "$H/bin/lib" "$H/env" "$H/flags" "$H/logs" "$H/state" "$H/catalog" "$T/shim"
-cp "$DIR/bin/untriaged-sweep.sh" "$H/bin/"          # the SHIPPED bytes, unedited
-cp "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/untriaged-board-read.sh" "$H/bin/lib/"
+# the SHIPPED bytes, unedited, with every lib they source, and the registry
+# reader the board list comes from (BH-10837)
+scratch_install_closure bin/untriaged-sweep.sh "$H" >/dev/null || bad "setup: cannot install the sweep closure"
+cp "$DIR/bin/fleet-conf.sh" "$H/bin/"
 cp "$(rendered_registry)" "$H/catalog/lanes.json"
-chmod +x "$H/bin/untriaged-sweep.sh"
+chmod +x "$H/bin/untriaged-sweep.sh" "$H/bin/fleet-conf.sh"
+# The four boards, from a fixture registry: a row and the two env-name fields each.
+cat > "$H/fleet.conf" <<'E'
+project-1   org/m https://m.example /api/board 1 box-1
+project-2 org/t https://t.example /api/board 2 box-1
+project-3       org/o https://o.example /api/feature-board 3 box-1
+project-4       org/c https://c.example /api/accounting/requests-board 4 box-1
+# @project-field project-1 board_base_env PROJECT_1_API_BASE
+# @project-field project-1 board_token_env PROJECT_1_INTERNAL_API_TOKEN
+# @project-field project-2 board_base_env PROJECT_2_APP_BASE
+# @project-field project-2 board_token_env PROJECT_2_INTERNAL_API_TOKEN
+# @project-field project-3 board_base_env PROJECT_3_APP_BASE
+# @project-field project-3 board_token_env PROJECT_3_INTERNAL_API_TOKEN
+# @project-field project-4 board_base_env PROJECT_4_API_BASE
+# @project-field project-4 board_token_env PROJECT_4_INTERNAL_API_TOKEN
+E
 
 cat > "$H/env/global.env" <<'E'
 JOBS_BOX=probe-box
@@ -82,6 +99,7 @@ run() { # run -> rc of the shipped lane, with the logs reset
   scratch_rm "$H/state/lane-gate" >/dev/null 2>&1
   scratch_rm "$H/logs/lane-gate.log" >/dev/null 2>&1
   env PATH="$T/shim:$PATH" HARNESS="$H" CURLLOG="$CURLLOG" BEATLOG="$BEATLOG" \
+      FLEET_CONF="$H/fleet.conf" REGISTRY_SOURCE=file \
       bash "$H/bin/untriaged-sweep.sh" >/dev/null 2>&1
 }
 hosts() { sed -E 's#^(https?://[^/]+).*#\1#' "$CURLLOG" 2>/dev/null | sort -u | tr '\n' ' '; }

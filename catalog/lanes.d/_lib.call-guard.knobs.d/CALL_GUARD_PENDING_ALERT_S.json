@@ -1,0 +1,12 @@
+{
+  "env": "CALL_GUARD_PENDING_ALERT_S",
+  "read_in": "bin/lib/cg-pending.sh",
+  "type": "int",
+  "default": 3600,
+  "min": 60,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-10452: at most one call-guard-pending:<project> alert per this many seconds (stamp state/cg-pending/<project>.alerted). Read as ${CALL_GUARD_PENDING_ALERT_S:-3600}. Row lib.call-guard.call_guard_pending_alert_s (seeded 3600)."
+}

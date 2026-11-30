@@ -93,6 +93,7 @@ import { routes as webhooks } from "./routes/webhooks.js";
 import { routes as suiteResults } from "./routes/suite-results.js";
 import { routes as ciDurations } from "./routes/ci-durations.js";
 import { routes as ciTestTiers } from "./routes/ci-test-tiers.js";
+import { routes as boardWebhooks } from "./routes/board-webhooks.js";
 import { routes as hostedBoard } from "./routes/hosted-board.js";
 
 // The names this module has always exported. They live in ./lib/core.js now;
@@ -125,8 +126,10 @@ export { alertDecision } from "./routes/alerts.js";
 // two ci-test-tiers routes (BH-5653 C1); their PUT takes HARNESS_SECRET only.
 // The three suite-ledger routes (BH-5366) each make their own credential check
 // before they read anything. So do the hosted-board routes (BH-8918), with a
-// hosted_board_tokens row; HARNESS_SECRET opens none of them.
-export const OPEN_ROUTES = [...webhooks, ...ciDurations, ...ciTestTiers, ...suiteResults, ...hostedBoard];
+// hosted_board_tokens row; HARNESS_SECRET opens none of them. The in-app
+// board receiver `* /webhooks/board` (BH-10421) checks its own HMAC
+// (BOARD_WEBHOOK_SECRET), like the three tracker webhooks.
+export const OPEN_ROUTES = [...webhooks, ...ciDurations, ...ciTestTiers, ...suiteResults, ...boardWebhooks, ...hostedBoard];
 
 // Every other route: the gated families, in test/route-table.d fragment order.
 // "#routes" builds the table (see HOW A REQUEST FINDS ITS HANDLER above).

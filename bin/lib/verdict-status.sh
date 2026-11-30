@@ -60,6 +60,12 @@
 # file, 75 unreadable); vs_app_name prints the slug of the App that mints
 # here (GET /app, through bin/gh-token.sh --app-slug).
 #
+# After each 2xx publish, vs_publish calls _vs_after_success: when
+# bin/lib/lead-stale-review.sh is loaded, a harness-verdict success also
+# dismisses the lead lane's own CHANGES_REQUESTED reviews on older heads
+# (lsr_after_publish). The rc, stdout, stderr and GH_REST_STATUS of
+# vs_publish do not change.
+#
 # vs_lead_desc <verdict-row-json> <desc> (BH-5352) prefixes the description of a
 # row a participant machine wrote (auth=participant) with `lead review by <name>: `.
 #
@@ -242,6 +248,19 @@ _vs_retry_max() {
   echo $((10#$v))
 }
 
+# _vs_after_success <slug> <sha> <state> <ctx> <url> — the post-publish hook
+#   (BH-10644): lsr_after_publish (bin/lib/lead-stale-review.sh) when it is
+#   loaded. Runs only after a 2xx answer. Writes nothing to stdout or stderr,
+#   keeps GH_REST_STATUS as the publish left it, and is always rc 0, so
+#   vs_publish's rc and output are the same as without it.
+_vs_after_success() {
+  command -v lsr_after_publish >/dev/null 2>&1 || return 0
+  local st="${GH_REST_STATUS:-}"
+  lsr_after_publish "$@" >/dev/null 2>&1 || true
+  GH_REST_STATUS="$st"
+  return 0
+}
+
 vs_publish() {
   local slug="${1:-}" sha="${2:-}" state="${3:-}" desc="${4:-}" url="${5:-}" rc=0
   # Local: gh_auth_for exports into THIS scope, and the caller's identity is
@@ -277,7 +296,7 @@ vs_publish() {
   # ${a[@]+…}: bash < 4.4 (macOS /bin/bash 3.2) calls an empty array unbound under set -u (BH-3565).
   gh_rest POST "repos/$slug/statuses/$sha" ${a[@]+"${a[@]}"} >/dev/null || rc=$?
   case "$rc:${GH_REST_STATUS:-000}" in
-    0:2*) return 0 ;;
+    0:2*) _vs_after_success "$slug" "$sha" "$state" "$(vs_context)" "$url"; return 0 ;;
   esac
   # One retry on a secondary rate limit, only with GitHub's own Retry-After.
   case "${GH_REST_STATUS:-000}:${GH_REST_REASON:-}:${GH_REST_QUOTA_RETRY_AFTER:-}" in
@@ -290,6 +309,7 @@ vs_publish() {
         gh_rest POST "repos/$slug/statuses/$sha" ${a[@]+"${a[@]}"} >/dev/null || rc=$?
         case "$rc:${GH_REST_STATUS:-000}" in
           0:2*) echo "vs_publish: $(vs_context)=$state published on $slug@${sha:0:12} after one retry ($first; Retry-After ${ra}s)" >&2
+                _vs_after_success "$slug" "$sha" "$state" "$(vs_context)" "$url"
                 return 0 ;;
         esac
         msg="; retried once after ${ra}s"

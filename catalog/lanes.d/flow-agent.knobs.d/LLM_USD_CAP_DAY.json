@@ -1,0 +1,12 @@
+{
+  "env": "LLM_USD_CAP_DAY",
+  "type": "float",
+  "default": 0,
+  "min": 0,
+  "max": 10000,
+  "unit": "usd",
+  "zero_means": "unlimited",
+  "read_in": "bin/lib/llm-gate.sh",
+  "note": "BH-9958 (BH-9924.9): dollars the flow-agent lane may spend in the current UTC day on the unknown-cause diagnosis call, summed from D1 cost_rows through GET /api/metrics/llm-spend. A call over the cap is refused before the vendor call and flow_diagnose sends its deterministic fallback.",
+  "settable": true
+}

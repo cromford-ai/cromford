@@ -3868,13 +3868,13 @@ br_queue_red_batch() {
 br_ci_log() {
   local slug="$1" head="$2" num="${3:-}" id out="" qb
   for id in $(br_failed_runs "$slug" "$head"); do
-    out="$out"$'\n'"--- failing run $id of $slug @ ${head:0:8} ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only — the REST equivalent is a zip download
+    out="$out"$'\n'"--- failing run $id of $slug @ ${head:0:8} ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | { if command -v cilh_tap >/dev/null 2>&1; then cilh_tap "$id"; else cat; fi; } | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only — the REST equivalent is a zip download
   done
   if [ -z "$out" ] && [ -n "$num" ]; then
     qb=$(br_queue_red_batch "$slug" "$num")
     case "$qb" in failure\ *|timed_out\ *)
       id=${qb#* }
-      out=$'\n'"--- failing MERGE-QUEUE batch run $id of $slug carrying #$num (the PR's own head runs only the fast checks; its tests ran here) ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only
+      out=$'\n'"--- failing MERGE-QUEUE batch run $id of $slug carrying #$num (the PR's own head runs only the fast checks; its tests ran here) ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | { if command -v cilh_tap >/dev/null 2>&1; then cilh_tap "$id"; else cat; fi; } | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only
     esac
   fi
   printf '%s' "$out"
@@ -5503,7 +5503,7 @@ br_fix_round() {
   local hot=0 slots=0 reserve=0 running=0 directive="" drc=0
   local frcl_w="" frcl_dir="" frtwhy=""
   local mref=main pbase="" nctail=""
-  local cok="" cfail="" clines cbytes cbase cdiff cplan cplan_show cpaths=()
+  local cok="" cfail="" clines cbytes cbase cdiff cplan cplan_show cpaths=() BR_CILH_DIR="" cilh_tag=""
   command -v brlad_ila_no_fix >/dev/null 2>&1 && brlad_ila_no_fix "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" && return 0   # BH-9437: iron-law never gets a fix round
   ck=$(br_cap_key "$p" "$rkey" "$tkey")
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds)
@@ -5838,10 +5838,10 @@ br_fix_round() {
     fi
     # <<< br conflict brief
   fi
-  if [ "$(br_ladder_class "$reason")" = ci-red ]; then
-    cilog=$(br_ci_log "$slug" "$head" "$(mc_num_of_url "$url" 2>/dev/null)")
-    [ -n "$cilog" ] && brief="$brief"$'\n\n'"THE FAILING CI JOBS ON THIS HEAD (tail of each failed job's log):"$'\n'"$cilog"
-  fi
+  if [ "$(br_ladder_class "$reason")" = ci-red ]; then   # >>> ci log handle (BH-9045) — cilh_round in the cilh_ fragment, agent-call stage ci-log-reader; knob off = today's bytes
+    declare -F cilh_round >/dev/null && cilh_round "$p" "$ck" "$slug" "$head" "$url" "$wt" || cilog=$(br_ci_log "$slug" "$head" "$(mc_num_of_url "$url" 2>/dev/null)")
+    [ -z "$cilh_tag" ] && [ -n "$cilog" ] && brief="$brief"$'\n\n'"THE FAILING CI JOBS ON THIS HEAD (tail of each failed job's log):"$'\n'"$cilog"
+  fi   # <<< ci log handle
   command -v brfr_pre >/dev/null 2>&1 && brfr_pre "$p" "$ck" "$rkey" "$reason" "$url" "$slug" "$wt" "${head:-}" "$rec" "$tkey" "$n" && return 0   # BH-9472: a ci-red test that is green here is NOT REPRODUCED, no agent call
   command -v brrv_failed_list >/dev/null 2>&1 && brrv_failed_list "$p" "$ck" "$wt" "${cilog:-}"   # BH-10204: the failed list of the earlier head
   # >>> red checks brief (BH-7241) — mst_red_brief, bin/lib/mc-stuck-timers.sh
@@ -5985,7 +5985,7 @@ $live$brief"
   br_count llm
   brtb_to="$FIX_AGENT_TIMEOUT"; command -v brtb_agent_timeout >/dev/null 2>&1 && brtb_to=$(brtb_agent_timeout "$p" "$ck" "${head:-}")   # BH-10057: a timeout retry gets the larger budget
   # agent-call-tools: the fix agent edits files, runs the suites and commits on the fix branch
-  ( cd "$wt" && env ${gienv[@]+"${gienv[@]}"} AGENT_CALL_ROLE=build.execute.fallback HARNESS="$H" timeout -k 60 "$brtb_to" "$H/bin/agent-call.sh" execute "$p" "$fix_model" \
+  ( cd "$wt" && env ${gienv[@]+"${gienv[@]}"} ${cilh_tag:+AGENT_CALL_ROW_NOTE=$cilh_tag} AGENT_CALL_ROLE=build.execute.fallback HARNESS="$H" timeout -k 60 "$brtb_to" "$H/bin/agent-call.sh" execute "$p" "$fix_model" \
       "$brtb_to" "$ST/$p/$ck.fix-run.txt" "$prompt" ) >>"$LOG" 2>&1 || rc=$?
   [ "$rc" = 0 ] && command -v brvb_mark_agent_done >/dev/null 2>&1 && brvb_mark_agent_done "$p" "$ck" "$lease" "$wt" "${mref:-main}"   # BH-9906: kept before the verification
   fi

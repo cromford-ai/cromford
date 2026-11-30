@@ -1,0 +1,30 @@
+# BH-9595 quota sim: one hour of lane calls after a bucket reset.
+# Source: 970 calls in the 4 min after the 2026-11-11 18:59Z reset (ticket),
+# scaled to 14,550 calls/h, split by the 7-day counted lane mix of
+# bin/gh-budget-report.sh --window 7d on the hub, 2026-11-28 (plan "Measured input").
+# Lanes below 2.5% are other-NN. essential = the seeded gh.lane_budget.<lane>.essential row.
+# lane	essential	calls_per_hour
+merge-conductor	1	1702
+blocked-resolver	1	1339
+pipeline-health	0	1222
+pr-owner-sweep	0	1149
+dequeue-watch	0	1048
+tickets-snapshot-push	0	1019
+stranded-watch	0	888
+unblock	0	858
+review-prs	0	786
+triage-gate	0	218
+run-triage	0	116
+other-01	0	350
+other-02	0	350
+other-03	0	350
+other-04	0	350
+other-05	0	350
+other-06	0	350
+other-07	0	350
+other-08	0	350
+other-09	0	350
+other-10	0	350
+other-11	0	350
+other-12	0	350
+other-13	0	5

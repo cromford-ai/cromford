@@ -1,0 +1,11 @@
+{
+  "env": "GH_LANE_BUDGET",
+  "read_in": "bin/lib/gh-lane-budget.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "the per-lane budget is off: no lane-budget refusal (spend is still counted)",
+  "required": false,
+  "note": "BH-9595. Kill switch of the per-lane GitHub quota budget (glb_on in bin/lib/gh-lane-budget.sh). Env wins over the row lib.gh-budget.gh_lane_budget; 0, off, false or no (any case) = off; no row = on (code fallback 1)."
+}

@@ -1,0 +1,9 @@
+{
+  "env": "LANE_STARTS_LANES",
+  "read_in": "bin/lib/lane-starts.sh",
+  "type": "string",
+  "default": "merge-conductor deploy-train postmerge-qa run-triage fly-pool-tick fly-dispatch blocked-resolver lead-review lead-review-land reconcile-prs check-migration-prs alerts-groom pipeline-health",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10421: settings row lib.lane-starts.lane_starts_lanes. The lanes whose starts the writer records, space or comma separated, besides every lane with a catalog/lane-wakes.d/<lane>.json. The default is the lanes the wake loop can start (about 10,000 rows a day fleet-wide); every gated lane would be about 136,000. The value none turns the writer off. Read by _ls_lanes in bin/lib/lane-starts.sh through lane_knob; code fallback LS_LANES_FALLBACK."
+}

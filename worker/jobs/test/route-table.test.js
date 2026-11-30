@@ -183,7 +183,7 @@ test('an unknown path matches nothing, so the entry point can 404 it', () => {
 
 // The bearer is checked between the open table and the gated one, so a route in
 // the wrong table is a route with the wrong credential.
-test('only the three tracker webhooks, the two ci-durations routes, the two ci-test-tiers routes, the three suite-ledger routes and the ten hosted-board routes are open; each webhook is open to every method', () => {
+test('only the three tracker webhooks, the two ci-durations routes, the two ci-test-tiers routes, the three suite-ledger routes, the board webhook and the ten hosted-board routes are open; each webhook is open to every method', () => {
   // BH-4079 added Jira and Linear beside GitHub; each carries its own HMAC.
   // Sentry/PagerDuty intake is out of scope, so no other /webhooks/* opens.
   // BH-5653: the ci-durations pair carries its own scoped bearer
@@ -196,11 +196,15 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
   // TEST-CHANGE (merge of main into BH-5366): OPEN_ROUTES carries all three sets; every assertion of each side stays.
   // TEST-CHANGE (BH-8918): the hosted Board API's ten rows follow; each route
   // checks its own hosted_board_tokens bearer. Every earlier assertion stays.
+  // TEST-CHANGE (BH-10421): the in-app board receiver `* /webhooks/board` (open
+  // family board-webhooks, its own HMAC) sits after the suite-ledger rows and
+  // before the hosted-board rows (fragment-name order). Every earlier assertion stays.
   const HB = '^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})';
   assert.deepEqual(OPEN_ROUTES.map(sigOf), ['* /webhooks/github', '* /webhooks/jira', '* /webhooks/linear',
     'POST /api/ci/suite-durations', 'GET /api/ci/suite-durations',
     'GET /api/ci/test-tiers', 'PUT /api/ci/test-tiers',
     'POST /api/suite-results/lookup', 'PUT /api/suite-results', 'PUT /api/suite-results/runs',
+    '* /webhooks/board',
     `GET re:/${HB}\\/health$/`, `GET re:/${HB}\\/boards$/`,
     `GET re:/${HB}\\/boards\\/([^/]+)\\/tickets$/`, `POST re:/${HB}\\/boards\\/([^/]+)\\/tickets$/`,
     `GET re:/${HB}\\/tickets\\/([^/]+)$/`, `POST re:/${HB}\\/tickets\\/([^/]+)\\/comments$/`,
@@ -215,7 +219,8 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
   assert.ok(matchRoute(OPEN_ROUTES, 'GET', '/api/hosted-board/p1/boards'));
   assert.equal(matchRoute(OPEN_ROUTES, 'GET', '/api/suite-results'), null);
   assert.equal(matchRoute(OPEN_ROUTES, 'GET', '/api/suite-results/runs'), null);
-  for (const v of ['github', 'jira', 'linear']) {
+  // TEST-CHANGE (BH-10421): board joins the GET-reaches-to-be-405ed loop.
+  for (const v of ['github', 'jira', 'linear', 'board']) {
     assert.ok(matchRoute(OPEN_ROUTES, 'GET', `/webhooks/${v}`), `a GET must still reach /webhooks/${v}, to be 405ed`);
     assert.ok(matchRoute(OPEN_ROUTES, 'POST', `/webhooks/${v}`));
   }

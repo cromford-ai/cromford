@@ -1,0 +1,4 @@
+[
+    {"path": "box-health.json", "class": "cache", "authority": "the box_cred_health rows behind GET /api/box-read-failures (BH-10452)", "note": "{at, box, vec}: this box's credential health vector for the call-guard fingerprint (bin/lib/cg-pending.sh cg_box_health_vec), kept CG_HEALTH_TTL_S seconds. Losing it costs one GET"},
+    {"path": "cg-pending", "class": "box-local", "authority": "bin/lib/cg-pending.sh (BH-10452)", "note": "state/cg-pending/: <project>.seen (`<KEY> <epoch>` first-seen lines of the pending ready-queue keys, the age bucket of the fingerprint) and <project>.alerted (epoch of the last call-guard-pending:<project> alert). Losing it restarts the age bucket and allows one early alert. Machine-local, never carried"}
+]

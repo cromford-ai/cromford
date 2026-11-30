@@ -240,6 +240,22 @@ read against the box that made it
 
 ## BH-9555.2 cg_pending_refusals
 
+A call-guard refusal while ready work was pending is a failure (BH-10452,
+docs/CALL-GUARD.md "A refusal with work pending"). Each one is a counter row
+(`worker/jobs/schema.d/202611301115-bh-10452-cg-pending-refusals.sql`).
+
+| Table | Rows | Writer | Readers | Retention |
+|---|---|---|---|---|
+| `cg_pending_refusals` | one row per refusal: `project`, `key` (the shard's ticket, null for a single-session tick), `gate`, `fp`, `box`, `at` | `cg_pending_refused` in `bin/lib/cg-pending.sh`, called by `bin/lib/rt/launch.sh` and `bin/triage-shard.sh`, through `POST /api/cg-pending-refusals` | `GET /api/cg-pending-refusals?project=<p>&hours=<h>` (the count and the newest `cg_pending_refusals.recent_max` rows, 50; `hours` up to `cg_pending_refusals.hours_max`, 720; POST keeps `cg_pending_refusals.text_max`, 120, characters of gate, fp and box) | rule `cg_pending_refusals.age`, `retention.cg_pending_refusals.days` (30); the rows are diagnostic, so they are deleted |
+
+- Indexes: `idx_cg_pending_refusals_project_at (project, at)` serves the GET
+  count and rows; `idx_cg_pending_refusals_at (at)` serves retention.
+- Kill row `lib.call-guard.call_guard_pending_fail` (env
+  `CALL_GUARD_PENDING_FAIL`, default 1): 0 posts nothing and logs `rc=skip`.
+- Box-local state: `state/cg-pending/<project>.seen` (first-seen epoch of each
+  pending key) and `state/cg-pending/<project>.alerted` (the alert stamp), and
+  the cache `state/box-health.json` (`CG_HEALTH_TTL_S`, 60 s).
+
 ## BH-9555.4 project_box_order
 
 BH-10454. The failover order of a project, in the jobs D1
@@ -285,3 +301,23 @@ BH-10257), pr-owner-sweep (BH-8481), orphan-reconcile (BH-8452), lifecycle
 (BH-8735) and pipeline-health.
 
 ## BH-9555.6 gh_lane_budget_spend
+
+Per-lane GitHub REST spend per UTC hour; retention `retention.gh_lane_budget_spend.days` (30).
+
+- Store: jobs D1 table `gh_lane_budget_spend (hour, lane, calls, updated_at)`,
+  primary key `(hour, lane)`. Fragment:
+  `worker/jobs/schema.d/202611300442-bh-10958-gh-lane-budget.sql`.
+- Writer: `POST /api/gh-lane-budget/spend` (`worker/jobs/src/routes/gh-lane-budget.js`),
+  an additive upsert, so two boxes' deltas add. The caller is `glb_push` in
+  `bin/lib/gh-lane-budget.sh`, run by `bin/gh-ledger-push.sh` under its lock.
+- Reader: `GET /api/gh-lane-budget?hour=` (spend and share per lane). `glb_push`
+  writes the answer to `state/gh-lane-budget/fleet.tsv`, and the gate reads it.
+- Box files: `state/gh-rest-ledger/lanes/<YYYY-MM-DDTHH>.tsv` (one lane id per
+  charged call, in the ledger's own store), `state/gh-lane-budget.sent` (the push watermark per hour and
+  lane), `state/gh-lane-budget/deferred/<lane>.<pgid>` (refusals of a tick).
+  Local files older than `gh.lane_budget.local_keep_h` (48) are deleted by
+  `glb_push`.
+- Retention: `retention.gh_lane_budget_spend.days` (30), rule
+  `gh_lane_budget_spend.age` in
+  `worker/jobs/src/routes/retention.d/bh-10958-gh-lane-budget.js`. About 60
+  lanes x 24 x 30 = 43,200 rows at most.

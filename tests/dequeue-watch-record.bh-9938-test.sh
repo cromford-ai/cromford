@@ -88,6 +88,7 @@ esac
 exit 1
 EOF
 chmod +x "$T/shim/gh"
+sed -i "2i . '$REPO/tests/lib/sdq-page-stub.bh-10467.sh'" "$T/shim/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last reads one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with []
 
 # ── fixture writers ───────────────────────────────────────────────────────────
 rest() { mkdir -p "$F/rest"; cat > "$F/rest/$(printf '%s' "$1" | tr '/?&=' '____')"; }

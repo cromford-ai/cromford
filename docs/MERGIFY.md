@@ -639,8 +639,14 @@ a catalog. That would serialize the queue, which is worse than today. A threshol
 routed 11 of 50 (22%). Tune `queue_risk.threshold` (or the weights) from the shadow QRISK lines
 first.
 
-**Forcing a PR solo.** Adding `queue-solo` by hand works until the next enqueue of a low-scoring
-head in `enforce`, which removes it. To keep one solo, change a row instead.
+**Forcing a PR solo.** Do not add `queue-solo` by hand (operator rule, BH-10643). The exception
+is a PR that touches a path of `queue_risk.globs.solo_paths` (`.github/`, the Mergify config, the
+merge conductor and queue code), and such a PR routes solo by itself. The conductor records the
+source of each `queue-solo` label (`scorer`, `batch-victim`, `manual` with its actor). A manual
+label is never removed, and on a PR outside `solo_paths` it sends one `QRISK_MANUAL_SOLO` warn
+alert. A batch-victim label ends at the next enqueue (`QRISK_BV_END`). To change routing, change
+a `queue_risk.*` row. A daily `QRISK_SHARE` line splits the solo share by source. See
+`docs/notes/2026-11-28-BH-10643-queue-solo-sources.md`.
 
 **Parallel mode.** `solo` is its own queue rule. A PR sitting in it ignores the scopes
 `qp_enqueue_step` uploaded for it.

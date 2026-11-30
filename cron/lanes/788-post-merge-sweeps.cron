@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── POST-MERGE SWEEPS (BH-10702, slice C0 of BH-9557 item 9) ────────────────
+# bin/post-merge-sweeps.sh tick — hourly at :41. Runs, one after the other, in
+# acting mode: bin/builds-merged-sweep.sh --apply, bin/merged-build-closeout.sh
+# --apply (it retries a ticket close that failed, with no hub build record),
+# bin/lead-stale-review-sweep.sh over each fleet repo. One kill flag and one
+# timeout per sweep (rows lane.post-merge-sweeps.*). It gates no other lane.
+# Off via flags/lane-off-post-merge-sweeps. Log: logs/post-merge-sweeps.log.
+41 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/post-merge-sweeps.sh tick >/dev/null 2>&1

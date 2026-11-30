@@ -1,0 +1,11 @@
+{
+  "env": "WAKE_EVENT_STARTS",
+  "read_in": "bin/wake-loop.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-10421: the per-project switch for event starts. Settings row lane.wake-loop.<project>.wake_event_starts (the per-project row wins over lane.wake-loop.wake_event_starts). Exactly 0 holds every wake row of that project in drain(): the row is acked, no lane starts from it, and the loop writes one `held N wake(s)` line per drain. Cron lines are not touched, so the timer path still runs. Empty, unreadable or any other value is on (fail open). Read by es_on in bin/wake-loop.sh through lane_knob, once per project per invocation."
+}

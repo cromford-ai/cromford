@@ -5,6 +5,7 @@
 #   bin/render-split.sh [--root <dir>] --write [<render path>...]
 #   bin/render-split.sh [--root <dir>] <render path>        (print to stdout)
 #   bin/render-split.sh [--root <dir>] --cut <render path> --min-lines <n> [--at <ERE>]
+#   bin/render-split.sh [--root <dir>] --rows       (the registry: render TAB dir/)
 #
 # EDIT the fragment dir, NEVER the render. The render is the fragments
 # concatenated verbatim in LC_ALL=C name order, with no banner, so its bytes
@@ -16,12 +17,19 @@
 #   <render path> TAB <fragment dir>/ TAB <octal mode> [TAB <fragment ext>]
 # Paths are repo-relative with no `..`; the dir ends in `/`; the mode is 3
 # octal digits (the mode --write gives the render); the fragment extension is
-# `txt` (the default when the field is absent) or `sh`. `#` lines and blank
+# `txt` (the default when the field is absent), `sh` or `md`. `#` lines and blank
 # lines are skipped. The PLAN-stage lib bin/lib/rb/plan.sh (`txt`) is the first
 # subject; fly-pool (`sh`) is the second subject (BH-9704 C1). The merge
 # conductor bin/merge-conductor.sh (`txt`, cut with `--at '^ *# ' --min-lines
 # 60`) is the third (BH-10226). A new split adds its OWN registry file, never a
 # line to a shared one, and --check then covers it with no other edit.
+#
+# AN `md` FRAGMENT (BH-10696) starts with one header line that the render
+# drops: `applies: always` or `applies: <glob>( <glob>)*` (single spaces, no
+# `always` beside a glob). bin/lib/rules-by-files.sh reads the header to pick
+# the sections a stage needs. A missing or bad header, or a fragment with no
+# line after the header, refuses the set (rc 3). The render is the fragments
+# minus line 1 each, so prompts/build-discipline.md keeps its bytes.
 #
 # THE FRAGMENT DIR holds `NNNN-<slug>.<ext>` files (4 digits, then [a-z0-9-],
 # lowercase; <ext> from the row, so a .txt in an `sh` dir is refused and the
@@ -32,7 +40,9 @@
 # must pass `bash -n`. A new block is a new fragment numbered between its
 # neighbours: 1350-<slug>.<ext> sits between 1300-... and 1400-...
 #
-# MODES. --check renders every row (or the named ones) to a temp file and
+# MODES. --rows prints every registry row as `<render path> TAB <fragment
+# dir>/`, one per line, after the row checks below (bin/render-hand-edit-lint.sh
+# reads it, BH-11027). --check renders every row (or the named ones) to a temp file and
 # compares it with the committed file. --write renders and moves the result
 # onto the render (temp file in the render's own dir, chmod <mode>, mv), but
 # only after the merge guard below passes for every row; any failure writes
@@ -86,7 +96,7 @@ PATHS=()
 frag_re() { printf '^[0-9]{4}-[a-z0-9][a-z0-9-]*\\.%s$' "$1"; }
 
 usage() {
-  sed -n '3,7p' "$0" | sed 's/^# //' >&2
+  sed -n '3,8p' "$0" | sed 's/^# //' >&2
   exit 2
 }
 die() { local rc="$1"; shift; printf 'render-split: %s\n' "$*" >&2; exit "$rc"; }
@@ -97,10 +107,11 @@ while [ $# -gt 0 ]; do
     --root)      ROOT="${2:-}"; [ -n "$ROOT" ] || usage; shift 2 ;;
     --check)     setmode check; shift ;;
     --write)     setmode write; shift ;;
+    --rows)      setmode rows; shift ;;
     --cut)       setmode cut; [ -n "${2:-}" ] || usage; PATHS+=("$2"); shift 2 ;;
     --min-lines) CUT_SET=1; CUT_MIN="${2:-}"; [ $# -ge 2 ] && shift 2 || shift ;;
     --at)        AT_SET=1; AT="${2:-}"; [ $# -ge 2 ] && shift 2 || shift ;;
-    -h|--help)   sed -n '2,70p' "$0"; exit 0 ;;
+    -h|--help)   sed -n '2,77p' "$0"; exit 0 ;;
     -*)          printf 'render-split: unknown argument %s\n' "$1" >&2; usage ;;
     *)           PATHS+=("$1"); shift ;;
   esac
@@ -115,6 +126,7 @@ else
   [ -z "$AT_SET" ] || die 2 "--at is only for --cut"
 fi
 [ "$MODE" != print ] || [ "${#PATHS[@]}" -eq 1 ] || usage
+[ "$MODE" != rows ] || [ "${#PATHS[@]}" -eq 0 ] || usage
 
 cd "$ROOT" 2>/dev/null || die 2 "cannot enter root $ROOT"
 TMPS=()
@@ -144,7 +156,7 @@ load_registry() {
       [ -n "${r:-}" ] && [ -n "${d:-}" ] && [ -n "${m:-}" ] && [ -z "${extra:-}" ] \
         || die 2 "$f:$ln: a row is <render path> TAB <fragment dir>/ TAB <octal mode> [TAB <ext>]"
       e=${e:-txt}
-      case "$e" in txt|sh) ;; *) die 2 "$f:$ln: bad fragment extension '$e' (txt or sh)" ;; esac
+      case "$e" in txt|sh) ;; md) ;; *) die 2 "$f:$ln: bad fragment extension '$e' (txt, sh or md)" ;; esac
       rel_ok "$r" && [ "${r%/}" = "$r" ] || die 2 "$f:$ln: bad render path '$r'"
       case "$d" in */) ;; *) die 2 "$f:$ln: the fragment dir '$d' must end in /" ;; esac
       d=${d%/}
@@ -193,17 +205,36 @@ frag_list() {
     [ -z "$(tail -c1 -- "$f")" ] || { rf_fail "$f: does not end in a newline"; return 3; }
     n=$(grep -a -n -m1 -E '^(<<<<<<<|>>>>>>>) ' -- "$f" | cut -d: -f1) || n=
     [ -z "$n" ] || { rf_fail "$f:$n: an unresolved merge marker"; return 3; }
+    if [ "$ext" = md ]; then
+      md_header_ok "$(head -n1 -- "$f")" || { rf_fail "$f:1: line 1 must be 'applies: always' or 'applies: <glob> ...'"; return 3; }
+      [ "$(wc -l < "$f")" -ge 2 ] || { rf_fail "$f: no text after the applies: line"; return 3; }
+    fi
     printf '%s\n' "$f"
   done <<<"$listed"
 }
 
+# md_header_ok <line>: rc 0 when the line is a valid `applies:` header.
+md_header_ok() {
+  [ "$1" = 'applies: always' ] && return 0
+  case "$1" in *$'\r'*) return 1 ;; esac
+  [[ "$1" =~ ^applies:\ [^\ ]+(\ [^\ ]+)*$ ]] || return 1
+  case " ${1#applies: } " in *' always '*) return 1 ;; esac
+  return 0
+}
+# frag_body md <file>...: the render bytes of md fragments (each loses its
+# line 1, the applies: header).
+frag_body() {
+  local f; shift
+  for f in "$@"; do tail -n +2 -- "$f" || return 1; done
+}
 # render_to <row> <tmp>: the render of the working-tree fragments, checked.
 render_to() {
   local i="$1" tmp="$2" list f
   local -a files=()
   list=$(frag_list "${REG_DIR[$i]}" "${REG_EXT[$i]}") || return $?
   while IFS= read -r f; do [ -n "$f" ] && files+=("$f"); done <<<"$list"
-  cat -- "${files[@]}" > "$tmp" || { printf 'render-split: render of %s failed\n' "${REG_RENDER[$i]}" >&2; return 2; }
+  # An md fragment loses its applies: line; txt and sh fragments are cat verbatim.
+  if [ "${REG_EXT[$i]}" = md ]; then frag_body md "${files[@]}" > "$tmp"; else cat -- "${files[@]}" > "$tmp"; fi || { printf 'render-split: render of %s failed\n' "${REG_RENDER[$i]}" >&2; return 2; }
   case "${REG_RENDER[$i]}" in
     *.sh) bash -n "$tmp" 2>/dev/null || { rf_fail "${REG_DIR[$i]}/: the render of ${REG_RENDER[$i]} fails bash -n"; return 3; } ;;
   esac
@@ -217,7 +248,9 @@ rs_blob() { git rev-parse -q --verify "$1:$2" 2>/dev/null || :; }
 rs_side_render() {
   local c="$1" d="$2" x="$3" names n
   names=$(git ls-tree --name-only "$c:$d" 2>/dev/null | grep -E "$(frag_re "$x")" | sort) || names=
-  { [ -z "$names" ] || while IFS= read -r n; do git cat-file blob "$c:$d/$n"; done <<<"$names"; } | git hash-object --stdin
+  { [ -z "$names" ] || while IFS= read -r n; do
+      if [ "$x" = md ]; then git cat-file blob "$c:$d/$n" | tail -n +2; else git cat-file blob "$c:$d/$n"; fi
+    done <<<"$names"; } | git hash-object --stdin
 }
 # rs_side_ok <commit> <render> <dir> <ext> <base blob> <base commit> -> rc 0 when
 # that side holds no hand edit of the render, rc 1 (RS_BAD = the commit) when
@@ -291,6 +324,7 @@ rs_guard() {
 # --- cut ------------------------------------------------------------------
 cut_split() {
   local i="$1" render="${REG_RENDER[$1]}" dir="${REG_DIR[$1]}" ext="${REG_EXT[$1]}" stage f rc=0 chk
+  [ "$ext" != md ] || die 2 "--cut does not write md fragments: write them by hand, each with its applies: line"
   [ -f "$render" ] || die 2 "--cut: no file $render"
   if [ -d "$dir" ]; then
     for f in "$dir"/*."$ext"; do [ -e "$f" ] && die 2 "--cut: $dir/ already holds fragments; remove them first"; done
@@ -338,6 +372,9 @@ else
 fi
 
 case "$MODE" in
+  rows)
+    for i in "${ROWS[@]}"; do printf '%s\t%s/\n' "${REG_RENDER[$i]}" "${REG_DIR[$i]}"; done
+    ;;
   cut)
     cut_split "${ROWS[0]}"
     ;;

@@ -78,7 +78,15 @@ issues() {
 }
 # prs <p> <head...> — the open PRs of <p>, numbered from 900.
 prs() {
+  local i=0 h
   jq -nc '[$ARGS.positional | to_entries[] | {number: (900 + .key), head: {ref: .value}}]' --args "${@:2}" > "$T/ffw-gh/$1/pulls.1.json"
+  # BH-9958: collect.d/pr.sh reads each open PR (pulls/<n>) as GitHub answers
+  # it; a clean, open PR, so no PR rule matches and the decision table holds.
+  for h in "${@:2}"; do
+    jq -nc --argjson n "$((900 + i))" --arg h "$h" '{number: $n, state: "open", mergeable_state: "clean", head: {ref: $h, sha: ("sha-" + ($n | tostring))}, base: {ref: "main"}}' > "$T/ffw-gh/$1/pull.$((900 + i)).json"
+    ffw_gh_path "repos/fixture-org/$1/pulls/$((900 + i))" 200 "$T/ffw-gh/$1/pull.$((900 + i)).json"
+    i=$((i + 1))
+  done
 }
 run_lane() { local h="$1"; shift; HARNESS="$h" bash "$h/bin/flow-agent.sh" "$@"; }
 summary() { grep -E " tick $2 mode=" "$1/logs/flow-agent.log" 2>/dev/null | tail -1; }
@@ -145,8 +153,11 @@ bin/lib/flow-agent/collect.d/pr.sh flow_collect_pr
 bin/lib/flow-agent/diagnose.sh flow_diagnose
 EOF
 eq "S1 every CONTRACT seam exists, parses, defines its function, has # owner:" "${S_MISS:-none}" none
-grep -q 'export const routes = \[\]; // owner: BH-9924.10' "$REPO/worker/jobs/src/routes/flow-agent-panel.js" \
-  && ok "S1 flow-agent-panel.js is the empty seam" || bad "S1 flow-agent-panel.js is not the empty seam"
+# BH-9958 (BH-9924.10) filled the panel seam: the module exports a routes
+# array with the two GET rows of the console FLOW panel.
+eq "S1 flow-agent-panel.js exports the two GET rows" \
+  "$(node --input-type=module -e 'const m = await import(process.argv[1]); console.log(Array.isArray(m.routes) ? m.routes.map((r) => r[0] + " " + r[1]).sort().join(",") : "not-an-array");' "$REPO/worker/jobs/src/routes/flow-agent-panel.js" 2>&1)" \
+  'GET /api/flow-agent/actions,GET /api/flow-agent/panel'
 for f in bin/lib/flow-agent/rules/ready_not_queued.sh bin/lib/flow-agent/collect.sh bin/lib/flow-agent/cause.sh bin/lib/flow-agent/act.sh bin/lib/jobs/flow-agent.sh; do
   [ -f "$H0/$f" ] || bad "S1 the closure of bin/flow-agent.sh holds no $f"
 done
@@ -458,13 +469,17 @@ setrow flow_agent.project.p-a6.mode act
 run_lane "$HA6" run --project p-a6
 eq "A6 an arm that refuses: refused not-built" "$(actions_of p-a6 | jq -c '[.[] | [.outcome, .detail]]')" '[["refused","not-built"]]'
 has "A6 the summary counts it refused" ' tick p-a6 mode=act .*actions=1 refused=1' "$(summary "$HA6" p-a6)"
-HA7=$(clone ha7); counting_arm "$HA7"
+# BH-9958 (BH-9924.9) fills flow_diagnose: an unknown ticket gets ONE claimed
+# diagnosis and one warn message (the fake lane-alert in this clone). This
+# tree has no catalog/prompts, so the diagnosis makes 0 model calls.
+HA7=$(clone ha7); counting_arm "$HA7"; ffw_fake_lane_alert "$HA7"
 issues p-a7 1
 ffw_seed_ticket p-a7 FX-1 ready "$(iso_ago 30)" done
 setrow flow_agent.project.p-a7.mode act
 run_lane "$HA7" run --project p-a7
-eq "A7 unknown: one diagnose line" "$(grep -c ' diagnose p-a7 FX-1 not-built$' "$HA7/logs/flow-agent.log")" 1
-eq "A7 unknown: 0 claims, 0 arms" "$(actions_of p-a7 | jq 'length')|$(wc -l < "$HA7/arm.calls" | tr -d ' ')" '0|0'
+eq "A7 unknown: one diagnose line, outcome=reported" "$(grep -cE ' diagnose p-a7 FX-1 outcome=reported model_calls=0 answer=[a-z-]+$' "$HA7/logs/flow-agent.log")" 1
+eq "A7 unknown: 1 flow_actions row (unknown, escalated), 0 arms" "$(actions_of p-a7 | jq -c '[.[] | [.code, .outcome]]')|$(wc -l < "$HA7/arm.calls" | tr -d ' ')" '[["unknown","escalated"]]|0'
+eq "A7 unknown: one warn message flow-unknown-<key12>" "$(grep -cE '^--severity warn --id flow-unknown-[0-9a-f]{12} flow-agent FX-1 on p-a7: ' "$T/ffw-alert.log")" 1
 eq "A7 the waiting row says unknown" "$(SQL "SELECT cause_code FROM flow_waiting WHERE project='p-a7'" | jq -r '.[0].cause_code')" unknown
 eq "A8 the fake gh saw no write (POST/PATCH/PUT/DELETE)" "$(grep -cE -- '-X (POST|PATCH|PUT|DELETE)' "$T/ffw-gh.log")" 0
 eq "A8 ticket_edges is unchanged (0 rows)" "$(SQL "SELECT COUNT(*) AS n FROM ticket_edges" | jq -r '.[0].n')" 0

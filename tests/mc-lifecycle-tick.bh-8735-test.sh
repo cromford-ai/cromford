@@ -128,6 +128,7 @@ esac
 exit 0
 EOF
 chmod +x "$KB/gh"
+sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$KB/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last and bg_read read one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with an empty page
 # The jobs worker: every route 404s (no pr_record, no verdict row), except the
 # lead protected paths and the reads the K1 fixture needs.
 cat > "$KB/curl" <<EOF

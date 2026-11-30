@@ -1,0 +1,2 @@
+applies: always
+- **D31 At SIZE M+ the plan carries a System Invariants section, decided by the planner, never left to a builder:** cross-run state store + durability defense, failure-vs-success semantics per side effect (write-vs-send ordering explicit), adversarial negatives for any classifier gating irreversible actions, and neighbor interactions (caps, cron lanes, locks, schedulers). Every blocked replay-pilot challenger traced to one of these being undesigned, not to builder skill.

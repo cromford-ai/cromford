@@ -1,0 +1,34 @@
+[
+    {
+      "lane": "blocked-resolver",
+      "stage": "ci-log-reader",
+      "project": "$p",
+      "runner": null,
+      "job": "Inside a ci-red fix round (bin/blocked-resolver.d/bh-9045-ci-log-handle.sh cilh_brief, BH-9045): one no-tools call that reads the failed-job logs and answers FAILING / LOCATION / QUOTE lines, each checked word for word against the logs.",
+      "target_tokens": 15000,
+      "ceiling_tokens": 30000,
+      "composition": [
+        {
+          "component": "instructions + answer contract",
+          "source": "catalog/prompts/ci-log-reader.md",
+          "cap": "static",
+          "purpose": "the answer lines and the verbatim-only rule"
+        },
+        {
+          "component": "failed-job logs",
+          "source": "the run-<id>.log files cilh_tap kept from gh run view --log-failed (at most CI_LOG_RUNS runs)",
+          "cap": "settings row ci_log_handles.reader_input_bytes (fallback 60,000 bytes), split evenly over the runs, the tail of each",
+          "purpose": "THE SCOPED DELTA: what failed"
+        }
+      ],
+      "bounds": [
+        "[lane:reader_input_bytes] the log text is cut at ci_log_handles.reader_input_bytes over all runs (VERIFIED: bin/blocked-resolver.d/bh-9045-ci-log-handle.sh cilh_brief)",
+        "[lane:no_tools] the call runs with AGENT_CALL_NO_TOOLS=1, so the session cannot read files and grow past its prompt (VERIFIED: bin/blocked-resolver.d/bh-9045-ci-log-handle.sh call site)",
+        "[lane:dedup] cilh_fp on the resolver record: the same log bytes are never bought twice (VERIFIED: bin/blocked-resolver.d/bh-9045-ci-log-handle.sh cilh_brief)",
+        "[harness:prompt_guard] prompt_guard 720KB (VERIFIED — bounds the assembled prompt only, NOT session growth)"
+      ],
+      "measured_before": null,
+      "measured_before_note": "never measured: the stage is new in BH-9045.",
+      "_unmeasured": "no ci-log-reader call has run yet: the stage is new in BH-9045 and ships off. 30,000 tokens is the 60,000-byte log cut (about 15,000 tokens) plus the instructions and the answer, with room. No context_kill_tokens: BH-2538 arms no lane without measured rows."
+    }
+]

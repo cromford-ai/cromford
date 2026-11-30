@@ -9,6 +9,7 @@ import { json } from "../lib/http.js";
 import { dayWindow, isEmptyDigest, guardSections, SECTION_KEYS } from "../lib/daily-digest/shape.js";
 import { readCoreSections } from "../lib/daily-digest/core-sections.js";
 import { readStateSections } from "../lib/daily-digest/state-sections.js";
+import { readFlowSection } from "../lib/daily-digest/flow-section.js";
 import { sigKeyOf } from "./verdicts.js";
 
 // Read limits, not business parameters: the lane passes its knob values in.
@@ -44,7 +45,11 @@ export const routes = [
       const core = await guardSections(SECTION_KEYS.core, () => readCoreSections(db, win, opts));
       const state = await guardSections(SECTION_KEYS.state, () => readStateSections(db, win, opts));
       const sections = { ...core, ...state };
-      return json(200, { ...win, as_of: t, empty: isEmptyDigest(sections), ...sections });
+      // BH-9924.11 (#9958): the flow agent's line. Its own guard, so a failed
+      // read is {ok:false} for `flow` alone; not a SECTION_KEYS entry, so
+      // `empty` is computed as before.
+      const flow = await guardSections(["flow"], () => readFlowSection(db, win));
+      return json(200, { ...win, as_of: t, empty: isEmptyDigest(sections), ...sections, ...flow });
     },
   ],
 ];

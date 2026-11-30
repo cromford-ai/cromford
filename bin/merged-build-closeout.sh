@@ -3,8 +3,10 @@
 #
 # BH-7731: a one-time (and safely re-runnable) backfill. It finds open
 # `ai-build` issues whose build PR already merged, and closes the ones that the
-# merge delivered. It is NOT a cron lane; an operator runs it on the hub. The
-# recurring retry is the `issue-close-owed` marker that bin/lib/mc/settle.sh and
+# merge delivered. It runs hourly in acting mode from `bin/post-merge-sweeps.sh`
+# (BH-10702); an operator can still run it by hand. That hourly run retries a
+# close that failed (`skip:close-deferred`) with no hub build record. The other
+# retry is the `issue-close-owed` marker that bin/lib/mc/settle.sh and
 # bin/merge-sweep.sh share.
 #
 #   dry run (default) : reads and decides, writes only the log.
@@ -30,11 +32,18 @@
 #   4. A PR whose every file is `*.md` or under `docs/` is `keep:docs-only`.
 #   5. issue_close_guard (bin/lib/issue-state-lib.sh) decides. A title alone
 #      never closes: `close` needs a closing keyword for #n and no open child.
+#   6. The guard is given the PR's merged_at. An issue whose timeline has a
+#      `reopened` event at or after it is `keep:reopened-after-merge`
+#      (BH-10702): a deploy-train revert (bin/deploy-rollback-board.sh) or a
+#      person reopened it on purpose, so the hourly run must not close it again.
+#      The guard reads it in its own paged timeline read (no extra call); a read
+#      that fails or is capped is the guard's skip:timeline-* (never a close).
 #
-# Verdicts: close | keep:<why> (no-pr, docs-only, slice:<guard word>) |
-#   skip:<why> (no-key, capped, files-read, files-capped, the guard's unknown
-#   word, already-closed, close-deferred). With --apply a landed close is
-#   `closed`. Only `close` is ever written to GitHub.
+# Verdicts: close | keep:<why> (no-pr, docs-only, slice:<guard word>,
+#   reopened-after-merge) | skip:<why> (no-key, capped, files-read,
+#   files-capped, merged-at, the guard's unknown word, already-closed,
+#   close-deferred). With --apply a landed close is `closed`. Only `close` is
+#   ever written to GitHub.
 #
 # Output: one TSV line per open issue, on stdout and in
 # logs/merged-build-closeout.log:
@@ -163,14 +172,14 @@ mbc_closed_prs() {
   return 3
 }
 
-# mbc_match <prs-file> <key>: the newest merged PR for <key>, as "<number> <url>".
+# mbc_match <prs-file> <key>: the newest merged PR for <key>, as "<number> <merged_at> <url>".
 mbc_match() {
   local k K
   k=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]'); K=$(printf '%s' "$2" | tr '[:lower:]' '[:upper:]')
   jq -r --arg k "$k" --arg K "$K" '
     [ .[] | select((.title | ascii_upcase | startswith($K + ":"))
                    or (.ref | ascii_downcase | test("^ticket/" + $k + "(-r[0-9]+)?$"))) ]
-    | sort_by(.merged_at) | last // empty | "\(.number) \(.html_url)"' "$1" 2>/dev/null
+    | sort_by(.merged_at) | last // empty | "\(.number) \(.merged_at) \(.html_url)"' "$1" 2>/dev/null
 }
 
 # mbc_docs_only <slug> <pr-number>: rc 0 every file is *.md or under docs/,
@@ -212,17 +221,22 @@ for P in $PROJECTS; do
     if [ "$PRC" = 3 ]; then NSKIP=$((NSKIP + 1)); line "$P" "#$N" "$KEY" skip:capped -; continue; fi
     M=$(mbc_match "$WORK/prs.json" "$KEY")
     if [ -z "$M" ]; then NKEEP=$((NKEEP + 1)); line "$P" "#$N" "$KEY" keep:no-pr -; continue; fi
-    PRN="${M%% *}"; URL="${M#* }"
+    PRN="${M%% *}"; MAT="${M#* }"; MAT="${MAT%% *}"; URL="${M##* }"
+    # No ISO merged_at means the reopen check cannot run: never a close.
+    if ! [[ "$MAT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]]; then NSKIP=$((NSKIP + 1)); line "$P" "#$N" "$KEY" skip:merged-at "$URL"; continue; fi
     DRC=0; mbc_docs_only "$SLUG" "$PRN" || DRC=$?
     case "$DRC" in
       0) NKEEP=$((NKEEP + 1)); line "$P" "#$N" "$KEY" keep:docs-only "$URL"; continue ;;
       2) NSKIP=$((NSKIP + 1)); line "$P" "#$N" "$KEY" skip:files-read "$URL"; continue ;;
       3) NSKIP=$((NSKIP + 1)); line "$P" "#$N" "$KEY" skip:files-capped "$URL"; continue ;;
     esac
-    G=$(issue_close_guard "$SLUG" "$N" "$URL" "" "$HARNESS")
+    G=$(issue_close_guard "$SLUG" "$N" "$URL" "" "$HARNESS" "$MAT")
     case "$G" in
       close) ;;
       slice:*) NKEEP=$((NKEEP + 1)); line "$P" "#$N" "$KEY" "keep:$G" "$URL"; continue ;;
+      # A reopen after the merge is on purpose (a revert, or the fix did not
+      # work): never close it again (BH-10702 lead review lr-10869).
+      reopened:*) NKEEP=$((NKEEP + 1)); line "$P" "#$N" "$KEY" keep:reopened-after-merge "$URL"; continue ;;
       *) NSKIP=$((NSKIP + 1)); line "$P" "#$N" "$KEY" "skip:${G#unknown:}" "$URL"; continue ;;
     esac
     NCLOSE=$((NCLOSE + 1))

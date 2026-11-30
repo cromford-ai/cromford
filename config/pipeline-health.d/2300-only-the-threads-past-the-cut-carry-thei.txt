@@ -7,7 +7,7 @@
         fi
       fi
       while IFS=$'\t' read -r N STURL; do
-        gh_rest_issue_comments "$SLUG" "$N" 200 > "$STF" || { st_carry "stalehold:$P:$N"; continue; }
+        ph_issue_comments "$SLUG" "$N" 200 > "$STF" || { st_carry "stalehold:$P:$N"; continue; }
         # A THREAD AT THE READ CAP IS CUT SHORT (lead review lr-6333): the list
         # is oldest first, so the newest HOLD or RESUME can be past comment 200.
         # It is not judged this tick, and its standing key is carried.

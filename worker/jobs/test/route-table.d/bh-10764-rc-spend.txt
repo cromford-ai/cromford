@@ -1,0 +1,3 @@
+# RC SPEND (BH-10764): the spend of calls with a non-zero rc, grouped by
+# project, stage, rc and the end= reason of the note. Bearer-gated.
+GET /api/metrics/rc-spend

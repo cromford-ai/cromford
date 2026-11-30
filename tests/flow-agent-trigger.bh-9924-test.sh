@@ -116,7 +116,7 @@ eq "CRON the line sits between two @hub-lanes markers" "$(grep -c '^# @hub-lanes
 R="$REPO/catalog/lanes.d/flow-agent.json"
 eq "REG scope hub, cadence */10, flag lane-off-flow-agent, script bin/flow-agent.sh" \
   "$(jq -r '[.scope, .cadence, .switch.name, .script, .wired] | join("|")' "$R")" 'hub|*/10 * * * *|lane-off-flow-agent|bin/flow-agent.sh|true'
-eq "REG the 9 settable knobs, one file each" "$(jq -rs '[.[] | select(.settable != false) | .env] | sort | join(" ")' "$REPO/catalog/lanes.d/flow-agent.knobs.d/"*.json)" \
-  'FLOW_AGENT_ACT_TIMEOUT_S FLOW_AGENT_MAX_ACTIONS_24H FLOW_AGENT_MAX_MESSAGES_TICK FLOW_AGENT_MAX_TICKETS FLOW_AGENT_QUEUE_PAGE FLOW_AGENT_SKIP_PASSES FLOW_AGENT_STALL_MIN FLOW_AGENT_TIMER_MIN FLOW_AGENT_TRIGGER_MIN'
+eq "REG the 12 settable knobs, one file each (LLM_LANE_ENABLED, LLM_RUNNER_ALLOWED, LLM_USD_CAP_DAY: BH-9958 diagnosis gate)" "$(jq -rs '[.[] | select(.settable != false) | .env] | sort | join(" ")' "$REPO/catalog/lanes.d/flow-agent.knobs.d/"*.json)" \
+  'FLOW_AGENT_ACT_TIMEOUT_S FLOW_AGENT_MAX_ACTIONS_24H FLOW_AGENT_MAX_MESSAGES_TICK FLOW_AGENT_MAX_TICKETS FLOW_AGENT_QUEUE_PAGE FLOW_AGENT_SKIP_PASSES FLOW_AGENT_STALL_MIN FLOW_AGENT_TIMER_MIN FLOW_AGENT_TRIGGER_MIN LLM_LANE_ENABLED LLM_RUNNER_ALLOWED LLM_USD_CAP_DAY'
 eq "REG the other entries are not settable (state and identity, not knobs)" "$(jq -rs '[.[] | select(.settable == false) | .env] | sort | join(" ")' "$REPO/catalog/lanes.d/flow-agent.knobs.d/"*.json)" 'BOX_NAME FA_BOARD_TRUNCATED FA_COLLECT_WHY FA_TRUNCATED'
 fas_end flow-agent-trigger

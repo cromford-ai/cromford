@@ -1,0 +1,12 @@
+{
+  "env": "GH_HOURLY_CEILING",
+  "read_in": "bin/lib/gh-lane-budget.sh",
+  "type": "int",
+  "default": 0,
+  "min": 0,
+  "max": 100000,
+  "unit": "calls per hour",
+  "zero_means": "the cached bucket limit of the token in scope (X-RateLimit-Limit above 100); an unknown ceiling never gates",
+  "required": false,
+  "note": "BH-9595. The hourly GitHub REST ceiling the lane shares (gh.lane_budget.<lane>.share_pct) and the reserve (gh.lane_budget.reserve_pct) are taken from (glb_ceiling in bin/lib/gh-lane-budget.sh). Env, else the row lib.gh-budget.gh_hourly_ceiling, else the bucket limit."
+}

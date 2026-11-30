@@ -1,0 +1,2 @@
+applies: tests/** test/** **/__tests__/** **/*.test.* **/*.spec.* e2e/** **/fixtures/** **/testdata/**
+- **D58 Install a lane's libs with `scratch_install_closure`, never by hand (20 BLOCKs).** `scratch_install_closure <script> "$T"` copies the script and every lib it sources. A hand `cp` of a bin/lib file, or a loop over a lib list, is red in the scratch-closure lint and blocks the build (D46). Seen in #5709, #4895, #4749, #4747.

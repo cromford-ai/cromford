@@ -370,6 +370,7 @@ esac
 exit 0
 EOF
 chmod +x "$T/fakebin/gh"
+sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$T/fakebin/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last and bg_read read one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with an empty page
 # The worker: a file-backed ledger, review-prs' own verdict row for #77 (the
 # shape bin/review-prs.sh's d1 artifacts write), no standing verdicts, and the
 # tier_gate_mode row set to human — which the external path must never read.

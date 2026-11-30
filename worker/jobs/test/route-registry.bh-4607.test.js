@@ -45,8 +45,12 @@ test('N1 gatedFamilies/renderRoutesModule order by number, drop the open familie
   const open = parseFragments(fragNames()).filter((f) => OPEN_FAMILIES.has(f.family));
   // TEST-CHANGE (BH-8918): OPEN_FAMILIES gains hosted-board, the hosted Board
   // API's open family (its own token check); the open count goes 4 -> 5.
-  assert.deepEqual(open.map((f) => f.family), ['webhooks', 'ci-durations', 'ci-test-tiers', 'suite-results', 'hosted-board']);
-  assert.equal(importLines(live).length, fragNames().length - 5, 'every fragment but the 5 open ones becomes one import');
+  // TEST-CHANGE (BH-10421): OPEN_FAMILIES gains board-webhooks (the in-app
+  // board receiver, its own HMAC), before hosted-board in fragment-name order;
+  // the open count goes 5 -> 6.
+  assert.deepEqual(open.map((f) => f.family), ['webhooks', 'ci-durations', 'ci-test-tiers', 'suite-results', 'board-webhooks', 'hosted-board']);
+  assert.equal(importLines(live).length, fragNames().length - 6, 'every fragment but the 6 open ones becomes one import');
+  assert.ok(!live.includes('./routes/board-webhooks.js'), 'the open family board-webhooks must never reach ROUTES');
   assert.ok(!live.includes('./routes/hosted-board.js'), 'the open family hosted-board must never reach ROUTES');
   assert.ok(live.includes('./routes/hosted-board-admin.js'), 'the gated family hosted-board-admin is in ROUTES');
 });
@@ -93,7 +97,8 @@ test('N4 GUARDRAIL: src/index.js registers no gated route family', () => {
   const got = registrationsIn(src);
   // Import order has no effect; N3 pins the OPEN_ROUTES order.
   // TEST-CHANGE (BH-8918): index.js imports the open family hosted-board too.
-  assert.deepEqual([...got.imported].sort(), ['ciDurations', 'ciTestTiers', 'hostedBoard', 'suiteResults', 'webhooks'],
+  // TEST-CHANGE (BH-10421): and the open family board-webhooks.
+  assert.deepEqual([...got.imported].sort(), ['boardWebhooks', 'ciDurations', 'ciTestTiers', 'hostedBoard', 'suiteResults', 'webhooks'],
     `index.js imports gated route families: ${how}`);
   assert.deepEqual(got.spreads, [], `index.js spreads route families into a table: ${how}`);
   assert.ok(got.usesRoutes, `index.js does not import ROUTES from "#routes": ${how}`);

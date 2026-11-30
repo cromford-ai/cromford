@@ -89,6 +89,11 @@ lane_switch gh-ledger-push-off file && exit 0
 exec 9>"$H/locks/gh-ledger-push.lock"
 flock -n 9 || exit 0
 
+# ── BH-9595: the per-lane spend deltas and the fleet view, under the same lock.
+# glb_push returns 0 always: it never changes the gh_ledger push below.
+# shellcheck source=bin/lib/gh-lane-budget.sh
+if . "$H/bin/lib/gh-lane-budget.sh" 2>/dev/null; then glb_push "$BOX"; fi
+
 # ── which hour files moved since the last successful push ───────────────────
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/gh-ledger-push.XXXXXX") || exit 0
 trap 'rm -rf "$WORK"' EXIT

@@ -1,0 +1,93 @@
+{
+  "libs": [
+    {
+      "id": "exec-headroom",
+      "file": "bin/lib/exec-headroom.sh",
+      "note": "BH-10764. The dollar-headroom pre-flight: before a claude call of a project pinned to its own account (own:*), at a stage in EXEC_HEADROOM_STAGES, bin/agent-call.sh reads the account's newest extra-usage snapshot and refuses the rung with nothing called (rc 76, AGENT_CALL_NO_HEADROOM) when the spend limit is reached, or the account is in overage with less than EXEC_HEADROOM_MIN_USD of headroom. An unreadable, no-login, empty or stale meter runs the call and writes one logs/exec-headroom.log line. Applied by bin/agent-call.sh through lib_env_apply exec-headroom.",
+      "knobs": [
+        {
+          "env": "EXEC_HEADROOM",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "unit": null,
+          "zero_means": "off",
+          "required": false,
+          "settable": true,
+          "note": "1 runs the pre-flight, 0 runs every call without it. Settings key lib.exec-headroom.exec_headroom."
+        },
+        {
+          "env": "EXEC_HEADROOM_STAGES",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "string",
+          "default": "execute",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "Comma or space list of the stages the pre-flight checks. execute held all of the rc 1 spend in the week to 2026-11-28. Empty = check no stage. Settings key lib.exec-headroom.exec_headroom_stages."
+        },
+        {
+          "env": "EXEC_HEADROOM_MIN_USD",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "float",
+          "default": 25,
+          "min": 0,
+          "max": 1000,
+          "unit": "usd",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "An account in overage with less extra-usage headroom (extra_limit_usd - extra_used_usd) than this is refused. 25 is about 2 execute sessions at the measured $8-12 median. Settings key lib.exec-headroom.exec_headroom_min_usd."
+        },
+        {
+          "env": "EXEC_HEADROOM_MAX_AGE_S",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "int",
+          "default": 3600,
+          "min": 60,
+          "max": 86400,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "A snapshot older than this is not read (the call runs). The meter polls every 15 minutes. Settings key lib.exec-headroom.exec_headroom_max_age_s."
+        },
+        {
+          "env": "EXEC_HEADROOM_TIMEOUT_S",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "int",
+          "default": 5,
+          "min": 1,
+          "max": 30,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "The timeout of the one jobs read. A read that times out runs the call. Settings key lib.exec-headroom.exec_headroom_timeout_s."
+        },
+        {
+          "env": "EHP_NOW",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "string",
+          "default": "",
+          "zero_means": null,
+          "required": false,
+          "note": "Test seam: the epoch seconds ehp_check uses as now for the snapshot age, only when HARNESS_TEST_SANDBOX=1. NOT settable from the control plane.",
+          "settable": false
+        },
+        {
+          "env": "HARNESS_TEST_SANDBOX",
+          "read_in": "bin/lib/exec-headroom.sh",
+          "type": "string",
+          "default": "",
+          "zero_means": null,
+          "required": false,
+          "note": "Test seam gate: ehp_check reads EHP_NOW only when this is 1. Never set on a box, and NOT settable from the control plane.",
+          "settable": false
+        }
+      ]
+    }
+  ]
+}

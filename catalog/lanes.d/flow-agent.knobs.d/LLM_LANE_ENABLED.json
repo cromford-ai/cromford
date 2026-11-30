@@ -1,0 +1,12 @@
+{
+  "env": "LLM_LANE_ENABLED",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "read_in": "bin/lib/llm-gate.sh",
+  "note": "BH-9958 (BH-9924.9): 0 makes the flow agent's unknown-cause diagnosis call no model at all. bin/agent-call.sh (AGENT_CALL_LANE=flow-agent, stage flow-diagnose) refuses through bin/lib/llm-gate.sh BEFORE the vendor call; flow_diagnose then sends its deterministic fallback text with model_calls=0 answer=gate-refused.",
+  "settable": true
+}

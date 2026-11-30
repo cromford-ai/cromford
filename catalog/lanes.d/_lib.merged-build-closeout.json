@@ -3,7 +3,7 @@
     {
       "id": "merged-build-closeout",
       "file": "bin/merged-build-closeout.sh",
-      "note": "BH-7731. The operator backfill that closes open ai-build issues whose build PR merged without a closing keyword. Not a cron lane: an operator runs it on the hub. Applied with lib_env_apply merged-build-closeout at the top of the script. Each knob keeps its code literal only as the fallback named on its read.",
+      "note": "BH-7731. The operator backfill that closes open ai-build issues whose build PR merged without a closing keyword. It runs hourly in acting mode from bin/post-merge-sweeps.sh (BH-10702); an operator can still run it by hand. Applied with lib_env_apply merged-build-closeout at the top of the script. Each knob keeps its code literal only as the fallback named on its read.",
       "knobs": [
         {
           "env": "MBC_PR_PAGE_CAP",

@@ -834,6 +834,8 @@ pr_worker() {
   # construction. A hit feeds the same `$CI` variable every arm below reads,
   # so the classifier's inputs are the same words a fresh read would give.
   MC_MEMO_FP=$(read_memo_fp "$KEY" "$HEAD")
+  command -v mc_mh_hold_reason >/dev/null 2>&1 && mc_mh_hold_reason
+  if command -v mc_mh_moved_head >/dev/null 2>&1 && mc_mh_moved_head; then VERDICT=APPROVE; REVIEWED="$HEAD"; fi
   # BH-6346: MC_CI_READ_HELD=1 tells mc_classify this tick's CI read was cut
   # at its bound, so the row stays WAIT_CI and is never READY on an unread CI.
   MC_CI_READ_HELD=0

@@ -41,9 +41,26 @@ SDQ_PAYLOAD_RE='-\*- Mergify Payload -\*-(?<p>[\s\S]*?)-\*- Mergify Payload End 
 #   body, login} (from the same jq pass, no second read), for the record
 #   write-back of the prr-shadow seams. stdout and rc do not change.
 sdq_payload_last() {
-  local slug="$1" num="$2" raw res line cm="" _s _t cout="${SDQ_PAYLOAD_COMMENT_OUT:-}"
+  local slug="$1" num="$2" raw="" res line cm="" _s _t cout="${SDQ_PAYLOAD_COMMENT_OUT:-}" m pg page n
   case "$num" in ''|*[!0-9]*) return 2 ;; esac
-  raw=$(gh api --paginate "repos/$slug/issues/$num/comments?per_page=100" 2>/dev/null) || return 2
+  # BH-10467: one GET per page, not --paginate, so the gh shim cache
+  # (bin/lib/gh-cache.sh) can serve a repeat read with 0 requests. A page of
+  # fewer than 100 items is the last one. A page that is not a JSON list, a
+  # failed page, or more than GH_PAGE_READ_MAX_PAGES full pages is rc 2: never
+  # a short thread read as the whole one. Knob GH_PAGE_READ_MAX_PAGES, read
+  # from the environment as in bg_read (bin/lib/block-gate.sh); 10 is its
+  # documented code fallback.
+  m="${GH_PAGE_READ_MAX_PAGES:-10}"; case "$m" in ''|*[!0-9]*|0) m=10 ;; esac
+  pg=1
+  while :; do
+    page=$(gh api "repos/$slug/issues/$num/comments" -X GET -F per_page=100 -F "page=$pg" 2>/dev/null) || return 2
+    n=$(printf '%s' "$page" | jq -s 'if length == 1 and (.[0] | type) == "array" then .[0] | length else error("not a list") end' 2>/dev/null) || return 2
+    [[ "$n" =~ ^[0-9]+$ ]] || return 2
+    raw+="$page"$'\n'
+    [ "$n" -lt 100 ] && break
+    [ "$pg" -ge "$m" ] && return 2
+    pg=$((pg + 1))
+  done
   res=$(printf '%s' "$raw" | jq -sr --arg re "$SDQ_PAYLOAD_RE" --arg want "${cout:+1}" '
     [ .[] | if type == "array" then .[] else error("not a comment list") end
       | select(type == "object" and (.user.login // "") == "mergify[bot]"

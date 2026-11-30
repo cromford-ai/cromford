@@ -40,7 +40,7 @@ flags/pool-halt-$p
 # bin/pipeline-health.sh epilogue (the retraction pass). The ERE's list is
 # PH_PROJ_NS of bin/pipeline-health.sh; tests/pipeline-health-offhub.bh-6892-test.sh M1 pins it.
 state/health-active.txt
-@rows state/health-active.txt ^(stuckqueue|poolhalt|uncommented|emptyurl|staleremote|tickloop|stalepr|starved|strandedqueue|staledequeue|staleparent|noprogress|stalehold|stalledblocker):$p(:|$)
+@rows state/health-active.txt ^(stuckqueue|poolhalt|uncommented|emptyurl|staleremote|tickloop|stalepr|starved|strandedqueue|staledequeue|staleparent|noprogress|stalehold|stalledblocker|cgpending):$p(:|$)
 # bin/lib/closeout-terminal.sh:148 (rows are proj TAB builddir TAB ...)
 state/closeout-aged-out.tsv
 @rows state/closeout-aged-out.tsv ^$p[[:space:]]

@@ -1,0 +1,63 @@
+{
+  "id": "prr-after-report",
+  "name": "PR reads before and after #10351, posted on #11082 (one-shot)",
+  "scope": "hub",
+  "script": "bin/prr-after-report.sh",
+  "cadence": "23 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-prr-after-report",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "PRR_AFTER_REPORT_WINDOW_H",
+      "type": "int",
+      "default": 24,
+      "min": 1,
+      "max": 47,
+      "unit": "hours",
+      "zero_means": null,
+      "note": "BH-11082: the lane waits this many hours after SINCE (the merge of #10816) and then reports the last this-many hours of the hub ledger. Under 48 because the ledger hour files are swept after 48 h. Read by bin/prr-after-report.sh as ${PRR_AFTER_REPORT_WINDOW_H:-24}.",
+      "settable": true
+    },
+    {
+      "env": "PRR_AFTER_REPORT_MAX_PAGES",
+      "type": "int",
+      "default": 30,
+      "min": 1,
+      "max": 100,
+      "unit": "pages",
+      "zero_means": null,
+      "note": "BH-11082: the most comment pages (100 each) read from the #11082 thread to look for the hidden marker; a thread past it is not posted to (absence not proven). Read by bin/prr-after-report.sh as ${PRR_AFTER_REPORT_MAX_PAGES:-30}.",
+      "settable": true
+    },
+    {
+      "env": "PRR_AFTER_REPORT_NOW",
+      "type": "int",
+      "default": 0,
+      "zero_means": null,
+      "note": "BH-11082 test seam: epoch seconds used as the clock, also passed to bin/gh-ledger-report.sh as GH_LEDGER_REPORT_NOW. Read by bin/prr-after-report.sh as ${PRR_AFTER_REPORT_NOW:-0}; 0 means the real clock (date +%s). NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "PRR_AFTER_REPORT_LEDGER_REPORT",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "note": "BH-11082 test seam: the path of the ledger report the lane runs; empty means bin/gh-ledger-report.sh beside the script. An exec path, NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/prr-after-report.log"
+  }
+}

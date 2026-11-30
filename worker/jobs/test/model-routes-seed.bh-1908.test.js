@@ -172,6 +172,15 @@ const SEEDED_AS_COPY = {
   // (bin/claude-cli-smoke.sh), copies bootstrap.smoke's claude rung 0 (Haiku
   // class) the same way auth.canary does.
   'claude-cli.smoke': 'bootstrap.smoke',
+  // TEST-CHANGE (BH-9045): ci.log-reader, the CI repair round's cheap log
+  // reader, copies review.trivial's claude rung 0 the same way
+  // (stage.ci-log-reader is outside test 1).
+  'ci.log-reader': 'review.trivial',
+  // TEST-CHANGE (BH-9958): flow.diagnose, the flow agent's unknown-cause
+  // diagnosis route (bin/lib/flow-agent/diagnose.sh), copies stage.execute's
+  // claude rung 0 the same way unblock.judge does
+  // (schema.d/202611281530-bh-9958-flow-agent-seeds.sql).
+  'flow.diagnose': 'stage.execute',
 };
 // TEST-CHANGE (BH-4065): archie-research.xsearch copies grok.default's GROK
 // rung 0 (Archie's direct xAI X search runs on the grok runner), so it is

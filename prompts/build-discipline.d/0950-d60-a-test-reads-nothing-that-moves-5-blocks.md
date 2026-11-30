@@ -1,0 +1,2 @@
+applies: tests/** test/** **/__tests__/** **/*.test.* **/*.spec.* e2e/** **/fixtures/** **/testdata/**
+- **D60 A test reads nothing that moves (5 BLOCKs).** No wall clock, no `$RANDOM`, no `GH_TOKEN` or other env from the box, no box-local file under /root or $HOME, and no moving `origin/main`: pin the clock (a `*_NOW` seam), fix the values, build fixtures in the scratch dir, and fetch or pass the base the test needs.

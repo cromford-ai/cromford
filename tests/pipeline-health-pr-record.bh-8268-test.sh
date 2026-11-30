@@ -59,6 +59,7 @@ case "$*" in
 esac
 EOF
   chmod +x "$1/fakebin/gh"
+sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$1/fakebin/gh"  # TEST-CHANGE: BH-10467 — sdq_payload_last and bg_read read one page per GET now, not --paginate; the bridge answers page 1 from this stub's own --paginate arm (same log line, same count) and a later page with an empty page
 }
 # The jobs client, stubbed. Defined in each driver subshell.
 JOBS_STUB='_jobs_req() {

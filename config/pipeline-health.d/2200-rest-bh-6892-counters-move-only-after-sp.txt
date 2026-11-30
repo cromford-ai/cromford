@@ -48,6 +48,9 @@ fi
 # in RETRACT_NS; a skipped or failed read carries the standing keys.
 # >>> stall alerts (BH-6308) (tests/stall-alerts.bh-6308-test.sh runs this block)
 command -v ph_open_rows >/dev/null 2>&1 || ph_open_rows() { gh_rest_pr_list_all "$1" open "$2"; }
+# BH-10199: the thread read goes through the issue record (block `issue record`);
+# without it (this block run alone) it is gh_rest_issue_comments, as before.
+command -v ph_issue_comments >/dev/null 2>&1 || ph_issue_comments() { gh_rest_issue_comments "$@"; }
 st_carry() { awk -v p="$1" 'index($0, p) == 1' "$ACTIVE" >> "$FIRED" 2>/dev/null || true; }
 STH=0; STP=0; STMAX=30; STW=12; STPART=""; STSRCH=0; STF=$(mktemp "${TMPDIR:-/tmp}/ph-stall.XXXXXX") || STF=""
 # shellcheck source=bin/lib/stall-alerts.sh

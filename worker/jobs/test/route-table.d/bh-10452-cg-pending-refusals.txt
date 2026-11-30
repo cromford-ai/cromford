@@ -1,0 +1,4 @@
+# CG PENDING REFUSALS (BH-10452, BH-9555.2): a call-guard refusal while ready
+# work was pending is one counter row.
+POST /api/cg-pending-refusals
+GET /api/cg-pending-refusals

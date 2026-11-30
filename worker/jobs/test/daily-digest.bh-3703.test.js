@@ -287,14 +287,18 @@ test('BH-3703 GET /api/metrics/daily-digest on a real schema', async (t) => {
     assert.equal(typeof r.body.as_of, 'string');
     // Both halves built and the real DB has no activity: every counter is 0, so empty.
     assert.equal(r.body.empty, true);
+    // TEST-CHANGE (BH-9958): the route adds the `flow` key (the flow agent's
+    // digest line, BH-9924.11). It is not a SECTION_KEYS entry, so `empty` and
+    // F3's committed EMPTY fixture do not change; the key set gains exactly it.
     assert.deepEqual(Object.keys(r.body).sort(),
-      ['day', 'from', 'to', 'as_of', 'empty', ...ALL_KEYS].sort());
+      ['day', 'from', 'to', 'as_of', 'empty', ...ALL_KEYS, 'flow'].sort());
+    assert.equal(r.body.flow.ok, true, JSON.stringify(r.body.flow));
     // BH-3704 core and BH-3705 state read the empty real DB; their own suites pin the values.
     for (const k of SECTION_KEYS.core) assert.equal(r.body[k].ok, true, `${k}: ${JSON.stringify(r.body[k])}`);
     for (const k of SECTION_KEYS.state) assert.equal(r.body[k].ok, true, k);
     // D4: the classifier on the route's own answer, and F3's key set is this one.
     assert.equal(isEmptyDigest(r.body), true);
-    assert.deepEqual(Object.keys(r.body).sort(), Object.keys(EMPTY).sort());
+    assert.deepEqual(Object.keys(r.body).filter((k) => k !== 'flow').sort(), Object.keys(EMPTY).sort());
   });
 
   await t.test('D2: a GET writes nothing', async () => {

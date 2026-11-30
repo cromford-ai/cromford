@@ -1,0 +1,8 @@
+# catalog/splits.d/bh-10696-prompts.tsv — the builder rules prompts/build-discipline.md and the
+# plan contract prompts/plan-contract.md are committed renders of their .d/ dirs (bin/render-split.sh,
+# BH-10696). Extension md: line 1 of each fragment is an `applies:` header that the render drops;
+# bin/lib/rules-by-files.sh reads it to give a stage only the sections its files need. Mode 644:
+# both are read, never executed. EDIT the fragments, never the render.
+# <render path> TAB <fragment dir>/ TAB <octal mode> TAB <fragment ext>
+prompts/build-discipline.md	prompts/build-discipline.d/	644	md
+prompts/plan-contract.md	prompts/plan-contract.d/	644	md

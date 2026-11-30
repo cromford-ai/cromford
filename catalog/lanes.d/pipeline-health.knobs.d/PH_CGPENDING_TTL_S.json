@@ -1,0 +1,11 @@
+{
+  "env": "PH_CGPENDING_TTL_S",
+  "read_in": "bin/lib/ph-cg-pending.sh",
+  "type": "int",
+  "default": 10800,
+  "min": 600,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": null,
+  "note": "BH-10452: the alert TTL of `cgpending:<project>` (bin/lib/ph-cg-pending.sh), the tickloop detector's 10800 by default. A non-number falls back to 10800."
+}

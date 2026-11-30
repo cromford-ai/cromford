@@ -132,7 +132,10 @@ po_enroll() {
     2) ;;
     *) _po_log "enroll-skipped verdict-unreadable $key"; return 2 ;;
   esac
-  ci=$(mc_ci_state "$PO_SLUG" "$head")
+  # BH-10467: the PR number routes the read through prr_read merge-conductor:
+  # under step record a fresh PR record answers green/pending with no GitHub
+  # read; shadow and off read GitHub as before (bin/lib/mc/classify.sh).
+  ci=$(mc_ci_state "$PO_SLUG" "$head" "$PO_NUM")
   if [ "$ci" = unavailable ]; then
     PO_REPO_UNREAD=1; _po_log "enroll-skipped $key CI unreadable"; return 2
   fi

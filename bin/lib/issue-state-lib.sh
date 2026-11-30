@@ -187,7 +187,7 @@ _issue_comment() {
   rm -f "$f"; return 0
 }
 
-# issue_close_guard <repo-slug> <issue> <pr-url> [record-dir] [harness] -> ONE word, rc 0
+# issue_close_guard <repo-slug> <issue> <pr-url> [record-dir] [harness] [since] -> ONE word, rc 0
 #   Did this merge DELIVER the issue, or only a slice of it? (BH-2477: #2320 was
 #   closed by the merge of C0, its first slice, while C1..C6 were open.)
 #     close                        all three checks passed
@@ -202,6 +202,12 @@ _issue_comment() {
 #     slice:open-children:#a,#b    the issue timeline cross-references OPEN
 #                                  issues whose body has a line `Part of #n`
 #                                  (bin/run-decompose.sh) or `Child **C<k>** of #n`
+#     reopened:after-merge         ONLY with [since] (an ISO time, the PR's
+#                                  merged_at): the timeline has a `reopened` event
+#                                  at or after it and no open child, so a revert or
+#                                  a person reopened it on purpose (BH-10702). The
+#                                  same paged timeline read as the children check;
+#                                  no extra call. Without [since] it is never said.
 #     unknown:<what>               a read failed, did not parse, or the timeline
 #                                  was still full at ISSUE_CLOSE_GUARD_PAGES (default 5)
 #   Checked in that order (local, then one read, then the paged read), stopping
@@ -210,7 +216,7 @@ _issue_comment() {
 #   defect it exists for. GitHub's own keyword close at merge still closes a
 #   `Closes` PR's issue whatever this says.
 issue_close_guard() {
-  local slug="${1:-}" n="${2:-}" pr="${3:-}" rec="${4:-}" h="${5:-${HARNESS:-${H:-}}}"
+  local slug="${1:-}" n="${2:-}" pr="${3:-}" rec="${4:-}" h="${5:-${HARNESS:-${H:-}}}" since="${6:-}"
   local prslug prn out body esc kw kids
   [ -n "$slug" ] && [ -n "$n" ] || { printf 'unknown:args\n'; return 0; }
   case "$n" in *[!0-9]*) printf 'unknown:args\n'; return 0 ;; esac
@@ -231,7 +237,11 @@ issue_close_guard() {
   esc="${slug//./\\.}"   # a slug is [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+: only the dot is special
   kw="(^|[^[:alnum:]_])(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved):?[[:space:]]+(#|$esc#|https://github\\.com/$esc/issues/)$n([^0-9]|\$)"
   printf '%s\n' "$body" | tr -d '\r' | grep -qiE "$kw" || { printf 'slice:no-keyword\n'; return 0; }
-  kids=$(_issue_open_children "$slug" "$n" "$h") || { printf 'unknown:%s\n' "${kids#ERR:}"; return 0; }
+  kids=$(_issue_open_children "$slug" "$n" "$h" "$since") || { printf 'unknown:%s\n' "${kids#ERR:}"; return 0; }
+  if [ "$kids" = REOPENED ]; then
+    printf 'reopened:after-merge\n'
+    return 0
+  fi
   if [ -n "$kids" ]; then
     printf 'slice:open-children:%s\n' "$kids"
     return 0
@@ -239,7 +249,7 @@ issue_close_guard() {
   printf 'close\n'
 }
 
-# _issue_open_children <repo-slug> <issue> [harness] -> `#a,#b` or nothing, rc 0
+# _issue_open_children <repo-slug> <issue> [harness] [since] -> `#a,#b` or nothing, rc 0
 #   The OPEN issues the timeline cross-references whose body has a line
 #   `Part of #n` (bin/run-decompose.sh) or `Child **C<k>** of #n`, sorted and
 #   comma-joined; nothing when the whole timeline was read and none is there.
@@ -249,9 +259,12 @@ issue_close_guard() {
 #   no-gh-rest, timeline-read, timeline-unparseable, timeline-capped (the why
 #   rides stdout because a variable cannot leave the caller's `$(...)`).
 #   Shared by issue_close_guard and both slice close-outs (BH-4662), so "is
-#   there a child?" has one answer.
+#   there a child?" has one answer. With [since] (an ISO time; BH-10702) and no
+#   open child, a `reopened` event at or after it prints `REOPENED`, rc 0; the
+#   whole timeline is still read, so a capped or failed read stays rc 1.
 _issue_open_children() {
-  local slug="${1:-}" n="${2:-}" h="${3:-${HARNESS:-${H:-}}}" childre max p=1 page len kids="" k
+  local slug="${1:-}" n="${2:-}" h="${3:-${HARNESS:-${H:-}}}" since="${4:-}" childre max p=1 page len kids="" k
+  local reopened=0
   command -v jq >/dev/null 2>&1 || { printf 'ERR:no-jq\n'; return 1; }
   command -v gh_rest >/dev/null 2>&1 || { printf 'ERR:no-gh-rest\n'; return 1; }
   max=$(_issue_env "$h" ISSUE_CLOSE_GUARD_PAGES 5)
@@ -269,12 +282,20 @@ _issue_open_children() {
           | select((.body // "") | split("\n") | map(sub("\r$"; "")) | any(test($re)))
           | "#\(.number)"' 2>/dev/null) || { printf 'ERR:timeline-unparseable\n'; return 1; }
     [ -n "$k" ] && kids="$kids$k"$'\n'
+    if [ -n "$since" ] && printf '%s' "$page" | jq -e --arg m "$since" \
+         'any(.[]; type == "object" and .event == "reopened" and (.created_at // "") >= $m)' >/dev/null 2>&1; then
+      reopened=1
+    fi
     [ "$len" = 100 ] || break
     p=$((p+1))
   done
   # Stopped by the cap on a FULL page: the rest was never read, so "no open
   # children" would be a claim about a list nobody finished (D12).
   [ "$p" -le "$max" ] || { printf 'ERR:timeline-capped\n'; return 1; }
+  if [ -z "$kids" ] && [ "$reopened" = 1 ]; then
+    printf 'REOPENED\n'
+    return 0
+  fi
   [ -z "$kids" ] || printf '%s\n' "$(printf '%s' "$kids" | sort -t'#' -k2 -n -u | paste -sd, -)"
   return 0
 }

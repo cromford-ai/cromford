@@ -1,9 +1,10 @@
 #!/bin/bash
-# bin/lead-stale-review-sweep.sh — BH-5213: the ONE-TIME sweep for lead BLOCK
-# reviews left standing after a later green lead verdict. Run by hand by the
-# operator, never from cron: the lanes dismiss their own stale reviews as they
-# record a MERGE from now on (bin/lead-verdict.sh post, bin/lead-review-land.sh
-# step 2d), and bin/pipeline-health.sh names any that remain (`stale-review`).
+# bin/lead-stale-review-sweep.sh — BH-5213: the sweep for lead BLOCK reviews left
+# standing after a later green lead verdict. It runs hourly in acting mode from
+# `bin/post-merge-sweeps.sh` (BH-10702), over each fleet repo; an operator can
+# still run it by hand. The lanes dismiss their own stale reviews as they
+# record a MERGE (bin/lead-verdict.sh post, bin/lead-review-land.sh step 2d),
+# and bin/pipeline-health.sh names any that remain (`stale-review`).
 #
 # For each open, non-draft PR of each repo whose head carries a `lead-verdict`
 # success status, every standing CHANGES_REQUESTED review that is the lead

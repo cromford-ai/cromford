@@ -68,6 +68,23 @@ dupx  org/dupx  https://x.invalid /api/board 1 box-1
 negex org/negex https://x.invalid /api/board 1 box-1
 negold org/negold https://x.invalid /api/board 1 box-1
 negcm org/negcm https://x.invalid /api/board 1 box-1
+project-1   org/m  https://m.invalid /api/board 1 box-1
+project-2 org/t  https://t.invalid /api/board 1 box-1
+project-3       org/o  https://o.invalid /api/feature-board 1 box-1
+project-4       org/c  https://c.invalid /api/accounting/requests-board 1 box-1
+# BH-10837: the four live boards take the registry arm through these fields.
+# @project-field project-1 board_base_env PROJECT_1_API_BASE
+# @project-field project-1 board_token_env PROJECT_1_INTERNAL_API_TOKEN
+# @project-field project-1 self_actor project-1 Team Harness
+# @project-field project-2 board_base_env PROJECT_2_APP_BASE
+# @project-field project-2 board_token_env PROJECT_2_INTERNAL_API_TOKEN
+# @project-field project-2 self_actor project-2 Harness
+# @project-field project-3 board_base_env PROJECT_3_APP_BASE
+# @project-field project-3 board_token_env PROJECT_3_INTERNAL_API_TOKEN
+# @project-field project-3 self_actor project-3 AI Harness
+# @project-field project-4 board_base_env PROJECT_4_API_BASE
+# @project-field project-4 board_token_env PROJECT_4_INTERNAL_API_TOKEN
+# @project-field project-4 self_actor system-board Harness
 CONF
 : > "$H/env/global.env"
 # The four live projects' real names, generic arm and named arm alike.
@@ -148,7 +165,8 @@ fi
 # ════════════════════════════════════════════════════════════════════════════
 # G — the real triage gate (copied, with its libs)
 # ════════════════════════════════════════════════════════════════════════════
-# G1: the four live names through the generic arm, and the four named arms.
+# G1: the four live names through the generic arm, and through the registry
+# arm (BH-10837: the fleet.conf rows and fields above, no named arm).
 for pair in gm:tok-m:https://m.invalid gt:tok-t:https://t.invalid go:tok-o:https://o.invalid gc:tok-c:https://c.invalid \
             project-1:tok-m:https://m.invalid project-2:tok-t:https://t.invalid project-3:tok-o:https://o.invalid project-4:tok-c:https://c.invalid; do
   p=${pair%%:*}; rest=${pair#*:}; tok=${rest%%:*}; base=${rest#*:}

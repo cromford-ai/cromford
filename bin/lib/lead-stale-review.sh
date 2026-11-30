@@ -62,6 +62,19 @@
 #        `<repo>#<pr> dismissed|NOT dismissed <id> <old12> ... (head <S12>,
 #        <word>, verdict row <ref>)`, or one line when the reviews are
 #        unreadable. Always rc 0. MC_DISMISS_STALE_LEAD=0 turns it off.
+#        An optional 5th argument <fallback-ref> replaces conductor-enqueue
+#        as the verdict row the message names when job_verdict gives none.
+#   lsr_after_publish <repo> <sha> <state> <ctx> <url>
+#        BH-10644: vs_publish (bin/lib/verdict-status.sh) calls it after each
+#        2xx publish. It acts only on a harness-verdict (vs_builder_context)
+#        success whose <url> is https://github.com/<repo>/pull/<n>: it runs
+#        lsr_dismiss_on_enqueue <repo> <n> <sha> <url> harness-verdict-clear,
+#        so the rebind, the TTL republish and the review lane's builder
+#        clearance dismiss the lane's own older-head BLOCK as the enqueue does.
+#        Each output line goes to _rvs_log (the review lane) when it is
+#        defined, else mc_log (the conductor), else nowhere. Prints nothing.
+#        Always rc 0. LSR_AFTER_PUBLISH=0 (set per call by mc_enqueue_mergify,
+#        which dismisses on its own) or MC_DISMISS_STALE_LEAD=0 turns it off.
 #   lsr_sweep <repo> [--dry-run]
 #        the one-time sweep: every open PR whose head carries a green
 #        lead-verdict status (BH-9039: or the queue clearance vs_clear_row
@@ -146,8 +159,8 @@ lsr_dismiss_stale() { # lsr_dismiss_stale <repo> <pr> <head> <verdict> <row-ref>
   [ "$LSR_FAILED" = 0 ]
 }
 
-lsr_dismiss_on_enqueue() { # lsr_dismiss_on_enqueue <repo> <pr> <head> <pr-url>
-  local repo="$1" pr="$2" head="$3" url="${4:-}" root flag out lv word=MERGE ref=conductor-enqueue jid rc=0 line
+lsr_dismiss_on_enqueue() { # lsr_dismiss_on_enqueue <repo> <pr> <head> <pr-url> [<fallback-ref>]
+  local repo="$1" pr="$2" head="$3" url="${4:-}" root flag out lv word=MERGE ref="${5:-conductor-enqueue}" jid rc=0 line
   local GH_TOKEN="${GH_TOKEN:-}"
   [ "${MC_DISMISS_STALE_LEAD:-1}" = 0 ] && return 0
   command -v gh_rest >/dev/null 2>&1 || return 0
@@ -172,6 +185,27 @@ lsr_dismiss_on_enqueue() { # lsr_dismiss_on_enqueue <repo> <pr> <head> <pr-url>
   elif [ ! -s "$out" ]; then
     printf '%s#%s stale lead reviews NOT dismissed: the reviews were unreadable (HTTP %s); the next enqueue of %s retries\n' "$repo" "$pr" "${GH_REST_STATUS:-000}" "${head:0:12}"
   fi
+  rm -f "$out"
+  return 0
+}
+
+lsr_after_publish() { # lsr_after_publish <repo> <sha> <state> <ctx> <url>
+  local repo="${1:-}" sha="${2:-}" state="${3:-}" ctx="${4:-}" url="${5:-}" bc num out line
+  [ "${LSR_AFTER_PUBLISH:-1}" = 0 ] && return 0
+  [ "${MC_DISMISS_STALE_LEAD:-1}" = 0 ] && return 0
+  [ "$state" = success ] || return 0
+  bc=harness-verdict; command -v vs_builder_context >/dev/null 2>&1 && bc=$(vs_builder_context)
+  [ -n "$ctx" ] && [ "$ctx" = "$bc" ] || return 0
+  case "$repo" in ?*/?*) ;; *) return 0 ;; esac
+  case "$url" in "https://github.com/$repo/pull/"*) num="${url#"https://github.com/$repo/pull/"}" ;; *) return 0 ;; esac
+  case "$num" in ''|*[!0-9]*) return 0 ;; esac
+  out=$(mktemp "${TMPDIR:-/tmp}/lead-stale-review-p.XXXXXX" 2>/dev/null) || return 0
+  lsr_dismiss_on_enqueue "$repo" "$num" "$sha" "$url" harness-verdict-clear > "$out" 2>/dev/null || true
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if command -v _rvs_log >/dev/null 2>&1; then _rvs_log "$line" 2>/dev/null
+    elif command -v mc_log >/dev/null 2>&1; then mc_log "$line" 2>/dev/null; fi
+  done < "$out"
   rm -f "$out"
   return 0
 }

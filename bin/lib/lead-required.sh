@@ -51,6 +51,10 @@
 
 command -v vd_standing >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/verdicts.sh" ] && . "${BASH_SOURCE[0]%/*}/verdicts.sh"; }
 command -v lead_carry >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/lead-carry.sh" ] && . "${BASH_SOURCE[0]%/*}/lead-carry.sh"; }
+# The post-publish dismissal (lsr_after_publish, BH-10644): every caller of
+# lr_clear_context publishes next, and vs_publish calls the hook only when it
+# is loaded.
+command -v lsr_after_publish >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/lead-stale-review.sh" ] && . "${BASH_SOURCE[0]%/*}/lead-stale-review.sh"; }
 
 _LR_MEMO="${_LR_MEMO:-}"
 

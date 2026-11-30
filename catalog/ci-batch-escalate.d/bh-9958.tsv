@@ -1,0 +1,2 @@
+# BH-9958: the daily-digest flow-section worker test runs the shell renderer.
+bin/lib/daily-digest-render.sh	worker	worker/jobs/test/daily-digest-flow.bh-9924.test.js reads bin/lib/daily-digest-render.sh (BH-9958)

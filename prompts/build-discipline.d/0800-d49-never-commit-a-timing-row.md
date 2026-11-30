@@ -1,0 +1,2 @@
+applies: tests/** test/** **/__tests__/** **/*.test.* **/*.spec.* e2e/** **/fixtures/** **/testdata/** catalog/ci-suite-durations.tsv
+- **D49 Never commit a timing row.** `catalog/ci-suite-durations.tsv` is git-ignored since BH-5518: CI composes it from its own runs (docs/ci-durations.md). Never list it in a PR and never `git add -f` it. A new suite with no row weighs the median until CI measures it, and a missing row no longer turns a batch red.

@@ -1,0 +1,59 @@
+{
+  "id": "rc1-spend-alert",
+  "name": "rc 1 spend alert",
+  "scope": "hub",
+  "script": "bin/rc1-spend-alert.sh",
+  "cadence": "20 6 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-rc1-spend-alert",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "RC1_SPEND_ALERT_USD",
+      "type": "float",
+      "default": 50,
+      "min": 0,
+      "max": 10000,
+      "unit": "usd",
+      "zero_means": null,
+      "note": "BH-10764: an rc 1 spend group (project, stage, end reason) whose cost rows in the trailing 7 days sum to MORE than this sends one warn alert per UTC day. 50 is the ticket's number. A bad value falls back to 50 and the run log says so."
+    },
+    {
+      "env": "RC1_SPEND_ALERT_FROM",
+      "type": "string",
+      "default": "2026-11-30T00:00:00Z",
+      "zero_means": null,
+      "note": "BH-10764: the earliest cost row the alert counts (ISO UTC). The window is the later of now - 7 days and this time, so rows from before the fix shipped do not count as still above after the fix. A bad value falls back to the default."
+    },
+    {
+      "env": "RC1_SPEND_ALERT_NOW",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam: the ISO time bin/rc1-spend-alert.sh uses as now, only when HARNESS_TEST_SANDBOX=1. NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "HARNESS_TEST_SANDBOX",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam gate: bin/rc1-spend-alert.sh honours RC1_SPEND_ALERT_NOW only when this is 1 (the test harness sets it). Never set on a box, and NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/rc1-spend-alert.log"
+  }
+}

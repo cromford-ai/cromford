@@ -236,15 +236,40 @@ bg_read() {
     printf '%s' "$out" | tr '\t' '\037'
     return 0
   fi
+  # BH-10467: ONE GET PER PAGE, NOT --paginate. The gh shim cache
+  # (bin/lib/gh-cache.sh) never serves --paginate, so every tick paid the whole
+  # thread live; a plain page GET is eligible and a repeat costs 0 requests.
+  # The page program prints `-` for an item with a null <time-field>, so a
+  # page's line count is its item count: fewer than 100 is the last page. The
+  # `-` lines are dropped after, which is what `select(.tf != null)` did.
+  # Past GH_PAGE_READ_MAX_PAGES full pages the read FAILS (rc 1), never a
+  # short list taken for the whole thread. A 404 is "no such thread" only on
+  # page 1.
+  local pq m pg n page all=""
+  pq=".[] | if .$tf == null then \"-\" else ([(.id|tostring), .$tf, (.user.login // \"-\"), (if (.html_url // \"\") == \"\" then \"-\" else .html_url end), (.body // \"\" | @base64)] | @tsv) end"
+  # Knob GH_PAGE_READ_MAX_PAGES (catalog/lanes.d/_lib.gh-ledger.knobs.d/;
+  # settings row lib.gh-ledger.gh_page_read_max_pages where a lane applies
+  # lib_env_apply gh-ledger), read from the environment. 10 is its documented
+  # code fallback; a non-numeric or 0 value acts as 10.
+  m="${GH_PAGE_READ_MAX_PAGES:-10}"; case "$m" in ''|*[!0-9]*|0) m=10 ;; esac
   errf="${TMPDIR:-/tmp}/bg-read.$$.$RANDOM"
-  out=$(gh api "$path" --paginate -q "$q" 2>"$errf"); rc=$?
-  if [ "$rc" -ne 0 ]; then
-    if [ "$soft" = no-thread-is-empty ] && grep -qE 'HTTP 404|Not Found' "$errf" 2>/dev/null; then
-      rm -f "$errf"; return 0
+  pg=1
+  while :; do
+    page=$(gh api "$path" -X GET -F per_page=100 -F "page=$pg" -q "$pq" 2>"$errf"); rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if [ "$pg" = 1 ] && [ "$soft" = no-thread-is-empty ] && grep -qE 'HTTP 404|Not Found' "$errf" 2>/dev/null; then
+        rm -f "$errf"; return 0
+      fi
+      rm -f "$errf"; return 1
     fi
-    rm -f "$errf"; return 1
-  fi
+    n=0; [ -z "$page" ] || n=$(grep -c '' <<<"$page")
+    [ -z "$page" ] || all+="$page"$'\n'
+    [ "$n" -lt 100 ] && break
+    [ "$pg" -ge "$m" ] && { rm -f "$errf"; return 1; }
+    pg=$((pg + 1))
+  done
   rm -f "$errf"
+  out=$(grep -v '^-$' <<<"$all")
   [ -z "$out" ] || awk -F'\t' 'NF!=5{exit 1}' <<<"$out" || return 1
   printf '%s' "$out" | tr '\t' '\037'
 }

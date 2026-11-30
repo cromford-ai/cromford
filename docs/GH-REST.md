@@ -327,3 +327,40 @@ list and backstop ticks (BH-9938, BH-10257), pr-owner-sweep (BH-8481),
 orphan-reconcile (BH-8452), lifecycle (BH-8735) and pipeline-health.
 
 ## BH-9555.6 lane budget
+
+Each lane gets a share of the hourly GitHub REST ceiling (BH-9595,
+`bin/lib/gh-lane-budget.sh`, sourced by `bin/lib/gh-rest-ledger.sh`).
+
+- The lane is `GH_REST_LANE`, else the id part of `LANE_GATE_RUN`. No lane: no
+  gate, no count.
+- `_gh_quota_gate_decide` runs, in order: the empty-budget rule, the
+  `gh.quota.reserve` rule for `GH_REST_OPTIONAL=1` reads (reason
+  `quota-reserve`), then `glb_gate`.
+- `glb_gate` refuses a non-essential GET or HEAD when the lane's spend this
+  UTC hour is >= `floor(ceiling x share_pct / 100)`. gh_rest answers rc 75 with
+  `GH_REST_REASON=lane-budget`. The refusal comes before the request: no `gh`
+  call, no ledger line, no spend line.
+- It also refuses a non-essential read when the live bucket reading shows
+  `limit - remaining >= floor(ceiling x (100 - reserve_pct) / 100)`. The last
+  `reserve_pct` of the bucket is kept for essential reads.
+- Never refused: writes (counted only), essential reads (`GH_REST_ESSENTIAL=1`
+  or the row `gh.lane_budget.<lane>.essential=1`: merge-conductor,
+  merge-conductor-backstop, blocked-resolver, repair-on-push), an unknown
+  ceiling, a stale or reset-less reading, a search-bucket limit (<= 100).
+- Each refusal prints `gh-budget: deferred <n> non-essential reads (lane <l> at
+  <spend>/<cap>)` on stderr. n is the count of real refusals in this process
+  group. `gh_lane_budget_summary [lane]` prints the tick total once.
+- Knobs: `gh.lane_budget.<lane>.share_pct` (fallback 10),
+  `gh.lane_budget.reserve_pct` (see the seed row), `GH_HOURLY_CEILING` / row
+  `lib.gh-budget.gh_hourly_ceiling` (0 = the cached bucket limit of the token
+  in scope), kill row `lib.gh-budget.gh_lane_budget` / env `GH_LANE_BUDGET`
+  (0, off, false or no = off).
+- Spend: `glb_count` (called by `gh_ledger_append`, so raw `gh` calls through
+  the PATH shim count too) appends one line per charged REST call to
+  `state/gh-rest-ledger/lanes/<hour>.tsv` (in the ledger's own store: it is a
+  per-lane copy of the ledger line of the same call). A 304, a cache replay, a 000 and GraphQL
+  are not counted. `bin/gh-ledger-push.sh` pushes the deltas every 10 minutes
+  and reads the fleet view back, so another box's spend shows up after up to 10
+  minutes.
+- The hour is the UTC clock hour. GitHub's window runs from the first call
+  after a reset, so the cap is an approximation of GitHub's window.

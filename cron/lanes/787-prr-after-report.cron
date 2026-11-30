@@ -1,0 +1,11 @@
+# @hub-lanes
+
+# ── PRR AFTER REPORT LANE (BH-11082) ────────────────────────────────────────
+# Hourly at :23. A one-shot: it does nothing until PRR_AFTER_REPORT_WINDOW_H
+# (24) hours after the merge of #10816 (2026-11-30T11:37:17Z). Then it runs
+# bin/gh-ledger-report.sh over the last 24 h of the hub ledger and posts ONE
+# comment on #11082: the PR reads per hour per lane, before and after the
+# read-on-change work of #10351. After the post (state/prr-after-report/posted)
+# it makes no call. Preview: bin/prr-after-report.sh --dry-run.
+# Off: flags/lane-off-prr-after-report (bin/harness-ctl.sh off prr-after-report).
+23 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/prr-after-report.sh >/dev/null 2>&1
