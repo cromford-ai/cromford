@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── DRAIN DOCTOR (BH-11225 slice 1) ──────────────────────────────────────────
+# Hourly at :41. Reads the conductor rows and logs/merge-conductor.log, sends
+# ONE escalation per stalled PR per UTC day and one daily table (from
+# DRAIN_DOCTOR_TABLE_HOUR, 08Z), through bin/lane-alert.sh. Once-ledger kinds
+# drain_doctor and drain_doctor_table. No write to any PR. It gates no other
+# lane. Kill: flags/lane-off-drain-doctor (the conductor then pages STUCK as
+# before). Log: logs/drain-doctor.log.
+41 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/drain-doctor.sh >/dev/null 2>&1

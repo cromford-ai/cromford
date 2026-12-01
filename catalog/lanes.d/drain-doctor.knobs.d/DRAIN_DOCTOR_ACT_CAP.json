@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_ACT_CAP",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 2,
+  "min": 0,
+  "max": 10,
+  "unit": "attempts",
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: the most times the doctor runs one allowed action on one PR head (once-ledger kind drain_doctor_act, one row per attempt, claimed before the action). Past it the PR goes to the daily escalation. 0 = the doctor never acts. Settings row lane.drain-doctor.drain_doctor_act_cap; code fallback 2."
+}

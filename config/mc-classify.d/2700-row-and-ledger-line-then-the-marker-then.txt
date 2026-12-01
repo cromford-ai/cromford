@@ -9,6 +9,8 @@
     mc_log "$key STUCK $((age/60))m in $(mc_state_display "$st" "$why") on ${head:0:8} — claimed by bin/blocked-resolver.sh, STUCK page folded into the claimed-park gate: $url"
     return 0
   fi
+  if declare -F mc_stuck_collapsed >/dev/null && mc_stuck_collapsed; then  # BH-11225: the drain-doctor daily table replaces this page; marker spent, rc 0 kept, re-kick runs
+    mc_log "$key STUCK $((age/60))m in $(mc_state_display "$st" "$why") on ${head:0:8}, past its $((ttl/60))m TTL — folded into the drain-doctor daily table (DRAIN_DOCTOR_COLLAPSE=1): $url"; return 0; fi
   mc_log "$key STUCK $((age/60))m in $(mc_state_display "$st" "$why") on ${head:0:8}, past its $((ttl/60))m TTL — waiting on $waiting${detail:+ ($detail)}; $hnote$sat: $url"
   mc_alert "$key" "$(mc_state_display "$st" "$why")" "$text"
   return 0

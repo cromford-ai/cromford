@@ -1,0 +1,10 @@
+{
+  "env": "DRAIN_DOCTOR_SEVERITY",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "string",
+  "default": "warn",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: the bin/lane-alert.sh severity of each escalation and of the daily table: info, warn (the batched Telegram digest) or critical (Telegram at once). Any other value is warn. Settings row lane.drain-doctor.drain_doctor_severity; code fallback warn."
+}

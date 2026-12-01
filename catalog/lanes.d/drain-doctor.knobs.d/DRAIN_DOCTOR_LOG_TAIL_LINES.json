@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_LOG_TAIL_LINES",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 200000,
+  "min": 1000,
+  "max": 5000000,
+  "unit": "lines",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: how many lines from the end of logs/merge-conductor.log one run reads to classify (about 2.5 days at 75k lines a day on bh-hub-2, 2026-11-30). Settings row lane.drain-doctor.drain_doctor_log_tail_lines; code fallback 200000."
+}

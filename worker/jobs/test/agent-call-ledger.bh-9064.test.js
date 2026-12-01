@@ -21,6 +21,7 @@ import { capturingD1, plan, fullScans } from './lib/d1-volume.bh-6727.js';
 const SECRET = 'tok-fixture-bh9064';
 const NOW = Date.now();  // determinism: ok the single anchor; every seeded time is an offset from it
 const ago = (secs) => new Date(NOW - secs * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const agoAtCall = (secs) => new Date(Date.now() - secs * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');  // determinism: ok an offset from the route's own clock read at the call; the D10 near miss keeps 1 s from the 3600 s window
 const BEGIN = { project: 'p1', stage: 'review', max_attempts: 3, window_s: 3600, running_ttl_s: 7200, replay: true, box: 'box-a' };
 
 async function fresh(t) {
@@ -141,7 +142,7 @@ test('D10 failed attempts=3 inside the window -> terminal with the stored rc, no
   assert.equal(r.body.rc, 124);
   assert.equal(r.body.answer_body, undefined, 'a terminal answer carries no body');
   assert.equal(rowOf(o.db, 'fp-d10').attempts, 3, 'a terminal read writes nothing');
-  seed(o.db, { fp: 'fp-d10b', status: 'failed', attempts: 3, rc: 1, at: ago(3599) });
+  seed(o.db, { fp: 'fp-d10b', status: 'failed', attempts: 3, rc: 1, at: agoAtCall(3599) });
   expect(await begin(o.DB, 'fp-d10b'), 'terminal', 'failed', 3);
 });
 

@@ -1,0 +1,23 @@
+{
+  "id": "drain-doctor",
+  "name": "drain doctor (detect stalled PRs, one escalation per PR per day, one daily table)",
+  "scope": "hub",
+  "script": "bin/drain-doctor.sh",
+  "cadence": "41 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-drain-doctor",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/drain-doctor.log"
+  }
+}

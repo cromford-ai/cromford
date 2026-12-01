@@ -1,0 +1,10 @@
+{
+  "env": "DRAIN_DOCTOR_TESTHOST_LOGS",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "string",
+  "default": "logs/merge-conductor.log logs/blocked-resolver.log logs/blocked-resolver-cron.log",
+  "zero_means": null,
+  "required": false,
+  "settable": false,
+  "note": "BH-11225 slice 2: the logs (relative to the harness root, space-separated) the doctor reads for gate timeout lines. A path, so NOT settable from the control plane."
+}

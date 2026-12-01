@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_ROWS_MAX_AGE_S",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 900,
+  "min": 0,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": "unlimited",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: the doctor reads state/merge-conductor/pr-state.tsv only while its mtime is this recent; an older file is one rows-stale log line and no run. 0 = no age limit. Settings row lane.drain-doctor.drain_doctor_rows_max_age_s; code fallback 900."
+}

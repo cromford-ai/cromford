@@ -1,0 +1,12 @@
+{
+  "env": "DRAIN_DOCTOR_REDISPATCH",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: 1 = a PR stalled in prequeue-red or queue-ejected whose evidence names a suite gets a one-PR blocked-resolver run (BR_ONLY_PR). 0 = it is escalated only. Settings row lane.drain-doctor.drain_doctor_redispatch; code fallback 1."
+}

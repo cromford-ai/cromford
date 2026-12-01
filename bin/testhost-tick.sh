@@ -1056,9 +1056,58 @@ cmd_idle() {
   return 0
 }
 
+# cmd_load — READ-ONLY (BH-11225 slice 2, for bin/drain-doctor.sh): one line
+# per started machine, `TESTHOST_LOAD <id> <1-min load> <cores>`, or
+# `TESTHOST_LOAD_UNREADABLE <id>` when the probe did not answer. rc 2 when
+# flyctl could not list the machines. Stamps nothing, stops nothing.
+TH_LOAD_PROBE='/bin/sh -c '"'"'set -- $(cat /proc/loadavg 2>/dev/null); n=$(nproc 2>/dev/null); echo TESTHOST_LOAD ${1:-?} ${n:-?}'"'"
+cmd_load() {
+  local list id state out l c
+  list=$(_th_fly machine list -a "$APP" --json 2>/dev/null) || { echo "TESTHOST_LOAD_LIST_FAILED"; return 2; }
+  while IFS=$'\t' read -r id state; do
+    [ -n "$id" ] && [ "$state" = started ] || continue
+    # </dev/null: flyctl ssh console forwards stdin (see _th_disk_one).
+    out=$(_th_fly ssh console -a "$APP" --machine "$id" -C "$TH_LOAD_PROBE" </dev/null 2>&1)
+    read -r l c <<<"$(printf '%s\n' "$out" | awk '/^TESTHOST_LOAD /{ print $2, $3; exit }')"
+    if [[ "$l" =~ ^[0-9.]+$ ]] && [[ "$c" =~ ^[0-9]+$ ]]; then
+      printf 'TESTHOST_LOAD %s %s %s\n' "$id" "$l" "$c"; log "load $id: $l on $c cores"
+    else
+      printf 'TESTHOST_LOAD_UNREADABLE %s\n' "$id"; log "load $id: unreadable"
+    fi
+  done < <(printf '%s' "$list" | jq -r '.[]? | [(.id // ""), (.state // "")] | @tsv' 2>/dev/null)
+  return 0
+}
+
+# cmd_start_one — start ONE stopped machine even when another is started
+# (BH-11225 slice 2: the drain doctor adds capacity when every started host is
+# over its cores and gate runs time out). It stamps the machine's own idle
+# clock, so the tick stops it again after TESTHOST_IDLE_STOP_MIN idle minutes.
+# Ends with one `start-one-result: started-now <id>|none-stopped|unknown|start-failed`
+# line. rc 1 only when the start failed.
+cmd_start_one() {
+  local cand="" mid st
+  if ! _th_list_ids; then say "start-one: ${TH_CAUSE:-machine list failed} — nothing started"; echo "start-one-result: unknown"; return 0; fi
+  _th_states
+  while read -r mid st; do
+    [ -n "$mid" ] || continue
+    case "$st" in started|unknown|purged|destroyed|destroying|replacing|starting) ;; *) [ -n "$cand" ] || cand="$mid" ;; esac
+  done <<<"$TH_ST"
+  if [ -z "$cand" ]; then echo "start-one-result: none-stopped"; return 0; fi
+  log "start-one: starting machine $cand (another host may be started; this adds capacity)"
+  if _th_fly machine start "$cand" -a "$APP" </dev/null >/dev/null 2>&1; then
+    _th_stamp_use "$cand" || log "the worker did not take testhost.last_used.$cand"
+    log "start-one: started $cand; the tick stops it after $IDLE_MIN idle minutes"
+    echo "start-one-result: started-now $cand"; return 0
+  fi
+  log "start-one: start FAILED for $cand"
+  echo "start-one-result: start-failed"; return 1
+}
+
 RC=0
 case "$VERB" in
   tick|"")  cmd_tick; RC=$? ;;
+  load)      cmd_load; RC=$? ;;
+  start-one) cmd_start_one; RC=$? ;;
   # THE RC IS THE VERB'S. `ensure` returns 1 when the start failed, and the old
   # `exit 0` below threw that away — the file said one thing and did another.
   ensure)   cmd_ensure "${2:-}" "${3:-}"; RC=$? ;;

@@ -1,0 +1,12 @@
+{
+  "env": "DRAIN_DOCTOR_RAISE_BUDGET",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 0,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: 1 = for a prequeue-timeout PR the doctor writes the settings row lane.merge-conductor.mc_step_timeout_s (bin/harness-ctl.sh set), doubled up to DRAIN_DOCTOR_BUDGET_CAP_S. Default 0: a settings write from an automated lane needs the operator's explicit OK, so at 0 the escalation gives the exact command and nothing is written. Settings row lane.drain-doctor.drain_doctor_raise_budget; code fallback 0."
+}

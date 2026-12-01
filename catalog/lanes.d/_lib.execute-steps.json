@@ -1,0 +1,46 @@
+{
+  "libs": [
+    {
+      "id": "execute-steps",
+      "file": "bin/lib/execute-steps.sh",
+      "note": "BH-8883: run a big plan's execute stage as per-step sessions. bin/lib/rb/execute.sh asks es_want_split in its execute prompt block; it counts the plan's steps (one colon-anchored VALIDATE line per task, outside fences and the contract sections) and its bytes. When the plan has more than EXECUTE_STEP_SPLIT_STEPS steps or more than EXECUTE_STEP_SPLIT_KB KB (and at least 2 steps), es_run runs at most EXECUTE_STEP_MAX_SESSIONS sessions through the stage's CC execute call (outfile execute-step-<s>-run.txt, call fingerprint BUILD_CALL_FP:execute-step-<s>-run.txt), each with a step note, and writes one commit per finished step with the subject '<KEY> step <s>/<N> [p<hash8>]: <label>' (empty when the step changed nothing; a stopped step with work gets a 'partial' line). A rerun resumes after the highest finished step of the same plan hash. A stop hands the stopping step's outfile and rc to the execute result block. A checkpoint-brief start and a replan on branch run whole. Otherwise the stage runs its one session unchanged. Resolved at call time with lib_env_apply execute-steps; tests/execute-steps.bh-8883-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "EXECUTE_STEP_SPLIT_STEPS",
+          "type": "int",
+          "default": 8,
+          "min": 0,
+          "max": 100,
+          "unit": "plan steps",
+          "zero_means": "off",
+          "required": false,
+          "note": "The steps rule: a plan with more than this many steps runs its execute stage as per-step sessions. 0 turns the steps rule off. Settings row lib.execute-steps.execute_step_split_steps. Read by bin/lib/execute-steps.sh as ${EXECUTE_STEP_SPLIT_STEPS:-8}.",
+          "read_in": "bin/lib/execute-steps.sh"
+        },
+        {
+          "env": "EXECUTE_STEP_SPLIT_KB",
+          "type": "int",
+          "default": 40,
+          "min": 0,
+          "max": 1024,
+          "unit": "KB of plan.md",
+          "zero_means": "off",
+          "required": false,
+          "note": "The size rule: a plan of more than this many KB (1024 bytes) runs its execute stage as per-step sessions, when it has at least 2 steps. 0 turns the size rule off. Settings row lib.execute-steps.execute_step_split_kb. Read by bin/lib/execute-steps.sh as ${EXECUTE_STEP_SPLIT_KB:-40}.",
+          "read_in": "bin/lib/execute-steps.sh"
+        },
+        {
+          "env": "EXECUTE_STEP_MAX_SESSIONS",
+          "type": "int",
+          "default": 8,
+          "min": 2,
+          "max": 20,
+          "unit": "sessions",
+          "required": false,
+          "note": "The most sessions a split execute runs. More steps than this are dealt into this many sessions, in order. Settings row lib.execute-steps.execute_step_max_sessions. Read by bin/lib/execute-steps.sh as ${EXECUTE_STEP_MAX_SESSIONS:-8}.",
+          "read_in": "bin/lib/execute-steps.sh"
+        }
+      ]
+    }
+  ]
+}

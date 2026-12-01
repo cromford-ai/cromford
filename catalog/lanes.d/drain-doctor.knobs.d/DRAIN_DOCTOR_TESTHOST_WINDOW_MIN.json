@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_TESTHOST_WINDOW_MIN",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 60,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: the window in which the doctor counts gate timeout lines (rc 124 or why=timeout from the remote or selection gate). Settings row lane.drain-doctor.drain_doctor_testhost_window_min; code fallback 60."
+}

@@ -1,0 +1,12 @@
+{
+  "env": "DRAIN_DOCTOR_COLLAPSE",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: 1 = the merge conductor folds its per-state STUCK page (mc_stuck_collapsed, bin/merge-conductor.d/bh-11225-drain-doctor-collapse.sh) and the doctor sends one daily table of the stuck PRs instead. 0 = the STUCK page as before and no daily table. Settings row lane.drain-doctor.drain_doctor_collapse; code fallback 1. Read by bin/drain-doctor.sh and bin/lib/mc/classify.sh."
+}

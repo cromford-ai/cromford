@@ -62,7 +62,10 @@ out=$("$MT" render "$T/m1b.conf" 2>/dev/null)
 #     merge-base renderer does.
 # ============================================================================
 "$MT" --check > "$T/check.out" 2>&1 && ok || bad "M2 --check rc 0 ($(cat "$T/check.out"))"
-grep -q '^ok: cromford.conf renders and matches .mergify.yml$' "$T/check.out" && ok || bad "M2 cromford matches .mergify.yml ($(cat "$T/check.out"))"
+# TEST-CHANGE (BH-10987): cromford.conf is queue_mode=parallel behind the
+# lanes row, and --check names the state that matched; the row-off state
+# `(lanes off)` is the only one accepted here, as the live file is serial.
+grep -q '^ok: cromford.conf renders and matches .mergify.yml (lanes off)$' "$T/check.out" && ok || bad "M2 cromford matches .mergify.yml ($(cat "$T/check.out"))"
 grep -q '^ok: project-5.conf renders$' "$T/check.out" && ok || bad "M2 project-5 renders ($(cat "$T/check.out"))"
 if git -C "$DIR" rev-parse --git-dir >/dev/null 2>&1; then
   git -C "$DIR" diff --quiet HEAD -- .mergify.yml config/mergify/repos/ && ok || bad "M2 .mergify.yml and config/mergify/repos/ are unchanged against HEAD"

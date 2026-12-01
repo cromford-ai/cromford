@@ -6,8 +6,11 @@
 # conditions (three fast checks to enter, seven on the draft, so every tree is
 # a draft and runs the corpus once), the same max_parallel_checks ceiling, no
 # file-pattern scopes, and the hotfix queue still one PR per batch.
-# It also pins that the COMMITTED conf is serial: the lanes ship dark until the
-# MERGIFY_CI_KEY PUT probe rides the flip PR (docs/MERGIFY.md).
+# It also pins that the COMMITTED conf ships the lanes dark. TEST-CHANGE
+# (BH-10987): the conf is now queue_mode=parallel behind the settings row
+# queue_partition.lanes (seeded off), so the premise is "the row-off render of
+# the committed conf is the serial render", and the parallel render needs
+# MERGIFY_QUEUE_LANES=on. C1-C5 keep every assertion.
 #
 # tests/harness-ci-cost-shape-test.sh is deliberately not edited here: it only
 # reads queue_rules, which this render does not change (BH-4979 plan, A7).
@@ -26,13 +29,17 @@ CONF="$DIR/config/mergify/repos/cromford.conf"
 MT="$DIR/bin/mergify-template.sh"
 tojson() { python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1])), sort_keys=True))' "$1"; }
 
-# C0: the committed conf is serial — the live queue does not change in this PR.
-[ "$(grep -c '^queue_mode=serial$' "$CONF")" = 1 ] && ! grep -q '^queue_mode=parallel' "$CONF" && ok \
-  || bad "C0 the committed cromford.conf is queue_mode=serial: $(grep '^queue_mode' "$CONF")"
-
-bash "$MT" render "$CONF" > "$T/serial.yml" || bad "C0 the committed conf renders"
-sed 's/^queue_mode=.*/queue_mode=parallel/' "$CONF" > "$T/par.conf"
-bash "$MT" render "$T/par.conf" > "$T/par.yml" || bad "C0 the parallel conf renders"
+# C0: the committed conf is parallel behind the row; with the row off (env
+# unset or off) it renders the serial file, so the live queue does not change.
+[ "$(grep -c '^queue_mode=parallel$' "$CONF")" = 1 ] && ! grep -q '^queue_mode=serial' "$CONF" && ok \
+  || bad "C0 the committed cromford.conf is queue_mode=parallel: $(grep '^queue_mode' "$CONF")"
+sed 's/^queue_mode=.*/queue_mode=serial/' "$CONF" > "$T/ser.conf"
+bash "$MT" render "$T/ser.conf" > "$T/serial.yml" || bad "C0 the serial conf renders"
+( unset MERGIFY_QUEUE_LANES; bash "$MT" render "$CONF" ) > "$T/off.yml" || bad "C0 the committed conf renders"
+MERGIFY_QUEUE_LANES=off bash "$MT" render "$CONF" > "$T/off2.yml" || bad "C0 the committed conf renders with the row off"
+cmp -s "$T/serial.yml" "$T/off.yml" && cmp -s "$T/serial.yml" "$T/off2.yml" && ok \
+  || bad "C0 the row-off render of the committed conf is the serial render byte for byte"
+MERGIFY_QUEUE_LANES=on bash "$MT" render "$CONF" > "$T/par.yml" || bad "C0 the parallel conf renders"
 # MC_COST_MUTATE (manual mutation check only): add a check to the parallel
 # render's queue_conditions; C1 must go red.
 if [ -n "${MC_COST_MUTATE:-}" ]; then
@@ -62,7 +69,8 @@ RX=$(jq -r '.queue_rules[] | select(.name == "default") | [.queue_conditions[] |
   || bad "C2 max_parallel_checks is unchanged by parallel mode"
 
 # C3: the scopes are manual only — no file-pattern scopes in the config.
-[ "$(jq -c '.scopes.source' <<<"$P")" = '{"manual":{}}' ] && ok || bad "C3 scopes.source is manual only: $(jq -c .scopes <<<"$P")"
+# TEST-CHANGE (BH-10987 fix): Mergify accepts only `manual: null` (#11257 config check).
+[ "$(jq -c '.scopes.source' <<<"$P")" = '{"manual":null}' ] && ok || bad "C3 scopes.source is manual only: $(jq -c .scopes <<<"$P")"
 [ "$(jq -r .merge_queue.mode <<<"$P")" = parallel ] && ok || bad "C3 the parallel render sets merge_queue.mode"
 # ... and the serial render has neither.
 [ "$(jq -c '[.scopes, .merge_queue.mode]' <<<"$S")" = '[null,null]' ] && ok || bad "C3 the serial render carries no mode and no scopes"

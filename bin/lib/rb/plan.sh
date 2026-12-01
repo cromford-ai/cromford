@@ -300,7 +300,10 @@ $prompt" ;;
   # BH-2413: the call guard's fingerprint for this call. The plan and the
   # execute run are the ticket's build fp (BUILD_CALL_FP, written at plan time),
   # so a second build of the same unchanged ticket on the same main is the SAME
-  # work to the guard. A fix round adds its outfile and the tree it fixes, so
+  # work to the guard. A split execute (BH-8883, bin/lib/execute-steps.sh) adds
+  # the step outfile (execute-step-<s>-run.txt), so step s of a rebuild is the
+  # same work as step s of the first build, and each step is its own count.
+  # A fix round adds its outfile and the tree it fixes, so
   # the lens, merged and QA rounds of one build stay distinct. Plan and size
   # repairs, and every other stage, pass nothing: agent-call's per-prompt
   # fallback, as before. No build fp means nothing passed for any stage.
@@ -314,6 +317,7 @@ $prompt" ;;
     case "$stage:${out##*/}" in
       plan:plan-run.txt) _fp="${BUILD_CALL_FP:-}" ;;
       execute:execute-run.txt) _fp="${EXEC_CALL_FP:-$BUILD_CALL_FP}" ;;
+      execute:execute-step-*-run.txt) [ -n "${BUILD_CALL_FP:-}" ] && _fp="$BUILD_CALL_FP:${out##*/}" ;;
       fix:*) [ -n "${BUILD_CALL_FP:-}" ] && _tree=$(git rev-parse --short=12 'HEAD^{tree}' 2>/dev/null) && [ -n "$_tree" ] \
                && _fp="$BUILD_CALL_FP:${out##*/}:t$_tree" ;;
     esac

@@ -3,7 +3,7 @@
     {
       "id": "hot-files",
       "file": "bin/hot-files.sh",
-      "note": "BH-10004. The hot-file report: bin/hot-files.sh lists each file that more than HOT_FILES_SHARE_PCT percent of the PRs merged to main in the last HOT_FILES_DAYS days changed (the fleet rule `Shared pages and lists`, rules/topics/22-shared-files.md). With --project it applies the settings rows lib.hot-files[.<project>].* through lib_env_apply. A flag wins over the env. The knobs are one file each in _lib.hot-files.knobs.d/.",
+      "note": "BH-10004. The hot-file report: bin/hot-files.sh lists each file that more than HOT_FILES_SHARE_PCT percent of the PRs merged to main in the last HOT_FILES_DAYS days changed (the fleet rule `Shared pages and lists`, rules/topics/22-shared-files.md). With --project it applies the settings rows lib.hot-files[.<project>].* through lib_env_apply. A flag wins over the env. HOT_FILES_EXCLUDE (BH-9925) drops lock files and generated paths. --kinds (BH-9925) adds SQL function rows for the daily lane bin/hot-files-fleet.sh. The knobs are one file each in _lib.hot-files.knobs.d/.",
       "knobs": []
     }
   ]

@@ -18,6 +18,7 @@ HEAD ONLY (BH-10227 C0). Not registered. Edit the resolver script as today.
   fragment, run `bin/render-split.sh --write`, and commit both.
 - After C1, a BH-1176 module move (a block moved out of the resolver into its
   module folder) deletes lines from a fragment, not from the script.
+- C1 re-cut: update the Cut digest line.
 
 ## Format
 
@@ -31,9 +32,18 @@ HEAD ONLY (BH-10227 C0). Not registered. Edit the resolver script as today.
 - Each fragment is non-empty, ends in a newline, holds no CR byte and no
   merge marker line, and passes `bash -n` alone.
 - The concatenation of the fragments in `LC_ALL=C` name order is a byte
-  prefix of the script at the commit that last wrote this folder. After C1 it
+  prefix of the script at the commit that last wrote a fragment (a README
+  edit does not move it). After C1 it
   is the whole script. `tests/blocked-resolver-split.bh-10227-test.sh` checks
   this (S3), and the renderer's `--check` once a registry row exists (S6).
+- S3 checks the prefix at the cut commit when the git history holds that
+  commit with its parent. S3 always checks the concatenation against the
+  `Cut digest:` line below (sha256 and byte count). A history-less snapshot
+  (the test host, BH-11216) has only the digest. The line splits the sha256
+  into four 16-hex groups, because the share-mirror leakcheck refuses a 32-hex
+  and a 64-hex token.
+
+Cut digest: sha256 5523cac1acedc8b5 2720a2b762aed747 01de59cfc857eeb2 a70e91c1f7f43054 280332 bytes
 
 ## The cut rule
 

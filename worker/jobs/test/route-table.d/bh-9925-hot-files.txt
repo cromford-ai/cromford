@@ -1,0 +1,4 @@
+# HOT FILES (BH-9925 slice C0): each project's daily list of the files and SQL
+# functions that more than 1 in 5 merged PRs changed, as rows. Gated by the bearer.
+GET /api/hot-files
+PUT /api/hot-files

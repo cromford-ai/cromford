@@ -90,8 +90,16 @@
 #         github-token-missing;
 #       per draft: precheck:<code>, tool-error[:<code>], bad-output,
 #         tool-crash.
-#     A per-draft failure is one queue-unreadable record with `reason`
-#     (`unknown` when the seam set none). A lane defect stops the reads for
+#     A per-draft failure (BH-10650) is collected per reason (`unknown` when
+#     the seam set none). After the drafts loop ONE queue-unreadable record is
+#     printed per reason: subject "queue:<repo>:batch_failure:<reason>" (no
+#     draft number), head "window:<UTC bucket start>" (UNBLOCK_UNREAD_BUCKET_H,
+#     so one U12 key and one card per reason per bucket however the draft set
+#     changes), input "batch_failure:<first draft>", reason, drafts:[...], count.
+#     GONE (BH-10650): a reply {gone:true} (the tool proved the repo readable
+#     and the closed draft, or its head, answers 404) drops the draft with one
+#     "UBQ_GONE <repo> draft <n> (<reason>)" log line: no record, no card, no
+#     model call. A lane defect stops the reads for
 #     that repo and prints ONE record after the drafts loop:
 #     {kind:"queue-unreadable", project, repo, input:"batch_failure:<first>",
 #      subject_kind:"lane", subject:"queue:<repo>:batch_failure", reason,
@@ -113,6 +121,7 @@
 #
 # Knobs (env, set from the lane registry; code defaults are the fallbacks):
 #   UNBLOCK_BATCH_WINDOW_H (6)      the drafts read, in hours
+#   UNBLOCK_UNREAD_BUCKET_H (24)    the U12 key bucket of a grouped unreadable record
 #   UNBLOCK_APPROVED_IDLE_MIN (20)  copied into approved_idle_min for U4
 #   UNBLOCK_FIXROUND_MAX (2)        copied into fixround_max (U13 fix rounds)
 #   UNBLOCK_LEAD_LOG_LINES (2000)   the lead-review-land.log lines read
@@ -352,6 +361,40 @@ _ubq_refused_records() {
         seam_file: "mcp/tools/batch-failure.mjs", drafts: $drafts}'
   done
 }
+# _ubq_unread_records <project> <slug>: ONE record per reason for the drafts
+# whose batch_failure read failed (_UBQ_UNREAD entries "<reason> <draft>"),
+# reasons in first-seen order (BH-10650). The subject names the reason, not a
+# draft. `head` is "window:<UTC start of the bucket>", one bucket per
+# UNBLOCK_UNREAD_BUCKET_H hours counted from the epoch (24 = the UTC day), so
+# U12 (key: repo, subject, head, kind; the ledger keeps a key 180 days) makes
+# one card per repo and reason per bucket. A draft joining the set, a draft
+# ageing out of UNBLOCK_BATCH_WINDOW_H or a flaky reason on other drafts keeps
+# the key; the next bucket gets a new key, so a lasting cause is never
+# silenced for 180 days. The drafts and count ride in the record.
+_ubq_unread_records() {
+  local e s why list first dup bucket seen=()
+  bucket=$(_ubq_int "${UNBLOCK_UNREAD_BUCKET_H:-}" 24)
+  [ "$bucket" -ge 1 ] || bucket=24
+  for e in "${_UBQ_UNREAD[@]+"${_UBQ_UNREAD[@]}"}"; do
+    why=${e% *}   # the draft number is the last word; a reason may hold spaces
+    dup=0
+    for s in "${seen[@]+"${seen[@]}"}"; do [ "$s" = "$why" ] && { dup=1; break; }; done
+    [ "$dup" = 0 ] || continue
+    seen+=("$why")
+    list=()
+    for e in "${_UBQ_UNREAD[@]}"; do [ "${e% *}" = "$why" ] && list+=("${e##* }"); done
+    first=${list[0]}
+    jq -nc --arg p "$1" --arg r "$2" --arg i "batch_failure:$first" --arg why "$why" \
+      --argjson now "$(_ubq_now)" --argjson bucket "$bucket" \
+      --argjson drafts "$(printf '%s\n' "${list[@]}" | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')" \
+      '{kind: "queue-unreadable", project: $p, repo: $r, input: $i, subject_kind: "lane",
+        subject: ("queue:" + $r + ":batch_failure:" + $why), reason: $why,
+        head: ("window:" + (((($now / ($bucket * 3600)) | floor) * $bucket * 3600) | todateiso8601)),
+        drafts: $drafts, count: ($drafts | length)}'
+  done
+}
+# _ubq_log <text>: the tick's log (ubt_log) when the caller defines it, else stderr.
+_ubq_log() { if declare -F ubt_log >/dev/null; then ubt_log "$*"; else printf '%s\n' "$*" >&2; fi; }
 # _ubq_unreadable_pr <project> <slug> <input> <num>: the same marker for one
 # PR (subject_kind pr), so a read that failed is a stall record, never silence.
 _ubq_unreadable_pr() {
@@ -374,8 +417,15 @@ _ubq_ejected() { # _ubq_ejected <project> <slug> <tmpdir> <draft json>
       # no card for this draft: one record per cause after the loop
       _UBQ_REFUSED+=("$(_ubq_token_refused "$UBQ_BF_REASON") $draft")
     else
-      _ubq_unreadable "$proj" "$slug" "batch_failure:$draft" "${UBQ_BF_REASON:-unknown}"
+      # no card per draft: one record per reason after the loop (BH-10650)
+      _UBQ_UNREAD+=("${UBQ_BF_REASON:-unknown} $draft")
     fi
+    return 0
+  fi
+  # BH-10650: GitHub no longer serves this closed Mergify draft (the tool
+  # proved the repo readable). Nothing to unblock: one log line, no record.
+  if jq -e 'type == "object" and .gone == true' "$bf" >/dev/null 2>&1; then
+    _ubq_log "UBQ_GONE $slug draft $draft ($(jq -r '.reason // "gone"' "$bf" 2>/dev/null))"
     return 0
   fi
   jq -e '.batch_state == "failed" or .batch_state == "dead_shards"' "$bf" >/dev/null 2>&1 || return 0
@@ -764,13 +814,14 @@ ub_collect_queue() {
   d=$(mktemp -d "${TMPDIR:-/tmp}/ubq.XXXXXX") || return 1
   declare -F ubp_prepare >/dev/null && ubp_prepare
   {
-    _UBQ_SEAM_DEAD="" _UBQ_SEAM_FIRST=""; _UBQ_SEAM_DRAFTS=(); _UBQ_REFUSED=()
+    _UBQ_SEAM_DEAD="" _UBQ_SEAM_FIRST=""; _UBQ_SEAM_DRAFTS=(); _UBQ_REFUSED=(); _UBQ_UNREAD=()
     if ubq_batch_drafts "$slug" "$d" > "$d/drafts.jsonl"; then
       while IFS= read -r dj; do
         [ -n "$dj" ] && _ubq_ejected "$proj" "$slug" "$d" "$dj"
       done < "$d/drafts.jsonl"
       [ -n "$_UBQ_SEAM_DEAD" ] && _ubq_seam_record "$proj" "$slug"
       [ "${#_UBQ_REFUSED[@]}" -gt 0 ] && _ubq_refused_records "$proj" "$slug"
+      [ "${#_UBQ_UNREAD[@]}" -gt 0 ] && _ubq_unread_records "$proj" "$slug"
     else
       _ubq_unreadable "$proj" "$slug" closed-pulls
     fi

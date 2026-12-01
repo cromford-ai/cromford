@@ -1,0 +1,1 @@
+{"name":"lane-off-drain-doctor","readers":["bin/drain-doctor.sh","bin/lib/mc/classify.sh"],"box_scoped":false,"what":"turns off the drain doctor lane (BH-11225): no detect, no escalation, no daily table; the merge conductor then sends its per-state STUCK pages as before"}

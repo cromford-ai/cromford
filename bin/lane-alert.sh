@@ -74,6 +74,12 @@ L="${1:?lane}"; shift; T="$*"
 mkdir -p "$H/logs" "$H/state" 2>/dev/null
 STAMP() { date -u '+%F %TZ'; }
 BODY="[orchestrator/$L] $T"
+# ONE ALERTS.log LINE PER ALERT (BH-10650). A multi-line BODY (a Tackler card)
+# used to land as N lines, and poll-commands.sh re-beat each one as its own
+# alert:auto-<hash> row. Every ALERTS.log write uses LINE: CRLF, CR and LF fold
+# to " | ", and a trailing newline adds nothing. The beats keep the full BODY.
+_one_line() { local s=${1//$'\r\n'/$'\n'}; s=${s//$'\r'/$'\n'}; s=${s%$'\n'}; printf '%s' "${s//$'\n'/ | }"; }
+LINE=$(_one_line "$BODY")
 
 # ON A LANE-RUN MACHINE (LANE_RUN_ID set, BH-6890): the machine has no hub
 # ALERTS.log, so the line goes to the jobs API (alr_post,
@@ -85,7 +91,7 @@ if [ -n "${LANE_RUN_ID:-}" ] && [ -z "$RESOLVE" ] && [ -z "$LOGONLY" ] && [ -r "
   _RSEV="$SEV"; case "$_RSEV" in info|warn|critical) ;; *) _RSEV="" ;; esac
   ALR_STAMP="$(STAMP)"
   # shellcheck source=bin/lib/alert-line-remote.sh
-  if . "$BIN/lib/alert-line-remote.sh" 2>/dev/null && alr_post "$ALR_STAMP $BODY" "$_RSEV" "$ID" "${PL_PROJECT:-fleet}"; then
+  if . "$BIN/lib/alert-line-remote.sh" 2>/dev/null && alr_post "$ALR_STAMP $LINE" "$_RSEV" "$ID" "${PL_PROJECT:-fleet}"; then
     exit 0
   fi
 fi
@@ -96,7 +102,7 @@ fi
 # A NOTICE (--log-only, BH-2337) opens nothing and needs no state: one audit
 # line, done. Its re-beat is dropped by bin/beat.sh's logonly rules.
 if [ -n "$LOGONLY" ] && [ -z "$RESOLVE" ]; then
-  echo "$(STAMP) $BODY" >> "$H/logs/ALERTS.log"
+  echo "$(STAMP) $LINE" >> "$H/logs/ALERTS.log"
   command -v as_log >/dev/null 2>&1 && as_log "log-only (lane-alert) :: $T"
   exit 0
 fi
@@ -106,8 +112,8 @@ fi
 # as this script did before 2026-09-15. A noise filter that can fail must fail
 # towards paging.
 if ! command -v alert_state_note >/dev/null 2>&1 || ! alert_state_enabled; then
-  [ -n "$RESOLVE" ] && { [ -n "$LOGONLY" ] && echo "$(STAMP) $BODY" >> "$H/logs/ALERTS.log"; exit 0; }
-  echo "$(STAMP) $BODY" >> "$H/logs/ALERTS.log"
+  [ -n "$RESOLVE" ] && { [ -n "$LOGONLY" ] && echo "$(STAMP) $LINE" >> "$H/logs/ALERTS.log"; exit 0; }
+  echo "$(STAMP) $LINE" >> "$H/logs/ALERTS.log"
   "$H/bin/beat.sh" "$(jq -nc --arg akey "orclane:$L:$(date -u +%Y%m%d%H%M)" --arg l "$BODY" \
     '{kind:"fleet_alert",project:"fleet",akey:$akey,line:$l}')" >/dev/null 2>&1 || true
   DECISION=fire; N=1
@@ -125,11 +131,11 @@ else
     read -r DECISION N RSEV < <(alert_state_resolve "$ID")
     if [ "$DECISION" != resolve ]; then
       as_log "resolve-silent id=$ID (nothing open) :: $T"
-      [ -n "$LOGONLY" ] && echo "$(STAMP) $BODY" >> "$H/logs/ALERTS.log"
+      [ -n "$LOGONLY" ] && echo "$(STAMP) $LINE" >> "$H/logs/ALERTS.log"
       exit 0
     fi
     AGE=$(alert_state_age "$ID"); AGE="${AGE:-0}"
-    echo "$(STAMP) [orchestrator/$L] RESOLVED: $T (was firing n=$N for $(( AGE / 60 ))m)" >> "$H/logs/ALERTS.log"
+    echo "$(STAMP) $(_one_line "[orchestrator/$L] RESOLVED: $T") (was firing n=$N for $(( AGE / 60 ))m)" >> "$H/logs/ALERTS.log"
     # The retraction rides the channel its ALERT used — severity comes from the
     # state row, not from a fresh judgement here — so closing a condition that
     # only ever reached the digest does not page. An explicit --severity on the
@@ -161,12 +167,13 @@ else
     as_log "still firing id=$ID n=$N sev=$SEV :: $T"
     exit 0
   fi
-  [ "$DECISION" = remind ] && BODY="$BODY (still firing, n=$N)"
+  [ "$DECISION" = remind ] && { BODY="$BODY (still firing, n=$N)"; LINE="$LINE (still firing, n=$N)"; }
   # Record the text->id alias BEFORE the log write: poll-commands.sh re-beats
   # new ALERTS.log lines, and without the alias that second arrival derives its
   # own key and pages the same condition again.
-  alert_state_alias "$BODY" "$ID"
-  echo "$(STAMP) $BODY" >> "$H/logs/ALERTS.log"
+  # The alias records LINE, the text poll-commands.sh reads back (BH-10650).
+  alert_state_alias "$LINE" "$ID"
+  echo "$(STAMP) $LINE" >> "$H/logs/ALERTS.log"
   as_log "$DECISION id=$ID n=$N sev=$SEV :: $T"
   "$H/bin/beat.sh" "$(jq -nc --arg akey "orclane:$ID" --arg id "$ID" --arg s "$SEV" \
     --arg st "$DECISION" --arg l "$BODY" \

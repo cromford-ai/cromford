@@ -17,7 +17,7 @@
 #          failing suite, re-queues the others and never runs the solo re-run
 #   T2     an unmapped check: every member asks the solo re-run, as mode 0
 #   T3     bisect is off on default only: the conf sets batch_failure_attempts=0
-#          and queue_mode=serial, the committed .mergify.yml has exactly one
+#          and its row-off render is serial (BH-10987), the committed .mergify.yml has exactly one
 #          batch_max_failure_resolution_attempts: 0, under default, none under
 #          hotfix or solo, no parallel mode; the catalog default is 2
 #   U1-U2  an `unknown` map answer (log-unreadable, not-paths) under the
@@ -278,7 +278,13 @@ CONF="$DIR/config/mergify/repos/cromford.conf"
 OUT=$(bash "$MT" compare "$CONF" "$DIR/.mergify.yml" 2>&1); RC=$?
 [ "$RC" = 0 ] && ok || bad "T3 the committed conf matches the committed .mergify.yml (rc $RC): $(head -5 <<<"$OUT")"
 [ "$(grep -c '^batch_failure_attempts=0$' "$CONF")" = 1 ] && ok || bad "T3 cromford.conf sets batch_failure_attempts=0 once"
-[ "$(grep -c '^queue_mode=serial$' "$CONF")" = 1 ] && ok || bad "T3 cromford.conf keeps queue_mode=serial (no MERGIFY_CI_KEY)"
+# TEST-CHANGE (BH-10987): the conf is queue_mode=parallel behind the settings
+# row queue_partition.lanes (seeded off). The live queue stays serial: the
+# row-off render (env unset) matches .mergify.yml (the compare above runs with
+# the env unset), and .mergify.yml carries no `mode: parallel` (next check).
+[ "$(grep -c '^queue_mode=parallel$' "$CONF")" = 1 ] && ok || bad "T3 cromford.conf is queue_mode=parallel once (behind the lanes row)"
+( unset MERGIFY_QUEUE_LANES; bash "$MT" compare "$CONF" "$DIR/.mergify.yml" >/dev/null 2>&1 ) && ok \
+  || bad "T3 the row-off render of the conf matches the committed .mergify.yml (no MERGIFY_CI_KEY: the live queue is serial)"
 # Anchored: the header comment names `merge_queue.mode: parallel` in prose.
 grep -q '^[[:space:]]*mode: parallel' "$DIR/.mergify.yml" && bad "T3 .mergify.yml has no parallel mode" || ok
 # Per queue: the key under default only (awk over the queue_rules entries).

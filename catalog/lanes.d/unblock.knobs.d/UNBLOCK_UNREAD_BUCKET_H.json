@@ -1,0 +1,12 @@
+{
+  "env": "UNBLOCK_UNREAD_BUCKET_H",
+  "read_in": "bin/lib/unblock/collectors/queue.sh",
+  "type": "int",
+  "default": 24,
+  "min": 1,
+  "max": 168,
+  "unit": "hours",
+  "zero_means": null,
+  "note": "BH-10650: the time bucket of a grouped unreadable batch_failure record's head (window:<UTC bucket start>, counted from the epoch; 24 = the UTC day). U12 keys on it, so one reason makes one card per repo per bucket however the draft set changes. A bad value is the code fallback 24.",
+  "settable": true
+}

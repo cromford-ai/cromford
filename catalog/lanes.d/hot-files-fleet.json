@@ -1,0 +1,97 @@
+{
+  "id": "hot-files-fleet",
+  "name": "Hot files",
+  "scope": "box",
+  "script": "bin/hot-files-fleet.sh",
+  "cadence": "41 4 * * *",
+  "boxes": [
+    "project-4",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-hot-files-fleet"
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "HOT_FILES_TOP",
+      "type": "int",
+      "default": 200,
+      "min": 1,
+      "max": 500,
+      "unit": "rows",
+      "zero_means": null,
+      "note": "BH-9925: rows stored per project in hot_files (the route refuses more than 500). files_total and functions_total still count every hot and not-hot name, so the console says when the list is capped. Code fallback 200; outside 1..500 the project's run is `error` naming the knob, never clamped."
+    },
+    {
+      "env": "HOT_FILES_TIMEOUT_S",
+      "type": "int",
+      "default": 900,
+      "min": 60,
+      "max": 86400,
+      "unit": "seconds",
+      "zero_means": null,
+      "note": "BH-9925: wall clock for one project's bin/hot-files.sh --kinds run (two git log reads, under nice -n 19); past it the run is `timeout` and the last good list stays. Code fallback 900; outside 60..86400 the run is `error`, never clamped."
+    },
+    {
+      "env": "HOT_FILES_FETCH_TIMEOUT_S",
+      "type": "int",
+      "default": 300,
+      "min": 10,
+      "max": 3600,
+      "unit": "seconds",
+      "zero_means": null,
+      "note": "BH-9925: wall clock for one project's `git fetch` in bin/hot-files-fleet.sh; past it the run is `fetch-failed` and the last good list stays. Code fallback 300; outside 10..3600 the run is `error`, never clamped."
+    },
+    {
+      "env": "HOT_FILES_PUT_ROWS_MAX",
+      "type": "int",
+      "default": 500,
+      "min": 1,
+      "max": 500,
+      "unit": "rows",
+      "zero_means": null,
+      "required": false,
+      "read_in": "worker/jobs/src/routes/hot-files.js",
+      "note": "BH-9925: the most rows one PUT /api/hot-files may store (settings row lane.hot-files-fleet.hot_files_put_rows_max, read by the jobs worker). Code fallback 500 in worker/jobs/src/routes/hot-files.js; a value outside 1..500 uses the fallback."
+    },
+    {
+      "env": "HOT_FILES_LIST_DEFAULT",
+      "type": "int",
+      "default": 50,
+      "min": 1,
+      "max": 500,
+      "unit": "rows",
+      "zero_means": null,
+      "required": false,
+      "read_in": "worker/jobs/src/routes/hot-files.js",
+      "note": "BH-9925: rows GET /api/hot-files returns with no limit (settings row lane.hot-files-fleet.hot_files_list_default, read by the jobs worker). Code fallback 50 in worker/jobs/src/routes/hot-files.js; never more than HOT_FILES_LIST_MAX."
+    },
+    {
+      "env": "HOT_FILES_LIST_MAX",
+      "type": "int",
+      "default": 500,
+      "min": 1,
+      "max": 500,
+      "unit": "rows",
+      "zero_means": null,
+      "required": false,
+      "read_in": "worker/jobs/src/routes/hot-files.js",
+      "note": "BH-9925: the most rows GET /api/hot-files returns (settings row lane.hot-files-fleet.hot_files_list_max, read by the jobs worker). Code fallback 500 in worker/jobs/src/routes/hot-files.js."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/hot-files.log"
+  }
+}

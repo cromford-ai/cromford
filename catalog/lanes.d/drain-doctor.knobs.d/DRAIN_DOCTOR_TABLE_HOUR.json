@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_TABLE_HOUR",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 8,
+  "min": 0,
+  "max": 23,
+  "unit": "hour",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: the UTC hour from which the first run of the day sends the daily table (once-ledger kind drain_doctor_table, key YYYYMMDD). Settings row lane.drain-doctor.drain_doctor_table_hour; code fallback 8."
+}

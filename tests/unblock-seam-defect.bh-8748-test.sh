@@ -38,8 +38,9 @@
 #       fails with fail('github_auth_not_configured'), which has no
 #       structuredContent. 1 record, reason github-token-missing, lane defect.
 #   S10 the REAL tool with a token and HARNESS_MCP_GITHUB_URL=not-a-url: it
-#       fails with fail('github_url_invalid') before any fetch. 3 per-draft
-#       records, reason tool-error:github_url_invalid.
+#       fails with fail('github_url_invalid') before any fetch. ONE record
+#       for the 3 drafts (BH-10650: one record per reason, with drafts and
+#       count), reason tool-error:github_url_invalid.
 #   The fake tool's error replies have the shape of the real fail(t):
 #   {content: [{text}], isError: true}, no structuredContent.
 #   F1  ubs_fold on the S1 + S3 records: removes the lane-defect record, prints
@@ -270,8 +271,8 @@ check "S9 real tool, no token: one record, github-token-missing lane defect" \
   "$(unread "$C" | jq -sc 'map([.reason, .lane_defect, .drafts])')" '[["github-token-missing",true,[9001,9002,9003]]]'
 C=$(mkcase s10) || exit 1; seed "$C"; realtool "$C"; CASE_GH_URL=not-a-url collect "$C"
 check "S10 real tool, bad GitHub URL: the code is read from the fail() text" \
-  "$(unread "$C" | jq -sc 'map([.input, .reason, (.lane_defect // "absent")])')" \
-  '[["batch_failure:9001","tool-error:github_url_invalid","absent"],["batch_failure:9002","tool-error:github_url_invalid","absent"],["batch_failure:9003","tool-error:github_url_invalid","absent"]]'
+  "$(unread "$C" | jq -sc 'map([.input, .reason, (.lane_defect // "absent"), .drafts, .count])')" \
+  '[["batch_failure:9001","tool-error:github_url_invalid","absent",[9001,9002,9003],3]]'
 
 # ---------------------------------------------------------------- F1-F3
 fold() { # fold <case dir> <records file> -> prints the count, rc in $C/fold.rc

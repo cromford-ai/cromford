@@ -1,0 +1,1 @@
+{"env":"QP_LANE_RED_MIN","read_in":"bin/lib/queue-lane-red.sh","type":"int","default":3,"min":1,"max":100,"unit":"heads","zero_means":null,"note":"BH-10987: the floor of enqueued heads before a lane can be red, so 1 red head of 1 is not 100%. A value outside 1..100 reads as 3. Settings row lane.merge-conductor.qp_lane_red_min."}

@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_SETTINGS_MAX_ROWS",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 200,
+  "min": 1,
+  "max": 5000,
+  "unit": "rows",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: the most per-project lane rows the settings check reads in one run (sorted by key). Settings row lane.drain-doctor.drain_doctor_settings_max_rows; code fallback 200."
+}

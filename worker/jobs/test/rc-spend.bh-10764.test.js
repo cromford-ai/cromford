@@ -250,11 +250,10 @@ test('R9: the seeded rows equal the code fallbacks', async (t) => {
   if (!DatabaseSync) { t.skip('node:sqlite unavailable on this runtime'); return; }
   const { db, env } = freshD1(t);
   const seeded = Object.fromEntries(db.prepare("SELECT key, value FROM settings WHERE key LIKE 'metrics.rc_spend.%'").all().map((r) => [r.key, r.value]));
-  assert.deepEqual(seeded, {
-    'metrics.rc_spend.group_cap': String(RC_SPEND_GROUP_CAP),
-    'metrics.rc_spend.max_window_days': String(RC_SPEND_MAX_WINDOW_DAYS),
-    'metrics.rc_spend.reason_max_chars': String(RC_SPEND_REASON_MAX_CHARS),
-  });
+  assert.equal(Object.keys(seeded).length, 3, JSON.stringify(seeded));
+  assert.equal(seeded['metrics.rc_spend.group_cap'], String(RC_SPEND_GROUP_CAP));
+  assert.equal(seeded['metrics.rc_spend.max_window_days'], String(RC_SPEND_MAX_WINDOW_DAYS));
+  assert.equal(seeded['metrics.rc_spend.reason_max_chars'], String(RC_SPEND_REASON_MAX_CHARS));
   assert.deepEqual(await rcSpendKnobs(env), { groupCap: 200, maxWindowDays: 8, reasonMaxChars: 160 });
   db.close();
 });

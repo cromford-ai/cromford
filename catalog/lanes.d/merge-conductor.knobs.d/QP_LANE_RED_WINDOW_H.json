@@ -1,0 +1,1 @@
+{"env":"QP_LANE_RED_WINDOW_H","read_in":"bin/lib/queue-lane-red.sh","type":"int","default":24,"min":1,"max":168,"unit":"hours","zero_means":null,"note":"BH-10987: the trailing window of the per-lane red rate (QP_LANE_RED_PCT), over merge-conductor.log and its .log.1. A value outside 1..168 reads as 24. Settings row lane.merge-conductor.qp_lane_red_window_h."}

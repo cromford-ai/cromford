@@ -48,7 +48,13 @@ command -v pcf_handover_due >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forw
 if pcf_handover_due "${RB_CAP_BRIEF_FILE:-}"; then
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE checkpoint hit — branch already carries commits" >> "$BUILD/pipeline.log"
 else
-if [ -z "${CKPT_START_POINT:-}" ] && ! git diff --quiet "$BASE"...HEAD 2>/dev/null && [ "$(CKPT_NONWIP_COUNT)" -gt 0 ] && [ ! -e "$BUILD/replan-on-branch" ]; then
+# BH-8883: a split execute that stopped half way leaves step commits, which are
+# not wip. es_resume_pending (bin/lib/execute-steps.sh) says so, and the stage
+# runs again from the next session. A box without the lib skips as before.
+# The condition stays ONE line: tests/plan-stale-replan.bh-9672-test.sh P5
+# evals that line.
+command -v es_resume_pending >/dev/null 2>&1 || . "$HARNESS/bin/lib/execute-steps.sh" 2>/dev/null || true
+if [ -z "${CKPT_START_POINT:-}" ] && ! git diff --quiet "$BASE"...HEAD 2>/dev/null && [ "$(CKPT_NONWIP_COUNT)" -gt 0 ] && [ ! -e "$BUILD/replan-on-branch" ] && ! { command -v es_resume_pending >/dev/null 2>&1 && es_resume_pending; }; then
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE checkpoint hit — branch already carries commits" >> "$BUILD/pipeline.log"
 else
 CKPT_WIP_N=$(CKPT_WIP_COUNT)
@@ -127,10 +133,26 @@ if command -v ecb_start_prompt >/dev/null 2>&1 && ecb_start_prompt SP_PROMPT_EXE
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume: the ledger row carries checkpoint ${ECB_START_CHECKPOINT:-?} — the session starts from checkpoint-brief.md, not from the plan" >> "$BUILD/pipeline.log"
 fi
 command -v rbf_apply >/dev/null 2>&1 && rbf_apply execute SP_PROMPT_EXECUTE "$BUILD/planned-files.txt" || true
+# BH-8883: a plan over the step or size knob runs as per-step sessions, one
+# step commit each (bin/lib/execute-steps.sh). es_want_split makes no call; on
+# "whole" the one call below runs as before. es_run returns the rc of the last
+# step that ran and leaves that step's outfile as execute-run.txt. A
+# checkpoint-brief start and a replan on branch own their prompts: whole.
+# `CC execute` stays at column 0 (tests/shared-files.bh-10004-test.sh S2).
+command -v es_want_split >/dev/null 2>&1 || . "$HARNESS/bin/lib/execute-steps.sh" 2>/dev/null || true
+if [ -z "${ECB_START_CHECKPOINT:-}" ] && [ ! -e "$BUILD/replan-on-branch" ] \
+   && command -v es_want_split >/dev/null 2>&1 && es_want_split "$BUILD/plan.md"; then
+  es_run "$BUILD/plan.md" "$EXECUTE_MODEL" "${EXECUTE_TIMEOUT_SECS:-7200}" "$SP_PROMPT_EXECUTE"
+else
 CC execute "$EXECUTE_MODEL" "${EXECUTE_TIMEOUT_SECS:-7200}" "$BUILD/execute-run.txt" "$SP_PROMPT_EXECUTE"
+fi
 # <<< execute prompt
 # >>> execute result (tests/run-build-checkpoint-test.sh drives this block)
-EX_RC=$?   # BH-9123: the rc of `CC execute` above. Keep this the first line.
+EX_RC=$?   # BH-9123: the rc of `CC execute` (or es_run) above. Keep this the first line.
+# BH-8883: a whole first call that ended rc 0 (a checkpoint-brief start, a
+# replan on branch) on a branch with an open split finished it; its N/N line,
+# before CKPT_STOP saves the branch, keeps a re-entry from paying again.
+if [ "$EX_RC" = 0 ] && command -v es_relaunch_done >/dev/null 2>&1; then es_relaunch_done "the whole session" || true; fi
 CKPT_STOP
 # BH-9288: the session is over. Kill the process group of every process it left
 # alive (a backgrounded test suite, a typecheck, their workers). Never fatal;
@@ -207,6 +229,10 @@ while command -v ecb_write >/dev/null 2>&1; do
   EX_RC=0
   rm -f "$BUILD/oom-procs.txt"
   LADDER_RESUME_SID="$EX_SID" CC execute "$EXECUTE_MODEL" "${EXECUTE_TIMEOUT_SECS:-7200}" "$BUILD/execute-run.txt" "$SP_PROMPT_RESUME" || EX_RC=$?
+  # BH-8883: a whole relaunch that ended rc 0 finished a split es_run stopped;
+  # its N/N line, before CKPT_STOP saves the branch, keeps a re-entry from
+  # paying for the remaining step sessions (bin/lib/execute-steps.sh).
+  if [ "$EX_RC" = 0 ] && command -v es_relaunch_done >/dev/null 2>&1; then es_relaunch_done || true; fi
   CKPT_STOP
   command -v ep_reap >/dev/null 2>&1 && ep_reap "${EXEC_PROC_TAG:-}" 2>>"$BUILD/pipeline.log" || true
   EX_CALLS=$((EX_CALLS + 1))

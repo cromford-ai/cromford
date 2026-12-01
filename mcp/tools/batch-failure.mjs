@@ -271,6 +271,17 @@ async function readPr(gh, caps, repo, n, role, verdictName) {
   return out;
 }
 
+// GONE (BH-10650). Mergify closes a batch draft and GitHub can stop serving
+// it (or its head commit). A 404 then is not a failure to report: the batch is
+// over. But a 404 is also how GitHub answers a token that cannot see the repo
+// (BH-8748, the token-refused alert). So "gone" needs proof that the token
+// CAN see the repo: GET /repos/<repo> answers 200. Any other answer keeps the
+// original 404 error, and the BH-8748 path does not change.
+async function goneIfRepoReadable(gh, repo, draft, reason) {
+  const r = await githubFetch(gh, `/repos/${repo}`);
+  return r.ok ? { gone: true, repo, draft, reason } : null;
+}
+
 // The scrubbed, redacted text is the one source: structuredContent is parsed
 // back from it, so neither half can carry what the other scrubbed.
 function reply(ctx, gh, value, isError = false) {
@@ -289,6 +300,10 @@ async function batchFailure(a, ctx) {
   let pull;
   if (a.draft !== undefined) {
     const r = await githubFetch(gh, `/repos/${repo}/pulls/${a.draft}`);
+    if (!r.ok && r.status === 404) {
+      const g = await goneIfRepoReadable(gh, repo, a.draft, 'draft_not_found');
+      if (g) return reply(ctx, gh, g);
+    }
     if (!r.ok) return fail(r.error);
     if (!isDraftPull(r.data)) return fail('not_a_batch_draft');
     pull = r.data;
@@ -310,6 +325,11 @@ async function batchFailure(a, ctx) {
     checkRuns(gh, caps, repo, headSha),
     Promise.all(roles.map(([n, role]) => readPr(gh, caps, repo, n, role, verdictName))),
   ]);
+  // Only a CLOSED Mergify draft can be gone: an open draft's 404 is an error.
+  if (!cr.ok && cr.status === 404 && pull.state === 'closed' && pull.user?.login === MERGIFY) {
+    const g = await goneIfRepoReadable(gh, repo, draft, 'head_not_found');
+    if (g) return reply(ctx, gh, g);
+  }
   if (!cr.ok) return fail(cr.error);
 
   const latest = latestByName(cr.items);
@@ -380,6 +400,7 @@ export const tools = [{
   description: 'Why a merge-queue batch failed: give a batch draft PR or a PR it ejected. Returns the draft, members and ahead PRs, ' +
     'each failed check with its failure lines, the PRs whose files those lines name (likely culprits), each PR\'s head CI and ' +
     'verdict, and the re-queue candidates. Marks "dead shards, re-queue all" when every failed check was cancelled or timed out. ' +
+    'Answers {gone: true, reason} when GitHub no longer serves a closed Mergify draft (or its head) and the repo itself is readable. ' +
     'Read-only; needs HARNESS_MCP_GITHUB_TOKEN.',
   kind: 'read',
   inputSchema,

@@ -11,6 +11,8 @@
 #                                      rc 3 hold unlabelled (stdout = why);
 #                                      logs PARTITION, and for a scoped PR
 #                                      PARTITION-SCOPES <slug>#<n>@<head12> <names>
+#   qp_lanes                           the settings row queue_partition.lanes:
+#                                      `on` or `off` (BH-10987)
 #
 # WHY. Every PR the conductor enqueued got the same label and joined one serial
 # stream of batches of 8, so one red PR failed and bisected PRs it could not
@@ -35,7 +37,7 @@
 #
 # THE SERIAL LANE takes, with the reason on the header line:
 #   files-unavailable      the file list is empty or unreadable (never "no impact")
-#   too-many-files (N > 25)
+#   too-many-files (N > QP_MAX_FILES, default 25)
 #   fix-main-red           QP_LABELS holds it
 #   train                  train_is_train on QP_TITLE / QP_HEAD_REF
 #   risk-tier high         a loaded risk_tier (#4973) said so
@@ -44,6 +46,15 @@
 #   serial_re invalid      the row is not an ERE grep accepts
 #   full: …                test-impact.sh would run the corpus (infra change,
 #                          unknown reach — a file main's map cannot place)
+#   lane red (<l> <p>% of <n>)  BH-10987: one of its scopes is a red lane
+#                          (bin/lib/queue-lane-red.sh), effective parallel only
+#
+# THE LANES SWITCH (BH-10987). A queue_mode=parallel conf is parallel only when
+# the settings row queue_partition.lanes is `on` (qp_lanes). With the row off,
+# missing or unreadable, qp_enqueue_step treats the conf as serial, so the
+# fail-closed hold below never fires and a missing MERGIFY_CI_KEY cannot stop
+# the queue. bin/mergify-sync.sh reads the same row for the render, so the
+# live .mergify.yml and this reader agree.
 #
 # The map is built from $HARNESS, the conductor's own checkout of main, so a file
 # a PR adds is unknown to it and goes serial. That over-serialises, which is safe.
@@ -52,9 +63,16 @@
 _QP_LOADED=1
 
 # The paths #4973 lists as high tier, until its lib ships. Fallback only: the
-# settings row queue_partition.serial_re is read first.
-QP_SERIAL_RE_DEFAULT='^\.mergify\.yml$|^\.github/|^config/mergify/|^worker/jobs/schema\.sql$|(^|/)migrations?/|^bin/lib/jobs/|^bin/merge-|^bin/lead-|^bin/lib/verdicts\.sh$|^bin/lib/mc/|^bin/test-impact|^bin/ci-plan\.sh$'
-QP_MAX_FILES=25
+# settings row queue_partition.serial_re is read first. BH-10987: config/mergify/
+# is narrowed to the two files that change this repo's own render (the
+# template and cromford.conf); another repo's conf cannot change it.
+QP_SERIAL_RE_DEFAULT='^\.mergify\.yml$|^\.github/|^config/mergify/(template\.yml|repos/cromford\.conf)$|^worker/jobs/schema\.sql$|(^|/)migrations?/|^bin/lib/jobs/|^bin/merge-|^bin/lead-|^bin/lib/verdicts\.sh$|^bin/lib/mc/|^bin/test-impact|^bin/ci-plan\.sh$'
+# BH-10987: a knob. Fallback 25 (catalog/lanes.d/merge-conductor.knobs.d/
+# QP_MAX_FILES.json, settings row lane.merge-conductor.qp_max_files). A
+# non-integer or a value under 1 reads as 25.
+QP_MAX_FILES="${QP_MAX_FILES:-25}"
+case "$QP_MAX_FILES" in ''|*[!0-9]*) QP_MAX_FILES=25 ;; esac
+[ "$QP_MAX_FILES" -ge 1 ] 2>/dev/null || QP_MAX_FILES=25
 
 _qp_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 _qp_log() { command -v mc_log >/dev/null 2>&1 && mc_log "$*"; return 0; }
@@ -191,22 +209,39 @@ qp_mode() {
   esac
 }
 
+# qp_lanes — the settings row queue_partition.lanes: prints `on` or `off`.
+# No row (rc 2), no jobs client or an outage (rc 1) is off; an unknown value is
+# off, with one log line. Off is the safe side: the queue stays serial.
+qp_lanes() {
+  local v rc=0
+  command -v setting_get >/dev/null 2>&1 || { printf off; return 0; }
+  v=$(setting_get queue_partition.lanes 2>/dev/null) || rc=$?
+  [ "$rc" = 0 ] || { printf off; return 0; }
+  case "$v" in
+    on|off) printf '%s' "$v" ;;
+    *) _qp_log "queue_partition.lanes '$v' is not on|off — the lanes are off"; printf off ;;
+  esac
+}
+
 # qp_enqueue_step <slug> <num> <head> — mc_enqueue_mergify's partition block.
 # Runs only for a repo whose config/mergify/repos/<repo>.conf names this slug
 # AND carries a queue_mode= line: the impact map is the harness's own tree, so
 # only the harness repo opts in (project-5's conf has no queue_mode).
 #   rc 0  go on to the label;  rc 3  hold, NOT labelled, stdout the reason.
-# FAIL-CLOSED: on a queue_mode=parallel conf, a PR whose scopes were not
+# EFFECTIVE MODE (BH-10987): a queue_mode=parallel conf counts as parallel only
+# when qp_lanes is `on`; otherwise every branch below is the serial one.
+# FAIL-CLOSED: on an effective parallel queue, a PR whose scopes were not
 # uploaded (failed PUT, no key, mode shadow or off) is held, so a scopeless PR
 # can never enter a parallel queue whatever the mode row says. On a serial conf
 # the queue does not read scopes, so a failed upload is one log line.
 qp_enqueue_step() {
-  local slug="$1" num="$2" head="$3" root conf qmode mode pj files imp lane k reason json urc=0
+  local slug="$1" num="$2" head="$3" root conf qmode mode pj files imp lane k reason json hit urc=0
   root=$(_qp_root); [ -n "$root" ] || return 0
   conf="$root/config/mergify/repos/${slug#*/}.conf"
   [ -r "$conf" ] && grep -qx "slug=$slug" "$conf" 2>/dev/null || return 0
   qmode=$(sed -n 's/^queue_mode=\([a-z]*\)[[:space:]]*$/\1/p' "$conf" | tail -1)
   [ -n "$qmode" ] || return 0
+  [ "$qmode" = parallel ] && [ "$(qp_lanes)" != on ] && qmode=serial
   mode=$(qp_mode)
   if [ "$mode" = off ]; then
     [ "$qmode" = parallel ] && { printf 'queue scopes could not be uploaded on %s (partition mode off on a parallel queue) — not labelled' "${head:0:12}"; return 3; }
@@ -229,6 +264,19 @@ qp_enqueue_step() {
     QP_HEAD_REF=$(jq -r '.head.ref // ""' <<<"${pj:-}" 2>/dev/null)
     QP_LABELS=$(jq -r '[.labels[]?.name] | join(",")' <<<"${pj:-}" 2>/dev/null)
     qp_impact "$files" ) > "$imp"
+  # BH-10987: on an effective parallel queue, a scoped PR whose scope is a red
+  # lane goes to the serial lane (all_scopes), with one alert per lane per day.
+  if [ "$qmode" = parallel ] && [ "$(head -1 "$imp")" = lane=scoped ]; then
+    command -v qlr_hit >/dev/null 2>&1 \
+      || { [ -r "${BASH_SOURCE[0]%/*}/queue-lane-red.sh" ] && . "${BASH_SOURCE[0]%/*}/queue-lane-red.sh"; }
+    if command -v qlr_hit >/dev/null 2>&1; then
+      hit=$(qlr_hit "$slug" "$imp" 2>/dev/null)
+      if [ -n "$hit" ]; then
+        printf 'lane=serial reason=lane red (%s)\n' "$hit" > "$imp"
+        qlr_alert_once "$slug" "$hit" 2>/dev/null || true
+      fi
+    fi
+  fi
   lane=$(head -1 "$imp"); reason=""
   case "$lane" in
     lane=scoped) k=$(tail -n +2 "$imp" | grep -c .); reason="$k impact suite(s)"; lane=scoped ;;

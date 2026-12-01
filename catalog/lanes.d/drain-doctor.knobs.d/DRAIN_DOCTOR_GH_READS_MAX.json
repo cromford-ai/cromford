@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_GH_READS_MAX",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 30,
+  "min": 0,
+  "max": 1000,
+  "unit": "reads",
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: the most GitHub reads one run spends on the owner-question check (up to 3 per stalled PR not yet escalated this UTC day: pulls/<n>, the PR thread, the ticket thread). 0 = no reads; the log causes still escalate. Settings row lane.drain-doctor.drain_doctor_gh_reads_max; code fallback 30."
+}

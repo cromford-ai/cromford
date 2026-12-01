@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_TABLE_MAX_ROWS",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 40,
+  "min": 1,
+  "max": 500,
+  "unit": "rows",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225: the most PR rows the daily table line carries; the rest are counted as +N more. Settings row lane.drain-doctor.drain_doctor_table_max_rows; code fallback 40."
+}

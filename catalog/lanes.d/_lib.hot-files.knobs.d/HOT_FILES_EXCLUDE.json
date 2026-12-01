@@ -1,0 +1,10 @@
+{
+  "env": "HOT_FILES_EXCLUDE",
+  "read_in": "bin/hot-files.sh",
+  "type": "string",
+  "default": "package-lock.json|yarn.lock|pnpm-lock.yaml|bun.lockb|Cargo.lock|poetry.lock|composer.lock|Gemfile.lock|go.sum|requirements.lock|*.generated.*|*/generated/*|*.min.js|*.min.css|*.map|*.snap|*/__snapshots__/*|dist/*|build/*|.next/*",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-9925. The paths bin/hot-files.sh never reports: lock files and generated files. Globs split by |; * matches across /; a glob with no / also matches the basename; `none` is the empty list. Settings row lib.hot-files[.<project>].hot_files_exclude; code fallback HOT_FILES_EXCLUDE_DEFAULT. An empty value is rc 2."
+}

@@ -6,8 +6,14 @@
 #   S1  names: NNNN-<slug>.txt or README.md, no dotfile/subdir/symlink, >= 2 fragments
 #   S2  each fragment: non-empty, final newline, no CR, no merge marker, bash -n alone
 #   S3  prefix golden: the LC_ALL=C concatenation is a byte prefix of the script
-#       at the folder's last-writer commit (no commit -> the working tree), a
-#       tail remains, and the prefix ends on a line boundary
+#       at the last commit that wrote a fragment, a tail remains, and the prefix ends
+#       on a line boundary; then the concatenation matches the README
+#       `Cut digest:` line (sha256 and byte count). BH-11216: the test host runs
+#       suites in a history-less snapshot (bin/test-impact-gate.sh
+#       snapshot_tree), where the last writer is the snapshot's root commit and
+#       holds a script edited after the cut. A last writer with no parent, or no
+#       git, is "no cut history": S3 then checks the line boundary and the
+#       digest only, and prints one NOTE S3 line
 #   S4  README: an "Adoption state" section and one table row per fragment
 #   S5  size: the head is at most 285,000 bytes
 #   S6  forward arm: a split-registry row names the script -> the renderer's
@@ -19,7 +25,8 @@
 #       that names the marker with no reason after it)
 #   M1-M5 mutants in scratch git repos: one changed byte (S3 red), a fragment
 #       cut mid-line (S3 red), a stray 0150-X.txt (S1 red), a later commit that
-#       edits line 2 of the script (S3 green), a registry row with no tail (S6 red)
+#       edits line 2 of the script (S3 green; with no git, digest only), a
+#       registry row with no tail (S6 red), a wrong Cut digest line (M6, S3 red)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -84,35 +91,74 @@ s2() { # each fragment alone
 }
 
 # pinned <root> <out>: write the script the prefix is pinned to; PIN names it.
+# PIN_REAL=1 only when the last commit that wrote a fragment holds the script and has
+# a parent in this history. A root commit (a git archive snapshot), a shallow
+# boundary or no git is no cut history: PIN_REAL=0 and PIN_WHY says why, and
+# <out> is the working-tree script (mk still reads its tail bytes).
 pinned() {
   local R="$1" out="$2" c=
+  PIN_REAL=0; PIN_WHY="no git"
   if git -C "$R" rev-parse --git-dir >/dev/null 2>&1; then
-    c=$(git -C "$R" log -1 --format=%H -- "$FDIR/" 2>/dev/null) || c=
+    # Fragments only: a README edit (the Cut digest line, the table) is not a cut.
+    c=$(git -C "$R" log -1 --format=%H -- ":(glob)$FDIR/[0-9][0-9][0-9][0-9]-*.txt" 2>/dev/null) || c=
+    PIN_WHY="no commit wrote a $FDIR/ fragment"
   fi
   if [ -n "$c" ] && git -C "$R" cat-file -e "$c:$SCRIPT" 2>/dev/null; then
-    PIN="commit ${c:0:12}"
-    git -C "$R" show "$c:$SCRIPT" > "$out"
-  else
-    PIN="working tree"
-    cp -- "$R/$SCRIPT" "$out"
+    if git -C "$R" rev-parse -q --verify "$c^" >/dev/null 2>&1; then
+      PIN_REAL=1; PIN_WHY=
+      PIN="commit ${c:0:12}"
+      git -C "$R" show "$c:$SCRIPT" > "$out"
+      return
+    fi
+    PIN_WHY="the last writer ${c:0:12} has no parent in this history"
+  elif [ -n "$c" ]; then
+    PIN_WHY="the last writer ${c:0:12} holds no $SCRIPT"
   fi
+  PIN="working tree"
+  cp -- "$R/$SCRIPT" "$out"
+}
+
+# digest <root> <head>: <head> (the concatenation) must match the README
+# `Cut digest: sha256 <hex16> <hex16> <hex16> <hex16> <n> bytes` line (the
+# sha256 in four groups: the share-mirror leakcheck refuses a 32-hex and a
+# 64-hex token).
+digest() {
+  local rd="$1/$FDIR/README.md" line want_h want_n h n
+  line=$(grep -m1 -E '^Cut digest: ' "$rd" 2>/dev/null)
+  [[ "$line" =~ ^Cut\ digest:\ sha256\ ([0-9a-f]{16})\ ([0-9a-f]{16})\ ([0-9a-f]{16})\ ([0-9a-f]{16})\ ([0-9]+)\ bytes$ ]] \
+    || { MSG="no Cut digest line in README.md"; return 1; }
+  want_h=${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}; want_n=${BASH_REMATCH[5]}
+  h=$(sha256sum < "$2"); h=${h%% *}; n=$(wc -c < "$2")
+  [ "$h" = "$want_h" ] && [ "$n" = "$want_n" ] \
+    || { MSG="fragments do not match the README Cut digest ($n B sha256 ${h:0:12}, line says $want_n B ${want_h:0:12}; re-cut? update the line)"; return 1; }
+  return 0
 }
 
 s3() { # prefix golden
   local R="$1" t n total last
   MSG=
   t=$(mktemp -d "$T/s3.XXXXXX")
-  pinned "$R" "$t/script" || { MSG="cannot read $SCRIPT"; return 1; }
   # shellcheck disable=SC2046
   frags "$R" | tr '\n' '\0' | xargs -0 cat -- > "$t/head" 2>/dev/null
-  n=$(wc -c < "$t/head"); total=$(wc -c < "$t/script")
+  n=$(wc -c < "$t/head")
   [ "$n" -gt 0 ] || { MSG="empty head"; return 1; }
+  pinned "$R" "$t/script" || { MSG="cannot read $SCRIPT"; return 1; }
+  if [ "$PIN_REAL" != 1 ]; then
+    # No cut history: the working-tree script may carry edits made after the
+    # cut, so compare with nothing but the folder's own record of the cut.
+    echo "NOTE S3: no cut history ($PIN_WHY): digest only"
+    last=$(tail -c1 "$t/head" | od -An -c | tr -d ' ')
+    [ "$last" = '\n' ] || { MSG="the prefix ends mid-line at byte $n"; return 1; }
+    digest "$R" "$t/head"
+    return
+  fi
+  total=$(wc -c < "$t/script")
   [ "$n" -lt "$total" ] || { MSG="the head ($n B) is not shorter than $SCRIPT ($total B): no tail remains"; return 1; }
   head -c "$n" "$t/script" | cmp -s - "$t/head" \
     || { MSG="the fragments are not a byte prefix of $SCRIPT at the $PIN ($(head -c "$n" "$t/script" | cmp - "$t/head" 2>&1 | head -1))"; return 1; }
   last=$(head -c "$n" "$t/script" | tail -c1 | od -An -c | tr -d ' ')
   [ "$last" = '\n' ] || { MSG="the prefix ends mid-line at byte $n"; return 1; }
-  return 0
+  digest "$R" "$t/head"
 }
 
 s4() { # README
@@ -160,14 +206,21 @@ fi
 s4 "$DIR" && ok || bad "S4: $MSG"
 
 # ============================== mutants ==============================
-# mk <root>: a scratch git repo with the folder and the script the prefix is
-# pinned to, committed once.
+# mk <root>: a scratch git repo with the folder and a clean script (the
+# fragment concatenation, then the pinned script's bytes after the head), an
+# empty init commit and then the base commit. The base has a parent, so S3 in
+# the scratch repo takes the real-pin path even when $DIR is a snapshot.
 mk() {
-  local R="$1"
+  local R="$1" n
   scratch_rm "$R"; mkdir -p "$R/bin" "$R/config"
   cp -r "$DIR/$FDIR" "$R/config/"
-  pinned "$DIR" "$R/$SCRIPT"
-  G -C "$R" init -q && G -C "$R" add -A && G -C "$R" commit -q -m base
+  pinned "$DIR" "$R/$SCRIPT.pin"
+  frags "$R" | tr '\n' '\0' | xargs -0 cat -- > "$R/$SCRIPT"
+  n=$(wc -c < "$R/$SCRIPT")
+  tail -c +"$((n + 1))" "$R/$SCRIPT.pin" >> "$R/$SCRIPT"
+  rm -f -- "$R/$SCRIPT.pin"
+  G -C "$R" init -q && G -C "$R" commit -q --allow-empty -m init \
+    && G -C "$R" add -A && G -C "$R" commit -q -m base
 }
 LAST=$(frags "$DIR" | tail -1); LAST=${LAST##*/}
 
@@ -198,9 +251,28 @@ sed -i '2s/$/ # sibling edit/' "$R/$SCRIPT"
 G -C "$R" commit -q -am sibling
 head -2 "$R/$SCRIPT" | grep -q 'sibling edit' && ok || bad "M4 setup: line 2 must carry the sibling edit"
 s3 "$R" && ok || bad "M4: a later commit that edits the head of $SCRIPT must leave S3 green: $MSG"
-# and the same edit with no pin (no git) is red: the pin is what keeps it green
+[ "$PIN_REAL" = 1 ] && ok || bad "M4: the scratch base has a parent, so S3 must take the real pin, got no cut history ($PIN_WHY)"
+# a README-only commit after the sibling edit is not a cut: the pin stays on base
+printf '\nA README-only note.\n' >> "$R/$FDIR/README.md"
+G -C "$R" commit -q -am readme
+s3 "$R" && ok || bad "M4: a README-only commit must not move the pin off the fragment commit: $MSG"
+# with no git S3 has no cut history: the digest alone decides. The working-tree
+# edit to the script is green, and one flipped fragment byte is red.
 scratch_rm "$R/.git"
-s3 "$R" && bad "M4: with no git the working-tree edit must turn S3 red" || ok
+s3 "$R" && ok || bad "M4: with no git and untouched fragments S3 must be green (digest only): $MSG"
+python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); b[len(b)//2]^=1; open(p,"wb").write(b)' "$R/$FDIR/$LAST"
+s3 "$R" && bad "M4: with no git one changed byte in $LAST must turn S3 red" || ok
+[[ "$MSG" == *"Cut digest"* ]] && ok || bad "M4: the no-git S3 reason must name the Cut digest, got [$MSG]"
+
+# M6 a real pin and a Cut digest line that names another hash -> S3 red
+R="$T/m6"; mk "$R"
+python3 -I -c '
+import re, sys; p = sys.argv[1]; s = open(p).read()
+s = re.sub(r"^(Cut digest: sha256 )([0-9a-f])", lambda m: m.group(1) + ("1" if m.group(2) == "0" else "0"), s, flags=re.M)
+open(p, "w").write(s)' "$R/$FDIR/README.md"
+G -C "$R" commit -q -am digest
+s3 "$R" && bad "M6: a wrong Cut digest must turn S3 red with a real pin" || ok
+[[ "$MSG" == *"Cut digest"* ]] && ok || bad "M6: the S3 reason must name the Cut digest, got [$MSG]"
 
 # M5 a registry row while the tail is absent -> S6 red (rc 1 drift)
 R="$T/m5"; mk "$R"

@@ -107,7 +107,12 @@ if git -C "$DIR" rev-parse --verify -q origin/main >/dev/null; then
   done
   # ── M3: no solo_label= renders byte-identically to main ───────────────────
   for c in "$DIR/config/mergify/repos/project-5.conf" "$T/bh-nosolo.conf"; do
-    bash "$OLD/bin/mergify-template.sh" render "$c" > "$T/m3-old.yml" 2>/dev/null
+    # TEST-CHANGE (BH-10987): cromford.conf is queue_mode=parallel behind
+    # the lanes switch; the head side renders it with the switch unset (off),
+    # which is the serial file. A base renderer without the switch gets the
+    # conf with queue_mode=serial, so both sides render the serial file.
+    sed 's/^queue_mode=parallel$/queue_mode=serial/' "$c" > "$T/m3-old-in.conf"
+    bash "$OLD/bin/mergify-template.sh" render "$T/m3-old-in.conf" > "$T/m3-old.yml" 2>/dev/null
     bash "$MT" render "$c" > "$T/m3-new.yml"
     # TEST-CHANGE (BH-8706): drop the main-red breaker's pause lines from both
     # sides only while the base has none (tests/lib/mergify-pause-filter.sh).

@@ -1,0 +1,12 @@
+2026-11-29 10:01:00Z PARTITION-SCOPES example-org/cromford#301@0301aaaaaaaa tests_j-test.sh
+2026-11-29 10:02:00Z PARTITION-SCOPES example-org/cromford#302@0302aaaaaaaa tests_j-test.sh
+2026-11-29 10:03:00Z PARTITION-SCOPES example-org/cromford#303@0303aaaaaaaa tests_j-test.sh
+2026-11-29 10:31:00Z FAILED_BATCH_RECORDED example-org/cromford#301 0301aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa code=x draft=#9 checks=t patch=-
+2026-11-29 10:32:00Z FAILED_BATCH_RECORDED example-org/cromford#302 0302aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa code=x draft=#9 checks=t patch=-
+2026-11-29 10:33:00Z FAILED_BATCH_RECORDED example-org/cromford#303 0303aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa code=x draft=#9 checks=t patch=-
+2026-11-29 13:01:00Z PARTITION-SCOPES example-org/cromford#291@0291aaaaaaaa tests_i-test.sh
+2026-11-29 13:02:00Z PARTITION-SCOPES example-org/cromford#292@0292aaaaaaaa tests_i-test.sh
+2026-11-29 13:03:00Z PARTITION-SCOPES example-org/cromford#293@0293aaaaaaaa tests_i-test.sh
+2026-11-29 13:31:00Z FAILED_BATCH_RECORDED example-org/cromford#291 0291aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa code=x draft=#9 checks=t patch=-
+2026-11-29 13:32:00Z FAILED_BATCH_RECORDED example-org/cromford#292 0292aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa code=x draft=#9 checks=t patch=-
+2026-11-29 13:33:00Z FAILED_BATCH_RECORDED example-org/cromford#293 0293aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa code=x draft=#9 checks=t patch=-

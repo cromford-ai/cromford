@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_BUDGET_CAP_S",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 600,
+  "min": 1,
+  "max": 1500,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: the hard cap on the conductor's step budget (mc_step_timeout_s prequeue). Under it, a prequeue-timeout escalation names the settings command that raises the budget (2x, never past this cap); at or over it, the escalation says the budget is at the cap. Settings row lane.drain-doctor.drain_doctor_budget_cap_s; code fallback 600."
+}

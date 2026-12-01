@@ -45,7 +45,9 @@ it('W1 POST then GET round trip', async () => {
     { hour: h, lane: 'review-prs', calls: 3 },
     { hour: hourAgo(2 * HOUR), lane: 'review-prs', calls: 99 },
   ]);
-  assert.deepEqual(p, { status: 200, body: { ok: true, rows: 3 } });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.equal(p.body.ok, true);
+  assert.equal(p.body.rows, 3);
   const g = await get(DB, h);
   assert.equal(g.status, 200);
   assert.equal(g.body.hour, h);

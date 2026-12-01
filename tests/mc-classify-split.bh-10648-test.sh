@@ -3,8 +3,9 @@
 # lib bin/lib/mc/classify.sh is a declared split of config/mc-classify.d/
 # under bin/render-split.sh (BH-10648, slice C1 #10663). The --at cut rule
 # and the merge guard are pinned by tests/merge-conductor-split.bh-10226-test.sh.
-#   P1  golden: the render-split print equals the committed file; the
-#       merge-base copy on origin/main equals the render (SKIP if no ref)
+#   P1  golden: the render-split print equals the committed file; P1b at the
+#       merge-base with origin/main, that base's own fragments render to that
+#       base's committed file (SKIP if no ref); F1-F3 pin P1b on a scratch repo
 #   P2  --check <it> rc 0; --check over every row rc 0; the registry has one
 #       row, 3 tab fields, mode 644; bash -n on the render
 #   P3  the fragment set: NNNN-<slug>.txt or README.md only, 20 or more
@@ -37,15 +38,57 @@ rs() { RC=0; OUT=$(bash "$SCRIPT" "$@" 2>"$T/err") || RC=$?; ERR=$(cat "$T/err")
 bash "$SCRIPT" --root "$DIR" "$PH" > "$T/print.sh" 2>"$T/err"; RC=$?
 [ "$RC" = 0 ] && cmp -s "$T/print.sh" "$DIR/$PH" && ok \
   || bad "P1: the render-split print of $PH must equal the committed file, rc=$RC err=[$(cat "$T/err")] $(cmp "$T/print.sh" "$DIR/$PH" 2>&1)"
+# P1b split fidelity at the base: the merge-base's OWN fragments render to the
+# merge-base's committed $PH. (Until 2026-11-30 P1b compared HEAD's render with
+# the base's $PH, which froze the script's content: every PR that changed a
+# fragment and re-rendered failed it. HEAD's render == HEAD's $PH is P1 above.)
+# p1b <repo> <rev>: echo why and rc 1 when <rev>'s fragments do not render to
+# <rev>'s $PH; rc 2 (SKIP) when <rev> has no $PH or no fragment dir.
+p1b() {
+  local R="$1" REV="$2" B="$T/p1b-base" f
+  git -C "$R" cat-file -e "$REV:$PH" 2>/dev/null || return 2
+  git -C "$R" cat-file -e "$REV:$PD" 2>/dev/null || return 2
+  scratch_rm "$B"; mkdir -p "$B/catalog/splits.d" "$B/$PD" "$B/$(dirname "$PH")"
+  git -C "$R" show "$REV:$PREG" > "$B/$PREG" 2>/dev/null || { echo "no $PREG at $REV"; return 1; }
+  git -C "$R" show "$REV:$PH" > "$B/$PH"
+  for f in $(git -C "$R" ls-tree --name-only "$REV" "$PD/"); do
+    git -C "$R" show "$REV:$f" > "$B/$f"
+  done
+  bash "$SCRIPT" --root "$B" "$PH" > "$T/p1b-print.sh" 2>"$T/err" \
+    || { echo "render of the fragments at $REV failed: $(cat "$T/err")"; return 1; }
+  cmp -s "$T/p1b-print.sh" "$B/$PH" || { echo "the fragments at $REV do not render to $PH at $REV"; return 1; }
+}
 MB=$(git -C "$DIR" merge-base origin/main HEAD 2>/dev/null) || MB=
 if [ -z "$MB" ]; then
   echo "SKIP P1b: no merge-base of origin/main and HEAD"
-elif ! git -C "$DIR" cat-file -e "$MB:$PH" 2>/dev/null; then
-  echo "SKIP P1b: $PH is not in $MB"
 else
-  git -C "$DIR" show "$MB:$PH" | cmp -s - "$T/print.sh" && ok \
-    || bad "P1b: the render must equal $PH at the merge-base $MB"
+  why=$(p1b "$DIR" "$MB"); RC=$?
+  case $RC in
+    0) ok ;;
+    2) echo "SKIP P1b: $PH or $PD is not in $MB" ;;
+    *) bad "P1b: split fidelity at the merge-base $MB: $why" ;;
+  esac
 fi
+# P1b fixtures in a scratch repo. base: two fragments and their render.
+FX="$T/p1b-fx"; scratch_rm "$FX"; mkdir -p "$FX/catalog/splits.d" "$FX/$PD" "$FX/$(dirname "$PH")"
+cp "$DIR/$PREG" "$FX/$PREG"
+printf '#!/bin/bash\n# head\necho a\n' > "$FX/$PD/0100-head.txt"
+printf '# tail\necho b\n' > "$FX/$PD/0200-tail.txt"
+cat "$FX/$PD"/0100-head.txt "$FX/$PD"/0200-tail.txt > "$FX/$PH"
+fxgit() { git -C "$FX" -c user.email=t@t -c user.name=t "$@" >/dev/null 2>&1; }
+fxgit init -q; fxgit add -A; fxgit commit -q -m base; FXB=$(git -C "$FX" rev-parse HEAD)
+# PR: a fragment's content changes and the render is re-rendered from it.
+printf '# tail\necho b\necho c\n' > "$FX/$PD/0200-tail.txt"
+cat "$FX/$PD"/0100-head.txt "$FX/$PD"/0200-tail.txt > "$FX/$PH"
+fxgit commit -q -am pr
+# F1: the old P1b (HEAD's render vs the base's $PH) fails a correct PR ...
+git -C "$FX" show "$FXB:$PH" | cmp -s - "$FX/$PH" && bad "F1: the old P1b form must fail a content-changing PR (fixture proves nothing)" || ok
+# F2: ... and the new P1b passes it.
+why=$(p1b "$FX" "$FXB") && ok || bad "F2: new P1b must pass a PR that changes a fragment and re-renders: $why"
+# F3: a base whose fragments do NOT render to its $PH fails the new P1b.
+printf 'echo hand-edit\n' >> "$FX/$PH"; fxgit commit -q -am drift
+p1b "$FX" "$(git -C "$FX" rev-parse HEAD)" >/dev/null; RC=$?
+[ "$RC" = 1 ] && ok || bad "F3: new P1b must fail a base whose fragments do not render to its $PH, rc=$RC"
 
 # ============================== P2 check + row ==============================
 rs --root "$DIR" --check "$PH"

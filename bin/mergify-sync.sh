@@ -52,6 +52,19 @@ STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 [ -r "$HERE/lib/gh-rest.sh" ] && . "$HERE/lib/gh-rest.sh" 2>/dev/null
 # shellcheck source=bin/lib/gh-repo-token.sh
 [ -r "$HERE/lib/gh-repo-token.sh" ] && . "$HERE/lib/gh-repo-token.sh" 2>/dev/null
+# BH-10987: the lanes switch for the template (MERGIFY_QUEUE_LANES), from the
+# settings row queue_partition.lanes through qp_lanes, the reader the conductor
+# uses. A preset env wins (a test seam). No row, no worker or no lib is off.
+# Row on: apply opens the PR that writes the parallel .mergify.yml. Row off:
+# the same command opens the rollback PR. The jobs client is read from the
+# harness root $H, as lane-gate is: a sandbox root without it is off and makes
+# no worker call.
+# shellcheck source=bin/jobs-client.sh
+[ -r "$H/bin/jobs-client.sh" ] && { . "$H/bin/jobs-client.sh" 2>/dev/null || true; }
+# shellcheck source=bin/lib/queue-partition.sh
+[ -r "$HERE/lib/queue-partition.sh" ] && { . "$HERE/lib/queue-partition.sh" 2>/dev/null || true; }
+MERGIFY_QUEUE_LANES="${MERGIFY_QUEUE_LANES:-$(command -v qp_lanes >/dev/null 2>&1 && qp_lanes || echo off)}"
+export MERGIFY_QUEUE_LANES
 
 usage() { echo "usage: mergify-sync.sh [check|apply] [owner/repo…]" >&2; exit 2; }
 MODE=check

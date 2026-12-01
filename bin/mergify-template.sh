@@ -17,6 +17,16 @@
 #   A usage error (unknown verb, wrong arg count) is rc 2 with a usage line on
 #   stderr.
 #
+# THE LANES SWITCH (BH-10987). env MERGIFY_QUEUE_LANES = on|off; unset or empty
+# is off; any other value is refused (render rc 2, compare rc 3, --check FAIL).
+# A queue_mode=parallel conf renders the parallel blocks (merge_queue.mode,
+# manual scopes) ONLY with on. With off it renders the serial file byte for
+# byte. A serial conf ignores the switch. The switch is the settings row
+# queue_partition.lanes: bin/mergify-sync.sh exports it from the row. --check
+# with the env unset accepts a parallel conf's off render OR its on render and
+# says which one (`(lanes off)` / `(lanes on)`), so CI stays green on both
+# sides of a flip. With the env set, --check compares that state only.
+#
 # Callers invoke it as
 #   "${MERGIFY_TEMPLATE_BIN:-$HARNESS_ROOT/bin/mergify-template.sh}"
 # so a caller's test can substitute a stub comparator.
@@ -91,7 +101,9 @@ KNOWN = set(DEFAULTS) | {"slug", "check", "queue_check", "status_check", "status
 # queue_mode (BH-4979): serial|parallel. parallel renders `merge_queue.mode:
 # parallel` and manual scopes, which the merge conductor uploads per commit
 # (bin/lib/queue-partition.sh); serial renders neither, so a conf without the
-# key renders byte-for-byte as before. scope_default_capacity bounds the
+# key renders byte-for-byte as before. Since BH-10987 parallel renders them
+# only when MERGIFY_QUEUE_LANES is on (the settings row queue_partition.lanes);
+# off renders the serial file. scope_default_capacity bounds the
 # batches per scope and may not exceed max_parallel_checks, the global ceiling.
 # status_check (repeatable, BH-3348): a commit STATUS context queue_conditions
 # require after the queue checks (`check-success=<name>` matches a status as
@@ -158,6 +170,17 @@ class Bad(Exception):
 
 class CannotCompare(Exception):
     pass
+
+
+# BH-10987: the lanes switch, read once. "" (unset) and "off" are off.
+ENV_LANES = os.environ.get("MERGIFY_QUEUE_LANES", "")
+
+
+def lanes_state(lanes=None):  # -> "on" | "off"; Bad on any other value
+    v = ENV_LANES if lanes is None else lanes
+    if v not in ("", "off", "on"):
+        raise Bad("MERGIFY_QUEUE_LANES %r is not on|off" % v)
+    return "on" if v == "on" else "off"
 
 
 def err(msg):
@@ -284,7 +307,8 @@ def parse(path):
     return conf
 
 
-def render(path):
+def render(path, lanes=None):
+    on = lanes_state(lanes) == "on"
     c = parse(path)
     subs = {"@@BASE@@": c["base"], "@@MERGE_METHOD@@": c["merge_method"],
             "@@BATCH_SIZE@@": str(int(c["batch_size"])), "@@BATCH_MAX_WAIT@@": c["batch_max_wait_time"],
@@ -295,7 +319,8 @@ def render(path):
             tpl = f.read().splitlines()
     except (OSError, UnicodeDecodeError) as e:
         raise Bad("%s: cannot read: %s" % (TEMPLATE, e))
-    par = c["queue_mode"] == "parallel"
+    # BH-10987: a parallel conf is parallel only with the lanes switch on.
+    par = c["queue_mode"] == "parallel" and on
     solo = c.get("solo_label")
     flake = c.get("flake_fix_label")
     cond = lambda lst: ["    - " + json.dumps("check-success=" + x, ensure_ascii=False) for x in lst]
@@ -336,7 +361,7 @@ def render(path):
                                       "    - -label=" + PAUSE_LABEL,
                                       "  actions:", "    queue:", "      name: flake-fix"] if flake else [],
               "FLAKE_EXCLUDE": ["- -label=" + flake] if flake else [],
-              "SCOPES_BLOCK": ["scopes:", "  source:", "    manual: {}",
+              "SCOPES_BLOCK": ["scopes:", "  source:", "    manual: null",
                                "  default_capacity: %d" % int(c["scope_default_capacity"])] if par else [],
               "BATCH_FAILURE_BLOCK": ["batch_max_failure_resolution_attempts: %d" % int(c["batch_failure_attempts"])]
                                      if "batch_failure_attempts" in c else []}
@@ -371,7 +396,9 @@ def norm(s):
 
 def canon(obj):
     if isinstance(obj, dict):
-        # `manual: {}` and a bare `manual:` (null) are the same manual scopes.
+        # `manual: {}` and `manual: null` compare as the same manual scopes, but
+        # Mergify accepts ONLY null ("Input should be None @ root.scopes.source.manual",
+        # 2026-12-01, PR #11257), so the render writes `manual: null`.
         return {k: ([norm(x) if isinstance(x, str) else canon(x) for x in v]
                     if k in COND_KEYS and isinstance(v, list)
                     else {} if k == "manual" and v is None else canon(v))
@@ -399,10 +426,10 @@ def import_yaml():
         raise CannotCompare("PyYAML is not installed")
 
 
-def compare(conf, path):  # -> (rc, unified diff)
+def compare(conf, path, lanes=None):  # -> (rc, unified diff)
     yaml = import_yaml()
     try:
-        rendered = render(conf)
+        rendered = render(conf, lanes)
     except Bad as e:
         raise CannotCompare(str(e))
     try:
@@ -415,6 +442,13 @@ def compare(conf, path):  # -> (rc, unified diff)
     if a == b:
         return 0, ""
     return 1, "".join(difflib.unified_diff(a, b, fromfile="render:" + conf, tofile=path))
+
+
+def conf_mode(conf):  # the conf's queue_mode, or "" when it does not parse
+    try:
+        return parse(conf)["queue_mode"]
+    except Bad:
+        return ""
 
 
 def check():
@@ -460,10 +494,25 @@ def check():
             if not os.path.exists(root):
                 print("ok: %s renders; no .mergify.yml, nothing to sync" % name)
                 continue
-            try:
-                rc, diff = compare(conf, root)
-            except CannotCompare as e:
-                rc, diff = 3, "cannot compare: %s\n" % e
+            # BH-10987: with the env unset, a parallel conf may match either
+            # state of the lanes switch (row off: the serial render; row on and
+            # the sync PR merged: the parallel render). Off is tried first. A
+            # set env compares that state only. The first failure's diff is
+            # the one printed.
+            states = [None]
+            if ENV_LANES == "" and conf_mode(conf) == "parallel":
+                states = ["off", "on"]
+            rc, diff, which = 1, "", None
+            for st in states:
+                try:
+                    r, d = compare(conf, root, st)
+                except CannotCompare as e:
+                    r, d = 3, "cannot compare: %s\n" % e
+                if r == 0:
+                    rc, which = 0, (st or ENV_LANES or "off")
+                    break
+                if not diff:
+                    rc, diff = r, d
             if rc != 0:
                 m = subprocess.run([SELF, "marker", root], stdout=subprocess.PIPE, universal_newlines=True)
                 if m.returncode == 0:
@@ -473,7 +522,10 @@ def check():
                 sys.stdout.write(diff)
                 fails += 1
                 continue
-            print("ok: %s renders and matches .mergify.yml" % name)
+            if conf_mode(conf) == "parallel":
+                print("ok: %s renders and matches .mergify.yml (lanes %s)" % (name, which))
+            else:
+                print("ok: %s renders and matches .mergify.yml" % name)
             continue
         print("ok: %s renders" % name)
     return 1 if fails else 0

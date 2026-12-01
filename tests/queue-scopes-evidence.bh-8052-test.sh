@@ -46,9 +46,14 @@ S1=$(tail -1 "$T/s1.err")
 # ---------- the scratch harness for L and P -------------------------------------
 # H is the harness root the conductor and the probe both read.
 H="$T/h"; mkdir -p "$H/logs" "$H/state/merge-conductor" "$H/config/mergify/repos" "$T/tmp" "$T/fakebin"
-cp "$DIR/config/mergify/repos/cromford.conf" "$H/config/mergify/repos/cromford.conf"
+# TEST-CHANGE (BH-10987): the committed conf is queue_mode=parallel behind the
+# settings row queue_partition.lanes (seeded off), and qp_enqueue_step treats
+# it as serial while the row is off. This suite pins the serial-queue probe, so
+# its scratch copy says serial outright; the probe's own queue_mode= line reads
+# the conf as written.
+sed 's/^queue_mode=parallel$/queue_mode=serial/' "$DIR/config/mergify/repos/cromford.conf" > "$H/config/mergify/repos/cromford.conf"
 grep -qx 'queue_mode=serial' "$H/config/mergify/repos/cromford.conf" && ok \
-  || bad "L0 premise: the committed conf is queue_mode=serial (C1 flips it, not C0)"
+  || bad "L0 premise: the scratch conf is queue_mode=serial"
 M="$T/mergify"; G="$T/gh"; mkdir -p "$M" "$G"
 # The stub curl answers $M/code (default 200) and counts its calls in $M/n.
 cat > "$T/fakebin/curl" <<EOF

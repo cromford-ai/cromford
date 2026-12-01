@@ -1,0 +1,10 @@
+{
+  "env": "HARNESS_TEST_SANDBOX",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "settable": false,
+  "note": "Test seam gate: bin/drain-doctor.sh honours DRAIN_DOCTOR_NOW only when this is 1 (the test sets it). Never set on a box, and NOT settable from the control plane."
+}

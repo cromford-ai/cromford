@@ -300,13 +300,19 @@ LIBROOT="$DIR"
 # enq <mode-row|-> <head> — the real conductor lib, the real mc_enqueue_mergify.
 # The witness/command reads are replaced (this pins the partition block's order
 # and rc, not Mergify's answers); setting_get answers the mode row.
+# TEST-CHANGE (BH-10987): a queue_mode=parallel conf is parallel only when the
+# row queue_partition.lanes is on, so setting_get also answers that row with
+# $ENQ_LANES (default on). Every E assertion is unchanged; with mode `-` the
+# mode row is still absent (rc 2, shadow).
+ENQ_LANES=on
 enq() { local mode="$1" head="$2"; (
   export PATH="$T/fakebin:$PATH" HARNESS="$H" TMPDIR="$T/tmp" GH_APP_TOKENS=0 MERGIFY_API_URL=https://mergify.test/v1 QP_MAP="$MAP"
   . "$LIBROOT/bin/lib/merge-conductor-lib.sh" >/dev/null 2>&1
   mc_mergify_command() { return 0; }
   mc_queue_state() { printf 'queued'; }
   mc_mergify_witness() { return 0; }
-  if [ "$mode" != - ]; then eval "setting_get() { [ \"\$1\" = queue_partition.mode ] && { printf '%s' '$mode'; return 0; }; return 2; }"; fi
+  if [ "$mode" != - ]; then eval "setting_get() { [ \"\$1\" = queue_partition.lanes ] && { printf '%s' '$ENQ_LANES'; return 0; }; [ \"\$1\" = queue_partition.mode ] && { printf '%s' '$mode'; return 0; }; return 2; }"
+  else eval "setting_get() { [ \"\$1\" = queue_partition.lanes ] && { printf '%s' '$ENQ_LANES'; return 0; }; return 2; }"; fi
   MC_MERGIFY_SETTLE=0 MC_MERGIFY_WAIT_S=0 mc_enqueue_mergify "$SLUG" "$U41" "$head"
 ) 2>"$T/enq.err"; }
 labelled() { grep -q -- "-X POST repos/$SLUG/issues/41/labels" "$G/calls" 2>/dev/null; }
@@ -430,10 +436,16 @@ if git -C "$DIR" rev-parse --verify -q origin/main >/dev/null; then
     # renderer does not know it, both sides render its pre-BH-9039 shape
     # (tests/lib/mergify-status-any-filter.sh).
     mergify_status_any_conf "$OLD/bin/mergify-template.sh" "$T/new-$c.raw" "$T/new-$c.conf"
-    bash "$OLD/bin/mergify-template.sh" render "$T/new-$c.conf" > "$T/old-$c.yml" 2>/dev/null
+    # TEST-CHANGE (BH-10987): the committed conf is queue_mode=parallel behind
+    # the lanes switch, and the new side renders it with the switch unset (off),
+    # which is the serial file. A base renderer without the switch gets the
+    # same conf with queue_mode=serial: the byte identity of the serial file
+    # is what R1 pins, on both sides.
+    sed 's/^queue_mode=parallel$/queue_mode=serial/' "$T/new-$c.conf" > "$T/old-in-$c.conf"
+    bash "$OLD/bin/mergify-template.sh" render "$T/old-in-$c.conf" > "$T/old-$c.yml" 2>/dev/null
     if [ "$c" = cromford ] && ! [ -s "$T/old-$c.yml" ]; then
       # main's renderer refuses the new keys; render a copy without them
-      grep -vE '^(queue_mode|scope_default_capacity|solo_label|flake_fix_label)=' "$T/new-$c.conf" > "$T/bh-nokeys.conf"
+      grep -vE '^(queue_mode|scope_default_capacity|solo_label|flake_fix_label)=' "$T/old-in-$c.conf" > "$T/bh-nokeys.conf"
       bash "$OLD/bin/mergify-template.sh" render "$T/bh-nokeys.conf" > "$T/old-$c.yml"
     fi
     bash "$MT" render "$T/new-$c.conf" > "$T/new-$c.yml"
@@ -446,14 +458,18 @@ else
   echo "R1 no origin/main ref — byte-identity against main skipped"
 fi
 # R2: parallel renders the mode and the manual scopes block
+# TEST-CHANGE (BH-10987): only with the lanes switch on (MERGIFY_QUEUE_LANES=on);
+# unset is the serial render (tests/queue-lanes-flip.bh-10987-test.sh F1).
 sed 's/^queue_mode=.*/queue_mode=parallel/' "$DIR/config/mergify/repos/cromford.conf" > "$T/par.conf"
-bash "$MT" render "$T/par.conf" > "$T/par.yml"; RC=$?
+MERGIFY_QUEUE_LANES=on bash "$MT" render "$T/par.conf" > "$T/par.yml"; RC=$?
 Y=$(python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$T/par.yml" 2>/dev/null)
 [ "$RC" = 0 ] && [ "$(jq -r '.merge_queue.mode' <<<"$Y")" = parallel ] && ok || bad "R2 parallel renders merge_queue.mode: parallel (rc $RC): $(head -5 "$T/par.yml")"
-[ "$(jq -c '.scopes' <<<"$Y")" = '{"source":{"manual":{}},"default_capacity":1}' ] && ok || bad "R2 the scopes block: $(jq -c .scopes <<<"$Y")"
-# compare treats manual: {} and manual: (null) as one thing
-sed 's/manual: {}/manual:/' "$T/par.yml" > "$T/par-null.yml"
-bash "$MT" compare "$T/par.conf" "$T/par-null.yml" >/dev/null; RC=$?
+# TEST-CHANGE (BH-10987 fix): Mergify rejects `manual: {}` ("Input should be None @
+# root.scopes.source.manual", 2026-12-01, PR #11257); the render writes `manual: null`.
+[ "$(jq -c '.scopes' <<<"$Y")" = '{"source":{"manual":null},"default_capacity":1}' ] && ok || bad "R2 the scopes block: $(jq -c .scopes <<<"$Y")"
+# compare still treats manual: {} (an older live file) and manual: null as one thing
+sed 's/manual: null/manual: {}/' "$T/par.yml" > "$T/par-null.yml"
+MERGIFY_QUEUE_LANES=on bash "$MT" compare "$T/par.conf" "$T/par-null.yml" >/dev/null; RC=$?
 [ "$RC" = 0 ] && ok || bad "R2 compare: manual: {} equals manual: (null) (rc $RC)"
 # R3: capacity 9 is refused, naming the line
 sed 's/^scope_default_capacity=.*/scope_default_capacity=9/' "$T/par.conf" > "$T/r3.conf"

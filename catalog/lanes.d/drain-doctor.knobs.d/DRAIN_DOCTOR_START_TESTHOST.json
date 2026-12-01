@@ -1,0 +1,12 @@
+{
+  "env": "DRAIN_DOCTOR_START_TESTHOST",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: 1 = when gate runs time out on the test host and every started host is over its cores, the doctor starts ONE stopped host through bin/testhost-tick.sh start-one, at most one per DRAIN_DOCTOR_TESTHOST_GAP_MIN. The testhost-tick lane stops it after its idle window. 0 = never. Settings row lane.drain-doctor.drain_doctor_start_testhost; code fallback 1."
+}

@@ -1,0 +1,12 @@
+{
+  "env": "DRAIN_DOCTOR_SETTINGS_CHECK",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: 1 = each lane.<lane>.<project>.<knob> row in state/settings-cache.json is compared with the value the lane really reads; a mismatch escalates once per row per UTC day (once-ledger kind drain_doctor_setting). 0 = no check. Settings row lane.drain-doctor.drain_doctor_settings_check; code fallback 1."
+}

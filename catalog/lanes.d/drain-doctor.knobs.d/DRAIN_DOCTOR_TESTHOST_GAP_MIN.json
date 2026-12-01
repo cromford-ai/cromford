@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_TESTHOST_GAP_MIN",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 60,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 2: at most one test-host start per this many minutes (once-ledger kind drain_doctor_testhost, one row per slot). Settings row lane.drain-doctor.drain_doctor_testhost_gap_min; code fallback 60."
+}

@@ -1,0 +1,1 @@
+41 4 * * * /root/harness/bin/hot-files-fleet.sh >> /root/harness/logs/hot-files.log 2>&1 # daily 04:41Z: measure which files and SQL functions more than 1 in 5 merged PRs of the last 14 days changed in each project this box owns (bin/hot-files.sh --kinds against /root/repos/<project>) and PUT the list to /api/hot-files for Mission Control (BH-9925)

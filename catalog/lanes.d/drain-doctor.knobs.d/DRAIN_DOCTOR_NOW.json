@@ -1,0 +1,10 @@
+{
+  "env": "DRAIN_DOCTOR_NOW",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "settable": false,
+  "note": "Test seam: the epoch second bin/drain-doctor.sh uses as now, only when HARNESS_TEST_SANDBOX=1. NOT settable from the control plane."
+}
