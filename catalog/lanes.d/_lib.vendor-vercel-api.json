@@ -1,0 +1,35 @@
+{
+  "libs": [
+    {
+      "id": "vendor-vercel-api",
+      "file": "bin/lib/vendor/vercel-api.sh",
+      "note": "BH-10979: the Vercel REST seam. vercel_api_deployments GETs one project's deployment list (or answers from the local fake in vendor fake mode); the token reaches curl only on stdin. Its knobs are the curl wall-clock limit of one read and the page size of the list.",
+      "knobs": [
+        {
+          "env": "VERCEL_API_TIMEOUT_S",
+          "type": "int",
+          "default": 20,
+          "min": 1,
+          "max": 120,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "curl --max-time for one Vercel deployment-list read in vercel_api_deployments (the same as SERVED_SHA_HTTP_TIMEOUT). bin/lib/vercel-preflight.sh resolves it through lib_env_apply vendor-vercel-api and refuses a value outside 1..120; the seam itself reads ${VERCEL_API_TIMEOUT_S:-20} and uses 20 for a value out of range."
+        },
+        {
+          "env": "VERCEL_API_LIST_LIMIT",
+          "type": "int",
+          "default": 20,
+          "min": 1,
+          "max": 100,
+          "unit": "count",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "limit= of one Vercel deployment-list read in vercel_api_deployments (Vercel caps a page at 100). Raise it for a project with many deployments inside the preflight's since= window, so the scratch deployment stays on the page. bin/lib/vercel-preflight.sh resolves it through lib_env_apply vendor-vercel-api and refuses a value outside 1..100; the seam itself reads ${VERCEL_API_LIST_LIMIT:-20} and uses 20 for a value out of range."
+        }
+      ]
+    }
+  ]
+}

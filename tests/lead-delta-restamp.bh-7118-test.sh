@@ -38,6 +38,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-delta-restamp.bh-7118-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -229,17 +230,11 @@ HEAD1=aaaaaaaa11111111111111111111111111111111
 GH="$T/gh"; W="$T/worker"; mkdir -p "$GH" "$W" "$T/fakebin" "$T/tmp"
 cp "$SRC/tests/lib/rest-emit.sh" "$T/fakebin/restpr"; chmod +x "$T/fakebin/restpr"
 lpp_install "$T/fakebin" "$T/lpp2.json" "$T/lpp2-down"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$GH/calls"
-case "\$*" in
-  *"api -i -X GET repos/"*"/pulls/"[0-9]*"/reviews"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/"*"/pulls/"[0-9]*) restpr OPEN "$HEAD1" ticket/x main ;;
-  *"api -i -X POST repos/"*"/statuses/"*) restpr --raw 201 '{"id":1}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log "${GH}/calls" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/pulls/"[0-9]*"/reviews"*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/pulls/"[0-9]*' --restpr --with OPEN --with "${HEAD1}" --with ticket/x --with main
+ghfake_route "$T/fakebin/gh" '*"api -i -X POST repos/"*"/statuses/"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
 URL="\${!#}"; M=GET; D=""

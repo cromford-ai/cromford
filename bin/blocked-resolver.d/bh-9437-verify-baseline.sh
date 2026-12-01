@@ -43,7 +43,7 @@ brlad_fail_ids() {
 #   rc 1 with BRLAD_VB_WHY set when it cannot run or a command timed out.
 #   The worktree is removed on every path.
 brlad_vb_build() {
-  local wt="$1" msha="$2" base="$3" tmp w to r
+  local wt="$1" msha="$2" base="$3" tmp w to r tc
   BRLAD_VB_WHY=""
   # BR_VERIFY_BASELINE_TIMEOUT_S: catalog/lanes.d/blocked-resolver.knobs.d/BR_VERIFY_BASELINE_TIMEOUT_S.json (fallback 1800)
   to=$(brlad_knob BR_VERIFY_BASELINE_TIMEOUT_S "${BR_VERIFY_BASELINE_TIMEOUT_S:-1800}" 1800 60 3600)
@@ -53,14 +53,17 @@ brlad_vb_build() {
     rm -rf "$tmp"; git -C "$wt" worktree prune >/dev/null 2>&1
     BRLAD_VB_WHY="worktree add of ${msha:0:8} failed"; return 1
   fi
-  [ -d "$wt/node_modules" ] && [ ! -e "$w/node_modules" ] && ln -s "$wt/node_modules" "$w/node_modules"
+  command -v brvp_prepare >/dev/null 2>&1 || { [ -d "$wt/node_modules" ] && [ ! -e "$w/node_modules" ] && ln -s "$wt/node_modules" "$w/node_modules"; }
+  # The round's own typecheck script (BH-11149: CI's, typecheck:ci first).
+  tc=typecheck; command -v brvp_tc_script >/dev/null 2>&1 && { tc=$(brvp_tc_script "$w") || tc=""; }
   # A blank line before each exit marker: an output with no final newline must
   # not swallow the marker the step sections end on.
   {
     echo "MAIN $msha"
+    command -v brvp_prepare >/dev/null 2>&1 && brvp_prepare "$w" "$wt" "$to"   # BH-11149: the round tree's prepare, on main
     echo "== typecheck =="
-    if grep -q '"typecheck"' "$w/package.json" 2>/dev/null; then
-      ( cd "$w" && timeout "$to" npm run typecheck 2>&1 ); r=$?; echo; echo "TYPECHECK_EXIT: $r"
+    if [ -n "$tc" ] && grep -q "\"$tc\"" "$w/package.json" 2>/dev/null; then
+      ( cd "$w" && timeout "$to" npm run "$tc" 2>&1 ); r=$?; echo; echo "TYPECHECK_EXIT: $r"
     else echo "TYPECHECK_EXIT: no-typecheck-script"; fi
     echo "== unit =="
     if grep -q '"test:unit"' "$w/package.json" 2>/dev/null; then

@@ -20,6 +20,7 @@
 # Run from anywhere: tests/spec-artifact-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/rb-all.sh" || exit 1
 RB_ALL=$(rb_all "$DIR" "$T/run-build.all.sh")
@@ -201,14 +202,10 @@ awk '/^ *# >>> iron-law scan/{f=1;next} /^ *# <<< iron-law scan/{exit} f' \
 # that owns the read, and gh-rest.sh rides with it — without it the lib's
 # fail-closed shims answer "unverifiable" and the scan skips the PR unscanned.
 cp "$DIR/tests/lib/rest-emit.sh" "$T/bin/restpr"
-cat > "$T/bin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *"v3.diff"*) restpr --raw 200; cat "$FIXTURE_DIFF" ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-EOF
+ghfake_install "$T/bin/gh"
+ghfake_route "$T/bin/gh" '*"v3.diff"*' --restpr --with --raw --with 200 --cat '${FIXTURE_DIFF}'
+ghfake_route "$T/bin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/bin/gh" '*' --out ''
 chmod +x "$T/bin/gh" "$T/bin/restpr"
 mkdir -p "$T/harness/bin/lib"
 cp "$DIR/bin/lib/merge-conductor-lib.sh" "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$T/harness/bin/lib/"

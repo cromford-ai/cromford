@@ -17,6 +17,7 @@ DIR=$(cd "$(dirname "$0")/.." && pwd)
 C="$DIR/checks"
 RUN="$DIR/bin/checks-run.sh"
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$DIR/tests/lib/rb-all.sh" || exit 1
 RB_ALL=$(rb_all "$DIR" "$T/run-build.all.sh")
 PASS=0; FAIL=0
@@ -185,14 +186,10 @@ awk '/^ *# >>> iron-law scan/{f=1;next} /^ *# <<< iron-law scan/{exit} f' \
 # conductor lib that owns the read (gh-rest.sh rides with it, or every read
 # answers "unverifiable" and the sweep skips the PR before it ever scans).
 cp "$DIR/tests/lib/rest-emit.sh" "$T/bin/restpr"
-cat > "$T/bin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *"v3.diff"*) restpr --raw 200; cat "$FIXTURE_DIFF" ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-EOF
+ghfake_install "$T/bin/gh"
+ghfake_route "$T/bin/gh" '*"v3.diff"*' --restpr --with --raw --with 200 --cat '${FIXTURE_DIFF}'
+ghfake_route "$T/bin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/bin/gh" '*' --out ''
 chmod +x "$T/bin/gh" "$T/bin/restpr"
 # $H points at a fake box layout whose bin/ holds the REAL runner and whose
 # checks/ is the REAL catalog, which is exactly how a box resolves them.

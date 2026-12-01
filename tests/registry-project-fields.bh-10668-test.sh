@@ -25,6 +25,7 @@
 # are stubs. 0 vendor calls. Run from anywhere (exit 0 = pass).
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 . "$DIR/tests/lib/registry-fixture.bh-5650.sh" || exit 1
@@ -322,15 +323,10 @@ fi
 # ── L1-L3: load-project.sh ─────────────────────────────────────────────────
 REAL_GIT=$(command -v git); export REAL_GIT
 mkdir -p "$T/stub"
-cat > "$T/stub/gh" <<'STUB'
-#!/bin/bash
-case "$*" in
-  *defaultBranchRef.name*) echo main ;;
-  "repo view"*)            echo "{}" ;;
-  *)                       echo "[]" ;;
-esac
-exit 0
-STUB
+ghfake_install "$T/stub/gh" --then-rc 0
+ghfake_route "$T/stub/gh" '*defaultBranchRef.name*' --out main
+ghfake_route "$T/stub/gh" '"repo view"*' --out '{}'
+ghfake_route "$T/stub/gh" '*' --out '[]'
 cat > "$T/stub/git" <<'STUB'
 #!/bin/bash
 case "$1" in

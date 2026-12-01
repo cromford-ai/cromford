@@ -39,6 +39,14 @@
 #       --err <text>    echo <text> >&2      --errn <text>  echo -n <text> >&2
 #       --printf <fmt> [--with <arg>]…       printf <fmt> <args…>
 #       --errf <fmt> [--with <arg>]…         the same, on stderr
+#                       An arg may also be --with-cat-or <file> <default>:
+#                       the value of "$(cat <file> 2>/dev/null || echo
+#                       <default>)", read at CALL time (trailing newlines
+#                       stripped, as in the command substitution).
+#       --restpr [--with <arg>]…             restpr <args…>, the REST answer
+#                       helper (tests/lib/rest-emit.sh) the suite copied onto
+#                       PATH. Its rc is the action's rc. Absent from PATH: rc
+#                       127 and bash's "command not found", as inline.
 #       --json <text>   the body, newline added
 #       --cat <file>    cat <file> at CALL time; --cat-q <file> adds 2>/dev/null
 #       --rc <n>        exit <n> now
@@ -195,8 +203,8 @@ _ghfake_run() {
         inif=1; i=$((i + 3)) ;;
       --else) [ "$inif" = 1 ] || { echo "gh-fake: --else with no --if" >&2; exit 96; }; i=$((i + 1)) ;;
       --fi) [ "$inif" = 1 ] || { echo "gh-fake: --fi with no --if" >&2; exit 96; }; inif=0; i=$((i + 1)) ;;
-      --rc-file|--log|--cat-or) i=$((i + 3)) ;;
-      --true) i=$((i + 1)) ;;
+      --rc-file|--log|--cat-or|--with-cat-or) i=$((i + 3)) ;;
+      --true|--restpr) i=$((i + 1)) ;;
       *) i=$((i + 2)) ;;
     esac
   done
@@ -210,10 +218,12 @@ _ghfake_run() {
         --else|--fi) ;;
         --printf|--errf)
           i=$((i + 2))
-          while [ "$i" -lt "$n" ] && [ "${A[i]}" = --with ]; do i=$((i + 2)); done
+          while [ "$i" -lt "$n" ]; do
+            case "${A[i]}" in --with) i=$((i + 2)) ;; --with-cat-or) i=$((i + 3)) ;; *) break ;; esac
+          done
           continue ;;
         --rc-file|--log|--cat-or) i=$((i + 3)); continue ;;
-        --true) i=$((i + 1)); continue ;;
+        --true|--restpr) i=$((i + 1)); continue ;;
         *) i=$((i + 2)); continue ;;
       esac
     fi
@@ -234,9 +244,20 @@ _ghfake_run() {
       --printf|--errf)
         local to="${A[i]}"
         fmt="${A[i+1]}"; i=$((i + 2)); W=()
-        while [ "$i" -lt "$n" ] && [ "${A[i]}" = --with ]; do W+=("${A[i+1]}"); i=$((i + 2)); done
+        while [ "$i" -lt "$n" ]; do
+          case "${A[i]}" in
+            --with) W+=("${A[i+1]}"); i=$((i + 2)) ;;
+            --with-cat-or)
+              W+=("$(cat "$(_ghfake_x "${A[i+1]}")" 2>/dev/null || printf '%s\n' "${A[i+2]}")"); i=$((i + 3)) ;;
+            *) break ;;
+          esac
+        done
         if [ "$to" = --errf ]; then printf -- "$fmt" "${W[@]}" >&2; else printf -- "$fmt" "${W[@]}"; fi
         last=$? ;;
+      --restpr)
+        i=$((i + 1)); W=()
+        while [ "$i" -lt "$n" ] && [ "${A[i]}" = --with ]; do W+=("${A[i+1]}"); i=$((i + 2)); done
+        restpr "${W[@]}"; last=$? ;;
       --cat) cat "$(_ghfake_x "${A[i+1]}")"; last=$?; i=$((i + 2)) ;;
       --cat-q) cat "$(_ghfake_x "${A[i+1]}")" 2>/dev/null; last=$?; i=$((i + 2)) ;;
       --rc) exit "${A[i+1]}" ;;

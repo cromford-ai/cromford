@@ -26,6 +26,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/mc-closer.bh-10584-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -164,28 +165,18 @@ printf '#!/bin/bash\necho "" > "$4"; exit 0\n' > "$C/h/bin/agent-call.sh"; chmod
 # #916 cross-references it.
 TL=$(jq -nc '[{event:"cross-referenced",created_at:"2026-11-20T10:00:00Z",
   source:{type:"issue",issue:{number:916,html_url:"https://github.com/example-org/demo/pull/916",pull_request:{url:"x"},repository:{full_name:"example-org/demo"}}}}]')
-cat > "$C/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$C/gh-calls.txt"
-ARGS="\$*"
-case "\$ARGS" in
-  *"auth token"*) echo tok-fixture-1 ;;
-  *"pr merge"*|*"push"*|*"pr comment"*|*"issue close"*|*"issue comment"*|*"pr review"*|*"pr edit"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*)
-    echo "WRITE VERB: \$ARGS" >> "$C/gh-writes.txt"; exit 1 ;;
-  *"pr list -R example-org/demo --state open"*) echo '[]' ;;
-  *"api -i -X GET repos/example-org/demo/pulls/915/"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/example-org/demo/pulls/915"*) restpr CLOSED "$HD" ticket/demo-77 main ;;
-  *"api -i -X GET repos/example-org/demo/issues/915/timeline"*) echo "\$ARGS" >> "$C/closer-reads.txt"; restpr --raw 200 '$TL' ;;
-  *"api -i -X GET repos/example-org/demo/issues/915"*) echo "\$ARGS" >> "$C/closer-reads.txt"
-    restpr --raw 200 '{"number":915,"state":"closed","closed_by":{"login":"octo-fixture"},"pull_request":{"url":"x"}}' ;;
-  *"api -i -X GET repos/example-org/demo/issues/77"*) restpr --raw 200 '{"number":77,"state":"open"}' ;;
-  *"pr list"*) echo "[]" ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$C/fakebin/gh"
+ghfake_install "$C/fakebin/gh" --log "${C}/gh-calls.txt" --then-rc 0
+ghfake_route "$C/fakebin/gh" '*"auth token"*' --out tok-fixture-1
+ghfake_route "$C/fakebin/gh" '*"pr merge"*|*"push"*|*"pr comment"*|*"issue close"*|*"issue comment"*|*"pr review"*|*"pr edit"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*' --log "${C}/gh-writes.txt" 'WRITE VERB: %s\n' --rc 1
+ghfake_route "$C/fakebin/gh" '*"pr list -R example-org/demo --state open"*' --out '[]'
+ghfake_route "$C/fakebin/gh" '*"api -i -X GET repos/example-org/demo/pulls/915/"*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$C/fakebin/gh" '*"api -i -X GET repos/example-org/demo/pulls/915"*' --restpr --with CLOSED --with "${HD}" --with ticket/demo-77 --with main
+ghfake_route "$C/fakebin/gh" '*"api -i -X GET repos/example-org/demo/issues/915/timeline"*' --log "${C}/closer-reads.txt" '%s\n' --restpr --with --raw --with 200 --with "${TL}"
+ghfake_route "$C/fakebin/gh" '*"api -i -X GET repos/example-org/demo/issues/915"*' --log "${C}/closer-reads.txt" '%s\n' --restpr --with --raw --with 200 --with '{"number":915,"state":"closed","closed_by":{"login":"octo-fixture"},"pull_request":{"url":"x"}}'
+ghfake_route "$C/fakebin/gh" '*"api -i -X GET repos/example-org/demo/issues/77"*' --restpr --with --raw --with 200 --with '{"number":77,"state":"open"}'
+ghfake_route "$C/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$C/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$C/fakebin/gh" '*' --out ''
 cat > "$C/fakebin/curl" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$C/curl-calls.txt"

@@ -14,6 +14,7 @@
 # Run from anywhere: tests/contested-store-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -343,15 +344,9 @@ grep -q 'BLOCKED_AGENT' "$H/logs/ALERTS.log" \
 git clone -q "$ORIGIN" "$T/repos/tproj" 2>/dev/null
 git config --global "url.$ORIGIN.insteadOf" "https://x-access-token@github.com/o/tproj.git"
 git config --global "url.$ORIGIN.insteadOf" "https://github.com/o/tproj.git" --add
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *"auth token"*) echo faketoken ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 export MC_REPOS="$T/repos"
 OUT=$(mc_rebase o/tproj tproj ticket/TK-41 "$HEAD41" https://github.com/o/tproj/pull/41); RC=$?
@@ -373,20 +368,11 @@ SIDE="$H/state/merge-conductor/conflict-size/o_tproj_41"
 #    GraphQL bucket is the one that dies first on these accounts — so the hold
 #    would stop being written exactly when the fleet is busiest.
 # ============================================================================
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/fcalls.txt"
-case "\$*" in
-  *"auth token"*)            echo faketoken ;;
-  # The paginated REST read wants a 200 whose body is the files ARRAY; the jq
-  # that names the filenames is mc_pr_files's, not gh's -q template.
-  *"pulls/77/files"*)        restpr --raw 200 '[{"filename":"src/rest.ts"},{"filename":"src/two.ts"}]' ;;
-  *"--json files"*)          printf 'src/graphql.ts\n' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/fcalls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*"pulls/77/files"*' --restpr --with --raw --with 200 --with '[{"filename":"src/rest.ts"},{"filename":"src/two.ts"}]'
+ghfake_route "$T/fakebin/gh" '*"--json files"*' --printf 'src/graphql.ts\n'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 : > "$T/fcalls.txt"
 scratch_rm "$H/state/merge-conductor/pr-files"
 [ "$(mc_pr_files o/tproj 77 https://github.com/o/tproj/pull/77 deadbeefdeadbeef | tr '\n' ' ')" = 'src/rest.ts src/two.ts ' ] \

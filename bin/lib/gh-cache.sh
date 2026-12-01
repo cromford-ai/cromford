@@ -47,7 +47,9 @@
 #
 # THE WAKE CHECK (ghc_wake_sync). A hit older than GH_CACHE_WAKE_GRACE_S asks
 # the hub's wakes (GET /api/wakes?since=<watermark>, through the jobs client) at
-# most once per grace per box. A wake drops <repo>~r~* and the object's entries.
+# most once per grace per box. A wake drops <repo>~r~* and the object's entries
+# (ghc_wake_drop). With GH_CACHE_WAKE_EXPIRE=1 (BH-9452) the seam expires them
+# instead: the entry keeps its ETag, so the next read is a conditional request.
 # A worker that cannot be reached leaves the cache TTL-only and writes one line
 # to logs/gh-cache.log, retried after GH_CACHE_TTL_S.
 #
@@ -57,8 +59,9 @@
 #
 # Knobs: GH_CACHE_TTL_S (lib.gh-ledger.gh_cache_ttl_s, 0 = off),
 # GH_CACHE_WAKE_GRACE_S (lib.gh-ledger.gh_cache_wake_grace_s),
-# GH_CACHE_EVENT_MAX_S (lib.gh-ledger.gh_cache_event_max_s, 0 = off = TTL only);
-# GH_CACHE_NOW is the clock seam for tests.
+# GH_CACHE_EVENT_MAX_S (lib.gh-ledger.gh_cache_event_max_s, 0 = off = TTL only),
+# GH_CACHE_WAKE_EXPIRE (lib.gh-ledger.gh_cache_wake_expire, 1 = expire, 0 =
+# delete, BH-9452); GH_CACHE_NOW is the clock seam for tests.
 #
 # SEAMS, sourced beside this file, each with the same default defined inline
 # first so a box without the file behaves the same: gh-cache-scope.sh
@@ -321,41 +324,44 @@ ghc_replay() {
 # <dir>/.knobs while it is younger than the lane gate's settings cache window;
 # then a resolve through lib_env_apply gh-ledger and pr-record in a subshell
 # (lane-gate.sh on a half-synced bin/ ends that subshell, never this process),
-# written to .knobs. The .knobs line is `ttl grace at event_max list_max_age`;
+# written to .knobs. The .knobs line is `ttl grace at event_max list_max_age
+# wake_expire` (GHC_EXPIRE, BH-9452; a 5-field line reads as unset);
 # a 3-field line (older code) has no event_max, which reads as unset, and a
 # 4-field line has no list_max_age. list_max_age is PR_RECORD_LIST_MAX_AGE_S,
 # the trust window ghc_list_max_age (bin/lib/gh-cache-sweep.sh) reads.
 ghc_knobs() {
-  local dir="${1:-}" t="${GH_CACHE_TTL_S:-}" g="${GH_CACHE_WAKE_GRACE_S:-}" e="${GH_CACHE_EVENT_MAX_S:-}" ft="" fg="" fa="" fe="" fl="" now win h v
-  if [ -z "$t" ] || [ -z "$g" ] || [ -z "$e" ]; then
+  local dir="${1:-}" t="${GH_CACHE_TTL_S:-}" g="${GH_CACHE_WAKE_GRACE_S:-}" e="${GH_CACHE_EVENT_MAX_S:-}" x="${GH_CACHE_WAKE_EXPIRE:-}" ft="" fg="" fa="" fe="" fl="" fx="" now win h v
+  if [ -z "$t" ] || [ -z "$g" ] || [ -z "$e" ] || [ -z "$x" ]; then
     now=$(ghc_now)
     win="${LANE_GATE_CACHE_S:-60}"   # the lane gate's own settings cache window (bin/lib/lane-gate.sh)
     case "$win" in ''|*[!0-9]*) win=60 ;; esac
-    [ -r "$dir/.knobs" ] && read -r ft fg fa fe _ < "$dir/.knobs" 2>/dev/null
+    [ -r "$dir/.knobs" ] && read -r ft fg fa fe _ fx _ < "$dir/.knobs" 2>/dev/null
     case "${fa:-}" in ''|*[!0-9]*) fa="" ;; esac
     if [ -z "$fa" ] || [ $((now - fa)) -ge "$win" ] || [ $((now - fa)) -lt 0 ]; then
-      ft=""; fg=""; fe=""
+      ft=""; fg=""; fe=""; fx=""
       h=$(_ghc_home) || h=""
       if [ -n "$h" ] && [ -r "$h/bin/lib/lane-gate.sh" ]; then
         v=$(
-          unset GH_CACHE_TTL_S GH_CACHE_WAKE_GRACE_S GH_CACHE_EVENT_MAX_S PR_RECORD_LIST_MAX_AGE_S
+          unset GH_CACHE_TTL_S GH_CACHE_WAKE_GRACE_S GH_CACHE_EVENT_MAX_S PR_RECORD_LIST_MAX_AGE_S GH_CACHE_WAKE_EXPIRE
           # shellcheck source=bin/lib/lane-gate.sh
           { . "$h/bin/lib/lane-gate.sh" && command -v lib_env_apply && { lib_env_apply gh-ledger; lib_env_apply pr-record; }; } >/dev/null 2>&1
-          printf '%s %s %s %s' "${GH_CACHE_TTL_S:--}" "${GH_CACHE_WAKE_GRACE_S:--}" "${GH_CACHE_EVENT_MAX_S:--}" "${PR_RECORD_LIST_MAX_AGE_S:--}"
+          printf '%s %s %s %s %s' "${GH_CACHE_TTL_S:--}" "${GH_CACHE_WAKE_GRACE_S:--}" "${GH_CACHE_EVENT_MAX_S:--}" "${PR_RECORD_LIST_MAX_AGE_S:--}" "${GH_CACHE_WAKE_EXPIRE:--}"
         ) 2>/dev/null || v=""
-        read -r ft fg fe fl <<<"$v"
-        { printf '%s %s %s %s %s\n' "${ft:--}" "${fg:--}" "$now" "${fe:--}" "${fl:--}" > "$dir/.knobs.$$" && mv -f "$dir/.knobs.$$" "$dir/.knobs"; } 2>/dev/null
+        read -r ft fg fe fl fx <<<"$v"
+        { printf '%s %s %s %s %s %s\n' "${ft:--}" "${fg:--}" "$now" "${fe:--}" "${fl:--}" "${fx:--}" > "$dir/.knobs.$$" && mv -f "$dir/.knobs.$$" "$dir/.knobs"; } 2>/dev/null
         rm -f "$dir/.knobs.$$" 2>/dev/null
       fi
     fi
     [ -n "$t" ] || t="$ft"
     [ -n "$g" ] || g="$fg"
     [ -n "$e" ] || e="$fe"
+    [ -n "$x" ] || x="$fx"
   fi
   case "$t" in ''|*[!0-9]*) t=60 ;; esac   # fallback for the settings row lib.gh-ledger.gh_cache_ttl_s
   case "$g" in ''|*[!0-9]*) g=5 ;; esac    # fallback for the settings row lib.gh-ledger.gh_cache_wake_grace_s
   case "$e" in ''|*[!0-9]*) e=300 ;; esac  # fallback for the settings row lib.gh-ledger.gh_cache_event_max_s
-  GHC_TTL=$((10#$t)); GHC_GRACE=$((10#$g)); GHC_EVENT_MAX=$((10#$e))
+  case "$x" in 0|1) ;; *) x=1 ;; esac      # fallback for the settings row lib.gh-ledger.gh_cache_wake_expire
+  GHC_TTL=$((10#$t)); GHC_GRACE=$((10#$g)); GHC_EVENT_MAX=$((10#$e)); GHC_EXPIRE=$x
   return 0
 }
 
@@ -477,10 +483,13 @@ ghc_main() {
       ws=0
       [ "$age" -gt "$GHC_GRACE" ] && { ghc_wake_sync "$dir" "$now"; ws=$?; }
       if [ "$ws" = 0 ] && cp "$f" "$work/e" 2>/dev/null && ghc_read "$work/e"; then
-        ghc_replay "$work/e" cache "$GHC_INCLUDE"
-        GHC_RC=$GHC_E_RC; GHC_SERVED=cache
-        rm -rf "$work"
-        return 0
+        if [ $((now - GHC_E_AT)) -ge 0 ] && [ $((now - GHC_E_AT)) -le "$GHC_TTL" ]; then
+          ghc_replay "$work/e" cache "$GHC_INCLUDE"
+          GHC_RC=$GHC_E_RC; GHC_SERVED=cache
+          rm -rf "$work"
+          return 0
+        fi
+        ws=1   # a wake expired it (fetch time 0, BH-9452): a conditional request
       fi
     elif [ "$GHC_EVENT_MAX" -gt 0 ] && [ "$age" -gt "$GHC_TTL" ] && { [[ "$tag" =~ ~(n-[0-9]+|s-[0-9a-f]+)$ ]] \
          || { [[ "$tag" =~ ^[^_].*~r$ ]] && [[ "${GHC_LPATH%%\?*}" =~ ^(repos/[^/]+/[^/]+/(pulls|issues)|search/issues)$ ]]; }; }; then

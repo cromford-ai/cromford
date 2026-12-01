@@ -32,7 +32,7 @@
 #       Renders prompts/stages/execute-resume.md with the brief in it.
 #   ecb_start_prompt <outvar>
 #       The first execute call of a NEW build: when the ledger row of
-#       (PROJECT, execute, BUILD_CALL_FP) carries a checkpoint, writes the brief
+#       (PROJECT, execute, EXEC_CALL_FP or else BUILD_CALL_FP) carries a checkpoint, writes the brief
 #       and puts the resume prompt in <outvar>. rc 1 (outvar untouched) when
 #       there is no checkpoint, no ledger or no template.
 # The ledger calls are FAIL-OPEN: no JOBS_URL, no client, a 404, a timeout or a
@@ -222,8 +222,11 @@ ecb_render_resume() {
 
 ecb_start_prompt() {
   local ov="${1:-}" ck
-  [ -n "$ov" ] && [ -n "${BUILD:-}" ] && [ -n "${PROJECT:-}" ] && [ -n "${BUILD_CALL_FP:-}" ] || return 1
-  ck=$(ecb_get_checkpoint "$PROJECT" "$BUILD_CALL_FP") || return 1
+  # BH-11155: the execute row is keyed on the ticket and plan (EXEC_CALL_FP)
+  # when bin/lib/rb/execute.sh set one, else on the build fp, as before.
+  local efp="${EXEC_CALL_FP:-${BUILD_CALL_FP:-}}"
+  [ -n "$ov" ] && [ -n "${BUILD:-}" ] && [ -n "${PROJECT:-}" ] && [ -n "$efp" ] || return 1
+  ck=$(ecb_get_checkpoint "$PROJECT" "$efp") || return 1
   ecb_write "$BUILD" "${BRANCH:-}" "${BASE:-}" || return 1
   ecb_render_resume "$ov" "$BUILD" || return 1
   ECB_START_CHECKPOINT="$ck"

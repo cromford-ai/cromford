@@ -19,6 +19,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/human-verdict-writer.bh-10595-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -32,16 +33,10 @@ G="$T/gh"; W="$T/worker"; mkdir -p "$G" "$W" "$T/fakebin" "$T/tmp" "$T/tok"
 cp "$DIR/tests/lib/rest-emit.sh" "$T/fakebin/restpr"; chmod +x "$T/fakebin/restpr"
 lpp_install "$T/fakebin" "$T/lpp.json" "$T/lpp-down"
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$G/calls"
-case "\$*" in
-  *"api -i -X GET repos/"*"/pulls/"[0-9]*) restpr OPEN "$HEAD1" ticket/x main ;;
-  *"api -i -X POST repos/"*"/statuses/"*) restpr --raw 201 '{"id":1}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --log "${G}/calls" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/pulls/"[0-9]*' --restpr --with OPEN --with "${HEAD1}" --with ticket/x --with main
+ghfake_route "$T/fakebin/gh" '*"api -i -X POST repos/"*"/statuses/"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 # The stub worker. Every curl argv goes to $W/argv and $T/argv-all; a -H @file
 # (not the jobs bearer fd) is copied to $W/hdrs. POST /api/verdicts answers 201.
 cat > "$T/fakebin/curl" <<EOF

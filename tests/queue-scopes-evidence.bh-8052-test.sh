@@ -17,6 +17,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/queue-scopes-evidence.bh-8052-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -60,18 +61,11 @@ chmod +x "$T/fakebin/curl"
 cp "$DIR/tests/lib/rest-emit.sh" "$T/fakebin/restpr"; chmod +x "$T/fakebin/restpr"
 # The stub gh: the PR read is a 404 (the lane is serial, files-unavailable, and
 # the upload is the all_scopes barrier), the status POST and the label POST.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$G/calls"
-case "\$*" in
-  *"-X GET repos/"*"/pulls/"*) restpr --raw 404 '{"message":"Not Found"}' ;;
-  *"-X POST repos/"*"/statuses/"*) restpr --raw 201 '{"id":1}' ;;
-  *"-X POST repos/"*"/labels"*) exit 0 ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${G}/calls" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/pulls/"*' --restpr --with --raw --with 404 --with '{"message":"Not Found"}'
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/statuses/"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/labels"*' --rc 0
+ghfake_route "$T/fakebin/gh" '*' --out ''
 calls() { cat "$M/n" 2>/dev/null || echo 0; }
 LOG="$H/logs/merge-conductor.log"
 ereset() { rm -f "$G"/* "$M"/*; scratch_rm "$H/state/merge-conductor/queue-partition"; : > "$LOG"; }

@@ -304,11 +304,17 @@ $prompt" ;;
   # the lens, merged and QA rounds of one build stay distinct. Plan and size
   # repairs, and every other stage, pass nothing: agent-call's per-prompt
   # fallback, as before. No build fp means nothing passed for any stage.
+  # BH-11155: the execute run is keyed on the TICKET and its plan
+  # (EXEC_CALL_FP=<KEY>:x<sha256(plan.md)[0:16]>, set by bin/lib/rb/execute.sh),
+  # so a rebuild of the same plan meets the same ledger row: its attempt cap
+  # and its checkpoint. No plan.md: EXEC_CALL_FP is empty and the build fp
+  # stays the key, as before.
   local _fp="" _tree=""
-  if [ -n "${BUILD_CALL_FP:-}" ]; then
+  if [ -n "${BUILD_CALL_FP:-}${EXEC_CALL_FP:-}" ]; then
     case "$stage:${out##*/}" in
-      plan:plan-run.txt|execute:execute-run.txt) _fp="$BUILD_CALL_FP" ;;
-      fix:*) _tree=$(git rev-parse --short=12 'HEAD^{tree}' 2>/dev/null) && [ -n "$_tree" ] \
+      plan:plan-run.txt) _fp="${BUILD_CALL_FP:-}" ;;
+      execute:execute-run.txt) _fp="${EXEC_CALL_FP:-$BUILD_CALL_FP}" ;;
+      fix:*) [ -n "${BUILD_CALL_FP:-}" ] && _tree=$(git rev-parse --short=12 'HEAD^{tree}' 2>/dev/null) && [ -n "$_tree" ] \
                && _fp="$BUILD_CALL_FP:${out##*/}:t$_tree" ;;
     esac
   fi

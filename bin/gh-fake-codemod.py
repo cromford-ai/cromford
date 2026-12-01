@@ -10,7 +10,10 @@ a call-log line / : > <file> / touch <file>, and at most `exit <n>` after
 an arm or before the case: `[ <op> F ] && exit <n>` or `|| exit <n>` (or a
 { …; } group of canned commands that ends in exit <n>), `if [ <op> F ]; then
 …; [else …;] fi`, `cat F 2>/dev/null || echo <text>` and `cat F 2>/dev/null
-|| { …; exit <n>; }`, with <op> one of -f -e -s -r -d. Every other fake is
+|| { …; exit <n>; }`, with <op> one of -f -e -s -r -d. Two more canned forms
+convert (BH-11176): a call to the `restpr` REST answer helper the suite copied
+onto PATH, with literal or write-time args and no redirect, and a printf arg
+that is exactly "$(cat F 2>/dev/null || echo D)" with a literal D. Every other fake is
 listed with the first reason it is kept, and its file is not changed. A
 suite is rewritten only when EVERY gh heredoc in it converts.
 
@@ -48,6 +51,9 @@ ANY_RE = re.compile(r'''cat[ \t]*>[ \t]*"?[^"\s<>;|&]*/gh"?[ \t]*<<|cat[ \t]*<<-
 SCRATCH_RE = re.compile(r'''^(?P<dot>\.|source)[ \t]+"(?P<dir>.*)/scratch\.sh"[ \t]*\|\|[ \t]*exit 1[ \t]*$''')
 GUARD_RE = re.compile(r'''^[ \t]*\[\[?[ \t]+"\$(?:\{1:-\}|1)"[ \t]+==?[ \t]+"?api"?[ \t]+\]\]?[ \t]*\|\|[ \t]*exit[ \t]+(\d+)[ \t]*$''')
 RCFILE_RE = re.compile(r'''^[ \t]*cat[ \t]+("[^"$`\\]*(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[^"$`\\]*)*"|[^\s"'$`\\|&;]+)[ \t]+2>[ \t]*/dev/null[ \t]*\|\|[ \t]*echo[ \t]+(\d+)[ \t]*$''')
+# The inside of "$(cat F 2>/dev/null || echo D)": D one literal word (no
+# leading -) or one single-quoted string.
+CATOR_RE = re.compile(r'''^[ \t]*cat[ \t]+("[^"$`\\]*(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[^"$`\\]*)*"|[^\s"'$`\\|&;]+)[ \t]+2>[ \t]*/dev/null[ \t]*\|\|[ \t]*echo[ \t]+('[^']*'|[^\s"'$`\\|&;()<>-][^\s"'$`\\|&;()<>]*)[ \t]*$''')
 NAME_RE = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
 PH0 = 0xE000  # placeholders: one private-use char per write-time variable
 
@@ -649,6 +655,28 @@ def argv_word(w, alias):
     return pre, post, v
 
 
+def cat_or_word(w, alias):
+    """(file, default) when w is exactly "$(cat F 2>/dev/null || echo D)",
+    quoted, with D a literal; else None."""
+    if len(w.parts) != 1 or w.parts[0][0] != 'cmdsub' or not w.parts[0][2]:
+        return None
+    m = CATOR_RE.match(w.parts[0][1])
+    if not m:
+        return None
+    fw, dw = lex(m.group(1)), lex(m.group(2))
+    if len(fw) != 1 or fw[0][0] != 'w' or len(dw) != 1 or dw[0][0] != 'w':
+        return None
+    d = dw[0][1].literal()
+    # an unquoted write-time value would word-split at run time
+    # (a leading - is an echo option, quoted or not)
+    if d is None or d.startswith('-') or any(is_ph(ch) for k, v, q in dw[0][1].parts if not q for ch in v):
+        return None
+    try:
+        return file_arg(fw[0][1], alias), d
+    except Keep:
+        return None
+
+
 def fmt_escape(s):
     return s.replace('\\', '\\\\').replace('%', '%%')
 
@@ -686,7 +714,8 @@ def actions_of(cmd, alias):
         raise Keep('redirect')
     w0 = cmd.words[0]
     name = w0.literal()
-    if name != 'exit' and any(p[0] == 'cmdsub' for w in cmd.words for p in w.parts):
+    if name != 'exit' and any(p[0] == 'cmdsub' for w in cmd.words for p in w.parts
+                              if not (name == 'printf' and cat_or_word(w, alias))):
         raise Keep('cmdsubst')
     if name is None:
         raise Keep('runtime-command')
@@ -733,6 +762,8 @@ def actions_of(cmd, alias):
             literal_or_keep(args[0])
         if f.startswith('-'):
             raise Keep('printf-flags')
+        if mode in ('append', 'write') and any(cat_or_word(a, alias) for a in args):
+            raise Keep('cmdsubst')
         if mode == 'append':
             if len(args) != 2:
                 raise Keep('write-file')
@@ -748,7 +779,8 @@ def actions_of(cmd, alias):
             raise Keep('write-file')
         acts = ['--errf' if mode == 'err' else '--printf', literal_or_keep(args[0])]
         for a in args[1:]:
-            acts += ['--with', literal_or_keep(a)]
+            co = cat_or_word(a, alias)
+            acts += ['--with-cat-or', co[0], co[1]] if co else ['--with', literal_or_keep(a)]
         return acts
     if name == 'cat':
         if mode is not None:
@@ -789,6 +821,14 @@ def actions_of(cmd, alias):
         if mode is not None:
             raise Keep('redirect')
         return ['--true']
+    if name == 'restpr':
+        # the REST answer helper the suite copied onto PATH (tests/lib/rest-emit.sh)
+        if cmd.redirs:
+            raise Keep('redirect')
+        acts = ['--restpr']
+        for a in args:
+            acts += ['--with', literal_or_keep(a)]
+        return acts
     if name == 'touch':
         if len(args) != 1 or mode is not None or heredocs:
             raise Keep('helper:touch')
@@ -1095,7 +1135,7 @@ def emit(ind, pathtxt, ir, names):
             a = acts[i]
             parts.append(a)
             arity = {'--rc-file': 2, '--log': 2, '--true': 0, '--if': 2, '--cat-or': 2,
-                     '--else': 0, '--fi': 0}.get(a, 1)
+                     '--else': 0, '--fi': 0, '--restpr': 0, '--with-cat-or': 2}.get(a, 1)
             for v in acts[i + 1:i + 1 + arity]:
                 parts.append(q(v, names))
             i += 1 + arity

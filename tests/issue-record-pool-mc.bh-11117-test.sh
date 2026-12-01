@@ -36,6 +36,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -49,13 +50,9 @@ export IRR_NOW=1795000000
 unset GH_SOURCE GH_SOURCE_LANE GH_SOURCE_ISSUES IRR_LANE IRR_STEP POOL_IRR_STEP
 # gh: the fixture comment list for a --paginate comments read; a failure when
 # $T/gh-fail exists. Each call is one line in $T/gh.txt.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh.txt"
-if [ -f "$T/gh-fail" ]; then echo "HTTP 502: fixture failure" >&2; exit 1; fi
-case "\$*" in *"/comments?per_page=100"*) cat "$T/gh-comments.json"; exit 0 ;; esac
-exit 1
-EOF
+ghfake_install "$T/fakebin/gh" --log "${T}/gh.txt" --then-rc 1
+ghfake_route "$T/fakebin/gh" '*"/comments?per_page=100"*' --if -f "${T}/gh-fail" --err 'HTTP 502: fixture failure' --rc 1 --else --true --fi --true --cat "${T}/gh-comments.json" --rc 0
+ghfake_route "$T/fakebin/gh" '*' --if -f "${T}/gh-fail" --err 'HTTP 502: fixture failure' --rc 1 --else --true --fi --true
 chmod +x "$T/fakebin/gh"; export PATH="$T/fakebin:$PATH"
 
 for L in bin/lib/issue-record-list.sh bin/lib/issue-record.sh bin/lib/prr-shadow.sh bin/lib/hold.sh; do

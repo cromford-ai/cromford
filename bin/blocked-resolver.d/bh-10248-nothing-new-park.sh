@@ -75,6 +75,7 @@ brnn_note() {
   fi
   say "$p/$rkey [$reason]: PARKED — $n fix rounds in a row on ${h:0:8} recorded nothing new (BR_FIX_NOTHING_NEW_MAX=$max); no round is queued again on this head, a push to the PR re-opens it"
   br_event resolver_fix_nothing_new_park "$p" "$ck" "$reason" "$n rounds on ${h:0:8} recorded nothing new — parked for a person"
+  command -v brct_comment >/dev/null 2>&1 && brct_comment "$url" parked-nothing-new "${h:0:12}" "$n fix rounds in a row on ${h:0:12} recorded nothing new. No round is queued on this head. A push to this PR re-opens it."   # BH-11149
   "$H/bin/lane-alert.sh" --id "fix-round-nothing-new-$p-$ck-${h:0:8}" blocked-resolver \
     "$p/$rkey [$reason]: $n fix rounds in a row on ${h:0:8} of ${url} answered done and recorded nothing new (last on $box) — the park is PARKED, no round is queued again on this head. The round returns before it does work (for example: the head is already in review_fix_heads, BH-872). Needed: a person reads the round's log and fixes the cause, or pushes the PR." \
     >/dev/null 2>&1 || true

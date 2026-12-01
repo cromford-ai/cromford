@@ -22,6 +22,7 @@
 # Run from anywhere: tests/agent-call-choke-guard.bh-1037-test.sh (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -383,21 +384,13 @@ chmod +x "$H/bin/agent-call.sh"
 # returns rc 2 from its lane-failure arm, and case 10 would be asserting on a
 # consumer that never reached bin/agent-call.sh at all — green on nothing.
 cp "$DIR/tests/lib/rest-emit.sh" "$T/fakebin/restpr"; chmod +x "$T/fakebin/restpr"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-# The diff and the PR object share the pulls/1 path and differ only by the
-# v3.diff media type, so the diff arm is matched FIRST.
-case "$*" in
-  *"v3.diff"*) restpr --diff '--- a/x.ts
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff --with '--- a/x.ts
 +++ b/x.ts
 +const a = 1;
-' ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/1"*)
-    restpr OPEN deadbeef ticket/x main "" MERGEABLE CLEAN operator "" 'a PR body' ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/1"*' --restpr --with OPEN --with deadbeef --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator --with '' --with 'a PR body'
+ghfake_route "$T/fakebin/gh" '*'
 rm -f "$T/runners.sink" "$T/ledger.sink"
 rr() { # rr [VAR=VAL ...] -> the verdict mc_rereview printed
   ( export MC_H="$H" HARNESS="$H" PATH="$T/fakebin:$PATH" \

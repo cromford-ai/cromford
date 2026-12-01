@@ -1,0 +1,47 @@
+{
+  "libs": [
+    {
+      "id": "vercel-preflight",
+      "file": "bin/lib/vercel-preflight.sh",
+      "note": "BH-10979 (BH-9211.2). The wait and the poll of the Vercel preflight bin/load-project.sh runs for a repo with a Vercel project (--vercel <team>/<pid> or a vercel.conf row): one empty commit as the row identity on a scratch branch, then polls of GET /v6/deployments (bin/lib/vendor/vercel-api.sh) until a deployment of that sha appears or the wait runs out. Resolved through lib_env_apply vercel-preflight in a subshell. A value outside min..max is refused (rc 2), never clamped. tests/load-project-vercel-preflight.bh-10979-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "VERCEL_PREFLIGHT_WAIT_S",
+          "type": "int",
+          "default": 300,
+          "min": 1,
+          "max": 1800,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "How long the preflight waits for a Vercel deployment of the scratch commit before the load stops with REFUSED (the ticket's 5 min). Read by bin/lib/vercel-preflight.sh as ${VERCEL_PREFLIGHT_WAIT_S:-300}."
+        },
+        {
+          "env": "VERCEL_PREFLIGHT_POLL_S",
+          "type": "int",
+          "default": 15,
+          "min": 1,
+          "max": 120,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "The pause between two Vercel deployment-list reads of the preflight; the first read is at 0 s, so the default makes at most 21 reads per load. Read by bin/lib/vercel-preflight.sh as ${VERCEL_PREFLIGHT_POLL_S:-15}."
+        },
+        {
+          "env": "VERCEL_PREFLIGHT_SINCE_SKEW_S",
+          "type": "int",
+          "default": 60,
+          "min": 0,
+          "max": 3600,
+          "unit": "seconds",
+          "zero_means": "since= is the moment of the push, no lookback",
+          "required": false,
+          "settable": true,
+          "note": "How far before the scratch push the since= filter of the deployment-list read starts, to cover clock skew between this box and Vercel. Read by bin/lib/vercel-preflight.sh as ${VERCEL_PREFLIGHT_SINCE_SKEW_S:-60}."
+        }
+      ]
+    }
+  ]
+}

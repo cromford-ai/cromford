@@ -21,6 +21,7 @@
 # TEST-CHANGE BH-4140: globs come from the DB, not the TSV
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -133,15 +134,10 @@ cp "$DIR/tests/lib/rest-emit.sh" "$T/fakebin/restpr"
 # through the jobs worker. demo-os has none (not governed), as it had no TSV line.
 LPPF="$T/lpp.json"; DOWNF="$T/lpp-down"
 lpp_install "$T/fakebin" "$LPPF" "$DOWNF"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"api -i -X GET repos/"*"/pulls/"[0-9]*) restpr OPEN "$HEAD1" ticket/x main ;;
-  *"api -i -X POST repos/"*"/statuses/"*) restpr --raw 201 '{"id":1}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/pulls/"[0-9]*' --restpr --with OPEN --with "${HEAD1}" --with ticket/x --with main
+ghfake_route "$T/fakebin/gh" '*"api -i -X POST repos/"*"/statuses/"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
 URL="\${!#}"; M=GET; D=""

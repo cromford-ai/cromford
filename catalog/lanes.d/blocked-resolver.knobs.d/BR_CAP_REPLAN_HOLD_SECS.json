@@ -1,0 +1,11 @@
+{
+  "env": "BR_CAP_REPLAN_HOLD_SECS",
+  "type": "int",
+  "default": 3600,
+  "min": 0,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/blocked-resolver.d/bh-11149-cap-terminal.sh",
+  "note": "BH-11149. At the review fix cap with an ALWAYS-BLOCK finding, a re-plan the rebuild rung holds (settle window, head gate, board-done, plan-hold release) gets one parked comment on the PR, and the PR is ABANDONED once the hold lasts this long. A HOLD on the ticket, a fail-closed read, an open sibling PR for the key and a build already in flight, an unreadable build queue and a moved PR head are never abandoned by this window. Caveat: a hold that is only throttling (the re-review or red gate returning 3, a refused close, the per-project share behind HANDOFF-WAIT) also counts as held, so under queue pressure a hold longer than this window ABANDONs the PR and its one re-plan (BR_REVIEW_REPLAN_MAX=1) is lost to the abandon ledger row; raise this window while the pool queue is backed up. 0: the PR is abandoned on the first held tick."
+}

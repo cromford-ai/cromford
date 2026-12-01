@@ -279,8 +279,8 @@ K5=$( . "$LIB" >/dev/null 2>&1 || exit 9; export HARNESS="$T/k5" GH_CACHE_NOW=$T
       unset GH_CACHE_TTL_S GH_CACHE_WAKE_GRACE_S GH_CACHE_EVENT_MAX_S PR_RECORD_LIST_MAX_AGE_S
       ghc_knobs "$T/k5/c"; printf '%s %s %s|' "$GHC_TTL" "$GHC_GRACE" "$GHC_EVENT_MAX"
       cat "$T/k5/c/.knobs"; printf '|'; GH_CACHE_NOW=$((T0 + 5)) ghc_list_max_age "$T/k5/c" )
-[ "$K5" = "61 6 301|61 6 $T0 301 4321
-|4321" ] && ok || bad "K5: ghc_knobs writes a 5-field .knobs and ghc_list_max_age reads it, got '$K5'"
+[ "$K5" = "61 6 301|61 6 $T0 301 4321 -
+|4321" ] && ok || bad "K5: ghc_knobs writes a 6-field .knobs (field 6 GH_CACHE_WAKE_EXPIRE, unset here, BH-9452) and ghc_list_max_age reads field 5, got '$K5'"
 
 # ══ R: the gh-cache-sweep lane is gone ═══════════════════════════════════════════
 [ ! -e "$REPO_ROOT/bin/gh-cache-sweep.sh" ] && ok || bad "R1: bin/gh-cache-sweep.sh exists"

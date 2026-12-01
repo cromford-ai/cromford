@@ -170,14 +170,17 @@ NC=$(rows_from $((R1 + 1)) | awk -F'\t' '$15 == "cache"' | grep -c .)
 
 # ══ C. wakes drop entries (continues A1's cache) ════════════════════════════
 # C1: a wake for PR 7 at tick 13: PR 7's four n-7 paths are read again once,
-# by the first caller (no If-None-Match); a second read in the tick is cache.
+# by the first caller; a second read in the tick is cache. Since BH-9452 the
+# wake expires the entries (ETag kept), so each read is conditional on the
+# stored ETag.
 printf '{"wakes":[{"id":101,"repo":"O/R","kind":"pr","key":"7"}]}' > "$T/wakes.json"
 NOWV=$((T0 + 7200))
 B=$(calls); TICK_BAD=""
 tick
 [ "$(calls)" = $((B + 4)) ] && ok || bad "C1a: a wake for PR 7 makes exactly 4 requests, got $(( $(calls) - B )): $(newcalls "$B")"
-[ "$(newcalls "$B" | LC_ALL=C sort | tr '\n' ' ')" = "api repos/o/r/issues/7/comments api repos/o/r/pulls/7 api repos/o/r/pulls/7/files api repos/o/r/pulls/7/reviews " ] \
-  && ok || bad "C1b: the 4 requests are PR 7's own paths, unconditional, got: $(newcalls "$B" | tr '\n' '|')"
+condcall() { printf 'api %s -H If-None-Match: "e-1-%s" ' "$1" "$(printf '%s' "$1" | tr '/?=&' '____')"; }   # condcall <path> — a conditional read on the v1 ETag
+[ "$(newcalls "$B" | LC_ALL=C sort | tr '\n' ' ')" = "$(condcall repos/o/r/issues/7/comments)$(condcall repos/o/r/pulls/7)$(condcall repos/o/r/pulls/7/files)$(condcall repos/o/r/pulls/7/reviews)" ] \
+  && ok || bad "C1b: the 4 requests are PR 7's own paths, conditional on the stored ETag (BH-9452), got: $(newcalls "$B" | tr '\n' '|')"
 [ -z "$TICK_BAD" ] && ok || bad "C1c: tick 13 bodies, bad:$TICK_BAD"
 B=$(calls)
 run api repos/o/r/pulls/7/reviews
@@ -188,7 +191,7 @@ printf '{"wakes":[{"id":101,"repo":"O/R","kind":"pr","key":"7"},{"id":102,"repo"
 NOWV=$((T0 + 7210)); export GH_CACHE_EVENT_MAX_S=7300
 B=$(calls); TICK_BAD=""
 tick
-[ "$(newcalls "$B" | tr '\n' ' ')" = "api repos/o/r/commits/$(head_of 7)/status " ] && ok \
+[ "$(newcalls "$B" | tr '\n' ' ')" = "$(condcall "repos/o/r/commits/$(head_of 7)/status")" ] && ok \
   || bad "C3: a checks wake re-reads only PR 7's head status, got: $(newcalls "$B" | tr '\n' '|')"
 
 # C2: a wake for PR 7 drops pulls/7, never pulls/70.
@@ -198,7 +201,7 @@ printf '{"wakes":[{"id":101,"repo":"O/R","kind":"pr","key":"7"}]}' > "$T/wakes.j
 NOWV=$((T0 + 100)) run api repos/o/r/pulls/70
 [ "$(calls)" = 2 ] && [ "$(lastserved)" = cache ] && ok || bad "C2a: pulls/70 survives a wake for PR 7, got $(calls) calls, served $(lastserved)"
 NOWV=$((T0 + 100)) run api repos/o/r/pulls/7
-[ "$(calls)" = 3 ] && [ "$(lastserved)" = 200 ] && ok || bad "C2b: pulls/7 is read again after its wake, got $(calls) calls, served $(lastserved)"
+[ "$(calls)" = 3 ] && [ "$(lastserved)" = 304 ] && ok || bad "C2b: pulls/7 is read again after its wake (conditional, unchanged: 304, BH-9452), got $(calls) calls, served $(lastserved)"
 
 # A2: an entry whose age equals the event max is served cache.
 reset 300
@@ -344,7 +347,7 @@ printf '{"wakes":[{"id":101,"repo":"O/R","key":"7"},{"id":102,"repo":"O/R","kind
 NOWV=$((T0 + 100)) run api repos/o/r/pulls/7
 NOWV=$((T0 + 100)) run api repos/o/r/pulls/9
 NOWV=$((T0 + 100)) run api repos/o/r/pulls/11
-[ "$(newcalls 3 | tr '\n' ' ')" = "api repos/o/r/pulls/7 api repos/o/r/pulls/9 " ] && ok \
+[ "$(newcalls 3 | tr '\n' ' ')" = "$(condcall repos/o/r/pulls/7)$(condcall repos/o/r/pulls/9)" ] && ok \
   || bad "W2: wake rows with no kind or an empty kind still drop their PR, got: $(newcalls 3 | tr '\n' '|')"
 [ "$(cut -d' ' -f1 "$CACHE/.wakes")" = 102 ] && ok || bad "W2b: the watermark moves to 102, got $(cat "$CACHE/.wakes")"
 # W1: ghc_wake_sync passes kind through to ghc_wake_drop.

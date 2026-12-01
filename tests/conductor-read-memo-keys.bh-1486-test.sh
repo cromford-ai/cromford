@@ -37,6 +37,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
 # this bridge answers those reads from the GraphQL list this stub describes.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
@@ -207,30 +208,18 @@ REC="$T/h/builds/demo-os-TK-43-202609220001"; mkdir -p "$REC"
 echo "PR_CREATED https://github.com/example-org/demo-os/pull/43" > "$REC/RESULT"
 printf 'findings\nTIER: 2\nVERDICT: APPROVE\n' > "$REC/review.md"
 echo "$H1" > "$REC/reviewed-sha"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"pr merge"*|*"api -X PATCH"*|*"api -i -X PATCH"*|*"api -i -X POST"*|*"api -i -X DELETE"*|*"pr edit"*|*"pr review"*)
-    exit 1 ;;
-  *"/pulls/43/files"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/43"*"v3.diff"*) restpr --diff ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/43"*)
-    restpr OPEN "$H1" ticket/TK-43 main "" MERGEABLE CLEAN app/cromford "" ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls -f state=all"*) restpr --raw 200 '[]' ;;
-  *"pr list -R example-org/demo-os --state open"*)
-    cat <<J
-[{"number":43,"url":"https://github.com/example-org/demo-os/pull/43","headRefOid":"$H1","headRefName":"ticket/TK-43","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN","labels":[],"baseRefName":"main","updatedAt":"2026-09-22T10:00:00Z"}]
-J
-    ;;
-  *"pr list"*) echo "[]" ;;
-  *"actions/runs?head_sha="*) printf 'completed|success\n' ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"api -X PATCH"*|*"api -i -X PATCH"*|*"api -i -X POST"*|*"api -i -X DELETE"*|*"pr edit"*|*"pr review"*' --rc 1
+ghfake_route "$T/fakebin/gh" '*"/pulls/43/files"*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/43"*"v3.diff"*' --restpr --with --diff
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/43"*' --restpr --with OPEN --with "${H1}" --with ticket/TK-43 --with main --with '' --with MERGEABLE --with CLEAN --with app/cromford --with ''
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls -f state=all"*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" '*"pr list -R example-org/demo-os --state open"*' --outn "[{\"number\":43,\"url\":\"https://github.com/example-org/demo-os/pull/43\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/TK-43\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\",\"labels\":[],\"baseRefName\":\"main\",\"updatedAt\":\"2026-09-22T10:00:00Z\"}]
+"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*"actions/runs?head_sha="*' --printf 'completed|success\n'
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 TICK() { ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$T/h" HARNESS_SECRET=x GH_TOKEN=stubtoken \
              env MC_MERGE_SETTLE=0 MC_MERGE_TREE=0 MC_DETACHED_REBASE=0 "$@" \
              bash "$T/h/bin/merge-conductor.sh" >/dev/null 2>"$T/tick.err" ) \

@@ -16,6 +16,7 @@
 # Run from anywhere: tests/prearm-skip-on-queue-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
 # this bridge answers those reads from the GraphQL list this stub describes.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
@@ -60,36 +61,25 @@ for P in "queued QS 11" "plain PL 21"; do
   echo "$H1" > "$T/h/builds/pool-$1-$2-$3-20260912000$3/reviewed-sha"
 done
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  # BH-1586: the provider probes are gh_rest reads in the real REST shapes.
-  *"api -i -X GET repos/example-org/queued-os/rulesets/9"*)
-    restpr --raw 200 '{"id":9,"enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},"rules":[{"type":"merge_queue"}]}' ;;
-  *"api -i -X GET repos/example-org/queued-os/rulesets"*) restpr --raw 200 '[{"id":9,"enforcement":"active"}]' ;;
-  *"api -i -X GET repos/example-org/plain-os/rulesets/4"*)
-    restpr --raw 200 '{"id":4,"enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},"rules":[{"type":"pull_request"}]}' ;;
-  *"api -i -X GET repos/example-org/plain-os/rulesets"*) restpr --raw 200 '[{"id":4,"enforcement":"active"}]' ;;
-  *"api -i -X GET repos/"*"/contents/.mergify.yml"*) restpr --raw 404 '{"message":"Not Found"}' ;;
-  *"pr merge"*) exit 0 ;;
-  *"pr view https://github.com/example-org/queued-os/pull/11 --json state,isInMergeQueue"*) echo "OPEN true" ;;
-  *"pr view https://github.com/example-org/plain-os/pull/21 --json state,isInMergeQueue"*) echo "MERGED false" ;;
-  *"--json state,headRefOid"*) echo "OPEN $H1" ;;
-  *"--json state"*) echo MERGED ;;
-  *"--json mergeCommit"*) echo cccccccc3333 ;;
-  *"pr list -R example-org/queued-os --state open"*)
-    echo '[{"number":11,"url":"https://github.com/example-org/queued-os/pull/11","headRefOid":"$H1","headRefName":"ticket/qs-11","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN","isInMergeQueue":false}]' ;;
-  *"pr list -R example-org/plain-os --state open"*)
-    echo '[{"number":21,"url":"https://github.com/example-org/plain-os/pull/21","headRefOid":"$H1","headRefName":"ticket/pl-21","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN","isInMergeQueue":false}]' ;;
-  *"pr list"*"--state closed"*) : ;;
-  *"pr list"*) echo "[]" ;;
-  *"actions/runs?head_sha="*) restpr --runs 'completed|success' ;;
-  *"pr diff"*) printf '+++ b/src/x.ts\n+const a = 1;\n' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/queued-os/rulesets/9"*' --restpr --with --raw --with 200 --with '{"id":9,"enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},"rules":[{"type":"merge_queue"}]}'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/queued-os/rulesets"*' --restpr --with --raw --with 200 --with '[{"id":9,"enforcement":"active"}]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/plain-os/rulesets/4"*' --restpr --with --raw --with 200 --with '{"id":4,"enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},"rules":[{"type":"pull_request"}]}'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/plain-os/rulesets"*' --restpr --with --raw --with 200 --with '[{"id":4,"enforcement":"active"}]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/contents/.mergify.yml"*' --restpr --with --raw --with 404 --with '{"message":"Not Found"}'
+ghfake_route "$T/fakebin/gh" '*"pr merge"*' --rc 0
+ghfake_route "$T/fakebin/gh" '*"pr view https://github.com/example-org/queued-os/pull/11 --json state,isInMergeQueue"*' --out 'OPEN true'
+ghfake_route "$T/fakebin/gh" '*"pr view https://github.com/example-org/plain-os/pull/21 --json state,isInMergeQueue"*' --out 'MERGED false'
+ghfake_route "$T/fakebin/gh" '*"--json state,headRefOid"*' --out "OPEN ${H1}"
+ghfake_route "$T/fakebin/gh" '*"--json state"*' --out MERGED
+ghfake_route "$T/fakebin/gh" '*"--json mergeCommit"*' --out cccccccc3333
+ghfake_route "$T/fakebin/gh" '*"pr list -R example-org/queued-os --state open"*' --out "[{\"number\":11,\"url\":\"https://github.com/example-org/queued-os/pull/11\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/qs-11\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\",\"isInMergeQueue\":false}]"
+ghfake_route "$T/fakebin/gh" '*"pr list -R example-org/plain-os --state open"*' --out "[{\"number\":21,\"url\":\"https://github.com/example-org/plain-os/pull/21\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/pl-21\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\",\"isInMergeQueue\":false}]"
+ghfake_route "$T/fakebin/gh" '*"pr list"*"--state closed"*' --true
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*"actions/runs?head_sha="*' --restpr --with --runs --with 'completed|success'
+ghfake_route "$T/fakebin/gh" '*"pr diff"*' --printf '+++ b/src/x.ts\n+const a = 1;\n'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 cat > "$T/fakebin/curl" <<'EOF'
 #!/bin/bash
 URL="${!#}"; M=GET

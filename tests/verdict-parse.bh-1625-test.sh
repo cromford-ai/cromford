@@ -30,6 +30,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -222,19 +223,13 @@ printf '%s\n' "$3" > "$OUT.model"
 exit 0
 EOF
 chmod +x "$H/bin/agent-call.sh"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *"v3.diff"*) restpr --diff '--- a/x.sh
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff --with '--- a/x.sh
 +++ b/x.sh
 +echo hi
-' ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/1"*)
-    restpr OPEN deadbeef ticket/x main "" MERGEABLE CLEAN operator "" 'a PR body' ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/1"*' --restpr --with OPEN --with deadbeef --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator --with '' --with 'a PR body'
+ghfake_route "$T/fakebin/gh" '*'
 URL=https://github.com/example-org/demo-os/pull/1
 rr() { # rr <review-text-file> -> "<verdict> rc=<rc>"
   local v rc

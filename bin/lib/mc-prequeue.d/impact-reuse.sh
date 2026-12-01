@@ -53,22 +53,61 @@ pq_ir_root() {
 }
 
 # pq_ir_map <root> — the map path. MC_PREQUEUE_IMPACT_MAP replaces it under
-#   HARNESS_TEST_SANDBOX=1 only. rc 1 when it cannot be built or is empty.
+#   HARNESS_TEST_SANDBOX=1 only. rc 1 when there is no map yet or it is empty.
+#
+# THE MAP IS NEVER BUILT INSIDE THE GATE (BH-11183). On the hub a map build
+# takes about 2 minutes (303k rows, 20 MB), and the fast lint set already
+# spends about 125 s of the gate's 180 s call budget. The inline build was cut
+# by the budget every time (55 empty .tmp files, 0 maps on 2026-12-01), and
+# each READY PR with an older green verdict held with PREQUEUE_CALL_TIMEOUT
+# call=resolve/impact-reuse on every tick and never reached its dispatch. Now
+# the map is keyed by the root sha only (one map serves every tick of that
+# main, mc_tick_gc prunes it after a day) and a missing map starts ONE
+# detached build (setsid, its own session, so the call bound never kills it)
+# and answers rc 1 at once: the gate dispatches as for any map failure, and a
+# later tick on the same main finds the map. A build that runs longer than
+# MC_PREQUEUE_IMPACT_MAP_BUILD_S is stopped, and its claim is taken again
+# after that time. A map whose root moved during the build is dropped.
+# fallback 900: settings row lane.merge-conductor.mc_prequeue_impact_map_build_s (catalog/lanes.d/merge-conductor.knobs.d/MC_PREQUEUE_IMPACT_MAP_BUILD_S.json).
 pq_ir_map() {
-  local root="$1" sha m
+  local root="$1" sha m lk t now mt
   if [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ -n "${MC_PREQUEUE_IMPACT_MAP:-}" ]; then
     [ -s "$MC_PREQUEUE_IMPACT_MAP" ] || return 1
     printf '%s\n' "$MC_PREQUEUE_IMPACT_MAP"; return 0
   fi
-  [ -n "${MC_TICK_ID:-}" ] && [ -n "${MC_TICK_DIR:-}" ] || return 1
+  [ -n "${MC_TICK_DIR:-}" ] || return 1
   sha=$(git -C "$root" rev-parse HEAD 2>/dev/null) || return 1
-  m="$MC_TICK_DIR/$(mc_safe_name "$MC_TICK_ID").pq-ti-map.${sha:0:12}"
-  if [ ! -s "$m" ]; then
-    mkdir -p "$MC_TICK_DIR" 2>/dev/null || return 1
-    bash "$root/bin/test-impact.sh" map --root "$root" --out "$m.tmp.$$" >/dev/null 2>&1 \
-      && [ -s "$m.tmp.$$" ] && mv -f "$m.tmp.$$" "$m" 2>/dev/null || { rm -f "$m.tmp.$$"; return 1; }
+  m="$MC_TICK_DIR/pq-ti-map.${sha:0:12}"
+  [ -s "$m" ] && { printf '%s\n' "$m"; return 0; }
+  mkdir -p "$MC_TICK_DIR" 2>/dev/null || return 1
+  t=$(pq_knob MC_PREQUEUE_IMPACT_MAP_BUILD_S); [ -n "$t" ] && [ "$t" -gt 0 ] 2>/dev/null || t=900
+  lk="$m.building"
+  if ! mkdir "$lk" 2>/dev/null; then
+    # A claim older than the build bound is a build that died: take it again.
+    mt=$(stat -c %Y "$lk" 2>/dev/null || stat -f %m "$lk" 2>/dev/null); now=$(date +%s)
+    case "$mt" in ''|*[!0-9]*) return 1 ;; esac
+    [ $((now - mt)) -gt "$t" ] || return 1
+    rm -rf "$lk" 2>/dev/null; mkdir "$lk" 2>/dev/null || return 1
   fi
-  printf '%s\n' "$m"
+  _pq_ir_build "$root" "$sha" "$m" "$lk" "$t"
+  return 1
+}
+
+# _pq_ir_build <root> <sha> <map> <claim> <bound_s> — the detached build: its
+#   own session (setsid when there is one), no inherited lock fd, no output to
+#   the caller's $( ). The map appears with one mv, only when the root is still
+#   at <sha>; the claim is removed on every path.
+_pq_ir_build() {
+  local ss=""
+  command -v setsid >/dev/null 2>&1 && ss=setsid
+  ( $ss bash -c '
+      root="$1"; sha="$2"; m="$3"; lk="$4"; t="$5"; tmp="$m.tmp.$$"
+      tb=""; command -v timeout >/dev/null 2>&1 && tb="timeout $t"
+      if nice -n 19 $tb bash "$root/bin/test-impact.sh" map --root "$root" --out "$tmp" \
+         && [ -s "$tmp" ] && [ "$(git -C "$root" rev-parse HEAD 2>/dev/null)" = "$sha" ]; then
+        mv -f "$tmp" "$m"
+      fi
+      rm -f "$tmp"; rm -rf "$lk"' pq-ir-build "$@" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & )
 }
 
 # pq_ir_reach <files> <map> <root> — `*` for any `full` row (its reason goes to

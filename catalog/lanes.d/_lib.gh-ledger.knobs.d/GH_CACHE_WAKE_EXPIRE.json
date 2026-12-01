@@ -1,0 +1,12 @@
+{
+  "env": "GH_CACHE_WAKE_EXPIRE",
+  "read_in": "bin/lib/gh-cache.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-9452. 1 = a webhook wake (or a write on this box) EXPIRES the gh PATH shim entries it names (bin/lib/gh-cache-scope.sh ghc_wake_drop): the entry keeps its ETag and its fetch time becomes 0, so the next read is a conditional request, and an unchanged answer is a 304 that GitHub does not count. 0 = off: the entries are deleted and the next read is a full counted request, as before. Resolved like GH_CACHE_TTL_S; code fallback 1."
+}

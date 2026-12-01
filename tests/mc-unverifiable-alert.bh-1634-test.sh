@@ -26,6 +26,7 @@
 # Run from anywhere: tests/mc-unverifiable-alert.bh-1634-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -49,33 +50,22 @@ echo "PR_CREATED https://github.com/example-org/demo-os/pull/11" > "$T/h/builds/
 printf 'findings\nTIER: 2\nVERDICT: APPROVE\n' > "$T/h/builds/demo-os-TK-11-202609120001/review.md"
 echo "$H1" > "$T/h/builds/demo-os-TK-11-202609120001/reviewed-sha"
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"pr merge"*|*"push"*|*"pr comment"*|*"issue close"*|*"issue comment"*|*"pr review"*|*"pr edit"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*|*"-X DELETE"*)
-    echo "WRITE VERB IN OBSERVE MODE: \$*" >> "$T/gh-writes.txt"; exit 1 ;;
-  *"pr list -R example-org/demo-os --state open"*)
-    cat <<'J'
-[{"number":11,"url":"https://github.com/example-org/demo-os/pull/11","headRefOid":"$H1","headRefName":"ticket/TK-11","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN"},
- {"number":12,"url":"https://github.com/example-org/demo-os/pull/12","headRefOid":"$H2","headRefName":"ticket/TK-12","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN"},
- {"number":13,"url":"https://github.com/example-org/demo-os/pull/13","headRefOid":"$H1","headRefName":"ticket/TK-13","isDraft":false,"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING","state":"OPEN"},
- {"number":16,"url":"https://github.com/example-org/demo-os/pull/16","headRefOid":"$H1","headRefName":"ticket/TK-16","isDraft":true,"mergeStateStatus":"DRAFT","mergeable":"UNKNOWN","state":"OPEN"}]
-J
-    ;;
-  *"repos/example-org/demo-os/pulls?state=closed"*) printf 'HTTP/2.0 200\r\n\r\n[]\n' ;;
-  *"actions/runs?head_sha=$H1"*) printf 'completed|success\ncompleted|success\n' ;;
-  *"actions/runs?head_sha=$H2"*) printf 'in_progress|\n' ;;
-  *"v3.diff"*) restpr --diff ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/11") restpr OPEN "$H1" ticket/TK-11 main "" ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/12") restpr OPEN "$H2" ticket/TK-12 main "" ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/13") restpr OPEN "$H1" ticket/TK-13 main "" CONFLICTING DIRTY ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"push"*|*"pr comment"*|*"issue close"*|*"issue comment"*|*"pr review"*|*"pr edit"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*|*"-X DELETE"*' --log "${T}/gh-writes.txt" 'WRITE VERB IN OBSERVE MODE: %s\n' --rc 1
+ghfake_route "$T/fakebin/gh" '*"pr list -R example-org/demo-os --state open"*' --outn "[{\"number\":11,\"url\":\"https://github.com/example-org/demo-os/pull/11\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/TK-11\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\"},
+ {\"number\":12,\"url\":\"https://github.com/example-org/demo-os/pull/12\",\"headRefOid\":\"${H2}\",\"headRefName\":\"ticket/TK-12\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\"},
+ {\"number\":13,\"url\":\"https://github.com/example-org/demo-os/pull/13\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/TK-13\",\"isDraft\":false,\"mergeStateStatus\":\"DIRTY\",\"mergeable\":\"CONFLICTING\",\"state\":\"OPEN\"},
+ {\"number\":16,\"url\":\"https://github.com/example-org/demo-os/pull/16\",\"headRefOid\":\"${H1}\",\"headRefName\":\"ticket/TK-16\",\"isDraft\":true,\"mergeStateStatus\":\"DRAFT\",\"mergeable\":\"UNKNOWN\",\"state\":\"OPEN\"}]
+"
+ghfake_route "$T/fakebin/gh" '*"repos/example-org/demo-os/pulls?state=closed"*' --printf 'HTTP/2.0 200\r\n\r\n[]\n'
+ghfake_route "$T/fakebin/gh" "*\"actions/runs?head_sha=${H1}\"*" --printf 'completed|success\ncompleted|success\n'
+ghfake_route "$T/fakebin/gh" "*\"actions/runs?head_sha=${H2}\"*" --printf 'in_progress|\n'
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/11"' --restpr --with OPEN --with "${H1}" --with ticket/TK-11 --with main --with ''
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/12"' --restpr --with OPEN --with "${H2}" --with ticket/TK-12 --with main --with ''
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/13"' --restpr --with OPEN --with "${H1}" --with ticket/TK-13 --with main --with '' --with CONFLICTING --with DIRTY
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 cat > "$T/fakebin/curl" <<'EOF'
 #!/bin/bash
 URL="${!#}"; M=GET

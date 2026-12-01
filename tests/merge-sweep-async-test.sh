@@ -17,6 +17,7 @@
 # Run from anywhere: tests/merge-sweep-async-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -45,47 +46,22 @@ for s in beat.sh deploy-request.sh codegraph-ensure.sh; do printf '#!/bin/bash\n
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/prearm-calls.txt"\nexit 0\n' "$T" > "$T/bin/pre-arm-guards.sh"
 chmod +x "$T/bin/pre-arm-guards.sh"
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  # BH-1586: the provider probes are gh_rest reads in the real REST shapes.
-  *"api -i -X GET repos/o/queued/rulesets/9"*)
-    restpr --raw 200 '{"id":9,"enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},"rules":[{"type":"merge_queue"}]}' ;;
-  *"api -i -X GET repos/o/queued/rulesets"*) restpr --raw 200 '[{"id":9,"enforcement":"active"}]' ;;
-  *"api -i -X GET repos/o/plain/rulesets"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/"*"/contents/.mergify.yml"*) restpr --raw 404 '{"message":"Not Found"}' ;;
-  "api repos/o/queued -q .id"|"api repos/o/plain -q .id") echo 1 ;;
-  # An empty rate_limit answer leaves bin/lib/gh-budget.sh a 0-byte cache file
-  # and a later run in this scratch tree dies on it.
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  # gh exits 0 on a merge-queue repo: it ENQUEUED, it did not merge. The marker
-  # is what makes the PLAIN repo's PR read MERGED afterwards — gh's exit code is
-  # never the landing, GitHub's answer is.
-  *"pr merge"*) printf '%s\n' "\$*" >> "$T/merge-calls.txt"; touch "$T/merged"; exit 0 ;;
-  # THE DECISION READS ARE REST (BH-784): gh api -i -X GET repos/SLUG/pulls/N,
-  # judged on the HTTP status line, so restpr prints a whole response. The diff
-  # shares the pulls path and is told apart by its Accept header, which is why it
-  # is matched FIRST.
-  *"v3.diff"*) restpr --diff '+ const x = 1;
-' ;;
-  *"api -i -X GET repos/o/queued/pulls/7"*) restpr OPEN headsha ticket/x main "" MERGEABLE CLEAN operator ;;
-  *"api -i -X GET repos/o/plain/pulls/8"*)
-    if [ -f "$T/merged" ]; then restpr MERGED headsha ticket/x main "" MERGEABLE CLEAN operator deadbeefcafe
-    else restpr OPEN headsha ticket/x main "" MERGEABLE CLEAN operator; fi ;;
-  # The issue close-out: a comment POST, a close PATCH, and the re-read
-  # gh_rest_close does before it reports the close landed.
-  *"api -i -X POST repos/"*"/issues/"*"/comments"*)
-    printf '%s\n' "\$*" >> "$T/issue-calls.txt"; restpr --raw 200 '{"id":1}' ;;
-  *"api -i -X PATCH repos/"*"/issues/"*)
-    printf '%s\n' "\$*" >> "$T/issue-calls.txt"; restpr --raw 200 '{"state":"closed"}' ;;
-  *"api -i -X GET repos/"*"/issues/"*)
-    printf '%s\n' "\$*" >> "$T/issue-calls.txt"; restpr --raw 200 '{"state":"closed"}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/o/queued/rulesets/9"*' --restpr --with --raw --with 200 --with '{"id":9,"enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"]}},"rules":[{"type":"merge_queue"}]}'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/o/queued/rulesets"*' --restpr --with --raw --with 200 --with '[{"id":9,"enforcement":"active"}]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/o/plain/rulesets"*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/contents/.mergify.yml"*' --restpr --with --raw --with 404 --with '{"message":"Not Found"}'
+ghfake_route "$T/fakebin/gh" '"api repos/o/queued -q .id"|"api repos/o/plain -q .id"' --out 1
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*"pr merge"*' --log "${T}/merge-calls.txt" '%s\n' --touch "${T}/merged" --rc 0
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff --with '+ const x = 1;
+'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/o/queued/pulls/7"*' --restpr --with OPEN --with headsha --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/o/plain/pulls/8"*' --if -f "${T}/merged" --restpr --with MERGED --with headsha --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator --with deadbeefcafe --else --restpr --with OPEN --with headsha --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator --fi
+ghfake_route "$T/fakebin/gh" '*"api -i -X POST repos/"*"/issues/"*"/comments"*' --log "${T}/issue-calls.txt" '%s\n' --restpr --with --raw --with 200 --with '{"id":1}'
+ghfake_route "$T/fakebin/gh" '*"api -i -X PATCH repos/"*"/issues/"*' --log "${T}/issue-calls.txt" '%s\n' --restpr --with --raw --with 200 --with '{"state":"closed"}'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/issues/"*' --log "${T}/issue-calls.txt" '%s\n' --restpr --with --raw --with 200 --with '{"state":"closed"}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 # No ledger rows anywhere: the build record decides, exactly as in prod with a
 # worker outage (tests/merge-sweep-invisible-repo-test.sh uses the same stub).
 printf '#!/bin/bash\nprintf "{}\\n404\\n"\n' > "$T/fakebin/curl"; chmod +x "$T/fakebin/curl"

@@ -1,0 +1,11 @@
+{
+  "env": "BR_REPLAN_NOBUILD_ALERT_SECS",
+  "type": "int",
+  "default": 14400,
+  "min": 0,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11149-cap-terminal.sh",
+  "note": "BH-11149. A rebuild or re-plan job this lane is waiting on that has no build after this long (pool queue row not claimed, or no row; for a project that is not pool-routed, no build dir newer than the job) raises ONE warn alert, id replan-nobuild:<project>:<job>, with the job key. The record field replan_nobuild_alerted keeps it to one per job. Nothing is read before the window passes."
+}

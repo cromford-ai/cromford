@@ -20,6 +20,7 @@
 # Run from anywhere: tests/inapp-text-deps.bh-3963-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 CORE="$DIR/bin/lib/inapp-deps/core.sh"
@@ -93,16 +94,9 @@ case "\$HTTP" in 2*) exit 0 ;; *) [ -z "\$FMT" ] && exit 22; exit 0 ;; esac
 EOC
 # gh stand-in for gh_rest (`gh api -i`): the PR list answers fixture/prs.json
 # with the status in fixture/st-prlist (default 200). Every call is logged.
-cat > "$T/bin/gh" <<EOC
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh.log"
-case "\$*" in
-  *"-X GET repos/example-org/x-os/pulls"*)
-    printf 'HTTP/2 %s\r\nserver: x\r\n\r\n%s' "\$(cat "$T/fixture/st-prlist" 2>/dev/null || echo 200)" \
-      "\$(cat "$T/fixture/prs.json" 2>/dev/null || echo '[]')" ;;
-  *) printf 'HTTP/2 404\r\nserver: x\r\n\r\n{}' ;;
-esac
-EOC
+ghfake_install "$T/bin/gh" --log "${T}/gh.log"
+ghfake_route "$T/bin/gh" '*"-X GET repos/example-org/x-os/pulls"*' --printf 'HTTP/2 %s\r\nserver: x\r\n\r\n%s' --with-cat-or "${T}/fixture/st-prlist" 200 --with-cat-or "${T}/fixture/prs.json" '[]'
+ghfake_route "$T/bin/gh" '*' --printf 'HTTP/2 404\r\nserver: x\r\n\r\n{}'
 chmod +x "$T/bin/curl" "$T/bin/gh"
 
 export HARNESS="$T"

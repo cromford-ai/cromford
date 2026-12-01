@@ -12,6 +12,7 @@
 # Run from anywhere: bash tests/mc-rereview-model.bh-998-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -79,21 +80,13 @@ printf '%s\n' "$3" > "$OUT.model"
 exit 0
 EOF
 chmod +x "$H/bin/agent-call.sh"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-# The diff and the PR object share the pulls/1 path and differ only by the
-# v3.diff media type, so the diff arm is matched FIRST.
-case "$*" in
-  *"v3.diff"*) restpr --diff '--- a/x.sh
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff --with '--- a/x.sh
 +++ b/x.sh
 +echo hi
-' ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/1"*)
-    restpr OPEN deadbeef ticket/x main "" MERGEABLE CLEAN operator "" 'a PR body' ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/1"*' --restpr --with OPEN --with deadbeef --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator --with '' --with 'a PR body'
+ghfake_route "$T/fakebin/gh" '*'
 export MODEL_SEEN="$T/model.seen"
 URL=https://github.com/example-org/demo-os/pull/1
 

@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_IMPACT_MAP_BUILD_S",
+  "read_in": "bin/lib/mc-prequeue.d/impact-reuse.sh",
+  "type": "int",
+  "default": 900,
+  "min": 60,
+  "max": 3600,
+  "unit": "s",
+  "zero_means": null,
+  "note": "BH-11183: the pre-queue impact reuse builds its test-impact map in ONE detached build per main (never inside the gate's call budget: on the hub a build takes about 2 minutes and was cut every time). This is that build's wall bound; a build claim older than it is a build that died and is taken again. Lane row: lane.merge-conductor.mc_prequeue_impact_map_build_s."
+}

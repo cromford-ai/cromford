@@ -598,6 +598,21 @@ if   [ -r "$(dirname "$0")/lib/exec-headroom.sh" ]; then . "$(dirname "$0")/lib/
 elif [ -r "$HARNESS/bin/lib/exec-headroom.sh" ];    then . "$HARNESS/bin/lib/exec-headroom.sh"; fi
 command -v ehp_check >/dev/null 2>&1 || ehp_check() { return 0; }
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply cli-end-reason; } || true
+# THE RESUME BASELINE AND THE FAILOVER COST CAP (BH-11155). rsb_* make a
+# resumed claude leg write only its own cost and give the no-progress rule the
+# tokens since the resume; fcc_gate alerts on, or refuses, a vendor change that
+# costs many times the first runner. A box without them writes the whole
+# session on a resumed row and runs every vendor change, as before.
+# shellcheck source=bin/lib/resume-baseline.sh
+if   [ -r "$(dirname "$0")/lib/resume-baseline.sh" ]; then . "$(dirname "$0")/lib/resume-baseline.sh"
+elif [ -r "$HARNESS/bin/lib/resume-baseline.sh" ];    then . "$HARNESS/bin/lib/resume-baseline.sh"; fi
+# shellcheck source=bin/lib/failover-cost-cap.sh
+if   [ -r "$(dirname "$0")/lib/failover-cost-cap.sh" ]; then . "$(dirname "$0")/lib/failover-cost-cap.sh"
+elif [ -r "$HARNESS/bin/lib/failover-cost-cap.sh" ];    then . "$HARNESS/bin/lib/failover-cost-cap.sh"; fi
+command -v rsb_read  >/dev/null 2>&1 || rsb_read()  { return 1; }
+command -v rsb_tokens >/dev/null 2>&1 || rsb_tokens() { echo 0; }
+command -v fcc_gate >/dev/null 2>&1 || fcc_gate() { FCC_NOTE=""; return 0; }
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply failover-cost-cap; } || true
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply exec-headroom; } || true
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply project-account; } || true
 # HOW A PROJECT PAYS FOR CLAUDE (BH-9334, BH-9676): the settings row
@@ -647,7 +662,7 @@ LAST_ATTEMPT_USD=""
 # ANY_RAN is set where the money is spent (run_attempt, after the CLI returns)
 # and nowhere else; LAST_RAN_RC is that attempt's rc. The exit below prefers it
 # over a trailing 74.
-ANY_RAN=""; LAST_RAN_RC=""
+ANY_RAN=""; LAST_RAN_RC=""; FIRST_RAN_RUNNER=""
 # K3: every runner that actually executed, and the class:detail of each failure
 # the ladder classified — how call_guard_finish tells a subscription 429 (it
 # billed nothing) from a real paid failure.
@@ -1615,9 +1630,14 @@ _ctx_declared_row() { # _ctx_declared_row <stage> [project] [runner] — rc 0 + 
 # ceiling_tokens; cumulative compares the session total instead. A peak that
 # cannot be read never kills (fail-open, as above). On execute and fix in a
 # build dir, the C1 checkpoint brief (ecb_write) is written BEFORE the TERM.
-context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-start-fp np-start-epoch np-min np-pct] [model]
+context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-start-fp np-start-epoch np-min np-pct] [model] [np-base-tokens]
   local pid="$1" sid="$2" cap="$3" cwd="$4" line in cr msgs tot said=""
   local nps="${5:-}" npt="${6:-}" npmin="${7:-0}" nppct="${8:-0}" npnow npchg npv
+  # BH-11155: the session's context tokens before a --resume leg. The
+  # no-progress rule counts from the resume (tot - npb); the context kill and
+  # the declared kill keep the whole-session total.
+  local npb="${10:-0}" nptot
+  case "$npb" in ''|*[!0-9]*) npb=0 ;; esac
   local errf="$OUT.ctxmeter.err" pk dmode=off dunit=peak dcl="" dval dsaid="" ecb build
   # ALERT ONLY BY DEFAULT (BH-9536). kmode=alert: a crossing writes one line
   # (ctx_over_alert) and never signals the session. kmode=kill: the BH-653 stop.
@@ -1710,7 +1730,9 @@ context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-s
     npchg=1; [ "$(np_snapshot "$cwd" 2>/dev/null)" = "$nps" ] && npchg=0
     npnow=$(_np_now 2>/dev/null)
     case "$npnow$npt" in ''|*[!0-9]*) npnow=""; ;; *) npnow=$(( npnow - npt )) ;; esac
-    npv=$(np_decide "$npnow" "$tot" "$cap" "$npchg" "$npmin" "$nppct" 2>/dev/null)
+    nptot="$tot"
+    if [ -n "$tot" ] && [ "$npb" -gt 0 ]; then nptot=$(( tot - npb )); [ "$nptot" -lt 0 ] && nptot=0; fi
+    npv=$(np_decide "$npnow" "$nptot" "$cap" "$npchg" "$npmin" "$nppct" 2>/dev/null)
     case "$npv" in
       stop*)
         # Marker first, then the TERM: a stopped session can never look finished.
@@ -1893,14 +1915,31 @@ COST_HDR="${COST_ROW_HDR:-ts,host,project,stage,runner,model,rc,duration_s,input
 #          row the transcript priced rmodel from, empty when the row has none.
 #          SUB_USD_SEEN (BH-10209) is the subagent part of USD, empty when the
 #          helper printed no such field (an older transcript-cost.sh).
+#          RESUME_NOTE (BH-11155) is the note token of a resumed leg:
+#          resumed:base_usd=<x> (the row is the leg only) or resumed:base=unread.
 # >>> cost_row_source (tests/transcript-cost-test.sh runs this function)
 cost_row_source() { # cost_row_source <runner> <session-id> <cwd>
-  local _runner="$1" _sid="${2:-}" _cwd="${3:-$PWD}" _TCB _TCL _TCM _TCN _TCF _TCU _TCV _TCS
+  local _runner="$1" _sid="${2:-}" _cwd="${3:-$PWD}" _TCB _TCL _TCM _TCN _TCF _TCU _TCV _TCS _TCD
   if [ "$_runner" = claude ] && cost_transcript_enabled; then
     _TCB="$(dirname "$0")/transcript-cost.sh"
     [ -x "$_TCB" ] || _TCB="$HARNESS/bin/transcript-cost.sh"
     if [ -n "$_sid" ] && [ -x "$_TCB" ]; then
       _TCL=$(eval "${ACCT_EXPORTS:-}"; "$_TCB" "$_sid" --cwd "$_cwd" --price-version --subagent-usd 2>>"$HARNESS/logs/claude-cost.log")
+      # A RESUMED LEG WRITES ONLY ITS OWN COST (BH-11155). The transcript is
+      # the whole session, and a --resume leg shares the session id with the
+      # legs before it. run_attempt read the session once before the leg
+      # (RESUME_BASE_LINE, bin/lib/resume-baseline.sh); the row is the reading
+      # now minus that baseline. A baseline that could not be read ("unread")
+      # keeps the whole-session number and says so on the note.
+      if [ -n "$_TCL" ] && [ -n "${RESUME_BASE_LINE:-}" ]; then
+        if [ "$RESUME_BASE_LINE" != unread ] && command -v rsb_delta >/dev/null 2>&1 \
+           && _TCD=$(rsb_delta "$RESUME_BASE_LINE" "$_TCL") && [ -n "$_TCD" ]; then
+          _TCL="$_TCD"
+          RESUME_NOTE="resumed:base_usd=$(rsb_usd "$RESUME_BASE_LINE" 2>/dev/null || echo '?')"
+        else
+          RESUME_NOTE="resumed:base=unread"
+        fi
+      fi
       if [ -n "$_TCL" ]; then
         IFS='|' read -r IN OUTT CR CW USD _TCM _TCN _TCF _TCU _TCV _TCS <<<"$_TCL"
         ROW_SRC=transcript
@@ -2398,6 +2437,12 @@ ac_cost_row_write() {
   # it joins the note, and the pricer charges writes at that TTL's rate.
   [ -n "${CACHE_TTL_SEEN:-}" ] && _RN="${_RN:+$_RN;}cache_ttl=$CACHE_TTL_SEEN"
   [ -n "$_PRN" ] && _RN="${_RN:+$_RN;}$_PRN"
+  # BH-11155: a resumed leg says its row is the leg only (resumed:base_usd=)
+  # or the whole session (resumed:base=unread); a vendor change says the cost
+  # ratio and whether it alerted (failover=<from>><to>:ratio=<r>:alert=<0|1>).
+  # bin/cost-repeat-report.sh reads both.
+  [ -n "${RESUME_NOTE:-}" ] && _RN="${_RN:+$_RN;}$RESUME_NOTE"
+  [ -n "${FCC_NOTE:-}" ] && _RN="${_RN:+$_RN;}$FCC_NOTE"
   # A SESSION WE KILLED SAYS SO ON ITS OWN ROW (BH-2309). Until now a context
   # kill's row was rc 143 with a pricing-only note — the same shape as a
   # timeout. The token is read from $OUT.ctxkill alone, never inferred from the
@@ -2620,7 +2665,7 @@ ac_advisor_row_write() {
   # it was netted of them and this row carries exactly that share (split).
   [ "${ADV_ENV_MODE:-}" = skip ] && return 0
   local _TCB _TCL _trc=3 _TCM _TCN _TCF _TCU
-  local STAGE="$STAGE-advisor" rmodel="" IN="" OUTT="" CR="" CW="" USD="" ROW_SRC=none R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN="" CLIFF_ROUTE_NOTE="advisor" CLI_END_NOTE=""
+  local STAGE="$STAGE-advisor" rmodel="" IN="" OUTT="" CR="" CW="" USD="" ROW_SRC=none R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN="" CLIFF_ROUTE_NOTE="advisor" CLI_END_NOTE="" RESUME_NOTE="" FCC_NOTE=""
   if [ "${ADV_ENV_MODE:-}" = split ]; then
     IFS='|' read -r IN OUTT CR CW USD rmodel <<<"$ADV_ENV_LINE"
     R_USD="$USD"; ROW_SRC=result-modelusage
@@ -2668,6 +2713,18 @@ ac_refusal_note() {
   return 0
 }
 
+# _ac_err_reason_line <stderr-file> (BH-11155) — the stderr line that best
+# says why a non-claude runner failed: the last line that names an error, else
+# the last non-empty line, else nothing. cer_note scrubs and cuts it.
+_ac_err_reason_line() {
+  local f="${1:-}" l
+  [ -n "$f" ] && [ -r "$f" ] || return 0
+  l=$(grep -iE 'error|fail|denied|limit|exceed|refus|unauthori|forbidden|timed? ?out|disconnect|quota' "$f" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -1)
+  [ -n "$l" ] || l=$(grep -v '^[[:space:]]*$' "$f" 2>/dev/null | tail -1)
+  [ -n "$l" ] && printf '%s\n' "$l"
+  return 0
+}
+
 run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   local runner="$1" T0 T1 IN="" OUTT="" CR="" CW="" USD="" rmodel="$MODEL"
   # Row provenance (2026-09-14). SESSION_ID is minted BEFORE the call so the
@@ -2675,6 +2732,9 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # numbers on the row came from; R_* keep the CLI envelope's own reading so
   # the two stay comparable instead of one silently replacing the other.
   local SESSION_ID="" ROW_SRC=none R_IN="" R_OUT="" R_CR="" R_CW="" R_USD="" CACHE_TTL_SEEN="" PRICE_V_SEEN="" SUB_USD_SEEN="" CLI_END_NOTE=""
+  # BH-11155: the resume baseline of this leg (claude only), its note token,
+  # and the failover cost cap's note token. Empty on every new attempt.
+  local RESUME_BASE_LINE="" RESUME_NOTE="" FCC_NOTE=""
   T0=$(date +%s); RC=1; ADV_ATTEMPT=""; ADV_USD=""; ADV_ENV_MODE=""; ADV_ENV_LINE=""
   # THE ACCOUNT SIDECAR IS THIS ATTEMPT'S, NEVER THE LAST ONE'S (BH-1090
   # review). $OUT is keyed on (PR, head) by the merge conductor, so a re-spawn
@@ -2790,6 +2850,24 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
     return 75
   fi
   # <<< rung-model
+  # >>> failover-cost-cap (BH-11155)
+  # A VENDOR CHANGE IS PRICED BEFORE IT RUNS. When a rung already ran in this
+  # call and this rung is another runner, fcc_gate compares the two runners'
+  # median cost per call for this stage. Over FAILOVER_COST_ALERT_X: one alert
+  # a lane a day, and the rung runs. Over FAILOVER_COST_REFUSE_X: the rung does
+  # not run (rc 75, as a rung with no route). The billed primary's error text
+  # in $OUT.err is kept: the refusal is appended under it, never over it.
+  if [ -n "${ANY_RAN:-}" ] && [ -n "${FIRST_RAN_RUNNER:-}" ] && [ "$runner" != "$FIRST_RAN_RUNNER" ]; then
+    if ! fcc_gate "$STAGE" "$PROJECT" "$FIRST_RAN_RUNNER" "$runner"; then
+      printf 'AGENT_CALL_REFUSED failover-cost ratio=%s refuse_x=%s\n' "${FCC_RATIO:-?}" "${FAILOVER_COST_REFUSE_X:-10}" >> "$OUT.err" 2>/dev/null
+      echo "$(STAMP) [$PROJECT] $STAGE FAILOVER-COST REFUSED rung '$runner': ${FCC_RATIO:-?}x the $FIRST_RAN_RUNNER cost per call, over FAILOVER_COST_REFUSE_X=${FAILOVER_COST_REFUSE_X:-10} — nothing was called and nothing was billed on this rung (an earlier rung DID run and was billed; its rc and its output stand)" >> "$HARNESS/logs/failovers.log"
+      AGENT_CALL_TICKET="${ROW_TICKET:-}" AGENT_CALL_PR="${ROW_PR:-}" CG_FP="${ROW_FP:-}" \
+        llm_gate_refused_row "$STAGE" "$PROJECT" "$runner" "$rmodel" 75 "failover-cost:ratio=${FCC_RATIO:-unknown}"
+      RC=75
+      return 75
+    fi
+  fi
+  # <<< failover-cost-cap
   # ACCOUNT ROUTING (2026-09-06, docs/ACCOUNT-ROUTING.md). OFF unless
   # ACCOUNT_ROUTING=1: ACCT_EXPORTS stays "" and every `eval "$ACCT_EXPORTS"`
   # below is a no-op, so the CLI runs with exactly the env it runs with today.
@@ -3068,6 +3146,10 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # retry still happens, it just pays for the context again.
         if [ -n "${LADDER_RESUME_SID:-}" ] && claude_supports_resume; then
           SESSION_ID="$LADDER_RESUME_SID"; ARGS+=(--resume "$SESSION_ID")
+          # BH-11155: what the session already cost before this leg. The row
+          # subtracts it (cost_row_source) and so does the no-progress rule.
+          RESUME_BASE_LINE=$(rsb_read "$SESSION_ID" "$PWD" 2>/dev/null) && [ -n "$RESUME_BASE_LINE" ] \
+            || RESUME_BASE_LINE=unread
         elif [ -n "$SESSION_ID" ]; then
           ARGS+=(--session-id "$SESSION_ID")
         fi
@@ -3359,7 +3441,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err" &
           _CPID=$!
           if [ -n "$_CAP" ] || [ -n "$_DCL" ]; then
-            context_meter "$_CPID" "$SESSION_ID" "$_CAP" "$PWD" "$_NPS" "$_NPT" "${_NP_MIN:-0}" "${_NP_PCT:-0}" "$cm" &
+            context_meter "$_CPID" "$SESSION_ID" "$_CAP" "$PWD" "$_NPS" "$_NPT" "${_NP_MIN:-0}" "${_NP_PCT:-0}" "$cm" "$(rsb_tokens "$RESUME_BASE_LINE")" &
             _MPID=$!
           fi
           # The live meter needs a session to read, like the context meter.
@@ -3992,6 +4074,15 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   esac
   eg_end
   T1=$(date +%s)
+  # EVERY RUNNER'S RC != 0 ROW SAYS WHY (BH-11155). The claude branch sets
+  # CLI_END_NOTE from its envelope (BH-10764). Codex, grok, openrouter and
+  # fireworks have no claude envelope, so their reason is a stderr line:
+  # end=none/-/<line>, or end=none/-/- when stderr was empty. Codex opens its
+  # stderr with a banner (version, workdir, model), so the line is the LAST one
+  # that names an error, else the last non-empty line.
+  if [ "$RC" -ne 0 ] && [ "$runner" != claude ] && [ -z "${CLI_END_NOTE:-}" ]; then
+    CLI_END_NOTE=$(cer_note "" <(_ac_err_reason_line "$OUT.err") "$RC")
+  fi
   # >>> llm-gate-ran
   # THE ONE PLACE A RUNG HAS ACTUALLY EXECUTED (BH-1141 round 2, B1). Every
   # path that returns above this line returned without invoking a vendor CLI —
@@ -4002,7 +4093,9 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # without a call: an argv-only lane's own refusal (79).
   case "$RC" in
     74|75|76|77|78|79) : ;;
-    *) ANY_RAN=1; LAST_RAN_RC="$RC"; CG_RAN_RUNNERS="${CG_RAN_RUNNERS:+$CG_RAN_RUNNERS }$runner" ;;
+    *) ANY_RAN=1; LAST_RAN_RC="$RC"; CG_RAN_RUNNERS="${CG_RAN_RUNNERS:+$CG_RAN_RUNNERS }$runner"
+       # BH-11155: the runner the failover cost cap compares every vendor change with.
+       [ -n "${FIRST_RAN_RUNNER:-}" ] || FIRST_RAN_RUNNER="$runner" ;;
   esac
   # <<< llm-gate-ran
   # Budget stop is POLICY, not an outage (2026-08-27, TK-109 +$424 lesson):

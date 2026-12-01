@@ -8,6 +8,7 @@
 # conductor's place. Run from anywhere; exit 0 = all pass.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -120,33 +121,26 @@ cat > "$T/list.json" <<J
 [{"number":31,"url":"$U/31","headRefOid":"$H1","headRefName":"ticket/mg-31","baseRefName":"main","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN","isInMergeQueue":false,"labels":[]}]
 J
 cp "$DIR/tests/lib/rest-emit.sh" "$T/fakebin/restpr"; chmod +x "$T/fakebin/restpr"
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/c-calls.txt"
-case "\$*" in
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *"api -i -X GET repos/$SLUG/rulesets"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/$SLUG/contents/.mergify.yml"*) restpr --raw 200 '{"content":"$MGFY_YML"}' ;;
-  *"check-runs"*) restpr --raw 200 '{"total_count":1,"check_runs":[{"name":"Build + Unit tests","status":"completed","conclusion":"success","started_at":"2026-09-23T10:00:00Z"}]}' ;;
-  *"api -i -X POST repos/$SLUG/issues/31/comments -f body=@mergifyio queue"*)
-    printf '%s\n' "\$*" >> "$T/c-posts.txt"; restpr --raw 201 '{"id":901}' ;;
-  *"api -X POST repos/"*"/issues/"*) printf '%s\n' "\$*" >> "$T/c-cond-cmds.txt" ;;
-  *"pr merge"*|*"/pulls/"*"/merge"*) printf '%s\n' "\$*" >> "$T/c-merges.txt"; restpr --raw 200 '{"merged":true}' ;;
-  *"api -i -X POST repos/"*"/issues/"*"/comments"*) restpr --raw 201 '{"id":1}' ;;
-  *"api -i -X GET repos/$SLUG/issues/31/comments"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/"*"/issues/"*) restpr --raw 200 '{"state":"open"}' ;;
-  *"api -i -X GET repos/$SLUG/pulls/31"*"v3.diff"*) restpr --diff ;;
-  *"api repos/$SLUG/issues/31") printf '{"number":31,"state":"open","labels":[],"body":""}\n' ;;
-  *"api -i -X GET repos/"*"/pulls/"*"/files"*) restpr --raw 200 '[]' ;;
-  *"api -i -X GET repos/$SLUG/pulls/31"*) restpr OPEN "$H1" ticket/mg-31 main "" MERGEABLE CLEAN operator "" "" ;;
-  *"api -i -X GET repos/"*"/pulls -f state="*) restpr --raw 200 '[]' ;;
-  *"api repos/$SLUG -q .id"*) echo 1 ;;
-  *"pr list -R $SLUG --state open"*) cat "$T/list.json" ;;
-  *"pr list"*"--state closed"*) : ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/c-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/rulesets\"*" --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/contents/.mergify.yml\"*" --restpr --with --raw --with 200 --with "{\"content\":\"${MGFY_YML}\"}"
+ghfake_route "$T/fakebin/gh" '*"check-runs"*' --restpr --with --raw --with 200 --with '{"total_count":1,"check_runs":[{"name":"Build + Unit tests","status":"completed","conclusion":"success","started_at":"2026-09-23T10:00:00Z"}]}'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X POST repos/${SLUG}/issues/31/comments -f body=@mergifyio queue\"*" --log "${T}/c-posts.txt" '%s\n' --restpr --with --raw --with 201 --with '{"id":901}'
+ghfake_route "$T/fakebin/gh" '*"api -X POST repos/"*"/issues/"*' --log "${T}/c-cond-cmds.txt" '%s\n'
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"/pulls/"*"/merge"*' --log "${T}/c-merges.txt" '%s\n' --restpr --with --raw --with 200 --with '{"merged":true}'
+ghfake_route "$T/fakebin/gh" '*"api -i -X POST repos/"*"/issues/"*"/comments"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/issues/31/comments\"*" --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/issues/"*' --restpr --with --raw --with 200 --with '{"state":"open"}'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/31\"*\"v3.diff\"*" --restpr --with --diff
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/issues/31\"" --printf '{"number":31,"state":"open","labels":[],"body":""}\n'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/pulls/"*"/files"*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/31\"*" --restpr --with OPEN --with "${H1}" --with ticket/mg-31 --with main --with '' --with MERGEABLE --with CLEAN --with operator --with '' --with ''
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/"*"/pulls -f state="*' --restpr --with --raw --with 200 --with '[]'
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG} -q .id\"*" --out 1
+ghfake_route "$T/fakebin/gh" "*\"pr list -R ${SLUG} --state open\"*" --cat "${T}/list.json"
+ghfake_route "$T/fakebin/gh" '*"pr list"*"--state closed"*' --true
+ghfake_route "$T/fakebin/gh" '*'
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
 URL="\${!#}"; M=GET; D=""

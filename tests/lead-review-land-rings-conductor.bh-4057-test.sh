@@ -23,6 +23,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-land-rings-conductor.bh-4057-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -93,18 +94,12 @@ esac
 printf '%s\n%s' "\$out" "\$code"
 EOF
 # GitHub: PR 41 is at $SHA, or at $SHA2 once $T/moved exists (post exits 3).
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"-X GET repos/"*"/pulls/41/reviews"*) printf 'HTTP/1.1 200 OK\r\n\r\n[]\n' ;;
-  *"-X POST repos/"*"/pulls/41/reviews"*) printf 'HTTP/1.1 200 OK\r\n\r\n{"id":1}\n' ;;
-  *"-X GET repos/"*"/pulls/41"*)
-    if [ -e "$T/moved" ]; then printf 'HTTP/1.1 200 OK\r\n\r\n{"head":{"sha":"$SHA2"}}\n'
-    else printf 'HTTP/1.1 200 OK\r\n\r\n{"head":{"sha":"$SHA"}}\n'; fi ;;
-  *"-X POST repos/"*"/statuses/"*) printf 'HTTP/1.1 201 Created\r\n\r\n{"id":1}\n' ;;
-esac
-exit 0
-EOF
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/pulls/41/reviews"*' --printf 'HTTP/1.1 200 OK\r\n\r\n[]\n'
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/pulls/41/reviews"*' --printf 'HTTP/1.1 200 OK\r\n\r\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*"-X GET repos/"*"/pulls/41"*' --if -e "${T}/moved" --printf "HTTP/1.1 200 OK\\r\\n\\r\\n{\"head\":{\"sha\":\"${SHA2}\"}}\\n" --else --printf "HTTP/1.1 200 OK\\r\\n\\r\\n{\"head\":{\"sha\":\"${SHA}\"}}\\n" --fi
+ghfake_route "$T/fakebin/gh" '*"-X POST repos/"*"/statuses/"*' --printf 'HTTP/1.1 201 Created\r\n\r\n{"id":1}\n'
+ghfake_route "$T/fakebin/gh" '*'
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
 
 export PATH="$T/fakebin:$PATH" HARNESS="$H" HARNESS_SECRET=test-secret JOBS_URL=https://jobs.test \

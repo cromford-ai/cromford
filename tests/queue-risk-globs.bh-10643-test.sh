@@ -27,6 +27,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/queue-risk-globs.bh-10643-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -544,19 +545,11 @@ fi
 # ============================================================================
 E="$T/e"; mkdir -p "$E/h/bin" "$E/h/logs" "$E/h/state/merge-conductor" "$E/h/config/mergify/repos" "$E/tmp" "$E/fakebin" "$E/g"
 cp "$DIR/tests/lib/rest-emit.sh" "$E/fakebin/restpr"; chmod +x "$E/fakebin/restpr"
-cat > "$E/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$E/g/calls"
-case "\$*" in
-  *"-X GET repos/"*"/pulls/"*"/files"*) restpr --raw 200 '[{"filename":"docs/a.md","additions":1,"deletions":0}]' ;;
-  *"-X GET repos/"*"/pulls/"[0-9]*)
-    restpr --raw 200 '{"title":"BH-1: a change","head":{"ref":"ticket/bh-1","sha":"x"},"additions":5,"deletions":0,"changed_files":1,"labels":[{"name":"queue-solo"}]}' ;;
-  *"-X POST repos/"*"/statuses/"*) restpr --raw 201 '{"id":1}' ;;
-  *) exit 0 ;;
-esac
-exit 0
-EOF
-chmod +x "$E/fakebin/gh"
+ghfake_install "$E/fakebin/gh" --log "${E}/g/calls" --then-rc 0
+ghfake_route "$E/fakebin/gh" '*"-X GET repos/"*"/pulls/"*"/files"*' --restpr --with --raw --with 200 --with '[{"filename":"docs/a.md","additions":1,"deletions":0}]'
+ghfake_route "$E/fakebin/gh" '*"-X GET repos/"*"/pulls/"[0-9]*' --restpr --with --raw --with 200 --with '{"title":"BH-1: a change","head":{"ref":"ticket/bh-1","sha":"x"},"additions":5,"deletions":0,"changed_files":1,"labels":[{"name":"queue-solo"}]}'
+ghfake_route "$E/fakebin/gh" '*"-X POST repos/"*"/statuses/"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$E/fakebin/gh" '*' --rc 0
 grep -vE '^(queue_mode|scope_default_capacity|solo_label)=' "$DIR/config/mergify/repos/cromford.conf" > "$E/h/config/mergify/repos/cromford.conf"
 echo 'solo_label=queue-solo' >> "$E/h/config/mergify/repos/cromford.conf"
 ROWS="$E/rows"; printf 'queue_risk.mode\tshadow\n' > "$ROWS"

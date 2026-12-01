@@ -73,7 +73,7 @@ br_opt_stale_rung() {
     at=$(printf '%s' "$st" | jq -r '.stale_replan_at // ""' 2>/dev/null)
     [ -n "$at" ] && [ "$at" != - ] || return 3
     since=$(date -u -d "$at" +%s 2>/dev/null) || return 3
-    new=$(br_ci_replan_successor "$p" "$tkey" "$url" "$since") || return 3
+    new=$(br_ci_replan_successor "$p" "$tkey" "$url" "$since") || { command -v brct_nobuild >/dev/null 2>&1 && brct_nobuild "$p" "$ck" "$tkey" "$since"; return 3; }   # BH-11149
     nn="${new##*/}"
     ph=$(printf '%s' "$st" | jq -r '.stale_parked_head // ""' 2>/dev/null)
     cur=$(br_pr_field "$url" '.head.sha' "pr head" 2>/dev/null); hrc=$?

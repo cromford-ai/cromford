@@ -1,5 +1,6 @@
 #!/bin/bash
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # tests/mc-stack-knobs.bh-1715-test.sh — BH-1715 item 1: the two limits on an
 # owed stacked-child restack (BH-1670) are lane-registry knobs, not literals.
 #
@@ -69,18 +70,11 @@ settings() { # settings <json-values-object>
     > "$T/h/state/settings-cache.json"
 }
 settings '{}'
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-argv.txt"
-case "\$*" in
-  *"auth token"*) echo faketoken ;;
-  *"rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *"api -i -X GET repos/$SLUG/pulls/2"*) restpr --raw 502 '{"message":"bad gateway"}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-argv.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*"rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/2\"*" --restpr --with --raw --with 502 --with '{"message":"bad gateway"}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 # shellcheck source=/dev/null
 . "$T/h/bin/lib/merge-conductor-lib.sh"; mc_init

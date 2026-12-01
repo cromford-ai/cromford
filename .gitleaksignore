@@ -35,8 +35,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -86,8 +86,10 @@ tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:211
 tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:230
 tests/data-lane-apply.bh-4920-test.sh:generic-api-key:26
 tests/execute-empty.bh-5911-test.sh:generic-api-key:279
-tests/execute-resume.bh-9123-test.sh:generic-api-key:124
-tests/execute-resume.bh-9123-test.sh:generic-api-key:124
+tests/execute-resume.bh-9123-test.sh:generic-api-key:130
+tests/execute-resume.bh-9123-test.sh:generic-api-key:130
+tests/execute-ticket-key.bh-11155-test.sh:generic-api-key:135
+tests/execute-ticket-key.bh-11155-test.sh:generic-api-key:135
 tests/fanin.bh-186-test.sh:generic-api-key:323
 tests/fc-board.bh-983-test.sh:generic-api-key:36
 tests/fc-siblings-parallel.bh-5520-test.sh:generic-api-key:377
@@ -112,6 +114,7 @@ tests/gh-budget-report-served.bh-8066-test.sh:generic-api-key:103
 tests/gh-cache-comment-edit.bh-11135-test.sh:generic-api-key:40
 tests/gh-cache-event-valid.bh-9451-test.sh:generic-api-key:38
 tests/gh-cache-prr-stamp.bh-10460-test.sh:generic-api-key:42
+tests/gh-cache-wake-expire.bh-9452-test.sh:generic-api-key:33
 tests/gh-default-auth-lanes-test.sh:generic-api-key:272
 tests/gh-page-reads.bh-10467-test.sh:generic-api-key:50
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:43
@@ -153,6 +156,7 @@ tests/lib/onboarding-worker.bh-7949.mjs:generic-api-key:32
 tests/lib/otp-worker.bh-7732.mjs:generic-api-key:31
 tests/lib/tracker-jira-stub.sh:generic-api-key:38
 tests/load-project-db.bh-5650-test.sh:curl-auth-header:107
+tests/load-project-vercel-preflight.bh-10979-test.sh:generic-api-key:54
 tests/main-red-pr-pair.bh-9890-test.sh:generic-api-key:373
 tests/main-red-state-rows.bh-4156-test.sh:generic-api-key:59
 tests/mc-batch-prefetch.bh-4156-test.sh:generic-api-key:53
@@ -203,7 +207,7 @@ tests/prompt-resolve.bh-7940-test.sh:generic-api-key:32
 tests/qa-wiring-check.bh-6254-test.sh:stripe-access-token:112
 tests/qa-wiring-check.bh-6254-test.sh:generic-api-key:148
 tests/queue-partition.bh-4979-test.sh:generic-api-key:193
-tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:31
+tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:198
 tests/roadmap-issue-sync.bh-7243-test.sh:generic-api-key:175
 tests/roadmap-render.bh-7243-test.sh:generic-api-key:263

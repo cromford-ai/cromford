@@ -33,6 +33,7 @@
 # Run from anywhere: tests/mc-jobs-rows.bh-2358-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # The open-PR list is REST (BH-1585); this bridge answers it from the stub list.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -89,30 +90,20 @@ exit 0
 EOF
 chmod +x "$T/fakebin/git"
 # gh: PR 12, approved at H1, moved to H2, green CI.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"auth token"*) echo faketoken ;;
-  *"pr merge"*) exit 1 ;;
-  *"v3.diff"*) restpr --diff '+++ b/src/x.ts
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*"pr merge"*' --rc 1
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff --with '+++ b/src/x.ts
 +const a = 1;
-' ;;
-  *"api -i -X GET repos/$SLUG/pulls/12"*)
-    restpr OPEN "$H2" ticket/TK-12 main "" MERGEABLE CLEAN operator ccccmergecommit "plain body" ;;
-  *"pr list -R $SLUG --state open"*)
-    cat <<'J'
-[{"number":12,"url":"$URL","headRefOid":"$H2","headRefName":"ticket/TK-12","isDraft":false,"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","state":"OPEN"}]
-J
-    ;;
-  *"pr list"*) echo "[]" ;;
-  *"actions/runs?head_sha="*) restpr --runs 'completed|success' ;;
-  *"pr diff"*) printf '+++ b/src/x.ts\n+const a = 1;\n' ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/12\"*" --restpr --with OPEN --with "${H2}" --with ticket/TK-12 --with main --with '' --with MERGEABLE --with CLEAN --with operator --with ccccmergecommit --with 'plain body'
+ghfake_route "$T/fakebin/gh" "*\"pr list -R ${SLUG} --state open\"*" --outn "[{\"number\":12,\"url\":\"${URL}\",\"headRefOid\":\"${H2}\",\"headRefName\":\"ticket/TK-12\",\"isDraft\":false,\"mergeStateStatus\":\"CLEAN\",\"mergeable\":\"MERGEABLE\",\"state\":\"OPEN\"}]
+"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out '[]'
+ghfake_route "$T/fakebin/gh" '*"actions/runs?head_sha="*' --restpr --with --runs --with 'completed|success'
+ghfake_route "$T/fakebin/gh" '*"pr diff"*' --printf '+++ b/src/x.ts\n+const a = 1;\n'
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 # The worker: a row store keyed (repo, number, kind, sha); every pr-attempts
 # request lands in the sink. /api/flags/* is a 404 so the flag FILE decides.
 cat > "$T/fakebin/curl" <<'CURL'

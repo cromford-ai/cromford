@@ -1,0 +1,10 @@
+{
+  "env": "BR_MTR_LINES_BYTES",
+  "type": "int",
+  "default": 4000,
+  "min": 500,
+  "max": 20000,
+  "unit": "bytes",
+  "read_in": "bin/blocked-resolver.d/bh-11225-merged-tree-red.sh",
+  "note": "BH-11225 slice 3: the bound on the failing-lines section of the merged-tree-red brief (the pre-queue invariant comment's FAIL lines, or the failure lines of the failed-job log)."
+}

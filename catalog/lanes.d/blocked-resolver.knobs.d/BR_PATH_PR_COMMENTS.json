@@ -1,0 +1,10 @@
+{
+  "env": "BR_PATH_PR_COMMENTS",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11149-cap-terminal.sh",
+  "note": "BH-11149. 1: every terminal or park on the review fix-cap path posts one PR comment (round failed with the verify reason, re-plan queued with the job key, parked held/hold/sibling/nothing-new), deduped per (PR, event, id) on the once-ledger. 0: a WOULD line in the lane log, no comment."
+}

@@ -1,0 +1,15 @@
+{
+  "deployments": {
+    "prj_found": {
+      "deployments": [
+        {"uid": "dpl_other1", "state": "READY", "meta": {"githubCommitSha": "0000000000000000000000000000000000000001"}},
+        {"uid": "dpl_found1", "state": "BUILDING", "meta": {"githubCommitSha": "b10979a1b2c3d4e5f60718293a4b5c6d7e8f9012"}}
+      ]
+    },
+    "prj_none": {
+      "deployments": [
+        {"uid": "dpl_other2", "state": "READY", "meta": {"githubCommitSha": "0000000000000000000000000000000000000002"}}
+      ]
+    }
+  }
+}

@@ -710,7 +710,7 @@ br_from_rebuilds() {
       fi
     fi
     # No result yet: a wait, kept by the cache for BR_DISCOVERY_RECHECK_MIN.
-    [ -n "$res" ] || { _bdcn "$f" wait; continue; }
+    [ -n "$res" ] || { command -v brct_nobuild >/dev/null 2>&1 && brct_nobuild "$p" "$ck" "$key" "$at_ep" "$st"; _bdcn "$f" wait; continue; }   # BH-11149: a queued job with no build alerts once
     out=$(br_rebuild_outcome "$res"); [ -n "$out" ] || continue
     # A REAP THAT HAS NOT LANDED IS NOT AN ENDING (BH-1770). The reaper writes
     # ABANDONED_TIMEOUT before it signals and REAPED once the lane is gone and

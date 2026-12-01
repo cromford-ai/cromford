@@ -4315,8 +4315,8 @@ br_supersede_guard() {
     # BLOCK has been acted on and is the reason to rebuild, not to keep the PR.
     # Declining there parked the PR for ever behind a "decide it" page.
     line=$(vd_standing "$slug" "$num" "$cur"); rc=$?
-    if [ "$rc" = 0 ] && [ "$(cut -f1 <<<"$line")" = BLOCK ] && br_has_field_value "$st" noop_heads "$cur"; then
-      say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") BLOCK (row $(cut -f3 <<<"$line")) stands on ${cur:0:12}, and the fix round on that head answered none of its findings (fix-round-noop) — the BLOCK does not keep this PR"
+    if [ "$rc" = 0 ] && [ "$(cut -f1 <<<"$line")" = BLOCK ] && { br_has_field_value "$st" noop_heads "$cur" || { command -v brct_cap_spent_on >/dev/null 2>&1 && brct_cap_spent_on "$p" "$st" "$reason" "$cur"; }; }; then
+      say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") BLOCK (row $(cut -f3 <<<"$line")) stands on ${cur:0:12}, and this lane's fix rounds on that head already answered it (fix-round-noop, or the review fix cap is spent, BH-11149) — the BLOCK does not keep this PR"
       rc=1
     fi
     case "$rc" in
@@ -5108,7 +5108,7 @@ br_fix_adopt() {
         say "$p/$rkey [$reason]: fix round on $box answered done but sent no usable record — what it did is in $box's logs/blocked-resolver.log, and this record is unchanged"
       elif [ "${n1:-0}" -gt "${n0:-0}" ] 2>/dev/null; then
         rm -f "$ST/$p/$ck.setup-alerted" 2>/dev/null
-        say "$p/$rkey [$reason]: fix round ran on $box: $(br_load "$p" "$ck" | jq -r '.attempts[-1].detail // "-"' 2>/dev/null)"
+        { command -v brct_adopt_note >/dev/null 2>&1 && brct_adopt_note "$p" "$ck" "$rkey" "$reason" "$url" "$box"; } || say "$p/$rkey [$reason]: fix round ran on $box: $(br_load "$p" "$ck" | jq -r '.attempts[-1].detail // "-"' 2>/dev/null)"
       else
         say "$p/$rkey [$reason]: fix round on $box recorded nothing new (its logs/blocked-resolver.log says why) — re-offered next tick"
         command -v brnn_note >/dev/null 2>&1 && brnn_note "$p" "$ck" "$rkey" "$reason" "$url" "$box" "$rjson"   # a nothing-new streak on one head parks the park (bh-10248-nothing-new-park)
@@ -5882,6 +5882,7 @@ br_fix_round() {
     pqbrief=$(br_prequeue_brief "$pqraw")
     brief="$brief"$'\n\n'"$pqbrief"
   fi
+  command -v mtr_round >/dev/null 2>&1 && { mtr_round "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey" "$slug" "${head:-}" "$wt" || return 0; }   # BH-11225: merged-tree-red brief + (PR, head) cap (bh-11225-merged-tree-red)
   # ARCHIE'S DIAGNOSIS (BH-4585): what its rebase-repair playbook found on THIS
   # head (br_archie_first), deterministic text, never a model's.
   archie=$(br_load "$p" "$ck" | jq -r --arg h "${head:-}" 'if $h != "" and .archie_diagnosis_head == $h then .archie_diagnosis // empty else empty end' 2>/dev/null)
@@ -6039,8 +6040,8 @@ $live$brief"
     command -v frpk_verify_lines >/dev/null 2>&1 && frpk_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.rules-pack" "$(brvb_left 2>/dev/null || echo 1800)"   # BH-10018: the pack once, first (the bh-10018-fixround-pack fragment)
     command -v frfl_verify_lines >/dev/null 2>&1 && frfl_verify_lines "$wt" "$ST/$p/$ck.fast-lints" "$(brvb_left 2>/dev/null || echo 1800)" "$out"   # BH-10756: the pre-push fast lints, then the FRFL_REQUIRED could-not-run refusal
     echo "== typecheck =="
-    if grep -q '"typecheck"' "$wt/package.json" 2>/dev/null; then
-      vleft=$(brvb_left 2>/dev/null || echo 1800)
+    if command -v brvp_typecheck_step >/dev/null 2>&1; then brvp_typecheck_step "$wt" "$vkg"   # BH-11149: CI's typecheck script on a prepared tree (bh-11149-verify-prep)
+    elif grep -q '"typecheck"' "$wt/package.json" 2>/dev/null; then vleft=$(brvb_left 2>/dev/null || echo 1800)
       ( cd "$wt" && timeout -k "$vkg" "$vleft" npm run typecheck 2>&1 ); echo "TYPECHECK_EXIT: $?"
     else echo "TYPECHECK_EXIT: no-typecheck-script"; fi
     echo "== unit =="
@@ -6110,7 +6111,7 @@ $live$brief"
   fi
   command -v brnc_fix_exit >/dev/null 2>&1 && brnc_fix_exit "$p" "$ck" "$rkey" "$reason" "$url" "$slug" "$wt" "$lease" "${mref:-main}" "${head:-}" "$rec" "$tkey" "$rc" "$vrc" "$conflicts" && return 0   # BH-8592: own commits that change no file are never pushed (sets nctail)
   if [ "$rc" != 0 ] || [ "$vrc" != 0 ] || [ "$(git -C "$wt" rev-parse HEAD)" = "$lease" ] || [ -n "$nctail" ]; then
-    br_record "$p" "$ck" fix-round "$reason" "agent rc=$rc, verify rc=$vrc — no verified commit$cfail$nctail" fixrounds "$url" "${head:--}"
+    { command -v brvp_round_failed >/dev/null 2>&1 && brvp_round_failed "$p" "$ck" "$reason" "$url" "${head:--}" "$rc" "$vrc" "$out" "agent rc=$rc, verify rc=$vrc — no verified commit$cfail$nctail"; } || br_record "$p" "$ck" fix-round "$reason" "agent rc=$rc, verify rc=$vrc — no verified commit$cfail$nctail" fixrounds "$url" "${head:--}"   # BH-11149: with the verify reason
     # A FAILED ROUND WITH ROUNDS REMAINING ENDS THE TICK. The cap is re-read
     # because this round just measured the conflict, and the checkpoint branch
     # is KEPT: the next round starts from whatever this one got done rather

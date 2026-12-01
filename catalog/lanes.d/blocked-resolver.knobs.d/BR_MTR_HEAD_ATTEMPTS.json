@@ -1,0 +1,10 @@
+{
+  "env": "BR_MTR_HEAD_ATTEMPTS",
+  "type": "int",
+  "default": 2,
+  "min": 1,
+  "max": 20,
+  "unit": "rounds",
+  "read_in": "bin/blocked-resolver.d/bh-11225-merged-tree-red.sh",
+  "note": "BH-11225 slice 3: the merged-tree-red rung runs at most this many fix rounds on one (PR, head). The record array mtr_heads holds one <head>#<k> entry per round, written before the round. At the cap the round is not run: the worktree is dropped and br_fix_terminal runs, the existing escalation (rebuild fresh, then ABANDONED). A new head starts a new count."
+}

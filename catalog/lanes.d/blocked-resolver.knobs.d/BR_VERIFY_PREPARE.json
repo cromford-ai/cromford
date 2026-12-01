@@ -1,0 +1,10 @@
+{
+  "env": "BR_VERIFY_PREPARE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11149-verify-prep.sh",
+  "note": "BH-11149. 1: before the typecheck, a fix round's tree with no node_modules gets the repo checkout's node_modules (root and each workspace's nested one) as symlinks, and the root postinstall (prisma generate in project-6) runs under the verify budget. The rebase job does the same since BH-7656/BH-7953. With a linked (shared) node_modules the postinstall is skipped when a tracked .prisma generator has no output outside node_modules, so it never rewrites the checkout's shared client. A failed postinstall is recorded (PREPARE_POSTINSTALL_EXIT) and refuses nothing. 0: the tree is verified as git left it, as before."
+}

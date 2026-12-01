@@ -96,10 +96,14 @@ for B in ckpt cc prompt result; do
 done
 
 N=0
-# fresh <fp> — a repo on ticket/fx-1 with a bare origin, a build dir with a
-# plan, and an empty fake-claude log. Sets WT BUILD FC FP.
+# fresh <case-fp> — a repo on ticket/fx-1 with a bare origin, a build dir with a
+# plan, and an empty fake-claude log. Sets WT BUILD FC CASEFP FP.
+# BH-11155: the execute ledger key is the ticket plus the plan hash
+# (EXEC_CALL_FP=FX-1:x<sha256(plan.md)[0:16]>), so each case writes its own
+# name into its plan.md (its own key, no shared rows) and FP is that key.
+# CASEFP stays the build fp (BUILD_CALL_FP) the pipeline hands in.
 fresh() {
-  N=$((N+1)); FP="$1"
+  N=$((N+1)); CASEFP="$1"
   WT="$T/wt$N"; BUILD="$T/build$N"; FC="$T/fc$N"
   git init --bare -q "$T/origin$N.git"; git init -q "$WT"; mkdir -p "$BUILD" "$FC"
   ( cd "$WT" && echo base > base.txt && git add -A >/dev/null && git commit -qm base >/dev/null \
@@ -115,6 +119,8 @@ fresh() {
 
 ## Size
 PLAN
+  printf '\n<!-- fixture case: %s -->\n' "$CASEFP" >> "$BUILD/plan.md"
+  FP="FX-1:x$(sha256sum < "$BUILD/plan.md" | cut -c1-16)"
 }
 # drive [VAR=VAL ...] — run prompt + result blocks once, as rb_execute does.
 # Prints "<rc> <RESULT|none>".
@@ -129,7 +135,7 @@ drive() {
            LANE_GATE_DISABLE=1 LLM_GATE_DISABLE=1 CHECKPOINTS=0 \
            SP_STAGES_DIR="$DIR/prompts/stages" CONTEXT_BUDGETS="$DIR/catalog/context-budgets.json" FC_PLAN="${FC_PLAN:-0}" "$@"
     set -uo pipefail
-    PROJECT=fixproj; KEY=FX-1; BASE=main; BRANCH=ticket/fx-1; BUILD_CALL_FP="$FP"
+    PROJECT=fixproj; KEY=FX-1; BASE=main; BRANCH=ticket/fx-1; BUILD_CALL_FP="$CASEFP"
     EXECUTE_MODEL=claude-fable-5-1 EXECUTE_TIMEOUT_SECS=60 CG_ORIENT="" VMAP_ORIENT="map fixture"
     CKPT_RESUME_NOTE=""; KIND_EXEC_NOTE=""; REROUTE_EXEC_NOTE=""
     STAMP() { echo '2026-11-05 00:00:00Z'; }
@@ -203,21 +209,21 @@ B3=$(grep '^Last commit: ' "$BUILD/checkpoint-brief.md" 2>/dev/null)
 fresh "FX-1:fixture-cap"
 OUT=$(FC_PLAN="124 124 124 124" drive)
 [ "$(calls)" = 3 ] && ok || bad "4a want 3 calls at the cap, got $(calls)"
-grep -q '^3 EXECUTE_EMPTY parked: attempts=3 fp=FX-1:fixture-cap checkpoint=ticket/fx-1@[0-9a-f]\{12\}$' <<<"$OUT" \
+grep -q "^3 EXECUTE_EMPTY parked: attempts=3 fp=$FP checkpoint=ticket/fx-1@[0-9a-f]\{12\}\$" <<<"$OUT" \
   && ok || bad "4b want the parked RESULT, got: $OUT"
 [ "$(row "$FP" | cut -d' ' -f1-2)" = "parked 3" ] && ok || bad "4c ledger row '$(row "$FP")', want parked 3"
 # The next build of the same fp: the ledger refuses, 0 claude calls, parked again.
 WT_KEEP=$WT; BUILD="$T/build-next$N"; FC="$T/fc-next$N"; mkdir -p "$BUILD" "$FC"; cp "$T/build$N/plan.md" "$BUILD/"
 OUT=$(FC_PLAN="0" drive)
 [ "$(calls)" = 0 ] && ok || bad "4d the next build made $(calls) claude calls, want 0"
-grep -q '^3 EXECUTE_EMPTY parked: attempts=3 fp=FX-1:fixture-cap ' <<<"$OUT" && ok || bad "4e the next build did not park: $OUT"
+grep -q "^3 EXECUTE_EMPTY parked: attempts=3 fp=$FP " <<<"$OUT" && ok || bad "4e the next build did not park: $OUT"
 
 # --- 5. a failed row at the cap from earlier builds: 0 calls, parked ----------
 fresh "FX-1:fixture-ledgercap"
 seed "$FP" failed 3 124
 OUT=$(FC_PLAN="0" drive)
 [ "$(calls)" = 0 ] && ok || bad "5a a failed row at the cap made $(calls) claude calls"
-grep -q '^3 EXECUTE_EMPTY parked: attempts=3 fp=FX-1:fixture-ledgercap checkpoint=ticket/fx-1@' <<<"$OUT" && ok || bad "5b want parked, got: $OUT"
+grep -q "^3 EXECUTE_EMPTY parked: attempts=3 fp=$FP checkpoint=ticket/fx-1@" <<<"$OUT" && ok || bad "5b want parked, got: $OUT"
 [ "$(row "$FP" | cut -d' ' -f1)" = parked ] && ok || bad "5c the row was not parked: $(row "$FP")"
 
 # --- 6. rc 1 does not relaunch -------------------------------------------------
@@ -279,7 +285,7 @@ OUT=$(FC_PLAN="124 0" drive SP_STAGES_DIR="$T/stages-no-resume")
 fresh "FX-1:fixture-k3chain"
 OUT=$(FC_PLAN="124 0" drive CALL_GUARD_MAX_MAP="execute=1 default=50")
 [ "$(calls)" = 1 ] && ok || bad "9a want 1 vendor call (the relaunch refused by K3), got $(calls) ($OUT)"
-grep -q '^3 EXECUTE_EMPTY parked: attempts=1 fp=FX-1:fixture-k3chain checkpoint=ticket/fx-1@[0-9a-f]\{12\}$' <<<"$OUT" \
+grep -q "^3 EXECUTE_EMPTY parked: attempts=1 fp=$FP checkpoint=ticket/fx-1@[0-9a-f]\{12\}\$" <<<"$OUT" \
   && [ "$(row "$FP" | cut -d' ' -f1)" = parked ] && ok || bad "9b a K3 refusal in a chain: want parked, got: $OUT (row $(row "$FP"))"
 # 9c: outside a chain (a new build, no checkpoint on the row) it stays BH-2305's deferral.
 fresh "FX-1:fixture-k3nochain"
@@ -312,7 +318,7 @@ OUT=$(FC_PLAN="0" drive AGENT_LEDGER=0)
 fresh "FX-1:fixture-off-cap"
 OUT=$(FC_PLAN="124 124 124 124 124" drive AGENT_LEDGER=0)
 [ "$(calls)" = 3 ] && ok || bad "11b want 3 calls at the build cap with the ledger off, got $(calls)"
-grep -q '^3 EXECUTE_EMPTY parked: attempts=3 fp=FX-1:fixture-off-cap checkpoint=ticket/fx-1@' <<<"$OUT" && ok || bad "11c want parked with the ledger off, got: $OUT"
+grep -q "^3 EXECUTE_EMPTY parked: attempts=3 fp=$FP checkpoint=ticket/fx-1@" <<<"$OUT" && ok || bad "11c want parked with the ledger off, got: $OUT"
 [ -z "$(row "$FP")" ] && ok || bad "11d the ledger off still wrote a row: $(row "$FP")"
 
 # --- 12. ee_stop_check routes the parked RESULT as EXECUTE_EMPTY --------------

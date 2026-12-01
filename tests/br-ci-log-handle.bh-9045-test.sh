@@ -22,6 +22,7 @@
 #   N1       no vendor sentinel hit; exact stub call counts
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 FRAG="$DIR/bin/blocked-resolver.d/bh-9045-ci-log-handle.sh"
 SRC="$DIR/bin/blocked-resolver.sh"
@@ -353,15 +354,10 @@ bdrive "$C" 1 "" > "$C/out"; mapfile -d '' -t parts < "$C/out"
 # brief carries the summary + the path, the file holds the job log.
 C=$(new_case); git init -q "$C/wt"; setk "$C" enabled 1; printf 'm' > "$C/route"; printf '%s' "$GOOD" > "$C/ans/1"
 mkdir -p "$C/fx"; printf '%s' "$LOGA" > "$C/fx/log"
-cat > "$C/fx/gh" <<'EOF'
-#!/bin/bash
-case "$*" in
-  *"actions/runs?head_sha="*) echo 4242 ;;
-  "run view 4242 "*) cat "$CASE/fx/log" ;;
-  *) exit 1 ;;
-esac
-EOF
-chmod +x "$C/fx/gh"
+ghfake_install "$C/fx/gh"
+ghfake_route "$C/fx/gh" '*"actions/runs?head_sha="*' --out 4242
+ghfake_route "$C/fx/gh" '"run view 4242 "*' --cat '${CASE}/fx/log'
+ghfake_route "$C/fx/gh" '*' --rc 1
 ( load "$C"; export PATH="$C/fx:$PATH"
   br_ladder_class() { echo ci-red; }; mc_num_of_url() { echo 9; }
   run() {

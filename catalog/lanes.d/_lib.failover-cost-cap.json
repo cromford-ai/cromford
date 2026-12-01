@@ -1,0 +1,83 @@
+{
+  "libs": [
+    {
+      "id": "failover-cost-cap",
+      "file": "bin/lib/failover-cost-cap.sh",
+      "note": "BH-11155. The failover cost cap. bin/agent-call.sh's run_attempt calls fcc_gate in the rung gate before a rung runs on a runner that is not the first runner this call ran (a vendor change). fcc_gate compares the median rc-0 cost_usd of the stage on the new runner with the median of the stage on the first runner, both from the box's own logs/cost.csv. Over FAILOVER_COST_ALERT_X it sends one warn alert per project, stage, runner and UTC day and the rung runs. Over FAILOVER_COST_REFUSE_X the rung does not run (rc 75, nothing billed). Too few samples is an unknown ratio: alert and run. Applied by bin/agent-call.sh through lib_env_apply failover-cost-cap; tests/failover-cost-cap.bh-11155-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "FAILOVER_COST_ALERT_X",
+          "read_in": "bin/lib/failover-cost-cap.sh",
+          "type": "int",
+          "default": 3,
+          "min": 0,
+          "max": 1000,
+          "unit": "times the first runner's median cost per call",
+          "zero_means": "off",
+          "required": false,
+          "settable": true,
+          "note": "A vendor change whose expected cost per call is over this many times the first runner's sends one warn alert per project, stage, runner and UTC day; the rung still runs. 0 turns the cap off (no alert, no refuse). Settings key lib.failover-cost-cap.failover_cost_alert_x."
+        },
+        {
+          "env": "FAILOVER_COST_REFUSE_X",
+          "read_in": "bin/lib/failover-cost-cap.sh",
+          "type": "int",
+          "default": 10,
+          "min": 0,
+          "max": 1000,
+          "unit": "times the first runner's median cost per call",
+          "zero_means": "never refuse",
+          "required": false,
+          "settable": true,
+          "note": "A vendor change whose expected cost per call is over this many times the first runner's does not run: rc 75, AGENT_CALL_REFUSED failover-cost, nothing billed. An unknown ratio never refuses. 0 = never refuse. Settings key lib.failover-cost-cap.failover_cost_refuse_x."
+        },
+        {
+          "env": "FAILOVER_COST_MIN_SAMPLES",
+          "read_in": "bin/lib/failover-cost-cap.sh",
+          "type": "int",
+          "default": 5,
+          "min": 1,
+          "max": 1000,
+          "unit": "rows",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "A runner with fewer rc-0 rows of the stage than this in the history window has no expected cost; the ratio is unknown (alert and run). Settings key lib.failover-cost-cap.failover_cost_min_samples."
+        },
+        {
+          "env": "FAILOVER_COST_HISTORY_ROWS",
+          "read_in": "bin/lib/failover-cost-cap.sh",
+          "type": "int",
+          "default": 2000,
+          "min": 100,
+          "max": 100000,
+          "unit": "rows",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "How many of the last rows of logs/cost.csv the expected cost reads (one tail, no network). Settings key lib.failover-cost-cap.failover_cost_history_rows."
+        }
+      ]
+    },
+    {
+      "id": "cost-repeat-report",
+      "file": "bin/cost-repeat-report.sh",
+      "note": "BH-11155. bin/cost-repeat-report.sh: the repeat measure (same stage and guard_fp, another session, an earlier paid row inside the window), the session double count (sum minus max per session and stage and runner, rows without resumed:base_usd=), the rc-nonzero spend and the failover spend split by alert. Read-only over cost_rows; tests/cost-repeat-report.bh-11155-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "COST_REPEAT_WINDOW_MIN",
+          "read_in": "bin/cost-repeat-report.sh",
+          "type": "int",
+          "default": 60,
+          "min": 1,
+          "max": 10080,
+          "unit": "minutes",
+          "zero_means": null,
+          "required": false,
+          "settable": true,
+          "note": "A row is a repeat only when an earlier paid row of the same stage and guard_fp, from another session, is at most this many minutes older (the #9126 window). Settings key lib.cost-repeat-report.cost_repeat_window_min."
+        }
+      ]
+    }
+  ]
+}

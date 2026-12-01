@@ -1,0 +1,10 @@
+{
+  "env": "BR_MTR_RUNG",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "switch",
+  "read_in": "bin/blocked-resolver.d/bh-11225-merged-tree-red.sh",
+  "note": "BH-11225 slice 3: the merged-tree-red rung. 1 = a prequeue-red or merged-tree-red fix round (a PR whose own checks are green and whose merged tree fails a suite) gets the merged-tree brief: the failing suites, the exact failing lines (the pre-queue invariant comment, else the failed-job log), reproduce on the merged tree, fix in the PR's own files only, never weaken a test or raise a ratchet bound, and the rule file that refused it. It also caps the rounds per (PR, head) at BR_MTR_HEAD_ATTEMPTS. 0 = the round as before, to the byte."
+}

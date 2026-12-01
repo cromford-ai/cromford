@@ -22,6 +22,7 @@
 # Run from anywhere: tests/mc-land-rows.bh-2311-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=tests/lib/verdict-fixture.sh
@@ -101,22 +102,16 @@ exit 0
 EOF
 chmod +x "$T/fakebin/git"
 
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-case "\$*" in
-  *"auth token"*) echo faketoken ;;
-  *"pr merge"*|*"issue close"*|*"pr review"*) echo "WRITE VERB: \$*" >> "$T/gh-writes.txt"; exit 1 ;;
-  *"pr list -R $SLUG --state open"*) cat "$T/prlist.json" ;;
-  *"pr list"*) echo "" ;;
-  *"actions/runs"*) restpr --runs 'completed|success' ;;
-  *"pr view"*"--json mergeCommit"*) printf '%s\n' "$NEW21" ;;
-  *"pr view"*"--json body"*) echo "plain body" ;;
-  *"pr diff"*) printf '+++ b/src/x.ts\n+const a = 1;\n' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"issue close"*|*"pr review"*' --log "${T}/gh-writes.txt" 'WRITE VERB: %s\n' --rc 1
+ghfake_route "$T/fakebin/gh" "*\"pr list -R ${SLUG} --state open\"*" --cat "${T}/prlist.json"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out ''
+ghfake_route "$T/fakebin/gh" '*"actions/runs"*' --restpr --with --runs --with 'completed|success'
+ghfake_route "$T/fakebin/gh" '*"pr view"*"--json mergeCommit"*' --printf '%s\n' --with "${NEW21}"
+ghfake_route "$T/fakebin/gh" '*"pr view"*"--json body"*' --out 'plain body'
+ghfake_route "$T/fakebin/gh" '*"pr diff"*' --printf '+++ b/src/x.ts\n+const a = 1;\n'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 
 # --- the fake jobs worker: /api/ledger from $LEDGER, everything else 404 -----
 # ctl-ledger-mode "down" fails /api/ledger at the transport (exit 7). A ledger PUT

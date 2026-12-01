@@ -6,7 +6,8 @@
 #                   [--no-bootstrap] [--vmap-ticket] [--arch-ticket] [--fly]
 #                   [--require-readiness <n>] [--repo-dir <checkout>]
 #                   [--tracker linear|jira --prefix <KEY>]
-#                   [--field <name>=<value> ...] [--dry-run]
+#                   [--field <name>=<value> ...] [--vercel <teamId>/<projectId>]
+#                   [--dry-run]
 #
 # What it does (idempotent — re-running skips what exists). Steps 1-5 live in
 # bin/lib/onboard-stations.sh (obs_register, obs_prompt, obs_label, obs_box),
@@ -81,6 +82,23 @@
 # set-project-field command for an unset one), and exits 0 before the key
 # probe, the tracker and claude rows, the registry, the prompt and the commit.
 #
+# --vercel <teamId>/<projectId> (BH-10979) names the repo's Vercel project; with
+# no flag, the project's exact-name vercel.conf row ($VERCEL_CONF) names it. A
+# bad shape is rc 2 and nothing is written. For a repo with a Vercel project the
+# load runs a preflight after `== validate repo ==` and before any write
+# (bin/lib/vercel-preflight.sh): it pushes ONE empty commit, authored and
+# committed as the row HARNESS_GIT_NAME / HARNESS_GIT_EMAIL, on a scratch branch
+# harness-vercel-preflight-<epoch>-<rand4>, and waits up to
+# VERCEL_PREFLIGHT_WAIT_S (default 300 s) for a Vercel deployment
+# of that sha. None: rc 3, the REFUSED line and Vercel's own status text, and
+# nothing was written. The scratch branch is deleted in both cases. No Vercel
+# token (VERCEL_TOKEN or the Vercel CLI login) is rc 3 too. Neither a flag nor a
+# row: one `vercel preflight: skipped` line and the load goes on as before.
+# A re-run on a project that already has a vercel.conf row (e.g. the
+# `--no-bootstrap` re-run bin/box-register.sh suggests) runs the preflight
+# too: one scratch commit, one Vercel preview build and one CI run, and it
+# can stop with rc 3.
+#
 # --require-readiness <n> grades a LOCAL checkout of the repo (--repo-dir) with
 # bin/readiness-report.sh and refuses to enrol it below level n, before step 1.
 # Default 0: the gate is skipped entirely and nothing changes for any project
@@ -121,11 +139,16 @@ OBS_LIB="$(dirname "$0")/lib/onboard-stations.sh"
 [ -r "$OBS_LIB" ] || OBS_LIB="$(dirname "${HARNESS_DEPLOYMENT_FILE:-$OBS_LIB}")/onboard-stations.sh"
 # shellcheck source=bin/lib/onboard-stations.sh
 . "$OBS_LIB" || exit 1
+# The Vercel preflight (BH-10979), found the same way as the stations lib.
+VP_LIB="$(dirname "$0")/lib/vercel-preflight.sh"
+[ -r "$VP_LIB" ] || VP_LIB="$(dirname "${HARNESS_DEPLOYMENT_FILE:-$VP_LIB}")/vercel-preflight.sh"
+# shellcheck source=bin/lib/vercel-preflight.sh
+. "$VP_LIB" || exit 1
 PROJECT="" PROD="-" BOX="${HARNESS_BOX_PREFIX}small" PREFIX="" BASE="" CONTEXT_FILE="" BOOTSTRAP=1 VMAP_TICKET=0 ARCH_TICKET=0 FLY=0
 CLAUDE_AUTH="" RUNNER_LOCK="" FLY_APP=""
 QUEUE="fly/onboard-queue.conf"
 REQUIRE_READINESS=0 REPO_DIR="" TRACKER=""
-DRY_RUN=0 FIELD_ARGS=()
+DRY_RUN=0 FIELD_ARGS=() VERCEL_FLAG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --require-readiness) REQUIRE_READINESS="$2"; shift 2 ;;
@@ -150,6 +173,8 @@ while [ $# -gt 0 ]; do
                     TRACKER="$2"; shift 2 ;;
     --field)        { [ $# -ge 2 ] && [ -n "$2" ]; } || { echo "load-project: --field takes <name>=<value>; nothing was written"; exit 2; }
                     FIELD_ARGS+=("$2"); shift 2 ;;
+    --vercel)       { [ $# -ge 2 ] && [ -n "$2" ]; } || { echo "load-project: --vercel takes <teamId>/<projectId> (team_..., prj_...); nothing was written"; exit 2; }
+                    VERCEL_FLAG="$2"; shift 2 ;;
     --dry-run)      DRY_RUN=1; shift ;;
     *) echo "unknown flag $1"; exit 2 ;;
   esac
@@ -215,6 +240,13 @@ if [ -n "$TRACKER" ]; then
     || { echo "load-project: --prefix '$PREFIX' is not a $TRACKER key ($TRK_KEY_RE); nothing was written"; exit 2; }
 fi
 # <<< tracker flag
+
+# >>> vercel flag (BH-10979) -- checked before any write
+if [ -n "$VERCEL_FLAG" ] && ! [[ "$VERCEL_FLAG" =~ ^team_[A-Za-z0-9]+/prj_[A-Za-z0-9]+$ ]]; then
+  echo "load-project: --vercel takes <teamId>/<projectId> (team_..., prj_...), got '$VERCEL_FLAG'; nothing was written"
+  exit 2
+fi
+# <<< vercel flag
 
 # >>> project name length
 # The worker refuses a settings key over 64 chars (SETTING_KEY_RE,
@@ -406,10 +438,29 @@ if [ "$DRY_RUN" = 1 ]; then
     [ -z "${PF_VAL[$PF_N]:-}" ] || echo "dry-run: field $PF_N=${PF_VAL[$PF_N]}"
   done
   _pf_unset_hint "dry-run: "
+  if VP_T=$(vp_target "$PROJECT" "$VERCEL_FLAG" "${VERCEL_CONF:-$ROOT/vercel.conf}"); then
+    echo "dry-run: vercel preflight ${VP_T/ //}"
+  else
+    echo "dry-run: vercel preflight skipped (no Vercel project for $PROJECT)"
+  fi
   echo "dry-run: nothing was written"
   exit 0
 fi
 # <<< dry run
+
+# >>> vercel preflight (BH-10979) -- after the dry run, before the first write
+# One empty commit as THE row on a scratch branch; the load stops (rc 3) when
+# Vercel makes no deployment of it. tests/load-project-vercel-preflight.bh-10979-test.sh.
+if VP_T=$(vp_target "$PROJECT" "$VERCEL_FLAG" "${VERCEL_CONF:-$ROOT/vercel.conf}"); then
+  echo "== vercel preflight =="
+  read -r VP_TEAM VP_PID <<<"$VP_T"
+  VP_RC=0
+  vp_run "$SLUG" "$BASE" "$VP_TEAM" "$VP_PID" || VP_RC=$?
+  [ "$VP_RC" = 0 ] || exit "$VP_RC"
+else
+  echo "vercel preflight: skipped (no Vercel project for $PROJECT)"
+fi
+# <<< vercel preflight
 
 # >>> tracker rows (BH-7924) -- before the registry row and the prompt render
 # (which reads tracker_kind, BH-8450). The adapter row goes last.

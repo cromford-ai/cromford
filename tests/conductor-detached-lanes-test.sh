@@ -26,6 +26,7 @@
 # Run from anywhere: tests/conductor-detached-lanes-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
 # this bridge answers those reads from the GraphQL list this stub describes.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
@@ -103,32 +104,18 @@ EOF
 chmod +x "$T/fakebin/git"
 # gh: PR 21 is approved at its head and DIRTY = NEEDS_REBASE. No write verb is
 # expected anywhere in this file; one is a failure.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"auth token"*) echo faketoken ;;
-  *"pr merge"*|*"pr review"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*|*"-X DELETE"*) echo "WRITE VERB: \$*" >> "$T/gh-writes.txt"; exit 1 ;;
-  *"pr list -R $SLUG --state open"*)
-    cat <<'J'
-[{"number":21,"url":"$URL","headRefOid":"$OLD","headRefName":"ticket/TK-21","isDraft":false,"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING","state":"OPEN"}]
-J
-    ;;
-  *"pr list"*) echo "" ;;
-  *"actions/runs"*) printf 'completed|success\n' ;;
-  # The REST decision reads (BH-784). The v3.diff arm comes FIRST: it shares the
-  # pull path with the plain read and differs only by the Accept header.
-  *"v3.diff"*) restpr --diff ;;
-  # By the time mc_settle_merged reads it the PR really is merged, and REST says
-  # that as state closed + merged_at set, with the merge sha in merge_commit_sha.
-  *"api -i -X GET repos/$SLUG/pulls/21"*) restpr MERGED "$OLD" ticket/TK-21 main "" MERGEABLE CLEAN app/cromford "$NEW" "plain body" ;;
-  *"api -i -X GET repos/$SLUG/pulls/22"*) restpr MERGED "$OLD" ticket/TK-22 main "" MERGEABLE CLEAN app/cromford "$NEW" "plain body" ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"pr review"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*|*"-X DELETE"*' --log "${T}/gh-writes.txt" 'WRITE VERB: %s\n' --rc 1
+ghfake_route "$T/fakebin/gh" "*\"pr list -R ${SLUG} --state open\"*" --outn "[{\"number\":21,\"url\":\"${URL}\",\"headRefOid\":\"${OLD}\",\"headRefName\":\"ticket/TK-21\",\"isDraft\":false,\"mergeStateStatus\":\"DIRTY\",\"mergeable\":\"CONFLICTING\",\"state\":\"OPEN\"}]
+"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out ''
+ghfake_route "$T/fakebin/gh" '*"actions/runs"*' --printf 'completed|success\n'
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/21\"*" --restpr --with MERGED --with "${OLD}" --with ticket/TK-21 --with main --with '' --with MERGEABLE --with CLEAN --with app/cromford --with "${NEW}" --with 'plain body'
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/22\"*" --restpr --with MERGED --with "${OLD}" --with ticket/TK-22 --with main --with '' --with MERGEABLE --with CLEAN --with app/cromford --with "${NEW}" --with 'plain body'
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 REC="$T/h/builds/demo-os-TK-21-202609120021"
 mkdir -p "$REC"
 echo "PR_CREATED $URL" > "$REC/RESULT"
@@ -452,28 +439,17 @@ exit 0
 EOF
 chmod +x "$T/fakebin/git"
 # gh: PR 23 is DIRTY and there is NOT ONE workflow run on its head.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"auth token"*) echo faketoken ;;
-  *"pr merge"*|*"pr review"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*|*"-X DELETE"*) echo "WRITE VERB: \$*" >> "$T/gh-writes.txt"; exit 1 ;;
-  *"pr list -R $SLUG --state open"*)
-    cat <<'J'
-[{"number":23,"url":"$URL23","headRefOid":"$OLD","headRefName":"ticket/TK-23","isDraft":false,"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING","state":"OPEN","labels":[],"baseRefName":"main"}]
-J
-    ;;
-  *"pr list"*) echo "" ;;
-  *"actions/runs"*) printf '' ;;
-  # The REST decision reads (BH-784); the v3.diff arm before the plain pull arm.
-  *"v3.diff"*) restpr --diff ;;
-  *"api -i -X GET repos/$SLUG/pulls/23"*) restpr OPEN "$OLD" ticket/TK-23 main "" CONFLICTING DIRTY app/cromford "" "plain body" ;;
-  *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"auth token"*' --out faketoken
+ghfake_route "$T/fakebin/gh" '*"pr merge"*|*"pr review"*|*"-X PATCH"*|*"-X POST"*|*"-X PUT"*|*"-X DELETE"*' --log "${T}/gh-writes.txt" 'WRITE VERB: %s\n' --rc 1
+ghfake_route "$T/fakebin/gh" "*\"pr list -R ${SLUG} --state open\"*" --outn "[{\"number\":23,\"url\":\"${URL23}\",\"headRefOid\":\"${OLD}\",\"headRefName\":\"ticket/TK-23\",\"isDraft\":false,\"mergeStateStatus\":\"DIRTY\",\"mergeable\":\"CONFLICTING\",\"state\":\"OPEN\",\"labels\":[],\"baseRefName\":\"main\"}]
+"
+ghfake_route "$T/fakebin/gh" '*"pr list"*' --out ''
+ghfake_route "$T/fakebin/gh" '*"actions/runs"*' --printf ''
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff
+ghfake_route "$T/fakebin/gh" "*\"api -i -X GET repos/${SLUG}/pulls/23\"*" --restpr --with OPEN --with "${OLD}" --with ticket/TK-23 --with main --with '' --with CONFLICTING --with DIRTY --with app/cromford --with '' --with 'plain body'
+ghfake_route "$T/fakebin/gh" '*"api rate_limit"*' --out '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}'
+ghfake_route "$T/fakebin/gh" '*' --out ''
 rm -f "$T/h/state/merge-conductor/rebase"/*.json "$T/pushed23"
 RBJ23=$(mc_rb_file "$SLUG" 23 "$OLD")
 tick

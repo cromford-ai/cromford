@@ -52,7 +52,7 @@ want_row exit-only 24 convert canned
 want_row api-guard 15 convert canned
 want_row subject 8 keep subject
 want_row cmdsubst 8 keep cmdsubst
-want_row helper 8 keep helper:restpr
+want_row helper 8 keep helper:fx_emit
 want_row runtime-var 8 keep runtime-var
 want_row loop 8 keep control-flow
 want_row after-esac 8 keep after-esac
@@ -155,7 +155,7 @@ OUT=$(codemod report --root "$R"); RC=$?
 [ "$RC" = 0 ] && grep -qx 'suites with an inline gh fake: 3 -> 1' <<<"$OUT" && ok || bad "report-counts: want '3 -> 1' rc 0, got rc $RC: $OUT"
 grep -qx 'converted (batch files): 2' <<<"$OUT" && ok || bad "report-counts: want 2 converted, got: $OUT"
 [ "$(grep -c '^TEST-CHANGE: tests/' <<<"$OUT")" = 2 ] && ok || bad "report-counts: want 2 TEST-CHANGE lines, got: $OUT"
-grep -qP '^  helper:restpr\t1$' <<<"$OUT" && ok || bad "report-counts: want the keep reason helper:restpr 1, got: $OUT"
+grep -qP '^  helper:fx_emit\t1$' <<<"$OUT" && ok || bad "report-counts: want the keep reason helper:fx_emit 1, got: $OUT"
 # A batch file that names a suite still holding a fake is refused.
 printf 'tests/helper.sh\n' > "$R/config/gh-fake.d/y.txt"
 codemod report --root "$R" > /dev/null 2>&1; RC=$?

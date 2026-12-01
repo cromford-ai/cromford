@@ -114,6 +114,15 @@ sp_render execute SP_PROMPT_EXECUTE || {
 # row of this build fp carries a checkpoint) starts from the brief, never from
 # a fresh execute of the plan. No ledger or no checkpoint: the prompt above.
 ECB_START_CHECKPOINT=""
+# BH-11155: the execute ledger key is the TICKET and its plan, not the build fp
+# (which holds the origin/main sha and is empty when the thread signal is
+# missing). A rebuild of the same plan meets the same row: the attempt cap and
+# the checkpoint of the build before it. No plan.md: empty, the build fp path.
+EXEC_CALL_FP=""
+if [ -s "$BUILD/plan.md" ] && [ -n "${KEY:-}" ]; then
+  EXEC_CALL_FP="$KEY:x$(sha256sum < "$BUILD/plan.md" | cut -c1-16)"
+  echo "$(STAMP) [$PROJECT/$KEY] EXECUTE ledger key $EXEC_CALL_FP (ticket + plan hash)" >> "$BUILD/pipeline.log"
+fi
 if command -v ecb_start_prompt >/dev/null 2>&1 && ecb_start_prompt SP_PROMPT_EXECUTE; then
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume: the ledger row carries checkpoint ${ECB_START_CHECKPOINT:-?} — the session starts from checkpoint-brief.md, not from the plan" >> "$BUILD/pipeline.log"
 fi
@@ -166,7 +175,7 @@ while command -v ecb_write >/dev/null 2>&1; do
   fi
   EX_CK=$(ecb_checkpoint_text "$BUILD" "$BRANCH")
   if [ -n "$EX_PARK" ]; then
-    EX_ATT=$EX_CALLS; EX_FP=${BUILD_CALL_FP:--}
+    EX_ATT=$EX_CALLS; EX_FP=${EXEC_CALL_FP:-${BUILD_CALL_FP:--}}
     for EX_F in $EX_L1; do
       case "$EX_F" in
         attempts=[0-9]*) EX_ATT=${EX_F#attempts=} ;;
@@ -174,13 +183,13 @@ while command -v ecb_write >/dev/null 2>&1; do
         fp=?*) EX_FP=${EX_F#fp=} ;;
       esac
     done
-    [ -n "${BUILD_CALL_FP:-}" ] && ecb_park "$PROJECT" "$BUILD_CALL_FP" "$EX_CK"
+    [ -n "${EXEC_CALL_FP:-${BUILD_CALL_FP:-}}" ] && ecb_park "$PROJECT" "${EXEC_CALL_FP:-$BUILD_CALL_FP}" "$EX_CK"
     echo "$(STAMP) [$PROJECT/$KEY] EXECUTE parked: $EX_PARK — checkpoint $EX_CK" >> "$BUILD/pipeline.log"
     RESULT "EXECUTE_EMPTY parked: attempts=$EX_ATT fp=$EX_FP checkpoint=${EX_CK%% *}"
     exit 3
   fi
   ecb_write "$BUILD" "$BRANCH" "$BASE" || break
-  [ -n "${BUILD_CALL_FP:-}" ] && ecb_record "$PROJECT" "$BUILD_CALL_FP" "$EX_CK"
+  [ -n "${EXEC_CALL_FP:-${BUILD_CALL_FP:-}}" ] && ecb_record "$PROJECT" "${EXEC_CALL_FP:-$BUILD_CALL_FP}" "$EX_CK"
   ecb_render_resume SP_PROMPT_RESUME "$BUILD" || {
     echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume: no execute-resume prompt on $(hostname) — no relaunch" >> "$BUILD/pipeline.log"
     break; }

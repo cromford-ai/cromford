@@ -1,0 +1,8 @@
+{
+  "env": "BR_VERIFY_TYPECHECK_SCRIPTS",
+  "type": "string",
+  "default": "typecheck:ci typecheck",
+  "required": false,
+  "read_in": "bin/blocked-resolver.d/bh-11149-verify-prep.sh",
+  "note": "BH-11149. The package.json scripts a fix round's verify may run as its typecheck step, in order: the first one the round tree declares runs (and the BH-9437 main baseline runs the same one). typecheck:ci first, because that is what CI runs; project-6's plain typecheck runs out of heap. Each word must match ^[A-Za-z0-9:_.-]+$; a list with any other word is replaced by the default and logged. A tree with none of them records TYPECHECK_EXIT: no-typecheck-script."
+}

@@ -22,7 +22,7 @@
 # has thought about is how an agent ladder turns into a loop. Until it is added,
 # that park still pages through the conductor exactly as it does today.
 # ---------------------------------------------------------------------------
-# br_ladder_class <reason> -> rebase-conflict|ci-red|review-blocked|orphaned-parent|prequeue-red|""
+# br_ladder_class <reason> -> rebase-conflict|ci-red|review-blocked|orphaned-parent|prequeue-red|merged-tree-red|""
 #   The three park classes that are about a BRANCH somebody can still fix. They
 #   are what the rung ladder applies to; everything else (a dead pool machine, a
 #   malformed plan, a BUILD_DEAD record) has no branch to fix and keeps going
@@ -48,6 +48,11 @@
 #   `prequeue-red` (BH-4549) is NOT ci-red: the pre-queue gate parks a head
 #   whose suites fail merged onto current main, and that head is GREEN on its
 #   own PR CI, so the ci-red supersede guard would decline it green-at-head.
+#   `merged-tree-red` (BH-11225 slice 3) is its sibling for a queue ejection
+#   whose reason names a failing suite (tests/<x>.sh): the PR's own checks are
+#   green and the merged tree (PR head + main) fails that suite. Its rung is
+#   the fix round with the merged-tree brief (bin/blocked-resolver.d/
+#   bh-11225-merged-tree-red.sh), which serves prequeue-red too.
 br_ladder_class() {
   case "${1:-}" in
     conflict-unresolvable|rebase-gate-red)      echo rebase-conflict ;;
@@ -56,6 +61,7 @@ br_ladder_class() {
     orphaned-child)                             echo orphaned-parent ;;
     stale-replan)                               echo stale-replan ;;
     prequeue-red)                               echo prequeue-red ;;
+    merged-tree-red)                            echo merged-tree-red ;;
     *)                                          echo "" ;;
   esac
 }
@@ -67,9 +73,10 @@ br_ladder_class() {
 #   branch carrying an abandoned parent's commits (orphaned-parent: merging main
 #   does not take them out). Both start at the fix round. So does prequeue-red:
 #   the gate already ran this exact head merged onto main, so a main merge plus
-#   a CI re-run answers nothing.
+#   a CI re-run answers nothing. So does merged-tree-red, for the same reason:
+#   the merge queue already ran this head merged onto main.
 br_skips_mechanical() {
-  case "${1:-}" in review-blocked|orphaned-parent|prequeue-red) return 0 ;; esac
+  case "${1:-}" in review-blocked|orphaned-parent|prequeue-red|merged-tree-red) return 0 ;; esac
   return 1
 }
 
@@ -264,6 +271,12 @@ br_reason_of() {
     # — …` (tracer) or `prequeue-red: <suites> (reproduced alone on <base12>,
     # batch #n)` (batch-solo). The fix round re-reads the suites and the sha.
     prequeue-red*)               echo prequeue-red ;;
+    # BH-11225 slice 3: a queue ejection that names a failing suite
+    # (`queue-ejected — tests/x.sh failed in draft #n ...`). After the
+    # queue-ejected-twice arm above, so a second ejection keeps its ci-red
+    # ladder. An ejection that names no tests/*.sh suite (a conflict, a bare
+    # `push a fix`) still answers "" and stays with the conductor.
+    queue-ejected*tests/*.sh*)   echo merged-tree-red ;;
     # A LOSER OF A CONTESTED PATH IS NOT THE LADDER'S (BH-579). Another ticket
     # won the path this PR conflicts on and holds it; this lane answers the hold
     # itself (br_one's loser skip) and the conductor gets the row back when the

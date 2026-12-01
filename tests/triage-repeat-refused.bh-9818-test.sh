@@ -369,6 +369,36 @@ v2_stubs_safe() {
     if declare -F call_guard_rung_ok >/dev/null; then call_guard_rung_ok || exit 1; fi
     exit 0 )
 }
+# v2_bh11155_drop: stdin = the call-guard diff lines; stdout = the same lines
+# minus the owner-approved BH-11155 lines (TEST-CHANGE, the operator 2026-12-01, #11183).
+# Exact text only, indentation included. The ran-rung pair passes only whole
+# (main's removed line AND the added line with its `;;` moved down); the
+# refusal-row line passes alone, once. Anything else is printed for v2_rest.
+V2_BH11155_M='    *) ANY_RAN=1; LAST_RAN_RC="$RC"; CG_RAN_RUNNERS="${CG_RAN_RUNNERS:+$CG_RAN_RUNNERS }$runner" ;;'
+V2_BH11155_P='    *) ANY_RAN=1; LAST_RAN_RC="$RC"; CG_RAN_RUNNERS="${CG_RAN_RUNNERS:+$CG_RAN_RUNNERS }$runner"'
+V2_BH11155_ROW='      AGENT_CALL_TICKET="${ROW_TICKET:-}" AGENT_CALL_PR="${ROW_PR:-}" CG_FP="${ROW_FP:-}" \'
+v2_bh11155_drop() {
+  local line n=0 i has_m=0 has_p=0 drop_m=0 drop_p=0 drop_row=0
+  local -a ls
+  while IFS= read -r line; do ls[n]="$line"; n=$((n+1)); done
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    [ "${ls[i]}" = "-$V2_BH11155_M" ] && has_m=1
+    [ "${ls[i]}" = "+$V2_BH11155_P" ] && has_p=1
+    i=$((i+1))
+  done
+  [ "$has_m" = 1 ] && [ "$has_p" = 1 ] && { drop_m=1; drop_p=1; }
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    line="${ls[i]}"
+    if [ "$drop_m" = 1 ] && [ "$line" = "-$V2_BH11155_M" ]; then drop_m=0
+    elif [ "$drop_p" = 1 ] && [ "$line" = "+$V2_BH11155_P" ]; then drop_p=0
+    elif [ "$drop_row" = 0 ] && [ "$line" = "+$V2_BH11155_ROW" ]; then drop_row=1
+    else printf '%s\n' "$line"
+    fi
+    i=$((i+1))
+  done
+}
 [ ! -s "$T/calls/vendor" ] && ok || bad "(V1) 0 vendor calls: [$(cat "$T/calls/vendor")]"
 if git -C "$DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
   # The limit lives in bin/lib/call-guard.sh; bin/agent-call.sh only sources
@@ -386,8 +416,16 @@ if git -C "$DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
   # call_guard_precall rc 0 with CG_STATE=off, call_guard_rung_ok rc 0. Any
   # other changed call-guard line, or a stub that refuses or sets another
   # state, still fails V2. V3 proves the rule both ways on fixtures.
+  #
+  # A SECOND owner-approved exception (TEST-CHANGE, the operator 2026-12-01, BH-11155
+  # #11183): the failover cost cap. Exactly two agent-call.sh lines that name
+  # CG_ may change: the ran-rung `*)` arm keeps its text and moves its `;;` to
+  # a new line (FIRST_RAN_RUNNER is set under it; CG_RAN_RUNNERS is unchanged),
+  # and the fcc_gate refusal row passes CG_FP="${ROW_FP:-}" to
+  # llm_gate_refused_row. v2_bh11155_drop removes only those exact lines (the
+  # pair only whole); any other call-guard edit still fails. V4 proves it.
   v2_cg_lines=$(git -C "$DIR" diff -U0 origin/main -- bin/agent-call.sh 2>/dev/null \
-                | grep -E '^[-+][^-+]' | grep -iE 'call[-_ ]?guard|CG_[A-Z]')
+                | grep -E '^[-+][^-+]' | grep -iE 'call[-_ ]?guard|CG_[A-Z]' | v2_bh11155_drop)
   v2_left=$(printf '%s\n' "$v2_cg_lines" | v2_rest)
   v2_new=$(printf '%s\n' "$v2_cg_lines" | sed -n 's/^+//p')
   [ -z "$(git -C "$DIR" diff origin/main -- bin/lib/call-guard.sh 2>/dev/null)" ] \
@@ -420,6 +458,28 @@ v3_case extra-stmt   fail "-$v3_m1" "+${v3_p1/CG_STATE=off;/CG_STATE=off; rm -f 
 v3_case other-line   fail "-. \"\$H/bin/lib/call-guard.sh\"" "+: call-guard sourced"
 v3_case finish-stub  fail "-command -v call_guard_finish >/dev/null 2>&1 || call_guard_finish() { return 0; }" "+command -v call_guard_finish >/dev/null 2>&1 || call_guard_finish() { _ac_gate_missing call-guard.sh; return 0; }"
 v3_case added-only   fail "+$v3_p1"
+
+# V4: the BH-11155 exception on fixtures, both ways (through the same
+# v2_bh11155_drop | v2_rest | v2_stubs_safe path V2 uses).
+v4_case() { # v4_case <name> <want: pass|fail> <diff lines…>
+  local name="$1" want="$2" lines left new got=fail
+  shift 2
+  lines=$(printf '%s\n' "$@" | v2_bh11155_drop)
+  left=$(printf '%s\n' "$lines" | v2_rest)
+  new=$(printf '%s\n' "$lines" | sed -n 's/^+//p')
+  [ -z "$left" ] && v2_stubs_safe "$new" && got=pass
+  [ "$got" = "$want" ] && ok || bad "(V4 $name) want $want, got $got [left: $left]"
+}
+v4_case pr-change      pass "+$V2_BH11155_ROW" "-$V2_BH11155_M" "+$V2_BH11155_P"
+v4_case with-bh10661   pass "+$V2_BH11155_ROW" "-$V2_BH11155_M" "+$V2_BH11155_P" "-$v3_m1" "+$v3_p1"
+v4_case pair-no-minus  fail "+$V2_BH11155_P"
+v4_case pair-no-plus   fail "-$V2_BH11155_M"
+v4_case ran-arm-edit   fail "-$V2_BH11155_M" "+${V2_BH11155_P/CG_RAN_RUNNERS=\"/CG_RAN_RUNNERS=\"x }"
+v4_case ran-arm-drop   fail "-$V2_BH11155_M" "+    *) ANY_RAN=1; LAST_RAN_RC=\"\$RC\" ;;"
+v4_case row-other-fp   fail "+${V2_BH11155_ROW/ROW_FP/OTHER_FP}"
+v4_case row-twice      fail "+$V2_BH11155_ROW" "+$V2_BH11155_ROW"
+v4_case row-indent     fail "+  ${V2_BH11155_ROW}"
+v4_case cg-state-set   fail "+$V2_BH11155_ROW" "-$V2_BH11155_M" "+$V2_BH11155_P" "+    CG_STATE=off"
 
 echo "triage-repeat-refused.bh-9818: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

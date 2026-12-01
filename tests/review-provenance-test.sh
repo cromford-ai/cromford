@@ -30,6 +30,7 @@
 # Run from anywhere: tests/review-provenance-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -224,24 +225,14 @@ esac
 exit 0
 EOF
 chmod +x "$H/bin/agent-call.sh"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-# mc_rereview reads the diff and the PR body through REST now (BH-784): one
-# gh api -i -X GET on the pull, judged on its HTTP status line, so restpr prints
-# a whole response. The diff shares that path and is told apart by its Accept
-# header, which is why it is matched FIRST. Every WRITE verb still lands in the
-# comment sink, which the test asserts stays EMPTY.
-case "$*" in
-  *"v3.diff"*) restpr --diff '--- a/x.ts
+ghfake_install "$T/fakebin/gh" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"v3.diff"*' --restpr --with --diff --with '--- a/x.ts
 +++ b/x.ts
 +const a = 1;
-' ;;
-  *"api -i -X GET repos/example-org/demo-os/pulls/1621"*) restpr OPEN newsha ticket/x main "" MERGEABLE CLEAN operator "" 'a PR body' ;;
-  *"pr comment"*|*"api -i -X POST repos/"*"/comments"*) echo "$*" >> "$FAKE_GH_COMMENTS" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+'
+ghfake_route "$T/fakebin/gh" '*"api -i -X GET repos/example-org/demo-os/pulls/1621"*' --restpr --with OPEN --with newsha --with ticket/x --with main --with '' --with MERGEABLE --with CLEAN --with operator --with '' --with 'a PR body'
+ghfake_route "$T/fakebin/gh" '*"pr comment"*|*"api -i -X POST repos/"*"/comments"*' --log '${FAKE_GH_COMMENTS}' '%s\n'
+ghfake_route "$T/fakebin/gh" '*'
 export FAKE_GH_COMMENTS="$T/comments.txt"; : > "$FAKE_GH_COMMENTS"
 URL=https://github.com/example-org/demo-os/pull/1621
 rr() { FAKE_LANE="$1" mc_rereview example-org/demo-os 1621 demo-os "$URL" oldsha newsha "" "$T/rr.out"; }

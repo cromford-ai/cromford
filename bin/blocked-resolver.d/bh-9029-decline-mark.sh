@@ -93,6 +93,7 @@ bdm_skip() {
   if [ "$mr" != "$reason" ]; then bdm_clear "$p" "$rkey" "$reason" "$ck" "the reason changed ($mr -> $reason)"; return 1; fi
   if [ "$ml" != "$lad" ]; then bdm_clear "$p" "$rkey" "$reason" "$ck" "the ladder moved ($ml -> $lad)"; return 1; fi
   if [ "$noop" = 1 ]; then bdm_clear "$p" "$rkey" "$reason" "$ck" "the head is frozen in noop_heads (${mh:0:12}), so a BLOCK there no longer keeps the PR"; return 1; fi
+  if command -v brct_cap_spent_on >/dev/null 2>&1 && brct_cap_spent_on "$p" "$st" "$reason" "$mh"; then bdm_clear "$p" "$rkey" "$reason" "$ck" "the review fix rounds are spent on ${mh:0:12} (BH-11149), so a BLOCK there no longer keeps the PR"; return 1; fi
   slug=$(br_slug_of_url "$url") || return 1
   num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 1
   cur=$(br_pr_field "$url" '.head.sha' "pr head (decline mark)"); rc=$?

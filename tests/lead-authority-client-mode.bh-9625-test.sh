@@ -22,6 +22,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-authority-client-mode.bh-9625-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -127,15 +128,10 @@ scratch_install_closure bin/lead-verdict.sh "$H" >/dev/null || exit 1
 scratch_install_closure bin/jobs-client.sh "$H" >/dev/null || exit 1
 cp "$DIR/catalog/lead-protected-paths.seed.tsv" "$H/catalog/"
 cp "$DIR/tests/lib/rest-emit.sh" "$FB/restpr"; chmod +x "$FB/restpr"
-cat > "$FB/gh" <<GH
-#!/bin/bash
-case "\$*" in
-  *"api -i -X GET repos/"*"/pulls/"[0-9]*) restpr OPEN "$HEAD" ;;
-  *"api -i -X POST repos/"*"/statuses/"*) restpr --raw 201 '{"id":1}' ;;
-  *) echo "" ;;
-esac
-exit 0
-GH
+ghfake_install "$FB/gh" --then-rc 0
+ghfake_route "$FB/gh" '*"api -i -X GET repos/"*"/pulls/"[0-9]*' --restpr --with OPEN --with "${HEAD}"
+ghfake_route "$FB/gh" '*"api -i -X POST repos/"*"/statuses/"*' --restpr --with --raw --with 201 --with '{"id":1}'
+ghfake_route "$FB/gh" '*' --out ''
 cat > "$FB/curl" <<CURL
 #!/bin/bash
 m=GET; body=""; url=""; prev=""

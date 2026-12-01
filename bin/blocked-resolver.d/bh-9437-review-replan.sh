@@ -104,10 +104,12 @@ $hist"
       || say "$p/$rkey [$reason]: review_replans could not be written to $(br_file "$p" "$ck") — the carried note is the floor (BH-9437)"
     br_record "$p" "$ck" review-replan "$reason" "re-plan $((used + 1)) of $max enqueued (job $(printf '%s' "$st" | jq -r '(.rebuild_jobs // [])[-1].id // "?"' 2>/dev/null)) with the ALWAYS-BLOCK finding and $(printf '%s\n' "$hist" | grep -c .) fix-round row(s) of ${url:--}" "" "$url"
     say "$p/$rkey [$reason]: an ALWAYS-BLOCK finding outlasted the fix rounds — re-plan $((used + 1)) of $max enqueued with the finding and the round history (BH-9437)"
+    command -v brct_queued >/dev/null 2>&1 && brct_queued "$p" "$ck" "$tkey" "$url" "$head" "$(printf '%s' "$st" | jq -r '(.rebuild_jobs // [])[-1].id // "?"' 2>/dev/null)" "$reason"   # BH-11149: the PR is told the job key
   elif [ "$(printf '%s' "$st" | jq -r '.outcome // ""' 2>/dev/null)" = ABANDONED ]; then
     say "$p/$rkey [$reason]: review re-plan not bought — the rebuild ladder of this ticket is spent and the rebuild rung abandoned it (BH-9437)"
   else
     say "$p/$rkey [$reason]: review re-plan not bought this tick (the rebuild rung held or deferred it) — the note stays, nothing counted, retried next tick (BH-9437)"
+    command -v brct_held >/dev/null 2>&1 && brct_held "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$head"   # BH-11149: a held re-plan gets a comment, then a terminal
   fi
   return 0
 }
