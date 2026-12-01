@@ -146,8 +146,9 @@ WANT_ROW=$(printf '%s\n' \
   "$(printf 'bin/merge-conductor.sh\tbin/render-split.sh --write')" \
   "$(printf 'bin/pipeline-health.sh\tbin/render-split.sh --write')" \
   "$(printf 'prompts/build-discipline.md\tbin/render-split.sh --write')" \
-  "$(printf 'prompts/plan-contract.md\tbin/render-split.sh --write')")
-#    …and of the last eleven rows nine are still COMMITTED. rules/CLAUDE.md
+  "$(printf 'prompts/plan-contract.md\tbin/render-split.sh --write')" \
+  "$(printf 'bin/lib/mc/classify.sh\tbin/render-split.sh --write')")
+#    …and of the last twelve rows ten are still COMMITTED. rules/CLAUDE.md
 #    (BH-1336): five scripts copy it verbatim onto every box, so it cannot leave
 #    git yet, which is exactly why a train must regenerate it rather than hand
 #    merge two siblings' renders. docs/PR-OWNERSHIP.md (BH-5235.2) is linked by
@@ -165,6 +166,8 @@ WANT_ROW=$(printf '%s\n' \
 #    config/pipeline-health.d/, by the same command.
 #    prompts/build-discipline.md and prompts/plan-contract.md (BH-10696) are
 #    the committed renders of their .d/ dirs of md fragments, same command.
+#    bin/lib/mc/classify.sh (BH-10648 C1) is the committed render of
+#    config/mc-classify.d/, by the same command.
 if [ "$REGEN_TABLE" = "$WANT_ROW" ]; then ok
 else bad "GT-2: regen_table must print exactly the declared rows. Got:
 $(printf '%s' "$REGEN_TABLE" | cat -A)"; fi

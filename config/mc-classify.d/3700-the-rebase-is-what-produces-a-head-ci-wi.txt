@@ -1,0 +1,61 @@
+  # The rebase is what produces a head CI will build, so CI has nothing to say
+  # about a head that conflicts. It runs ahead of the no-verdict branch too:
+  # a DIRTY head with no verdict used to answer `WAIT_REVIEW`, and nothing in
+  # the harness reviews a WAIT_REVIEW row — rebase first, and the fresh
+  # head-bound review is bought on the head the rebase pushes, which is the
+  # head that can actually merge.
+  #
+  # It sits BELOW the drift branch, not above it: a head nobody has reviewed is
+  # HEAD_MOVED whether or not it conflicts, because the re-review is what binds
+  # an approval to the sha that carries it, and a rebase only moves the head
+  # again. BH-491 hoisted this test to the top of the classifier to beat the
+  # provenance hold and took the drift branch with it (2026-09-16).
+  #
+  # The red-twice park is unchanged for every PR that is not DIRTY. A DIRTY PR
+  # skips it on purpose: the red it collected is a red about a tree nobody can
+  # merge, and the pushed head gets its own CI and its own strikes.
+  if [ "$ms" = DIRTY ] || [ "$mg" = CONFLICTING ]; then
+    # BH-491: a DIRTY head under a non-primary provenance names the hold the
+    # guard above let it through, so the operator reads WHY it is rebasing
+    # rather than parked.
+    if mc_prov_held "$prov" && [ "${MC_PROV_CLEARED:-0}" != 1 ]; then
+      printf 'NEEDS_REBASE\tdirty-under-provenance'
+    else
+      printf 'NEEDS_REBASE\tmergeState %s' "$ms"
+    fi
+    return
+  fi
+  # NO VERDICT BOUND TO THIS HEAD (2026-09-14, project-5 #586/#611). WAIT_REVIEW
+  # here was a dead end: nothing in the harness reviews a WAIT_REVIEW row, so a
+  # PR whose reviewed sha is absent, or equals the head while the verdict is
+  # empty (an old BLOCK cleared by a migration apply, a resolver hand-off that
+  # set no verdict), sat there forever. It is the SAME fact the drift branch
+  # above acts on — nobody has adjudicated the code sitting here — so it gets
+  # the same answer: the detached head-bound review (mc_rereview_spawn), still
+  # behind the tick's CI-green debounce and still one review per (PR, head).
+  #
+  # FIRST SIGHT IS NOT A DRIFT (BH-9438). MC_NV_GRACE=1 is the caller's
+  # mc_nvg_in_grace (bin/merge-conductor.d/bh-9438-noverdict-grace.sh): no review
+  # ever bound to this head, and the conductor first saw it less than
+  # MC_NOVERDICT_GRACE_S ago, so the builder's own verdict may still bind. Same
+  # state, its own reason; headbound_review buys nothing inside the window.
+  if [ "$v" != APPROVE ]; then
+    if [ "${MC_NV_GRACE:-0}" = 1 ] && { [ -z "$rev" ] || [ "$rev" = - ]; }; then
+      printf 'HEAD_MOVED\tno verdict yet on head %s — first-verdict grace, %ss left; no review bought' "${head:0:8}" "${MC_NVG_LEFT:-?}"; return
+    fi
+    printf 'HEAD_MOVED\tno verdict bound to head %s — fresh detached review' "${head:0:8}"; return
+  fi
+  case "$ci" in
+    # A HEAD WHOSE LATEST RUNS WERE KILLED IS NOT A HEAD WITH NOTHING ON IT
+    # (BH-636). `checks none` sends a reader to "CI has not started"; what has
+    # actually happened is that every run there was cancelled or timed out, and
+    # the tick has bought (or spent) its one rerun. MC_CI_FLAKE is a NAMED
+    # variable for the reason MC_RED_RUNG and MC_INQUEUE are: it is not a word
+    # gh's fields produce, it is a second read only the caller can make.
+    pending|none)
+      if [ "$ci" = none ] && [ "${MC_CI_FLAKE:-0}" = 1 ]; then
+        # BH-3775: the check dies at its timeout-minutes on this repo, so no
+        # rerun was bought and the repo page owns it (bin/lib/mc-ci-timeout-budget.sh).
+        [ "${MC_CI_TIMEOUT_FIRING:-0}" = 1 ] && { printf 'WAIT_CI\tchecks timeout budget — "%s" dies at its %s-min limit (CI_TIMEOUT_BUDGET; no rerun)' "${MC_CI_TIMEOUT_CHECK:-}" "${MC_CI_TIMEOUT_T:-}"; return; }
+        printf 'WAIT_CI\tchecks flake (cancelled/timed_out latest run — not a verdict; rung %s)' "${MC_FLAKE_RUNG:-0}"; return; fi
+      printf 'WAIT_CI\tchecks %s' "$ci"; return ;;

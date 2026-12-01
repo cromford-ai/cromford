@@ -54,7 +54,7 @@ mc_bv_code() {
   local slug="$1" num="$2" raw body pd
   [ -n "$slug" ] && [ -n "$num" ] || return 1
   command -v gh_rest_issue_comments >/dev/null 2>&1 && command -v mc_mergify_payload_dequeue >/dev/null 2>&1 || return 1
-  mc_rest_var raw gh_rest_issue_comments "$slug" "$num" 1000 || return 1
+  mc_rest_var raw mc_issue_comments_read "$slug" "$num" 1000 || return 1
   [ -n "$raw" ] || return 1
   raw=$(jq -r '.[]? | select((.user.login // "") == "mergify[bot]") | ((.body // "") | gsub("[\r\n]+"; "\u0001"))' <<<"$raw" 2>/dev/null) || return 1
   body=$(printf '%s\n' "$raw" | tail -n 1 | tr '\001' '\n')

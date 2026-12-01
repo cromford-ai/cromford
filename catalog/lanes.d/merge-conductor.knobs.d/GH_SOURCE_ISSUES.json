@@ -1,0 +1,9 @@
+{
+  "env": "GH_SOURCE_ISSUES",
+  "read_in": "bin/merge-conductor.d/bh-11117-issue-record.sh",
+  "type": "string",
+  "default": "record",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11117 (slice 2c of BH-10199): settings row lane.merge-conductor.gh_source_issues. Where the conductor reads a PR's comment list (the Mergify dequeue reason and conflict, the culprit read, the batch-victim code, the failed-batch record, the migration-hold reads, the batch-impact member read): mc_issue_comments, on irr_list_comments (bin/lib/issue-record-list.sh), cap 1000. off = GitHub only (gh_rest_issue_comments, today's reads); shadow = the issue record and GitHub, the conductor acts on GitHub, logs one PRR_SHADOW line (key <repo>#<n>@comments:1000) in logs/prr-shadow.log when they differ, and writes GitHub's answer back into the record (never an answer at the 1000 cap); record (default; the operator 2026-11-30: ship optimizations on, revert = this settings row set to off or shadow) = the issue record, 0 GitHub calls on a hit, and a miss reads GitHub, logs PRR_MISS and writes the answer back. Any other value is shadow plus one PRR_STEP line. The lane's GH_SOURCE step off (row lane.merge-conductor.gh_source) makes this off too. The block-gate thread read (html_url), the events read and the closer read stay on GitHub. Count shadow differences, when the row is shadow, with grep -c 'PRR_SHADOW lane=merge-conductor key=.*@comments' logs/prr-shadow.log."
+}

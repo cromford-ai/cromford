@@ -1,0 +1,63 @@
+    # Already applied to this head, and no BLOCK time is left to compare: the
+    # job gc'd and the park released. A later BLOCK row replaces the MERGE as
+    # `standing` and was refused above; a later re-review writes a job file.
+    if ! mc_attempt_has "hvoverride $key $head" 2>/dev/null; then
+      mc_log "$key human verdict #$id ($v) stands on ${head:0:8}, but the time of our BLOCK of it is unknowable (no job file, no park record for this head) — not overridden"
+      return 1
+    fi
+  else
+    [ -n "$at" ] && [ "$at" != - ] || return 1
+    atsec=$(date -u -d "$at" +%s 2>/dev/null) || return 1
+    case "$atsec" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$atsec" -gt "$bt" ] || return 1
+  fi
+  [ "$src" = lead ] || return 0
+  command -v la_decide >/dev/null 2>&1 || return 1
+  rc=0; la_decide "${key%#*}" "${key##*#}" "$head" lead || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    2) mc_log "$key lead verdict #$id ($v) on ${head:0:8}: lead authority undecidable ($LA_REASON) — held, not overridden"; return 2 ;;
+    *) mc_log "$key lead verdict #$id ($v) on ${head:0:8} is advisory ($LA_REASON) — a human verdict is required, not overridden"; return 1 ;;
+  esac
+}
+
+# --- ...AND A PARK ON SILENCE RECORDS ITS SHA TOO (BH-1019) ------------------
+# The same shape as mc_hb_refuse above, for the other way this lane stops: a
+# `no-verdict` park, where nothing answered at all. The park is real and the
+# resolver owns it — but `head != reviewed` is STILL TRUE the moment it lands,
+# so the drift branch of mc_classify re-derived the row to HEAD_MOVED on the
+# very next tick and the arm armed the spawn again, on a head nobody had
+# touched. cromford#818 is that loop written out: eight spawns, five paid
+# reads, one PR, no push in between.
+#
+# So the park records the sha it parked ON, and the reconciliation asks for a
+# DIFFERENT one. A push is a new head, carries no record, and buys its read
+# exactly as it does today — which is the whole distinction the loop was
+# missing.
+#
+# AND IT RECORDS THE LANE-HEALTH EPOCH WITH IT (BH-1019 review, BLOCK 1). Keyed
+# on (PR, head) alone, a push was the ONLY release event this park had — so an
+# outage would park every moved head on the box and nothing would re-read one
+# when the quota window reset. Keyed on (PR, head, epoch), the park is released
+# by the other event too: the lane coming back. That gives exactly ONE re-arm
+# per lane recovery, followed by a fresh read cap, and it is the event the docs
+# have always claimed. Rows written before this change carry no epoch, match no
+# current one, and so re-arm once — bounded, and then bound to sha and epoch.
+#
+# Nothing here is timed. The two events are a commit and a Claude answer.
+# mc_hb_parked <key> <head> <epoch> -> rc 0 when the re-review lane has already
+#   parked this exact head, under this lane-health epoch, for want of a verdict.
+mc_hb_parked() { mc_attempt_has "hbpark $1 $2 ${3:-0}" 2>/dev/null; }
+# mc_hb_park <key> <head> <epoch> — record that it has. Idempotent, append-only.
+mc_hb_park() {
+  mc_hb_parked "$1" "$2" "${3:-0}" || mc_attempt_put "hbpark $1 $2 ${3:-0}"
+  return 0
+}
+
+# --- The provenance hold, and what ends it (2026-09-14) ----------------------
+# project-5 #864: `HEAD_MOVED -> BLOCKED_HUMAN reason=provenance` at 20:25:41Z,
+# the detached re-review of that very head came back APPROVE at 20:34:21Z, and
+# nothing read it — the done-job handling lived only in the HEAD_MOVED arm, and
+# the row was not in HEAD_MOVED any more. The orchestrator merged it by hand at
+# 20:45Z. #867 was the same, #865 and #866 were still sitting in it.
+#

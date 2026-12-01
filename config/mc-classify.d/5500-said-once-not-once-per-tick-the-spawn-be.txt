@@ -1,0 +1,74 @@
+              # SAID ONCE, not once per tick: the spawn below can still be
+              # refused by a running job, the daily cap or the budget, and this
+              # line must not become the every-five-minutes noise it replaces.
+              # Recorded BEFORE the spawn so a refusal keeps the record and only
+              # retries the spawn.
+              if ! mc_attempt_has "rrnoci $key $head" 2>/dev/null; then
+                mc_attempt_put "rrnoci $key $head"
+                mc_log "$key re-review bought WITHOUT CI on ${head:0:8} — every run was cancelled/timed_out, the flake ladder's one rerun ended the same way; the verdict comment will say so"
+              fi
+            else
+              mc_log "$key re-review deferred — ci=flake on ${head:0:8} (cancelled/timed_out; the flake ladder re-runs it once)"
+              return 0
+            fi
+          else
+            ci_absent_kick "$key" "$slug" "$num" "$url" "$head" "$mstate"
+            return 0
+          fi ;;
+        *) mc_log "$key re-review deferred — CI $ci on ${head:0:8}"; return 0 ;;
+      esac
+      # THE PR'S OWN BUILD MAY STILL BE REVIEWING IT (2026-09-14). A pool build
+      # writes its verdict at the END of its pipeline, and the tick sees the PR
+      # minutes earlier. Buying a review here is a second Fable call on a head
+      # somebody is already reading — and the verdict that lands afterwards is
+      # what put project-5 #864 into a `provenance` park in the first place.
+      # Bounded by MC_JOB_WAIT_SECS so a builder that died cannot hold a PR.
+      if run=$(mc_job_running "$url"); then
+        mc_log "$key job still running, not buying a review — the build's own pipeline owns this PR ($run)"
+        return 0
+      fi
+      # THE DAILY CAP IS A D1 COUNTER (BH-6887), so the hub and a lane-run
+      # machine spend one budget. One unit is TAKEN before the spawn and given
+      # back below when no review was bought. D1 not answering: the hub counts
+      # its box file (CAPFILE) as before, and a machine defers.
+      local capday="" crc
+      if [ "${REREVIEW_CAP:-0}" -gt 0 ]; then
+        capday=$(mc_day_budget_take "$proj" rereview "$REREVIEW_CAP"); crc=$?
+        case "$crc" in
+          0) ;;
+          3) mc_log "$key re-review deferred — $proj hit the operator-set daily cap ($REREVIEW_CAP)"; return 0 ;;
+          *) capday=""
+             if [ "${MC_ON_MACHINE:-}" = 1 ]; then
+               mc_log "$key re-review deferred — the daily cap counter could not be read"; return 0
+             fi
+             if [ "$(grep -c "^$proj " "$CAPFILE")" -ge "$REREVIEW_CAP" ]; then
+               mc_log "$key re-review deferred — $proj hit the operator-set daily cap ($REREVIEW_CAP)"; return 0; fi ;;
+        esac
+      fi
+      # Taken before the spawn, handed back when the spawn was refused at the
+      # fleet-wide parallel cap (rc 3) or failed: a review nobody bought must
+      # not cost the project one.
+      mc_tick_budget_take "$proj" rereview "$REREVIEW_BUDGET" || {
+        [ -n "$capday" ] && mc_day_budget_give "$proj" rereview "$capday"
+        budget_spent "$proj" rereview "$key"; return 0; }
+      mc_rereview_spawn "$slug" "$num" "$proj" "$url" "$reviewed" "$head" "$rec"; rc=$?
+      if [ "$rc" != 0 ]; then
+        mc_tick_budget_give "$proj" rereview
+        [ -n "$capday" ] && mc_day_budget_give "$proj" rereview "$capday"
+      fi
+      case "$rc" in
+        0) mc_count_inc "$proj" rereviews >/dev/null; echo "$proj $key $head" >> "$CAPFILE"
+           mc_log "$key REREVIEW_SPAWNED — detached head-bound re-review of ${head:0:8} (job $jobf)"
+           if [ "$mode" = provenance ]; then
+             mc_log "$key provenance hold: the fix for a non-claude review is a claude read of this head, so the conductor bought one"
+           else
+             mc_transition "$key" HEAD_MOVED "REREVIEWING ${head:0:8} (detached re-review spawned)" "$head" "$reviewed" "$url" "$verdict" "$mstate" "$rec" >/dev/null
+           fi ;;
+        4) mc_log "$key re-review of ${head:0:8} already finished (its job file is gone, the row says done) — not bought again; the stuck alert owns this row" ;;
+        3) mc_log "$key REREVIEW_QUEUED — ${MC_REREVIEW_PARALLEL:-0} re-reviews already running fleet-wide (operator-set MC_REREVIEW_PARALLEL); spawning on a later tick" ;;
+        *) mc_log "$key detached re-review could not be spawned (rc $rc)" ;;
+      esac
+      return 0 ;;
+  esac
+}
+

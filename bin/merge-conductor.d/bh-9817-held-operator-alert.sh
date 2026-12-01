@@ -52,7 +52,7 @@ mc_bm_operator_applied() {
   [ -n "${P:-}" ] && [ -n "${SLUG:-}" ] && [ -n "${NUM:-}" ] && [ -n "${KEY:-}" ] && [ -n "${HEAD:-}" ] || return 1
   command -v mmh_decide >/dev/null 2>&1 || return 1
   command -v mc_rest_var >/dev/null 2>&1 || return 1
-  mc_rest_var comments _gh_rest_list "$SLUG" "issues/$NUM/comments" 1000 '.' 2>/dev/null || return 1
+  mc_rest_var comments mc_issue_comments_read "$SLUG" "$NUM" 1000 2>/dev/null || return 1
   dec=$(printf '%s' "$comments" | jq -r '
     [.[] | select((.body // "") | startswith("<!-- hotfix-migrate-proof "))] | last | (.body // "")
     | split("\n") | (.[0] // "") | (try capture("decision=(?<d>[A-Za-z-]+)").d catch "")' 2>/dev/null) || return 1
@@ -66,7 +66,7 @@ mc_bm_held_alert() {
   local comments info fp since steps hrs rep now t0 age held bucket ak text url
   [ -n "${SLUG:-}" ] && [ -n "${NUM:-}" ] && [ -n "${KEY:-}" ] || return 0
   command -v mc_rest_var >/dev/null 2>&1 || return 0
-  mc_rest_var comments _gh_rest_list "$SLUG" "issues/$NUM/comments" 1000 '.' 2>/dev/null || return 0
+  mc_rest_var comments mc_issue_comments_read "$SLUG" "$NUM" 1000 2>/dev/null || return 0
   info=$(printf '%s' "$comments" | jq -c '
     def mk: ((.body // "") | split("\n") | (.[0] // ""));
     def dec: (mk | (try capture("decision=(?<d>[A-Za-z-]+)").d catch ""));

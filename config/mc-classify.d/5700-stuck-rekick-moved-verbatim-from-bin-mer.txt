@@ -1,0 +1,65 @@
+# stuck_rekick — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# stuck_rekick <key> <state> <reason> <slug> <num> <url> <head> <mstate>
+#             <mergeable> <baseRef> <projectBase> <ci>
+#   Called ONCE per (PR, state, head), by the tick, the moment mc_stuck_check
+#   says that triple has crossed its TTL. Its job is the second half of "no
+#   terminal state without an owner": the alert says what the PR is waiting on,
+#   and this does the deterministic thing that can make it move again. Where no
+#   such thing exists the alert IS the action, and that is said out loud in the
+#   log rather than left as silence.
+#
+#   THE RE-KICKS, AND WHY EACH IS SAFE TO DO BLIND:
+#     WAIT_CI            close/reopen, which fires the repo's `pull_request`
+#                        workflows — but ONLY on a head with no run at all
+#                        (`ci=none`). A kick on a pending run CANCELS it through
+#                        the repo's own concurrency group, and a kick on a red
+#                        one is the red ladder's business, not this one's.
+#                        Guarded exactly like the 10-minute kick above,
+#                        including its one-cikick-per-head record.
+#     NEEDS_REBASE /     forget this head's `rebase` and `mergetree` attempts and
+#     REBASING           its `rebasedone`/`rebasefailed` consumed-result markers
+#                        (BH-523 — a marker left behind makes rebase_consume drop
+#                        the respawned rebase's result), so the next tick
+#                        re-derives the merge state from GitHub and may spawn a
+#                        fresh rebase. This is the shape that strands silently:
+#                        the attempt is recorded, the detached job file is gone
+#                        (a lost spawn, a GC'd result), and the NEEDS_REBASE
+#                        arm's `*)` case then `continue`s for ever.
+#                        Local state only — nothing is written to GitHub.
+#     BLOCKED_HUMAN /    re-offer the park to bin/blocked-resolver.sh: a fresh
+#     RED_TWICE          hand-off record (which drops the stale release marker)
+#                        and the hand-off log line its recovery path reads. Only
+#                        for a reason the resolver actually owns — re-handing
+#                        `tightened` or `migration-gated` would hand it to a lane
+#                        that has no rung for it.
+#     NEEDS_HUMAN_VERDICT  nothing to kick (BH-3777): a lane cannot produce a
+#                        human verdict, so the line names the reason, which
+#                        carries the exact command a person runs.
+#     QUEUED             on a Mergify repo, republish the `lead-verdict` status
+#                        from the standing verdict when the head carries none
+#                        (BH-4596, mc_vs_ttl_republish): a head that moved
+#                        without passing through mc_enqueue_mergify has no
+#                        status, and Mergify waits on it for good. Never over a
+#                        failure, never without an approval bound to the head.
+#                        Every other repo: no re-kick, as before.
+#     READY              (BH-6000) a keyed conductor run for this PR now,
+#                        ONCE per (PR, head), and only when the conductor has
+#                        recorded no hold for this head (mc_ready_rekick). A
+#                        READY row the conductor itself holds (main-red freeze,
+#                        PR dependency, unread diff, base guard, budget: its
+#                        ready-why note) is left alone, as BH-4596's review F1
+#                        asked. The re-kick is a fresh run of the READY arm with
+#                        every gate, never a republish ahead of them.
+#   Everything else (HEAD_MOVED, STACKED_WAIT, WAIT_REVIEW) has no re-kick that
+#   is not somebody else's decision, and says so.
+#   Optional args 13-15 (BH-4596): <verdict> <reviewed> <provider>, read only by
+#   the QUEUED arm; a caller that passes 12 gets the old answer there.
+#   Optional arg 16 (BH-9467): <since>, the park's epoch. While SATURATED, a park
+#   younger than MC_SAT_FRESH_PARK_MIN is handed off again; no since = the old answer.
+stuck_rekick() {
+  local key="$1" st="$2" why="$3" slug="$4" num="$5" url="$6" head="$7" ms="$8" mg="$9"
+  local baseref="${10}" pbase="${11}" ci="${12}" since="${16:-}" fmin age
+  case "$st" in
+    WAIT_CI)
+      if [ "$ci" != none ]; then
+        mc_log "$key stuck in WAIT_CI with CI $ci on ${head:0:8} — no re-kick: a close/reopen would cancel a running build, and a red head is the red ladder's"; return 0; fi

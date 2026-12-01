@@ -1,0 +1,79 @@
+# The word came from the BUILD's OWN head-bound gate (bin/run-build.sh's
+# `HB_OUTCOME`), which runs on whatever runner that build's survival ladder
+# reached — and the conductor already knows how to buy the better and cheaper
+# answer: the detached head-bound Claude re-review it buys for every other moved
+# head (mc_rereview_spawn). So the refusal now BUYS THAT READ FIRST. The
+# classifier answers HEAD_MOVED, the HEAD_MOVED arm spawns the re-review, the PR
+# waits in that state while it runs, and the park happens only when the
+# conductor's OWN read comes back BLOCK.
+#
+# THAT SECOND REFUSAL IS RECORDED HERE, per (PR, head), for exactly the reason a
+# provenance clearance is (mc_prov_clear next door): the row must not oscillate.
+# Without it, a park the resolver later releases would classify as HEAD_MOVED
+# again, find its one-per-(PR, head) job already consumed, and sit there with
+# nothing left to buy and nothing left to park it. With it, every later tick of
+# that head agrees on the park, and a PUSH — a new head — is unread code again
+# and buys its own read, exactly as it does today.
+#
+# MC_REREVIEW_ON_MOVE=0 restores the immediate park, byte-for-byte.
+# mc_hb_refused <key> <head> -> rc 0 when the conductor's OWN head-bound
+#   re-review has already BLOCKED this exact head.
+mc_hb_refused() { mc_attempt_has "hbrefused $1 $2" 2>/dev/null; }
+# mc_hb_refuse <key> <head> — record that it has. Idempotent, append-only.
+mc_hb_refuse() {
+  mc_hb_refused "$1" "$2" || mc_attempt_put "hbrefused $1 $2"
+  return 0
+}
+
+# --- A HUMAN MERGE ON THIS HEAD OUTRANKS OUR OWN BLOCK OF IT (BH-3814) -------
+# bin/lead-verdict.sh's contract: a lead/human MERGE or MERGE-WITH-NOTES row
+# clears the conductor for THAT head. The re-review BLOCK above is the
+# conductor's own read, and project-4 #1815 is what happened when nothing compared
+# the two: a body-only BLOCK at 16:04Z, a human MERGE-WITH-NOTES (#366) on the
+# same head at 16:19Z, and at 16:33Z the BLOCK was consumed and handed to the
+# resolver for an agent fix round on a PR a human had already cleared.
+#
+# The newest verdict wins. The BLOCK's time is the job's finished_at, or (when
+# there is no job file: a resolver re-review BLOCK, the autopilot's, a job gc'd
+# after three days) the time the hand-off record parked THIS head, which is
+# never earlier than the BLOCK. The comparison is made EVERY time, against the
+# newest BLOCK time readable: a lane re-review re-run on the same head after an
+# override rewrites the job file, and its later BLOCK ends the override. Only
+# when neither time is readable does an override already applied to this head
+# (the `hvoverride` marker: the job gc'd, the park released) still stand.
+# Otherwise an unknowable block time is "no override".
+#
+# A LEAD row overrides only where lead authority stands (BH-3683): on a
+# protected-path PR, or with the repo's lane authority revoked, bin/lead-verdict.sh
+# records the lead MERGE as advisory (authority:human-required) and publishes
+# nothing, so it must not clear our BLOCK either. la_decide <slug> <num> <head>
+# lead is asked last (it reads the PR's files): rc 1 or no la_decide loaded is no
+# override; rc 2 is a hold. A human row needs no such read.
+# mc_hv_override <key> <head> -> rc 0 a lead/human MERGE|MERGE-WITH-NOTES row
+#   stands on THIS head and is newer than our own BLOCK of it; rc 1 no (none, a
+#   BLOCK row, older, the block time unknowable, or a lead row without lead
+#   authority); rc 2 the verdicts table could not be read, or la_decide could
+#   not decide for a lead row. Sets MC_HV_ID MC_HV_VERDICT MC_HV_SOURCE MC_HV_AT
+#   (call it in THIS shell, never in $( )).
+mc_hv_override() {
+  local key="$1" head="$2" line rc v src id at bt atsec jf hf
+  MC_HV_ID=""; MC_HV_VERDICT=""; MC_HV_SOURCE=""; MC_HV_AT=""
+  command -v vd_standing >/dev/null 2>&1 || return 1
+  [ -n "$key" ] && [ -n "$head" ] && [ "$head" != - ] || return 1
+  line=$(vd_standing "${key%#*}" "${key##*#}" "$head"); rc=$?
+  [ "$rc" = 2 ] && return 2
+  [ "$rc" = 0 ] || return 1
+  IFS=$'\t' read -r v src id at _ <<<"$line"
+  case "$v" in MERGE|MERGE-WITH-NOTES) ;; *) return 1 ;; esac
+  case "$src" in lead|human) ;; *) return 1 ;; esac
+  MC_HV_ID="$id"; MC_HV_VERDICT="$v"; MC_HV_SOURCE="$src"; MC_HV_AT="$at"
+  bt=""
+  jf=$(mc_rr_file "${key%#*}" "${key##*#}" "$head")
+  [ -f "$jf" ] && bt=$(mc_rr_field "$jf" finished_at)
+  case "$bt" in ''|*[!0-9]*|0) bt="" ;; esac
+  if [ -z "$bt" ]; then
+    hf=$(mc_handoff_file "$key")
+    [ "$(cut -f2 "$hf" 2>/dev/null)" = "$head" ] && bt=$(cut -f1 "$hf" 2>/dev/null)
+    case "$bt" in ''|*[!0-9]*|0) bt="" ;; esac
+  fi
+  if [ -z "$bt" ]; then

@@ -1,0 +1,64 @@
+# THE WORD IS CHECKED, NOT JUST THE SHA. "A settled verdict bound to this head"
+# includes a BLOCK, and treating that as "consumed" would skip the free park in
+# the caller below and buy a paid re-review instead — worse than the line it
+# replaces. Only an APPROVE answers here.
+#
+# A CONSUMED BLOCK STAYS FILE-DEDUPED: hb_block_park writes no verdict row (a
+# BLOCK row would overwrite the build's APPROVE and trip the sweep's
+# contradiction park), so for BLOCK the line remains the only record. Giving a
+# BLOCK its own ledger home is a separate slice.
+mc_ap_consumed() {
+  local key="$1" head="$2" url="$3"
+  if type verdict_single_home_on >/dev/null 2>&1 && verdict_single_home_on \
+     && [ -n "$url" ] && job_verdict_covers "$url" "$head" "" APPROVE; then return 0; fi
+  mc_attempt_has "apverdict $key $head" 2>/dev/null
+}
+
+# --- The >12h autopilot's verdict (BH-764, 2026-09-18) -----------------------
+# mc_autopilot_verdict <owner/repo> <num> <key> <head>
+#   -> MERGE | MERGE-WITH-NOTES | BLOCK, or nothing.
+#
+# WHY THIS IS READ AT ALL. bin/review-autopilot.sh already buys an adversarial
+# Fable review of every PR older than 12h and posts it, and NOTHING consumed the
+# answer: a HEAD_MOVED row whose PR carried a `MERGE` verdict for its current
+# head still bought a second review, and a `BLOCK` one was never parked. The
+# review this lane needs has in many cases already been paid for.
+#
+# THE HEAD12 IN THE MARKER IS THE BINDING. A verdict is a fact about ONE sha, so
+# a comment (or a row) for any other head prints nothing here — the same
+# rule the conductor's own head-bound review follows.
+#
+# AND THE AUTHOR IS THE OTHER HALF OF THE BINDING. This verdict rebinds an
+# approval, so the marker alone cannot be the credential: anyone with comment
+# rights on the repo could otherwise paste `<!-- harness-review-autopilot … -->`
+# plus `VERDICT: MERGE` and walk a PR to READY. The comment must be written by a
+# login in harness_verdict_authors_json — the VERDICT-author set, deliberately
+# narrower than the PR-author set: the builders App opens pool PRs but must never
+# approve one (BH-1668) — normalised the way bin/lib/gh-pr-list.sh:180-182 normalises it
+# (`app/` prefix and `[bot]` suffix stripped), because REST, GraphQL and git
+# each hand us a different one of the three. If that function is not callable in
+# this process (bin/merge-conductor.sh sources gh-pr-list.sh only when it is
+# readable) the comment path is SKIPPED ENTIRELY: fail closed, rows only. An
+# unauthenticated rebind is worse than a review we pay for twice.
+#
+# ORDER, AND WHAT IT COSTS (BH-1951: rows, then the comment; NO box file).
+# 1. vd_clear_word: a lead/human MERGE or MERGE-WITH-NOTES standing on this
+#    head. One verdicts GET.
+# 2. vd_box_word: the newest `source=box` row on this head, which
+#    bin/review-autopilot.sh POSTs after its comment is up and before its key
+#    reaches `reviewed`. One more GET, only when nothing stands. A box BLOCK is
+#    printed like the file's BLOCK was, so the arm below still parks it for the
+#    resolver; a box row never STANDS, so it never trips the block gate.
+# 3. Only when neither answers (no row, rc 1; or unreadable, rc 2) this reads
+#    the PR — one `issues/<n>/comments` call, bounded to one per (PR, head) per
+#    MC_AUTOPILOT_RECHECK_SECS by an `apread` mark.
+# state/review-autopilot/ is NOT read: it is the autopilot's own dedupe ledger,
+# and a verdict a merge lane acts on lives in the verdicts table or on the PR.
+mc_autopilot_verdict() {
+  local slug="$1" num="$2" key="$3" head="$4" h12 v at q body authors
+  # h12 on its own line: `local` expands its whole argument list before any of
+  # the assignments land, so "${head:0:12}" beside head="$4" reads the CALLER's
+  # (unset) head and dies under set -u.
+  h12="${head:0:12}"
+  [ "${MC_AUTOPILOT_CONSUME:-1}" != 0 ] || return 0
+  [ -n "$h12" ] || return 0

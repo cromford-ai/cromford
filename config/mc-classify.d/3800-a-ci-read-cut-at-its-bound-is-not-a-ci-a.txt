@@ -1,0 +1,61 @@
+    # A CI READ CUT AT ITS BOUND IS NOT A CI ANSWER (BH-6346). MC_CI_READ_HELD
+    # is a NAMED variable for the reason MC_CI_FLAKE is: the caller sets it to 1
+    # only when this tick's actions/runs read passed MC_CI_READ_TIMEOUT_S. On a
+    # repo with no required checks, CLEAN says nothing about CI, so falling to
+    # the READY arm below would merge on CI nobody read. The row waits; the
+    # next tick reads again. Any other `unavailable` keeps its old path.
+    unavailable)
+      if [ "${MC_CI_READ_HELD:-0}" = 1 ]; then
+        printf 'WAIT_CI\tchecks unread — the actions/runs read passed its bound this tick; the next tick reads again'; return; fi ;;
+    # THE RED LADDER (2026-09-15, project-5 #1045). `checks red once` used to be
+    # the whole answer for a red head and it had no next transition — the
+    # red-ci-twice park counted reds on DIFFERENT heads (removed by BH-1671), so a
+    # PR that went red and was never pushed to again sat here for ever. MC_RED_RUNG is where this
+    # (PR, head) is on the ladder, and it is a NAMED variable for the reason
+    # MC_INQUEUE and MC_STACK are: it is not a word gh's fields produce, it is a
+    # fact about (this PR, this head) that only the caller can look up.
+    #   0  nothing tried yet            -> WAIT_CI, and the tick dispatches the rerun
+    #   1  the rerun is in flight       -> WAIT_CI, and the reason says so
+    #   2  red again on the SAME head   -> RED_TWICE, which the resolver owns
+    #
+    # RED IS COUNTED PER HEAD, NEVER ACROSS HEADS (BH-1671). `reds` (strikes on
+    # DIFFERENT heads of this PR) used to park `BLOCKED_HUMAN red-ci-twice` here
+    # at 2, ahead of the ladder. So a head that went red ONCE after an earlier
+    # head had gone red was parked before it got its rerun, and the resolver's
+    # rebuild rung then closed it as superseded on a count that spanned code no
+    # longer on the branch. The strike ledger is still written by the caller.
+    # It no longer decides anything: only this head's own ladder parks it.
+    red)
+      # A MIGRATION-GATE RED WAITS ON THE APPLY (BH-9368): every failing
+      # required check is in mc.migration_gate_checks.<project>, so pr_worker
+      # set MC_CI_MIGRATION_GATE (bin/merge-conductor.d/bh-9368-migration-gate.sh)
+      # and skipped the red ladder. Not RED_TWICE: no branch change turns it green.
+      if [ -n "${MC_CI_MIGRATION_GATE:-}" ]; then
+        printf 'WAIT_MIGRATION\tmigration-gate: %s red; PR adds %s' "${MC_CI_MIGRATION_GATE//,/, }" "${MC_CI_MIGRATION_SQL:--}"; return; fi
+      # RED ON TWO CONSECUTIVE SETTLED HEADS (BH-7241): pr_worker sets
+      # MC_RED_CONSEC ("<prev8> <head8>|<names>") and skips the rerun rung.
+      # BH-9210: the reason names the failing REQUIRED checks when this head's
+      # CI read found them (MC_CI_RED_CHECKS, bin/lib/mc-ci-advisory.sh).
+      local reqred=""
+      [ "${MC_CI_REQ_SHA:-}" = "$head" ] && [ -n "${MC_CI_RED_CHECKS:-}" ] && reqred="${MC_CI_RED_CHECKS//,/, }"
+      if [ -n "${MC_RED_CONSEC:-}" ]; then
+        if [ -n "$reqred" ]; then
+          printf 'RED_TWICE\tred-twice: red on consecutive heads %s and %s; failing required checks: %s' "${MC_RED_CONSEC%% *}" "$(cut -d'|' -f1 <<<"${MC_RED_CONSEC#* }")" "$reqred"; return; fi
+        printf 'RED_TWICE\tred-twice: red on consecutive heads %s and %s; failing checks: %s' "${MC_RED_CONSEC%% *}" "$(cut -d'|' -f1 <<<"${MC_RED_CONSEC#* }")" "${MC_RED_CONSEC#*|}"; return; fi
+      # BH-9425: the excuse gate (bin/merge-conductor.d/bh-9425-red-excuse.sh)
+      # holds a main-red or flaky rung-2 red; empty for every other caller.
+      [ -n "${MC_RED_HOLD:-}" ] && { printf 'WAIT_CI\t%s' "$MC_RED_HOLD"; return; }
+      if [ "${MC_RED_RUNG:-0}" -ge 2 ] 2>/dev/null; then
+        printf 'RED_TWICE\tred-twice: still red on %s after its failed jobs were re-run once%s' "${head:0:8}" "${reqred:+; failing required checks: $reqred}"; return; fi
+      if [ "${MC_RED_RUNG:-0}" = 1 ]; then printf 'WAIT_CI\tchecks red once — failed jobs re-run, waiting on the rerun'; else printf 'WAIT_CI\tchecks red once'; fi
+      return ;;
+  esac
+  [ "${scan:-0}" -gt 0 ] 2>/dev/null && { printf 'BLOCKED_HUMAN\tiron-law (%s hit(s))' "$scan"; return; }
+  [ "$prearm" = 1 ] && { printf 'BLOCKED_HUMAN\tstatic-guards-red'; return; }
+  case "$ms" in
+    # A clean, approved row whose lead-verdict status is withheld (BH-3777)
+    # is NOT READY: the READY arm would label it and ask Mergify, and Mergify
+    # would then wait on queue_conditions until a person posted the verdict —
+    # 17h of "QUEUED" on #3753/#3758. Here, so it is never enqueued at all.
+    CLEAN) if [ -n "${MC_NEEDS_HV:-}" ]; then printf 'NEEDS_HUMAN_VERDICT\t%s' "$MC_NEEDS_HV"
+           else printf 'READY\tclean, approved, checks green'; fi ;;

@@ -1,0 +1,61 @@
+# mc_issue_comment <slug> <num> <text> / mc_pr_comment <pr-url> <text>
+#   The body goes by FILE, never on argv — a comment can quote a token, and argv
+#   is world-readable in /proc. gh_rest_comment owns the POST.
+mc_issue_comment() {
+  local f rc
+  f=$(mktemp "${TMPDIR:-/tmp}/mc-comment.XXXXXX") || return 75
+  printf '%s' "${3:-}" > "$f"
+  gh_rest_comment "${1:?slug}" "${2:?num}" "$f"; rc=$?
+  rm -f "$f"
+  return "$rc"
+}
+
+mc_pr_comment() {
+  local sn slug num
+  sn=$(mc_rest_slug_num "${1:-}") || return 75
+  read -r slug num <<<"$sn"
+  mc_issue_comment "$slug" "$num" "${2:-}"
+}
+
+# mc_rest_pages <path> [max] — a paginated LIST read, concatenated.
+#   `gh api --paginate -i` would print one header block per page and the
+#   contract's body parser cannot separate them, so the paging is done here.
+#   A page that fails fails the WHOLE read (rc passed through, nothing printed):
+#   a truncated list read as complete is the "absent = zero" bug (D11/D12).
+mc_rest_pages() {
+  local path="${1:?path}" max="${2:-$MC_REST_PAGES_MAX}" p=1 sep='?' body="" rc=0 tmp
+  case "$path" in *\?*) sep='&' ;; esac
+  tmp=$(mktemp "${TMPDIR:-/tmp}/mc-pages.XXXXXX") || return 75
+  while [ "$p" -le "$max" ]; do
+    # BH-1485: `gh_rest_var`, not `body=$(gh_rest GET …)`. The rc this loop
+    # passes through was always right; the STATUS behind it died in the capture,
+    # so a caller alerting on the returned 75 named HTTP 000 for a 403.
+    rc=0
+    gh_rest_var body GET "${path}${sep}per_page=100&page=$p" || rc=$?
+    [ "$rc" = 0 ] || { rm -f "$tmp"; return "$rc"; }
+    printf '%s\n' "$body" >> "$tmp"
+    [ "$(printf '%s' "$body" | jq 'length' 2>/dev/null || echo 0)" = 100 ] || break
+    p=$((p+1))
+  done
+  # RUNNING OUT OF PAGES IS A FAILED READ, not a short list. The loop above
+  # only leaves `p` past the cap when the LAST page it took was full, i.e. there
+  # is more and we stopped asking — and a list read as complete when it is not
+  # is the same "absent = zero" answer a failed page gives. At the default 30
+  # this is GitHub's own 3000-file ceiling on /pulls/{n}/files, so it fires for
+  # an operator-lowered cap, which is exactly when it must.
+  [ "$p" -le "$max" ] || { rm -f "$tmp"; return 75; }
+  jq -s 'add // []' < "$tmp" 2>/dev/null; rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# mc_close_shipped <slug> <num> <comment-body> [record-dir] [pr-url]
+#   The ONE close-out both merge lanes use, in the one order that survives a
+#   half-answer: COMMENT, then CLOSE, then the `ai-build` strip, then — at the
+#   caller — the marker. Prints the strip word, rc 0 only when the issue has
+#   been RE-READ as closed.
+#
+#   WHY THE ORDER IS FIXED. A close before a comment leaves a shipped issue with
+#   no note saying what shipped; a marker before a verified close is the BH-784
+#   defect itself, a record stamped done over an issue that is still open.
+#

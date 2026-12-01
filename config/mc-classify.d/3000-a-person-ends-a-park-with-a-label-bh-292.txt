@@ -1,0 +1,60 @@
+# --- A PERSON ends a park with a LABEL (BH-292) ------------------------------
+# The park above ends on three things a lane can see: the head moved, the PR
+# left the open list, the resolver released it. The fourth — "a person looked at
+# this and says carry on" — had no way in at all, and the ticket asks for one.
+#
+# It is a LABEL rather than a comment phrase because a label is one field the
+# tick already reads for every open PR (the `labels` column of the list read the
+# Mergify queue witness rides on), so it costs no API call, and because it is
+# unambiguous: no phrase matching, no comment scan per parked PR per tick.
+#
+# ONCE PER (PR, HEAD), recorded in a marker written BEFORE anything else. The
+# label may sit on the PR for hours — observe mode never removes it, and a
+# removal can fail — and a standing "always release" label would release every
+# re-park on that head, which is the oscillation this whole file exists to stop.
+# A crash between the marker and the release leaves "used, not released": the
+# person re-applies on the next head, which is the safe direction.
+
+# mc_labels_csv_has <labels-csv> <label> -> rc 0 when the label is one of the
+#   names in the tick's labels field (`hotfix,queued`, `-` when there are none).
+#   Whole name after trim + lowercase, so `conductor-released` is NOT a match.
+#   NOT hotfix_labels_csv_has: that one is gated on the hotfix lane flag and
+#   hard-wired to the hotfix label.
+mc_labels_csv_has() {
+  local csv="${1:-}" want="${2:-}" one parts=()
+  [ -n "$want" ] || return 1
+  [ -n "$csv" ] && [ "$csv" != "-" ] || return 1
+  want=$(printf '%s' "$want" | tr '[:upper:]' '[:lower:]')
+  local IFS=','
+  # `read -a`, never `for one in $csv`: an unquoted expansion would glob, and a
+  # label may legitimately contain a `*`.
+  read -r -a parts <<<"$csv"
+  for one in ${parts[@]+"${parts[@]}"}; do
+    one=$(printf '%s' "$one" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+    [ "$one" = "$want" ] && return 0
+  done
+  return 1
+}
+
+# mc_label_remove <pr-url> <label> — take a label back off a PR. rc is gh's own
+#   and is never swallowed: a label left on the PR would release the NEXT park
+#   on the next head, so the caller has to be able to say so.
+mc_label_remove() {
+  local url="${1:-}" label="${2:-}"
+  [ -n "$url" ] && [ -n "$label" ] || return 2
+  prr_write "$(mc_slug_of_url "$url")" "$(mc_num_of_url "$url")" labels - gh api -X DELETE "repos/$(mc_slug_of_url "$url")/issues/$(mc_num_of_url "$url")/labels/$label" >/dev/null 2>&1
+}
+
+# mc_label_add <slug> <num> <label> — put a label on a PR through the issues
+#   labels endpoint (REST, the BH-2199 reason in mc_enqueue). rc is gh's own.
+#   Lives here, in the armed lib, so a merge-conductor.d fragment that needs a
+#   label write goes out on the conductor's App token (BH-9253).
+mc_label_add() {
+  local slug="${1:-}" num="${2:-}" label="${3:-}"
+  [ -n "$slug" ] && [ -n "$num" ] && [ -n "$label" ] || return 2
+  prr_write "$slug" "$num" labels - gh api -X POST "repos/$slug/issues/$num/labels" -f "labels[]=$label" >/dev/null 2>&1
+}
+
+# The once-per-(PR, head) marker. Same key shape as the stuck detector's.
+mc_handoff_human_file() { printf '%s/%s_%s' "$MC_HANDOFF_HUMAN_DIR" "$(mc_handoff_id "$1")" "$(mc_handoff_id "${2:0:12}")"; }
+

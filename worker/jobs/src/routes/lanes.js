@@ -13,6 +13,7 @@ import {
 } from "../lib/core.js";
 import { CONFIG_KINDS, configChangeStmts } from "../lib/config-changes.js";
 import { fleetFlagRows } from "../lib/harness-flags.js";
+import { MAX_ROWS as BOX_ROWS_MAX, REGISTRY_READ_SQL } from "./box-ssh.js";
 
 export const routes = [
   // ── The harness control plane (BH-1132) ────────────────────────────────
@@ -88,14 +89,49 @@ export const routes = [
       } catch (e) {
         console.log(`lanes/status: lane_ticks unreadable, every lane reports an unknown tick — ${e && e.message || e}`);
       }
+      // ONLY A FLEET BOX'S FILE COUNTS (BH-10594). A box that left the fleet
+      // (the old hub box-hub) keeps its last `active=1` sighting
+      // forever, and its flags/all-off marked every lane OFF. So the registry
+      // is read in parallel with the sightings, and a sighting counts only
+      // when its box is a registry_boxes row whose role is not 'retired'. The
+      // dropped rows are answered in `ignored_flag_sightings`, never dropped
+      // in silence. FAIL OPEN: a registry that throws, holds 0 rows or holds
+      // more than the cap turns the filter off (one log line), because a page
+      // that hides a real stop is worse than one that shows a stale one (D11,
+      // D12: never filter on a partial list).
       let sightingRows = [];
-      try {
-        await ensureTable(env, "lane_flag_sightings");
-        const q = await env.DB.prepare(
-          "SELECT name, box, lane, project, active, seen_at FROM lane_flag_sightings WHERE active=1 LIMIT 1000").all();
-        sightingRows = q.results || [];
-      } catch (e) {
-        console.log(`lanes/status: lane_flag_sightings unreadable, a hand-placed flag file stays invisible — ${e && e.message || e}`);
+      let fleetBoxes = null;
+      await Promise.all([
+        (async () => {
+          try {
+            await ensureTable(env, "lane_flag_sightings");
+            const q = await env.DB.prepare(
+              "SELECT name, box, lane, project, active, seen_at FROM lane_flag_sightings WHERE active=1 LIMIT 1000").all();
+            sightingRows = q.results || [];
+          } catch (e) {
+            console.log(`lanes/status: lane_flag_sightings unreadable, a hand-placed flag file stays invisible — ${e && e.message || e}`);
+          }
+        })(),
+        (async () => {
+          let why = "";
+          try {
+            await ensureColumns(env, "registry_boxes");
+            const q = await env.DB.prepare(REGISTRY_READ_SQL).bind(BOX_ROWS_MAX + 1).all();
+            const rows = q.results || [];
+            if (!rows.length) why = "empty";
+            else if (rows.length > BOX_ROWS_MAX) why = "over cap";
+            else fleetBoxes = new Set(rows.filter((r) => r.role !== "retired").map((r) => String(r.box).trim()));
+          } catch (e) {
+            why = `unreadable (${e && e.message || e})`;
+          }
+          if (why) console.log(`lanes/status: registry_boxes ${why}, every flag sighting is kept`);
+        })(),
+      ]);
+      let ignoredSightings = [];
+      if (fleetBoxes) {
+        const inFleet = (r) => fleetBoxes.has(String(r && r.box).trim());
+        ignoredSightings = sightingRows.filter((r) => !inFleet(r));
+        sightingRows = sightingRows.filter(inFleet);
       }
       // The master switch as a FILE. `all_off` above is the pause_flags row an
       // operator can clear from this page; this is a file on a box that no row
@@ -416,6 +452,9 @@ export const routes = [
         // is the row this page can clear, and this one is a file that only an
         // ssh can. Empty list = nobody reported one (BH-1165 review).
         all_off_flag_boxes: allOffFlagBoxes,
+        // The sightings left out because their box is not a fleet box
+        // (BH-10594). Empty when none was, or when the filter is off.
+        ignored_flag_sightings: ignoredSightings.map(({ name, box }) => ({ name, box })),
         lanes,
       });
     },

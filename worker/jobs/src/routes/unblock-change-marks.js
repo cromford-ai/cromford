@@ -66,9 +66,14 @@ const D1_CHUNK_CHARS = 1000000;
 // as text it sorts above every date, so a plain MAX(minute) made each PR whose
 // ticket issue had a nudge unsettled (due) on every tick. A nudge row is never
 // deduped into a webhook minute, so its id alone is the mark.
+// The minute test is length 20 plus a short GLOB, not one GLOB of every digit:
+// D1 refuses a LIKE or GLOB pattern over 50 bytes (SQLITE_LIMIT_LIKE_PATTERN_LENGTH,
+// "LIKE or GLOB pattern too complex"), and the 68-byte full-digit GLOB failed
+// every check with a wake row (BH-11153). Every webhook minute is 20 bytes
+// (minuteOf below); a nudge row starts with 'n', so it never matches.
 const MARKS_SQL = (kind) =>
   `SELECT key, MAX(id) AS mark,
-          MAX(CASE WHEN minute GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:00Z' THEN minute END) AS minute
+          MAX(CASE WHEN length(minute) = 20 AND minute GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-*:00Z' THEN minute END) AS minute
      FROM wakes
     WHERE repo IN (?1, ?2) AND kind = '${kind}' AND key IN (SELECT value FROM json_each(?3)) GROUP BY key`;
 export const PR_MARKS_SQL = MARKS_SQL("pr");

@@ -105,6 +105,8 @@ cmd_status() {
     (if ((.all_off_flag_boxes // []) | length) > 0 then
        "FLEET STOP as a FILE on \((.all_off_flag_boxes|join(", "))) — a hand-touched flags/all-off this page cannot clear; every lane on those boxes is gated (ssh there and rm it)\n"
      else "" end),
+    # A file on a box that is not a fleet box: the worker left it out (BH-10594).
+    ((.ignored_flag_sightings // [])[] | "ignored: flags/\(.name) on \(.box) (not a fleet box in the registry)"),
     "lane                      scope    on/off  cadence          $today   $7d      held by / note",
     "------------------------- -------- ------- ---------------- -------- -------- --------------",
     (.lanes[] | [
@@ -180,7 +182,8 @@ cmd_off() {
       *) die "lane '$id' is $(lane_scope "$id")-scoped: it takes no project, and the reason is ONE quoted argument. usage: harness-ctl.sh off $id \"<reason>\"$hint" ;;
     esac
   fi
-  [ -n "$reason" ] || die "a stop needs a reason — it is what the next person reads on the page"
+  # A reason of only white space is no reason (BH-10594): "   " passed `-n`.
+  [ -n "${reason//[[:space:]]/}" ] || die "a stop needs a reason — it is what the next person reads on the page"
   name=$(switch_name "$id" "$p") || exit 2
   flag_set "$name" on "$reason" || die "the flag file was written but the row was not — the box is stopped, the page is not; retry when the worker answers"
   echo "OFF $id${p:+/$p} (flags/$name) — $reason"

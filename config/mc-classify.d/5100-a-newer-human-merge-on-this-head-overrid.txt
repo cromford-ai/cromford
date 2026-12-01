@@ -1,0 +1,65 @@
+      # A NEWER HUMAN MERGE ON THIS HEAD OVERRIDES THE BLOCK (BH-3814). The
+      # findings still post, under a footer that says why they do not park it.
+      # rc 1 and rc 2 (the verdicts table unreadable) park exactly as before.
+      if command -v mc_hv_override >/dev/null 2>&1 && mc_hv_override "$key" "$head"; then
+        mc_attempt_put "hvoverride $key $head"
+        mc_log "$key human verdict #$MC_HV_ID overrides re-review BLOCK on ${head:0:8} — $MC_HV_VERDICT by $MC_HV_SOURCE at $MC_HV_AT, after the re-review finished; approval rebound, no hand-off to bin/blocked-resolver.sh"
+        hb_approve_bind "$mode" "$key" "$slug" "$proj" "$num" "$url" "$rec" "$head" "$mstate" \
+          "$(printf '_%s (%s) of %s: BLOCK. Human verdict #%s (%s, %s) on this exact head came after it, so it overrides the BLOCK. Approval rebound; no agent fix round._' "$rrwhat" "$(hb_model_label "$outf")" "$head" "$MC_HV_ID" "$MC_HV_VERDICT" "$MC_HV_AT")" \
+          "$outf" "human verdict #$MC_HV_ID overrides re-review BLOCK on ${head:0:8}; reclassify next tick"
+        return $?
+      fi
+      mc_log "$key head-bound re-review BLOCKED ${head:0:8}"
+      hb_block_park "$key" "$url" "$rec" "$head" "$reviewed" "$mstate" \
+        "$(printf '_%s (%s) of %s: BLOCK. Static review, no build run. Push fixes; the conductor reviews the next head._%s' "$rrwhat" "$(hb_model_label "$outf")" "$head" "$(mc_rr_noci_why "$key" "$head")")" "" "$outf"
+      # <<< rereview post
+      return 1 ;;
+    lanefail)
+      # THE LANE DIED UNDER THE JOB — this is not an answer about the PR
+      # (2026-09-16, project-5 #1621). The job ran and came back with our own
+      # outage in its hands: a 429 session limit on the claude account, a
+      # survival ladder that could not carry a review-sized prompt, or a
+      # non-Claude runner serving a read the gate asked Claude for. None of
+      # those is evidence about this diff, so none of them spends the PR's
+      # no-verdict strike. The job file is REMOVED, which puts this head back in
+      # the `none` case: the next tick buys another read, through the same
+      # budget, cap and CI-green debounce as the first one.
+      why=$(mc_rr_field "$jobf" reason)
+      case "$why" in ''|-|null) why="the review lane failed" ;; esac
+      # COUNTED AGAINST THE OUTAGE, NOT JUST THE HEAD (BH-1019). A 429 on this
+      # box's claude account is true of every call it makes for the next hour,
+      # so a cap keyed on (PR, head) alone bought five copies of one refusal.
+      # The epoch is the lane's health, and it changes only when the lane does:
+      # reads are capped WITHIN an outage, and a lane that recovers is a new
+      # condition worth asking under.
+      ep=$(mc_lane_epoch)
+      n=$(mc_rr_lanefail_count "$key" "$head" "$ep")
+      if [ "$n" -lt "${MC_RR_LANEFAIL_MAX:-5}" ]; then
+        mc_rr_lanefail_note "$key" "$head" "$ep"
+        rm -f "$jobf" "${jobf%.json}.out.lanefail"
+        mc_log "$key re-review LANE FAILED on ${head:0:8} (read $((n+1)) of ${MC_RR_LANEFAIL_MAX:-5} in lane epoch $ep): $why — nothing read the code, so no verdict, no strike and no park; the next tick buys another read once the lane is up"
+        return 0
+      fi
+      # Out of reads. The lane, not the PR, is what is broken, and stopping is
+      # an alert rather than a whisper: ONE line naming what is down and what it
+      # is holding. The park is still `no-verdict`, which bin/blocked-resolver.sh
+      # owns and which NEVER closes a PR — silence from our own reviewer is not
+      # a failed event of somebody's build.
+      rm -f "$jobf" "${jobf%.json}.out.lanefail"
+      # THE SHA THE PARK IS BOUND TO (BH-1019), written BEFORE the transition:
+      # the next tick's classifier reads it back and holds the park, instead of
+      # re-deriving the row to HEAD_MOVED on the very drift that caused it and
+      # arming the spawn again on an untouched head (cromford#818).
+      mc_hb_park "$key" "$head" "$ep"
+      mc_alert "$key" BLOCKED_AGENT "the review lane has failed ${MC_RR_LANEFAIL_MAX:-5} times on ${head:0:8} and no Claude read of this head has been possible — $why. The PR is parked (not closed) and bin/blocked-resolver.sh keeps asking; fix the review lane (account quota / survival ladder) and it clears itself: $url" 1
+      mc_log "$key BLOCKED_AGENT no-verdict: the review lane failed ${MC_RR_LANEFAIL_MAX:-5} times on ${head:0:8} ($why) — nothing read the code; handed to bin/blocked-resolver.sh, which re-asks and never closes the PR on silence: $url"
+      mc_transition "$key" BLOCKED_HUMAN "no-verdict: review lane down — $why" "$head" "$reviewed" "$url" "$verdict" "$mstate" "$rec" >/dev/null
+      return 1 ;;
+    failed|stale)
+      # A job whose pid is gone or that is past MC_REREVIEW_TIMEOUT_SECS is the
+      # SAME fact as the old inline "no verdict": nobody answered. It takes the
+      # existing no-verdict path, which the resolver owns.
+      [ "$jobst" = stale ] && { mc_rr_fail "$jobf"; mc_log "$key detached re-review on ${head:0:8} is gone (pid dead or past ${MC_REREVIEW_TIMEOUT_SECS:-2700}s) — failed"; }
+      rereview_lane_retry "$mode" "$key" "$url" "$rec" "$head" "$reviewed" "$verdict" "$mstate" "$jobf" && return 0
+      mc_attempted rereviewfailed "$key" "$head" && return 1
+      mc_log "$key head-bound re-review produced NO verdict on ${head:0:8}"

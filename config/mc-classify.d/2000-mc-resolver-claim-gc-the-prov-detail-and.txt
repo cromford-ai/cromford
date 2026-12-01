@@ -1,0 +1,69 @@
+# mc_resolver_claim_gc — the prov-detail and claim files of PRs settled long
+#   ago, on mc_stuck_gc's two-week rule.
+mc_resolver_claim_gc() {
+  find "$MC_STATE_DIR/prov-detail" "$MC_RESOLVER_CLAIM_DIR" -maxdepth 1 -type f ! -name .lock -mtime +14 -delete 2>/dev/null
+  return 0
+}
+# --- The hotfix migration proof (BH-370.2) -----------------------------------
+# mc_hotfix_proof <owner/repo> <num> <labels-csv> [record-dir] [project] -> ONE WORD on
+#   stdout, rc always 0 (the caller switches on the word, never on the rc):
+#     n/a      this gate has nothing to say: not a hotfix PR, or it adds no
+#              migration file
+#     ok       an accepted proof for exactly this SQL
+#     stale    a proof, but for other SQL — or a marker nobody can read
+#     hold     the stage deliberately did not apply it
+#     missing  no proof, or GitHub would not tell us
+#
+#   THE SHARED CONTRACT (BH-370, identical wording in every child — do not drift):
+#     Migration files of a PR = files with git status `added` (never modified)
+#     matching scripts/migrations/*.sql or prisma/migrations/manual/*.sql (plus
+#     $HOTFIX_MIGRATE_GLOB when set, plus the project's migrations_glob.<project>
+#     row when it holds a valid value, BH-5963, with `*` not crossing `/`). Same
+#     definition as check-migration-appliable.sh's --diff-filter=A.
+#     bin/hotfix-migrate.sh adds the same row to scripts/migrations/*.sql, never
+#     in place of it, so both sides fingerprint the same files. An unreadable row
+#     is `missing` here: the gate cannot know which files count, so it waits.
+#     Fingerprint FP = sha256 of the sorted lines "<path> <git blob sha>" over
+#     those files. bin/hotfix-migrate.sh computes it with git hash-object; the
+#     `.sha` of the files endpoint IS that blob sha, so both sides land on the
+#     same string, a rebase that leaves the SQL untouched keeps the proof, and
+#     any edit to the SQL invalidates it.
+#     Proof comment first line, exactly:
+#       <!-- hotfix-migrate-proof fp=<FP> decision=<applied|deferred-to-deploy|hold|flagged|no-path> -->
+#     Accepted by the conductor: `applied` or `deferred-to-deploy` with a
+#     matching FP. `hold`, `flagged`, `no-path`, a stale FP or no marker are not
+#     accepted.
+#
+#   FAIL CLOSED, in the one direction that matters. A files read that FAILS is
+#   `missing`, never `n/a`: an expired token answering "this PR has no
+#   migrations" would merge unapplied SQL on every repo in the fleet, which is
+#   the whole failure this gate exists to prevent. Same for the comments read.
+#
+#   FP BEFORE DECISION. A marker whose FP does not match is `stale` even when it
+#   says `hold`, because a hold about different SQL says nothing about the SQL
+#   this head carries, and a fresh stage run is the cheaper, reversible answer.
+#
+#   NEWEST MARKER WINS. gh lists comments oldest first, so `last` is the newest
+#   thing the stage said, which is the only one that describes what it did.
+#
+#   Reads only — it never posts a proof and never calls bin/hotfix-migrate.sh.
+#   At most two gh calls for a hotfix-labelled PR (one when it adds no SQL),
+#   ZERO for every other PR, because the label is already in the caller's row.
+mc_hotfix_proof() {
+  local slug="${1:-}" num="${2:-}" csv="${3:-}" rec="${4:-}" proj="${5:-}" files line path g keep="" fp marker mfp dec hfp_glob rowg=
+  [ -n "$slug" ] && [ -n "$num" ] || { echo n/a; return 0; }
+  # The label gate, with no API call. hotfix_pr_is is the fleet's one answer to
+  # "is this the emergency" (exact whole-name match, the HOTFIX_LABEL knob, the
+  # kill flag, the build record's ticket-meta.json); the literal match is the
+  # fallback for a tree that has not sourced bin/lib/hotfix-lib.sh.
+  # MC_HFP_ANY_LABEL=1 (BH-9403's before-merge fragment, for a normal PR of a
+  # before-merge project) skips ONLY this label gate; everything below is the same.
+  if [ "${MC_HFP_ANY_LABEL:-0}" = 1 ]; then
+    :
+  elif command -v hotfix_pr_is >/dev/null 2>&1; then
+    hotfix_pr_is "$csv" "$rec" || { echo n/a; return 0; }
+  else
+    case ",$csv," in *,hotfix,*) ;; *) echo n/a; return 0 ;; esac
+  fi
+  mc_rest_var files _gh_rest_list "$slug" "pulls/$num/files" 1000 '.' || { echo missing; return 0; }  # BH-1586: paged gh_rest
+  files=$(jq -r '.[] | select(.status=="added") | "\(.filename) \(.sha)"' <<<"$files" 2>/dev/null) || { echo missing; return 0; }

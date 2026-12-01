@@ -64,6 +64,13 @@ BIM_CHECK_PATHS_DEFAULT='Jobs worker — routes + schema=worker/jobs/;Mission Co
 BIM_DECISION=""; BIM_MEMBERS=""
 
 _bim_log() { command -v mc_log >/dev/null 2>&1 && mc_log "$*"; return 0; }
+# _bim_comments <owner/repo> <n> [max] (BH-11117) — a member PR's comment list:
+# mc_issue_comments_read (bin/lib/mc/queue.sh, the issue record) when the
+# conductor loaded it, else gh_rest_issue_comments. This lib is also sourced
+# alone, without bin/lib/mc/queue.sh.
+_bim_comments() {
+  if declare -F mc_issue_comments_read >/dev/null 2>&1; then mc_issue_comments_read "$@"; else gh_rest_issue_comments "$@"; fi
+}
 _bim_dec() { local s="${1//%20/ }"; s="${s//%2C/,}"; printf '%s' "${s//%25/%}"; }
 
 # _bim_raw_knob <ENV> — the lane knob as written (lane_knob, else the env).
@@ -228,7 +235,7 @@ _bim_compute() {
     [[ "$h" =~ ^[0-9a-f]{40}$ ]] || { complete=0; continue; }
     # The head that was in THIS draft: its newest dequeue comment is bound to
     # the current head and names this draft. A member that moved on is `?`.
-    mc_rest_var raw gh_rest_issue_comments "$slug" "$i" 1000 || { complete=0; continue; }
+    mc_rest_var raw _bim_comments "$slug" "$i" 1000 || { complete=0; continue; }
     pl=$(bej_parse_dequeue "$raw" "$h") || { complete=0; continue; }
     [ "${pl%%$'\t'*}" = "$d" ] || { complete=0; continue; }
     mc_rest_var raw mc_pr_files "$slug" "$i" "https://github.com/$slug/pull/$i" "$h" || { complete=0; continue; }

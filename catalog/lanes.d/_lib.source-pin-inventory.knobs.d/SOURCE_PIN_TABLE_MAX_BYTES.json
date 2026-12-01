@@ -1,0 +1,13 @@
+{
+  "env": "SOURCE_PIN_TABLE_MAX_BYTES",
+  "read_in": "bin/source-pin-inventory.sh",
+  "type": "int",
+  "default": 40000,
+  "min": 1,
+  "max": 65536,
+  "unit": "bytes",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11171. The byte cap of the PR-body pin table that bin/source-pin-inventory.sh table prints (a GitHub PR body holds 65,536 characters). Over the cap the table prints nothing and exits 3. Settings row lib.source-pin-inventory[.<project>].source_pin_table_max_bytes; code fallback SOURCE_PIN_TABLE_MAX_BYTES_DEFAULT=40000. Outside 1..65536 the run is rc 2, never clamped."
+}

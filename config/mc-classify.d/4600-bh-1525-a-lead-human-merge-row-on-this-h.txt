@@ -1,0 +1,84 @@
+  # BH-1525: a lead/human MERGE row on this head, read from the table first. A
+  # lead BLOCK row prints nothing here: the block gate enforces it, and this arm
+  # would send it to the resolver's fix round instead of back to the lead.
+  v=$(command -v vd_clear_word >/dev/null 2>&1 && vd_clear_word "$slug" "$num" "$head") && { printf '%s' "$v"; return 0; }
+  # BH-1951: the autopilot's own box row on this head. rc 1 or 2 falls to the
+  # comment read below, never to a file. The word is re-checked so a row can
+  # only ever answer with the three words this arm acts on.
+  v=$(command -v vd_box_word >/dev/null 2>&1 && vd_box_word "$slug" "$num" "$head") && case "$v" in
+    MERGE|MERGE-WITH-NOTES|BLOCK) printf '%s' "$v"; return 0 ;; esac
+  type harness_verdict_authors_json >/dev/null 2>&1 || return 0
+  authors=$(harness_verdict_authors_json 2>/dev/null)
+  [ -n "$authors" ] || return 0
+  at=$(mc_ap_read_mark "$key" "$head")
+  case "${at:-}" in
+    ''|*[!0-9]*) ;;
+    *) [ "$(( $(mc_now) - at ))" -ge "${MC_AUTOPILOT_RECHECK_SECS:-3600}" ] || return 0 ;;
+  esac
+  mc_attempt_put "apread $key $head $(mc_now)"
+  # `gh api -q` takes a jq PROGRAM and no --argjson, so the author list is
+  # interpolated as the JSON literal harness_verdict_authors_json just printed.
+  q='('"$authors"' | map(sub("^app/"; "") | sub("\\[bot\\]$"; ""))) as $a
+     | [.[]? | select((.body // "") | contains("<!-- harness-review-autopilot '"$h12"' -->"))
+             | select(((.user.login // "") | sub("^app/"; "") | sub("\\[bot\\]$"; "")) as $l | $a | index($l))]
+     | last | .body // empty'
+  # BH-1586: one page through gh_rest (ledgered, ETag), the program applied here.
+  mc_rest_var body gh_rest GET "repos/$slug/issues/$num/comments?per_page=100" || return 0
+  body=$(jq -r "$q" <<<"$body" 2>/dev/null) || return 0
+  [ -n "$body" ] || return 0
+  # The SAME reader bin/review-autopilot.sh writes the word with
+  # (bin/lib/verdict-parse.sh, BH-1625): an anchored VERDICT line in the
+  # review's final block, the comment's footer (after its last `---`) dropped
+  # first. The word BLOCK in the prose above it is not one, and neither is a
+  # verdict the review quotes.
+  v=$(printf '%s\n' "$body" | verdict_parse -c -w 'MERGE-WITH-NOTES|BLOCK|MERGE' 2>/dev/null) || return 0
+  printf '%s' "$v"
+}
+# The newest `apread` epoch for this (PR, head). Append-only like every other
+# record in this file, so the last matching line is the current one.
+mc_ap_read_mark() {
+  mc_attempt_tail apread "$1" "$2" last
+}
+
+# mc_rr_noci_why <key> <head> — the sentence a verdict comment owes the PR when
+#   the read behind it was bought without CI (the `rrnoci` record). Prints
+#   nothing for every ordinary head, so the caller can append it unconditionally.
+mc_rr_noci_why() {
+  mc_attempt_has "rrnoci $1 $2" 2>/dev/null || return 0
+  printf ' Judged WITHOUT CI: every workflow run on this head was cancelled or timed out, and the one full re-run the flake ladder sent ended the same way; this verdict rests on a static read alone.'
+}
+# pr_body_read — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# pr_body_read <pr-url> <flag-file> — the PR body, and a file left behind when
+# GitHub would not give it. mc_is_harness_pr runs this down a pipe, so a
+# variable is not a way to carry the rc back out; the file is (BH-784).
+# The read is bounded by MC_PR_PROBE_READ_TIMEOUT_S (mc_probe_read_timeout_s),
+# capped by the worker time left (mc_lock_wait_left). A read the bound cut, or
+# one not sent because under 1 s was left, writes `timeout<TAB><elapsed
+# s><TAB><bound s>` into the flag file and calls mc_probe_timeout_note; any
+# other unread leaves the flag file empty. rc 75 either way.
+pr_body_read() {
+  local out rc b=0 t0 t1 GH_REST_TIMEOUT_S=
+  declare -F mc_probe_read_timeout_s >/dev/null && b=$(mc_probe_read_timeout_s)
+  if [ "${b:-0}" -gt 0 ]; then
+    if declare -F mc_lock_wait_left >/dev/null && ! b=$(mc_lock_wait_left "$b"); then
+      printf 'timeout\t0\t0\n' > "$2"
+      declare -F mc_probe_timeout_note >/dev/null && mc_probe_timeout_note 0 0
+      return 75
+    fi
+    GH_REST_TIMEOUT_S=$b
+  fi
+  printf -v t0 '%(%s)T' -1
+  out=$(mc_pr_view "$1" .body); rc=$?
+  if [ "$rc" != 0 ]; then
+    printf -v t1 '%(%s)T' -1
+    if [ -n "$GH_REST_TIMEOUT_S" ] && [ $((t1 - t0)) -ge "$GH_REST_TIMEOUT_S" ]; then
+      printf 'timeout\t%s\t%s\n' "$((t1 - t0))" "$GH_REST_TIMEOUT_S" > "$2"
+      declare -F mc_probe_timeout_note >/dev/null && mc_probe_timeout_note "$((t1 - t0))" "$GH_REST_TIMEOUT_S"
+    else
+      : > "$2"
+    fi
+  fi
+  printf '%s' "$out"
+  return "$rc"
+}
+

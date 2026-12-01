@@ -204,6 +204,14 @@ _mc_qc_affirm() {
   return 4
 }
 
+# mc_issue_comments_read <owner/repo> <n> [max] (BH-11117) — a PR's comment
+#   list, with the stdout and rc of gh_rest_issue_comments. It calls
+#   mc_issue_comments (the issue record, bin/merge-conductor.d/bh-11117-issue-record.sh)
+#   when that fragment is loaded, else gh_rest_issue_comments.
+mc_issue_comments_read() {
+  if declare -F mc_issue_comments >/dev/null 2>&1; then mc_issue_comments "$@"; else gh_rest_issue_comments "$@"; fi
+}
+
 # mc_rest_var <outvar> <helper> [args...] — run a gh_rest-family helper into a
 #   FILE and assign its stdout to <outvar> (empty on any non-0), returning the
 #   helper's own rc. The same shape as gh-rest-var.sh's _ghrv_run, written here
@@ -887,7 +895,7 @@ mc_dequeue_reason() {
   # paged list reader (every page, as --paginate was); a failed read is "no
   # reason", as it always was.
   if [ -n "$num" ]; then
-    mc_rest_var raw gh_rest_issue_comments "$slug" "$num" 1000 || raw=""
+    mc_rest_var raw mc_issue_comments_read "$slug" "$num" 1000 || raw=""
     [ -n "$raw" ] || raw='[]'
     raw=$(jq -r '.[]? | select((.user.login // "") == "mergify[bot]") | ((.body // "") | gsub("[\r\n]+"; "\u0001"))' <<<"$raw" 2>/dev/null) || raw=""
     body=$(printf '%s\n' "$raw" | tail -n 1 | tr '\001' '\n')
@@ -921,7 +929,7 @@ mc_dequeue_conflict() {
   [ -n "$slug" ] && [ -n "$url" ] || { printf ''; return 0; }
   num=$(mc_num_of_url "$url")
   [ -n "$num" ] || { printf ''; return 0; }
-  mc_rest_var raw gh_rest_issue_comments "$slug" "$num" 1000 || raw=""
+  mc_rest_var raw mc_issue_comments_read "$slug" "$num" 1000 || raw=""
   [ -n "$raw" ] || raw='[]'
   raw=$(jq -r '.[]? | select((.user.login // "") == "mergify[bot]") | ((.body // "") | gsub("[\r\n]+"; "\u0001"))' <<<"$raw" 2>/dev/null) || raw=""
   printf '%s\n' "$raw" | tail -n 1 | tr '\001' '\n' | awk '
@@ -1006,7 +1014,7 @@ mc_eject_culprit_mark() {
       hd=$(jq -r '.commit.committer.date // empty' <<<"$hd" 2>/dev/null)
       [ -n "$hd" ] && he=$(date -u -d "$hd" +%s 2>/dev/null) || he=0
     fi
-    if [ "${he:-0}" -gt 0 ] 2>/dev/null && mc_rest_var raw gh_rest_issue_comments "$slug" "$num" 1000; then
+    if [ "${he:-0}" -gt 0 ] 2>/dev/null && mc_rest_var raw mc_issue_comments_read "$slug" "$num" 1000; then
       read=1
       cause=$(jq -r --argjson he "$he" --arg tag "${MC_CRDEQUEUE_TAG:-<!-- mc:crdequeue -->}" '
         [ .[]? | select((.user.type // "") != "Bot" and ((.user.login // "") | test("\\[bot\\]$") | not))

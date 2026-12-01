@@ -47,7 +47,7 @@ fnx() { # fnx <file> <name> — one function, verbatim
 blk() { awk -v b="$2" 'index($0, "# >>> " b) {f=1; next} index($0, "# <<< " b) {exit} f' "$1"; }
 body_of() { jq -r --argjson id "$1" '.[] | select(.id == $id) | .body' "$FX"; }
 
-{ for f in mc_mergify_names_review mc_mergify_payload_dequeue mc_dequeue_reason mc_dequeue_surface; do
+{ for f in mc_mergify_names_review mc_mergify_payload_dequeue mc_dequeue_reason mc_dequeue_surface mc_issue_comments_read; do
     fnx "$DIR/bin/lib/mc/queue.sh" "$f"; done
   fnx "$DIR/bin/lib/mc/classify.sh" mc_handoff_id
   fnx "$DIR/bin/lib/mc/queue.sh" mc_eject_runs_file

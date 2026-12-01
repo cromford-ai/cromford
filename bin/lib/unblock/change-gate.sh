@@ -67,12 +67,28 @@
 #       due=<n> skipped=<n> would_skip=<n> unknown=<n> stored=<n>. The counts
 #       come from the answer, the skip files and the commit answer. In shadow
 #       with a failed check: gate <site> <repo> unreadable (shadow: no effect).
+#       A failed check appends ` check=failed http=<h> detail=<d>` (<G>/fail,
+#       BH-11153): h is the http code, curl_rc=N, no-secret, no-url or -, and d
+#       is the worker's detail (else error, else the body), at most 160 chars.
+#       Then the streak alert (below).
+#
+# THE STREAK ALERT (BH-11153). The 68-byte GLOB failed every check on the hub
+# for hours and no alert fired. After ubg_log writes the line, the gate lines
+# of this repo in logs/unblock.log are the record (no state file): when this
+# site's last N lines all hold check=failed (N = UNBLOCK_GATE_FAIL_ALERT_TICKS,
+# 0 = off) and the other site's streak is below N, ONE warn alert through
+# bin/lane-alert.sh, id unblock-change-gate-<owner>__<name>, with the fail
+# line. When this tick is ok, its line before failed and the other site's last
+# line is ok: --resolve of the same id (lane-alert is silent on an id that is
+# not open).
 #
 # The root is ${HARNESS:-${H:-}} (D43): with no root no line is logged.
 [ -n "${_UBG_LOADED:-}" ] && return 0
 _UBG_LOADED=1
 # fallback only: the knob is UNBLOCK_GATE_BACKSTOP_S in catalog/lanes.d/unblock.knobs.d/UNBLOCK_GATE_BACKSTOP_S.json
 _UBG_DEFAULT_BACKSTOP_S=3600
+# fallback only: the knob is UNBLOCK_GATE_FAIL_ALERT_TICKS in catalog/lanes.d/unblock.knobs.d/UNBLOCK_GATE_FAIL_ALERT_TICKS.json
+_UBG_DEFAULT_FAIL_ALERT_TICKS=3
 
 _ubg_step() { if declare -F ubp_step >/dev/null; then ubp_step; else printf 'off\n'; fi; }
 
@@ -88,10 +104,20 @@ _ubg_logline() {
   printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$h/logs/unblock.log" 2>/dev/null || true
 }
 
-# _ubg_fail <G> <step>: a failed check is unknown in record, unreadable in shadow.
+# _ubg_fail <G> <step> [detail]: a failed check is unknown in record,
+# unreadable in shadow. <G>/fail is one line: http=<h> detail=<d>. h is from
+# <G>/http (the jobs client's JOBS_STATUS_FILE), d is the given detail, else
+# the worker's .detail // .error, else the raw body (<G>/body).
 _ubg_fail() {
-  if [ "$2" = record ]; then echo unknown > "$1/status"; else echo unreadable > "$1/status"; fi
-  rm -f "$1/ans.json"
+  local g="$1" h d=""
+  if [ "$2" = record ]; then echo unknown > "$g/status"; else echo unreadable > "$g/status"; fi
+  rm -f "$g/ans.json"
+  h=$(head -n1 "$g/http" 2>/dev/null); h="${h#http=}"
+  if [ -n "${3:-}" ]; then d="$3"
+  elif [ -s "$g/body" ]; then d=$(jq -r '.detail // .error // empty' "$g/body" 2>/dev/null) || d=""; [ -n "$d" ] || d=$(cat "$g/body")
+  fi
+  d=$(printf '%s' "$d" | tr -c '[:print:]' ' ' | cut -c1-160)
+  printf 'http=%s detail=%s\n' "${h:--}" "${d:--}" > "$g/fail"
 }
 
 ubg_check() {
@@ -100,19 +126,21 @@ ubg_check() {
   step=$(_ubg_step)
   printf '%s' "$step" > "$g/step"; printf '%s' "$site" > "$g/site"; printf '%s' "$slug" > "$g/slug"
   if [ "$step" = off ]; then echo off > "$g/status"; return 3; fi
-  n=$(jq -s 'length' "$items" 2>/dev/null) || { _ubg_fail "$g" "$step"; return 1; }
+  rm -f "$g/http" "$g/body" "$g/fail"
+  n=$(jq -s 'length' "$items" 2>/dev/null) || { _ubg_fail "$g" "$step" items-unreadable; return 1; }
   if [ "$n" = 0 ]; then echo '{"items":[]}' > "$g/ans.json"; echo ok > "$g/status"; return 0; fi
   body=$(jq -sc --arg r "$slug" --arg s "$site" --argjson b "$(_ubg_back)" '{repo: $r, site: $s, backstop_s: $b, items: .}' "$items" 2>/dev/null) \
-    || { _ubg_fail "$g" "$step"; return 1; }
-  declare -F _jobs_req >/dev/null || { _ubg_fail "$g" "$step"; return 1; }
-  ans=$(JOBS_ALERT=0 _jobs_req POST /api/unblock/change-marks/check "$body" 2>/dev/null) || rc=$?
+    || { _ubg_fail "$g" "$step" body-build; return 1; }
+  declare -F _jobs_req >/dev/null || { _ubg_fail "$g" "$step" no-jobs-client; return 1; }
+  # The status and body files carry the reason out of the $( ) subshell.
+  ans=$(JOBS_ALERT=0 JOBS_STATUS_FILE="$g/http" JOBS_BODY_FILE="$g/body" _jobs_req POST /api/unblock/change-marks/check "$body" 2>/dev/null) || rc=$?
   [ "$rc" = 0 ] || { _ubg_fail "$g" "$step"; return 1; }
   # Every PR sent must be in the answer, once, with a due bool: else unknown.
   jq -e --argjson want "$(jq -sc '[.[].pr] | sort' "$items")" '
       (.items | type) == "array" and ([.items[].pr] | sort) == $want
       and all(.items[]; (.due | type) == "boolean" and (.mark | type) == "number" and (.settled == 0 or .settled == 1)
                         and (.fields | type) == "object" and (.reason | type) == "string")' <<<"$ans" >/dev/null 2>&1 \
-    || { _ubg_fail "$g" "$step"; return 1; }
+    || { _ubg_fail "$g" "$step" answer-shape; return 1; }
   printf '%s\n' "$ans" > "$g/ans.json"
   echo ok > "$g/status"
   return 0
@@ -182,12 +210,15 @@ ubg_commit() {
 }
 
 ubg_log() {
-  local g="${1:-}" unk="${2:-0}" st site slug step c=0 du=0 sk=0 ws=0 stored=0
+  local g="${1:-}" unk="${2:-0}" st site slug step c=0 du=0 sk=0 ws=0 stored=0 cf=""
   site=$(cat "$g/site" 2>/dev/null); slug=$(cat "$g/slug" 2>/dev/null); step=$(cat "$g/step" 2>/dev/null)
   st=$(cat "$g/status" 2>/dev/null)
   case "$st" in
+    unknown|unreadable) cf=" check=failed $(head -n1 "$g/fail" 2>/dev/null)"; [ "$cf" != " check=failed " ] || cf=" check=failed http=- detail=-" ;;
+  esac
+  case "$st" in
     off) return 0 ;;
-    unreadable) _ubg_logline "gate $site $slug unreadable (shadow: no effect)"; return 0 ;;
+    unreadable) _ubg_logline "gate $site $slug unreadable (shadow: no effect)$cf"; _ubg_alert "$g"; return 0 ;;
   esac
   if [ "$st" = ok ]; then
     read -r c du ws < <(jq -r '[(.items | length), ([.items[] | select(.due)] | length), ([.items[] | select(.due | not)] | length)] | @tsv' "$g/ans.json")
@@ -198,5 +229,64 @@ ubg_log() {
   fi
   [[ $unk =~ ^[0-9]+$ ]] || unk=0
   stored=$(cat "$g/stored" 2>/dev/null); [ -n "$stored" ] || stored=0
-  _ubg_logline "gate $site $slug step=$step checked=$c due=$du skipped=$sk would_skip=$ws unknown=$unk stored=$stored"
+  _ubg_logline "gate $site $slug step=$step checked=$c due=$du skipped=$sk would_skip=$ws unknown=$unk stored=$stored$cf"
+  _ubg_alert "$g"
+}
+
+# _ubg_tail <site> <slug> <max>: the last <max> tick lines of this site and
+# repo in logs/unblock.log, newest first. A tick line is `gate <site> <slug>
+# step=...` or `gate <site> <slug> unreadable ...` (exact field compare, so a
+# commit-failed line or a repo with the same prefix is not one). tac reads
+# from the end and stops when awk exits.
+_ubg_tail() {
+  local h="${HARNESS:-${H:-}}"
+  [ -n "$h" ] && [ -f "$h/logs/unblock.log" ] || return 0
+  tac "$h/logs/unblock.log" 2>/dev/null | awk -v s="$1" -v r="$2" -v m="$3" '
+    $2 == "gate" && $3 == s && $4 == r && ($5 ~ /^step=/ || $5 == "unreadable") { print; if (++n >= m) exit }'
+}
+
+# _ubg_streak <site> <slug> <max>: how many of the newest tick lines (at most
+# <max>) hold check=failed in a row. A line from before BH-11153 has no
+# check=failed token, so it counts as ok: the streak starts at the deploy.
+_ubg_streak() {
+  _ubg_tail "$@" | awk '/ check=failed / { n++; next } { exit } END { print n + 0 }'
+}
+
+_ubg_alert_n() {
+  local v="${UNBLOCK_GATE_FAIL_ALERT_TICKS:-}"
+  if [[ $v =~ ^[0-9]{1,3}$ ]] && [ "$((10#$v))" -le 100 ]; then printf '%s' "$((10#$v))"; else printf '%s' "$_UBG_DEFAULT_FAIL_ALERT_TICKS"; fi
+}
+
+# _ubg_alert <G>: the streak alert, after ubg_log wrote this tick's line. It
+# never changes a return code and never fails the caller.
+_ubg_alert() {
+  local g="${1:-}" h="${HARNESS:-${H:-}}" n site slug step st other s o id prev fail where
+  [ -n "$h" ] && [ -x "$h/bin/lane-alert.sh" ] || return 0
+  n=$(_ubg_alert_n); [ "$n" -gt 0 ] || return 0
+  site=$(cat "$g/site" 2>/dev/null); slug=$(cat "$g/slug" 2>/dev/null); step=$(cat "$g/step" 2>/dev/null)
+  st=$(cat "$g/status" 2>/dev/null)
+  case "$site" in queue) other=review ;; review) other=queue ;; *) return 0 ;; esac
+  [ -n "$slug" ] || return 0
+  id="unblock-change-gate-$(printf '%s' "${slug,,}" | sed 's#/#__#')"
+  case "$st" in
+    unknown|unreadable)
+      s=$(_ubg_streak "$site" "$slug" "$((n + 1))")
+      [ "$s" = "$n" ] || return 0
+      o=$(_ubg_streak "$other" "$slug" "$n")
+      [ "$o" -lt "$n" ] || return 0
+      fail=$(head -n1 "$g/fail" 2>/dev/null); [ -n "$fail" ] || fail="http=- detail=-"
+      if [ "$step" = record ]; then where="In step record the $site collector reads nothing for this repo."
+      else where="In step $step the gate has no effect: every PR is read."; fi
+      "$h/bin/lane-alert.sh" --severity warn --id "$id" unblock \
+        "change gate check failed for $slug on $n ticks in a row (site $site, step $step): $fail. $where" >/dev/null 2>&1 || true
+      ;;
+    ok)
+      prev=$(_ubg_tail "$site" "$slug" 2 | sed -n 2p)
+      case "$prev" in *" check=failed "*) ;; *) return 0 ;; esac
+      o=$(_ubg_streak "$other" "$slug" 1)
+      [ "$o" = 0 ] || return 0
+      "$h/bin/lane-alert.sh" --resolve --id "$id" unblock "change gate check answers again for $slug (site $site)" >/dev/null 2>&1 || true
+      ;;
+  esac
+  return 0
 }

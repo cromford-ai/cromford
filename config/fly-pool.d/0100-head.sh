@@ -687,6 +687,97 @@ fp_mc_lib_load() {
 # HOLD gate for the spawn loop (BH-1075)
 # shellcheck source=bin/lib/hold.sh
 [ -r "$HARNESS/bin/lib/hold.sh" ] && . "$HARNESS/bin/lib/hold.sh"
+# >>> issue record (BH-11117) (tests/issue-record-pool-mc.bh-11117-test.sh runs this block)
+# The pool's two comment-list reads go through the issue record
+# (bin/lib/issue-record.sh irr_read): the hold read of a ticket the ai-build
+# listing carries (pool_hold_check_issue) and the re-arm read
+# (pool_newest_rearm_at). POOL_IRR_STEP is the knob GH_SOURCE_ISSUES (row
+# lane.fly-pool.gh_source_issues): off = GitHub only, today's reads; shadow
+# = GitHub decides, a record that differs logs one PRR_SHADOW line and
+# GitHub's answer is written back; record (empty: the code fallback, the operator
+# 2026-11-30, ship optimizations on) = the record, 0 GitHub calls on a hit,
+# and a miss reads GitHub and writes the answer back. No lib on the box, or the lane's GH_SOURCE step off, is off. It is
+# resolved once here, in the main shell: both reads run in $( ) subshells.
+# Both GitHub reads are --paginate (no cap), so an answer is a whole thread.
+# shellcheck source=bin/lib/prr-shadow.sh
+[ -r "$HARNESS/bin/lib/prr-shadow.sh" ] && . "$HARNESS/bin/lib/prr-shadow.sh" 2>/dev/null
+# shellcheck source=bin/lib/issue-record.sh
+[ -r "$HARNESS/bin/lib/issue-record.sh" ] && . "$HARNESS/bin/lib/issue-record.sh" 2>/dev/null
+POOL_IRR_STEP="${GH_SOURCE_ISSUES:-record}"
+command -v irr_read >/dev/null 2>&1 && command -v prr_step >/dev/null 2>&1 || POOL_IRR_STEP=off
+if [ "$POOL_IRR_STEP" != off ] && [ "$(prr_step fly-pool)" = off ]; then POOL_IRR_STEP=off; fi
+# pool_irr_comments <github-fn> <owner/repo> <n> <out> — <out> gets
+# {"comments": [...]}; the rc of the source that answered.
+pool_irr_comments() {
+  if [ "$POOL_IRR_STEP" = off ]; then "$1" "$4" "$2" "$3"; return $?; fi
+  IRR_LANE=fly-pool IRR_STEP="$POOL_IRR_STEP" irr_read comments "$1" "$2" "$3" "$4"
+}
+# pool_hold_comments_gh <out> <owner/repo> <n> — hold__from_issue's comments
+# read (bin/lib/hold.sh), the same gh call under the pool's read cut, as the
+# github-fn. It arms the App token first, so a record hit arms nothing.
+# rc 0, else 2 with hold_check_issue's verdict line in <out>.err.
+pool_hold_comments_gh() {
+  local out="${1:-}" raw errf err rc cj
+  [ -n "$out" ] || return 2
+  : > "$out"; rm -f "$out.err"
+  hold__arm "${2:-}"
+  errf=$(mktemp 2>/dev/null) || errf=/dev/null
+  raw=$(hold__gh api --paginate "repos/$2/issues/$3/comments?per_page=100" 2>"$errf"); rc=$?
+  if [ "$rc" != 0 ]; then
+    err=$(head -n 1 "$errf" 2>/dev/null | tr -d '\r')
+    [ -n "$err" ] || err="gh api repos/$2/issues/$3/comments answered rc=$rc"
+    [ "$errf" = /dev/null ] || rm -f "$errf"
+    printf 'unreadable\t%s\n' "$err" > "$out.err"; return 2
+  fi
+  [ "$errf" = /dev/null ] || rm -f "$errf"
+  if [ -z "$raw" ]; then cj='[]'; else
+    cj=$(printf '%s' "$raw" | jq -sc '[ .[] | if type == "array" then .[] else . end ]' 2>/dev/null) || cj=""
+  fi
+  if [ -z "$cj" ] || ! jq -c '{comments: .}' <<<"$cj" > "$out" 2>/dev/null; then
+    : > "$out"; printf 'unreadable\tthe comments for %s#%s did not parse\n' "$2" "$3" > "$out.err"; return 2
+  fi
+  return 0
+}
+# pool_hold_check_issue <owner/repo> <n> <issue-json> — hold_check_issue's
+# stdout and rc (rc 0 clear, 1 held, 2 unreadable), the comments through
+# pool_irr_comments. Step off, a bad argument or no hold_classify: hold_check_issue.
+pool_hold_check_issue() {
+  local slug="${1:-}" n="${2:-}" ij="${3:-}" t cj v vrc rc=0
+  if [ "$POOL_IRR_STEP" = off ] || [ -z "$ij" ] || ! command -v hold_classify >/dev/null 2>&1 \
+     || ! command -v jq >/dev/null 2>&1 || ! _irr_args_ok "$slug" "$n"; then
+    hold_check_issue "$@"; return $?
+  fi
+  t=$(mktemp "${TMPDIR:-/tmp}/pool-hold.XXXXXX" 2>/dev/null) || { hold_check_issue "$@"; return $?; }
+  pool_irr_comments pool_hold_comments_gh "$slug" "$n" "$t" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ -s "$t.err" ]; then cat "$t.err"; else printf 'unreadable\tthe comments for %s#%s could not be read\n' "$slug" "$n"; fi
+    rm -f "$t" "$t.err"; return 2
+  fi
+  cj=$(jq -c '.comments // empty' "$t" 2>/dev/null) || cj=""
+  rm -f "$t" "$t.err"
+  [ -n "$cj" ] || { printf 'unreadable\tthe comments for %s#%s did not parse\n' "$slug" "$n"; return 2; }
+  v=$(hold_classify "$ij" "$cj"); vrc=$?
+  printf '%s\n' "$v"
+  # The ambiguous note, as hold__from_issue sends it (BH-3435).
+  case "$v" in "held	hold:comment"*|"held	hold:title"*|"held	hold:body"*)
+    hold_ambiguous_note "$slug" "$n" "$ij" "$cj" >/dev/null 2>&1 </dev/null ;;
+  esac
+  return "$vrc"
+}
+# pool_rearm_gh <out> <owner/repo> <n> — the re-arm read, unchanged (the
+# ladder's token; --paginate), as the github-fn. rc 0, else 1.
+pool_rearm_gh() {
+  local raw
+  [ -n "${1:-}" ] || return 1
+  : > "$1"
+  if [ -n "${POOL_SLUG_TOK:-}" ]; then
+    raw=$(GH_TOKEN="$POOL_SLUG_TOK" gh api --paginate "repos/$2/issues/$3/comments?per_page=100" 2>/dev/null) || return 1
+  else
+    raw=$(gh api --paginate "repos/$2/issues/$3/comments?per_page=100" 2>/dev/null) || return 1
+  fi
+  printf '%s' "$raw" | jq -sc '{comments: [ .[] | if type == "array" then .[] else . end ]}' > "$1" 2>/dev/null || { : > "$1"; return 1; }
+}
+# <<< issue record (BH-11117)
 # The HOLD verdict kept across ticks, keyed on the issue listing (BH-6549)
 # shellcheck source=bin/lib/pool-hold-cache.sh
 [ -r "$HARNESS/bin/lib/pool-hold-cache.sh" ] && . "$HARNESS/bin/lib/pool-hold-cache.sh"
@@ -1287,10 +1378,11 @@ pool_hold_check() {
   fi
   # BH-7942: a ticket the tick's ai-build listing carries is classified from
   # that listed object (one comments read, no issue GET); any other ticket
-  # reads its own issue. Both are cut at POOL_HOLD_READ_TIMEOUT_S.
+  # reads its own issue. Both are cut at POOL_HOLD_READ_TIMEOUT_S. The listed
+  # one reads its comments through the issue record (BH-11117).
   local ij="${_POOL_HOLD_IJ[$ticket]:-}"
   if [ -n "$ij" ] && command -v hold_check_issue >/dev/null 2>&1; then
-    v=$(POOL_GH_READ_TIMEOUT_S="${POOL_HOLD_READ_TIMEOUT_S:-45}" hold_check_issue "$POOL_SLUG" "$ticket" "$ij" 2>/dev/null) || true
+    v=$(POOL_GH_READ_TIMEOUT_S="${POOL_HOLD_READ_TIMEOUT_S:-45}" pool_hold_check_issue "$POOL_SLUG" "$ticket" "$ij" 2>/dev/null) || true
   else
     v=$(POOL_GH_READ_TIMEOUT_S="${POOL_HOLD_READ_TIMEOUT_S:-45}" hold_check "$POOL_SLUG" "$ticket" 2>/dev/null) || true
   fi
@@ -1566,7 +1658,7 @@ POOL_REARM_RE='(?<![A-Za-z])(RETRY|REBUILD|RESUME|UNHOLD)(?![A-Za-z])'
 POOL_REARM_NEG_RE='(?i:(?<![A-Za-z])(not|never|don\x27?t|do\s+not|until|unless|before|once|if|when)(\W+\w+){0,3}\W+(retry|rebuild|resum|unhold))'
 # Newest EXPLICIT human re-arm timestamp (ISO 8601), or empty. Caches per tick.
 pool_newest_rearm_at() {
-  local ticket="${1:-}" raw cj ts
+  local ticket="${1:-}" t cj ts
   [ -n "$ticket" ] && [ -n "$POOL_SLUG" ] || return 1
   ts="${_POOL_COMMENT_CACHE[$ticket]:-}"
   [ -n "$ts" ] && { printf '%s\n' "$ts"; return 0; }
@@ -1574,12 +1666,11 @@ pool_newest_rearm_at() {
   # box PAT cannot see this read 404s, the answer is empty, and "no human ever
   # said RETRY" is then indistinguishable from "nobody could ask" — a terminal
   # row no operator can lift. `--paginate` is why this is not pool_rest_read.
-  if [ -n "${POOL_SLUG_TOK:-}" ]; then
-    raw=$(GH_TOKEN="$POOL_SLUG_TOK" gh api --paginate "repos/$POOL_SLUG/issues/$ticket/comments?per_page=100" 2>/dev/null) || { printf '\n'; return 0; }
-  else
-    raw=$(gh api --paginate "repos/$POOL_SLUG/issues/$ticket/comments?per_page=100" 2>/dev/null) || { printf '\n'; return 0; }
-  fi
-  cj=$(printf '%s' "$raw" | jq -sc '[ .[] | if type=="array" then .[] else . end ]' 2>/dev/null) || cj=""
+  # The read is pool_rearm_gh, through the issue record (BH-11117).
+  t=$(mktemp "${TMPDIR:-/tmp}/pool-rearm.XXXXXX" 2>/dev/null) || { printf '\n'; return 0; }
+  if ! pool_irr_comments pool_rearm_gh "$POOL_SLUG" "$ticket" "$t"; then rm -f "$t"; printf '\n'; return 0; fi
+  cj=$(jq -c '.comments // empty' "$t" 2>/dev/null) || cj=""
+  rm -f "$t"
   if [ -n "$cj" ]; then
     ts=$(printf '%s' "$cj" | jq -r --arg re "$POOL_REARM_RE" --arg neg "$POOL_REARM_NEG_RE" '
       [ .[] | select(type=="object")

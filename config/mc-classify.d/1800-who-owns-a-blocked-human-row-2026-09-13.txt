@@ -1,0 +1,67 @@
+# --- Who owns a BLOCKED_HUMAN row (2026-09-13) -------------------------------
+# mc_resolver_owns <reason> -> rc 0 when bin/blocked-resolver.sh has an agent
+#   ladder for this park, i.e. nobody is waiting on a person and the conductor
+#   must NOT page. The reasons here are exactly the ones the resolver's
+#   classifier answers with an action; anything else (a reason a future gate
+#   invents) still pages, because an unowned park that goes quiet is the
+#   failure this whole change exists to prevent.
+#
+#   `tightened` is NOT here on purpose: bin/review-tighten.sh parks a REPO whose
+#   trailing revert rate crossed the threshold, which is a policy state about
+#   the repo and not a defect in this PR — rebuilding the PR would not clear it.
+mc_resolver_owns() {
+  case "${1:-}" in
+    conflict-unresolvable*|rebase-gate-red*|queue-ejected-twice*|merge-failed-twice*|\
+    queue-enqueue-failed-twice*|no-verdict*|head-not-reapproved*|iron-law*|red-ci-twice*|\
+    red-twice*|orphaned-child*|contested*) return 0 ;;
+    # stale-replan (BH-3932): the PR-owner age ladder's re-plan rung. Nothing
+    # writes it until #3935; listed here because a hand-off reason must be
+    # resolver-owned (mc_handoff_owns is a subset of this).
+    stale-replan*) return 0 ;;
+    # prequeue-red (BH-4545): the head fails its suites merged onto main; the
+    # next move is the resolver's fix round.
+    prequeue-red*) return 0 ;;
+    # review-block (BH-9260): a machine review BLOCK on a READY head
+    # (bin/lib/mc/review-block-park.sh); the next move is the fix round.
+    review-block*) return 0 ;;
+  esac
+  return 1
+}
+
+# --- resolver claim (BH-3630) --------------------------------------------------
+# example-org/project-7#530 sat BLOCKED_HUMAN `provenance (verdict=APPROVE ci=red
+# …)` for days: bin/blocked-resolver.sh had no rung for `provenance`, dropped
+# the row without a word, and this lane paged it CRITICAL tick after tick.
+#
+# THE DETAIL. The row's reason is the bare word `provenance`; the verdict and
+# the CI word live only in the page text. So the tick writes them down for the
+# resolver, per PR, in its own words (the same CIWORD the page prints):
+#   state/merge-conductor/prov-detail/<id>   head <TAB> verdict <TAB> ci <TAB> epoch
+# present only while the row is BLOCKED_HUMAN on provenance.
+#
+# THE CLAIM. When the resolver takes an APPROVE + ci=red provenance park onto
+# its ci-red ladder it claims it:
+#   state/merge-conductor/resolver-claim/<id>
+#     head <TAB> reason <TAB> claimed_at <TAB> active_at <TAB> paged_at <TAB> stale_paged_at
+# active_at moves only when the resolver RECORDS a rung (br_record calls
+# mc_resolver_claim_touch), never on a re-list: a saturated resolver that only
+# re-offers the park is doing nothing, and the 24h page is for exactly that.
+# mc_budget_check reads the claim as the page ledger of this park (page once,
+# once more after MC_CLAIMED_REPAGE_S with no rung, then silence).
+mc_prov_detail_file() { printf '%s/prov-detail/%s' "$MC_STATE_DIR" "$(mc_handoff_id "$1")"; }
+
+# mc_prov_detail_put <key> <state> <why> <head> <verdict> <ciword> — always rc 0.
+mc_prov_detail_put() {
+  local f tmp
+  f=$(mc_prov_detail_file "${1:-}")
+  if [ "${2:-}" = BLOCKED_HUMAN ] && [ "${3:-}" = provenance ]; then
+    mkdir -p "${f%/*}" 2>/dev/null || return 0
+    tmp=$(mktemp "${f%/*}/.prov.XXXXXX" 2>/dev/null) || return 0
+    printf '%s\t%s\t%s\t%s\n' "${4:--}" "${5:--}" "${6:--}" "$(mc_now)" > "$tmp" 2>/dev/null
+    mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$f" 2>/dev/null
+  fi
+  return 0
+}
+

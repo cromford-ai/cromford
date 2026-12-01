@@ -1,0 +1,9 @@
+# @hub-lanes
+# Suite fold on merge (BH-10686, wave 2 of BH-10665): reads the per-ticket
+# suites (tests/<topic>.bh-<key>-test.sh) that first-parent commits of main
+# added in the last SUITE_FOLD_RECORD_DAYS days, runs the tree's own
+# bin/suite-fold.sh fold on each topic in a scratch worktree of origin/main,
+# and opens at most ONE PR on suite-fold/merged with the fold report.
+# WRITES: logs/suite-fold-lane.log. Off: flags/lane-off-suite-fold-lane.
+# Dry: SUITE_FOLD_LANE_ACT=0.
+41 6 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/suite-fold-lane.sh >/dev/null 2>&1

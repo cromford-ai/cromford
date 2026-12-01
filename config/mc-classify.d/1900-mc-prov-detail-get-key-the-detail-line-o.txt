@@ -1,0 +1,66 @@
+# mc_prov_detail_get <key> — the detail line, or rc 1 when there is none.
+mc_prov_detail_get() {
+  local f; f=$(mc_prov_detail_file "${1:-}")
+  [ -s "$f" ] || return 1
+  head -1 "$f"
+}
+
+mc_resolver_claim_file() { printf '%s/%s' "$MC_RESOLVER_CLAIM_DIR" "$(mc_handoff_id "$1")"; }
+
+# _mc_claim_write <key> <awk-program> [awk -v args...] — rewrite one claim under
+#   the claim dir's lock. Both lanes write these files and run concurrently; the
+#   critical section is one awk over one line.
+_mc_claim_write() {
+  local key="$1" prog="$2" f tmp; shift 2
+  mkdir -p "$MC_RESOLVER_CLAIM_DIR" 2>/dev/null || return 0
+  f=$(mc_resolver_claim_file "$key")
+  ( std_lock_fd 9 mc-claim || exit $?
+    tmp=$(mktemp "$MC_RESOLVER_CLAIM_DIR/.claim.XXXXXX" 2>/dev/null) || exit 0
+    awk -F'\t' -v OFS='\t' "$@" "$prog" "$f" > "$tmp" 2>/dev/null </dev/null
+    if [ -s "$tmp" ]; then mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp"; else rm -f "$tmp"; fi
+  ) 9>>"$MC_RESOLVER_CLAIM_DIR/.lock" 2>/dev/null
+  # BH-10658: the lock rc (75/69 = not written). No caller reads it; the claim
+  # is written again on the next list.
+}
+
+# mc_resolver_claim <key> <head> <reason> — claim this park for the resolver.
+#   A claim already standing on the SAME head is left exactly as it is (its
+#   stamps are the page ledger, and a re-list is not activity). A claim on
+#   another head, or none, is replaced by a fresh one.
+mc_resolver_claim() {
+  local key="${1:-}" head="${2:-}" reason="${3:--}" f now
+  [ -n "$key" ] && [ -n "$head" ] || return 0
+  f=$(mc_resolver_claim_file "$key")
+  [ -e "$f" ] || { mkdir -p "$MC_RESOLVER_CLAIM_DIR" 2>/dev/null; : >> "$f" 2>/dev/null; }
+  now=$(mc_now)
+  _mc_claim_write "$key" \
+    'NR==1 && $1==h {print; done=1; exit} END {if (!done) print h, r, n, n, "-", "-"}' \
+    -v h="$head" -v r="$reason" -v n="$now"
+}
+
+# mc_resolver_claim_touch <key> — a resolver rung was recorded: active_at=now.
+#   No claim, no-op.
+mc_resolver_claim_touch() {
+  local f; f=$(mc_resolver_claim_file "${1:-}")
+  [ -s "$f" ] || return 0
+  _mc_claim_write "$1" 'NR==1 {$4=n; print; exit}' -v n="$(mc_now)"
+}
+
+# mc_resolver_claim_get <key> <head> — the claim line when it stands on THIS
+#   head, rc 1 otherwise. A claim on another head is not this park's.
+mc_resolver_claim_get() {
+  local f line; f=$(mc_resolver_claim_file "${1:-}")
+  [ -s "$f" ] && [ -n "${2:-}" ] || return 1
+  line=$(head -1 "$f")
+  [ "$(cut -f1 <<<"$line")" = "$2" ] || return 1
+  printf '%s\n' "$line"
+}
+
+# mc_resolver_claim_mark <key> <paged|stale> — stamp paged_at or stale_paged_at.
+mc_resolver_claim_mark() {
+  local f col; f=$(mc_resolver_claim_file "${1:-}")
+  [ -s "$f" ] || return 0
+  case "${2:-}" in paged) col=5 ;; stale) col=6 ;; *) return 0 ;; esac
+  _mc_claim_write "$1" 'NR==1 {$c=n; print; exit}' -v c="$col" -v n="$(mc_now)"
+}
+

@@ -1,0 +1,64 @@
+# mc_handoff_human_release <key> <head> <labels-csv> <url> -> rc 0 when THIS tick
+#   ended the park because the release label is on the PR and this head has not
+#   used it yet. Everything here is local; the label on GitHub is the caller's to
+#   remove, because only the caller knows whether the lane may write at all.
+#
+#   The attempts this head has already spent are FORGOTTEN, or the release moves
+#   nothing: a released conflict lands in NEEDS_REBASE, where mc_attempted
+#   refuses a second rebase of the same head, and the person who applied the
+#   label watches it sit there.
+mc_handoff_human_release() {
+  local key="${1:-}" head="${2:-}" csv="${3:-}" url="${4:-}" mark
+  [ -n "${MC_RELEASE_LABEL:-}" ] || return 1
+  [ -n "$key" ] && [ -n "$head" ] || return 1
+  mc_labels_csv_has "$csv" "$MC_RELEASE_LABEL" || return 1
+  mark=$(mc_handoff_human_file "$key" "$head")
+  [ -e "$mark" ] && return 1
+  mkdir -p "$MC_HANDOFF_HUMAN_DIR" 2>/dev/null
+  : > "$mark" || return 1
+  mc_handoff_release "$key" "human/$MC_RELEASE_LABEL"
+  mc_attempt_clear rebase "$key" "$head"
+  mc_attempt_clear mergetree "$key" "$head"
+  mc_attempt_clear rebasedone "$key" "$head"
+  mc_attempt_clear rebasefailed "$key" "$head"
+  # ...and the NO_REBASE said-once records (BH-764), for the same reason
+  # stuck_rekick clears them: the point of forgetting the attempt is that the
+  # next cycle may act again, and an exit that stayed deduped would act in
+  # silence — which is the state the release label was applied to end.
+  mc_attempt_clear rebasenoop-consumed "$key" "$head"
+  mc_attempt_clear rebasenoop-attempted "$key" "$head"
+  # ...and the finished-job line (BH-2358), or the fresh rebase is refused.
+  mc_attempt_clear rbjob "$key" "$head done"
+  [ -n "$url" ] && rm -f "$(mc_rb_file "$(mc_slug_of_url "$url")" "$(mc_num_of_url "$url")" "$head")" 2>/dev/null
+  return 0
+}
+
+
+# mc_handoff_gc — hand-off and release markers for PRs long since settled. Two
+#   weeks is far past every rung's own cap, so anything this old is finished.
+mc_handoff_gc() {
+  local f k h
+  # The rows of a hand-off this old go with its marker (BH-2358). The key and
+  # head come from the marker itself: field 4 is the PR url, field 2 the head.
+  if [ -d "$MC_HANDOFF_DIR" ] && mc_rows_twin_on; then
+    while IFS= read -r f; do
+      h=$(cut -f2 "$f" 2>/dev/null); k=$(cut -f4 "$f" 2>/dev/null)
+      case "$k" in https://github.com/*/pull/[0-9]*) k="$(mc_slug_of_url "$k")#$(mc_num_of_url "$k")" ;; *) continue ;; esac
+      [ -n "$h" ] && [ "$h" != - ] || continue
+      mc_attempt_clear handoff "$k" "$h"
+      mc_attempt_clear handoff-rel "$k" "$h"
+    done < <(find "$MC_HANDOFF_DIR" -maxdepth 1 -type f ! -name '*.logged' -mtime +14 2>/dev/null)
+  fi
+  for f in "$MC_HANDOFF_DIR" "$MC_HANDOFF_REL_DIR" "$MC_HANDOFF_HUMAN_DIR"; do
+    [ -d "$f" ] || continue
+    find "$f" -maxdepth 1 -type f -mtime +14 -delete 2>/dev/null
+  done
+  # Human-gate files (BH-9581): a pending close is sent again first; a note
+  # file is touched every tick its park holds, so one older than 14 days is a
+  # PR the conductor no longer sees. A close-pending file is never aged out.
+  command -v mc_human_gate_retry >/dev/null 2>&1 && mc_human_gate_retry
+  [ -d "$MC_STATE_DIR/human-gates" ] && find "$MC_STATE_DIR/human-gates" -maxdepth 1 -type f ! -name '*.close' -mtime +14 -delete 2>/dev/null
+  return 0
+}
+
+

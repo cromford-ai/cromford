@@ -1,0 +1,93 @@
+# mc_pr_view <pr-url> <jq-expr> — the read every `gh pr view --json … -q …` call
+# site became. It prints NOTHING and returns the read's rc (44 or 75) when
+# GitHub did not answer, which is what makes "I could not read it" different
+# from "it says no" at every call site.
+mc_pr_view() {
+  local sn slug num j rc
+  sn=$(mc_rest_slug_num "${1:-}") || return 75
+  read -r slug num <<<"$sn"
+  j=$(mc_rest_pr_json "$slug" "$num"); rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  printf '%s' "$j" | jq -r "${2:-.}" 2>/dev/null || return 75
+}
+
+# mc_pr_diff <pr-url> <outfile> — the diff media type through the same contract.
+# rc passes through, so a caller can tell an empty diff from an unread one.
+mc_pr_diff() {
+  local sn slug num
+  sn=$(mc_rest_slug_num "${1:-}") || return 75
+  read -r slug num <<<"$sn"
+  gh_rest GET "repos/$slug/pulls/$num" -H "Accept: application/vnd.github.v3.diff" > "${2:?outfile}"
+}
+
+# mc_pr_diff_or_local <pr-url> <outfile> <slug> <project> <num> <base-ref> <head>
+#   The iron-law scan's diff read (BH-5914, BH-6000). The API diff first,
+#   exactly as mc_pr_diff. When the API read fails FOR ANY REASON (a 406 "too
+#   large": example-org/project-6 #27, 837 files, 2026-10-10; a 403/429 rate
+#   limit; a 5xx; no answer at all) the same diff comes from a local clone
+#   instead (mc_pr_diff_local), which spends no API budget. Before BH-6000 only
+#   a 406 fell back, and #5993 logged "the diff read was UNVERIFIABLE" on every
+#   tick. The BH-784 rule is unchanged: a diff that neither read produces is
+#   rc 75, and the caller never takes it for a clean one.
+#   rc 0 = <outfile> holds the WHOLE diff.
+#   rc 3 = <outfile> holds the diff, but MC_DIFF_UNSCANNED file(s) in it have no
+#          text to scan (binary): the caller scans what is there and HOLDS.
+#   rc 75 = no diff.
+MC_DIFF_UNSCANNED=0
+mc_pr_diff_or_local() {
+  local url="$1" out="$2" slug="$3" project="$4" num="$5" base="$6" head="$7" st
+  MC_DIFF_UNSCANNED=0
+  mc_pr_diff "$url" "$out" && return 0
+  st=$(mc_rest_status 2>/dev/null)
+  MC_DIFF_API_STATUS="${st:-000}" mc_pr_diff_local "$slug" "$project" "$num" "$base" "$head" "$out"
+}
+
+# mc_pr_diff_local <slug> <project> <num> <base-ref> <head> <outfile>
+#   `git diff <base>...<head>` from the conductor's clone (mc_funnel_repo: the
+#   hub checkout, else the scratch clone it keeps per repo), STREAMED straight
+#   into <outfile>, never held in a shell variable. Every text file is in it
+#   whatever its size: the scan reads the file line by line, so size is no
+#   reason to leave anything out. The PR head is fetched from
+#   refs/pull/<n>/head and must BE <head>, the head the tick read: a diff of
+#   any other head is a scan of code nobody is merging, so a mismatch is rc 75.
+#
+#   A FILE WITH NO TEXT TO SCAN HOLDS (BH-5914 review). A binary file has no
+#   added lines in a diff, so the scan cannot see into it. Their count goes to
+#   MC_DIFF_UNSCANNED, one mc_log line names them, and the rc is 3: the caller
+#   holds the head ("iron-law: N file(s) not scanned"), exactly as for an
+#   unread diff, and never stores the count as a clean scan.
+#
+#   rc 0 the whole diff is written; rc 3 written, N file(s) unscanned;
+#   rc 75 no clone, fetch failed, head mismatch, or git failed.
+mc_pr_diff_local() {
+  local slug="$1" project="$2" num="$3" base="$4" head="$5" out="$6" wt got rc bins nbin
+  MC_DIFF_UNSCANNED=0
+  [ -n "$base" ] && [ -n "$head" ] || { mc_log "$slug#$num local diff: no base or head to diff — UNVERIFIABLE"; return 75; }
+  mc_funnel_repo "$slug" "$project" || { mc_log "$slug#$num local diff: no clone of $slug could be had — UNVERIFIABLE"; return 75; }
+  wt="$MC_FUNNEL_WT"
+  if ! mc_git_bounded "${MC_MERGE_TREE_FETCH_SECS:-60}" git -C "$wt" -c credential.helper= fetch -q --no-tags origin \
+        "+refs/heads/$base:refs/mc-diff/base" "+refs/pull/$num/head:refs/mc-diff/pr-$num" >/dev/null 2>&1; then
+    mc_git_auth_clear; mc_log "$slug#$num local diff: fetch of $base and refs/pull/$num/head failed — UNVERIFIABLE"; return 75
+  fi
+  got=$(git -C "$wt" rev-parse -q --verify "refs/mc-diff/pr-$num^{commit}" 2>/dev/null)
+  if [ "$got" != "$head" ]; then
+    mc_git_auth_clear; mc_log "$slug#$num local diff: refs/pull/$num/head is ${got:-absent}, not the head ${head:0:8} this tick read — UNVERIFIABLE"; return 75
+  fi
+  git -C "$wt" diff --no-color --no-ext-diff --no-renames "refs/mc-diff/base...refs/mc-diff/pr-$num" > "$out" 2>/dev/null; rc=$?
+  if [ "$rc" != 0 ]; then
+    mc_git_auth_clear; : > "$out"; mc_log "$slug#$num local diff: git diff failed (rc $rc) — UNVERIFIABLE"; return 75
+  fi
+  bins=$(git -C "$wt" diff --numstat --no-renames "refs/mc-diff/base...refs/mc-diff/pr-$num" 2>/dev/null); rc=$?
+  mc_git_auth_clear
+  if [ "$rc" != 0 ]; then : > "$out"; mc_log "$slug#$num local diff: git diff --numstat failed (rc $rc) — UNVERIFIABLE"; return 75; fi
+  bins=$(printf '%s\n' "$bins" | awk -F'\t' '$1 == "-" && $2 == "-" { print $3 }')
+  nbin=$(printf '%s' "$bins" | grep -c .)
+  if [ "${nbin:-0}" -gt 0 ]; then
+    MC_DIFF_UNSCANNED="$nbin"
+    mc_log "$slug#$num diff read from the API failed (HTTP ${MC_DIFF_API_STATUS-000}) — iron-law scan reads a local git diff of ${head:0:8}; $nbin file(s) not scanned (binary, no text to read): $(awk 'NR <= 20' <<<"$bins" | paste -sd, -)"
+    return 3
+  fi
+  mc_log "$slug#$num diff read from the API failed (HTTP ${MC_DIFF_API_STATUS-000}) — iron-law scan reads a local git diff of ${head:0:8} instead (every file scanned)"
+  return 0
+}
+

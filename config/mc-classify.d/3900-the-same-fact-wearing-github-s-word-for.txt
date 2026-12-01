@@ -1,0 +1,64 @@
+    # The same fact wearing GitHub's word for it: every run we can see passed,
+    # but a REQUIRED context is not green, because the run that would have
+    # reported it was cancelled or timed out (BH-636).
+    UNSTABLE|BLOCKED)
+      # ...UNLESS NOTHING ON THE BASE REQUIRES ANYTHING AT ALL (BH-800). That
+      # BLOCKED is GitHub refusing the PUSH: this token is not in the branch's
+      # push allow-list. The old reason was a forward-written claim about a
+      # required context that does not exist (D5/D13), and the flake ladder was
+      # spent re-running CI that could not change the answer. The STATE stays
+      # WAIT_CI on purpose — BLOCKED_HUMAN feeds bin/blocked-resolver.sh, whose
+      # ladder ends in a closed PR, and closing 42 PRs over a config gap is a
+      # worse outcome than holding them.
+      if [ "$ms" = BLOCKED ] && [ "${MC_IDENTITY_BLOCKED:-0}" = 1 ]; then
+        printf 'WAIT_CI\tIDENTITY_NOT_PERMITTED %s: mergeState BLOCKED with no required checks and no required reviews — this identity cannot push' "${MC_IDENTITY_WORD:-unknown}"
+      elif [ "${MC_CI_FLAKE:-0}" = 1 ] && [ "${MC_CI_TIMEOUT_FIRING:-0}" = 1 ]; then
+        printf 'WAIT_CI\tchecks timeout budget — "%s" dies at its %s-min limit (CI_TIMEOUT_BUDGET; no rerun)' "${MC_CI_TIMEOUT_CHECK:-}" "${MC_CI_TIMEOUT_T:-}"
+      elif [ "${MC_CI_FLAKE:-0}" = 1 ]; then printf 'WAIT_CI\tchecks flake — a required context was cancelled/timed_out; re-run once'
+      else printf 'WAIT_CI\tmergeState %s (required context not green)' "$ms"; fi ;;
+    # BH-9897: the prior state is kept only for a PR read off the open list.
+    # Any other pstate is a row whose PR is not open; the off-list settle
+    # (mc_settle_offlist_rows) owns it, so it never keeps a parked state here.
+    UNKNOWN|"") if [ "$ps" != OPEN ]; then printf 'WAIT_CI\tmergeState unknown, PR not on the open list — the off-list settle owns this row'
+                elif [ -n "$prev" ] && [ "$prev" != "-" ]; then printf '%s\tmergeState unknown, keeping prior state' "$prev"; else printf 'WAIT_CI\tmergeState unknown'; fi ;;
+    *) printf 'WAIT_CI\tmergeState %s' "$ms" ;;
+  esac
+}
+
+# mc_discount <owner/repo> <mstate> <ci> -> the effective merge state. The
+# sweep's green-run discount: UNSTABLE with every run on the head concluded
+# success is CLEAN for a non-project-4 repo. project-4 keeps its stricter rule (its E2E
+# judges prod and is genuinely red), so it is not discounted here.
+mc_discount() {
+  local slug="$1" ms="$2" ci="$3"
+  if [ "$ms" = UNSTABLE ] && [ "$ci" = green ] && ! grep -q '/project-4$' <<<"$slug"; then echo CLEAN; else echo "$ms"; fi
+}
+
+
+# mc_flake_rerun <owner/repo> <key> <head>
+#   rc 0 means: this red is a KNOWN FLAKE, one rerun has been dispatched, and
+#   the caller must NOT count a red strike for it. rc 1 means: count it.
+#
+#   WHY THIS IS SAFE AND WHY IT IS SO NARROW. Not counting reds is the cheapest
+#   possible way to stop flaky CI blocking merges, and it is also how a
+#   genuinely broken build gets auto-merged. So every one of these has to hold
+#   before a red is forgiven:
+#     * EVERY failing test on the head is already in the ledger as a flake on
+#       at least FLAKY_MIN other heads. One unknown failure alongside a known
+#       flake is an unknown red.
+#     * We could READ what failed. A red we cannot name fails closed — "we
+#       could not tell what broke" must never read as "nothing real broke".
+#     * ONE rerun per (PR, head), guarded on MC_ATTEMPTS exactly like the
+#       rebase and the re-review. The second red on the same head is a real red
+#       and takes its strike, so the existing red-twice budget is untouched:
+#       this buys a retry, it never buys forgiveness.
+#     * It is a GitHub WRITE, so bin/merge-conductor.sh calls it only in actions
+#       mode. In observe mode every red counts as it does today.
+#
+#   `gh run rerun --failed` re-runs the failed jobs INSIDE the same run, so the
+#   run's own conclusion flips — which is what makes the next tick's mc_ci_state
+#   see green without any special case there.
+mc_flake_rerun() {
+  local slug="$1" key="$2" head="$3" runs names id path name rsha n=0 gated="" fl
+  command -v flaky_all_known >/dev/null 2>&1 || return 1
+  mc_attempt_has "flakererun $key $head" 2>/dev/null && return 1

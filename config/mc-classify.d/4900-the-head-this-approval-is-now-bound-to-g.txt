@@ -1,0 +1,73 @@
+  # The head this approval is now bound to gets its patch-id, so the
+  # NEXT rebase of this PR is a rebind and not another review.
+  mc_patch_id_remember "$rec" "$slug" "$proj" "$num" "$head" || true
+  hb_post "$key" "$url" "$rec" "$head" "$body" "$outf"
+  if [ "$mode" = provenance ]; then
+    mc_prov_clear "$key" "$head"
+    MC_PROV_CLEARED=1; REVIEWED="$head"; VERDICT=APPROVE
+    mc_log "$key re-review APPROVE consumed on a provenance hold — ${head:0:8} has now been read by claude, so the non-primary provenance of the build's own review no longer parks it; classifying normally"
+    return 0
+  fi
+  mc_transition "$key" WAIT_REVIEW "${12:-re-approved ${head:0:8}; reclassify next tick}" "$head" "$head" "$url" APPROVE "$mstate" "$rec" >/dev/null
+  return 1
+}
+
+# hb_block_park — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# hb_block_park <key> <url> <rec> <head> <reviewed> <mstate> <comment-body-or-empty>
+#               [clause] [review-out-file]
+#   WHAT A BLOCK OF THIS HEAD DOES. Same lift, same reason. The log line's SHAPE
+#   is load-bearing: bin/blocked-resolver.sh's br_handoff_lines parses
+#   "<stamp>Z <key> BLOCKED_AGENT <reason> … <url>" out of this log, and
+#   mc_transition writes the hand-off record on the way into BLOCKED_HUMAN. Only
+#   the clause between the reason and " — handed to" varies by caller.
+hb_block_park() {
+  local key="$1" url="$2" rec="$3" head="$4" reviewed="$5" mstate="$6" body="${7:-}"
+  local clause="${8:-the moved head was not re-approved, findings posted on the PR}"
+  local outf="${9:-}"
+  hb_post "$key" "$url" "$rec" "$head" "$body" "$outf"
+  mc_hb_refuse "$key" "$head"   # OUR read said no about THIS head: mc_classify parks it from here on
+  mc_transition "$key" BLOCKED_HUMAN "head-not-reapproved" "$head" "$reviewed" "$url" BLOCK "$mstate" "$rec" >/dev/null
+  mc_log "$key BLOCKED_AGENT head-not-reapproved: $clause — handed to bin/blocked-resolver.sh (agent fix round against those findings): $url"
+  return 1
+}
+# <<< rereview helpers
+
+# headbound_review — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# headbound_review <mode> <key> <slug> <num> <project> <url> <record> <head>
+#                  <reviewed> <verdict> <mstate> <ci>
+#   THE TICK NEVER RUNS THE REVIEW (2026-09-14). It reads the detached job for
+#   (this PR, THIS head) and does one of four things: consume a finished
+#   verdict, note one still running, fail one that is not coming back, or spawn
+#   one. Nothing here waits, so a 20-minute Fable call costs the next PR in the
+#   list nothing at all.
+#
+#   ONE COPY, TWO CALLERS (2026-09-14, the #864 fix). It used to be the body of
+#   the HEAD_MOVED arm and nothing else, and that is precisely how a PR parked
+#   on `provenance` came to sit on a finished APPROVE nobody read: the row was
+#   not in HEAD_MOVED, so the arm never ran. The same four answers are what a
+#   provenance hold needs, so they live in one function with one difference —
+#   what an APPROVE MEANS:
+#     moved       the approval is rebound to the new head and the row goes
+#                 WAIT_REVIEW to reclassify, exactly as before.
+#     provenance  the head was READ BY CLAUDE, which is the whole of what the
+#                 hold was about. The clearance is recorded (mc_prov_clear),
+#                 the caller's VERDICT/REVIEWED/MC_PROV_CLEARED are moved onto
+#                 this head, and NOTHING is transitioned — mc_classify runs
+#                 straight after and gives the row its real state (READY, on a
+#                 PR whose checks are green and whose merge state is CLEAN).
+#   A BLOCK, a dead job and a spawn are identical in both modes.
+#
+#   rc 0 = CARRY ON CLASSIFYING this PR: nothing here put a state on the row, so
+#          something must (a spawned review, a running one, a consumed APPROVE).
+#   rc 1 = this tick is finished with this PR — this function already
+#          transitioned it (a BLOCK, a dead job) and mc_classify would only
+#          overwrite that with the reason it was parked on before.
+#   The HEAD_MOVED arm ignores the rc: it is the end of the arm either way, and
+#   every one of its paths transitions the row itself.
+#   REREVIEW_BUDGET, REREVIEW_CAP and CAPFILE stay tick-level globals, because
+#   they are per-tick and per-project budgets and not facts about this PR.
+headbound_review() {
+  local mode="$1" key="$2" slug="$3" num="$4" proj="$5" url="$6" rec="$7" head="$8"
+  local reviewed="$9" verdict="${10}" mstate="${11}" ci="${12}"
+  local jobf jobst rrwhat v outf rc run why n ep apv rr_acct rrpool="" hnr hnrwhy
+  jobf=$(mc_rr_file "$slug" "$num" "$head"); jobst=$(mc_rr_state "$jobf")

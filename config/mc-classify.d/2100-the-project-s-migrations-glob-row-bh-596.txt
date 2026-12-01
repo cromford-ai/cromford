@@ -1,0 +1,64 @@
+  # THE PROJECT'S migrations_glob ROW (BH-5963), only when the PR adds a file at
+  # all. An unreadable row is `missing`, never the default: SQL under the row's
+  # dir would otherwise read as `n/a` and merge unapplied.
+  if [ -n "$files" ] && [ -n "$proj" ] && [ "$proj" != - ]; then
+    declare -F mg_glob >/dev/null 2>&1 \
+      || . "$(dirname "${BASH_SOURCE[0]}")/../migrations-glob.sh" 2>/dev/null || true
+    if declare -F mg_glob >/dev/null 2>&1; then
+      mg_glob "$proj" >/dev/null
+      case "$MG_SRC" in
+        unreadable) echo missing; return 0 ;;
+        migrations_glob.*) rowg="$MG_GLOB" ;;
+      esac
+    fi
+  fi
+  # NOGLOB WHILE SPLITTING $HOTFIX_MIGRATE_GLOB. The word split below is what
+  # turns "a b" into two patterns, and the same expansion also PATHNAME-expands
+  # them: a caller whose cwd happened to hold a file matching db/manual/*.sql
+  # would get that filename as the pattern instead, and the gate would then
+  # match one exact path rather than the glob. `set -f` is saved and restored,
+  # because this function is sourced into scripts that rely on globbing.
+  hfp_glob=0; case "$-" in *f*) ;; *) hfp_glob=1; set -f ;; esac
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    # The sha is the LAST field, so the path is everything before it — a path
+    # with a space in it still matches its glob.
+    path="${line% *}"
+    case "$path" in
+      scripts/migrations/*.sql|prisma/migrations/manual/*.sql) keep="$keep$line"$'\n'; continue ;;
+    esac
+    if [ -n "$rowg" ] && mg_path_in "$rowg" "$path"; then keep="$keep$line"$'\n'; continue; fi
+    for g in ${HOTFIX_MIGRATE_GLOB:-}; do
+      # shellcheck disable=SC2254
+      case "$path" in $g) keep="$keep$line"$'\n'; break ;; esac
+    done
+  done <<<"$files"
+  if [ "$hfp_glob" = 1 ]; then set +f; fi
+  [ -n "$keep" ] || { echo n/a; return 0; }
+  fp=$(printf '%s' "$keep" | sort | sha256sum | awk '{print $1}')
+  # REST since BH-1585 (was the file's last GraphQL read, #854): the issue
+  # comments through the same paged gh_rest reader as the files read above
+  # (ledgered, ETag'd, a failed page fails the read). REST lists comments oldest
+  # first, as gh did, so `last` is the newest marker. A read that fails is still
+  # `missing`, never `n/a`.
+  local comments
+  mc_rest_var comments _gh_rest_list "$slug" "issues/$num/comments" 1000 '.' || { echo missing; return 0; }  # BH-1585: paged gh_rest
+  marker=$(printf '%s' "$comments" | jq -r '[.[] | select((.body // "") | startswith("<!-- hotfix-migrate-proof "))] | last | (.body // "") | split("\n") | (.[0] // "")' 2>/dev/null) \
+    || { echo missing; return 0; }
+  [ -n "$marker" ] || { echo missing; return 0; }
+  mfp=$(printf '%s' "$marker" | sed -nE 's/.*[[:space:]]fp=([0-9a-fA-F]+).*/\1/p')
+  dec=$(printf '%s' "$marker" | sed -nE 's/.*[[:space:]]decision=([A-Za-z-]+).*/\1/p')
+  [ -n "$mfp" ] && [ "$mfp" = "$fp" ] || { echo stale; return 0; }
+  case "$dec" in
+    applied|deferred-to-deploy) echo ok ;;
+    # needs-operator (BH-9817): a person must act (a file the workflow can
+    # never apply, or a 422 on the approval). It parks like a hold.
+    hold|flagged|no-path|needs-operator) echo hold ;;
+    # retry (BH-9403): a before-merge stop before any dispatch, for a cause a
+    # later run clears. It parks nothing; the PR takes the ordinary path.
+    retry)                      echo stale ;;
+    *)                          echo stale ;;
+  esac
+  return 0
+}
+

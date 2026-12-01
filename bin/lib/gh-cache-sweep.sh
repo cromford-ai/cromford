@@ -68,6 +68,11 @@ ghc_list_max_age() {
 #      read repos/<o>/<r>/pulls/<N> (any query string). Its mergeable and
 #      mergeable_state change with no field a sweep compares (a merge to main),
 #      so it keeps the GH_CACHE_EVENT_MAX_S bound (lead review of #9597).
+#      Nor is it an issue comment list repos/<o>/<r>/issues/<N>/comments (any
+#      query string, BH-11135). A comment edit by the fleet's own App writes no
+#      wake (BH-9934 self-echo), the PATCH to issues/comments/<id> drops only
+#      the repo tag, and no sweep compares a comment body. So this entry also
+#      keeps the GH_CACHE_EVENT_MAX_S bound; after it, one conditional request.
 #   C3 W = ghc_list_max_age <dir> is above 0.
 #   C4 sweeps.tsv holds a row of this repo. S1 = its largest T0, S0 = its
 #      largest T0 at or below fetched (0 when none). S1 > fetched and
@@ -97,6 +102,7 @@ ghc_sweep_covers() {
   [[ "$obj" =~ ^(r|n-[0-9]{1,9})$ ]] || return 1
   [ "$obj" = r ] || num=$((10#${obj#n-}))
   [[ "${GHC_LPATH:-}" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+(\?.*)?$ ]] && return 1
+  [[ "${GHC_LPATH:-}" =~ ^repos/[^/]+/[^/]+/issues/[0-9]+/comments(\?.*)?$ ]] && return 1
   command -v _prsw_state >/dev/null 2>&1 || return 1
   own="${repo%%__*}"; nam="${repo#*__}"
   key="${own}_${nam}"; slug="$own/$nam"

@@ -1,0 +1,8 @@
+# catalog/splits.d/bh-10648-mc-classify.tsv — the merge-conductor classifier lib bin/lib/mc/classify.sh
+# is a committed render of config/mc-classify.d/ (bin/render-split.sh, BH-10648, C1 #10663).
+# Mode 644: the lib is sourced, not executed. Extension txt (the default, so 3 fields): the fragments
+# are slices of one lib, many of them inside function bodies, not scripts on their own.
+# EDIT the fragments, never the render. The fragments were made once by this exact command:
+# cut: bin/render-split.sh --cut bin/lib/mc/classify.sh --min-lines 60 --at '^ *# '
+# <render path> TAB <fragment dir>/ TAB <octal mode>
+bin/lib/mc/classify.sh	config/mc-classify.d/	644

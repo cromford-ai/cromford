@@ -1,0 +1,64 @@
+    # orphaned-child (2026-09-16) is sticky for the ordinary reason: the next
+    # move is a fix round on the branch, and nothing this tick does can make it.
+    # It is also the expensive one to re-derive — the verdict comes from a fetch
+    # and two rev-lists — and it cannot clear underneath us without the head
+    # moving, which ends the park by itself. NOT its sibling `parent-closed`:
+    # that word means this box could not READ the branch, which is exactly the
+    # kind of fact that clears on the next tick when the token or the checkout
+    # comes back.
+    orphaned-child*) return 0 ;;
+    # stale-replan (BH-3932): the age ladder parked a PR nobody touched for
+    # PO_STALE_REPLAN_D days, and the next move is a re-plan the resolver owns.
+    # Nothing writes this reason until #3935.
+    stale-replan*) return 0 ;;
+    # prequeue-red (BH-4545): the gate already ran this head merged onto main,
+    # so re-asking each tick only flips the row READY and back. It clears when
+    # the resolver's fix round moves the head.
+    prequeue-red*) return 0 ;;
+    # review-block (BH-9260): sticky until the head moves; the conductor's own
+    # recheck (mc_rbp_unpark) releases it when that author clears the block.
+    review-block*) return 0 ;;
+  esac
+  return 1
+}
+
+# The file name both lanes agree on: `<owner>_<repo>_<num>` out of the row key
+# `<owner>/<repo>#<num>`, with everything a path dislikes replaced.
+mc_handoff_id()       { printf '%s' "${1//[^A-Za-z0-9._-]/_}"; }
+mc_handoff_file()     { printf '%s/%s' "$MC_HANDOFF_DIR" "$(mc_handoff_id "$1")"; }
+mc_handoff_rel_file() { printf '%s/%s' "$MC_HANDOFF_REL_DIR" "$(mc_handoff_id "$1")"; }
+
+# mc_rows_twin_on — rc 0 when the pr-state-rows twin is up in this shell. Every
+#   marker row BH-2358 added (handoff, handoff-rel, stuck, rbjob, rrjob) is
+#   written and read only behind it, so flag down is today's path byte for byte.
+mc_rows_twin_on() { type pr_rows_on >/dev/null 2>&1 && pr_rows_on; }
+
+# mc_handoff_record <key> <head> <reason> <url> — mc_transition calls this the
+#   moment a row ENTERS BLOCKED_HUMAN on a hand-off reason. Every call is a real
+#   park (mc_transition only reaches it on a state CHANGE), so it always writes:
+#   a new park on a head the resolver already released is a new hand-off, and the
+#   stale release marker goes with it.
+mc_handoff_record() {
+  local key="$1" f
+  [ -n "$key" ] || return 0
+  mkdir -p "$MC_HANDOFF_DIR" "$MC_HANDOFF_REL_DIR" 2>/dev/null
+  f=$(mc_handoff_file "$key")
+  # The park is a row too (BH-2358), written before the marker: a new park on
+  # a released head drops the stale release row, as the rm below drops its file.
+  if [ -n "${2:-}" ] && [ "$2" != - ] && mc_rows_twin_on; then
+    mc_attempt_clear handoff-rel "$key" "$2"
+    mc_attempt_put "handoff $key $2"
+  fi
+  printf '%s\t%s\t%s\t%s\n' "$(mc_now)" "${2:--}" "${3:--}" "${4:--}" > "$f"
+  rm -f "$(mc_handoff_rel_file "$key")" "$f.logged"
+  return 0
+}
+
+# mc_handoff_release <key> [who] — THE RESOLVER'S RELEASE. bin/blocked-resolver.sh
+#   calls it once it has taken the PR: a rung ran, so the park is that lane's now
+#   and the conductor may classify this PR again on its next tick. It is a marker
+#   the resolver WRITES rather than conductor state it deletes, so neither lane
+#   reaches into the other's files.
+mc_handoff_release() {
+  local key="$1" head
+  [ -n "$key" ] || return 0

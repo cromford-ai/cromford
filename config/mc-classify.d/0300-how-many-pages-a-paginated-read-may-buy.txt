@@ -1,0 +1,63 @@
+# How many pages a paginated read may buy. 30 x 100 is GitHub's own 3000-file
+# cap on /pulls/{n}/files, so the bound costs nothing real and no read here can
+# run away (D21).
+MC_REST_PAGES_MAX="${MC_REST_PAGES_MAX:-30}"
+
+# mc_rest_status — the HTTP status of the last read that FAILED, printed for a
+# log line. `?` when nothing is known, which every log line below accepts.
+#
+# WHY NOT JUST $GH_REST_STATUS. Most call sites here capture their read
+# (`ST=$(mc_pr_view …)`), and a command substitution is a SUBSHELL: the variable
+# the contract set dies with it, and the caller's log line then names the last
+# status THIS shell saw (000 until one read ran uncaptured) for a 403 the
+# contract classified correctly. bin/lib/gh-rest.sh (#993) keeps the status in
+# the calling shell only — its own rule is "call the helper with `> file`" —
+# so the number here is a best effort for a log line, never a decision input.
+# If the library ever persists a failed read's status per PROCESS
+# (_gh_rest_stfile; $$ is the same in the subshell), that file is read here
+# first, never consumed, so gh_rest_alert still gets to consume it afterwards.
+mc_rest_status() {
+  local sf st
+  if command -v _gh_rest_stfile >/dev/null 2>&1; then
+    sf=$(_gh_rest_stfile)
+    if [ -r "$sf" ]; then
+      read -r st _ < "$sf" 2>/dev/null
+      [ -n "${st:-}" ] && { printf '%s' "$st"; return 0; }
+    fi
+  fi
+  printf '%s' "${GH_REST_STATUS:-?}"
+}
+
+# mc_rest_slug_num <pr-url> — prints "<slug> <num>"; rc 75 on anything that is
+# not a PR url, because a malformed slug is UNVERIFIABLE, never "absent".
+mc_rest_slug_num() {
+  local slug num
+  slug=$(mc_slug_of_url "${1:-}"); num=$(mc_num_of_url "${1:-}")
+  case "$slug" in */*) ;; *) return 75 ;; esac
+  case "$num" in ''|*[!0-9]*) return 75 ;; esac
+  printf '%s %s' "$slug" "$num"
+}
+
+# mc_rest_pr_json <slug> <num> — the pull object plus the normalised words.
+#
+# BH-1295 REVIEW FIX (B2): `b=$(gh_rest GET …)` ran gh_rest inside a `$( )`,
+# which is exactly what bin/lib/gh-rest.sh's own header forbids — GH_REST_
+# STATUS and GH_REST_REASON die in that subshell, and so do GH_ETAG_FETCHED/
+# CACHED's file-backed replacement: every mc_pr_view read (the dominant
+# traffic the ETag cache exists for) reported fetched=0 cached=0 forever.
+# Read through a FILE instead, the same idiom `_gh_rest_field` and
+# gh-pr-list.sh's `_gh_rest_list` already use.
+#
+# BH-10316: with the conductor's tick memo armed, the read goes through
+# mc_tm_pull (bin/lib/mc/tick-memo.sh): one GitHub read of
+# the PR per tick until the conductor writes to it. Same rc, same body.
+mc_rest_pr_json() {
+  local t rc=0
+  t=$(mktemp "${TMPDIR:-/tmp}/mc-pr.XXXXXX") || return 75
+  if command -v mc_tm_on >/dev/null 2>&1 && mc_tm_on; then mc_tm_pull "$t" "${1:?slug}" "${2:?num}" || rc=$?
+  else gh_rest GET "repos/${1:?slug}/pulls/${2:?num}" > "$t" || rc=$?; fi
+  if [ "$rc" != 0 ]; then rm -f "$t"; return "$rc"; fi
+  jq -c "$MC_REST_NORM" "$t" 2>/dev/null || { rm -f "$t"; return 75; }
+  rm -f "$t"
+}
+

@@ -1,0 +1,60 @@
+# The mechanics are mc_flake_rerun's (`gh run rerun --failed` re-runs the failed
+# jobs INSIDE the same run, so the run's own conclusion flips and the next tick's
+# mc_ci_state sees the answer with no special case). What is NOT shared is the
+# forgiveness: the flake path's whole point is that a red whose every failing
+# test is a known flake takes NO strike, and that bookkeeping is untouched here.
+# This rerun buys a retry for a red that HAS already taken its strike.
+
+# mc_rerun_mark <key> <head> -> the epoch the rerun for this (PR, head) was
+#   dispatched at, or nothing. One line in MC_ATTEMPTS, beside rebase/red/
+#   ejected/cikick, with a timestamp because the ladder has to tell "red again"
+#   from "the same red, before GitHub flipped the run".
+mc_rerun_mark() {
+  mc_attempt_tail cirerun "$1" "$2" first
+}
+
+# --- Merge-queue re-entry (BH-636) -------------------------------------------
+# mc_requeued_mark <key> <head>   -> the epoch this (PR, head) was put back into
+#                                    the queue at, or nothing.
+# mc_requeued_record <key> <head> -> record one.
+# mc_ejection_live <key> <head>   -> rc 0 while this head is OUT of the queue
+#                                    because the queue threw it out.
+#
+# THE PREDICATE IS THE WHOLE SAFETY ARGUMENT. `ejected` is append-only and keyed
+# on the head, so it is true for ever once written — which is exactly right for
+# "was this head ever ejected" and exactly wrong for "is it still out". Reading
+# the bare mark as the second question is how a PR would be re-queued on every
+# tick after the re-entry landed. So: ejected and not yet put back = live; put
+# back = not live (the queue has it, or is deciding); put back and thrown out
+# AGAIN = live once more, and that one belongs to bin/blocked-resolver.sh, not
+# to another requeue.
+mc_requeued_mark() {
+  mc_attempt_tail requeued "$1" "$2" first
+}
+mc_requeued_record() { mc_attempt_put "requeued $1 $2 $(mc_now)"; }
+mc_ejection_live() {
+  local key="$1" head="$2"
+  mc_attempt_has "ejected $key $head" 2>/dev/null || return 1
+  # A batch victim's solo requeue (BH-9253) puts back a head that already has
+  # its `reejected` line, so that line cannot say "out again" for it.
+  mc_bv_requeue_live "$key" "$head" && return 1
+  [ -n "$(mc_requeued_mark "$key" "$head")" ] || return 0
+  mc_attempt_has "reejected $key $head" 2>/dev/null
+}
+# mc_bv_requeue_live <key> <head> -> rc 0 while a batch victim's solo requeue
+#   of this head (`batchvictim`, written by mc_bv_solo, BH-9253) is in the
+#   queue: no `bvreejected` line yet. The settle pass writes `bvreejected` when
+#   the solo run ejects the head; from then on mc_ejection_live is live again.
+mc_bv_requeue_live() {
+  mc_attempt_has "batchvictim $1 $2" 2>/dev/null || return 1
+  ! mc_attempt_has "bvreejected $1 $2" 2>/dev/null
+}
+mc_rerun_record() { mc_attempt_put "cirerun $1 $2 $(mc_now)"; }
+
+# --- BH-3804: a CI write is for the PR's LIVE head, never the tick's ----------
+# The head every verb below is handed was read at the top of the tick, minutes
+# before the write. project-4 #1815 (2026-10-01): a fix was pushed mid-tick, the
+# red ladder re-ran the OLD head's failed run, and the repo's per-PR
+# `cancel-in-progress` concurrency group cancelled every shard of the CURRENT
+# head's run. So each write re-reads the head first.
+#

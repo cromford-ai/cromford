@@ -1,0 +1,12 @@
+{
+  "env": "UNBLOCK_GATE_FAIL_ALERT_TICKS",
+  "read_in": "bin/lib/unblock/change-gate.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 100,
+  "unit": "ticks",
+  "zero_means": "off",
+  "note": "BH-11153: when the change-gate check (POST /api/unblock/change-marks/check) fails for one repo at one site (queue or review) on this many unblock ticks in a row, the lane writes ONE warn alert through bin/lane-alert.sh (id unblock-change-gate-<owner>__<name>) with the worker's detail text, and resolves it when both sites answer again. The streak is read from the gate lines of logs/unblock.log. A value that is not digits 0..100 is the code fallback 3. 0 = off: no alert.",
+  "settable": true
+}

@@ -1,0 +1,61 @@
+# --- Verdict ---------------------------------------------------------------
+# mc_verdict <pr-url> <record-dir-or-empty>
+#   prints "<VERDICT>\t<provenance>\t<reviewed_sha>\t<job_id>\t<headbound>"
+#   with "-" for absent fields, using exactly the sweep's order: the jobs ledger
+#   when it has a row (job_verdict), the record's review.md + reviewed-sha when
+#   not. A ledger verdict that CONTRADICTS the record prints CONTRADICTION.
+#
+#   FIELD 5, `headbound`, is bin/run-build.sh's head-bound gate answering ABOUT A
+#   SHA: `n/a` bare, or `<word>@<sha>` for reapproved | blocked | no-verdict, or
+#   "-" for every row written before it existed. Printed RAW, suffix and all —
+#   deciding whether the sha still matches is the classifier's job, not this
+#   reader's. Ledger first (it survives a relay that drops the file), then the
+#   record's headbound-outcome file (it survives a worker outage) — the same
+#   belt-and-braces the reviewed sha already gets.
+# mc_vr_run [-w] <name> <cmd> [args...] — one call of the conductor's verdict-read
+#   step (BH-8020). Inside the step (_MC_VR_ON=1, set by mc_vr_begin) it runs
+#   through mc_vr_call (bin/merge-conductor.d/bh-8020-verdict-read-bound.sh):
+#   named, timed, a read bounded. Anywhere else it runs <cmd> as before.
+mc_vr_run() {
+  if [ "${_MC_VR_ON:-}" = 1 ] && declare -F mc_vr_call >/dev/null; then mc_vr_call "$@"; return; fi
+  [ "${1:-}" = -w ] && shift
+  shift; "$@"
+}
+
+mc_verdict() {
+  local url="$1" rec="$2" lv="" lt="" lp="" ls="" lj="" lr="" rv="-" rs="-" rh="-" lh=""
+  if [ -n "$rec" ]; then
+    # The record's verdict through the one shared reader (BH-1625): anchored,
+    # final block only, -L because run-build's re-review rounds APPEND to
+    # review.md; unknown stays "-" — never APPROVE.
+    rv=$(mc_vr_run review-file verdict_parse -L "$rec/review.md" 2>/dev/null) || rv="-"
+    rs=$(head -1 "$rec/reviewed-sha" 2>/dev/null || true); [ -n "$rs" ] || rs="-"
+    rh=$(head -1 "$rec/headbound-outcome" 2>/dev/null || true); [ -n "$rh" ] || rh="-"
+  fi
+  if type job_verdict_headbound >/dev/null 2>&1; then
+    lh=$(mc_vr_run headbound job_verdict_headbound "$url" 2>/dev/null || true)
+  fi
+  case "$lh" in ""|"-"|null) lh="$rh" ;; esac
+  if type job_verdict >/dev/null 2>&1; then
+    if lv=$(mc_vr_run ledger-verdict job_verdict "$url" 2>/dev/null) && [ -n "$lv" ]; then
+      IFS=$'\t' read -r lv lt lp ls lj lr <<<"$lv"
+      if [ -n "$rec" ] && [ "$rv" != "-" ] && [ "$lv" != "$rv" ]; then
+        # The sha the contradiction is ABOUT: the ledger's, else the record's
+        # (BH-4585). A head-bound re-review that finished on exactly that sha
+        # is a newer read of it than either side, so its verdict stands.
+        case "$lr" in ""|"-") lr="$rs" ;; esac
+        local cv; cv=$(mc_vr_run rr-verdict mc_rr_verdict_of "$url" "$lr")
+        if [ -n "$cv" ]; then
+          printf '%s\t%s\t%s\t%s\t%s' "$cv" "${lp:--}" "$lr" "${lj:--}" "${lh:--}"; return 0
+        fi
+        printf 'CONTRADICTION\t%s\t%s\t%s\t%s' "${lp:--}" "${lr:--}" "${lj:--}" "${lh:--}"; return 0
+      fi
+      case "$lr" in ""|"-") lr="$rs" ;; esac
+      printf '%s\t%s\t%s\t%s\t%s' "${lv:--}" "${lp:--}" "${lr:--}" "${lj:--}" "${lh:--}"; return 0
+    fi
+  fi
+  local prov="-"
+  [ -n "$rec" ] && grep -q "judge provenance" "$rec/pipeline.log" 2>/dev/null && prov=fallback
+  printf '%s\t%s\t%s\t-\t%s' "$rv" "$prov" "$rs" "${lh:--}"
+}
+

@@ -1,0 +1,67 @@
+  # BH-10008: a run is re-run only when bin/lib/mc/rerun-gate.sh calls its
+  # failure infra (runner, setup, timeout, no failed step), once per (run,
+  # head). A lint, rules, ratchet, test, typecheck or build red cannot change
+  # on this head, so it is refused with a log line, and the rung is spent at
+  # once: the mark is back-dated one settle window, so this red is RED_TWICE
+  # now and bin/blocked-resolver.sh owns it, with no rerun in between. An
+  # allowed run that is not yet due (crg_check rc 2, the delay and spread)
+  # spends nothing and is asked again next tick.
+  # shellcheck source=bin/lib/mc/rerun-gate.sh
+  command -v crg_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/rerun-gate.sh" 2>/dev/null
+  while IFS='|' read -r id path name rsha; do
+    [ -n "$id" ] || continue
+    # BH-3804: a run listed for another sha is never re-run. An empty rsha (a
+    # lib that prints three fields) leans on the list's own head_sha= filter.
+    [ -n "$rsha" ] && [ "$rsha" != "$head" ] && { mc_log "$key run $id is on ${rsha:0:8}, not the PR head ${head:0:8} — not re-run"; continue; }
+    grc=1; command -v crg_check >/dev/null 2>&1 && { crg_check "$slug" "$id" "$head" red-ladder; grc=$?; }
+    case "$grc" in
+      0) gated="$gated$id"$'\n' ;;
+      2) waits=1; mc_log "$key run $id on ${head:0:8}: re-run not yet (BH-10008): $CRG_WHY" ;;
+      *) mc_log "$key run $id on ${head:0:8} not re-run (BH-10008): ${CRG_WHY:-the re-run gate bin/lib/mc/rerun-gate.sh is not loaded}"
+         [ "${CRG_STRANDED:-0}" = 1 ] && command -v mc_alert >/dev/null 2>&1 && mc_alert "$key" RED_TWICE \
+           "CI run $id on ${head:0:8} failed on infra again after its one re-run (BH-10008): $CRG_WHY — no lane re-runs it; re-run it by hand or push a new head" ;;
+    esac
+  done <<<"$runs"
+  # A run that must WAIT spends nothing: no mark, the next tick asks again.
+  if [ -z "$gated" ] && [ "$waits" = 1 ]; then return 1; fi
+  if [ -z "$gated" ]; then
+    mc_attempt_put "cirerun $key $head $(( $(mc_now) - ${MC_RED_RERUN_SETTLE_SECS:-300} ))"
+    mc_log "$key red on ${head:0:8}: no failed run may be re-run (BH-10008) — the rung is spent, this head is RED_TWICE"
+    return 1
+  fi
+  mc_rerun_record "$key" "$head"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if gh run rerun "$id" --failed -R "$slug" >/dev/null 2>&1; then n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    else command -v crg_release >/dev/null 2>&1 && crg_release "$slug" "$id" "$head" red-ladder; fi
+  done <<<"$gated"
+  if [ "$n" -eq 0 ]; then
+    mc_log "$key red on ${head:0:8}: no rerun could be dispatched (gh refused every failed run) — the next red on this head is RED_TWICE"
+    return 1
+  fi
+  mc_log "$key red on ${head:0:8}: re-ran $n failed run(s) once (red ladder rung 1) — still red on this head and it is RED_TWICE, which bin/blocked-resolver.sh owns"
+  return 0
+}
+
+# --- BH-1024: is an autopilot read already owed for this head? ---------------
+# mc_ap_consumed <key> <head> <url> — rc 0 when no autopilot read is owed for
+# this head, so the caller must not buy one.
+#
+# BH-1024: AN APPROVAL BOUND TO THIS EXACT SHA IS ASKED FOR FIRST. That is the
+# fact the `apverdict <key> <head>` line stands in for after a consumed MERGE —
+# hb_approve_bind rebinds the ledger approval onto this head — and unlike the
+# line, the ledger can be read from a box that never ran the tick that wrote it,
+# and survives an attempts.txt this box has rotated away.
+#
+# WHAT IT CANNOT DO, SAID PLAINLY. The only caller is the HEAD_MOVED arm, and
+# mc_classify reaches HEAD_MOVED only when the verdict it read is not an APPROVE
+# bound to this head. So on the ORDINARY path — one consistent read of the
+# ledger — this arm answers rc 1 by construction and the `apverdict` line is
+# what decides, exactly as before this ticket. It answers rc 0 only where the
+# classifier's snapshot and the ledger DISAGREE, which is the drift this ticket
+# is about: mc_verdict fell back to the record's `reviewed-sha` file because its
+# own ledger read failed, or another lane (bin/blocked-resolver.sh's re-review,
+# a rebase train's rebind) bound an approval to this head in the seconds between
+# that read and this one. Then this answers with the newer fact and no second
+# review is bought. The `apverdict` write stays for one full cycle either way.
+#

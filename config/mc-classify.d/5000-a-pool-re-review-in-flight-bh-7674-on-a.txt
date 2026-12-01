@@ -1,0 +1,66 @@
+  # A POOL RE-REVIEW IN FLIGHT (BH-7674). On a lane-run machine the read is an
+  # RR-<pr>-<head8> row and no job file; while the row is queued or claimed
+  # this head reads as running, so a later tick takes no daily cap unit and
+  # puts nothing. A job file that is not `none` always wins over the row.
+  if [ "$jobst" = none ] && [ "${MC_ON_MACHINE:-}" = 1 ] && command -v mc_remote_rereview_inflight >/dev/null 2>&1 \
+     && rrpool=$(mc_remote_rereview_inflight "$proj" "$num" "$head"); then
+    jobst=running
+  fi
+  # What to CALL it on the PR. HEAD_MOVED also covers a head with no verdict
+  # bound to it at all (2026-09-14), where there is no previous reviewed sha and
+  # so nothing to re-review: that reads as a fresh review.
+  rrwhat="Head-bound harness re-review"
+  case "${reviewed:--}" in ''|-) rrwhat="Fresh head-bound harness review" ;; esac
+  case "$jobst" in
+    running)
+      if [ "$mode" = provenance ]; then
+        mc_log "$key re-review of ${head:0:8} still running on a provenance hold — nothing waits on it"
+      else
+        if [ -n "$rrpool" ]; then
+          mc_log "$key REREVIEWING ${head:0:8} — $rrpool; nothing waits on it"
+        else
+          mc_log "$key REREVIEWING ${head:0:8} — detached job (pid $(mc_rr_field "$jobf" pid)) still running; nothing waits on it"
+        fi
+        mc_transition "$key" HEAD_MOVED "REREVIEWING ${head:0:8} (detached re-review running)" "$head" "$reviewed" "$url" "$verdict" "$mstate" "$rec" >/dev/null
+      fi
+      return 0 ;;
+    done)
+      v=$(mc_rr_field "$jobf" verdict); outf=$(mc_rr_field "$jobf" out_file)
+      # A pool job file reaches a machine in the run's snapshot with the hub's
+      # absolute out_file path; the review text sits beside the job file.
+      [ -f "$outf" ] || outf="${jobf%.json}.out"
+      # Consumed ONCE per (PR, head): the verdict is a fact about a head, and a
+      # BLOCK that re-posted its findings every five minutes would be the
+      # comment spam the one-review-per-head rule exists to stop.
+      #
+      # BUT A CONSUMED VERDICT IS NOT A SILENT RETURN (BH-764). This was the
+      # ONLY exit from this function that said nothing at all on a green head,
+      # and it is the shape cromford#609 sat in: the verdict was read on an
+      # earlier tick, the ledger's reviewed sha never moved, and every tick
+      # since walked out of here with no line and no transition. An APPROVE
+      # still HAS something to apply, so it is applied once — anything else says
+      # so once and leaves the PR to the stuck alert, which is a real owner.
+      if mc_attempted rereviewdone "$key" "$head"; then
+        if [ "$v" = APPROVE ] && ! mc_attempted rereviewreapply "$key" "$head"; then
+          mc_log "$key head-bound APPROVE of ${head:0:8} was consumed on an earlier tick but the row is still HEAD_MOVED (the ledger's reviewed sha did not move) — re-applied once"
+          hb_approve_bind "$mode" "$key" "$slug" "$proj" "$num" "$url" "$rec" "$head" "$mstate" ""
+          return $?
+        fi
+        mc_attempted rrconsumed "$key" "$head" || \
+          mc_log "$key head-bound verdict $v on ${head:0:8} was consumed earlier and the row is still HEAD_MOVED — nothing left to apply here; the stuck alert stands"
+        return 1
+      fi
+      # >>> rereview post (tests/review-record-integrity-test.sh section 1 drives this block)
+      # THE OUT FILE, NOT A PRE-BUILT BODY (BH-641). The two helpers are handed
+      # the review the lane wrote and the lane's own line; bin/lib/review-post.sh
+      # renders the findings the verdict references INTO the comment and leaves
+      # a copy in the build record before the post, instead of publishing the
+      # agent's stdout verbatim and keeping nothing.
+      if [ "$v" = APPROVE ]; then
+        # Only in `moved` mode, as before: a provenance hold logs its own line
+        # inside hb_approve_bind and never carried this one.
+        [ "$mode" = provenance ] || mc_log "$key head-bound re-review APPROVED ${head:0:8} — approval rebound"
+        hb_approve_bind "$mode" "$key" "$slug" "$proj" "$num" "$url" "$rec" "$head" "$mstate" \
+          "$(printf '_%s (%s) of %s: APPROVE — approval rebound to this head. Static review, no build run._%s' "$rrwhat" "$(hb_model_label "$outf")" "$head" "$(mc_rr_noci_why "$key" "$head")")" "$outf"
+        return $?
+      fi

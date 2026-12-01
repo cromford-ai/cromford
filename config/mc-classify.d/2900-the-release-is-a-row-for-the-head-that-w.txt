@@ -1,0 +1,61 @@
+  # The release is a row for the head that was parked (BH-2358). No parked head
+  # anywhere, no row: a release of "-" would release nothing on any head.
+  head=$(cut -f2 "$(mc_handoff_file "$key")" 2>/dev/null)
+  [ -n "$head" ] && [ "$head" != - ] || head=$(mc_row_field "$key" 4)
+  [ -n "$head" ] && [ "$head" != - ] && mc_rows_twin_on && mc_attempt_put "handoff-rel $key $head"
+  mkdir -p "$MC_HANDOFF_REL_DIR" 2>/dev/null
+  printf '%s\t%s\n' "$(mc_now)" "${2:-blocked-resolver}" > "$(mc_handoff_rel_file "$key")"
+  return 0
+}
+
+# mc_handoff_sticky <key> <head> -> rc 0 means LEAVE THIS PR ALONE this tick.
+#   Four questions, all cheap and all local: is the flag on, is the row parked on
+#   a hand-off reason, is the PR still on the head that was parked, and has the
+#   resolver released it. Any `no` and the caller classifies exactly as it does
+#   today.
+mc_handoff_sticky() {
+  local key="$1" head="$2" row st why parked hf
+  [ "${MC_STICKY_HANDOFF:-1}" != 0 ] || return 1
+  [ -n "$key" ] && [ -n "$head" ] || return 1
+  row=$(mc_row_get "$key"); [ -n "$row" ] || return 1
+  st=$(cut -f2 <<<"$row"); [ "$st" = BLOCKED_HUMAN ] || return 1
+  why=$(cut -f7 <<<"$row"); mc_handoff_owns "$why" || return 1
+  # The head the hand-off named. The hand-off file is the record; a row parked
+  # before this shipped has none, and then the row's own head field is the head
+  # that was parked — the tick stops writing to it the moment the park is sticky.
+  hf=$(mc_handoff_file "$key")
+  parked=$(cut -f4 <<<"$row")
+  [ -s "$hf" ] && parked=$(cut -f2 "$hf")
+  # No marker: the `handoff` row for this head is the record (BH-2358). An
+  # outage answers "no row", which leaves the row's head field to decide.
+  if [ ! -s "$hf" ] && mc_rows_twin_on && mc_attempt_has "handoff $key $head"; then parked="$head"; fi
+  [ -n "$parked" ] && [ "$parked" != "-" ] || return 1
+  [ "$parked" = "$head" ] || return 1
+  [ -e "$(mc_handoff_rel_file "$key")" ] && return 1
+  mc_rows_twin_on && mc_attempt_has "handoff-rel $key $parked" && return 1
+  return 0
+}
+
+# mc_handoff_sticky_log <key> <url> <head> — ONE line per hand-off, then quiet.
+#   A park is a fact that does not change, and a line per tick about it is what
+#   buried #759 under 25 identical MERGE_TREE lines in 45 minutes. Repeated at
+#   most once per MC_STICKY_LOG_SECS (default an hour, 12 ticks) so a park that
+#   outlives a day is still visible to somebody reading the log.
+mc_handoff_sticky_log() {
+  local key="$1" url="$2" head="$3" hf mark why at age act used=""
+  hf=$(mc_handoff_file "$key"); mark="$hf.logged"
+  if [ -e "$mark" ] && [ "$(( $(mc_now) - $(mc_mtime "$mark") ))" -lt "${MC_STICKY_LOG_SECS:-3600}" ]; then return 0; fi
+  mkdir -p "$MC_HANDOFF_DIR" 2>/dev/null; : > "$mark"
+  why=$(cut -f3 "$hf" 2>/dev/null); [ -n "$why" ] || why=$(mc_row_field "$key" 7)
+  at=$(cut -f1 "$hf" 2>/dev/null); [ -n "$at" ] || at=$(mc_row_field "$key" 3)
+  case "${at:-}" in ''|*[!0-9]*) at=$(mc_now) ;; esac
+  age=$(( ( $(mc_now) - at ) / 60 ))
+  act=$(mc_park_human_action "$why")
+  # A person who re-applies the label and sees nothing move gets the reason here
+  # rather than from the source: the label is once per (PR, head).
+  [ -n "${MC_RELEASE_LABEL:-}" ] && [ -e "$(mc_handoff_human_file "$key" "$head")" ] \
+    && used="; the $MC_RELEASE_LABEL label was already used on this head"
+  mc_log "$key PARKED ${age}m in BLOCKED_AGENT ($why) on ${head:0:8} — bin/blocked-resolver.sh owns it; no merge-tree test, no rebase, no re-review, no merge here until the head moves, the PR closes, or the resolver releases it${act:+ — $act}${used}: $url"
+  return 0
+}
+

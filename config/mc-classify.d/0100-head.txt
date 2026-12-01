@@ -1,0 +1,74 @@
+#!/bin/bash
+# shellcheck shell=bash
+# module: classify after: locks
+# bin/lib/mc/classify.sh — BH-477: enumeration, verdict, CI state, iron-law scan, provenance/hand-off holds, the red ladder, mc_classify. Sourced by bin/lib/merge-conductor-lib.sh, never run.
+# THE DECISION READS GO THROUGH REST (BH-784), and the marker below is what
+# tests/gh-no-graphql-decision-guard-test.sh scans this file for. It moved here
+# with the code when BH-477.3 emptied bin/lib/merge-conductor-lib.sh: the lib
+# carried the marker while it carried these calls, and a module holding them
+# unmarked would be a call site the guard silently stopped policing.
+# gh-rest: no-graphql
+# BH-8150: pass-through stubs for a caller that sources this module without
+# mc/log.sh. mc/log.sh's stubs, or the real bin/lib/pr-record-write.sh, load
+# first in every other caller, so these never fire there.
+type prr_write >/dev/null 2>&1 || prr_write() { shift 4; "$@"; }
+
+
+# --- Enumeration helpers -----------------------------------------------------
+# mc_slug_of_url <pr-url> -> owner/repo ; mc_num_of_url -> number
+mc_slug_of_url() { sed -E 's|https://github.com/([^/]+/[^/]+)/pull/.*|\1|' <<<"$1"; }
+mc_num_of_url()  { grep -oE '[0-9]+$' <<<"$1"; }
+# The keyed tick's filters (BH-1387). MC_ONLY_KEYS is the driver's parse of
+# MC_ONLY_PR (" owner/repo#n … "); empty means an unkeyed tick, and both answer
+# yes to everything. mc_only_has <owner/repo#n>, mc_only_slug <owner/repo>.
+# Keys are stored lowercased and the probe is lowercased here (BH-1841): GitHub
+# slugs are case-insensitive, and a webhook's spelling need not be fleet.conf's.
+# Only the comparison folds; the caller's slug keeps fleet.conf's spelling.
+mc_only_has()  { [ -z "${MC_ONLY_KEYS:-}" ] || case "$MC_ONLY_KEYS" in *" ${1,,} "*) return 0 ;; *) return 1 ;; esac; }
+mc_only_slug() { [ -z "${MC_ONLY_KEYS:-}" ] || case "$MC_ONLY_KEYS" in *" ${1,,}#"*) return 0 ;; *) return 1 ;; esac; }
+
+# ENROLLED PRs (BH-3933). bin/pr-owner-sweep.sh enrolls an ownerless PR — an
+# outside author's included — by writing a pr_attempts row (kind `enrolled`, on
+# its head) and then a READY row, and spawns ONE keyed run for those keys. The
+# open list carries harness authors only, so a keyed run fetches each outside
+# key by number (mc_enrolled_rows), and pr_worker accepts an enrolled PR (mc_enrolled_pr)
+# in ANY tick — a harness-authored ORPHAN on a feature branch
+# is in the open list, so the ordinary unkeyed tick drives it too. The answer is
+# bound to THIS head: a new head, a miss and an outage are all "not enrolled".
+# mc_enrolled_ok <owner/repo> <num> <head> — rc 0 enrolled on this head.
+#   No kill switch here: pr_owner.enroll_external is about OUTSIDE authors, and
+#   only mc_enrolled_rows knows the author. An outside PR reaches pr_worker only
+#   through that injection, which reads the switch.
+mc_enrolled_ok() {
+  command -v pr_attempt_has >/dev/null 2>&1 || return 1
+  [[ "${3:-}" =~ ^[0-9a-f]{40}$ ]] || return 1
+  pr_attempt_has "$1" "$2" enrolled "$3" && return 0
+  return 1
+}
+# mc_enrolled_pr <record> <branch> <owner/repo> <num> <head> — pr_worker's
+#   pre-check in front of the harness pr probe (BH-3933 r3): rc 0 only when
+#   mc_is_harness_pr's two cheap tests both miss (no build record, the branch is
+#   not ticket/* or main-red-revert/*) AND mc_enrolled_ok says enrolled on this
+#   head. The common harness PR never pays the attempt read, and any miss falls
+#   through to the probe unchanged.
+mc_enrolled_pr() {
+  [ -n "${1:-}" ] && return 1
+  case "${2:-}" in ticket/*|main-red-revert/*) return 1 ;; esac
+  mc_enrolled_ok "$3" "$4" "$5"
+}
+# mc_enroll_external_load — reads pr_owner.enroll_external once per run into
+#   MC_ENROLL_EXTERNAL (tick_project primes it before the workers fork). The D1
+#   row wins, then PR_OWNER_ENROLL_EXTERNAL, then 1, as in the sweep — except
+#   that an unreadable settings row, or no bin/lib/pr-health.sh, reads 0: an
+#   outage must not reopen a switch an operator threw.
+mc_enroll_external_load() {
+  [ -n "${_MC_EE_READ:-}" ] && return 0
+  _MC_EE_READ=1
+  command -v ph_knob >/dev/null 2>&1 || { MC_ENROLL_EXTERNAL=0; return 0; }
+  local _o _v _src
+  _o=$(ph_knob pr_owner.enroll_external PR_OWNER_ENROLL_EXTERNAL 1 2>/dev/null; printf '%s' "$PH_KNOB_SRC")
+  _v="${_o%%$'\n'*}"; _src="${_o##*$'\n'}"
+  [ "$_src" = outage ] && _v=0
+  MC_ENROLL_EXTERNAL="$_v"
+  mc_log "pr_owner.enroll_external=$MC_ENROLL_EXTERNAL (${_src:-unknown}) for enrolled PRs this run"
+}

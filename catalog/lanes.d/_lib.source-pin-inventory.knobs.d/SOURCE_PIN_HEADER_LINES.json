@@ -1,0 +1,13 @@
+{
+  "env": "SOURCE_PIN_HEADER_LINES",
+  "read_in": "bin/source-pin-inventory.sh",
+  "type": "int",
+  "default": 40,
+  "min": 1,
+  "max": 500,
+  "unit": "lines",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11171. How many first lines of a suite are its header: a comment line there that names #NNN (3+ digits) or a failure word keeps a pin as a named regression, and a ticket key there is the suite's key. Settings row lib.source-pin-inventory[.<project>].source_pin_header_lines; code fallback SOURCE_PIN_HEADER_LINES_DEFAULT=40. Outside 1..500 the run is rc 2, never clamped."
+}

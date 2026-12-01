@@ -1,0 +1,63 @@
+# `provenance` says a non-primary runner authored the build's own APPROVE. That
+# is a fact about WHO READ THE CODE, and the harness already has the answer to
+# it: a claude head-bound review of the head that is sitting there. So the hold
+# is not a terminal park, it is a review request — and when that review comes
+# back APPROVE on the CURRENT head, the hold is over for that head.
+#
+# The clearance is recorded in MC_ATTEMPTS, beside `rebase`, `red` and
+# `ejected`, rather than in the build record: a pool PR's record lives on the
+# builder that made it and may not be on this box at all, and the fact is about
+# (PR, head), which is exactly what that file keys on.
+
+# mc_prov_held <prov> -> rc 0 when this provenance word is one mc_classify
+#   parks on. `-` and empty are "the ledger said nothing", never a hold.
+#
+#   CLAUDE IS NOT ONLY THE `claude` RUNNER (2026-09-16). `claude-via-openrouter`
+#   is a Claude model that answered through the tier-3 lane — a Claude read of
+#   the diff, which is the whole of what this hold asks for — so it is not held
+#   either. bin/lib/review-provenance.sh owns that judgement; every other word
+#   (codex, grok, fireworks, gemini, a bare `fallback`) holds exactly as before.
+mc_prov_held() {
+  case "${1:-}" in -|""|null) return 1 ;; esac
+  rp_prov_is_claude "$1" && return 1
+  return 0
+}
+# mc_prov_cleared <key> <head> -> rc 0 when a claude head-bound re-review has
+#   already APPROVED this exact head — or (BH-1525) a lead/human MERGE /
+#   MERGE-WITH-NOTES row stands on it in the verdicts table, which is what the
+#   lead's `provcleared` line written over SSH used to say. The line stays the
+#   fallback for a worker this box cannot reach.
+mc_prov_cleared() { mc_attempt_has "provcleared $1 $2" 2>/dev/null || { command -v vd_clears >/dev/null 2>&1 && vd_clears "${1%#*}" "${1##*#}" "$2"; }; }
+# mc_prov_clear <key> <head> — record that it has. Idempotent.
+mc_prov_clear() {
+  mc_prov_cleared "$1" "$2" || mc_attempt_put "provcleared $1 $2"
+  return 0
+}
+
+# mc_prov_autoresolving <key> <reason> <head> <age-secs> -> rc 0 (and prints
+#   what is happening) when this provenance hold is one the conductor is
+#   fixing by itself and a page would only say "auto-resolving"; rc 1 = page.
+#   True only for reason=provenance, actions armed (merge-conductor-actions on,
+#   automerge-disabled off — read through flag_active, the file as fallback) and age < MC_PROV_AUTO_SECS
+#   (default 3600). The printed word names the re-review job state so the log
+#   says whether a read is running, finished, or still to be bought.
+MC_PROV_AUTO_SECS="${MC_PROV_AUTO_SECS:-3600}"
+mc_prov_autoresolving() {
+  local key="$1" why="$2" head="$3" age="$4" slug num jst
+  [ "$why" = provenance ] || return 1
+  if command -v flag_active >/dev/null 2>&1; then flag_active merge-conductor-actions || return 1
+  else [ -e "$MC_H/flags/merge-conductor-actions" ] || return 1; fi
+  if command -v flag_active >/dev/null 2>&1; then flag_active automerge-disabled && return 1
+  else [ -e "$MC_H/flags/automerge-disabled" ] && return 1; fi
+  [ "$age" -lt "${MC_PROV_AUTO_SECS:-3600}" ] || return 1
+  slug="${key%#*}"; num="${key##*#}"
+  jst=$(mc_rr_state "$(mc_rr_file "$slug" "$num" "$head")")
+  case "$jst" in
+    running) printf 'claude head-bound read of %s is running' "${head:0:8}" ;;
+    done)    printf 'claude head-bound read of %s finished, consumed next tick' "${head:0:8}" ;;
+    failed|stale) return 1 ;;
+    *)       printf 'the conductor buys a claude read of %s once CI is green' "${head:0:8}" ;;
+  esac
+  return 0
+}
+

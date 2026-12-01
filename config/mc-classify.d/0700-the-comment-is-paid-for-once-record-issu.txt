@@ -1,0 +1,80 @@
+#   THE COMMENT IS PAID FOR ONCE. `<record>/issue-commented` is written after a
+#   201 and read before every attempt, so the retry that follows a 403'd PATCH —
+#   or the OTHER lane, since the conductor (*/5) and the sweep (*/10) share the
+#   build record — closes without posting a second "Closing this issue".
+#
+#   THE STRIP IS DELEGATED, NOT REIMPLEMENTED. bin/lib/issue-state-lib.sh owns
+#   the `ai-build` rule for all four close paths (BH-637 §3b: the split-child
+#   exemption, the switch, the label read), and it is called here with an EMPTY
+#   body so it posts nothing — its own `gh issue close` is a no-op on an issue
+#   this function has already read as closed. Its reads are still GraphQL and
+#   BH-781 owns converting them, so a failure there is `strip-deferred`: the
+#   issue IS verifiably closed, the label may still be on, and the caller's log
+#   line says which. That is the same gap today's main has, not a new one.
+mc_close_shipped() {
+  local slug="${1:-}" num="${2:-}" body="${3:-}" rec="${4:-}" pr="${5:-}" w g kids src
+  [ -n "$slug" ] && [ -n "$num" ] || { printf 'close-failed\n'; return 1; }
+  # A held project lease that was lost writes nothing (BH-6887); the caller
+  # retries close-failed on the next tick.
+  mc_lease_fence_ok || { printf 'close-failed\n'; return 1; }
+  # BH-2477: with the PR url, ask issue_close_guard whether this merge DELIVERED
+  # the issue before anything is written. A slice gets the "Slice delivered"
+  # comment (paid once through the same marker), then loses `ai-build`, and stays
+  # open, rc 0 because the close-out is settled; a refused comment defers with
+  # the label untouched, and an unreadable answer writes nothing and defers, rc 1.
+  # A tree without bin/lib/issue-state-lib.sh has no guard and runs as before.
+  if [ -n "$pr" ] && command -v issue_close_guard >/dev/null 2>&1; then
+    g=$(issue_close_guard "$slug" "$num" "$pr" "$rec" "$MC_H")
+    case "$g" in
+      close) ;;
+      slice:*)
+        # BH-4662: slice:plan and slice:no-keyword have not seen a child yet.
+        # Read them first: none keeps `ai-build` (the rest is re-offered) and
+        # raises one warn alert once the honest comment lands; an unreadable
+        # list writes nothing and defers. A lib without the helper runs as before.
+        case "$g" in slice:plan|slice:no-keyword)
+          if command -v _issue_open_children >/dev/null 2>&1; then
+            kids=$(_issue_open_children "$slug" "$num" "$MC_H") || { printf 'close-deferred:children-read\n'; return 1; }
+            if [ -z "$kids" ]; then
+              # BH-6308: close a parent the merged slices delivered, or file the
+              # rest as one child and close it (the same words as
+              # issue_slice_settle); rc 3 runs the path below unchanged.
+              if command -v sco_settle >/dev/null 2>&1; then
+                w=$(sco_settle "$slug" "$num" "$pr" "$g" "$rec" "$MC_H"); src=$?
+                case "$src" in
+                  4) [ -n "$rec" ] && touch "$rec/issue-commented" 2>/dev/null
+                     printf 'closed-slice:%s\n' "$w"; return 0 ;;
+                  0) [ -n "$rec" ] && touch "$rec/issue-commented" 2>/dev/null
+                     printf 'kept-slice:%s\n' "$w"; return 0 ;;
+                  1) printf 'close-deferred:slice-closeout\n'; return 1 ;;
+                esac
+              fi
+              # BH-5961: a SLICE plan files its remaining slices first (the same
+              # four answers as issue_slice_settle). rc 2 already paged critical,
+              # so the warn alert below is skipped.
+              src=3
+              if [ "$g" = slice:plan ] && command -v slice_remainder_settle >/dev/null 2>&1; then
+                w=$(slice_remainder_settle "$slug" "$num" "$pr" "$rec" "$MC_H"); src=$?
+                case "$src" in
+                  0) [ -n "$rec" ] && touch "$rec/issue-commented" 2>/dev/null
+                     printf 'kept-slice:%s\n' "$w"; return 0 ;;
+                  1) printf 'close-deferred:remainder\n'; return 1 ;;
+                esac
+              fi
+              if [ -z "$rec" ] || [ ! -f "$rec/issue-commented" ]; then
+                mc_issue_comment "$slug" "$num" "$(issue_slice_body "$pr" slice:no-children "$num")" \
+                  || { printf 'comment-deferred\n'; return 1; }
+                [ -n "$rec" ] && touch "$rec/issue-commented" 2>/dev/null
+                [ "$src" = 2 ] || _issue_slice_alert "$MC_H" "$slug" "$num" "$pr"
+              fi
+              printf 'kept-slice:no-children+label-kept\n'; return 0
+            fi
+          fi ;;
+        esac
+        if [ -z "$rec" ] || [ ! -f "$rec/issue-commented" ]; then
+          if mc_issue_comment "$slug" "$num" "$(issue_slice_body "$pr" "$g" "$num")"; then
+            [ -n "$rec" ] && touch "$rec/issue-commented" 2>/dev/null
+          else
+            printf 'comment-deferred\n'; return 1
+          fi
+        fi

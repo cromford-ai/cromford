@@ -1,0 +1,63 @@
+# mc_red_rung <key> <head> -> 0 | 1 | 2 (see the ladder above).
+#   THE SETTLE WINDOW IS LOAD-BEARING. `gh run rerun --failed` flips the run to
+#   in_progress, but the tick that dispatched it reads CI BEFORE that, and the
+#   API is not instant either. Without the window the very next tick would read
+#   the old `completed|failure`, call it a second red, and park a PR whose rerun
+#   is still running. MC_RED_RERUN_SETTLE_SECS (300, one tick) is that guard.
+mc_red_rung() {
+  local at
+  at=$(mc_rerun_mark "$1" "$2")
+  case "${at:-}" in ''|*[!0-9]*) printf '0'; return 0 ;; esac
+  if [ "$(( $(mc_now) - at ))" -ge "${MC_RED_RERUN_SETTLE_SECS:-300}" ]; then printf '2'; else printf '1'; fi
+}
+
+# mc_red_rerun <owner/repo> <key> <head>
+#   ONE rerun of the failed runs on this head, for ANY red — not just the
+#   quarantined-flake red mc_flake_rerun forgives. rc 0 when a rerun was
+#   dispatched by this call, rc 1 when none was (already used, nothing failed we
+#   could name, or every dispatch was refused).
+#
+#   It is a GitHub WRITE, so bin/merge-conductor.sh calls it in actions mode
+#   only; in observe mode a red behaves exactly as it did before this shipped.
+#   The mark is written BEFORE the dispatch for mc_flake_rerun's reason: a rerun
+#   we tried and could not send must not be retried every five minutes. A
+#   dispatch that sent NOTHING says so in the log and the ladder still moves on
+#   — nothing else is going to re-run that head, and RED_TWICE is an owner.
+mc_red_rerun() {
+  local slug="$1" key="$2" head="$3" runs id path name rsha n=0 gated="" grc waits=0
+  [ "${MC_RED_RERUN:-1}" != 0 ] || return 1
+  [ -n "$(mc_rerun_mark "$key" "$head")" ] && return 1
+  # A tree without bin/lib/flaky.sh cannot NAME the failed runs, so there is
+  # nothing to re-run — but the rung still has to move, or the row is back in
+  # the `red once` dead end this whole ladder exists to close. The mark is
+  # recorded and the next red on this head is RED_TWICE, which has an owner.
+  if ! command -v flaky_failed_runs >/dev/null 2>&1; then
+    mc_head_still "$slug" "$key" "$head" rerun || return 1
+    mc_log "$key red on ${head:0:8}: bin/lib/flaky.sh is absent, so the failed runs cannot be read — no rerun; the next red on this head is RED_TWICE"
+    mc_rerun_record "$key" "$head"; return 1
+  fi
+  # AN EMPTY READ IS TRANSIENT, AND IT DOES NOT SPEND THE RUNG. mc_ci_state has
+  # just said `red` off the SAME actions/runs endpoint, so a read that names no
+  # failed run at all is the API refusing us, not a head with nothing to re-run.
+  # Recording the mark here would put the row one tick from RED_TWICE — a fresh
+  # rebuild of the ticket — on the strength of one flaky GET. The rung stays 0,
+  # the next tick asks again, and a red that is permanently unreadable is caught
+  # by the WAIT_CI TTL (mc_stuck_check) instead, which alerts rather than spends.
+  runs=$(flaky_failed_runs "$slug" "$head")
+  if [ -z "$runs" ]; then
+    mc_log "$key red on ${head:0:8} but the failed runs could not be read — no rerun this tick and no rung spent; the next tick asks again"
+    return 1
+  fi
+  # BH-9210: only a run that holds a failed required check is re-run. None
+  # left = nothing to re-run and, as for an empty read, no rung spent.
+  if command -v mca_rerun_filter >/dev/null 2>&1; then
+    runs=$(mca_rerun_filter "$slug" "$key" "$head" <<<"$runs")
+    if [ -z "$runs" ]; then
+      mc_log "$key no failed run on ${head:0:8} holds a failed required check — no rerun, no rung spent"
+      return 1
+    fi
+  fi
+  # BH-3804: the PR must still be at this head, or nothing is written — no
+  # rerun and no mark for either sha (project-4 #1815: a rerun of the old head's
+  # run cancelled the new head's through the repo's cancel-in-progress group).
+  mc_head_still "$slug" "$key" "$head" rerun || return 1

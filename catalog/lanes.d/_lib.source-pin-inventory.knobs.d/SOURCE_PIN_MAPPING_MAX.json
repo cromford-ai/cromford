@@ -1,0 +1,13 @@
+{
+  "env": "SOURCE_PIN_MAPPING_MAX",
+  "read_in": "bin/source-pin-inventory.sh",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 50,
+  "unit": "grep lines",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11171. A pin with at most this many grep lines, all on one file, is kept as a one-line mapping. Settings row lib.source-pin-inventory[.<project>].source_pin_mapping_max; code fallback SOURCE_PIN_MAPPING_MAX_DEFAULT=3. Outside 1..50 the run is rc 2, never clamped."
+}

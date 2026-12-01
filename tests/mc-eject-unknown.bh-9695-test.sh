@@ -56,7 +56,7 @@ blk() { awk -v b="$2" 'index($0, "# >>> " b) {f=1; next} index($0, "# <<< " b) {
 
 # --- the extracted pieces ----------------------------------------------------------
 { for fn in mc_requeued_mark mc_requeued_record mc_ejection_live mc_bv_requeue_live mc_label_add; do fnx "$DIR/bin/lib/mc/classify.sh" "$fn"; done
-  for fn in mc_eject_nv_heads mc_eject_strikes mc_eject_head_strikes mc_mergify_payload_dequeue; do fnx "$DIR/bin/lib/mc/queue.sh" "$fn"; done
+  for fn in mc_eject_nv_heads mc_eject_strikes mc_eject_head_strikes mc_mergify_payload_dequeue mc_issue_comments_read; do fnx "$DIR/bin/lib/mc/queue.sh" "$fn"; done
 } > "$T/fns.sh"
 for fn in mc_requeued_mark mc_requeued_record mc_ejection_live mc_bv_requeue_live mc_label_add mc_eject_nv_heads mc_eject_strikes mc_eject_head_strikes mc_mergify_payload_dequeue; do
   grep -q "^$fn()" "$T/fns.sh" || bad "could not extract $fn"

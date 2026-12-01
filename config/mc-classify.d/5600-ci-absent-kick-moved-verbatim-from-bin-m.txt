@@ -1,0 +1,64 @@
+# ci_absent_kick — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# ci_absent_kick <key> <slug> <num> <url> <head> <mstate>
+#   A head with NO workflow run on it, on the re-review path. The WAIT_CI
+#   catch-all further down has fired this kick since 2026-09-15; this is the
+#   same answer for the same fact seen from the other arm, and it is the one
+#   #1827/#1645 needed.
+#
+#   THE GUARDS ARE THE CATCH-ALL'S, minus one. Not DIRTY, because GitHub runs no
+#   workflow on a tree it cannot merge and kicking those would close and reopen
+#   every conflicted PR on the fleet for nothing. Old enough, because below the
+#   window a missing run is a run that has not APPEARED yet. Once per head,
+#   recorded. Actions only. The BASE guard is not repeated here: a PR that is not
+#   on the project's base classifies STACKED_WAIT in mc_classify, ahead of the
+#   drift branch, so a HEAD_MOVED row is on the project base by construction.
+ci_absent_kick() {
+  local key="$1" slug="$2" num="$3" url="$4" head="$5" mstate="$6" since age
+  if [ "$mstate" = DIRTY ]; then
+    mc_log "$key re-review deferred — ci=absent on ${head:0:8} (the head conflicts, so GitHub builds nothing: the rebase owns it, not the kick)"
+    return 0
+  fi
+  since=$(mc_row_field "$key" 3); age=$(( $(mc_now) - ${since:-0} ))
+  if [ -z "$since" ] || [ "$age" -lt "${MC_CI_KICK_MIN_AGE:-600}" ]; then
+    mc_log "$key re-review deferred — ci=absent on ${head:0:8} ($((age/60))m; a run that has not appeared yet)"
+    return 0
+  fi
+  if mc_attempt_has "cikick $key $head" 2>/dev/null; then
+    ci_absent_escalate "$key" "$url" "$head" "$age"
+    return 0
+  fi
+  if [ "$ACTIONS" != 1 ]; then
+    mc_log "$key would kick CI on ${head:0:8} — ci=absent, $((age/60))m with no workflow run at all (observe mode: nothing written)"
+    return 0
+  fi
+  if mc_kick_ci "$slug" "$num" "$head"; then
+    mc_attempt_put "cikick $key $head"
+    mc_log "$key CI_KICKED $key $head — ci=absent after $((age/60))m, closed and reopened so GitHub starts a run on the head the re-review is waiting for"
+  else
+    mc_log "$key CI kick FAILED on ${head:0:8} — the re-review stays deferred and a later tick tries again"
+  fi
+  return 0
+}
+
+# ci_absent_escalate — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# ci_absent_escalate <key> <url> <head> <age>
+#   THE SECOND SILENCE IS A DIFFERENT FACT FROM THE FIRST. One kick and still no
+#   run means the workflow is not going to fire for this head at all — a
+#   `pull_request` branches filter that does not match this base, a workflow file
+#   that does not exist on it — and no amount of waiting fixes that. So it says
+#   so ONCE, with the two things a person would actually check, and then goes
+#   quiet again. The mark is written BEFORE the alert: a send that dies costs one
+#   alert, never a storm.
+ci_absent_escalate() {
+  local key="$1" url="$2" head="$3" age="${4:-0}" win
+  win=$(( ${MC_CI_KICK_MIN_AGE:-600} * 2 ))
+  if [ "$age" -ge "$win" ] && ! mc_attempt_has "cikickalert $key $head" 2>/dev/null; then
+    mc_attempt_put "cikickalert $key $head"
+    mc_alert "$key" WAIT_CI "CI_ABSENT_TWICE: kicked once (close/reopen) and GitHub still ran no workflow on ${head:0:8} after $((age/60))m — check ci.yml's pull_request branches filter for this base, or push an empty commit by hand: $url"
+    mc_log "$key CI_ABSENT_TWICE $key $head — one kick spent and the head is still run-less; alerted once"
+    return 0
+  fi
+  mc_log "$key re-review deferred — ci=absent on ${head:0:8} (kicked once, $((age/60))m waiting for a run to appear)"
+  return 0
+}
+

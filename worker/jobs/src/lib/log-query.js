@@ -6,8 +6,10 @@
 // Nothing here reads a table. Every value that goes into SQL TEXT comes from
 // an allowlist the route passes in; user text is always a bind.
 
-// The search text has no length cap of its own: it is one bound value, and
-// the request URL already bounds it.
+// D1 refuses a LIKE or GLOB pattern over 50 bytes (SQLITE_LIMIT_LIKE_PATTERN_LENGTH:
+// "LIKE or GLOB pattern too complex"). A D1 platform limit, not a knob, like
+// D1_CHUNK_CHARS in routes/unblock-change-marks.js (BH-11153).
+export const D1_LIKE_PATTERN_MAX_BYTES = 50;
 const HOUR_MS = 3600e3;
 const DAY_MS = 86400e3;
 const SERIES = ["hour", "day", "week"];
@@ -26,10 +28,18 @@ export function firstGiven(sp, names) {
 export const likeEscape = (s) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 // searchParam(sp) -> {v: null} (no search), {v: '%<escaped>%'} or {err}.
+// The bound pattern is measured in UTF-8 bytes after escaping: over
+// D1_LIKE_PATTERN_MAX_BYTES, D1 answers "pattern too complex" (a 503), so the
+// route answers 400 before any table read (BH-11153). It is never cut: a cut
+// pattern would return rows that do not match what the user typed.
 export function searchParam(sp) {
   const raw = (sp.get("q") || "").trim();
   if (raw === "") return { v: null };
-  return { v: `%${likeEscape(raw)}%` };
+  const v = `%${likeEscape(raw)}%`;
+  if (new TextEncoder().encode(v).length > D1_LIKE_PATTERN_MAX_BYTES) {
+    return { err: `q is too long: at most ${D1_LIKE_PATTERN_MAX_BYTES - 2} bytes after escaping (D1 LIKE pattern limit ${D1_LIKE_PATTERN_MAX_BYTES})` };
+  }
+  return { v };
 }
 
 // likeClause(cols, n) -> `(a LIKE ?n ESCAPE '\' OR b LIKE ?n ESCAPE '\')`.

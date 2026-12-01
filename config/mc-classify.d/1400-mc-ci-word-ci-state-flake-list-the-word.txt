@@ -1,0 +1,61 @@
+# mc_ci_word <ci-state> [flake-list] -> the word the LOG uses for this head.
+#   `none` is `absent` to a reader (BH-636: "distinguish ci=red, ci=absent and
+#   ci=pending explicitly"), a non-empty flake list outranks both, and every
+#   other state is already its own word.
+mc_ci_word() {
+  local state="${1:-}"
+  [ -n "${2:-}" ] && { printf 'flake'; return 0; }
+  case "$state" in none) printf 'absent' ;; *) printf '%s' "$state" ;; esac
+}
+
+# --- Iron-law scan (lifted verbatim from bin/merge-sweep.sh's block) ----------
+# mc_iron_law_scan <diff-file> -> prints the red-flag count (0 = clean)
+mc_iron_law_scan() {
+  # Evidence artifacts are not product code (2026-09-13, project-5 #499/#492 parked
+  # on 49 hits, every one inside tasks/**/TK-*-RED-OUTPUT.txt and the committed
+  # plan/build-log prose): tasks/, docs/, *.md and *.txt are skipped like tests are.
+  local f="$1" flags checks_run="" out rc
+  flags=$(awk '/^\+\+\+ /{skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/)} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/' "$f" | \
+    grep -cE "window\.(confirm|alert|prompt)\(|claude-(fable|opus|sonnet|haiku)|VERCEL_URL" || true)
+  [ -x "$MC_H/bin/checks-run.sh" ] && checks_run="$MC_H/bin/checks-run.sh"
+  if [ -n "$checks_run" ] && [ -s "$f" ]; then
+    out=$("$checks_run" "$f" 2>/dev/null); rc=$?
+    [ "$rc" = 1 ] && flags=$((flags + $(printf '%s\n' "$out" | grep -c '^CHECK-HIT ')))
+  fi
+  echo "${flags:-0}"
+}
+
+# mc_hb_blocks <headbound> <head> -> rc 0 when the head-bound gate BLOCKED the
+#   head this PR is sitting on right now, i.e. a reviewer read exactly this code
+#   and said no.
+#
+#   WHY THE SHA IS LOAD-BEARING. A bare `blocked` says a reviewer refused SOME
+#   head, and nothing more. Push a fix on top of that head and the record still
+#   reads "blocked" — so a classifier that trusted the word alone would park a
+#   head no reviewer has ever seen, forever, which is a worse version of the bug
+#   this whole change exists to kill. The gate therefore writes `blocked@<sha>`
+#   and this answers yes only when the sha is the current head.
+#
+#   A LEGACY BARE `blocked` IS THEREFORE A NO. Records written before the suffix
+#   shipped cannot say which head they judged, and the safe reading of "we do not
+#   know" is "buy the re-review" (HEAD_MOVED), never "park a human on it".
+#   Prefixes compare both ways so an 8-char row and a 40-char head agree, with a
+#   7-char floor so a stray short string cannot match half the repo.
+mc_hb_blocks() {
+  local hb="$1" head="$2" word="${1%%@*}" sha=""
+  [ "$word" = blocked ] || return 1
+  case "$hb" in *@*) sha="${hb#*@}" ;; *) return 1 ;; esac
+  [ -n "$sha" ] && [ -n "$head" ] || return 1
+  [ "${#sha}" -ge 7 ] || return 1
+  case "$head" in "$sha"*) return 0 ;; esac
+  case "$sha" in "$head"*) [ "${#head}" -ge 7 ] && return 0 ;; esac
+  return 1
+}
+
+# --- A REFUSED HEAD BUYS OUR OWN READ BEFORE IT IS PARKED (2026-09-16) --------
+# Lever 2 of the project-5 acceleration (the operator, "urgent"). `blocked@<this head>`
+# used to park the PR on `head-not-reapproved` the instant mc_classify saw it,
+# and every one of those parks cost bin/blocked-resolver.sh a FULL agent fix
+# round: 61 of them on project-5 on 2026-09-16 alone, each one a lane, a branch
+# and a wait, to answer a question a single detached read answers in minutes.
+#

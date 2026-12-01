@@ -1,0 +1,67 @@
+    # A row whose reason says there are NO required checks must not be told it
+    # is waiting on one (BH-988). mc_stuck_check returns before it reaches here
+    # for these rows, so this arm is the backstop for the day that guard is
+    # relaxed or a second caller appears — the sentence stays true either way.
+    WAIT_CI)       if mc_identity_blocked "${2:-}"; then
+                     printf 'a repo admin to permit this identity to push to the base branch (%s)' "$2"
+                   else
+                     printf 'a required check to report on this head (%s)' "${2:-checks}"
+                   fi ;;
+    WAIT_REVIEW)   printf 'the next tick to re-classify a re-approved head' ;;
+    HEAD_MOVED)    printf 'a head-bound review of this head (deferred while CI is not green, or never spawned)' ;;
+    NEEDS_REBASE)  printf 'a rebase of this head onto the project base' ;;
+    REBASING)      printf 'a detached rebase job that has not written a result' ;;
+    QUEUED)        printf 'the merge queue to land or eject this entry' ;;
+    # A dependency-gate hold is never replayed from the note or the log line
+    # (BH-4497: #4415's page said "#4242 QUEUED" 19 minutes after #4242 merged):
+    # the gate is read again, and its answer as of this tick is what the page says.
+    READY)         r=$(mc_ready_why_last "${3:-}" "${4:-}")
+                   rk=""
+                   [ -n "${3:-}" ] && [ -r "$MC_STATE_DIR/ready-why/$(mc_handoff_id "$3")" ] \
+                     && IFS=$'\t' read -r _ rh rk _ < "$MC_STATE_DIR/ready-why/$(mc_handoff_id "$3")" \
+                     && [ "$rh" = "${4:-}" ] || rk=""
+                   if [ "$rk" = dep-hold ] || [[ $r == *"READY and HELD by the PR-dependency gate"* ]]; then
+                     dl=$(mc_dep_live "${3:-}")
+                     [ -z "$dl" ] || { printf 'the merge itself — %s' "$dl"; return 0; }
+                   fi
+                   if [ -n "$r" ]; then
+                     printf 'the merge itself, which the conductor logged it is holding: %s' "$r"
+                   else
+                     printf 'the merge itself — the conductor logged no reason for not merging this head (see logs/merge-conductor.log)'
+                   fi ;;
+    STACKED_WAIT)  printf 'the parent PR to merge and this one to be retargeted' ;;
+    NEEDS_HUMAN_VERDICT) printf 'a human lead verdict on this head (%s)' "${2:-no reason recorded}" ;;
+    WAIT_LEAD)     printf 'a lead or human MERGE verdict on this head (%s)' "${2:-no reason recorded}" ;;
+    WAIT_MIGRATION) printf 'the SQL of the PR applied to production and the gate re-run (%s)' "${2:-no reason recorded}" ;;
+    BLOCKED_HUMAN|RED_TWICE) printf 'bin/blocked-resolver.sh to drain the park (%s)' "${2:-no reason recorded}"
+                             act=$(mc_park_human_action "${2:-}"); [ -n "$act" ] && printf ' — %s' "$act" ;;
+    *)             printf 'nothing this lane knows how to name (%s)' "${2:-no reason recorded}" ;;
+  esac
+  return 0
+}
+
+# mc_stuck_check <key> <state> <since> <head> <url> <reason> [detail]
+#   rc 0 = this (PR, state, head) has JUST crossed its TTL: the marker is
+#          written, one alert is out, and the caller must now do the state's
+#          deterministic re-kick (stuck_rekick in bin/merge-conductor.sh).
+#   rc 1 = inside the TTL, no TTL at all, or already alerted for this triple.
+#
+#   THE DEDUPE KEY IS (PR, STATE, HEAD), not (PR, state) like the budget's
+#   `alerted` field. A row that leaves a state and comes back on the SAME head
+#   is the same stuck PR and must not page twice; a row on a NEW head is a PR
+#   somebody moved, and it gets its own TTL and its own one alert. The marker is
+#   a file rather than a row field because the row carries exactly one `alerted`
+#   value and the budget already owns it.
+# mc_resolver_saturated <key> — rc 0 when bin/blocked-resolver.sh says the lane
+# that owns this PR is out of rungs. A whole-fleet scan writes $MC_RESOLVER_SAT;
+# since BH-5913 each project has its own run and writes
+# $MC_RESOLVER_SAT-<owner>_<repo>, keyed on the repo this key names.
+mc_resolver_saturated() {
+  local slug="${1%%#*}"
+  [ -e "$MC_RESOLVER_SAT" ] && return 0
+  [ -n "$slug" ] && [ -e "$MC_RESOLVER_SAT-${slug//\//_}" ]
+}
+mc_stuck_check() {
+  local key="$1" st="$2" since="$3" head="$4" url="$5" why="${6:--}" detail="${7:-}"
+  local ttl age mark waiting sat=""
+  [ -n "$key" ] && [ -n "$st" ] || return 1

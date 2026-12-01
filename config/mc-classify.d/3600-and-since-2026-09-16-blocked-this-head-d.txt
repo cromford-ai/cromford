@@ -1,0 +1,65 @@
+    # AND SINCE 2026-09-16 `blocked@<this head>` DOES NOT PARK ON SIGHT EITHER.
+    # It is the BUILD's own gate speaking, on whatever runner that build's
+    # ladder reached, and the answer to it is the same detached head-bound
+    # Claude read the line below already buys — one read, minutes, versus the
+    # full agent fix round a `head-not-reapproved` park costs the resolver (61
+    # of those on project-5 on 2026-09-16). So the row stays HEAD_MOVED, the
+    # conductor buys its OWN read, and the park waits for THAT verdict:
+    # MC_HB_REFUSED=1 is the caller handing back "my own re-review of this exact
+    # head came back BLOCK" (mc_hb_refused), which is the only thing that parks
+    # it now. See the block above mc_hb_refused for why the fact has to be
+    # recorded rather than re-derived.
+    #
+    # THREE WAYS BACK TO TODAY'S IMMEDIATE PARK, and each is load-bearing:
+    #   MC_REREVIEW_ON_MOVE=0  the operator's kill flag, byte-for-byte as before.
+    #   MC_HB_REFUSED=1        our own read already said no about THIS head.
+    #   DIRTY / CONFLICTING    a conflicted head can never be re-reviewed at all
+    #                          — GitHub runs no workflow on it, so the CI-green
+    #                          debounce in headbound_review defers the read for
+    #                          ever (BH-491) — and a PR that can neither be read
+    #                          nor parked is the silent strand this whole file
+    #                          exists to prevent.
+    if mc_hb_blocks "$hb" "$head"; then
+      if [ "${MC_REREVIEW_ON_MOVE:-1}" = 0 ] || [ "${MC_HB_REFUSED:-0}" = 1 ] || \
+         [ "$ms" = DIRTY ] || [ "$mg" = CONFLICTING ]; then
+        printf 'BLOCKED_HUMAN\thead-not-reapproved'; return
+      fi
+    fi
+    # A PARK ON THIS EXACT HEAD IS NOT UNDONE BY THE DRIFT THAT CAUSED IT
+    # (BH-1019). The `no-verdict` park below happens BECAUSE the head moved and
+    # nothing could read it — so `rev != head` is still true the instant it
+    # lands, and this branch handed the row straight back to HEAD_MOVED, which
+    # armed the spawn again. cromford#818: eight spawns of one PR, five of
+    # them paid, no commit in between any of them.
+    #
+    # MC_HB_PARKED is the caller handing back `hbpark <key> <this head>`
+    # (mc_hb_park) — a NAMED variable for the same reason MC_HB_REFUSED is: it
+    # is a fact about (this PR, this head) that only the caller can look up.
+    # Guarded on the PREVIOUS state so this says exactly what it means: it is
+    # the BLOCKED_HUMAN -> HEAD_MOVED reconciliation that must not re-arm, and
+    # nothing else. A PUSH lands a head with no record and buys its read,
+    # unchanged; so does an operator who clears the row.
+    if [ "${MC_HB_PARKED:-0}" = 1 ] && [ "$prev" = BLOCKED_HUMAN ]; then
+      printf 'BLOCKED_HUMAN\tno-verdict: parked on %s and nothing has been pushed since' "${head:0:8}"; return
+    fi
+    printf 'HEAD_MOVED\treviewed %s head %s' "${rev:0:8}" "${head:0:8}"; return
+  fi
+  # In GitHub's native merge queue. Passed as the NAMED variable MC_INQUEUE
+  # rather than a positional word, because `mergeStateStatus` has no QUEUED
+  # value to read it from — the enum is DIRTY UNKNOWN BLOCKED BEHIND UNSTABLE
+  # HAS_HOOKS CLEAN — so the only witness is isInMergeQueue, which the caller
+  # reads. It is tested BEFORE the merge-state case below and therefore guards
+  # BOTH the CLEAN -> READY line and the BLOCKED -> WAIT_CI line: which of the
+  # two GitHub reports for a queued PR is not documented anywhere we could
+  # verify, and re-enqueueing a PR that is already in the queue is the
+  # forever-loop this state exists to prevent.
+  [ "${MC_INQUEUE:-0}" = 1 ] && { printf 'QUEUED\tin the merge queue (mergeState %s)' "${ms:--}"; return; }
+  # A CONFLICTED HEAD REBASES BEFORE IT WAITS FOR ANYTHING ELSE (2026-09-14,
+  # project-5 #799/#826/#838/#863). This test used to sit BELOW the CI case,
+  # and that is the bug: GitHub runs no `pull_request` workflow on a PR it
+  # cannot merge, so `ci=none` is the NORMAL state of a DIRTY PR, not an
+  # exception. Every conflicted PR therefore answered `WAIT_CI checks none` and
+  # waited for a run that GitHub was never going to start — #799 sat there for
+  # four hours, #838/#826/#863 the same, and not one of them ever reached
+  # mc_rebase, which is the only thing that could have moved them.
+  #

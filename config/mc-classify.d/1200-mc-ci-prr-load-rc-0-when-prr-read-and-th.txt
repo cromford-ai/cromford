@@ -1,0 +1,62 @@
+# _mc_ci_prr_load — rc 0 when prr_read and the merge-conductor seam's CI
+#   functions are defined (bin/lib/prr-shadow.sh, bin/lib/prr-ci-state.sh,
+#   bin/lib/prr-shadow.d/merge-conductor.sh, sourced once).
+_mc_ci_prr_load() {
+  local d="${BASH_SOURCE[0]%/*}/.."
+  if ! command -v prr_read >/dev/null 2>&1; then
+    [ -r "$d/prr-shadow.sh" ] || return 1
+    # shellcheck source=bin/lib/prr-shadow.sh
+    . "$d/prr-shadow.sh" || return 1
+  fi
+  if ! command -v mc_ci_record >/dev/null 2>&1; then
+    # shellcheck source=bin/lib/prr-ci-state.sh
+    [ -r "$d/prr-ci-state.sh" ] && . "$d/prr-ci-state.sh"
+    prr_seam_load merge-conductor || return 1
+  fi
+  command -v mc_ci_record >/dev/null 2>&1 && command -v prr_ci_state >/dev/null 2>&1
+}
+
+_mc_ci_state_github() {
+  local slug="$1" sha="$2" runs GH_REST_TIMEOUT_S
+  MC_CI_READ_WHY=""; MC_CI_READ_HELD=0
+  MC_HEAD_COMMIT_TS=""; MC_HEAD_COMMIT_SHA=""; MC_CI_RUNS=""; MC_CI_RUNS_SHA=""
+  MC_CI_ADVISORY=""; MC_CI_RED_CHECKS=""; MC_CI_RED_RUN_IDS=""; MC_CI_REQ_APPLIED=0; MC_CI_REQ_SHA=""
+  MC_CI_RUNS_BODY=""; MC_CI_RUNS_BODY_SLUG=""; MC_CI_RUNS_BODY_SHA=""; MC_CI_RUNS_BODY_TICK=""
+  GH_REST_TIMEOUT_S=$(mc_ci_read_timeout_s); [ "$GH_REST_TIMEOUT_S" -gt 0 ] || GH_REST_TIMEOUT_S=
+  GH_REST_STATUS=; GH_REST_REASON=
+  mc_rest_var runs gh_rest GET "repos/$slug/actions/runs?head_sha=$sha&per_page=50" || {
+    MC_CI_READ_WHY="HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON}"
+    [ "$MC_CI_READ_WHY" != "${MC_CI_READ_WHY% timeout}" ] && MC_CI_READ_HELD=1
+    echo unavailable; return 0; }
+  # BH-10291: keep the 2xx body for mc_ci_flake_runs (same slug, sha and tick).
+  MC_CI_RUNS_BODY="$runs"; MC_CI_RUNS_BODY_SLUG="$slug"; MC_CI_RUNS_BODY_SHA="$sha"; MC_CI_RUNS_BODY_TICK="${MC_TICK_DIR:-}"
+  MC_HEAD_COMMIT_TS=$(jq -r --arg s "$sha" '[.workflow_runs[]? | select((.head_sha // $s) == $s)
+                              | .head_commit.timestamp // empty | fromdateiso8601? // empty] | max // empty' <<<"$runs" 2>/dev/null) || MC_HEAD_COMMIT_TS=""
+  case "$MC_HEAD_COMMIT_TS" in ''|*[!0-9]*) MC_HEAD_COMMIT_TS="" ;; *) MC_HEAD_COMMIT_SHA="$sha" ;; esac
+  MC_CI_RUNS=$(jq -r '[.workflow_runs[]? | {n: ((.name // .workflow_id // "?") | tostring),
+                              t: ((.run_started_at // .created_at) // ""),
+                              a: (.run_attempt // 1), id: (.id // ""), s: (.status // "")}]
+        | group_by(.n) | map(sort_by(.t, .a) | last)
+        | .[] | "\(.id)|\(.n | gsub("[|\n]"; " "))|\(.s)|\((.t | fromdateiso8601?) // "")"' <<<"$runs" 2>/dev/null) || MC_CI_RUNS=""
+  [ -n "$MC_CI_RUNS" ] && MC_CI_RUNS_SHA="$sha"
+  runs=$(jq -r '[.workflow_runs[]? | {n: ((.name // .workflow_id // "?") | tostring),
+                              t: ((.run_started_at // .created_at) // ""),
+                              a: (.run_attempt // 1),
+                              s: (.status // ""), c: (.conclusion // ""), id: (.id // "")}]
+        | group_by(.n) | map(sort_by(.t, .a) | last)
+        | .[] | "\(.s)|\(.c)|\(.id)|\(.n | gsub("[|\n]"; " "))"' <<<"$runs" 2>/dev/null) || { MC_CI_READ_WHY="parse"; echo unavailable; return 0; }
+  [ -n "$runs" ] || { echo none; return 0; }
+  runs=$(grep -vE '^completed\|(cancelled|timed_out|skipped|neutral)\|' <<<"$runs")
+  # BH-9210: a failed run that holds no failed REQUIRED check is advisory and
+  # leaves the list here (bin/lib/mc-ci-advisory.sh). The lib is sourced at
+  # call time, as mc_mergify_required_checks sources qsc_list, so this module
+  # never reads as defining mca_split. No lib: every failed run stays.
+  if grep -qE '^completed\|failure\|' <<<"$runs"; then
+    command -v mca_split >/dev/null 2>&1 \
+      || { [ -r "${BASH_SOURCE[0]%/*}/../mc-ci-advisory.sh" ] && . "${BASH_SOURCE[0]%/*}/../mc-ci-advisory.sh"; }
+    if command -v mca_split >/dev/null 2>&1; then
+      mca_split "$slug" "$sha" "$(grep -E '^completed\|failure\|' <<<"$runs")"
+      runs=$(grep -vE '^completed\|failure\|' <<<"$runs"; [ -n "$MCA_KEEP" ] && printf '%s\n' "$MCA_KEEP")
+      runs=$(grep -v '^$' <<<"$runs")
+    fi
+  fi

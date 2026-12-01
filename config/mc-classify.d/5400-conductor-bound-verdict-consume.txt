@@ -1,0 +1,60 @@
+      # <<< conductor bound-verdict consume
+      # THE FIRST VERDICT MAY STILL BIND (BH-9438). After the free consumes and
+      # before any budget, daily-cap unit or spawn: a head no review ever bound
+      # to, first seen inside MC_NOVERDICT_GRACE_S, buys nothing yet. Said once
+      # per (PR, head). Moved mode only; a provenance read is unchanged. A
+      # BH-9693 buy (hnr=buy: a BLOCK already bound to this head) is a verdict,
+      # not "no verdict yet", so the grace never holds it.
+      if [ "$mode" = moved ] && [ "${MC_NV_GRACE:-0}" = 1 ] && [ "${hnr:-}" != buy ]; then
+        mc_attempt_has "nvgracelog $key $head" 2>/dev/null || { mc_attempt_put "nvgracelog $key $head"
+          mc_log "NV_GRACE $key ${head:0:8} — no verdict bound yet; first seen ${MC_NVG_AGE:-?}s ago, grace ${MC_NVG_GRACE:-?}s; no review bought"; }
+        return 0
+      fi
+      # THE LANE IS DOWN: DO NOT BUY A READ IT CANNOT SERVE (BH-1019/BH-1090).
+      # bin/claude-auth-check.sh probes `claude -p ok` end to end and keeps
+      # state/claude-auth-down.txt; while this box is on that list, every
+      # head-bound read spawned here either refuses (mc_rereview now asks for
+      # the claude lane and nothing else) or, before this change, descended the
+      # ladder and bought a verdict the provenance gate rejects on arrival.
+      # Either way nothing reads the code, so the tick simply waits for an
+      # EVENT — the lane answering its canary again — rather than spending a
+      # spawn, a budget unit and a daily-cap slot every five minutes.
+      # Said once per (PR, head, epoch): the marker can stand for hours.
+      # The account that would actually pay is consulted so a routed-account
+      # cooldown is not masked by a healthy default-account canary.
+      rr_acct=$(mc_lane_next_review_account)
+      if mc_lane_down_for_account "$rr_acct"; then
+        ep=$(mc_lane_epoch)
+        if ! mc_attempt_has "lanedown $key $head $ep" 2>/dev/null; then
+          mc_attempt_put "lanedown $key $head $ep"
+          mc_log "$key re-review of ${head:0:8} not spawned — account $rr_acct lane-down marker is set (lane epoch $ep) and a claude read of this head is what the gate asks for; nothing is bought until that account answers its canary again, or — for a routed account, which no canary probes — until the marker ages past ${MC_LANE_ROUTED_RETRY_SECS}s and this tick's re-review budget is spent asking again"
+        fi
+        return 0
+      fi
+      # Same file-not-variable rule as the rebase and merge budgets: this
+      # function runs inside a PR worker, and a variable it decremented would be
+      # decremented in that worker's own copy.
+      mc_tick_budget_left "$proj" rereview "$REREVIEW_BUDGET" || { budget_spent "$proj" rereview "$key"; return 0; }
+      # The review-prs debounce: a moved head is re-reviewed only once its CI is
+      # green — a head that dies in CI is reviewed for nothing.
+      #
+      # AND "NO RUN AT ALL" IS NOT A CI STATE TO WAIT ON (BH-636). The debounce
+      # waits for green, and a head GitHub never built never goes green, so this
+      # line was the whole of what #1827 and #1645 got, every five minutes, for
+      # ever. The three silences are now told apart by name: a run in flight is
+      # waited on (unchanged, byte for byte — other suites pin that line), a
+      # killed runner is the flake ladder's, and an ABSENT run is kicked.
+      #
+      # AND A FLAKE LADDER THAT HAS RUN OUT IS NOT A CI STATE TO WAIT ON EITHER
+      # (BH-764). BH-636 re-runs a cancelled/timed_out head ONCE, on the shared
+      # `cirerun` mark. When that rerun dies the same way — a 20-minute compile
+      # against a `timeout-minutes: 20` job does it every time — the ladder is
+      # spent, WAIT_CI has already alerted CI_FLAKE_TWICE, and this line was all
+      # the PR got, every five minutes, for ever. Rung 2 is that fact, so rung 2
+      # buys the read WITHOUT CI and the verdict comment says so. Nothing merges
+      # on it: the row goes to WAIT_REVIEW and READY still requires green.
+      case "$ci" in
+        green) ;;
+        none)
+          if [ -n "${MC_FLAKE:-}" ]; then
+            if [ "${MC_FLAKE_RUNG:-0}" -ge 2 ]; then

@@ -1,0 +1,63 @@
+      # A LEAD/HUMAN BLOCK ROW ON THIS HEAD IS THE READ ALREADY BOUGHT (BH-1525):
+      # the block gate refuses the merge whatever a box review says, so a box
+      # re-review of this exact head is spend with no possible effect. Said once.
+      if command -v vd_block_line >/dev/null 2>&1 && vd_block_line "$slug" "$num" "$url" "$head" >/dev/null; then
+        mc_attempt_has "leadblock $key $head" 2>/dev/null || { mc_attempt_put "leadblock $key $head"
+          mc_log "$key re-review of ${head:0:8} not bought — a lead/human BLOCK verdict row stands on this exact head; the block gate refuses it until a push or a newer MERGE row"; }
+        return 0
+      fi
+      # >>> conductor bound-verdict consume (BH-3930)
+      # A VERDICT ALREADY PAID FOR ON THIS EXACT HEAD IS NOT BOUGHT AGAIN.
+      # review_bought (bin/lib/review-bought.sh) asks the D1 rows and the box
+      # history, minus the builder's own round (--except-builder). Same arms as
+      # the AUTOPILOT consume above: an approve rebinds only where a review
+      # would have been bought (CI green, or the rung-2 `rrnoci` record), and a
+      # non-green head records nothing and falls through to the CI deferral; a
+      # block parks whatever CI says. Any other class, a miss, a failed read, a
+      # provenance hold or a tree without the lib takes today's path.
+      # THE PROVENANCE HOLD (BH-4134): an approve whose serving lane is unknown
+      # or a fallback (review_bought_prov) is not consumed. It is marked
+      # `rbprov` once, and the spawn below buys a Claude read of this head under
+      # MC_RR_REASON=prov, its own key. A lead/human row is cleared (BH-1525).
+      if [ "$mode" = moved ] && command -v mc_rb_load >/dev/null 2>&1 && mc_rb_load \
+         && review_dedupe_on && review_bought "$slug" "$num" "$head" --except-builder >/dev/null 2>&1; then
+        case "${RB_CLASS:-}" in
+          approve)
+            case "$(review_bought_prov 2>/dev/null || echo unknown)" in
+              unknown|fallback)
+                if ! mc_attempt_has "rbprov $key $head" 2>/dev/null; then
+                  mc_attempt_put "rbprov $key $head"
+                  mc_log "$key BOUND_VERDICT refused: $RB_SOURCE's APPROVE on ${head:0:8} carries provenance '${RB_SERVED:-none}' — not consumed; a claude read is bought under ~prov"
+                fi ;;
+              *)
+                if [ "$ci" = green ] || mc_attempt_has "rrnoci $key $head" 2>/dev/null; then
+                  mc_attempt_put "rbverdict $key $head"
+                  review_skip_log "$MC_LOG" "$slug" "$num" "$head" merge-conductor
+                  mc_log "$key BOUND_VERDICT consumed: $RB_SOURCE verdicted $RB_WORD on ${head:0:8} — already paid for on this exact head, so no second review was bought; approval rebound, reclassify next tick"
+                  hb_approve_bind "$mode" "$key" "$slug" "$proj" "$num" "$url" "$rec" "$head" "$mstate" \
+                    "$(printf '_Merge conductor: %s already verdicted %s on this exact head (%s). Approval rebound; no second review bought._%s' "$RB_SOURCE" "$RB_WORD" "${head:0:12}" "$(mc_rr_noci_why "$key" "$head")")"
+                  return 1
+                fi
+                ;;
+            esac ;;
+          block)
+            # BH-9693: a block from another machine lane buys our own read
+            # first, as the autopilot BLOCK above does.
+            hnr=park; hnrwhy=""
+            command -v mc_hnr_decide >/dev/null 2>&1 \
+              && IFS=$'\t' read -r hnr hnrwhy < <(mc_hnr_decide "$key" "$head" "${RB_SOURCE:-}" "$ci" "$mstate")
+            case "$hnrwhy" in off\ *) hnrwhy="" ;; esac
+            case "$hnr" in
+              buy|wait)
+                [ -n "$hnrwhy" ] && [ "$hnr" = buy ] && mc_log "$key HNR_REREVIEW $key ${head:0:8} — $RB_SOURCE BLOCK; the conductor buys its own head-bound read ($hnrwhy); no park" ;;
+              *)
+                mc_attempt_put "rbverdict $key $head"
+                review_skip_log "$MC_LOG" "$slug" "$num" "$head" merge-conductor
+                mc_log "$key BOUND_VERDICT consumed: $RB_SOURCE verdicted $RB_WORD on ${head:0:8} — already paid for on this exact head; parking it rather than buying a second read${hnrwhy:+; $hnrwhy}"
+                hb_block_park "$key" "$url" "$rec" "$head" "$reviewed" "$mstate" \
+                  "$(printf '_Merge conductor: %s already verdicted %s on this exact head (%s). Parked as head-not-reapproved and handed to bin/blocked-resolver.sh. No second review was bought%s._' "$RB_SOURCE" "$RB_WORD" "${head:0:12}" "${hnrwhy:+ ($hnrwhy)}")" \
+                  "$RB_SOURCE verdicted $RB_WORD on ${head:0:12} and nothing has re-approved it${hnrwhy:+; $hnrwhy}"
+                return 1 ;;
+            esac ;;
+        esac
+      fi

@@ -1,0 +1,64 @@
+  # A CONTRADICTION ABOUT AN OLDER HEAD IS NOT ONE ABOUT THIS HEAD (BH-4585,
+  # #4620): nobody has read the head that is here now, so the row is
+  # head-moved like any other drift and buys the head-bound re-review below;
+  # mc_verdict lets that re-review's verdict stand on the next tick. Only a
+  # contradiction on the CURRENT head (or an unknown one) parks, and it says
+  # both verdicts (MC_CONTRA, the caller's mc_contradiction_words).
+  if [ "$v" = CONTRADICTION ]; then
+    if [ -n "$rev" ] && [ "$rev" != "-" ] && [ -n "$head" ] && [ "$rev" != "$head" ]; then
+      v="-"
+    else
+      printf 'BLOCKED_HUMAN\tverdict-contradiction%s' "${MC_CONTRA:+: $MC_CONTRA on ${head:0:8}}"; return
+    fi
+  fi
+  [ "$v" = BLOCK ] && { printf 'BLOCKED_HUMAN\treview-block'; return; }
+  # A PROVENANCE HOLD IS CLEARED BY A CLAUDE READ OF THIS HEAD (2026-09-14,
+  # project-5 #864/#865/#866/#867). `provenance` means a NON-primary runner
+  # authored the build's own APPROVE, so nothing claude has read this code —
+  # and the fix for that is exactly the detached head-bound re-review this lane
+  # already buys. bin/merge-conductor.sh buys it, and when it comes back
+  # APPROVE on the CURRENT head it records `provcleared <key> <head>` and hands
+  # the answer in as MC_PROV_CLEARED. A NAMED variable for the same reason
+  # MC_INQUEUE and MC_STACK are: it is not a word gh's PR fields produce, it is
+  # a fact about (this PR, this head) only the caller can look up.
+  #
+  # It clears the hold for THAT HEAD ONLY, and it does not rewrite the ledger's
+  # provenance — the build's own review really was served by the runner the row
+  # names, and #864's history must keep saying so. What changed is that a head
+  # a claude reviewer approved is no longer parked for who reviewed it BEFORE.
+  # mc_prov_held, not a literal word list: `claude-via-openrouter` is a Claude
+  # model that answered on the tier-3 lane, and parking a PR for that is parking
+  # it for the read it asked for (2026-09-16).
+  #
+  # ...AND A DIRTY HEAD IS NOT PARKED FOR PROVENANCE AT ALL (BH-491,
+  # 2026-09-16). A conflicted PR on a non-primary provenance sat in
+  # BLOCKED_HUMAN forever: GitHub runs no workflow on a head that cannot
+  # merge, so no claude read could ever be bought and no event was left to
+  # clear the hold. It falls through to the DIRTY arm below instead, which
+  # rebases and says `dirty-under-provenance`. The guard lives HERE, on the
+  # provenance arm, rather than as a copy of the DIRTY test hoisted above it:
+  # hoisting shadowed the head-drift branch, so every conflicted PR whose head
+  # had moved answered NEEDS_REBASE instead of HEAD_MOVED and stopped buying
+  # the head-bound re-review that binds an approval to the sha it read.
+  if mc_prov_held "$prov" && [ "${MC_PROV_CLEARED:-0}" != 1 ] \
+     && [ "$ms" != DIRTY ] && [ "$mg" != CONFLICTING ]; then
+    printf 'BLOCKED_HUMAN\tprovenance'; return
+  fi
+  if [ -n "$rev" ] && [ "$rev" != "-" ] && [ -n "$head" ] && [ "$rev" != "$head" ]; then
+    # WHY THE HEAD-BOUND OUTCOME IS READ HERE AND NOWHERE ELSE. It is only ever
+    # anything but `n/a` when the head moved, and `blocked` can only ever be
+    # seen alongside drift — the gate leaves reviewed-sha on the old head
+    # precisely because it did not re-approve the new one. So the clause lives
+    # inside the drift branch: outside it, it would be unreachable.
+    #
+    # `blocked@<this head>` means a reviewer READ the code that is sitting here
+    # right now and said no. Sending the conductor off to buy another re-review
+    # spends a second Fable call to be told the same word, and then parks anyway
+    # — which is what project-5 TK-419/TK-290 did on 2026-09-12 (the sweep parked
+    # forever; nothing said why).
+    #
+    # `blocked@<some OTHER head>` is the opposite answer: somebody pushed a fix
+    # on top of the refused head, nobody has read THAT, and buying the re-review
+    # is exactly right. Same for `no-verdict`, a bare legacy `blocked` whose head
+    # is unknowable, and `-`: keep today's HEAD_MOVED.
+    #

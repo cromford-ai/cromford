@@ -1,0 +1,63 @@
+# mc_identity_blocked <reason> -> rc 0 when this row is BLOCKED because the push
+#   identity is not on the base branch's push allow-list (BH-988). GitHub
+#   answers mergeState BLOCKED with no required check to report and no review to
+#   buy; nothing in this lane moves such a row, only a repo admin does, so the
+#   identity alert bin/merge-conductor.sh sends is the whole page and the budget
+#   and the TTL must not add to it.
+#
+#   THE ANCHOR IS A PREFIX, terminated by the end of the string or by a space —
+#   never a substring search. This predicate SUPPRESSES alerts, so every reason
+#   it matches by accident is a PR that stops paging and nobody finds out:
+#   `conflict-unresolvable: bin/lib/IDENTITY_NOT_PERMITTED-notes.sh` carries the
+#   token and is a park the resolver owns, `IDENTITY_NOT_PERMITTEDX` is a
+#   different word, and both must still page. An empty reason and `-` are rows
+#   with nothing recorded, which is the one state that most needs its alert.
+#
+#   It gates three things and nothing else: mc_budget_check's identity arm,
+#   mc_stuck_check's early return, and the sentence mc_stuck_waiting_on prints
+#   for a WAIT_CI row.
+mc_identity_blocked() {
+  case "${1:-}" in
+    IDENTITY_NOT_PERMITTED|"IDENTITY_NOT_PERMITTED "*) return 0 ;;
+  esac
+  return 1
+}
+
+# ── WHY A READY ROW DID NOT MERGE (2026-09-27) ──────────────────────────────
+# The READY arm of bin/merge-conductor.sh used to `return 0` in silence when a
+# ticket HOLD, the merge switch or the lead fence stopped the merge, so neither
+# pipeline-health's sweepstall detector nor the STUCK page could tell a PR held
+# on purpose from one nobody was landing (816 false sweepstall pages from 09-26).
+#
+# mc_ready_why <key> <head> <kind> <text> — record why this READY row is not
+#   merging on this head. Two halves, both always rc 0:
+#   - the NOTE, state/merge-conductor/ready-why/<mc_handoff_id key>, one line
+#     `<epoch>\t<head>\t<kind>\t<text>`, rewritten EVERY tick the arm holds the
+#     row, so its stamp says "the conductor still holds this, as of now";
+#   - ONE log line per (PR, head, kind): `<key> READY not merged on <head8>:
+#     <text>`, deduped against the note it replaces (same head and kind: no
+#     line), so a hold that stands for a day is one line, not 288. NOT through
+#     the attempts ledger: a `<kind> <key> <head>` attempt row moves
+#     read_memo_fp for the head and would buy a re-read of the PR next tick.
+#   A 5th argument `logged` writes the note only: the caller already logs that
+#   hold's own deduped reason line (Lane D's merges-off line), so a second line
+#   saying the same thing would be noise.
+#   A ticket-hold or lead-held row is also handed to mc_hold_comment (BH-3456)
+#   on every tick, as kind ticket-hold or lead; that contract dedupes, not this.
+mc_ready_why() {
+  local key="${1:-}" head="${2:-}" kind="${3:-hold}" text="${4:-}" dir f ph="" pk="" hk
+  [ -n "$key" ] && [ -n "$head" ] || return 0
+  text="${text//$'\t'/ }"; text="${text//$'\n'/ }"
+  dir="$MC_STATE_DIR/ready-why"; f="$dir/$(mc_handoff_id "$key")"
+  mkdir -p "$dir" 2>/dev/null
+  [ -r "$f" ] && IFS=$'\t' read -r _ ph pk _ < "$f" 2>/dev/null
+  printf '%s\t%s\t%s\t%s\n' "$(mc_now)" "$head" "$kind" "$text" > "$f.tmp.$$" 2>/dev/null \
+    && mv -f "$f.tmp.$$" "$f" 2>/dev/null
+  case "$kind" in ticket-hold) hk=ticket-hold ;; lead-held) hk=lead ;; *) hk="" ;; esac
+  [ -n "$hk" ] && command -v mc_hold_comment >/dev/null 2>&1 && _MC_HC_IN=1 mc_hold_comment "$key" "$head" "$hk" "$text"
+  [ "${5:-}" = logged ] && return 0
+  [ "$ph" = "$head" ] && [ "$pk" = "$kind" ] && return 0
+  mc_log "$key READY not merged on ${head:0:8}: $text"
+  return 0
+}
+

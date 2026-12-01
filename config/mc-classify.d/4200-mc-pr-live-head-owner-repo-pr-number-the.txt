@@ -1,0 +1,85 @@
+# mc_pr_live_head <owner/repo> <pr-number> -> the PR's head.sha now, rc 0; rc 1
+#   and nothing when the read failed or carried no sha. NOT memoised: it runs
+#   right before a write, and a cached answer is the stale fact it exists to
+#   replace.
+mc_pr_live_head() {
+  local slug="$1" num="$2" _plh="" sha
+  command -v mc_rest_var >/dev/null 2>&1 || return 1
+  mc_rest_var _plh gh_rest GET "repos/$slug/pulls/$num" || return 1
+  sha=$(jq -r '.head.sha // ""' <<<"$_plh" 2>/dev/null)
+  [ -n "$sha" ] || return 1
+  # BH-10316: a head move this live read sees clears the PR's tick memo.
+  command -v mc_tm_note_head >/dev/null 2>&1 && mc_tm_note_head "$slug" "$num" "$sha"
+  printf '%s\n' "$sha"
+}
+
+# mc_head_still <owner/repo> <key> <head> <what> — rc 0 when the PR is still at
+#   <head>. rc 1 when it has moved (logged, stale_head_rerun_skipped bumped,
+#   MC_LIVE_HEAD set); rc 2 when the head could not be read. FAIL CLOSED: an
+#   unreadable head dispatches nothing either, at the cost of one tick — the
+#   same "an empty read does not spend the rung" rule mc_red_rerun keeps.
+mc_head_still() {
+  local slug="$1" key="$2" head="$3" what="$4" num live
+  num="${key##*#}"
+  if ! live=$(mc_pr_live_head "$slug" "$num"); then
+    mc_log "$key live head unreadable before a $what on ${head:0:8} — nothing dispatched this tick, no rung spent; the next tick asks again"
+    return 2
+  fi
+  [ "$live" = "$head" ] && return 0
+  mc_log "$key stale head: tick read ${head:0:8}, PR is at ${live:0:8} — no $what"
+  [ -n "${P:-}" ] && mc_count_inc "$P" stale_head_rerun_skipped >/dev/null
+  export MC_LIVE_HEAD="$live"
+  return 1
+}
+
+# mc_flake_kick <owner/repo> <key> <head> <flake-runs> — ONE rerun of the runs a
+#   killed runner left behind (mc_ci_flake_runs' "<id>|<name>[|<head_sha>]" lines). rc 0 when
+#   something was dispatched, rc 1 when nothing was.
+#
+#   A FULL RERUN, NOT `--failed`. The red ladder re-runs failed JOBS inside a
+#   run; a cancelled or timed-out run may have no failed job at all to name, and
+#   `gh run rerun --failed` refuses it. Re-running the whole run is also the
+#   right shape here: the question is not "does this job pass on a second look",
+#   it is "does this tree build on a runner that lives".
+#
+#   It shares the `cirerun` mark with the red ladder, so a head gets ONE rerun
+#   whoever buys it — a head that is both red and flaky must not be built twice,
+#   and must still be able to reach RED_TWICE. The mark is written BEFORE the
+#   dispatch, for mc_red_rerun's reason: a rerun we tried and could not send
+#   must not be retried every five minutes.
+mc_flake_kick() {
+  local slug="$1" key="$2" head="$3" runs="$4" id name rsha n=0 names gated="" grc waits=0
+  [ -n "$runs" ] || return 1
+  [ -n "$(mc_rerun_mark "$key" "$head")" ] && return 1
+  mc_head_still "$slug" "$key" "$head" rerun || return 1
+  names=$(cut -d'|' -f2 <<<"$runs" | tr '\n' ';' | sed 's/;$//')
+  # BH-10008: the same gate as every re-run (once per (run, head) across the
+  # lanes, after the delay). A run that must wait spends nothing; a refused
+  # run (already re-run, or not infra after all) spends the rung.
+  # shellcheck source=bin/lib/mc/rerun-gate.sh
+  command -v crg_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/rerun-gate.sh" 2>/dev/null
+  while IFS='|' read -r id name rsha; do
+    [ -n "$id" ] || continue
+    [ -n "$rsha" ] && [ "$rsha" != "$head" ] && { mc_log "$key run $id is on ${rsha:0:8}, not the PR head ${head:0:8} — not re-run"; continue; }
+    grc=1; command -v crg_check >/dev/null 2>&1 && { crg_check "$slug" "$id" "$head" flake-kick; grc=$?; }
+    case "$grc" in
+      0) gated="$gated$id"$'\n' ;;
+      2) waits=1; mc_log "$key run $id on ${head:0:8}: re-run not yet (BH-10008): $CRG_WHY" ;;
+      *) mc_log "$key run $id on ${head:0:8} not re-run (BH-10008): ${CRG_WHY:-the re-run gate bin/lib/mc/rerun-gate.sh is not loaded}" ;;
+    esac
+  done <<<"$runs"
+  [ -z "$gated" ] && [ "$waits" = 1 ] && return 1
+  mc_rerun_record "$key" "$head"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if gh run rerun "$id" -R "$slug" >/dev/null 2>&1; then n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    else command -v crg_release >/dev/null 2>&1 && crg_release "$slug" "$id" "$head" flake-kick; fi
+  done <<<"$gated"
+  if [ "$n" -eq 0 ]; then
+    mc_log "$key CI_FLAKE_RERUN dispatched nothing on ${head:0:8} ($names) — gh refused every run; the rung still moves, and the next flake on this head alerts"
+    return 1
+  fi
+  mc_log "CI_FLAKE_RERUN $key $head ($n run(s): $names) — cancelled/timed_out is a killed runner, not a code failure: re-run in full, no red strike"
+  return 0
+}
+

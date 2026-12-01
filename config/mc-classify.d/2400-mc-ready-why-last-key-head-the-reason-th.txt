@@ -1,0 +1,60 @@
+# mc_ready_why_last <key> <head> -> the reason the conductor last recorded for
+#   this READY row ON THIS HEAD: the ready-why note's text, else the last
+#   MERGE_HELD / dependency-gate / main-red hold line naming the head. Prints
+#   nothing when the conductor recorded no reason for this head.
+mc_ready_why_last() {
+  local key="${1:-}" head="${2:-}" f ts h k t line
+  [ -n "$key" ] && [ -n "$head" ] || return 0
+  f="$MC_STATE_DIR/ready-why/$(mc_handoff_id "$key")"
+  if [ -r "$f" ] && IFS=$'\t' read -r ts h k t < "$f" && [ "$h" = "$head" ] && [ -n "$t" ]; then
+    printf '%s' "$t"; return 0
+  fi
+  line=$(grep -F "$key " "$MC_LOG" 2>/dev/null | grep -F "${head:0:8}" \
+         | grep -E "MERGE_HELD|READY and HELD by" | tail -1)
+  [ -n "$line" ] && printf '%s' "$line"
+  return 0
+}
+
+# mc_ready_why_kind <key> <head> -> the KIND of the ready-why note (field 3)
+#   when that note is for this head, else nothing. mc_ready_rekick reads it to
+#   tell a hold (main-red, dep-hold, ...) from a note that only says what this
+#   tick did (prequeue-pending, queue-held, worker-locked, ...).
+mc_ready_why_kind() {
+  local key="${1:-}" head="${2:-}" f ts h k t
+  [ -n "$key" ] && [ -n "$head" ] || return 0
+  f="$MC_STATE_DIR/ready-why/$(mc_handoff_id "$key")"
+  if [ -r "$f" ] && IFS=$'\t' read -r ts h k t < "$f" && [ "$h" = "$head" ] && [ -n "$k" ]; then
+    printf '%s' "$k"
+  fi
+  return 0
+}
+
+# mc_dep_live <key> [url] -> the PR-dependency gate's answer for this PR, read
+#   NOW (BH-4497), as one phrase for the STUCK page: still open / released /
+#   could not read. Prints nothing when pdg_hold is not loaded or the key is not
+#   <slug>#<n>. Under a conductor tick the issue and list reads share the READY
+#   arm's per-tick memo (tick_memo_file); the PR body is one REST GET, paid only
+#   on the tick a (PR, READY, head) crosses its TTL.
+mc_dep_live() {
+  local key="${1:-}" slug num out rc=0
+  command -v pdg_hold >/dev/null 2>&1 || return 0
+  case "$key" in *?'#'?*) ;; *) return 0 ;; esac
+  slug=${key%#*}; num=${key##*#}
+  case "$num" in *[!0-9]*) return 0 ;; esac
+  out=$(PDG_SAY_PASS=1 pdg_hold "$slug" "$num" "${2:-https://github.com/$slug/pull/$num}" "") || rc=$?
+  case "$rc" in
+    0) printf 'the PR-dependency gate, read this tick: still open — it declares %s' "${out:-a dependency}" ;;
+    1) printf 'the PR-dependency gate, read this tick: released — %s; the READY arm goes on to the merge checks this tick' "${out:-no open dependency}" ;;
+    *) printf 'the PR-dependency gate, read this tick: could not read the dependency (held, fail closed)' ;;
+  esac
+  return 0
+}
+
+# mc_stuck_waiting_on <state> <reason> [key] [head] -> the WHAT IT IS WAITING ON
+#   half of the stuck alert. An alert that says only "stuck in WAIT_CI for 4h"
+#   tells the reader to go and look; this one names the thing that has not
+#   happened. READY names the reason the conductor LOGGED for this head
+#   (mc_ready_why_last), and says plainly when it logged none.
+mc_stuck_waiting_on() {
+  local act r dl rh rk
+  case "${1:-}" in

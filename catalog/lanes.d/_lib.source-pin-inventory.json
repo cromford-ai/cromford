@@ -1,0 +1,10 @@
+{
+  "libs": [
+    {
+      "id": "source-pin-inventory",
+      "file": "bin/source-pin-inventory.sh",
+      "note": "BH-11171. The source-text pin inventory: bin/source-pin-inventory.sh scan|table|key-comment lists each tests/*.sh suite whose only assertions are grep on a file under bin/ or prompts/, and proposes keep (ratchet, regression, mapping) or open for each (slice C0 of #10689). An operator and build CLI with no cron line. With --project it applies the settings rows lib.source-pin-inventory[.<project>].* through lib_env_apply. The knobs are one file each in _lib.source-pin-inventory.knobs.d/.",
+      "knobs": []
+    }
+  ]
+}

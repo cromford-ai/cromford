@@ -1,0 +1,65 @@
+# mc_park_state <state> -> rc 0 for the states that mean "this lane cannot move
+#   the PR": BLOCKED_HUMAN and, since 2026-09-15, RED_TWICE. They age, alert and
+#   display by the same rules, so the three places that used to test the one word
+#   ask this instead.
+mc_park_state() { case "${1:-}" in BLOCKED_HUMAN|RED_TWICE) return 0 ;; esac; return 1; }
+# mc_state_display <state> [reason] -> the name a HUMAN-FACING string uses.
+#   BLOCKED_HUMAN stays the stored word (every row and every reader keys on it);
+#   BLOCKED_AGENT is what it is CALLED wherever a person reads it, because the
+#   work is with bin/blocked-resolver.sh, not with a person.
+mc_state_display() {
+  if [ "${1:-}" = BLOCKED_HUMAN ] && mc_resolver_owns "${2:-}"; then echo BLOCKED_AGENT; else echo "${1:-}"; fi
+}
+
+# mc_ttl <STATE> -> seconds a PR may sit in ONE state before the stuck detector
+#   says so (mc_stuck_check). -1 = no TTL: the three terminals, and any word this
+#   table does not know.
+#
+#   WHY THIS IS NOT mc_budget. The budget is the ordinary age alert — "READY for
+#   15m and not merged" — and several states deliberately do not page on it at
+#   all (a park the resolver owns, an ABANDONED outcome). The TTL is the
+#   BACKSTOP under all of it: whatever the state, whatever its budget, a PR that
+#   has not moved in this long is stuck, and the alert names what it is waiting
+#   on and what re-kick was tried. project-5 #1045 sat 10h inside its state's
+#   budget (it had already paged once, at 30m) and #1124/#1136 sat hours in a
+#   park that pages never; no budget in the table above could have caught either.
+#
+#   Every default is overridable per state from env/global.env as MC_TTL_<STATE>
+#   (seconds; -1 turns one off). The defaults are the operator's, 2026-09-15.
+mc_ttl() {
+  local st="${1:-}" v d
+  case "$st" in
+    WAIT_CI)       d=5400 ;;   # 90m: a required check that has not reported in an hour and a half is not coming
+    WAIT_REVIEW)   d=5400 ;;   # a one-tick parking state; 90m in it is a row nothing re-classified
+    HEAD_MOVED)    d=5400 ;;   # two full MC_REREVIEW_TIMEOUT_SECS windows and no verdict
+    NEEDS_REBASE)  d=1800 ;;   # 30m: the rebase is detached and takes minutes
+    REBASING)      d=1800 ;;   # 30m: MC_REBASE_TIMEOUT_SECS is 1800 — past it the job is gone, not slow
+    QUEUED)        d=3600 ;;   # an hour in the merge queue is a wedged queue
+    READY)         d=1200 ;;   # 20m: READY and unmerged means the merge flag, the budget, or a refusal
+    STACKED_WAIT)  d=21600 ;;  # 6h: one chain level is 60-75 min on project-5 plus the parent's own review
+    BLOCKED_HUMAN) d=7200 ;;   # 2h: the resolver's ladder runs every 10 min, so two hours is many rungs
+    NEEDS_HUMAN_VERDICT) d=3600 ;;  # an hour: only a person moves it, so the page is the hand-off (BH-3777)
+    WAIT_LEAD)     d=21600 ;;  # 6h: a lead review is a queued model run on a box (BH-8890); knob MC_TTL_WAIT_LEAD
+    WAIT_MIGRATION) d=86400 ;; # a day: a person or the apply workflow moves it, and its alert went out per head (BH-9368); knob MC_TTL_WAIT_MIGRATION
+    RED_TWICE)     d=7200 ;;
+    *)             d=-1 ;;     # MERGED, CLOSED, ABANDONED and anything unknown
+  esac
+  v="MC_TTL_$st"; v="${!v:-}"
+  case "$v" in ''|*[!0-9-]*) printf '%s' "$d" ;; *) printf '%s' "$v" ;; esac
+}
+
+# mc_park_human_action <reason> -> the NEXT MOVE this park names, for the one
+#   park that has one to name (BH-292): a conflict git could not resolve. Every
+#   other reason prints nothing, and its lines stay byte-for-byte what they
+#   were — `rebase-gate-red` is a red gate, not a conflict, and
+#   `head-not-reapproved` is the resolver's fix round. Since BH-5967 the move is
+#   an agent's, never a person's: there are no human reviews and nobody
+#   rebases by hand (the operator, 2026-10-10), so the line names the fix round that
+#   resolves the conflict.
+mc_park_human_action() {
+  case "${1:-}" in
+    conflict-unresolvable*) printf 'next step: an agent fix round (bin/blocked-resolver.sh) merges main into this branch and resolves the conflict, or re-plans the ticket with the conflicting files in scope; no person rebases' ;;
+  esac
+  return 0
+}
+

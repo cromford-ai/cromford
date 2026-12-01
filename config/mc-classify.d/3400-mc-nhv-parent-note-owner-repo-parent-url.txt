@@ -1,0 +1,72 @@
+# mc_nhv_parent_note <owner/repo> <parent-url> -> `parent #N needs a human
+#   verdict (<its reason>)` when the parent's row is NEEDS_HUMAN_VERDICT, else
+#   nothing — so a stacked child's STACKED_WAIT says what it is really waiting on.
+mc_nhv_parent_note() {
+  local n row
+  n=$(mc_num_of_url "${2:-}") || return 0
+  [ -n "$n" ] || return 0
+  row=$(mc_row_get "$1#$n")
+  [ "$(cut -f2 <<<"$row")" = NEEDS_HUMAN_VERDICT ] || return 0
+  printf 'parent #%s needs a human verdict (%s)' "$n" "$(cut -f7 <<<"$row")"
+}
+
+# --- The classifier ----------------------------------------------------------
+# mc_classify <pstate> <mstate> <mergeable> <head> <reviewed> <verdict> <prov>
+#             <ci> <reds> <tightened> <scan> <prearm> <prev-state> <headbound>
+#   <headbound> is the raw word[@sha] the gate wrote; see mc_hb_blocks below.
+#   Pure: prints "<STATE>\t<reason>". Inputs are words gh and the readers above
+#   already produce; nothing here calls anything. Order matters and is the
+#   order docs/MERGE-CONDUCTOR.md section 3 states.
+#   Four further inputs arrive as NAMED variables, because none of them is a
+#   word gh's PR fields produce: MC_INQUEUE (1 = GitHub says the PR is in the
+#   native merge queue), MC_STACK (`wait` / `parent-closed` = this PR is based
+#   on another PR's branch, with MC_STACK_BASE naming it), MC_PROV_CLEARED
+#   (1 = a claude head-bound re-review APPROVED this exact head, so the build's
+#   non-primary provenance no longer parks it) and MC_IDENTITY_BLOCKED
+#   (1 = BLOCKED is about the token's push permission, not about a check, with
+#   MC_IDENTITY_WORD naming the identity — BH-800). See their clauses below.
+#   MC_NEEDS_HV (BH-3777) is a fifth: non-empty = BH-3683 withholds the
+#   lead-verdict status on this head (la_decide rc 1), and it IS the reason
+#   string, command included (mc_nhv_gate sets it, the conductor resets it).
+mc_classify() {
+  local ps="$1" ms="$2" mg="$3" head="$4" rev="$5" v="$6" prov="$7" ci="$8" reds="$9"
+  local tight="${10}" scan="${11}" prearm="${12}" prev="${13}" hb="${14:--}"
+  case "$ps" in
+    MERGED) printf 'MERGED\tgithub says merged'; return ;;
+    CLOSED) printf 'CLOSED\tclosed without merging'; return ;;
+  esac
+  # ABANDONED is terminal (see MC_STATES). The resolver moved this row here
+  # after its ladder ran out and closed the PR; if the close did not land, a
+  # later tick must not walk it back into WAIT_CI and start the whole cycle
+  # again. Pinning it here is what makes "outcome record" true.
+  [ "$prev" = ABANDONED ] && { printf 'ABANDONED\tterminal: the resolver ladder was exhausted'; return; }
+  # STACKED ON A FEATURE BRANCH (2026-09-14). A child build cut from its
+  # parent's PR branch opens its PR with --base <parent-branch>, so this PR's
+  # base is NOT the project's. Merging it would land the child INTO the parent,
+  # which is the one merge this lane must never make — and every state below
+  # would be wrong about it too (mc_rebase merges origin/main into the branch,
+  # which for a stacked child would drag main's whole diff into a PR that is
+  # supposed to show one ticket). So it parks here, ahead of everything, and
+  # flows normally the moment its base becomes the project's: GitHub retargets
+  # it by itself when the parent merges and its branch is deleted, and
+  # bin/merge-conductor.sh retargets it explicitly when GitHub does not.
+  #
+  # Passed as the NAMED variable MC_STACK for the same reason MC_INQUEUE is:
+  # it is not a word gh's PR fields produce, it is a COMPARISON between
+  # baseRefName and the project's base, which only the caller can make.
+  # MC_STACK_BASE is the base branch, for the reason string.
+  case "${MC_STACK:-}" in
+    parent-closed) printf 'BLOCKED_HUMAN\tparent-closed: the PR this one is stacked on (%s) closed without merging' "${MC_STACK_BASE:-?}"; return ;;
+    # THE SAME PARK, WITH AN OWNER (2026-09-16). `parent-closed` above is the
+    # answer when the tick could not read the branch; this one is the answer
+    # when it COULD and the branch cannot simply be retargeted (mc_orphan_clean
+    # rc 1) — it still carries the closed parent's commits, or it conflicts with
+    # the base. That is a branch an agent can move, so the reason is one
+    # mc_resolver_owns recognises and bin/blocked-resolver.sh drains it on its
+    # ladder. Same state, same budget; the difference is that something comes
+    # for it. project-5 #1586/#1585/#1587 sat on `parent-closed` because nothing
+    # did.
+    parent-closed-orphan) printf 'BLOCKED_HUMAN\torphaned-child: the PR this one is stacked on (%s) closed without merging, and this branch cannot be retargeted as it stands' "${MC_STACK_BASE:-?}"; return ;;
+    wait)          printf 'STACKED_WAIT\tbased on %s, not the project base — waiting for the parent to merge and retarget' "${MC_STACK_BASE:-?}"; return ;;
+  esac
+  [ "$tight" = 1 ] && { printf 'BLOCKED_HUMAN\ttightened'; return; }

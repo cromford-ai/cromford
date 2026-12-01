@@ -1,0 +1,86 @@
+# --- CI ----------------------------------------------------------------------
+# mc_ci_state <owner/repo> <sha> -> green | pending | red | none | unavailable
+#   Read through actions/runs (the checks API is 403 for our PATs — the same
+#   read bin/review-prs.sh makes). "none" = no usable run on this sha yet.
+#
+#   A CANCELLED RUN IS NOT A RED ONE (2026-09-14, project-5 #586). A push that
+#   supersedes an in-flight run cancels it, so a sha whose CI is entirely green
+#   carries a cancelled E2E entry from the run it replaced — and this read
+#   answered `red`, which parked the PR at "re-review deferred — CI red" against
+#   a workflow that never failed. Same for `skipped` (a path filter said this
+#   workflow had nothing to do) and `neutral`. None of the three is evidence
+#   either way, which is exactly how bin/pipeline-health.sh already reads them.
+#
+#   AND NEITHER IS A KILLED RUNNER (BH-636). `timed_out` sat in the RED set here
+#   while `cancelled` was forgiven, and it is the same fact told differently: a
+#   runner that ran out of its limit (or was OOM-killed, which GitHub reports as
+#   a timeout) says nothing whatever about the diff. It cost a red strike, then
+#   one rerun, then RED_TWICE — a fresh rebuild of a ticket that was never
+#   broken. It joins the dropped group; what the ladder does about it instead is
+#   mc_ci_flake_runs below. `failure` is the only conclusion left that means the
+#   code is wrong, which is the whole of what this function is asked.
+#
+#   And only the LATEST run of each workflow counts. A failure that was re-run
+#   green leaves both entries on the sha; judging the set would keep a fixed
+#   workflow red for ever. Latest per workflow NAME, newest start then highest
+#   run_attempt, so both shapes (a re-run attempt on one run, a second run of
+#   the same workflow) resolve to the answer that is true now.
+#
+#   BH-1586: the read is gh_rest (ledgered, ETag — an unchanged run list is a
+#   304), into a variable through mc_rest_var; any non-0 is `unavailable`, as
+#   a failed `gh api` was.
+#
+#   BH-6346: the read is bounded by MC_CI_READ_TIMEOUT_S (mc_ci_read_timeout_s)
+#   through gh_rest's GH_REST_TIMEOUT_S, so a stalled connection is
+#   `unavailable` after the bound instead of holding the ci-read step until
+#   the worker deadline. MC_CI_READ_WHY (global) is `HTTP <status>[ <reason>]`
+#   when the read failed, `parse` when its body did not parse, and empty
+#   otherwise. MC_CI_READ_HELD (global) is 1 when the read was cut at the
+#   bound (WHY ends in ` timeout`) and 0 otherwise; mc_classify reads it. A
+#   caller that needs either runs this
+#   as a plain command, never inside $( ).
+#
+#   BH-8417: the same body also sets, with no new read, MC_HEAD_COMMIT_TS (the
+#   newest head_commit.timestamp of a run on THIS sha, as epoch; empty when no
+#   run names one), MC_HEAD_COMMIT_SHA (the sha that time is for) and
+#   MC_CI_RUNS (one `id|name|status|started-epoch` line per latest run of each
+#   workflow; MC_CI_RUNS_SHA is the sha it is for). All four are reset at
+#   entry, so a failed read leaves them empty. mc_stuck_check reads the head
+#   time. The stdout word is unchanged.
+#
+#   BH-9210: on a Mergify repo, a failed latest run counts only when it holds
+#   a failed REQUIRED check (a `check-success` name of .mergify.yml). A failed
+#   run whose required jobs all succeeded, or that holds none, is advisory: it
+#   leaves the list before the reduction and is logged once per head as
+#   `advisory-red: <workflow>`. The rule, its fail-safe (an unread jobs list
+#   stays red) and its globals (MC_CI_ADVISORY, MC_CI_RED_CHECKS,
+#   MC_CI_RED_RUN_IDS, MC_CI_REQ_APPLIED, MC_CI_REQ_SHA, all reset at entry)
+#   are in bin/lib/mc-ci-advisory.sh. No queue rules: every failure counts.
+#
+#   BH-9926 wave 4: mc_ci_state <owner/repo> <sha> <PR number> reads through
+#   prr_read (bin/lib/prr-shadow.sh), lane merge-conductor, step row
+#   lane.merge-conductor.gh_source (off | shadow, the default | record). The
+#   record side is prr_ci_state (bin/lib/prr-ci-state.sh) through the seam
+#   bin/lib/prr-shadow.d/merge-conductor.sh; it serves only green and pending,
+#   and every other word reads GitHub. On a record answer the globals above
+#   stay at their reset values. With no number (every caller but the
+#   conductor's ci-read step), or when a lib does not load, the read is
+#   _mc_ci_state_github, the body below, unchanged. Call it as a plain command.
+#   BH-10291: a 2xx actions/runs read also keeps its raw body in
+#   MC_CI_RUNS_BODY (+ _SLUG, _SHA, _TICK) for mc_ci_flake_runs; every entry
+#   resets them, so a record answer leaves them empty.
+mc_ci_state() {
+  local slug="$1" sha="$2" n="${3:-}" f w
+  if ! [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] || ! _mc_ci_prr_load; then
+    _mc_ci_state_github "$slug" "$sha"; return 0
+  fi
+  MC_CI_READ_WHY=""; MC_CI_READ_HELD=0
+  MC_HEAD_COMMIT_TS=""; MC_HEAD_COMMIT_SHA=""; MC_CI_RUNS=""; MC_CI_RUNS_SHA=""
+  MC_CI_ADVISORY=""; MC_CI_RED_CHECKS=""; MC_CI_RED_RUN_IDS=""; MC_CI_REQ_APPLIED=0; MC_CI_REQ_SHA=""
+  MC_CI_RUNS_BODY=""; MC_CI_RUNS_BODY_SLUG=""; MC_CI_RUNS_BODY_SHA=""; MC_CI_RUNS_BODY_TICK=""
+  f=$(mktemp "${TMPDIR:-/tmp}/mc-ci.XXXXXX") || { _mc_ci_state_github "$slug" "$sha"; return 0; }
+  prr_read merge-conductor "$slug#$n@${sha:0:12}" "$f" mc_ci_record mc_ci_github mc_ci_norm "$slug" "$sha" "$n" >/dev/null
+  w=$(head -1 "$f" 2>/dev/null); rm -f "$f"
+  echo "${w:-unavailable}"
+}
+

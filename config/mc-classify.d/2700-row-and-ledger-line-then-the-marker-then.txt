@@ -1,0 +1,67 @@
+  # Row and ledger line, then the marker, then the send: marked before sent.
+  if mc_rows_twin_on; then mc_attempt_put "$line"; printf '%s\n' "$line" > "$mark"; else : > "$mark"; fi
+  # A CLAIMED PARK THAT HAS HAD ITS PAGE IS NOT STUCK-PAGED TOO (BH-3630): the
+  # claimed-park gate in mc_budget_check owns its second page. The marker is
+  # spent and rc 0 kept, so stuck_rekick still runs exactly as it does today.
+  local claim
+  if mc_park_state "$st" && claim=$(mc_resolver_claim_get "$key" "$head") \
+     && case "$(cut -f5 <<<"$claim")" in ''|-|*[!0-9]*) false ;; *) true ;; esac; then
+    mc_log "$key STUCK $((age/60))m in $(mc_state_display "$st" "$why") on ${head:0:8} — claimed by bin/blocked-resolver.sh, STUCK page folded into the claimed-park gate: $url"
+    return 0
+  fi
+  mc_log "$key STUCK $((age/60))m in $(mc_state_display "$st" "$why") on ${head:0:8}, past its $((ttl/60))m TTL — waiting on $waiting${detail:+ ($detail)}; $hnote$sat: $url"
+  mc_alert "$key" "$(mc_state_display "$st" "$why")" "$text"
+  return 0
+}
+
+# mc_stuck_gc — markers for PRs settled long ago, on the same two-week rule the
+#   hand-off markers use.
+mc_stuck_gc() {
+  local f kind k st h
+  [ -d "$MC_STUCK_DIR" ] || return 0
+  # A marker carries its row's line when the twin wrote it (BH-2358); an empty
+  # one (flag down, or log.sh's held-page flush) has no row to forget.
+  if mc_rows_twin_on; then
+    while IFS= read -r f; do
+      read -r kind k st h < "$f" 2>/dev/null || continue
+      [ "$kind" = stuck ] && [ -n "$h" ] && mc_attempt_clear stuck "$k" "$st $h"
+    done < <(find "$MC_STUCK_DIR" -maxdepth 1 -type f -mtime +14 2>/dev/null)
+  fi
+  find "$MC_STUCK_DIR" -maxdepth 1 -type f -mtime +14 -delete 2>/dev/null
+  return 0
+}
+
+# --- A hand-off to the resolver is STICKY (2026-09-14) -----------------------
+# project-5 #759, 16:30:30Z: the tick parked it `BLOCKED_HUMAN
+# reason=conflict-unresolvable` and logged the hand-off to
+# bin/blocked-resolver.sh. TWENTY-TWO SECONDS later the next tick's DIRTY branch
+# re-classified the same PR back to NEEDS_REBASE, and the resolver — which reads
+# rows whose state IS BLOCKED_HUMAN — never saw it. For the next 45 minutes every
+# tick logged `MERGE_TREE conflict on 382730a5 … GitHub is right, rebasing` and
+# did nothing else: the rebase was capped, the resolver was blind, and the
+# one-alert-per-PR-per-state rule had already fired. The PR parked in silence.
+# project-5 #749 and project-7#438 are the same shape, and at wave scale (35
+# decomposed children in one afternoon, siblings conflicting on shared files)
+# this parks a growing share of APPROVED PRs with nothing saying so.
+#
+# So a hand-off parks the ROW, not just the tick that wrote it. While one is open
+# the conductor takes NO action on that PR — no merge-tree test, no rebase, no
+# re-review, no merge — and does not re-classify it. The park ends when something
+# real changes: the head moves, the PR leaves the open list (merged or closed),
+# or bin/blocked-resolver.sh writes its release marker. MC_STICKY_HANDOFF=0
+# restores the re-classify-every-tick behaviour exactly.
+
+# mc_handoff_owns <reason> -> rc 0 when this BLOCKED_HUMAN reason is a HAND-OFF,
+#   i.e. one of the parks whose log line says "handed to bin/blocked-resolver.sh
+#   (…)" and whose next move belongs to that lane and to nothing here.
+#
+#   It is a SUBSET of mc_resolver_owns on purpose. `iron-law` and `red-ci-twice`
+#   are parks mc_classify re-derives every tick from the diff and from CI, and
+#   both can legitimately clear underneath us (an adjudication marker, a rerun
+#   going green); freezing them would freeze a fact that is supposed to move.
+#   The four reasons no lane owns — migration-gated, verdict-contradiction,
+#   provenance, tightened — are untouched here and page exactly as they do today.
+mc_handoff_owns() {
+  case "${1:-}" in
+    conflict-unresolvable*|rebase-gate-red*|queue-ejected-twice*|merge-failed-twice*|\
+    queue-enqueue-failed-twice*|no-verdict*|head-not-reapproved*) return 0 ;;

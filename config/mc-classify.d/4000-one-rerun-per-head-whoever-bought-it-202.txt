@@ -1,0 +1,64 @@
+  # ONE RERUN PER HEAD, WHOEVER BOUGHT IT (2026-09-15). The red ladder re-runs
+  # any red once, so this head may already have had its rerun from the generic
+  # path; dispatching a second one would be two builds of the same tree and, for
+  # a head that is red for a real reason, a way to never reach RED_TWICE.
+  [ -n "$(mc_rerun_mark "$key" "$head")" ] && return 1
+  runs=$(flaky_failed_runs "$slug" "$head"); [ -n "$runs" ] || return 1
+  # BH-9210: only a run that holds a failed required check is re-run.
+  command -v mca_rerun_filter >/dev/null 2>&1 && runs=$(mca_rerun_filter "$slug" "$key" "$head" <<<"$runs")
+  [ -n "$runs" ] || return 1
+  names=$(while IFS='|' read -r id path name rsha; do
+            [ -n "$id" ] && flaky_run_tests "$slug" "$id"
+          done <<<"$runs" | grep -av '^$' | sort -u)
+  [ -n "$names" ] || return 1
+  flaky_all_known "$slug" <<<"$names" || return 1
+  # BH-3804: still the PR's head? Asked only for a known flake, so an ordinary
+  # red pays no extra read here; rc 1 counts the strike and mc_red_rerun, next,
+  # stands down on its own check.
+  mc_head_still "$slug" "$key" "$head" rerun || return 1
+  # BH-10008: the known-flake re-run goes through the same gate as every other
+  # re-run, with the flake ledger's names as its explicit, logged permission
+  # (`known-flake:<names>`): once per (run, head) across every lane, after the
+  # delay. No run allowed now = no forgiveness; the red counts as before.
+  # shellcheck source=bin/lib/mc/rerun-gate.sh
+  command -v crg_check >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/rerun-gate.sh" 2>/dev/null
+  command -v crg_check >/dev/null 2>&1 || return 1
+  fl="known-flake:$(printf '%s' "$names" | tr '\n' ';')"
+  while IFS='|' read -r id path name rsha; do
+    [ -n "$id" ] || continue
+    # BH-3804: a run listed for another sha is never re-run. An empty rsha (a
+    # lib that prints three fields) leans on the list's own head_sha= filter.
+    [ -n "$rsha" ] && [ "$rsha" != "$head" ] && { mc_log "$key run $id is on ${rsha:0:8}, not the PR head ${head:0:8} — not re-run"; continue; }
+    if crg_check "$slug" "$id" "$head" flake-rerun "$fl"; then gated="$gated$id"$'\n'
+    else mc_log "$key known-flake run $id on ${head:0:8} not re-run now (BH-10008): $CRG_WHY"; fi
+  done <<<"$runs"
+  [ -n "$gated" ] || return 1
+  # Recorded BEFORE the dispatch: a rerun we tried and could not send must not
+  # become a rerun we try again every five minutes.
+  mc_attempt_put "flakererun $key $head"
+  mc_rerun_record "$key" "$head"
+  while read -r id; do
+    [ -n "$id" ] || continue
+    if gh run rerun "$id" --failed -R "$slug" >/dev/null 2>&1; then n=$((n+1))  # gh-guard-allow: CI rerun write verb, not a decision read (BH-784)
+    else command -v crg_release >/dev/null 2>&1 && crg_release "$slug" "$id" "$head" flake-rerun; fi
+  done <<<"$gated"
+  if [ "$n" -eq 0 ]; then
+    mc_log "$key red on ${head:0:8} is a known flake but no rerun could be dispatched — counting it as a red"
+    return 1
+  fi
+  mc_log "$key red on ${head:0:8}: every failing test is a known flake ($(printf '%s' "$names" | tr '\n' ';')) — re-ran $n failed run(s), no red strike"
+  return 0
+}
+
+# --- The red ladder (2026-09-15, the operator: project-5 #1045) ----------------------
+# `WAIT_CI checks red once` was a state with no exit. The red-twice park counts
+# reds on DIFFERENT heads, so a PR that goes red and is never pushed to again
+# stays in WAIT_CI for ever: #1045 (TK-989) went red at 02:04Z, was logged once,
+# and was still sitting there at 12:52Z when the operator closed it by hand. The ladder
+# gives that row its next transition, per HEAD:
+#   rung 0  red seen, nothing tried        -> ONE `gh run rerun --failed`
+#   rung 1  the rerun is in flight         -> WAIT_CI, and the reason says so
+#   rung 2  red AGAIN on the same head     -> RED_TWICE, the resolver's
+# and a NEW head resets it to rung 0, because a pushed head is a different tree
+# with its own CI.
+#

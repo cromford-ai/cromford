@@ -1,0 +1,70 @@
+      # BH-1019: bound to this sha AND to the lane-health epoch, so the park
+      # cannot re-arm itself on the drift that caused it — and IS released
+      # when the lane comes back, which a sha-only key could never do.
+      mc_hb_park "$key" "$head" "$(mc_lane_epoch)"
+      mc_transition "$key" BLOCKED_HUMAN "no-verdict" "$head" "$reviewed" "$url" "$verdict" "$mstate" "$rec" >/dev/null
+      mc_log "$key BLOCKED_AGENT no-verdict: the re-review of the moved head produced no verdict — handed to bin/blocked-resolver.sh, which re-asks and never closes the PR on silence: $url"
+      return 1 ;;
+    *)
+      # THE REVIEW MAY ALREADY BE PAID FOR (BH-764). bin/review-autopilot.sh
+      # posts an adversarial Fable review on every PR open more than 12h, and
+      # nothing consumed the answer: a moved head whose PR already carried a
+      # MERGE verdict for THIS exact sha bought a second read, and a BLOCK one
+      # was never parked at all. Asked FIRST, before the budget, because
+      # consuming a verdict spends none of it.
+      #
+      # A MERGE IS CONSUMED ONLY WHERE A REVIEW WOULD HAVE BEEN BOUGHT. The
+      # debounce below buys nothing until CI is green (or, on the rung-2 path,
+      # until the runs have been proved dead), and rebinding an approval on a
+      # head that is still building would be a weaker gate than the one it
+      # replaces. So a MERGE on a non-green head records NOTHING and falls
+      # through to the ordinary deferral; the row reads are one GET each and the
+      # comment read is bounded hourly, so asking again costs almost nothing.
+      # A BLOCK is consumed whatever CI says: it parks, and parking a head whose
+      # build is still running is not a risk, it is the answer.
+      #
+      # The `apverdict` record is written only once a verdict string was
+      # PARSED — an absent verdict must be asked for again (the hourly `apread`
+      # mark inside mc_autopilot_verdict is what bounds that), and "stamped
+      # consumed without a verdict" must be impossible.
+      #
+      # WHETHER IT IS ALREADY CONSUMED is mc_ap_consumed's question (BH-1024):
+      # a ledger APPROVAL bound to this exact sha answers it first, and the
+      # `apverdict` line below is the fallback it is standing in for. It can
+      # only differ from the line where this tick's classification and the
+      # ledger disagree — a stale record file, or a rebind by another lane
+      # since the read above. The function says which, and why a BLOCK bound to
+      # this head is deliberately NOT "consumed" here: parking it below is free
+      # and a re-review is not.
+      if [ "$mode" = moved ] && ! mc_ap_consumed "$key" "$head" "$url"; then
+        apv=$(mc_autopilot_verdict "$slug" "$num" "$key" "$head")
+        case "$apv" in
+          MERGE|MERGE-WITH-NOTES)
+            if [ "$ci" = green ] || mc_attempt_has "rrnoci $key $head" 2>/dev/null; then
+              mc_attempt_put "apverdict $key $head"
+              mc_log "$key AUTOPILOT_VERDICT consumed: $apv on ${head:0:8} — the >12h review autopilot has already read this exact head, so no second review was bought; approval rebound, reclassify next tick"
+              hb_approve_bind "$mode" "$key" "$slug" "$proj" "$num" "$url" "$rec" "$head" "$mstate" \
+                "$(printf '_Merge conductor: the >12h autopilot review of %s verdicted %s, which is bound to this exact head — approval rebound to it; no second review bought. Static review, no build run; the notes above stand._%s' "${head:0:12}" "$apv" "$(mc_rr_noci_why "$key" "$head")")"
+              return 1
+            fi ;;
+          BLOCK)
+            # ANOTHER LANE'S BLOCK BUYS OUR OWN READ FIRST (BH-9693): while the
+            # PR's budget has room, buy/wait fall out of this case to the spawn
+            # path below. mc_hnr_decide is bin/lib/hnr-rereview.sh.
+            hnr=park; hnrwhy=""
+            command -v mc_hnr_decide >/dev/null 2>&1 \
+              && IFS=$'\t' read -r hnr hnrwhy < <(mc_hnr_decide "$key" "$head" autopilot "$ci" "$mstate")
+            case "$hnrwhy" in off\ *) hnrwhy="" ;; esac   # knob 0: today's text, byte for byte
+            case "$hnr" in
+              buy|wait)
+                [ -n "$hnrwhy" ] && [ "$hnr" = buy ] && mc_log "$key HNR_REREVIEW $key ${head:0:8} — autopilot BLOCK; the conductor buys its own head-bound read ($hnrwhy); no park" ;;
+              *)
+                mc_attempt_put "apverdict $key $head"
+                mc_log "$key AUTOPILOT_VERDICT consumed: BLOCK on ${head:0:8} — the >12h review autopilot has already read this exact head; parking it rather than buying a second read${hnrwhy:+; $hnrwhy}"
+                hb_block_park "$key" "$url" "$rec" "$head" "$reviewed" "$mstate" \
+                  "$(printf '_Merge conductor: the >12h autopilot review of %s verdicted BLOCK, bound to this exact head. Parked as head-not-reapproved and handed to bin/blocked-resolver.sh, which runs a fix round against the findings above. No second review was bought%s._' "${head:0:12}" "${hnrwhy:+ ($hnrwhy)}")" \
+                  "the >12h autopilot review of ${head:0:12} verdicted BLOCK on this exact head and nothing has re-approved it${hnrwhy:+; $hnrwhy}"
+                return 1 ;;
+            esac ;;
+        esac
+      fi

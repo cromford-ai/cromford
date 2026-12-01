@@ -1,0 +1,79 @@
+  # Every surviving workflow was cancelled or skipped: no failure, but no proof
+  # of a pass either. `none` is the honest word — the classifier waits on it.
+  [ -n "$runs" ] || { echo none; return 0; }
+  grep -qv '^completed|' <<<"$runs" && { echo pending; return 0; }
+  grep -qE '^completed\|failure\|' <<<"$runs" && { echo red; return 0; }
+  echo green
+}
+
+# mc_ci_read_timeout_s -> the wall time (s) each actions/runs read may take
+#   (BH-6346). MC_CI_READ_TIMEOUT_S, default 30, 0 = off, not a number = 30.
+mc_ci_read_timeout_s() { local s="${MC_CI_READ_TIMEOUT_S:-30}"; [[ "$s" =~ ^[0-9]+$ ]] || s=30; printf '%s\n' "$((10#$s))"; }
+
+# mc_probe_read_timeout_s -> the wall time (s) the lock-probe step's PR body
+#   read may take (pr_body_read). MC_PR_PROBE_READ_TIMEOUT_S, default 20,
+#   0 = off, not a number = 20.
+mc_probe_read_timeout_s() { local s="${MC_PR_PROBE_READ_TIMEOUT_S:-20}"; [[ "$s" =~ ^[0-9]+$ ]] || s=20; printf '%s\n' "$((10#$s))"; }
+
+# mc_ci_flake_runs <owner/repo> <sha> -> "<run-id>|<workflow name>[|<head_sha>]" per LATEST
+#   run of a workflow on this sha that ended cancelled or timed_out; nothing
+#   when there is none.
+#
+#   WHY IT IS A SIDE READ AND NOT A FIFTH WORD OF mc_ci_state. Half the fleet
+#   compares that answer with `= green` / `= none`, and project-5 #586 pinned
+#   {green, cancelled} = green and {all cancelled} = none. A `flake` word would
+#   break every one of those. What the ladder actually needs is not a different
+#   verdict — it is the LIST of runs to re-run, which is this.
+#
+#   Same endpoint and the same latest-per-workflow reduction as mc_ci_state, so
+#   the two answers can never disagree about which run is current. A READ THAT
+#   FAILS PRINTS NOTHING AND SUCCEEDS: "no flake evidence" is the only honest
+#   reading of a 500, and it buys no rerun. Same for a run whose cancellation
+#   was superseded by a success on a later attempt — latest wins, so it is not
+#   a flake and nothing is re-run.
+#
+#   ONE READ PER HEAD PER TICK (BH-10291). The GitHub path does not GET the
+#   page again when _mc_ci_state_github read it for the same slug and sha in
+#   the same conductor tick: MC_CI_RUNS_BODY (the raw 2xx body) with
+#   MC_CI_RUNS_BODY_SLUG, _SHA and _TICK (MC_TICK_DIR at the read). Both
+#   _mc_ci_state_github and mc_ci_state reset the four at entry, so a failed
+#   read, a record answer or another row's head never serves. Outside a tick
+#   (MC_TICK_DIR empty) nothing is reused. No time bound, so no knob: the
+#   bound is the tick dir.
+mc_ci_flake_runs() {
+  local slug="$1" sha="$2" n="${3:-}" runs GH_REST_TIMEOUT_S f
+  # BH-9938 C1: with the PR number, the read goes through prr_read and the
+  # merge-conductor seam (mc_flake_record: "no flake evidence" from the record
+  # only when every check of the head completed and none was cancelled or
+  # timed out). MC_FLAKE_GH=1 is the seam's GitHub side calling back.
+  if [ -z "${MC_FLAKE_GH:-}" ] && [[ "$n" =~ ^[1-9][0-9]{0,9}$ ]] && _mc_ci_prr_load \
+     && command -v mc_flake_record >/dev/null 2>&1 \
+     && f=$(mktemp "${TMPDIR:-/tmp}/mc-flake.XXXXXX" 2>/dev/null); then
+    prr_read merge-conductor "$slug#$n@${sha:0:12}:flake" "$f" mc_flake_record mc_flake_github mc_flake_norm "$slug" "$sha" "$n" >/dev/null
+    [ -s "$f" ] && cat "$f"
+    rm -f "$f"
+    return 0
+  fi
+  # BH-6346: the same bound as mc_ci_state; a cut read is "no flake evidence".
+  GH_REST_TIMEOUT_S=$(mc_ci_read_timeout_s); [ "$GH_REST_TIMEOUT_S" -gt 0 ] || GH_REST_TIMEOUT_S=
+  # BH-10291: the CI read of this row already read this page in this tick.
+  if [ -n "${MC_CI_RUNS_BODY:-}" ] && [ -n "${MC_CI_RUNS_BODY_TICK:-}" ] \
+     && [ "$MC_CI_RUNS_BODY_TICK" = "${MC_TICK_DIR:-}" ] \
+     && [ "${MC_CI_RUNS_BODY_SLUG:-}" = "$slug" ] && [ "${MC_CI_RUNS_BODY_SHA:-}" = "$sha" ]; then
+    runs=$MC_CI_RUNS_BODY
+  else
+    mc_rest_var runs gh_rest GET "repos/$slug/actions/runs?head_sha=$sha&per_page=50" || return 0
+  fi
+  runs=$(jq -r '[.workflow_runs[]? | {i: ((.id // "") | tostring),
+                              n: ((.name // .workflow_id // "?") | tostring),
+                              t: ((.run_started_at // .created_at) // ""),
+                              a: (.run_attempt // 1),
+                              s: (.status // ""), c: (.conclusion // ""),
+                              h: (.head_sha // "")}]
+        | group_by(.n) | map(sort_by(.t, .a) | last)
+        | .[] | select(.s == "completed" and (.c == "cancelled" or .c == "timed_out"))
+        | "\(.i)|\(.n)" + (if .h != "" then "|\(.h)" else "" end)' <<<"$runs" 2>/dev/null) || return 0
+  [ -n "$runs" ] && printf '%s\n' "$runs"
+  return 0
+}
+

@@ -1,0 +1,64 @@
+  # A contested park has its own clock (the hold's CONTESTED_TTL) and its own
+  # release; a second pager on top of it would page about a wait that is by design.
+  case "$why" in contested*) return 1 ;; esac
+  ttl=$(mc_ttl "$st"); case "$ttl" in ''|-1|-*) return 1 ;; esac
+  case "${since:-}" in ''|*[!0-9]*) return 1 ;; esac
+  # THE CLOCK IS PER HEAD (BH-8417). mc_transition keeps `since` when the head
+  # moves inside one state, so now - since paged #7750 at 6408m for a head
+  # committed 15h earlier. The age runs from max(since, head commit time);
+  # MC_HEAD_COMMIT_TS is mc_ci_state's (or mc_headclock_note's) answer for
+  # THIS head. Another sha, no time, a time in the future or not a number:
+  # the since clock, as before, and the page says the head time is unknown.
+  local now clock="$since" hts="${MC_HEAD_COMMIT_TS:-}" hnote
+  now=$(mc_now)
+  if [ "${MC_HEAD_COMMIT_SHA:-}" = "$head" ] && [[ "$hts" =~ ^[0-9]+$ ]] && [ "$hts" -le "$now" ]; then
+    [ "$hts" -gt "$since" ] && clock="$hts"
+    hnote="head ${head:0:8} committed $(date -u -d "@$hts" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+  else
+    hnote="head ${head:0:8} (head time unknown)"
+  fi
+  hnote="$hnote, in $st since $(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+  age=$(( now - clock )); [ "$age" -ge "$ttl" ] || return 1
+  # AN IDENTITY-BLOCKED ROW HAS ALREADY HAD ITS ONE PAGE (BH-988). Before the
+  # marker, not after: rc 1 here leaves the (PR, state, head) triple unspent, so
+  # the day a repo admin permits the identity and the row then genuinely stalls
+  # on a check, it can still page. Writing the marker and returning 1 would burn
+  # that alert on a wait nothing here could have shortened. rc 1 also means the
+  # caller does not run stuck_rekick, which for WAIT_CI is a CI kick that would
+  # not move a row GitHub is refusing on identity.
+  mc_identity_blocked "$why" && return 1
+  mkdir -p "$MC_STUCK_DIR" 2>/dev/null
+  mark="$MC_STUCK_DIR/$(mc_handoff_id "$key")_${st}_$(mc_handoff_id "${head:0:12}")"
+  waiting=$(mc_stuck_waiting_on "$st" "$why" "$key" "$head")
+  # THE PAGE POINTS AT THE LANE ALERT (BH-1122). A park whose page says "waiting
+  # on bin/blocked-resolver.sh to drain the park" sends the reader to a lane that
+  # is already out of rungs and has said so once, in its own SATURATED alert. So
+  # while that marker stands, the page carries the pointer — the same fact the
+  # re-kick below it logs, on the surface a person actually receives. Marker
+  # gone: this is byte-for-byte the line it has always been.
+  case "$st" in
+    BLOCKED_HUMAN|RED_TWICE)
+      mc_resolver_saturated "$key" && sat=" — bin/blocked-resolver.sh is SATURATED: see the [blocked-resolver] SATURATED line in logs/ALERTS.log. This park is already in that lane's candidate list and the lane has more parks than rungs, so what moves it is that lane's budget (BR_PER_TICK), not another hand-off" ;;
+  esac
+  # The alert text is built ONCE, above the marker check, because the held row
+  # carries the same string the page would have: one place, so a held page and
+  # an un-held one can never drift apart.
+  local text="STUCK: $((age/60))m in one state (TTL $((ttl/60))m) on ${head:0:8} — waiting on $waiting${detail:+; $detail}; $hnote$sat — $url"
+  # THE PAUSED HOLD (BH-1201), before the marker on purpose: a held page leaves
+  # the (PR, state, head) triple UNSPENT, so the row still owes exactly one page.
+  # (i) The flush already owns this row — in every mode, including merge.
+  mc_hold_cached "$key" "$st" "$head" STUCK && return 1
+  # (ii) kill-switch / observe: hold it. No marker, no alert, and rc 1 so the
+  # caller does not run stuck_rekick either — a pause that still kicked CI would
+  # be a pause in name only.
+  if mc_hold_mode; then
+    mc_log "$key STUCK $((age/60))m in $(mc_state_display "$st" "$why") on ${head:0:8}, past its $((ttl/60))m TTL — HELD (mode=$MC_MODE), not paged: $url"
+    mc_hold_page "$key" "$st" "$head" STUCK "$text" "$(basename "$mark")"
+    return 1
+  fi
+  # THE ONE PAGE IS ALSO A ROW (BH-2358): a wiped MC_STUCK_DIR must not page this
+  # triple twice. The row answers only when the marker is gone, and a hit warms
+  # the marker back; an outage answers "no row", so the file decides as today.
+  local line="stuck $key $st $head"
+  [ -e "$mark" ] && return 1
+  if mc_rows_twin_on && mc_attempt_has "$line"; then printf '%s\n' "$line" > "$mark"; return 1; fi

@@ -72,7 +72,7 @@ _mc_fbh_read() {
   local slug="$1" project="$2" key="$3" url="$4" head="$5" num raw line prc code sha d chk rec pid f live
   num="${key##*#}"; f=$(fbh_file "$slug" "$num")
   command -v gh_rest_issue_comments >/dev/null 2>&1 || return 2
-  mc_rest_var raw gh_rest_issue_comments "$slug" "$num" 1000 || return 2
+  mc_rest_var raw mc_issue_comments_read "$slug" "$num" 1000 || return 2
   prc=0; line=$(fbh_parse "$raw") || prc=$?
   [ "$prc" = 2 ] && return 2
   [ "$prc" = 0 ] || return 1

@@ -1,0 +1,75 @@
+# Never inherited: an exported value would stand in for the D1 read.
+unset _MC_EE_READ MC_ENROLL_EXTERNAL
+# mc_enrolled_rows <owner/repo> <open-nums> — one pr_worker row (the open list's
+#   13 columns, `-` for empty) per keyed PR of this repo the list did not carry,
+#   read over REST, when it is open and enrolled on its head. An enrolled PR
+#   found closed is settled MERGED/CLOSED so its row does not linger for the
+#   backstop. A failed read injects nothing for that key and says so. THE KILL
+#   SWITCH binds here, where the author is known: an outside author (not one of
+#   harness_pr_authors) is injected only while pr_owner.enroll_external is 1, so
+#   throwing it stops a PR enrolled earlier from merging, not only the next
+#   enrollment. A box with no author list reads every author as outside.
+mc_enrolled_rows() {
+  local slug="$1" open=" ${2:-} " k n pj head st login
+  [ -n "${MC_ONLY_KEYS:-}" ] || return 0
+  for k in $MC_ONLY_KEYS; do
+    case "$k" in "${slug,,}#"*) ;; *) continue ;; esac
+    n="${k##*#}"
+    case "$open" in *" $n "*) continue ;; esac
+    if ! mc_rest_var pj gh_rest GET "repos/$slug/pulls/$n"; then
+      mc_log "$slug#$n: keyed PR not in the open list and unreadable (HTTP $(mc_rest_status)) — not evaluated this tick"; continue
+    fi
+    head=$(jq -r '.head.sha // empty' <<<"$pj" 2>/dev/null)
+    login=$(jq -r '.user.login // empty' <<<"$pj" 2>/dev/null)
+    if ! { [ -n "$login" ] && command -v harness_pr_author_match >/dev/null 2>&1 \
+           && { harness_pr_author_match "$login" || harness_pr_author_match "${login,,}"; }; } \
+       && [ "${MC_ENROLL_EXTERNAL:-0}" != 1 ]; then
+      mc_log "$slug#$n: author ${login:-unknown} is outside and pr_owner.enroll_external=${MC_ENROLL_EXTERNAL:-0} — external enrollment off, not evaluated"; continue
+    fi
+    mc_enrolled_ok "$slug" "$n" "$head" || continue
+    st=$(jq -r 'if .state == "open" then "OPEN" elif .merged_at != null then "MERGED" else "CLOSED" end' <<<"$pj" 2>/dev/null)
+    if [ "$st" != OPEN ]; then
+      mc_transition "$slug#$n" "$st" enrolled-pr-closed "$head" - "$(jq -r '.html_url // "-"' <<<"$pj")" - - - >/dev/null
+      continue
+    fi
+    jq -r 'def d: if . == null or . == "" then "-" else tostring end;
+      [.number, .html_url, .head.sha, .head.ref, (.draft == true | tostring),
+       ((.mergeable_state // "unknown") | ascii_upcase),
+       (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),
+       "OPEN", "false", ((.labels // []) | map(.name) | join(",")), .base.ref, .updated_at,
+       (if (.head.repo.full_name // null) == null or (.base.repo.full_name // null) == null then null
+        else (.head.repo.full_name != .base.repo.full_name) end)]
+      | map(d) | @tsv' <<<"$pj" 2>/dev/null
+  done
+}
+
+# mc_record_for <pr-url> -> the build dir whose RESULT names this PR (the
+# sweep's discovery, same glob order), or nothing.
+#   ONE PASS, NOT ONE FORK PER DIRECTORY (2026-09-16). The first shape of this
+#   loop ran `head -1` + `grep` for every build dir; with 1,893 dirs on the hub
+#   that was ~3,700 process spawns per PR per tick, and under load 184 the
+#   conductor's workers spent whole ticks in it (every `ps` leaf under the
+#   oldest tick was a `head -1 builds/…/RESULT`), holding their PR locks so
+#   later ticks read locked=17 merges=0. awk reads all the RESULT files in a
+#   single process; FNR==1 keeps the first-line-only contract, the two globs
+#   keep the pool-first order, and the first hit wins exactly as before.
+#   ONE PROCESS, NO ARGV (the #519 follow-up, same day). The first single-pass
+#   shape piped the file list through xargs into awk and took the first line
+#   with head: a second record for the same PR (every pool-* dir is listed by
+#   BOTH globs) made the next awk write into the closed pipe, xargs stopped on
+#   the signal and printf logged "write error: Broken pipe" in the cron log
+#   every tick. awk now reads the file NAMES on stdin and the first LINE of each
+#   file itself (getline < f), so there is one process, no argv to outgrow
+#   (MAX_ARG_STRLEN, the #495 class), and exit on the first hit closes nothing
+#   that is still being written to.
+# --- The REST decision reads (BH-784) ----------------------------------------
+# One normalising jq, applied once, so every call site below keeps comparing the
+# WORDS it has always compared. REST answers `state`+`merged_at` where GraphQL
+# answered one `state`, `mergeable` as a tri-state boolean where GraphQL spelled
+# it MERGEABLE/CONFLICTING/UNKNOWN, and `mergeable_state` in lower case.
+MC_REST_NORM='. + {
+  STATE:     (if (.merged_at // null) != null then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end),
+  MERGEABLE: (if .mergeable == true then "MERGEABLE" elif .mergeable == false then "CONFLICTING" else "UNKNOWN" end),
+  MSTATE:    ((.mergeable_state // "unknown") | ascii_upcase),
+  LABELS:    ((.labels // []) | map(.name) | join(","))
+}'

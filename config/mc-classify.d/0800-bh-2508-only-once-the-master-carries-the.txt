@@ -1,0 +1,61 @@
+        # BH-2508: only once the master carries the explanation does it lose
+        # `ai-build`, under the lib's own strip rule; a retry answers strip-noop.
+        printf 'kept-%s+%s\n' "$g" "$(issue_strip_ai_build "$slug" "$num" "$MC_H" 2>/dev/null)"; return 0 ;;
+      *) printf 'close-deferred:%s\n' "${g#unknown:}"; return 1 ;;
+    esac
+  fi
+  if [ -z "$rec" ] || [ ! -f "$rec/issue-commented" ]; then
+    if mc_issue_comment "$slug" "$num" "$body"; then
+      [ -n "$rec" ] && touch "$rec/issue-commented" 2>/dev/null
+    else
+      printf 'comment-deferred\n'; return 1
+    fi
+  fi
+  gh_rest_close "$slug" "$num" issues >/dev/null 2>&1 || { printf 'close-deferred\n'; return 1; }
+  # The issue IS closed from here on; only the label word is still in question.
+  # On a tree without bin/lib/issue-state-lib.sh there is no label rule to run,
+  # and the shim would just close an already-closed issue a second time.
+  [ "${MC_ICS_SHIM:-0}" = 1 ] && { printf 'strip-unavailable\n'; return 0; }
+  w=$(issue_close_shipped "$slug" "$num" "" "$MC_H" 2>/dev/null) || w=strip-deferred
+  printf '%s\n' "${w:-strip-deferred}"
+}
+
+mc_record_for() {
+  local url="$1" files d
+  files=$(ls -d "$MC_H"/builds/pool-*-*/RESULT "$MC_H"/builds/*-*/RESULT 2>/dev/null) || true
+  [ -n "$files" ] || return 1
+  d=$(printf '%s\n' "$files" | awk -v u="$url" '
+    { f = $0
+      if ((getline line < f) > 0 && index(line, "PR_CREATED https://") == 1 && index(line, u)) {
+        sub(/\/RESULT$/, "", f); print f; exit }
+      close(f) }' 2>/dev/null)
+  [ -n "$d" ] || return 1
+  printf '%s' "$d"
+}
+
+# mc_is_harness_pr <branch> <record-dir-or-empty> <body-probe-cmd...>
+#   rc 0 when the PR is the harness's: a build record names it, or its head
+#   branch is ticket/* or main-red-revert/* (BH-3685), or its body carries run-build's "harness build" marker
+#   (the same test bin/review-prs.sh uses to SKIP them). The body is fetched
+#   lazily — only when the two cheap tests both miss.
+mc_is_harness_pr() {
+  local branch="$1" record="$2"; shift 2
+  [ -n "$record" ] && return 0
+  case "$branch" in ticket/*|main-red-revert/*) return 0 ;; esac
+  [ $# -gt 0 ] || return 1
+  "$@" 2>/dev/null | head -c 4000 | grep -q "harness build"
+}
+
+# mc_issue_of <record-dir-or-empty> <branch> -> the issue number a PR was built
+#   for, the pm-changes rule (bin/run-build.sh CLOSES_LINE, bin/merge-sweep.sh
+#   "issue close after merge"): the build KEY's digits from the record name
+#   (pool-<project>-<PREFIX>-<n>-<stamp> or <project>-<PREFIX>-<n>-<stamp>),
+#   falling back to the digits in the branch's last segment (ticket/TK-289)
+#   when there is no record. Prints nothing when neither carries a number.
+mc_issue_of() {
+  local rec="$1" br="$2" n=""
+  [ -n "$rec" ] && n=$(basename "$rec" | sed -nE 's/^(pool-)?.*-[A-Za-z]+-([0-9]+)-[0-9]+$/\2/p')
+  [ -n "$n" ] || n=$(grep -oE '[0-9]+' <<<"${br##*/}" | head -1)
+  printf '%s' "$n"
+}
+

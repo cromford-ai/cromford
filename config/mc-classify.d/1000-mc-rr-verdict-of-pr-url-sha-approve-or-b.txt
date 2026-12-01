@@ -1,0 +1,84 @@
+# mc_rr_verdict_of <pr-url> <sha> -> APPROVE or BLOCK when the conductor's
+#   detached head-bound re-review of exactly <sha> finished with that verdict,
+#   else nothing (BH-4585). mc_verdict's CONTRADICTION branch reads it.
+mc_rr_verdict_of() {
+  local url="$1" sha="$2" slug num jf v
+  case "$sha" in ""|-) return 0 ;; esac
+  type mc_rr_file >/dev/null 2>&1 && type mc_rr_state >/dev/null 2>&1 || return 0
+  slug=$(sed -nE 's#^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$#\1#p' <<<"$url")
+  num=$(mc_num_of_url "$url")
+  [ -n "$slug" ] && [ -n "$num" ] || return 0
+  jf=$(mc_rr_file "$slug" "$num" "$sha")
+  [ "$(mc_rr_state "$jf")" = done ] || return 0
+  v=$(mc_rr_field "$jf" verdict)
+  case "$v" in APPROVE|BLOCK) printf '%s' "$v" ;; esac
+  return 0
+}
+
+# mc_contradiction_words <pr-url> <record-dir> -> `ledger <V> vs record <V>`,
+#   the two verdicts behind a CONTRADICTION, for the park's reason (BH-4585).
+mc_contradiction_words() {
+  local lv="-" rv="-"
+  type job_verdict >/dev/null 2>&1 && lv=$(mc_vr_run contradiction job_verdict "$1" 2>/dev/null | cut -f1)
+  [ -n "$2" ] && rv=$(verdict_parse -L "$2/review.md" 2>/dev/null)
+  printf 'ledger %s vs record %s' "${lv:--}" "${rv:--}"
+}
+
+# mc_job_running <pr-url> -> rc 0 when the PR's OWN BUILD IS STILL RUNNING and
+#   has not recorded a verdict yet. Prints "job <id> stage <stage> running for
+#   <n>s" for the log line; rc 1 means there is nothing to wait for.
+#
+#   WHY THE CONDUCTOR WAITS FOR IT (2026-09-14). A pool build reviews its own
+#   PR at the END of its pipeline and writes the verdict into the ledger. The
+#   conductor's */5 tick sees the PR the moment it is opened, which is MINUTES
+#   before that — and with no verdict bound to the head it would buy a Fable
+#   re-review of code the build's own reviewer is already reading. That is two
+#   reviews of one head, the second one paid for by us, and on project-5 #864 it
+#   is also how the row ended up parked on a `provenance` the build had not
+#   even finished writing. So: a job row that is running and has no verdict yet
+#   OWNS this PR, and the tick leaves it alone.
+#
+#   IT IS BOUNDED. A builder that dies mid-pipeline leaves `running` in the row
+#   for ever, and a conductor that believed it would never review that PR again.
+#   Past MC_JOB_WAIT_SECS (default 3600s, comfortably longer than a build) the
+#   row is treated as dead and the tick proceeds exactly as it does today.
+#
+#   FAIL-OPEN like every other ledger read here: no client, no worker, no
+#   answer, no wait.
+MC_JOB_WAIT_SECS="${MC_JOB_WAIT_SECS:-3600}"
+mc_job_running() {
+  local url="${1:-}" resp q id st stage upd age now
+  [ -n "$url" ] || return 1
+  type _jobs_req >/dev/null 2>&1 || return 1
+  q=$(jq -nr --arg v "$url" '"pr="+($v|@uri)' 2>/dev/null) || return 1
+  resp=$(_jobs_req GET "/api/verdict?$q") || return 1
+  # A row that already carries a SETTLED verdict has finished the review this
+  # guard exists to wait for, whatever its status still says.
+  #
+  # SETTLED, since BH-858: the build now records its verdict when the review
+  # settles, minutes before the PR opens and several demoters before the pipeline
+  # ends. Reading "the field is non-empty" would disarm this guard in the middle
+  # of the very build it exists to leave alone — the tick would buy a second
+  # Fable read of a head the build's own reviewer has just finished with. A
+  # provisional row (`settled:false`) is not a finished review. Absent detail,
+  # unparseable detail and rows written before the field existed all read as
+  # settled, so nothing already in the ledger changes meaning.
+  [ -z "$(printf '%s' "$resp" | jq -r '
+    if (.verdict // "") == "" then ""
+    else (([.artifacts[]? | select(.artifact_kind == "verdict") | .detail // ""] | first // "")
+          | if . == "" then "settled"
+            else (try (fromjson | (if .settled == false then "" else "settled" end))
+                  catch "settled") end)
+    end' 2>/dev/null)" ] || return 1
+  IFS=$'\t' read -r id st stage upd <<<"$(printf '%s' "$resp" | jq -r \
+    '[(.job_id // "-"), (.job.status // "-"), (.job.stage // "-"),
+      (.job.updated_at // .job.created_at // "")] | @tsv' 2>/dev/null)"
+  [ "${st:-}" = running ] || return 1
+  now=$(mc_now)
+  [ -n "${upd:-}" ] && age=$(date -u -d "${upd:-}" +%s 2>/dev/null) || age="$now"
+  case "$age" in ''|*[!0-9]*) age="$now" ;; esac
+  age=$(( now - age )); [ "$age" -ge 0 ] || age=0
+  [ "$age" -lt "${MC_JOB_WAIT_SECS:-3600}" ] || return 1
+  printf 'job %s stage %s running for %ss' "${id:--}" "${stage:--}" "$age"
+}
+

@@ -1,0 +1,23 @@
+  # BH-9625: no decider loaded is a hold, never a publish.
+  if command -v mc_la_decide >/dev/null 2>&1; then
+    mc_la_decide "$slug" "$num" "$head" || lac=$?
+  elif command -v la_decide >/dev/null 2>&1; then
+    la_decide "$slug" "$num" "$head" conductor || lac=$?
+  else
+    lac=2; LA_REASON="no lead-authority decider is loaded"
+  fi
+  case "$lac" in
+    0) ;;
+    1) mc_log "$key stuck in $st past its TTL — lead-verdict withheld on ${head:0:8} (${LA_REASON:-no reason given}); the NEEDS_HUMAN_VERDICT gate owns it"; return 0 ;;
+    *) mc_log "$key stuck in $st past its TTL — the lead authority could not be decided (${LA_REASON:-no reason given}); nothing republished"; return 0 ;;
+  esac
+  mc_attempt_put "vsttl $key $head"
+  # BH-8890: lead-verdict only from a lead or human row on a lead_required repo.
+  LR_CTX=lead-verdict; command -v lr_clear_context >/dev/null 2>&1 && lr_clear_context "$slug" "$num" "$head"
+  if err=$(LEAD_VERDICT_CONTEXT="$LR_CTX" vs_publish "$slug" "$head" success "harness verdict on ${head:0:12} republished at the $st TTL" "$url" 2>&1 >/dev/null); then
+    mc_log "$key VS_REPUBLISHED $head $LR_CTX=success at the $st TTL (it was $vst)"
+  else
+    mc_log "$key stuck in $st past its TTL — the $LR_CTX republish on ${head:0:8} FAILED ($(head -1 <<<"${err:-vs_publish failed}")); not retried, the alert stands"
+  fi
+  return 0
+}

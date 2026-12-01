@@ -1,0 +1,68 @@
+# hb_post — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# hb_post <key> <url> <rec> <head> <body-or-footer> [review-out-file]
+#   THE ONE PLACE THE TWO HELPERS BELOW POST FROM (BH-641). Handed the review
+#   file the lane wrote, it goes through bin/lib/review-post.sh: the findings
+#   the verdict references are rendered INTO the comment, the review and its raw
+#   envelope are written into the build record BEFORE the network call, and the
+#   caller's line rides as the footer. Handed no review file (the >12h
+#   autopilot's note, the re-apply's empty body) it posts the body as it stands,
+#   which is what those callers have always done.
+#   A POST THAT DID NOT LAND IS LOGGED, never swallowed by `|| true`: the
+#   findings are on disk either way and the log line says where.
+hb_post() {
+  local key="$1" url="$2" rec="$3" head="$4" body="$5" outf="${6:-}"
+  local kept rc=0 stub="" stubd="" env="" envnote=""
+  # A NAMED OUT FILE THAT IS NOT THERE IS NOT "no review" (BH-641). Falling
+  # through to the footer alone posts "BLOCK. Push fixes." with no findings in
+  # it — byte for byte the artifact this ticket exists to stop — and persists
+  # nothing and logs nothing. An empty file through the renderer says
+  # PARSE_INCOMPLETE instead, which is the truth: the verdict is real, the
+  # review text is gone. rp_persist refuses an empty copy, so the review an
+  # earlier tick kept at this head is not overwritten.
+  # THE ENVELOPE BESIDE THE MISSING .md IS REAL EVIDENCE (BH-1320), so it rides
+  # in the comment: rp_post reads the envelope from beside the file it is
+  # HANDED, so the stub goes in its own dir with a copy of <outf>.json next to
+  # it, and the log names both paths. The envelope is NOT persisted to the build
+  # record: rp_persist refuses the empty .md, and copying the .json alone would
+  # split an earlier tick's pair there into an old review with a new envelope.
+  if [ -n "$outf" ] && [ ! -r "$outf" ]; then
+    envnote="; no envelope at $outf.json either"
+    if [ -s "$outf.json" ]; then
+      env="$outf.json"
+      envnote="; its envelope $env is beside it and rides in the comment"
+    fi
+    mc_log "$key re-review of ${head:0:8}: the review out file $outf is missing or unreadable$envnote — posting PARSE_INCOMPLETE rather than the footer alone"
+    if stubd=$(mktemp -d 2>/dev/null); then
+      stub="$stubd/review.md"; : > "$stub"
+      [ -n "$env" ] && cp "$env" "$stub.json" 2>/dev/null
+      outf="$stub"
+    fi
+  fi
+  if [ -n "$outf" ] && [ -r "$outf" ]; then
+    kept=$(rp_post "$rec" "$head" "$outf" "$url" "$body") || rc=$?
+    [ "$rc" = 0 ] || mc_log "$key re-review of ${head:0:8}: the review is persisted at ${kept:--} but the PR comment did NOT post (rc $rc)"
+    [ -n "$stubd" ] && rm -rf "$stubd"
+    return 0
+  fi
+  [ -n "$body" ] && { mc_pr_comment "$url" "$body" >/dev/null 2>&1 || true; }
+  return 0
+}
+
+# hb_approve_bind — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# hb_approve_bind <mode> <key> <slug> <proj> <num> <url> <rec> <head> <mstate>
+#                 <comment-body-or-empty> [review-out-file] [wait-review-reason]
+#   WHAT AN APPROVE OF THIS HEAD DOES, in one place. Lifted out of the done)
+#   branch below (BH-764) unchanged, because three callers now need exactly it:
+#   the detached job's APPROVE, the >12h autopilot's MERGE, and the re-apply of
+#   a verdict consumed on an earlier tick. The comment BODY belongs to the
+#   caller, since only the caller knows what was read; an EMPTY body and no
+#   review file post nothing, which is what the re-apply wants — that comment is
+#   on the PR already. With a review file the body is the FOOTER under the
+#   rendered findings (hb_post).
+#   rc 0 = a provenance hold cleared and the tick carries on classifying.
+#   rc 1 = the row was transitioned here; this tick is finished with the PR.
+hb_approve_bind() {
+  local mode="$1" key="$2" slug="$3" proj="$4" num="$5" url="$6" rec="$7" head="$8"
+  local mstate="$9" body="${10}" outf="${11:-}"
+  [ -n "$rec" ] && echo "$head" > "$rec/reviewed-sha"
+  type job_verdict_rebind >/dev/null 2>&1 && job_verdict_rebind "$url" "$head" >/dev/null 2>&1 || true

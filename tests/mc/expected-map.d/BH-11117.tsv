@@ -1,0 +1,4 @@
+# tests/mc/expected-map.d/BH-11117.tsv — BH-11117: the PR comment-list reader
+# dispatch (the issue record when bin/merge-conductor.d/bh-11117-issue-record.sh
+# is loaded); origin=lib because it is a new module function.
+queue	mc_issue_comments_read	lib

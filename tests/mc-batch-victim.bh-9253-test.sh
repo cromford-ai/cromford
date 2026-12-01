@@ -50,7 +50,7 @@ fnx() { # fnx <file> <name> — one function, verbatim
 }
 blk() { awk -v b="$2" 'index($0, "# >>> " b) {f=1; next} index($0, "# <<< " b) {exit} f' "$1"; }
 
-fnx "$DIR/bin/lib/mc/queue.sh" mc_mergify_payload_dequeue > "$T/fns.sh"
+{ fnx "$DIR/bin/lib/mc/queue.sh" mc_mergify_payload_dequeue; fnx "$DIR/bin/lib/mc/queue.sh" mc_issue_comments_read; } > "$T/fns.sh"
 fnx "$DIR/bin/lib/mc/classify.sh" mc_label_add >> "$T/fns.sh"
 grep -q '^mc_mergify_payload_dequeue()' "$T/fns.sh" && ok || bad "could not extract mc_mergify_payload_dequeue"
 grep -q '^mc_label_add()' "$T/fns.sh" && ok || bad "could not extract mc_label_add"

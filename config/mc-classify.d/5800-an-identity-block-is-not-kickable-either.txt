@@ -1,0 +1,88 @@
+      # AN IDENTITY BLOCK IS NOT KICKABLE EITHER (BH-800). A BLOCKED row is
+      # otherwise kickable — BLOCKED is not DIRTY and the base is the project's
+      # — so without this the stuck detector would close and reopen a PR whose
+      # only problem is that this token may not push to the branch.
+      if [ "${MC_IDENTITY_BLOCKED:-0}" = 1 ]; then
+        mc_log "$key stuck in WAIT_CI because this identity may not push to ${baseref:--} — a close/reopen cannot add a push permission; the ALERT is the action"; return 0; fi
+      if [ "$mg" != MERGEABLE ] || [ "$ms" = DIRTY ] || [ -z "$pbase" ] || [ "$baseref" != "$pbase" ]; then
+        mc_log "$key stuck in WAIT_CI but not kickable (mergeable=$mg mergeState=$ms base=${baseref:--}) — the alert is the action"; return 0; fi
+      if mc_attempt_has "cikick $key $head" 2>/dev/null; then
+        mc_log "$key stuck in WAIT_CI and ${head:0:8} has already had its one CI kick — nothing left to re-kick here"; return 0; fi
+      if [ "$ACTIONS" != 1 ]; then
+        mc_log "$key stuck in WAIT_CI — would kick CI on ${head:0:8} (observe mode: nothing written)"; return 0; fi
+      if mc_kick_ci "$slug" "$num" "$head"; then
+        mc_attempt_put "cikick $key $head"
+        mc_log "$key stuck in WAIT_CI past its TTL — CI re-kicked (close/reopen) on ${head:0:8}"
+      else
+        mc_log "$key stuck in WAIT_CI past its TTL and the CI kick FAILED on ${head:0:8} — the alert stands"
+      fi ;;
+    NEEDS_REBASE|REBASING)
+      mc_attempt_clear rebase "$key" "$head"
+      mc_attempt_clear mergetree "$key" "$head"
+      # The consumed-result markers go too (BH-523). Leaving `rebasedone` /
+      # `rebasefailed` behind is how the forget failed to forget: the respawned
+      # rebase finished, and rebase_consume answered "already read this head"
+      # and dropped its result, on every tick, for ever.
+      mc_attempt_clear rebasedone "$key" "$head"
+      mc_attempt_clear rebasefailed "$key" "$head"
+      # ...and the NO_REBASE said-once records with them (BH-764): the point of
+      # clearing the attempt is that the next cycle may act again, and an exit
+      # that stayed deduped would act in silence.
+      mc_attempt_clear rebasenoop-consumed "$key" "$head"
+      mc_attempt_clear rebasenoop-attempted "$key" "$head"
+      mc_attempt_clear rbjob "$key" "$head done"
+      rm -f "$(mc_rb_file "$slug" "$num" "$head")" 2>/dev/null
+      mc_log "$key stuck in $st past its TTL — forgot this head's rebase attempt, its consumed-result markers and its detached job file; the next tick re-reads the merge state and may spawn a fresh rebase on ${head:0:8}" ;;
+    BLOCKED_HUMAN|RED_TWICE)
+      if mc_resolver_owns "$why"; then
+        # IS THE LANE WE ARE HANDING TO ALREADY UNDERWATER (BH-1122)?
+        # bin/blocked-resolver.sh writes state/blocked-resolver/.saturated on the
+        # tick its SATURATED alert goes out and removes it on the first tick that
+        # ends for any other reason. While it stands, a re-hand-off buys nothing:
+        # the park is already in that lane's candidate list and the lane has more
+        # parks than rungs, so rewriting the hand-off record only resets the one
+        # timestamp anybody could have read the wait from. So the page this tick
+        # already sent (mc_stuck_check, which carries the same pointer) is the
+        # action instead. No flag and no new state: delete the marker and this is
+        # byte-for-byte the previous behaviour.
+        if mc_resolver_saturated "$key"; then
+          # A FRESH PARK IS HANDED OFF ANYWAY (BH-9467), so a new red is not
+          # muted by the old parks that fill the lane. Knob row
+          # catalog/lanes.d/merge-conductor.knobs.d/MC_SAT_FRESH_PARK_MIN.json;
+          # 1440 (24 h) is the code fallback, 0 = off.
+          fmin="${MC_SAT_FRESH_PARK_MIN:-1440}"
+          case "$fmin" in ''|*[!0-9]*)
+            [ "${_MC_SFP_BADSAID:-}" = 1 ] || { _MC_SFP_BADSAID=1; mc_log "stuck_rekick: MC_SAT_FRESH_PARK_MIN='$fmin' is not a non-negative integer — using 1440"; }
+            fmin=1440 ;;
+          esac
+          age=-1
+          case "$since" in ''|*[!0-9]*) ;; *) age=$(( $(mc_now) - 10#$since )) ;; esac
+          if [ "$((10#$fmin))" -gt 0 ] && [ "$age" -ge 0 ] && [ "$age" -lt "$((10#$fmin * 60))" ]; then
+            mc_handoff_record "$key" "$head" "$why" "$url"
+            mc_log "$key $(mc_state_display "$st" "$why") $why: still parked past its TTL on ${head:0:8} — bin/blocked-resolver.sh is SATURATED, but this park is $((age / 60))m old (< MC_SAT_FRESH_PARK_MIN=$((10#$fmin))) — handed to bin/blocked-resolver.sh again: $url"
+          else
+            mc_log "$key $(mc_state_display "$st" "$why") $why: still parked past its TTL on ${head:0:8} — bin/blocked-resolver.sh is SATURATED (see the [blocked-resolver] SATURATED line in logs/ALERTS.log); not re-handed off, its hand-off record stands: $url"
+          fi
+        else
+          mc_handoff_record "$key" "$head" "$why" "$url"
+          mc_log "$key $(mc_state_display "$st" "$why") $why: still parked past its TTL on ${head:0:8} — handed to bin/blocked-resolver.sh again (the release marker is cleared, so the park is offered fresh): $url"
+        fi
+      else
+        mc_log "$key stuck in $st ($why) past its TTL — no lane owns this reason, so the alert is the action"
+      fi ;;
+    NEEDS_HUMAN_VERDICT)
+      mc_log "$key stuck in NEEDS_HUMAN_VERDICT past its TTL — only a human verdict moves it: $why" ;;
+    WAIT_LEAD)
+      mc_log "$key stuck in WAIT_LEAD past its TTL — only a lead or human verdict on this head moves it: $why" ;;
+    WAIT_MIGRATION)
+      mc_log "$key stuck in WAIT_MIGRATION past its TTL — only the SQL applied to production (then the gate re-run) moves it: $why" ;;
+    QUEUED)
+      mc_vs_ttl_republish "$key" "$st" "$slug" "$num" "$url" "$head" "${13:-}" "${14:-}" "${15:-}" ;;
+    READY)
+      mc_ready_rekick "$key" "$slug" "$num" "$url" "$head" ;;
+    *)
+      mc_log "$key stuck in $st past its TTL — no deterministic re-kick for this state; the alert is the action" ;;
+  esac
+  return 0
+}
+

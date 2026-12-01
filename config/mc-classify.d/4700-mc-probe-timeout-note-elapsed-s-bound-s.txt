@@ -1,0 +1,63 @@
+# mc_probe_timeout_note <elapsed s> <bound s> — pr_body_read's cut read, in the
+# worker of $KEY on $HEAD: mark the worker locked for fan-in, then ONE
+# LOCK_PROBE_TIMEOUT line, then a probe-timeout ready-why note on a READY row
+# (the same handling a held PR lock gets). Bound 0 = the read was not sent.
+# No alert, no Sentry. Always rc 0.
+mc_probe_timeout_note() {
+  local e="${1:-0}" b="${2:-0}" bs why
+  why="the PR body read did not answer; treated as locked, the next tick probes it again"
+  bs="bound=${b}s"; [ "$b" = 0 ] && bs="bound=0s (no worker time left)"
+  declare -F mc_fanin_mark_locked >/dev/null && mc_fanin_mark_locked
+  declare -F mc_log >/dev/null && mc_log "${KEY:-?} LOCK_PROBE_TIMEOUT step=lock-probe call=pr-body-read elapsed=${e}s $bs: $why"
+  [ -n "${KEY:-}" ] && [ -n "${HEAD:-}" ] && declare -F mc_row_field >/dev/null \
+    && [ "$(mc_row_field "$KEY" 2 2>/dev/null)" = READY ] && mc_ready_why "$KEY" "$HEAD" probe-timeout "$why" logged
+  return 0
+}
+
+# ticket_open — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# ticket_open <project> <slug> <record-or-empty> <branch> — rc 0 when the
+# issue a closed-unmerged PR was built for is still open. Issue-driven projects
+# only (board prefix "-"); a board project's status is a thread-level judgement
+# the triage prompt makes, so it is not decided here. The number is derived the
+# way run-build/merge-sweep derive it (mc_issue_of: build KEY, then branch).
+ticket_open() {
+  local project="$1" slug="$2" rec="$3" br="$4" n st rc
+  [ "$("$H/bin/fleet-conf.sh" "$project" board_prefix 2>/dev/null)" = "-" ] || return 1
+  n=$(mc_issue_of "$rec" "$br"); [ -n "$n" ] || return 1
+  # rc 75 is NOT "the issue is closed". It is "we could not ask", and the answer
+  # this function owes on that is the same rc 1 a closed issue gets — skip the
+  # close-out this tick — but it says so out loud, because a close-out silently
+  # skipped every tick for an hour looks exactly like one that was never owed.
+  # A 44 is a different sentence and gets its own line: an issue that is not
+  # there is closed-equivalent for this decision, and it is still worth knowing
+  # that the number we derived does not name an issue on that repo.
+  # BH-1485: the `_var` variant, so the UNKNOWN line below names the real
+  # status instead of whatever this shell last saw (000 until something else
+  # had read uncaptured).
+  rc=0; st=""
+  gh_rest_issue_state_var st "$slug" "$n" || rc=$?
+  if [ "$rc" = 44 ]; then
+    mc_log "$slug#$n ticket_open ABSENT (HTTP 404) — no issue to close, close-out skipped this tick"
+    return 1
+  fi
+  if [ "$rc" != 0 ]; then
+    mc_log "$slug#$n ticket_open UNKNOWN (HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON}) — close-out skipped this tick"
+    return 1
+  fi
+  [ "$st" = open ]
+}
+
+# hb_model_label — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.
+# >>> rereview helpers (tests/review-record-integrity-test.sh section 1 sources these)
+# hb_model_label <review-out-file> — the model that WROTE this review, for the
+#   footer: the first line of <out>.model, which bin/agent-call.sh writes from
+#   the model the lane actually served. It used to be the literal "(Fable)", and
+#   #1577's re-review said "Fable" about an Opus 5.5 read (BH-1625). No
+#   file, or nothing name-shaped in it, says so rather than naming a model.
+hb_model_label() {
+  local m=""
+  [ -n "${1:-}" ] && [ -r "$1.model" ] && m=$(head -1 "$1.model" 2>/dev/null | tr -cd 'A-Za-z0-9._:/@+-' | head -c 120)
+  [ -n "$m" ] || m="model unrecorded"
+  printf '%s' "$m"
+}
+
