@@ -29,6 +29,7 @@
 #   bash tests/runner-fastfail.bh-3224-test.sh     exit 0 = all pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -120,7 +121,7 @@ cat > "$A/fakebin/grok" <<'EOF'
 echo grok >> "$ORDER_SINK"
 case "${GROK_MODE:-ok}" in
   fail) exit 1 ;;
-  slow) sleep 2; exit 1 ;;  # determinism: ok the stub IS the slow vendor under test; elapsed >= 2 s holds under any load
+  slow) "$WF_HOLD" 2; exit 1 ;;  # determinism: ok the stub IS the slow vendor under test; elapsed >= 2 s holds under any load
   kill) kill -TERM $$ ;;
 esac
 echo "grok answered"

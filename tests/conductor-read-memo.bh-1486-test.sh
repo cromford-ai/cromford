@@ -35,6 +35,7 @@
 # Run from anywhere: tests/conductor-read-memo.bh-1486-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 # TEST-CHANGE (BH-1585): the open-PR list is REST now (a page plus per-PR reads);
 # this bridge answers those reads from the GraphQL list this stub describes.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
@@ -114,7 +115,7 @@ case "\$*" in
   *"-f head=example-org:"*)
     if [ -f "$T/slow-parent" ] && [ ! -f "$T/slow-parent-seen" ]; then
       : > "$T/slow-parent-seen"
-      sleep 22   # determinism: ok the 20 s flock timeout in stack_parent_memo IS the subject of section A3 — this sleep holds the lock PAST that deadline on purpose, and it is the first read only (the marker above), so the tick is bounded by this one 22 s read and nothing waits on a condition
+      "$WF_HOLD" 22   # determinism: ok the 20 s flock timeout in stack_parent_memo IS the subject of section A3 — this sleep holds the lock PAST that deadline on purpose, and it is the first read only (the marker above), so the tick is bounded by this one 22 s read and nothing waits on a condition
     fi
     case "\$(cat "$T/parent-mode" 2>/dev/null)" in
       403) restpr --raw 403 '{"message":"forbidden"}' ;;

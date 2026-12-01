@@ -8,6 +8,7 @@
 #      a young one (Linux with /proc only; skipped elsewhere).
 set -u
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -45,9 +46,9 @@ done
 if true; then
   UPT=100000
   printf '%s.00 0.00\n' "$UPT" > "$T/uptime"
-  sleep 300 & OLD=$!
-  sleep 300 & YOUNG=$!
-  sleep 300 & BOOT=$!
+  wf_hold 300 & OLD=$!
+  wf_hold 300 & YOUNG=$!
+  wf_hold 300 & BOOT=$!
   mkdir -p "$T/fakebin"
   cat > "$T/fakebin/ps" <<FAKE
 #!/bin/bash
@@ -74,7 +75,7 @@ FAKE
   kill -0 "$BOOT" 2>/dev/null && ok || bad "3c the boot-time bus was killed"
   grep -q '^dbus-orphan-reap: killed 1 .*kept 1 boot-time' <<<"$OUT" && ok || bad "3c summary line: '$OUT'"
   # 3d: an out-of-range value falls back to the default (min 300).
-  sleep 300 & OLD2=$!
+  wf_hold 300 & OLD2=$!
   sed "s/^echo \"$OLD /echo \"$OLD2 /" "$T/fakebin/ps" > "$T/ps.new" && cat "$T/ps.new" > "$T/fakebin/ps"
   OUT=$(reap DBUS_REAP_MIN_AGE_S=5); sleep 0.3
   kill -0 "$YOUNG" 2>/dev/null && ok || bad "3d MIN_AGE=5 was obeyed (below min 300): YOUNG killed"

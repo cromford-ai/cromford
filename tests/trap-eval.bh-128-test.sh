@@ -16,6 +16,7 @@
 #       + the real run's argv     R15 env-scrubbed
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -128,7 +129,7 @@ reset; env HARNESS="$T/h" BOX_NAME=box-hub TRAP_EVAL_FIXTURES="$FX" TRAP_EVAL_AG
 
 # ---- R6: a held lock is a skip, never a wait
 reset; mkdir -p "$T/h/locks"
-flock -n "$T/h/locks/trap-eval.lock" -c "touch '$T/held'; sleep 30" & LOCKPID=$!
+flock -n "$T/h/locks/trap-eval.lock" -c "touch '$T/held'; \"$WF_HOLD\" 30" & LOCKPID=$!
 for _ in $(seq 50); do [ -e "$T/held" ] && break; sleep 0.1; done
 t0=$(date +%s); run --model m; t1=$(date +%s)
 [ "$RC" -eq 2 ] && [ "$(lines "$T/e")" = 1 ] && grep -q 'lock' "$T/e" && ok || bad "R6 held lock rc=$RC err=$(cat "$T/e")"

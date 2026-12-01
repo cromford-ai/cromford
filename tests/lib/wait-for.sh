@@ -15,6 +15,26 @@
 #   clear_boundary <period_s> <margin_s>   if a UTC period boundary (60 minute,
 #                                          3600 hour, 86400 day) is under margin_s
 #                                          away, sleep past it first
+#   wait_until_epoch <epoch> [timeout_s]   until `date +%s` is past epoch (wall time
+#                                          must pass); default timeout epoch-now+5
+#
+# Not a wait (BH-10689). tests/fixed-sleep-guard.bh-10689-test.sh refuses a
+# `sleep` with a literal over 1 s in tests/*.sh. These are the only other forms:
+#   wf_hold [-a <argv0>] <seconds>         a process that must stay alive: a lock
+#                                          holder, a liveness fixture, a hung stub.
+#                                          It execs (comm stays `sleep`, so
+#                                          wait_holder works): use it only as the
+#                                          last command of a subshell or a
+#                                          background job, never in the suite's
+#                                          own shell
+#   wf_stall <seconds>                     a deliberate slow step in a stub, where a
+#                                          timeout, deadline or reaper is the
+#                                          subject; it returns
+#   "$WF_HOLD" [-a <argv0>] <seconds>      tests/lib/wf-hold, exported on source, for
+#                                          a stub script, an eval string or a cron
+#                                          payload that cannot call a function. In
+#                                          the foreground it is wf_stall; after
+#                                          exec it is wf_hold
 #
 # Source it with a same-line handler:  . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 wait_for() {
@@ -62,3 +82,37 @@ clear_boundary() {
   if [ "$left" -le "$m" ]; then sleep $(( left + 1 )); fi
   return 0
 }
+# Wall time must pass: the code under test compares a stamp with the clock, or
+# the assertion is that nothing happens in a window. Its own loop, not wait_for:
+# a few suites define a wait_for of their own after they source this file.
+# With the default timeout (epoch-now+5) rc 1 cannot happen short of the wall
+# clock stepping back: the loop sleeps at least that long, so the clock is past
+# the epoch by then. That is why call sites with no timeout argument do not
+# check the rc; a caller that passes its own timeout must check it.
+wait_until_epoch() {
+  local e="$1" t="${2:-}" i n
+  [[ "$e" =~ ^[0-9]+$ ]] || { echo "wait-for: wait_until_epoch: bad epoch [$e]" >&2; return 2; }
+  [ -n "$t" ] || t=$(( e - $(date +%s) + 5 ))
+  [[ "$t" =~ ^[0-9]+$ ]] && [ "$t" -ge 1 ] || t=1
+  n=$(( t * 10 ))
+  for (( i = 0; i < n; i++ )); do
+    [ "$(date +%s)" -gt "$e" ] && return 0
+    sleep 0.1
+  done
+  [ "$(date +%s)" -gt "$e" ] && return 0
+  echo "wait-for: timed out after ${t}s: wait_until_epoch $e" >&2
+  return 1
+}
+WF_HOLD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wf-hold"
+export WF_HOLD
+# In the suite's own shell (BASHPID = $$) the exec would replace the suite and
+# end it silently with no verdict: refuse there, rc 2 and a stderr line. A
+# subshell or a background job (`wf_hold N &`) has its own BASHPID.
+wf_hold() {
+  if [ "${BASHPID:-}" = "$$" ]; then
+    echo "wait-for: wf_hold in the suite's own shell would exec over it; run it in ( ... ) or with &" >&2
+    return 2
+  fi
+  exec "$WF_HOLD" "$@"
+}
+wf_stall() { "$WF_HOLD" "$@"; }

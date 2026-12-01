@@ -32,6 +32,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/connection-probe.bh-7924-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "jq missing — skipping"; exit 0; }
 PASS=0; FAIL=0
@@ -129,7 +130,7 @@ case "$url" in
       401) reply 401 "{\"errors\":[{\"message\":\"Authentication failed for key $auth; also see $CP_STRAY and the long tail of this vendor message that runs on and on past any sane cap\"}]}" ;;
       401f) reply 401 "$(cat "$S/linear-body")" ;;
       429) reply 429 '{"error":"too many requests"}' ;;
-      slow) sleep 8; reply 200 '{"data":{"viewer":{"id":"u-fixture"}}}' ;;   # determinism: ok a vendor stub that answers late on purpose; P7 asserts the probe's timeout (5 s) fires first
+      slow) "$WF_HOLD" 8; reply 200 '{"data":{"viewer":{"id":"u-fixture"}}}' ;;   # determinism: ok a vendor stub that answers late on purpose; P7 asserts the probe's timeout (5 s) fires first
     esac
     [ "$auth" = "$CP_LKEY" ] || reply 401 '{"errors":[{"message":"bad key"}]}'
     reply 200 '{"data":{"viewer":{"id":"u-fixture"}}}' ;;

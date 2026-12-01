@@ -24,6 +24,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$DIR/tests/lib/lane-run-lease.bh-6125.mjs"
 PASS=0; FAIL=0
@@ -90,7 +91,7 @@ nbeats() { grep -c "^POST /api/lane-runs/$1/heartbeat $2\$" "$T/srv.log"; }
 # group <name> — a process group like the worker's run: setsid in place from
 # this non-interactive shell, so $! is the group id. Its child pid lands in
 # $T/<name>.child.
-group() { setsid bash -c "sleep 60 & echo \$! > '$T/$1.child'; wait" < /dev/null > /dev/null 2>&1 & GPID=$!; BG+=("$GPID")
+group() { setsid bash -c "\"$WF_HOLD\" 60 & echo \$! > '$T/$1.child'; wait" < /dev/null > /dev/null 2>&1 & GPID=$!; BG+=("$GPID")
   WAITFOR "[ -s '$T/$1.child' ]" || bad "setup: group $1 did not start"; GCHILD=$(cat "$T/$1.child"); }
 # The lib in a subshell with the jobs client, as lane-run-worker.sh sources it.
 LIBS=". '$H/bin/jobs-client.sh' && . '$H/bin/lib/lane-run-heartbeat.sh'"
@@ -110,7 +111,7 @@ grep -q beats-ok "$T/h1.out" && ok "H1 two heartbeats answered 200 within 4 s" |
 grep -q 'stop-rc=0' "$T/h1.out" && ! alive "$(cat "$T/h1.loop")" && ok "H1 lrh_stop rc 0 and the loop pid is gone" || bad "H1 stop: $(cat "$T/h1.out")"
 grep -q 'lost-rc=1' "$T/h1.out" && ok "H1 lrh_lost rc 1" || bad "H1 lost: $(cat "$T/h1.out")"
 alive "$GPID" && alive "$GCHILD" && ok "H1 the run is not touched" || bad "H1 the run died"
-N=$(nbeats "$ID1" 200); sleep 1.5
+N=$(nbeats "$ID1" 200); wait_until_epoch $(( $(date +%s) + 2 ))
 [ "$(nbeats "$ID1" 200)" = "$N" ] && ok "H1 no beat after lrh_stop" || bad "H1 beats went on"
 kill -- "-$GPID" 2>/dev/null
 
@@ -165,12 +166,12 @@ done
 # ============================================================================
 echo "H5: a loop whose worker is gone stops beating"
 ID5=$(enqueue h5 0); [ "$(claim_as wa)" = "$ID5" ] || bad "H5 setup claim"
-bash -c "$LIBS; MACHINE=wa; lrh_start $ID5 999999; echo \$LRH_PID > '$T/h5.loop'; sleep 60" < /dev/null > /dev/null 2> "$T/h5.err" &
+bash -c "$LIBS; MACHINE=wa; lrh_start $ID5 999999; echo \$LRH_PID > '$T/h5.loop'; \"$WF_HOLD\" 60" < /dev/null > /dev/null 2> "$T/h5.err" &
 W5=$!; BG+=("$W5")
 WAITFOR "[ \$(nbeats $ID5 200) -ge 1 ]" 40 || bad "H5 the loop never beat"
 kill -KILL "$W5" 2>/dev/null; wait "$W5" 2>/dev/null
 WAITFOR "! alive \$(cat '$T/h5.loop')" 30 && ok "H5 the loop exits within 3 s of its worker" || bad "H5 the loop outlived its worker"
-N=$(nbeats "$ID5" 200); sleep 1.5
+N=$(nbeats "$ID5" 200); wait_until_epoch $(( $(date +%s) + 2 ))
 [ "$(nbeats "$ID5" 200)" = "$N" ] && ok "H5 no beat after the worker is gone" || bad "H5 beats went on"
 
 # ============================================================================

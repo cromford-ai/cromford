@@ -45,6 +45,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/archie-fm-tracer.bh-4583-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "archie-fm-tracer: jq is required"; exit 1; }
 command -v flock >/dev/null 2>&1 || { echo "archie-fm-tracer: flock is required"; exit 1; }
@@ -459,7 +460,7 @@ printf '1\thttps://github.com/acme/fixt/pull/1\tticket/bh-9001\t%s\tmain\t0\t%s\
 tick
 check "AT5 a conductor stack-follow record: no row" 'nothing_written && grep -q "owes this child a stack-follow" "$H/logs/archie-fm.log"'
 world clean; mkdir -p "$H/locks"
-flock "$H/locks/merge-conductor-fixt-2.lock" sleep 30 >/dev/null 2>&1 & LKP=$!
+flock "$H/locks/merge-conductor-fixt-2.lock" "$WF_HOLD" 30 >/dev/null 2>&1 & LKP=$!
 for _ in $(seq 1 50); do flock -n "$H/locks/merge-conductor-fixt-2.lock" true || break; sleep 0.1; done
 T0=$SECONDS
 tick

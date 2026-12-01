@@ -17,6 +17,7 @@
 # Run from anywhere: tests/fly-pool-tick-slow-project.bh-7491-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -108,7 +109,7 @@ cleanup_slow
 
 # ══ 5. BOUND OFF (0) keeps the old contract: wait for every tick ═════════════
 rm -f "$S/release" "$S/done.slow" "$S/done.fast"
-( sleep 3; : > "$S/release" ) &
+( wf_stall 3; : > "$S/release" ) &
 REL=$!
 START=$(date +%s); wrapper POOL_TICK_WAIT_S=0; EL=$(( $(date +%s) - START ))
 wait "$REL" 2>/dev/null

@@ -24,6 +24,7 @@
 # Run from anywhere: tests/merge-conductor-shard-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -52,7 +53,7 @@ hold_lock() {
   # (it did, about two runs in five). >/dev/null matters too — the holder would
   # otherwise inherit this command substitution's pipe and $( ) would not return
   # until it exited.
-  ( exec 9>"$1"; flock -w 5 9 || exit 1; exec sleep 20 ) >/dev/null 2>&1 &
+  ( exec 9>"$1"; flock -w 5 9 || exit 1; wf_hold 20 ) >/dev/null 2>&1 &
   echo $!
 }
 # wait_for <shell-condition> — poll until it holds, up to 5s. Not a sleep-and-hope:
@@ -156,7 +157,7 @@ NEST=$(mc_merge_locked demo-os mc_git_locked demo-os echo nested); RC=$?
 #    a future lane that forgets `9>&-` fails here rather than on the fleet.
 # ============================================================================
 L40=$(mc_pr_lock demo-os 40)
-( exec 9>"$L40"; flock -n 9 || exit 1; setsid sleep 20 >/dev/null 2>&1 & echo $! > "$T/leaky.pid" ) &
+( exec 9>"$L40"; flock -n 9 || exit 1; setsid "$WF_HOLD" 20 >/dev/null 2>&1 & echo $! > "$T/leaky.pid" ) &
 wait $! 2>/dev/null
 wait_for '[ -s "$T/leaky.pid" ]' || bad "the leaky child never started"
 held "$L40" && ok || bad "a child that inherits fd 9 must keep the lock after its parent exits — if this fails the trap is no longer real and the 9>&- test below proves nothing"
@@ -164,7 +165,7 @@ kill "$(cat "$T/leaky.pid")" 2>/dev/null
 wait_for '! held "$L40"' >/dev/null
 
 L41=$(mc_pr_lock demo-os 41)
-( exec 9>"$L41"; flock -n 9 || exit 1; setsid sleep 20 >/dev/null 2>&1 9>&- & echo $! > "$T/clean.pid" ) &
+( exec 9>"$L41"; flock -n 9 || exit 1; setsid "$WF_HOLD" 20 >/dev/null 2>&1 9>&- & echo $! > "$T/clean.pid" ) &
 wait $! 2>/dev/null
 wait_for '[ -s "$T/clean.pid" ]' || bad "the clean child never started"
 wait_for '! held "$L41"' \

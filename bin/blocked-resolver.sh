@@ -1644,7 +1644,7 @@ br_from_conductor() {
           fi ;;
         contested*) continue ;;
         hotfix-migration-hold*) br_unmapped "$key" "$why" "$url" skip "the production-DB migration gate (no agent path: no box holds prod DB credentials)"; continue ;;
-        *) br_unmapped "$key" "$why" "$url" unmapped; continue ;;
+        *) declare -F br_dar_conductor_skip >/dev/null && br_dar_conductor_skip "$key" "$why" "$url" || br_unmapped "$key" "$why" "$url" unmapped; continue ;;
       esac
     fi
     # DEDUPE BY (slug, num, head), the way every br_* source dedupes: one
@@ -2898,20 +2898,16 @@ br_pr_ref() {
 #   rc 0   there is nothing to close (no url, a PR GitHub says is absent, one
 #          that is already closed or merged), or the PR was closed AND a fresh
 #          read confirmed it.
-#   rc 3   REFUSED (BH-4664): a positive read says an outsider wrote this PR
-#          (harness_pr_author_match says it is not ours). Nothing is commented
-#          or closed; the caller parks the row for the author and records
-#          nothing. An author read that answered with no login is NOT an
-#          outsider and keeps the path below; one that FAILED is rc 75.
+#   rc 3   REFUSED: an outsider's PR (BH-4664) or a person's PR (BH-9052,
+#          brpp_close_belt). Nothing is commented or closed; the caller parks
+#          the row and records nothing. A read with no login keeps the path below.
 #   rc 75  GitHub did not answer — the state read, the author read, the comment
 #          or the PATCH. The PR is left EXACTLY as it is, the caller defers its
 #          whole rung and the park is re-offered next tick.
 #
-# THE EMPTY ANSWER WAS THE BUG (#768/#783). This used to ask `gh pr view --json
-# state` and compare the answer to OPEN: under a GraphQL rate limit that read
-# came back EMPTY, "not OPEN" meant "nothing to close", and rc 0 told
-# br_rebuild_fresh and br_abandon to carry on — enqueueing a duplicate build and
-# stamping ABANDONED over PRs that were open the whole time.
+# THE EMPTY ANSWER WAS THE BUG (#768/#783): a rate-limited state read came back
+# EMPTY, read as "nothing to close", and rc 0 let the callers enqueue a duplicate
+# build and stamp ABANDONED over PRs that were open the whole time.
 br_close_pr() {
   local url="${1:--}" why="${2:-}" slug num st rc login
   [ -n "$url" ] && [ "$url" != "-" ] || return 0
@@ -2934,6 +2930,7 @@ br_close_pr() {
       say "refused: $url is an external author's PR — never closed by this lane"
       return 3
     fi
+    command -v brpp_close_belt >/dev/null 2>&1 && { brpp_close_belt "$url" "$login" || return $?; }  # BH-9052
   fi
   # THE COMMENT FIRST. A PR closed with no reason on it is the worse failure; a
   # comment that lands before a PATCH that does not is repeated next tick.
@@ -4392,6 +4389,7 @@ br_rebuild_fresh() {
       return 0
     fi
   fi
+  command -v brpp_stop >/dev/null 2>&1 && brpp_stop "$p" "$ck" "$reason" "$url" "$rec" "$tkey" "the ladder reached its rebuild-fresh rung" && return 3  # BH-9052
   # DID A HUMAN SAY NO? Asked BEFORE the cap check on purpose: a held ticket
   # gets neither a close nor an ABANDONED alert on the tick its ladder happens
   # to run out.
@@ -6972,6 +6970,7 @@ br_abandon() { # br_abandon <project> <rkey> <reason> <pr-url> <record> <why> <t
     fi
   fi
   if command -v prh_close_gate >/dev/null 2>&1; then prh_close_gate "$p" "$rkey" "$reason" "$url" "$tkey" || return $?; fi; if command -v zr_close_gate >/dev/null 2>&1; then zr_close_gate "$p" "$rkey" "$reason" "$url" || return $?; fi; if command -v br_head_gate >/dev/null 2>&1; then br_head_gate "$p" "$rkey" "$reason" "$url" || return $?; fi
+  command -v brpp_stop >/dev/null 2>&1 && brpp_stop "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$why" && return 3  # BH-9052
   if [ "$OBSERVE" = 1 ]; then say "$p/$rkey [$reason]: WOULD abandon ($why) — observe mode"; return 0; fi
   # THE CLOSE COMES BEFORE THE STAMP (#783). A terminal recorded over a PR this
   # lane could not close is the worst of both: the ticket reads ABANDONED, the
@@ -7260,7 +7259,7 @@ br_one() {
      && br_opt_unchanged_skip "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$src"; then
     br_reset_token; return 3
   fi
-  if command -v prh_gate >/dev/null 2>&1 && ! prh_gate "$p" "$rkey" "$reason" "$url" "$tkey"; then br_reset_token; return 3; fi
+  if command -v prh_gate >/dev/null 2>&1 && ! prh_gate "$p" "$rkey" "$reason" "$url" "$tkey" || (declare -F br_dar_skip >/dev/null && br_dar_skip "$p" "$rkey" "$reason" "$url"); then br_reset_token; return 3; fi
   # THE RECORD LIVES ON THE TICKET (br_cap_key): a rebuild makes a new PR, so a
   # cap read off the number restarts on every rung. Read AFTER the derivation
   # above. THE TERMINAL AND THE LADDER ARE THE PR'S (BH-8339): bpr_scope gives

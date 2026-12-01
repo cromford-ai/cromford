@@ -23,6 +23,7 @@
 # Run from anywhere: tests/triage-lock-inherit-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" 2>/dev/null || { T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; }
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -121,7 +122,7 @@ cat > "$H/bin/run-build.sh" <<'STUB'
 printf 'role=build pid=%s fd8=%s fd9=%s\n' "$$" \
   "$(readlink /proc/self/fd/8 2>/dev/null || echo closed)" \
   "$(readlink /proc/self/fd/9 2>/dev/null || echo closed)" >> "${FD_SINK:?}"
-exec -a fake-run-build sleep 30
+exec "$WF_HOLD" -a fake-run-build 30
 STUB
 chmod +x "$H/bin/run-build.sh"
 
@@ -267,7 +268,7 @@ wait_free "$H/locks/$P.lock" || true
 
 # ---------- 3. a foreign holder is NAMED and raises one alert ----------------
 reset "RUN board-changed" "$DIFF1"
-( exec 9>"$H/locks/$P.lock"; flock 9; exec sleep 30 ) &
+( exec 9>"$H/locks/$P.lock"; flock 9; wf_hold 30 ) &
 FOREIGN=$!
 wait_held "$H/locks/$P.lock" || bad "the fixture holder did not take locks/$P.lock"
 run env TRIAGE_SHARDS=0
@@ -287,7 +288,7 @@ grep -q "pid=$FOREIGN" "$ALERT_SINK" \
 # real tick this assertion depends on.
 kill "$FOREIGN" 2>/dev/null; wait "$FOREIGN" 2>/dev/null
 wait_free "$H/locks/$P.lock" || bad "the foreign holder did not release the lock when killed"
-( exec 9>"$H/locks/$P.lock"; flock 9; exec -a run-triage.sh sleep 30 ) &
+( exec 9>"$H/locks/$P.lock"; flock 9; wf_hold -a run-triage.sh 30 ) &
 ROUTINE=$!
 wait_held "$H/locks/$P.lock" || bad "the routine holder did not take locks/$P.lock"
 A4=$(nalerts)

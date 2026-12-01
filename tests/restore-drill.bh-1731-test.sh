@@ -14,6 +14,7 @@
 # Run from anywhere: tests/restore-drill.bh-1731-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -38,7 +39,7 @@ drill_on_box() {
     fail)     DRILL_VERDICT=FAIL; DRILL_DETAIL="smoke failed";  DRILL_RPO_S="";   return 1 ;;
     fail-rc0) DRILL_VERDICT=FAIL; DRILL_DETAIL="rc0 but fail";  DRILL_RPO_S="";   return 0 ;;
     ok-rc1)   DRILL_VERDICT=OK;   DRILL_DETAIL="";              DRILL_RPO_S=5;    return 1 ;;
-    sleep)    sleep 3; DRILL_VERDICT=OK; DRILL_DETAIL="slept"; DRILL_RPO_S=1; return 0 ;;  # determinism: ok the C5 SIGTERM target: the test kills this step mid-sleep, so the duration only has to outlast the signal
+    sleep)    "$WF_HOLD" 3; DRILL_VERDICT=OK; DRILL_DETAIL="slept"; DRILL_RPO_S=1; return 0 ;;  # determinism: ok the C5 SIGTERM target: the test kills this step mid-sleep, so the duration only has to outlast the signal
   esac
 }
 EOF

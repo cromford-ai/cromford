@@ -255,7 +255,7 @@ done
 
 # ── L2 locked ────────────────────────────────────────────────────────────
 reset
-( exec 9>"$H/locks/standby-verify.lock"; flock 9; exec sleep 5 ) &
+( exec 9>"$H/locks/standby-verify.lock"; flock 9; wf_hold 5 ) &
 LP=$!
 wait_holder "$LP"
 sv; RC=$?

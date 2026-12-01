@@ -22,6 +22,7 @@
 # Run from anywhere: tests/triage-starve-inapp.bh-9113-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -160,7 +161,7 @@ newp a2g; echo '[{"number":412,"head":{"ref":"ticket/TK-624"},"title":"TK-624: f
 listed; decl A2g "declined: owned:pr-412"
 newp a2h; listed; export STUB_GATE="BLOCKED dependencies TK-12"; decl A2h "declined: held:dependencies TK-12"; unset STUB_GATE
 newp a2i; listed
-flock "$H/locks/build-key-$P-TK-624.lock" sleep 30 &
+flock "$H/locks/build-key-$P-TK-624.lock" "$WF_HOLD" 30 &
 HOLDER=$!
 for _ in $(seq 1 50); do flock -n "$H/locks/build-key-$P-TK-624.lock" true 2>/dev/null || break; sleep 0.1; done
 decl A2i "declined: owned:building"

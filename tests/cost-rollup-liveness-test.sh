@@ -72,7 +72,7 @@ runlock
 grep -q REACHED_END "$T/lockout.txt" && ok || bad "an unheld lock must let the run through: $(cat "$T/lockerr.txt")"
 
 # 2b. held by someone else: exit, do not wait, and say who
-flock -x "$T/locks/cost-rollup.lock" -c 'sleep 60' &  # determinism: ok the holder doubles as the 60s hang guard, killed below
+flock -x "$T/locks/cost-rollup.lock" -c '"$WF_HOLD" 60' &  # determinism: ok the holder doubles as the 60s hang guard, killed below
 HOLDER=$!; wait_holder "$HOLDER"
 printf '%s %s\n' 4242 '2026-09-15T09:50:00Z' > "$T/locks/cost-rollup.running"
 : > "$T/logs/agent-rules.log"; : > "$T/logs/ALERTS.log"

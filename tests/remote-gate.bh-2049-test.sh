@@ -29,6 +29,7 @@
 # Run from anywhere: tests/remote-gate.bh-2049-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 GATE="$DIR/bin/remote-gate.sh"
 PASS=0; FAIL=0
@@ -80,12 +81,12 @@ case "$1 ${2:-}" in
     p="$2"
     if [ -f "$FIX/hang" ]; then
       # a helper flyctl started, then the issue never answers
-      sleep 120 </dev/null >/dev/null 2>&1 &   # determinism: ok a helper that outlives flyctl is the defect under test
+      "$WF_HOLD" 120 </dev/null >/dev/null 2>&1 &   # determinism: ok a helper that outlives flyctl is the defect under test
       echo $! >> "$FIX/helper-pids"
       echo $$ >> "$FIX/hang-pids"
-      exec sleep 120                           # determinism: ok a stub that never answers
+      exec "$WF_HOLD" 120                           # determinism: ok a stub that never answers
     fi
-    [ -f "$FIX/slow" ] && sleep 2              # determinism: ok a slow issuer is what makes gates overlap
+    [ -f "$FIX/slow" ] && "$WF_HOLD" 2              # determinism: ok a slow issuer is what makes gates overlap
     printf 'key-%s\n' "$$" > "$p"
     [ -f "$FIX/slow" ] && sleep 1              # determinism: ok widen the key-then-cert window
     printf 'cert-%s\n' "$$" > "$p-cert.pub"
@@ -145,7 +146,7 @@ seed_cert() { # seed_cert <minutes left, signed>
 issues() { [ -f "$FIX/fly-calls" ] || { echo 0; return; }; grep -c '^ssh issue' "$FIX/fly-calls"; }
 # hold_lock <owner epoch offset in s> — a live holder of the mkdir lock
 hold_lock() {
-  sleep 60 & HOLDERS+=($!)                     # determinism: ok a live lock holder
+  wf_hold 60 & HOLDERS+=($!)                     # determinism: ok a live lock holder
   mkdir "$LOCKD"
   echo "$! $(( $(date +%s) + $1 ))" > "$LOCKD/owner"   # determinism: ok the owner stamp is relative to now by definition
 }
@@ -235,7 +236,7 @@ no_tomb && ok || bad "R2 a reclaim tomb was left: $(ls -d "$T"/key.issue.lock.d.
 reset2049; seed_cert +60
 sleep 0 & dead=$!; wait "$dead"
 mkdir "$LOCKD"; echo "$dead $(date +%s)" > "$LOCKD/owner"   # determinism: ok a fresh stamp, so only the dead pid makes it stale
-sleep 60 & HOLDERS+=($!)                                      # determinism: ok a live lock holder
+wf_hold 60 & HOLDERS+=($!)                                      # determinism: ok a live lock holder
 live="$! $(date +%s)"                                         # determinism: ok the owner stamp is relative to now by definition
 echo "$live" > "$FIX/live-owner"; : > "$FIX/race-live"
 run

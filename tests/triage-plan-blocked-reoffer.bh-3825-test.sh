@@ -26,6 +26,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/triage-plan-blocked-reoffer.bh-3825-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -360,7 +361,7 @@ world; printf '%s\n' "${DECLINE/$(stamp "$DEC_AT")/$(stamp "$((R_AT - 60))")}" >
 world; rm -f "$PB/COMMENTED"; touch -d "@$R_AT" "$PB"; none "no COMMENTED"
 world
 LK="$H/locks/build-key-$P-TK-2186.lock"
-( exec 7>"$LK"; flock -n 7 && exec sleep 30 ) & HOLDER=$!
+( exec 7>"$LK"; flock -n 7 && wf_hold 30 ) & HOLDER=$!
 for _ in $(seq 1 50); do ( flock -n 7 ) 7>"$LK" 2>/dev/null || break; sleep 0.1; done
 none "build-key lock held"
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null

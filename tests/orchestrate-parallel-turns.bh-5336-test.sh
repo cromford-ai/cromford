@@ -21,6 +21,7 @@
 # Run from anywhere: tests/orchestrate-parallel-turns.bh-5336-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -335,9 +336,9 @@ p6() {
   local c="$1" t0 t1 pid i
   STALE=5 DEDUPE=0 spawn "$c" 301 "restart the project-3 box"
   waitf "$c/start-301" 50
-  sleep 1.2
+  wait_until_epoch $(( $(date +%s) + 2 ))
   pid=$(cat "$c/pid-301"); kill -9 "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-  sleep 1.2
+  wait_until_epoch $(( $(date +%s) + 2 ))
   cp "$c/curl.log" "$c/curl.before" 2>/dev/null; cp "$c/beats.jsonl" "$c/beats.before" 2>/dev/null || : > "$c/beats.before"
   t0=$(now_ms)
   STALE=5 DEDUPE=0 spawn "$c" 301 "restart the project-3 box"
@@ -348,7 +349,7 @@ p6() {
   t1=$(now_ms); echo $(( t1 - t0 )) > "$c/rerun-ms"
   calls_of "$c" 301 > "$c/calls-after-rerun"
   # P6b: the stub ends; with nothing left in the group the claim goes stale.
-  release "$c" 301; sleep 1.5
+  release "$c" 301; wait_until_epoch $(( $(date +%s) + 2 ))
   cp "$c/orc/state/turns/c301.json" "$c/claim-after-stub" 2>/dev/null
   # Bounded wait for the claim to age past ORC_TURN_STALE_S=5 (up to 12 s).
   ( export HARNESS="$c" ORC="$c/orc" ORC_TURN_STALE_S=5; . "$c/bin/lib/orc-turns.sh" 2>/dev/null || exit 2

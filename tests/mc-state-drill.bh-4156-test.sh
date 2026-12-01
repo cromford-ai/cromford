@@ -23,6 +23,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-state-drill.bh-4156-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/fake-jobs-attempts.bh-4156.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -184,7 +185,7 @@ case " $STUB " in *" heartbeat "*) curl -sS -X POST --data-binary '{"lane":"merg
 case " $STUB " in *" oldput "*) put '{"repo":"example-org/demo","number":1,"kind":"rereview","sha":"'"$(hd 1)"'"}' ;; esac
 case " $STUB " in *" newput "*) put '{"repo":"example-org/demo","number":1,"kind":"rebase","sha":"'"$(hd 1)"'"}' ;; esac
 case " $STUB " in *" push "*) git push origin HEAD >/dev/null 2>&1 ;; esac
-case " $STUB " in *" slow "*) sleep 30 ;; esac   # determinism: ok the stub IS the stalled tick the timeout bounds
+case " $STUB " in *" slow "*) "$WF_HOLD" 30 ;; esac   # determinism: ok the stub IS the stalled tick the timeout bounds
 exit 0
 EOF
 chmod +x "$L/bin/merge-conductor.sh"

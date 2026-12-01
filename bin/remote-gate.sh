@@ -51,8 +51,9 @@
 #   TESTHOST_ORG    the org that issues the cert       board-builders
 #   TESTHOST_TARGET one machine's 6PN address, when    (unset: Fly picks)
 #                   the app has several and a port should pin one
-#   TESTHOST_MACHINE fly-ssh: the machine id every     (unset: one hostname
-#                   call goes to                       probe picks it)
+#   TESTHOST_MACHINE the machine id every call goes to (unset: one hostname
+#                   (fly-ssh: --machine; openssh, BH-  probe picks it, or
+#                   10104: a proxy to <id>.vm.<app>.internal)  the proxy does)
 #   REMOTE_GATE_BASE the branch CI diffs against       main (BH-1527)
 #   REMOTE_GATE_TRANSPORT openssh (proxy + cert) or     openssh
 #                   fly-ssh (a pool route, BH-8335)
@@ -60,6 +61,12 @@
 # REMOTE_GATE_PROXY_WAIT_S, REMOTE_GATE_CERT_MIN_H, REMOTE_GATE_ISSUE_HOURS.
 # The cert reissue's time bound, REMOTE_GATE_CERT_ISSUE_TIMEOUT_S, is a settings
 # row like the host-side thresholds below (BH-1836).
+# THE MACHINE FALLBACK (BH-10104) is three settings rows too:
+# REMOTE_GATE_MACHINE_FALLBACK (1: an unpinned run whose machine is short moves
+# to another started machine with room; 0: today's exit 125),
+# REMOTE_GATE_MACHINE_LIST_TIMEOUT_S (the bound on the one `flyctl machine list`)
+# and REMOTE_GATE_PROXY_PORT_SCAN (the ports above TESTHOST_PORT an openssh run
+# tries for a proxy of its own). See _rg_fallback and _rg_ensure_proxy.
 # The four HOST-SIDE thresholds are settings rows, not env defaults (BH-1597):
 # REMOTE_GATE_TMPFS_SIZE, REMOTE_GATE_MIN_FREE_MB, REMOTE_GATE_FREE_FACTOR and
 # REMOTE_GATE_SWEEP_MIN — see _rg_knobs below and docs/REMOTE-GATE.md.
@@ -167,7 +174,9 @@ Exit 130/143 = interrupted by INT/TERM.
 
   TESTHOST_APP  TESTHOST_PORT  TESTHOST_KEY  TESTHOST_ORG   where the host is
   TESTHOST_TARGET   one machine's 6PN address (unset: Fly picks one)
-  TESTHOST_MACHINE  fly-ssh: the machine id every call goes to (unset: one hostname probe picks it)
+  TESTHOST_MACHINE  the machine id every call goes to (unset: one hostname probe, or the proxy, picks it)
+  A pinned run (TESTHOST_MACHINE or TESTHOST_TARGET) stays on its machine. An
+  unpinned run whose machine is short of space moves to another started one.
   REMOTE_GATE_BASE  the base branch; origin/<it> goes up with the tree (main)
   REMOTE_GATE_P  REMOTE_GATE_TAIL  REMOTE_GATE_FULL         how it runs
 USAGE
@@ -240,6 +249,11 @@ _rg_pool_miss() {
   echo "remote-gate: pool test-host route incomplete: flyctl=$fc route=$rf transport=openssh key=$kf cert=$cf" >&2
 }
 _rg_pool_miss
+
+# A pin is checked before any flyctl call, on both transports (BH-10104).
+if [ -n "${TESTHOST_MACHINE:-}" ] && ! [[ "$TESTHOST_MACHINE" =~ ^[0-9a-f]{8,32}$ ]]; then
+  die2 "TESTHOST_MACHINE '$TESTHOST_MACHINE' is not a Fly machine id"
+fi
 
 if [ "$RG_TRANSPORT" = fly-ssh ]; then
   [ "$MODE" = issue ] && die2 "--issue-cert: the fly-ssh transport issues no cert (flyctl ssh console gets its own app-scoped cert per connection)"
@@ -648,24 +662,148 @@ _rg_wake() {
   return 0
 }
 
-_rg_port_open() {
+_rg_port_open() { # _rg_port_open [port] — rc 0 when something listens on it (default TESTHOST_PORT)
+  local p=${1:-$TESTHOST_PORT}
   if command -v nc >/dev/null 2>&1; then
-    nc -z 127.0.0.1 "$TESTHOST_PORT" >/dev/null 2>&1
+    nc -z 127.0.0.1 "$p" >/dev/null 2>&1
   else
-    (exec 3<>"/dev/tcp/127.0.0.1/$TESTHOST_PORT") >/dev/null 2>&1
+    (exec 3<>"/dev/tcp/127.0.0.1/$p") >/dev/null 2>&1
   fi
+}
+
+# _rg_ssh_opts <port> — the OpenSSH options for the proxy on <port>.
+_rg_ssh_opts() {
+  printf '%s' "-i $TESTHOST_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $1"
+}
+
+# ── the machine list (BH-10104) ─────────────────────────────────────────────
+# _rg_machine_list — ONE `flyctl machine list -a $TESTHOST_APP --json` per run,
+# bounded by REMOTE_GATE_MACHINE_LIST_TIMEOUT_S. RG_ML gets one "<id> <private
+# ip or ->" line per STARTED machine, in the list's order; only an id that is
+# a Fly machine id and an address of hex digits, colons and dots go on. rc 1
+# with RG_ML_WHY when the list cannot be read (no jq, a flyctl error, the
+# bound, not a JSON list). fly-ssh reads it with the route's own token
+# (FLY_ACCESS_TOKEN unset, as every fly-ssh call): the pool token has app read.
+RG_ML=""; RG_ML_WHY=""; RG_ML_READ=0
+_rg_machine_list() {
+  local out mark rc fl=(flyctl)
+  if [ "$RG_ML_READ" = 1 ]; then [ -z "$RG_ML_WHY" ]; return; fi
+  RG_ML_READ=1
+  command -v jq >/dev/null 2>&1 || { RG_ML_WHY="jq is not on PATH"; return 1; }
+  out=$(mktemp "${TMPDIR:-/tmp}/remote-gate-ml.XXXXXX") || { RG_ML_WHY="no temp file in ${TMPDIR:-/tmp}"; return 1; }
+  mark="$out.timed-out"
+  [ "$RG_TRANSPORT" = fly-ssh ] && fl=(env -u FLY_ACCESS_TOKEN flyctl)
+  # shellcheck disable=SC2016 # $1 and $@ are the inner bash's own arguments
+  _rg_bounded "$REMOTE_GATE_MACHINE_LIST_TIMEOUT_S" "$mark" \
+    bash -c 'o=$1; shift; "$@" > "$o"' rg-ml "$out" "${fl[@]}" machine list -a "$TESTHOST_APP" --json
+  rc=$?
+  if [ -e "$mark" ]; then RG_ML_WHY="flyctl machine list timed out after ${REMOTE_GATE_MACHINE_LIST_TIMEOUT_S}s"
+  elif [ "$rc" != 0 ]; then RG_ML_WHY="flyctl machine list exited $rc"
+  elif ! RG_ML=$(jq -r '.[] | select(.state == "started") | [.id, (.private_ip // "")] | @tsv' < "$out" 2>/dev/null); then
+    RG_ML=""; RG_ML_WHY="flyctl machine list printed no JSON list"
+  fi
+  rm -f "$out" "$mark"
+  RG_ML=$(printf '%s\n' "$RG_ML" | awk -F'\t' '$1 ~ /^[0-9a-f]+$/ && length($1) >= 8 && length($1) <= 32 {
+    ip = ($2 ~ /^[0-9A-Fa-f:.]+$/) ? $2 : "-"; print $1, ip }')
+  [ -z "$RG_ML_WHY" ]
+}
+
+# _rg_ident <port> — the machine id behind the proxy on <port>: one `hostname`
+# over it (argv: Fly's ssh server execs without a shell), bounded by
+# REMOTE_GATE_PROXY_WAIT_S where timeout(1) exists, CR stripped. rc 1 when it
+# does not answer with a machine id.
+_rg_ident() {
+  local to=() h
+  command -v timeout >/dev/null 2>&1 && to=(timeout "$RG_WAIT_S")
+  # shellcheck disable=SC2046 # the options are words on purpose, like SSH_OPTS
+  h=$(${to[@]+"${to[@]}"} ssh $(_rg_ssh_opts "$1") root@localhost hostname </dev/null 2>/dev/null) || return 1
+  h=$(printf '%s\n' "$h" | tr -d '\r' | grep -v '^[[:space:]]*$' | tail -n 1)
+  [[ "$h" =~ ^[0-9a-f]{8,32}$ ]] || return 1
+  printf '%s' "$h"
+}
+
+# _rg_own_proxy <target> — a proxy for THIS run (BH-10104): the first closed
+# port in TESTHOST_PORT+1 .. +REMOTE_GATE_PROXY_PORT_SCAN (counted from the
+# port the run started with), `flyctl proxy <P>:22 <target>`, the same bounded
+# wait as the shared one. Sets RG_OWN_PORT. Its pid goes in RG_OWN_PIDS, and
+# _rg_cleanup stops it at EXIT. A flyctl that dies before its port opens lost
+# the port to another run: the next port is tried. rc 1 with RG_OWN_WHY.
+RG_PORT0=""; RG_OWN_PORT=""; RG_OWN_WHY=""; RG_OWN_PIDS=()
+_rg_own_proxy() {
+  local tgt=$1 i p pid waited log
+  [ -n "$RG_PORT0" ] || RG_PORT0=$TESTHOST_PORT
+  log="${TMPDIR:-/tmp}/remote-gate-proxy.log"
+  for ((i = 1; i <= REMOTE_GATE_PROXY_PORT_SCAN; i++)); do
+    p=$((RG_PORT0 + i))
+    _rg_port_open "$p" && continue
+    nohup flyctl proxy "$p:22" "$tgt" -a "$TESTHOST_APP" </dev/null >> "$log" 2>&1 &
+    pid=$!; RG_OWN_PIDS+=("$pid:$p")
+    waited=0
+    while [ "$waited" -lt "$RG_WAIT_S" ]; do
+      kill -0 "$pid" 2>/dev/null || break
+      _rg_port_open "$p" && kill -0 "$pid" 2>/dev/null && { RG_OWN_PORT=$p; return 0; }
+      sleep 1; waited=$((waited + 1))   # determinism: ok bounded poll for a port, not a fixed settle
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+      RG_OWN_WHY="flyctl proxy $p:22 $tgt -a $TESTHOST_APP did not open the port in ${RG_WAIT_S}s (tail $log)"
+      return 1
+    fi
+  done
+  RG_OWN_WHY="no closed port in $((RG_PORT0 + 1))-$((RG_PORT0 + REMOTE_GATE_PROXY_PORT_SCAN)) for a proxy of this run's own to $tgt (REMOTE_GATE_PROXY_PORT_SCAN=$REMOTE_GATE_PROXY_PORT_SCAN)"
+  return 1
+}
+
+# _rg_stop_own_proxies — stops the proxies THIS run started, each only while
+# ps still shows it as `flyctl proxy <its port>:22`. A proxy the run found
+# listening is never in the list, so it is never signalled. No ps: none is
+# stopped (a leaked proxy is cheaper than a wrong kill).
+_rg_stop_own_proxies() {
+  local e pid p args
+  for e in ${RG_OWN_PIDS[@]+"${RG_OWN_PIDS[@]}"}; do
+    pid=${e%%:*}; p=${e#*:}
+    args=$(ps -p "$pid" -o args= 2>/dev/null) || continue
+    case "$args" in *"flyctl proxy $p:22 "*) kill "$pid" 2>/dev/null ;; esac
+  done
+  RG_OWN_PIDS=()
+  return 0
+}
+
+# _rg_target_id <address> — the started machine whose private_ip it is.
+_rg_target_id() {
+  _rg_machine_list || return 1
+  printf '%s\n' "$RG_ML" | awk -v t="$1" '$2 == t { print $1; exit }' | grep .
 }
 
 # The proxy is a background flyctl that outlives this run on purpose — the next
 # gate run in the same drain reuses it. Self-heal: if the port is not open we
-# start one and wait, bounded; a proxy that never comes up is exit 2 and says
+# start one and wait, bounded; a proxy that never comes up is exit 125 and says
 # so, never a run against nothing.
+# A PINNED RUN REACHES ITS MACHINE (BH-10104). The pin is TESTHOST_MACHINE (an
+# id; the target is Fly's per-machine name <id>.vm.<app>.internal) or
+# TESTHOST_TARGET (an address). A proxy already listening goes where it first
+# went, so a pinned run asks it once who it is (`hostname`): the pinned id is
+# reused, as before; another id, no answer, or a TESTHOST_TARGET the machine
+# list cannot map to an id, and the run starts a proxy of its own on a free
+# port (_rg_own_proxy) and says so in one line. Unpinned: no change.
 _rg_ensure_proxy() {
-  local waited=0 log
-  _rg_port_open && return 0
+  local waited=0 log pin_tgt="" pin_id="" at
+  if [ -n "${TESTHOST_MACHINE:-}" ]; then
+    pin_id=$TESTHOST_MACHINE; pin_tgt="$TESTHOST_MACHINE.vm.$TESTHOST_APP.internal"
+  elif [ -n "$TESTHOST_TARGET" ]; then
+    pin_tgt=$TESTHOST_TARGET
+  fi
+  if _rg_port_open; then
+    [ -n "$pin_tgt" ] || return 0
+    [ -n "$pin_id" ] || pin_id=$(_rg_target_id "$pin_tgt") || pin_id=""
+    at=$(_rg_ident "$TESTHOST_PORT") || at=""
+    [ -n "$pin_id" ] && [ "$at" = "$pin_id" ] && return 0
+    _rg_own_proxy "$pin_tgt" || die_infra "the proxy on port $TESTHOST_PORT goes to ${at:-an unread machine}, not the pinned ${pin_id:-$pin_tgt}, and this run could not start its own: $RG_OWN_WHY — nothing ran"
+    echo "remote-gate: the proxy on port $TESTHOST_PORT goes to ${at:-an unread machine}, not the pinned ${pin_id:-$pin_tgt}; this run uses its own proxy on port $RG_OWN_PORT" >&2
+    TESTHOST_PORT=$RG_OWN_PORT
+    return 0
+  fi
   log="${TMPDIR:-/tmp}/remote-gate-proxy.log"
-  # shellcheck disable=SC2086
-  ( nohup flyctl proxy "$TESTHOST_PORT:22" $TESTHOST_TARGET -a "$TESTHOST_APP" >> "$log" 2>&1 & ) >/dev/null 2>&1
+  ( nohup flyctl proxy "$TESTHOST_PORT:22" ${pin_tgt:+"$pin_tgt"} -a "$TESTHOST_APP" >> "$log" 2>&1 & ) >/dev/null 2>&1
   while [ "$waited" -lt "$RG_WAIT_S" ]; do
     _rg_port_open && return 0
     sleep 1; waited=$((waited + 1))   # determinism: ok bounded poll for a port, not a fixed settle
@@ -683,6 +821,9 @@ _rg_ensure_proxy() {
 # rc 255, the same as OpenSSH's own "could not run anything".
 # FLY_ACCESS_TOKEN is unset for flyctl, because it wins over FLY_API_TOKEN and
 # the route's token is the credential this transport is for.
+# THE ROOM MARKER (BH-10104): when the fallback is armed, a line
+# `<RG_ROOM_MARK> <host> <free MB> <need MB>` from rg_room is taken out of the
+# stream too and written to RG_ROOM_FILE. Only this run's own mark matches.
 RG_FLY_MARK=""
 _rg_fly_bash() {
   local f=$1 rcf rc
@@ -690,7 +831,8 @@ _rg_fly_bash() {
   rcf=$(mktemp "${TMPDIR:-/tmp}/remote-gate-rc.XXXXXX") || return 255
   { printf '(\n'; cat "$f"; printf '\n)\nrg_rc=$?; printf "\\n%%s %%s\\n" %s "$rg_rc"\n' "$RG_FLY_MARK"; } \
     | env -u FLY_ACCESS_TOKEN flyctl ssh console -a "$TESTHOST_APP" --machine "$RG_FLY_MACHINE" -q -C "bash -s" \
-    | awk -v m="$RG_FLY_MARK" -v rcf="$rcf" '
+    | awk -v m="$RG_FLY_MARK" -v rcf="$rcf" -v rm="$RG_ROOM_MARK" -v rf="${RG_ROOM_FILE:-/dev/null}" '
+        rm != "" && $1 == rm && NF == 4 { print $2, $3, $4 > rf; close(rf); next }
         $1 == m && NF == 2 { if (held && h != "") print h; held = 0; print $2 > rcf; close(rcf); next }
         { if (held) { print h; fflush() } h = $0; held = 1 }
         END { if (held) print h }'
@@ -831,6 +973,15 @@ _rg_knobs() {
   [ "$REMOTE_GATE_CERT_ISSUE_TIMEOUT_S" -ge 1 ] || die_infra "REMOTE_GATE_CERT_ISSUE_TIMEOUT_S is 0 — the cert reissue would be killed before it started"
   RG_ISSUE_TIMEOUT_S="$REMOTE_GATE_CERT_ISSUE_TIMEOUT_S"
   [ "$REMOTE_GATE_LOCK_WAIT_S" -ge 1 ] || die_infra "REMOTE_GATE_LOCK_WAIT_S is 0 — the prep could never take the mount lock"
+  # BH-10104: the machine fallback and the run's own proxy.
+  _rg_knob_int REMOTE_GATE_MACHINE_FALLBACK
+  _rg_knob_int REMOTE_GATE_MACHINE_LIST_TIMEOUT_S
+  _rg_knob_int REMOTE_GATE_PROXY_PORT_SCAN
+  case "$REMOTE_GATE_MACHINE_FALLBACK" in 0|1) ;; *)
+    die_infra "the knob REMOTE_GATE_MACHINE_FALLBACK resolved to '$REMOTE_GATE_MACHINE_FALLBACK' — 0 or 1 is required (settings row lib.remote-gate.remote_gate_machine_fallback); nothing was sent to the host" ;;
+  esac
+  [ "$REMOTE_GATE_MACHINE_LIST_TIMEOUT_S" -ge 1 ] || die_infra "REMOTE_GATE_MACHINE_LIST_TIMEOUT_S is 0 — the machine list would be killed before it started"
+  [ "$REMOTE_GATE_PROXY_PORT_SCAN" -ge 1 ] || die_infra "REMOTE_GATE_PROXY_PORT_SCAN is 0 — a pinned run could never start a proxy of its own"
   _rg_sweep_floor
   _rg_knob_tmpfs
   return 0
@@ -867,8 +1018,8 @@ _rg_knob_tmpfs() {
 
 # _rg_job_lib — the functions both jobs share, with the knobs baked in.
 _rg_job_lib() {
-  printf 'RG_SWEEP_MIN=%q RG_MIN_FREE_MB=%q RG_FREE_FACTOR=%q RG_TMPFS_SIZE=%q RG_LOCK_WAIT_S=%q\n' \
-    "$REMOTE_GATE_SWEEP_MIN" "$REMOTE_GATE_MIN_FREE_MB" "$REMOTE_GATE_FREE_FACTOR" "$REMOTE_GATE_TMPFS_SIZE" "$REMOTE_GATE_LOCK_WAIT_S"
+  printf 'RG_SWEEP_MIN=%q RG_MIN_FREE_MB=%q RG_FREE_FACTOR=%q RG_TMPFS_SIZE=%q RG_LOCK_WAIT_S=%q RG_ROOM_MARK=%q\n' \
+    "$REMOTE_GATE_SWEEP_MIN" "$REMOTE_GATE_MIN_FREE_MB" "$REMOTE_GATE_FREE_FACTOR" "$REMOTE_GATE_TMPFS_SIZE" "$REMOTE_GATE_LOCK_WAIT_S" "$RG_ROOM_MARK"
   cat <<'EOS'
 # NOBODY ELSE CLEANS THIS HOST (BH-1221, widened by BH-1597). An ssh that drops
 # mid-run used to leave its whole tree behind, suites mktemp'd under /tmp
@@ -1040,6 +1191,10 @@ _rg_compose_prep_job() {
   { printf 'set -uo pipefail\nR="${RG_RUN_DIR:-%s}"\n' "$root"
     _rg_job_lib
     cat <<'EOS'
+# THE MACHINE THIS RUN REACHED (BH-10104), its first line: the prep is the
+# first job of every run, and of every attempt after a move.
+rg_h=$(hostname 2>/dev/null | tr -d ' \t\r')
+echo "remote-gate: reached test-host machine ${rg_h:-?}" >&2
 rg_tmpfs_warn() { # rg_tmpfs_warn <dir> <why>
   local free
   free=$(rg_df "$1" | awk '{ printf "%.1f", $1 / 1024 }')
@@ -1140,8 +1295,12 @@ rg_sweep
 # whether they fit made a full disk into a runner failure mid-flight that also
 # starved every other builder's run on the host. A df it cannot read is not a
 # reason to refuse a run that has always worked: that is a note, and the run.
+# THE MARKER (BH-10104): with RG_ROOM_MARK baked non-empty (an unpinned run,
+# the fallback on), the refusal ends with one stdout line `<mark> <hostname>
+# <free MB> <need MB>`. The client takes it out of the stream and moves the run
+# to another machine. A pinned run bakes it empty: today's lines, nothing more.
 rg_room() {
-  local copies="$1" out="$2" base_mb need got free fs
+  local copies="$1" out="$2" base_mb need got free fs h
   base_mb=$(du -sk "$R/base" 2>/dev/null | awk '{ print int(($1 + 1023) / 1024) }')
   need=$(( copies * ${base_mb:-0} * RG_FREE_FACTOR ))
   [ "$need" -ge "$RG_MIN_FREE_MB" ] || need=$RG_MIN_FREE_MB
@@ -1155,6 +1314,9 @@ rg_room() {
   { echo "remote-gate: RUNNER FAILURE — the test host has ${free:-?} MB free on ${fs:-?}, need $need; nothing ran"
     echo "remote-gate: This says nothing about the branch. Retry on another machine (TESTHOST_TARGET) or once the host drains:"
     rg_host_resources; } | if [ "$out" = 2 ]; then cat >&2; else cat; fi
+  if [ -n "${RG_ROOM_MARK:-}" ]; then
+    h=$(hostname 2>/dev/null | tr -d ' \t\r'); echo "$RG_ROOM_MARK ${h:-?} ${free:-?} $need"
+  fi
   exit 125
 }
 git config --global --add safe.directory '*' >/dev/null 2>&1
@@ -1338,8 +1500,9 @@ EOS
 }
 
 # ── run ─────────────────────────────────────────────────────────────────────
-JOB=""; PREP=""
-_rg_cleanup() { _rg_mlock_release; _rg_mlock_unmutex; [ -n "$RG_ISSUE_TMP" ] && rm -rf "$RG_ISSUE_TMP"; [ -n "$JOB" ] && rm -f "$JOB"; [ -n "$PREP" ] && rm -f "$PREP"; [ -n "$RG_CTX" ] && rm -rf "$RG_CTX"; return 0; }
+JOB=""; PREP=""; RG_PROBE=""; RG_ROOM_MARK=""; RG_ROOM_FILE=""; RG_ARMED=0
+_rg_cleanup() { _rg_mlock_release; _rg_mlock_unmutex; [ -n "$RG_ISSUE_TMP" ] && rm -rf "$RG_ISSUE_TMP"; [ -n "$JOB" ] && rm -f "$JOB"; [ -n "$PREP" ] && rm -f "$PREP"; [ -n "$RG_CTX" ] && rm -rf "$RG_CTX"
+  [ -n "$RG_PROBE" ] && rm -f "$RG_PROBE"; [ -n "$RG_ROOM_FILE" ] && rm -f "$RG_ROOM_FILE"; _rg_stop_own_proxies; return 0; }
 # INT AND TERM END THE GATE (BH-1918). Cleaning up and carrying on was the old
 # trap: a TERM inside the cert issue made `wait` return 143, which read as
 # "flyctl exited 143", so the gate fell back to its current cert and ran the job
@@ -1361,19 +1524,36 @@ trap _rg_cleanup EXIT
 trap '_rg_on_signal INT 130' INT
 trap '_rg_on_signal TERM 143' TERM
 _rg_knobs
+RG_PORT0=$TESTHOST_PORT
+# ARMED (BH-10104): a suites or -- run with no pin (TESTHOST_MACHINE unset,
+# TESTHOST_TARGET empty) and the knob on. Only then does the job carry a room
+# mark and a short machine send the run elsewhere; otherwise today's 125.
+if { [ "$MODE" = suites ] || [ "$MODE" = cmd ]; } && [ -z "${TESTHOST_MACHINE:-}" ] && [ -z "$TESTHOST_TARGET" ] \
+   && [ "$REMOTE_GATE_MACHINE_FALLBACK" = 1 ]; then
+  RG_ROOM_FILE=$(mktemp "${TMPDIR:-/tmp}/remote-gate-room.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
+  RG_ROOM_MARK="@@remote-gate-room-$$-$(date +%s)@@"; RG_ARMED=1
+fi
 [ "$MODE" = issue ] && { _rg_issue_only; exit $?; }
 [ "$MODE" = image ] || _rg_build_context
 [ "$RG_TRANSPORT" = openssh ] && _rg_ensure_cert
 _rg_wake
 [ "$RG_TRANSPORT" = openssh ] && _rg_ensure_proxy
 
-SSH_OPTS="-i $TESTHOST_KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -p $TESTHOST_PORT"
+SSH_OPTS=$(_rg_ssh_opts "$TESTHOST_PORT")
 # rsync's remote shell. fly-ssh: the wrapper, which reads TESTHOST_APP.
 RG_RSH="ssh $SSH_OPTS"
 if [ "$RG_TRANSPORT" = fly-ssh ]; then RG_RSH="$SELF_DIR/lib/remote-gate-fly-rsh.sh"; export TESTHOST_APP; _rg_fly_pin; fi
 # _rg_remote_bash <script file> — the script on the host under `bash -s`.
+# Armed (BH-10104), openssh's stdout goes through the room-marker filter, line
+# by line, and the rc is ssh's own.
 _rg_remote_bash() {
   if [ "$RG_TRANSPORT" = fly-ssh ]; then _rg_fly_bash "$1"; return; fi
+  if [ -n "$RG_ROOM_MARK" ]; then
+    # shellcheck disable=SC2086
+    ssh $SSH_OPTS "root@localhost" bash -s < "$1" \
+      | awk -v rm="$RG_ROOM_MARK" -v rf="$RG_ROOM_FILE" '$1 == rm && NF == 4 { print $2, $3, $4 > rf; close(rf); next } { print; fflush() }'
+    return "${PIPESTATUS[0]}"
+  fi
   # shellcheck disable=SC2086
   ssh $SSH_OPTS "root@localhost" bash -s < "$1"
 }
@@ -1403,73 +1583,214 @@ RUN_ID="$(date '+%s')-$$"
 # /srv/tmp/runs and /srv/runs because other runners have used both.
 RUN_ROOT="/srv/tmp/runs/$RUN_ID"
 
-# The prep: sweep, then the tmpfs and this run's dir under one host-side lock.
-# It never decides the run — a prep that fails is one note, and the plain mkdir
-# after it is what says whether the host is reachable at all.
-PREP=$(mktemp "${TMPDIR:-/tmp}/remote-gate-prep.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
-_rg_compose_prep_job "$PREP" "$RUN_ROOT"
-_rg_remote_bash "$PREP" >&2 \
-  || echo "remote-gate: note — the host-side prep (sweep, tmpfs) did not finish (rc $?); the run goes on without it" >&2
+# _rg_attempt <suites or command…> — ONE attempt on the machine the route goes
+# to now: the prep, the run dir, the upload, the job. Returns the job's rc;
+# every "could not happen" before the job is exit 125 as it always was. The
+# fallback (BH-10104) calls it again on another machine, with the same run id.
+_rg_attempt() {
+  # The prep: sweep, then the tmpfs and this run's dir under one host-side lock.
+  # It never decides the run — a prep that fails is one note, and the plain mkdir
+  # after it is what says whether the host is reachable at all.
+  [ -n "$PREP" ] || PREP=$(mktemp "${TMPDIR:-/tmp}/remote-gate-prep.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
+  _rg_compose_prep_job "$PREP" "$RUN_ROOT"
+  _rg_remote_bash "$PREP" >&2 \
+    || echo "remote-gate: note — the host-side prep (sweep, tmpfs) did not finish (rc $?); the run goes on without it" >&2
 
-# UNDER THE MOUNT LOCK (#1604 review, I2): when the prep did not finish, this
-# is the run's only mkdir, and an unlocked one could land between another run's
-# emptiness check and its mount — hidden under the tmpfs, a loud 125 later.
-# (After a prep that finished, the dir exists and this is a no-op.) argv, not a
-# shell string: Fly's ssh server execs it without one.
-# fly-ssh sends the same argv as a one-line script (RUN_ROOT is digits, - and /).
-if [ "$RG_TRANSPORT" = fly-ssh ]; then
-  MKJOB=$(mktemp "${TMPDIR:-/tmp}/remote-gate-mkdir.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
-  printf 'flock -w %s /srv/tmp.mount.lock mkdir -p %s\n' "$REMOTE_GATE_LOCK_WAIT_S" "$RUN_ROOT/base" > "$MKJOB"
-  _rg_fly_bash "$MKJOB" >/dev/null 2>&1; MKRC=$?; rm -f "$MKJOB"
-else
+  # UNDER THE MOUNT LOCK (#1604 review, I2): when the prep did not finish, this
+  # is the run's only mkdir, and an unlocked one could land between another run's
+  # emptiness check and its mount — hidden under the tmpfs, a loud 125 later.
+  # (After a prep that finished, the dir exists and this is a no-op.) argv, not a
+  # shell string: Fly's ssh server execs it without one.
+  # fly-ssh sends the same argv as a one-line script (RUN_ROOT is digits, - and /).
+  if [ "$RG_TRANSPORT" = fly-ssh ]; then
+    MKJOB=$(mktemp "${TMPDIR:-/tmp}/remote-gate-mkdir.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
+    printf 'flock -w %s /srv/tmp.mount.lock mkdir -p %s\n' "$REMOTE_GATE_LOCK_WAIT_S" "$RUN_ROOT/base" > "$MKJOB"
+    _rg_fly_bash "$MKJOB" >/dev/null 2>&1; MKRC=$?; rm -f "$MKJOB"
+  else
+    # shellcheck disable=SC2086
+    ssh $SSH_OPTS "root@localhost" flock -w "$REMOTE_GATE_LOCK_WAIT_S" /srv/tmp.mount.lock \
+        mkdir -p "$RUN_ROOT/base" >/dev/null 2>&1; MKRC=$?
+  fi
+  [ "$MKRC" = 0 ] \
+    || die_infra "cannot create the run dir on the test host over $([ "$RG_TRANSPORT" = fly-ssh ] && echo "flyctl ssh console -a $TESTHOST_APP" || echo "the proxy on port $TESTHOST_PORT") (ssh failed, or the mount lock stayed busy ${REMOTE_GATE_LOCK_WAIT_S}s) — the machine may be stopped: bin/testhost-tick.sh state"
+
+  # WHAT GOES UP IS WHAT THE GATE NEEDS (#1604 review, I6). From a checkout that
+  # is the tracked files as they stand on disk plus the untracked files git does
+  # not ignore — what CI checks out, plus the uncommitted work — never ignored
+  # bulk: the lead's Mac checkout carried 100 MB of ignored refs/, which made a
+  # 154 MB base and, by the free-space rule, a 5.5 GB need for a -P 12 run. The
+  # free-space check measures du of the base that actually landed, so it follows.
+  # A plain directory (not a checkout) still goes up whole.
+  # NUL-separated end to end (ls-files -z, rsync --from0), so no file name can
+  # split an entry. An entry ending in "/" is an UNTRACKED NESTED REPO, which
+  # ls-files reports as one directory (the Mac's refs/remotes/pr/<n>/, ~100 MB):
+  # under --files-from rsync would recurse into it and send it whole, so it is
+  # skipped. (A tracked submodule is listed without the slash and still goes up.)
+  RG_UPLOAD_FROM=()
+  if [ -n "$RG_CTX" ]; then
+    git -C "$DIR" ls-files -z -co --exclude-standard 2>/dev/null | while IFS= read -r -d '' f; do
+      case "$f" in */) continue ;; esac
+      if [ -e "$DIR/$f" ] || [ -L "$DIR/$f" ]; then printf '%s\0' "$f"; fi   # a deleted tracked file stays deleted
+    done > "$RG_CTX/upload.list" \
+      || die_infra "could not list the files to upload from $DIR (git ls-files) — nothing ran"
+    RG_UPLOAD_FROM=(--from0 --files-from="$RG_CTX/upload.list")
+  fi
   # shellcheck disable=SC2086
-  ssh $SSH_OPTS "root@localhost" flock -w "$REMOTE_GATE_LOCK_WAIT_S" /srv/tmp.mount.lock \
-      mkdir -p "$RUN_ROOT/base" >/dev/null 2>&1; MKRC=$?
-fi
-[ "$MKRC" = 0 ] \
-  || die_infra "cannot create the run dir on the test host over $([ "$RG_TRANSPORT" = fly-ssh ] && echo "flyctl ssh console -a $TESTHOST_APP" || echo "the proxy on port $TESTHOST_PORT") (ssh failed, or the mount lock stayed busy ${REMOTE_GATE_LOCK_WAIT_S}s) — the machine may be stopped: bin/testhost-tick.sh state"
+  _rg_rsync_up upload -rlptD --delete -e "$RG_RSH" ${RG_UPLOAD_FROM[@]+"${RG_UPLOAD_FROM[@]}"} \
+    --exclude .git --exclude node_modules --exclude .claude --exclude .codegraph \
+    "$DIR/" "root@localhost:$RUN_ROOT/base/"
+  if [ -n "$RG_CTX" ]; then
+    # shellcheck disable=SC2086
+    _rg_rsync_up "upload of the git context" -rlptD --delete -e "$RG_RSH" "$RG_CTX/ctx.git/" "root@localhost:$RUN_ROOT/ctx.git/"
+  fi
 
-# WHAT GOES UP IS WHAT THE GATE NEEDS (#1604 review, I6). From a checkout that
-# is the tracked files as they stand on disk plus the untracked files git does
-# not ignore — what CI checks out, plus the uncommitted work — never ignored
-# bulk: the lead's Mac checkout carried 100 MB of ignored refs/, which made a
-# 154 MB base and, by the free-space rule, a 5.5 GB need for a -P 12 run. The
-# free-space check measures du of the base that actually landed, so it follows.
-# A plain directory (not a checkout) still goes up whole.
-# NUL-separated end to end (ls-files -z, rsync --from0), so no file name can
-# split an entry. An entry ending in "/" is an UNTRACKED NESTED REPO, which
-# ls-files reports as one directory (the Mac's refs/remotes/pr/<n>/, ~100 MB):
-# under --files-from rsync would recurse into it and send it whole, so it is
-# skipped. (A tracked submodule is listed without the slash and still goes up.)
-RG_UPLOAD_FROM=()
-if [ -n "$RG_CTX" ]; then
-  git -C "$DIR" ls-files -z -co --exclude-standard 2>/dev/null | while IFS= read -r -d '' f; do
-    case "$f" in */) continue ;; esac
-    if [ -e "$DIR/$f" ] || [ -L "$DIR/$f" ]; then printf '%s\0' "$f"; fi   # a deleted tracked file stays deleted
-  done > "$RG_CTX/upload.list" \
-    || die_infra "could not list the files to upload from $DIR (git ls-files) — nothing ran"
-  RG_UPLOAD_FROM=(--from0 --files-from="$RG_CTX/upload.list")
-fi
-# shellcheck disable=SC2086
-_rg_rsync_up upload -rlptD --delete -e "$RG_RSH" ${RG_UPLOAD_FROM[@]+"${RG_UPLOAD_FROM[@]}"} \
-  --exclude .git --exclude node_modules --exclude .claude --exclude .codegraph \
-  "$DIR/" "root@localhost:$RUN_ROOT/base/"
-if [ -n "$RG_CTX" ]; then
-  # shellcheck disable=SC2086
-  _rg_rsync_up "upload of the git context" -rlptD --delete -e "$RG_RSH" "$RG_CTX/ctx.git/" "root@localhost:$RUN_ROOT/ctx.git/"
-fi
+  [ -n "$JOB" ] || JOB=$(mktemp "${TMPDIR:-/tmp}/remote-gate-job.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
+  if [ "$MODE" = cmd ]; then
+    _rg_compose_cmd_job "$JOB" "$RUN_ROOT" "$@"
+  else
+    _rg_compose_suites_job "$JOB" "$RUN_ROOT" "$@"
+  fi
 
-JOB=$(mktemp "${TMPDIR:-/tmp}/remote-gate-job.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
-if [ "$MODE" = cmd ]; then
-  _rg_compose_cmd_job "$JOB" "$RUN_ROOT" "$@"
-else
-  _rg_compose_suites_job "$JOB" "$RUN_ROOT" "$@"
-fi
+  [ -z "$RG_ROOM_FILE" ] || : > "$RG_ROOM_FILE"
+  _rg_remote_bash "$JOB"
+  RC=$?
+  # 255 is ssh's own "I could not run anything", not a suite count and not a
+  # command's exit. Reporting it as either is the silent-pass shape this gate
+  # exists to make impossible.
+  [ "$RC" = 255 ] && die_infra "the ssh connection to the test host dropped (rc 255) — nothing can be concluded about this branch"
+  return "$RC"
+}
 
-_rg_remote_bash "$JOB"
+# ── another machine when this one is full (BH-10104) ────────────────────────
+# An unpinned run lands where Fly sends it. When its machine is short of free
+# space even after the sweep, rg_room's marker comes back (RG_ROOM_FILE) and,
+# instead of exit 125 while other machines sit idle:
+#   1. ONE machine list read (_rg_machine_list). Unreadable: one line, 125.
+#   2. Each other STARTED machine gets one small probe job: the sweep, then
+#      `ROOM <host> <free MB of /srv/tmp> <children of /srv/tmp/runs>`. No
+#      answer is "? MB" and not a candidate.
+#   3. The candidates (free >= need) in a total order: fewest runs, then most
+#      free MB, then the lower machine id.
+#   4. One line names the move and the machines refused, then _rg_attempt on
+#      the first. Short again (a race): the next. At most one attempt per
+#      machine. None left: ONE line that lists every machine and its free MB,
+#      exit 125 — the last remote-gate: line, which bin/selection-gate.sh reads.
+# A 125 with no marker (a failed copy, a compose failure) never gets here.
+_rg_compose_probe_job() { # _rg_compose_probe_job <file>
+  { printf 'set -uo pipefail\n# remote-gate room probe (BH-10104)\n'
+    _rg_job_lib
+    cat <<'EOS'
+# RG_PROBE_ROOT is the test seam; the host measures /srv/tmp. The sweep first,
+# so the free MB is what rg_room would see after its own sweep.
+rg_sweep
+rg_pr="${RG_PROBE_ROOT:-/srv/tmp}"
+rg_pf=$(rg_df "$rg_pr"); rg_pf=${rg_pf%% *}
+rg_pn=$(find "$rg_pr/runs" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
+rg_h=$(hostname 2>/dev/null | tr -d ' \t\r')
+echo "ROOM ${rg_h:-?} ${rg_pf:-?} ${rg_pn:-0}"
+EOS
+  } > "$1"
+}
+
+# _rg_probe_room <id> <private ip or -> — sets RG_PROBE_FREE and RG_PROBE_RUNS,
+# rc 1 when the machine gave no ROOM line. Called directly, never in $(…): the
+# proxy it starts must stay in this shell's RG_OWN_PIDS so _rg_cleanup stops it. openssh reaches it through a proxy of this
+# run's own (kept in RG_PORT_OF as "<id>:<port>" for the attempt that may
+# follow). Plain arrays and no mapfile in this part: a Mac's /bin/bash is 3.2.
+RG_PORT_OF=()
+_rg_probe_room() {
+  local id=$1 ip=$2 out line
+  RG_PROBE_FREE=""; RG_PROBE_RUNS=""
+  if [ "$RG_TRANSPORT" = fly-ssh ]; then
+    out=$(RG_FLY_MACHINE=$id _rg_fly_bash "$RG_PROBE" 2>/dev/null)
+  else
+    [ "$ip" != - ] || return 1
+    _rg_own_proxy "$ip" || { echo "remote-gate: note — no probe of test-host machine $id: $RG_OWN_WHY" >&2; return 1; }
+    RG_PORT_OF+=("$id:$RG_OWN_PORT")
+    # shellcheck disable=SC2046 # the options are words on purpose, like SSH_OPTS
+    out=$(ssh $(_rg_ssh_opts "$RG_OWN_PORT") root@localhost bash -s < "$RG_PROBE" 2>/dev/null)
+  fi
+  line=$(printf '%s\n' "$out" | tr -d '\r' | grep -E '^ROOM [^ ]+ [0-9]+ [0-9]+$' | tail -n 1)
+  [ -n "$line" ] || return 1
+  # shellcheck disable=SC2086 # the ROOM line is four words by the grep above
+  set -- $line
+  RG_PROBE_FREE=$3; RG_PROBE_RUNS=$4
+}
+
+# _rg_use_machine <id> — every later call of this run goes to <id>.
+_rg_use_machine() {
+  if [ "$RG_TRANSPORT" = fly-ssh ]; then
+    RG_FLY_MACHINE=$1; export RG_FLY_MACHINE
+  else
+    local e
+    for e in ${RG_PORT_OF[@]+"${RG_PORT_OF[@]}"}; do [ "${e%%:*}" = "$1" ] && TESTHOST_PORT=${e#*:}; done
+    SSH_OPTS=$(_rg_ssh_opts "$TESTHOST_PORT"); RG_RSH="ssh $SSH_OPTS"
+  fi
+}
+
+# _rg_free_of <id> — the free MB recorded for <id> (parallel arrays, bash 3.2).
+_rg_free_of() {
+  local i
+  for ((i = 0; i < ${#RG_FB_IDS[@]}; i++)); do [ "${RG_FB_IDS[i]}" = "$1" ] && { echo "${RG_FB_FREE[i]}"; return 0; }; done
+  echo "?"
+}
+_rg_set_free() { # _rg_set_free <id> <free MB or ?> — appends a new id, in order
+  local i
+  for ((i = 0; i < ${#RG_FB_IDS[@]}; i++)); do [ "${RG_FB_IDS[i]}" = "$1" ] && { RG_FB_FREE[i]=$2; return 0; }; done
+  RG_FB_IDS+=("$1"); RG_FB_FREE+=("$2")
+}
+RG_FB_IDS=(); RG_FB_FREE=()
+_rg_fallback() { # _rg_fallback <suites or command…> — after a marked 125
+  local a afree need id ip free runs rc refused="" listing="" l i
+  local others=() cands=()
+  read -r a afree need < "$RG_ROOM_FILE"
+  # fly-ssh knows the machine it pinned; openssh has only the host's own name.
+  [ "$RG_TRANSPORT" = fly-ssh ] && a=$RG_FLY_MACHINE
+  [ -n "$a" ] || a="?"
+  case "$need" in ''|*[!0-9]*) return 125 ;; esac
+  if ! _rg_machine_list; then
+    echo "remote-gate: RUNNER FAILURE — test-host machine $a has $afree MB free, need $need; the machine list could not be read ($RG_ML_WHY), so no other machine was tried; nothing ran" >&2
+    return 125
+  fi
+  while IFS= read -r l; do others+=("$l"); done < <(printf '%s\n' "$RG_ML" | awk -v a="$a" 'NF == 2 && $1 != a')
+  if [ "${#others[@]}" = 0 ]; then
+    echo "remote-gate: RUNNER FAILURE — test-host machine $a has $afree MB free, need $need; the app has no other started machine, so no other machine was tried; nothing ran" >&2
+    return 125
+  fi
+  _rg_set_free "$a" "$afree"; refused="$a $afree MB"
+  [ -n "$RG_PROBE" ] || RG_PROBE=$(mktemp "${TMPDIR:-/tmp}/remote-gate-probe.XXXXXX") || die_infra "cannot create a temp file in ${TMPDIR:-/tmp}"
+  _rg_compose_probe_job "$RG_PROBE"
+  for i in "${others[@]}"; do
+    read -r id ip <<<"$i"
+    _rg_set_free "$id" "?"
+    if _rg_probe_room "$id" "$ip"; then
+      free=$RG_PROBE_FREE; runs=$RG_PROBE_RUNS; _rg_set_free "$id" "$free"
+      if [ "$free" -ge "$need" ]; then cands+=("$id $free $runs"); continue; fi
+    fi
+    refused="$refused, $id $(_rg_free_of "$id") MB"
+  done
+  if [ "${#cands[@]}" -gt 0 ]; then
+    l=$(printf '%s\n' "${cands[@]}" | LC_ALL=C sort -t ' ' -k3,3n -k2,2nr -k1,1)
+    cands=(); while IFS= read -r i; do cands+=("$i"); done <<<"$l"
+  fi
+  for i in ${cands[@]+"${cands[@]}"}; do
+    read -r id free runs <<<"$i"
+    echo "remote-gate: test-host machine $a has $afree MB free, need $need; this run moves to $id ($free MB free, $runs runs); refused: $refused" >&2
+    _rg_use_machine "$id"
+    _rg_attempt "$@"; rc=$?
+    [ "$rc" = 125 ] && [ -s "$RG_ROOM_FILE" ] || return "$rc"
+    # Short after all (another run took the room): the next machine.
+    read -r _ afree _ < "$RG_ROOM_FILE"
+    afree=${afree:-?}; a=$id; _rg_set_free "$id" "$afree"; refused="$refused, $id $afree MB"
+  done
+  for ((i = 0; i < ${#RG_FB_IDS[@]}; i++)); do listing="${listing:+$listing, }${RG_FB_IDS[i]} ${RG_FB_FREE[i]} MB"; done
+  echo "remote-gate: RUNNER FAILURE — no test-host machine has room for this run, need $need MB: $listing; this says nothing about the branch; nothing ran" >&2
+  return 125
+}
+
+_rg_attempt "$@"
 RC=$?
-# 255 is ssh's own "I could not run anything", not a suite count and not a
-# command's exit. Reporting it as either is the silent-pass shape this gate
-# exists to make impossible.
-[ "$RC" = 255 ] && die_infra "the ssh connection to the test host dropped (rc 255) — nothing can be concluded about this branch"
+if [ "$RC" = 125 ] && [ "$RG_ARMED" = 1 ] && [ -s "$RG_ROOM_FILE" ]; then
+  _rg_fallback "$@"; RC=$?
+fi
 exit "$RC"

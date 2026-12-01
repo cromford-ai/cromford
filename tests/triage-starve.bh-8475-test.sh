@@ -24,6 +24,7 @@
 # Run from anywhere: tests/triage-starve.bh-8475-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -201,7 +202,7 @@ ran 9 -600; pass 0; pass $HR; pass $((2*HR))
 # N3c: the shard lock is held right now — a run in flight
 newp n3c; listed 9
 pass 0; pass $HR
-flock "$H/locks/triage-key-$P-9.lock" sleep 30 &
+flock "$H/locks/triage-key-$P-9.lock" "$WF_HOLD" 30 &
 HOLDER=$!
 for _ in $(seq 1 50); do flock -n "$H/locks/triage-key-$P-9.lock" true 2>/dev/null || break; sleep 0.1; done
 pass $((2*HR))
@@ -268,7 +269,7 @@ grep -q "TRIAGE-STARVE: 2 malformed ledger row(s) in starve.tsv dropped" "$H/log
 # E3: the lock is busy — the pass is skipped, the ledger unchanged
 newp e3; listed 43
 pass 0
-flock "$H/state/triage-state/$P/starve.lock" sleep 6 &
+flock "$H/state/triage-state/$P/starve.lock" "$WF_HOLD" 6 &
 HOLDER=$!
 for _ in $(seq 1 50); do flock -n "$H/state/triage-state/$P/starve.lock" true 2>/dev/null || break; sleep 0.1; done
 export TRIAGE_STARVE_LOCK_WAIT_S=1

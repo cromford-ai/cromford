@@ -29,6 +29,7 @@
 # Run from anywhere: tests/remote-gate.bh-1221-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 GATE="$DIR/bin/remote-gate.sh"
 PASS=0; FAIL=0
@@ -130,7 +131,7 @@ mkdir -p "$T/sweep/old" "$T/sweep/fresh" "$T/sweep/live" "$T/rs/base"
 touch -d "@$((NOW - 25200))" "$T/sweep/old" "$T/sweep/live"   # seven hours dead
 # A run that is still going, six hours in: a process whose cwd is inside the
 # candidate. `exec` so the pid the job sees is the one sitting in the directory.
-( cd "$T/sweep/live" && exec sleep 30 ) & LIVE=$!
+( cd "$T/sweep/live" && wf_hold 30 ) & LIVE=$!
 W=0
 while [ "$W" -lt 100 ] && [ "$(readlink "/proc/$LIVE/cwd" 2>/dev/null)" != "$T/sweep/live" ]; do
   W=$((W + 1)); sleep 0.05   # determinism: ok bounded wait for a pid's cwd to settle, not a fixed settle

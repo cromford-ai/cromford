@@ -35,6 +35,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -184,7 +185,7 @@ sleep 0.5
 read -r MP _ < "$D/mgfy.hubtick" 2>/dev/null
 [ ! -e "$T/a.done" ] && [ "${MP:-}" = "$APID" ] && ok "U1 the unmark waits for the lock (A's mark kept while it waits)" \
   || bad "U1 the unmark did not wait: a.done=$([ -e "$T/a.done" ] && echo yes || echo no) mark=$(cat "$D/mgfy.hubtick" 2>/dev/null)"
-sleep 30 & BPID=$!
+wf_hold 30 & BPID=$!
 BLINE="$BPID $(_mc_proj_pid_start "$BPID") $(date -u +%s)"
 printf '%s\n' "$BLINE" > "$D/mgfy.hubtick"   # tick B's gate marks under the lock
 touch "$T/release"; wait "$HOLD"; wait "$APID"

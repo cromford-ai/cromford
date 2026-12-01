@@ -19,6 +19,7 @@
 # Run from anywhere: tests/triage-shards-building.bh-9113-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -48,7 +49,7 @@ export HARNESS="$H"
 
 unhold() { pkill -P "$1" 2>/dev/null; kill "$1" 2>/dev/null; wait "$1" 2>/dev/null; }
 hold() { # hold <lockfile> — a live flock holder; its pid in HOLDER
-  flock "$1" sleep 30 &
+  flock "$1" "$WF_HOLD" 30 &
   HOLDER=$!
   for _ in $(seq 1 50); do flock -n "$1" true 2>/dev/null || break; sleep 0.1; done
 }

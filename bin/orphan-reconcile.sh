@@ -208,14 +208,21 @@ case "$BLOCKER_FETCH_MAX" in ''|*[!0-9]*) BLOCKER_FETCH_MAX=20 ;; esac
 # fallback 200: one project-6 board (131 open ai-build, 2026-10-26) fits in one
 # run. Past the bound, the thread cursor (below) reads the rest on the next run.
 # Resolved in a subshell, so a fail-closed exit there never stops this lane.
-_OR_TFM=$(
+# The same subshell gives the issue-record step (BH-10199 slice 2b): knob
+# GH_SOURCE_ISSUES, rows lib.orphan-reconcile.<project>.gh_source_issues then
+# lib.orphan-reconcile.gh_source_issues
+# (catalog/lanes.d/_lib.orphan-reconcile.knobs.d/GH_SOURCE_ISSUES.json); empty
+# is its code fallback, shadow (irr_step). Block `issue record` below reads it.
+_OR_KN=$(
   exec 3>&1
-  trap 'printf "%s" "${ORPHAN_THREAD_FETCH_MAX:-}" >&3' EXIT
+  trap 'printf "%s|%s" "${ORPHAN_THREAD_FETCH_MAX:-}" "${GH_SOURCE_ISSUES:-}" >&3' EXIT
   command -v lib_env_apply >/dev/null 2>&1 || . "$HARNESS/bin/lib/lane-gate.sh" >/dev/null 2>&1 || exit 0
   lib_env_apply orphan-reconcile "$PROJECT" >/dev/null 2>&1)
+_OR_TFM="${_OR_KN%%|*}"
 THREAD_FETCH_MAX="${_OR_TFM:-200}"
 case "$THREAD_FETCH_MAX" in ''|*[!0-9]*) THREAD_FETCH_MAX=200 ;; esac
-unset _OR_TFM
+OR_IRR_STEP="${_OR_KN#*|}"
+unset _OR_TFM _OR_KN
 if [ "$STRANDED_MODE" = 1 ]; then
   GRACE_MIN="${STRANDED_IDLE_MIN:-60}"
   case "$GRACE_MIN" in ''|*[!0-9]*) GRACE_MIN=60 ;; esac
@@ -319,6 +326,32 @@ if ! command -v gh_rest_issue_list >/dev/null 2>&1; then
   log "reconcile: bin/lib/gh-rest.sh has no gh_rest_issue_list — cannot read the board, enqueued nothing"
   exit 0
 fi
+
+# >>> issue record (BH-10199) (tests/issue-record-orphan.bh-10199-test.sh runs this block)
+# Pass 1's comment-thread read goes through the issue record
+# (bin/lib/issue-record-list.sh irr_list_comments: the stdout and rc of
+# gh_rest_issue_comments). OR_IRR_STEP is the knob GH_SOURCE_ISSUES (above):
+# off = GitHub only; shadow (empty) = GitHub decides, a record that differs
+# logs one PRR_SHADOW line and GitHub's answer is written back; record = the
+# record, 0 GitHub calls on a hit. No lib on the box, or the lane's GH_SOURCE
+# step off (row lane.orphan-reconcile.gh_source), is off. IRR_LANE and
+# IRR_STEP are set for the one call only. The blocker read (issues/N) stays
+# on GitHub: it needs closed_at, which the record does not hold.
+# shellcheck source=bin/lib/prr-shadow.sh
+[ -r "$HARNESS/bin/lib/prr-shadow.sh" ] && . "$HARNESS/bin/lib/prr-shadow.sh" 2>/dev/null
+# shellcheck source=bin/lib/issue-record-list.sh
+[ -r "$HARNESS/bin/lib/issue-record-list.sh" ] && . "$HARNESS/bin/lib/issue-record-list.sh" 2>/dev/null
+OR_IRR_STEP="${OR_IRR_STEP:-}"
+command -v irr_list_comments >/dev/null 2>&1 && command -v prr_step >/dev/null 2>&1 || OR_IRR_STEP=off
+if [ "$OR_IRR_STEP" != off ] && [ "$(prr_step orphan-reconcile)" = off ]; then OR_IRR_STEP=off; fi
+or_issue_comments() {
+  if [ "$OR_IRR_STEP" != off ]; then
+    IRR_LANE=orphan-reconcile IRR_STEP="$OR_IRR_STEP" irr_list_comments "$@"
+  else
+    gh_rest_issue_comments "$@"
+  fi
+}
+# <<< issue record
 
 # The GitHub-budget reader (#372). OPTIONAL BY DESIGN.
 # shellcheck source=bin/lib/gh-budget.sh
@@ -1123,7 +1156,7 @@ while IFS=$'\t' read -r KIND NUM; do
   fi
   RC=0; CT=$(date +%s); C_READS=$((C_READS + 1))
   if [ "$KIND" = thread ]; then
-    cnr_retry "${CNR_RETRY_BUDGET_S:-}" gh_rest_issue_comments "$REPO" "$NUM" 200 > "$TD/extra/thread-$NUM.json" || RC=$?
+    cnr_retry "${CNR_RETRY_BUDGET_S:-}" or_issue_comments "$REPO" "$NUM" 200 > "$TD/extra/thread-$NUM.json" || RC=$?
   else
     cnr_retry "${CNR_RETRY_BUDGET_S:-}" gh_rest GET "repos/$REPO/issues/$NUM" > "$TD/extra/blocker-$NUM.json" || RC=$?
   fi

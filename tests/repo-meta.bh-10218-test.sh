@@ -21,6 +21,7 @@
 # Run from anywhere: bash tests/repo-meta.bh-10218-test.sh (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/wake-feed-fixture.bh-10218.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LIB="$DIR/bin/lib/repo-meta.sh"
@@ -135,16 +136,10 @@ eq "D feed stale: reads" "$(rest_n o/r)" $((N + 4))
 wf_fresh
 
 # ══ L (ladder) and O ══
-cat > "$T/fakebin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$T/gh.log"
-case "$*" in
-  "auth token") echo ghp_fixture ;;
-  "api repos/o/r -q .id"|"api repos/o/r-c -q .id") echo 1 ;;
-  *) exit 1 ;;
-esac
-SH
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${T}/gh.log'
+ghfake_route "$T/fakebin/gh" '"auth token"' --out ghp_fixture
+ghfake_route "$T/fakebin/gh" '"api repos/o/r -q .id"|"api repos/o/r-c -q .id"' --out 1
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 : > "$T/gh.log"
 probes() { grep -c "^api repos/$1 -q .id\$" "$T/gh.log" 2>/dev/null || true; }
 lad() { ( export PATH="$T/fakebin:$PATH"; . "$WF_STUBS"; . "$TOK"; . "$LIB"; "$@" ); }

@@ -28,6 +28,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -190,7 +191,7 @@ MLOG="$MH/logs/merge-conductor-keyed-pool.log"
 [ -r "$REPO/bin/mc-keyed-pool.sh" ] || bad "M missing bin/mc-keyed-pool.sh"
 
 # hold0 — another drain holds slot 0 (the floor) until unhold0.
-hold0() { mkdir -p "$MH/locks"; ( exec 7>>"$MH/locks/mc-keyed-slot-0.lock"; flock 7; exec sleep 30 ) & HOLD0=$!
+hold0() { mkdir -p "$MH/locks"; ( exec 7>>"$MH/locks/mc-keyed-slot-0.lock"; flock 7; wf_hold 30 ) & HOLD0=$!
   waitfor '! flock -n "$MH/locks/mc-keyed-slot-0.lock" true 2>/dev/null'; }
 unhold0() { kill "$HOLD0" 2>/dev/null; wait "$HOLD0" 2>/dev/null; }
 

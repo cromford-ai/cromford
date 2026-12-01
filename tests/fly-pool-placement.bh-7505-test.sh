@@ -43,6 +43,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -536,7 +537,7 @@ reset; setting lane_placement.$LANE.$P fly; setting lane_fallback.$LANE.$P hub
 htick
 mkdir -p "$HUB/state/pool-fly"
 sleep 0 & DEADPID=$!; wait "$DEADPID" 2>/dev/null
-sleep 60 & LIVEPID=$!
+wf_hold 60 & LIVEPID=$!
 : > "$HUB/state/pool-fly/$P.stop.$DEADPID"; : > "$HUB/state/pool-fly/$P.stop.$LIVEPID"; : > "$HUB/state/pool-fly/$P.stop.notapid"
 htick POOL_FLY_QUEUE_STALE_S=0
 [ ! -e "$HUB/state/pool-fly/$P.stop.$DEADPID" ] && ok "N6 the stop file of a dead pid is removed" || bad "N6 dead pid file is still there"

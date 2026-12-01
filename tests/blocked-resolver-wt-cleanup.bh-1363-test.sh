@@ -38,6 +38,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -166,11 +167,11 @@ printf '%s\n' "\$1 \$2" >> "$T/agent-calls.txt"
 case "\${BRFIX_AGENT:-commit}" in
   sleep)
     printf '%s\n' "\$PWD" > "$T/agent-started"
-    sleep 120                      # determinism: ok the kill under test arrives while this runs
+    "$WF_HOLD" 120                      # determinism: ok the kill under test arrives while this runs
     exit 0 ;;
   sleep-short)
     printf '%s\n' "\$PWD" > "$T/agent-started"
-    sleep 8                        # determinism: ok §1b kills the group and watches the round wait this out
+    "$WF_HOLD" 8                        # determinism: ok §1b kills the group and watches the round wait this out
     echo "the fix the agent made" >> agent-fix.txt
     git add -A >/dev/null 2>&1
     git commit -qm "fix round: the agent's commit" >/dev/null 2>&1
@@ -289,7 +290,7 @@ while [ ! -s "$T/agent-started" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1));
 LIVE_WT=$(cat "$T/agent-started" 2>/dev/null)
 PGID=$(cat "$T/pgid" 2>/dev/null)
 kill -TERM "-$PGID" 2>/dev/null && ok || bad "§1b could not signal the lane's process group ($PGID)"
-sleep 2                            # determinism: ok the agent stub sleeps 8s; this samples while it is still working
+wait_until_epoch $(( $(date +%s) + 2 )) # determinism: ok the agent stub sleeps 8s; this samples while it is still working
 [ -d "$LIVE_WT" ] \
   && ok || bad "§1b the worktree was deleted under a still-running agent: $LIVE_WT"
 i=0

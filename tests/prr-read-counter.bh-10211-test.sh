@@ -22,6 +22,7 @@
 # Run from anywhere: bash tests/prr-read-counter.bh-10211-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -147,7 +148,7 @@ PRR_COUNT_KEEP_DAYS=3 REC_RC=0 REC_OUT="$A" GH_OUT="$A" run "$L" shadow
 L="lock-$U"
 REC_RC=0 REC_OUT="$A" GH_OUT="$A" run "$L" shadow
 f=$(cfile "$L"); before=$(cat "$f")
-flock "$f.lock" sleep 6 & HOLD=$!
+flock "$f.lock" "$WF_HOLD" 6 & HOLD=$!
 sleep 0.5
 t0=$(date +%s)
 PRR_COUNT_LOCK_S=1 REC_RC=0 REC_OUT="$A" GH_OUT="$A" GH_RC=0 run "$L" shadow

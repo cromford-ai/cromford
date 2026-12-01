@@ -293,7 +293,7 @@ HARNESS="$H2" run_block
 [ "$RC" = 3 ] && grep -q '^BUILD_DEFERRED trigger-actor lib missing' "$SINK" && ok || bad "B7e: a missing lib must defer (rc=$RC, $(cat "$SINK"))"
 # a busy same-box lock defers too, without a comment
 reset_calls; rm -f "$LEDGER"
-( exec 9>"$H/locks/trigger-actor-tproj-BH-77.lock"; flock -n 9; exec sleep 5 ) & LPID=$!
+( exec 9>"$H/locks/trigger-actor-tproj-BH-77.lock"; flock -n 9; wf_hold 5 ) & LPID=$!
 wait_holder "$LPID"
 run_block
 kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null

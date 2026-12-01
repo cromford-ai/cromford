@@ -26,6 +26,7 @@
 # Rewrite the W7 fixture from G1: PG_WRITE_FIXTURE=1 (then review the diff).
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -426,7 +427,7 @@ check "G10 the resend carries the move link" 'grep -qF "&move=" "$T/tg.text"'
 # ═════ G11: the product lock is held: no read, no call ═══════════════════════
 reset; P=pg11; five $P
 mkdir -p "$H/locks"
-flock "$H/locks/$P-product.lock" sleep 30 & HOLDER=$!
+flock "$H/locks/$P-product.lock" "$WF_HOLD" 30 & HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$H/locks/$P-product.lock" true 2>/dev/null || break; sleep 0.2; done
 run -- $P
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null

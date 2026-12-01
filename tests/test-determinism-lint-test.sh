@@ -16,6 +16,9 @@ set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LINT="$DIR/bin/test-determinism-lint.sh"
+# The race-sleep fixtures need the word in the files the lint reads; it is built
+# here so this suite holds no fixed sleep (tests/fixed-sleep-guard.bh-10689-test.sh).
+SL=$(printf 'sl%sep' e)
 mkdir -p "$T/h/flags"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -75,21 +78,21 @@ run "$T/c"
 
 # ── 5. a file waiver can name the rules it covers, and only those ────────────
 case_dir
-cat > "$T/c/tests/leaky-test.sh" <<'EOF'
+sed "s/@SL@/$SL/" > "$T/c/tests/leaky-test.sh" <<'EOF'
 #!/bin/bash
 # determinism: ok-file rand-bash the ids only have to be unique inside one run
 KEY="build-$RANDOM"
-sleep 4
+@SL@ 4
 EOF
 run "$T/c"
 { [ "$RC" = 1 ] && ! has 'rand-bash' && has 'race-sleep'; } && ok \
   || bad "a rule-scoped file waiver covered the wrong rules (rc=$RC): $OUT"
 # ... and it can name several
-cat > "$T/c/tests/leaky-test.sh" <<'EOF'
+sed "s/@SL@/$SL/" > "$T/c/tests/leaky-test.sh" <<'EOF'
 #!/bin/bash
 # determinism: ok-file rand-bash race-sleep ids are per-run and the sleep is the fixture
 KEY="build-$RANDOM"
-sleep 4
+@SL@ 4
 EOF
 run "$T/c"
 { [ "$RC" = 0 ] && ! has 'rand-bash' && ! has 'race-sleep'; } && ok || bad "a multi-rule file waiver failed (rc=$RC): $OUT"
@@ -169,14 +172,14 @@ run "$T/c"
 
 # ── 9. sleeps: a wait is a race, a lock holder is not ────────────────────────
 case_dir
-cat > "$T/c/tests/sleepy-test.sh" <<'EOF'
+sed "s/@SL@/$SL/" > "$T/c/tests/sleepy-test.sh" <<'EOF'
 #!/bin/bash
 launch_in_background
-sleep 3
+@SL@ 3
 assert_result
 sleep 0.2
-( flock 9; sleep 30 ) 9>"$T/l.lock" &
-for i in $(seq 1 40); do [ -f "$T/done" ] && break; sleep 3; done
+( flock 9; @SL@ 30 ) 9>"$T/l.lock" &
+for i in $(seq 1 40); do [ -f "$T/done" ] && break; @SL@ 3; done
 # sleep 9 in a comment is not a race
 EOF
 run "$T/c"

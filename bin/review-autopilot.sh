@@ -184,6 +184,10 @@ fi
 # falls back to the identical inline format, so the guard key never drifts.
 . "${H}/bin/lib/review-bought.sh" 2>/dev/null \
   || . "$(dirname "${BASH_SOURCE[0]}")/lib/review-bought.sh" 2>/dev/null || true
+# "Did the conductor park this head BLOCKED_HUMAN deploy-author-refused?"
+# (BH-10978): a local read of its row file, no gh read. Missing, no skip.
+. "${H}/bin/lib/deploy-author-refused.sh" 2>/dev/null \
+  || . "$(dirname "${BASH_SOURCE[0]}")/lib/deploy-author-refused.sh" 2>/dev/null || true
 command -v review_fp >/dev/null 2>&1 || review_fp() { printf 'review:%s#%s@%s' "$1" "$2" "$3"; }
 command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit review-autopilot
 # THE KNOBS, BELOW THE ENV LOAD (BH-1165). The gate above stops this lane; this
@@ -990,6 +994,19 @@ $SLUG#$NUM -> ${KVERDICT:-UNPARSED}" ;;
       echo "$(STAMP) [$P] #$NUM @$HEAD12 already reviewed by review-prs — standing down" >> "$LOG"
       printf -v AP_TXT 'skipped %s: review-prs.sh reviewed this head\n' "$(STAMP)"
       ap_rec_put "$KEY" "$RK" "$AP_TXT"
+      continue
+    fi
+
+    # BH-10978 (#9211 item 4): the deploy host refused the commit author of this
+    # head, and the merge conductor parked it BLOCKED_HUMAN. A review would only
+    # say `[BLOCK red-build]`, and no code change clears an identity block, so
+    # nothing is bought. The conductor row is the one reader of GitHub for it;
+    # a new head is not covered (the row names its head).
+    if command -v dar_row_parked >/dev/null 2>&1 \
+       && dar_row_parked "$H/state/merge-conductor/pr-state.tsv" "$SLUG#$NUM" "$SHA"; then
+      printf -v AP_TXT 'skipped %s: deploy-author-refused (conductor BLOCKED_HUMAN)\n' "$(STAMP)"
+      ap_rec_put "$KEY" "$RK" "$AP_TXT"
+      echo "$(STAMP) [$P] #$NUM @$HEAD12 deploy host refused the commit author (conductor parked BLOCKED_HUMAN) — no review bought" >> "$LOG"
       continue
     fi
 

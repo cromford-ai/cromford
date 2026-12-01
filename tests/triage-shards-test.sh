@@ -185,7 +185,7 @@ else ok; fi
 
 # ---------- 2. a held key is skipped this tick, and SAID ---------------------
 reset "RUN board-changed" "$DIFF3"
-( exec 9>"$H/locks/triage-key-$P-562.lock"; flock 9; exec sleep 6 ) &
+( exec 9>"$H/locks/triage-key-$P-562.lock"; flock 9; wf_hold 6 ) &
 HOLDER=$!
 wait_holder "$HOLDER"
 run

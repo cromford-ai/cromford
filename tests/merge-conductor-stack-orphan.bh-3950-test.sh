@@ -16,6 +16,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/merge-conductor-stack-orphan.bh-3950-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 export JOBS_URL=https://jobs.invalid
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -359,7 +360,7 @@ echo "== R2: the next tick, review still running, merges ON =="
 for r in project-4 demo-os; do
   JF="$RRD/example-org_${r}_${NUM[$r]}_${CLEAN[$r]}.json"
   P0=$(jq -r '.pid // 0' "$JF" 2>/dev/null); [ "${P0:-0}" -gt 1 ] 2>/dev/null && kill -9 -- -"$P0" "$P0" 2>/dev/null
-  sleep 300 & SP=$!; echo "$SP" >> "$T/sleepers"
+  wf_hold 300 & SP=$!; echo "$SP" >> "$T/sleepers"
   mc_rr_write "$JF" running "$SP" "$(date -u +%s)" 0 - "${CLEAN[$r]}" "${CLEAN[$r]}" "${JF%.json}.out"
 done
 touch "$T/h/flags/merge-conductor-merge"

@@ -29,6 +29,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT_REL=bin/lane-cpu-rank.sh
 PASS=0; FAIL=0
@@ -245,7 +246,7 @@ rm -f "$T/calls"; run
 
 # ── R11 lock held ────────────────────────────────────────────────────────────
 reset
-( exec 9> "$H/locks/lane-cpu-rank.lock"; flock -n 9; touch "$T/held"; sleep 5 ) &
+( exec 9> "$H/locks/lane-cpu-rank.lock"; flock -n 9; touch "$T/held"; wf_hold 5 ) &
 holder=$!
 for _ in $(seq 1 100); do [ -e "$T/held" ] && break; sleep 0.05; done
 run

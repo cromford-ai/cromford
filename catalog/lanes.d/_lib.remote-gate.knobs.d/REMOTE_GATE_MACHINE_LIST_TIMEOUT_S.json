@@ -1,0 +1,12 @@
+{
+  "env": "REMOTE_GATE_MACHINE_LIST_TIMEOUT_S",
+  "read_in": "bin/remote-gate.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 120,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": true,
+  "note": "BH-10104. The bound on the one `flyctl machine list -a <app> --json` call a run makes when its machine is short (the fallback) or when it maps a TESTHOST_TARGET to a machine id (a pinned openssh run behind an open port). Past it the list counts as unreadable: one line, and today's behavior."
+}

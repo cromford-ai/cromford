@@ -24,6 +24,7 @@
 # Run from anywhere: tests/pipeline-gaps-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/rb-all.sh" || exit 1
 RB_ALL=$(rb_all "$DIR" "$T/run-build.all.sh")
@@ -126,7 +127,7 @@ run() { # run <env assignments...>
       . "$2"
       # Stands in for job_beat_start: a background child of THIS shell that
       # outlives the lane. The join may never wait on it.
-      [ "${BEATER:-0}" = 1 ] && { sleep 60 & }
+      [ "${BEATER:-0}" = 1 ] && { "$WF_HOLD" 60 & }
       # What the REVIEWER is handed, captured at the moment the lenses launch.
       printf "%s" "$GATES_NOTE" > "$OUTDIR/note-at-review.txt"
       printf "%s lens-start\n" "$(date +%s)" >> "$ORDER"

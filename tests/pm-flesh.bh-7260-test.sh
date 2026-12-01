@@ -26,6 +26,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/pm-flesh.bh-7260-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -516,7 +517,7 @@ q "UPDATE settings SET value='131072' WHERE key='pm.flesh_prd_max_chars'" >/dev/
 # F10: the product lock is held: rc 75, no read, no call.
 reset; P=pf10; ID=idea-f10; seed_idea $P $ID
 mkdir -p "$H/locks"
-flock "$H/locks/$P-product.lock" sleep 30 & HOLDER=$!
+flock "$H/locks/$P-product.lock" "$WF_HOLD" 30 & HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$H/locks/$P-product.lock" true 2>/dev/null || break; sleep 0.2; done
 run -- $P $ID
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null

@@ -37,6 +37,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-head-lag-bound.bh-6810-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -57,8 +58,8 @@ cat > "$G/bin/gh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$G/calls"
 case "\$(cat "$G/mode" 2>/dev/null)" in
-  stall) exec sleep 20 ;;   # determinism: ok the stub IS the stalled read under test
-  slow)  sleep 3; printf 'HTTP/1.1 200 OK\r\n\r\n{"ok":1}\n' ;;   # determinism: ok a slow answer the bound must not cut when off
+  stall) exec "$WF_HOLD" 20 ;;   # determinism: ok the stub IS the stalled read under test
+  slow)  "$WF_HOLD" 3; printf 'HTTP/1.1 200 OK\r\n\r\n{"ok":1}\n' ;;   # determinism: ok a slow answer the bound must not cut when off
   500)   printf 'HTTP/1.1 500 Oops\r\n\r\n{"message":"boom"}\n' ;;
   *)     printf 'HTTP/1.1 200 OK\r\n\r\n{"ok":1}\n' ;;
 esac
@@ -87,7 +88,7 @@ TOOK=$(sed -E 's/.*took=([0-9]+).*/\1/' <<<"$R")
 grep -q '^rc=0 st=200 why= ' <<<"$R" && [ "$TOOK" -ge 3 ] && ok || bad "G4 var unset: no bound, a 3 s answer is read ($R)"
 R=$(gr slow GH_REST_TIMEOUT_S=abc)
 grep -q '^rc=0 st=200 ' <<<"$R" && ok || bad "G5 var abc: no bound ($R)"
-R=$(GR_PRE='gh() { sleep 3; printf "HTTP/1.1 200 OK\r\n\r\n{\"fn\":1}\n"; }' gr stall GH_REST_TIMEOUT_S=1)   # determinism: ok the stub IS the slow answer a function stub must get unbounded
+R=$(GR_PRE='gh() { "$WF_HOLD" 3; printf "HTTP/1.1 200 OK\r\n\r\n{\"fn\":1}\n"; }' gr stall GH_REST_TIMEOUT_S=1)   # determinism: ok the stub IS the slow answer a function stub must get unbounded
 grep -q '^rc=0 st=200 .*"fn":1' <<<"$R" && ok || bad "G5 a gh() function stub runs unbounded and is returned ($R)"
 R=$(GR_PRE='_ghll_count() { :; }; gh() { _ghll_count "$1" "$2"; command gh "$@"; }' gr stall GH_REST_TIMEOUT_S=2)
 TOOK=$(sed -E 's/.*took=([0-9]+).*/\1/' <<<"$R")
@@ -144,8 +145,8 @@ case "\$A" in
   *"api -i -X GET repos/$SLUG/branches/ticket/bh-"*)
     B=\$(grep -oE 'branches/ticket/bh-[0-9]+' <<<"\$A" | grep -oE '[0-9]+\$')
     case "\$(cat "$F/tip-\$B" 2>/dev/null)" in
-      stall) exec sleep 300 ;;   # determinism: ok the stub IS the stalled read under test
-      slow) sleep 3 ;;   # determinism: ok a slow read the bound must not cut when off
+      stall) exec "$WF_HOLD" 300 ;;   # determinism: ok the stub IS the stalled read under test
+      slow) "$WF_HOLD" 3 ;;   # determinism: ok a slow read the bound must not cut when off
       429) restpr --raw 429 '{"message":"API rate limit exceeded"}'; exit 0 ;;
     esac
     restpr --raw 200 '{"name":"ticket/bh-'"\$B"'","commit":{"sha":"'"\$(printf '%02d%038d' "\$B" 0)"'"}}' ;;

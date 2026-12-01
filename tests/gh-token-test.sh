@@ -30,6 +30,7 @@
 # Run from anywhere: tests/gh-token-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/rb-all.sh" || exit 1
 RB_ALL=$(rb_all "$DIR" "$T/run-build.all.sh")
@@ -77,7 +78,7 @@ case "$URL" in
     printf '[{"id":4242,"account":{"login":"TestOwner"}},{"id":9,"account":{"login":"someoneelse"}}]\n' ;;
   */access_tokens)
     [ "${MINT_FAILS:-0}" = 1 ] && { echo '{"message":"Bad credentials"}'; exit 0; }
-    [ "${MINT_SLOW:-0}" = 1 ] && sleep 2   # determinism: ok the slow mint IS the fixture — the caller's timeout is under test
+    [ "${MINT_SLOW:-0}" = 1 ] && "$WF_HOLD" 2   # determinism: ok the slow mint IS the fixture — the caller's timeout is under test
     N=$(( $(cat "$TOKSEQ" 2>/dev/null || echo 0) + 1 )); printf '%s' "$N" > "$TOKSEQ"
     printf '{"token":"ghs_fixture_%s","expires_at":"%s"}\n' "$N" "$(date -u -d '+1 hour' '+%Y-%m-%dT%H:%M:%SZ')" ;;
   */rate_limit)

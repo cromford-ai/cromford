@@ -25,6 +25,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-branch-refs.bh-4656-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -193,7 +194,7 @@ drv 'prs_branch_tip example-org/demo-os ticket/bh-1; echo "RC=$?"'
 grep -qx "RC=2" "$T/drv.out" && [ ! -e "$D/refs-ticket.json" ] && ok || bad "B7 a 403 refs read: $(cat "$T/drv.out"), file: $(ls "$D")"
 rm -f "$T/refs-status"; : > "$T/log/gh"
 : > "$D/refs-ticket.lock"
-( flock -x 9; sleep 30 ) 9>"$D/refs-ticket.lock" &   # determinism: ok — holds the lock for the one drv below, killed right after; nothing waits on it
+( flock -x 9; wf_hold 30 ) 9>"$D/refs-ticket.lock" &   # determinism: ok — holds the lock for the one drv below, killed right after; nothing waits on it
 LP=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$D/refs-ticket.lock" true 2>/dev/null || break; sleep 0.1; done   # determinism: ok — waits for the holder above to take the lock, bounded at 1 s
 drv 'prs_branch_tip example-org/demo-os ticket/bh-1; echo "RC=$?"'

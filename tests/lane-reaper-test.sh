@@ -12,6 +12,7 @@
 # alert sink, the jobs sink, the log, and whether the pid is still there.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 NOW=$(date +%s)
 PASS=0; FAIL=0
@@ -49,11 +50,11 @@ pgid_of() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $3}'; }
 # Lane bodies. $1 is the pidfile, $2 the build dir. None of them exec, so the
 # process keeps the fake argv[0] the launcher gave it.
 BODY_DEFAULT='echo $$ > "$1"
-sleep 600 & wait'
+"$WF_HOLD" 600 & wait'
 BODY_SAW=$(cat <<'EOS'
 trap '[ -f "$2/RESULT" ] && touch "$2/SAW_RESULT_AT_TERM"; exit 0' TERM
 echo $$ > "$1"
-sleep 600 & wait
+"$WF_HOLD" 600 & wait
 EOS
 )
 BODY_TERM_IMMUNE=$(cat <<'EOS'

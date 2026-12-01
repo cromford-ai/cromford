@@ -23,6 +23,7 @@
 # Run from anywhere: tests/blocked-resolver-handoff-watch.bh-5125-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 export HARNESS_TEST_SANDBOX=1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -267,7 +268,7 @@ FRESH
 ROWS 9
 mkdir -p "$H/locks"
 LK="$H/locks/blocked-resolver-tproj-o-tproj-9.lock"
-flock "$LK" sleep 60 & LPID=$!
+flock "$LK" "$WF_HOLD" 60 & LPID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$LK" true 2>/dev/null || break; sleep 0.2; done
 BRENV=(BHW_NOW="$NOW")
 RUN

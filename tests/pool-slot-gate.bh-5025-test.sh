@@ -59,7 +59,7 @@ if ! command -v flock >/dev/null 2>&1; then
   [ "$FAIL" -eq 0 ]; exit
 fi
 
-( exec 9>"$T/h/locks/build-slot-1.lock"; flock 9; exec sleep 30 ) &
+( exec 9>"$T/h/locks/build-slot-1.lock"; flock 9; wf_hold 30 ) &
 HOLDER=$!
 trap 'kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null' EXIT
 wait_holder "$HOLDER"

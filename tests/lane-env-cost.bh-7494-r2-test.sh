@@ -32,6 +32,7 @@
 #      GEN_GOLDEN=1 bash tests/lane-env-cost.bh-7494-r2-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -118,7 +119,7 @@ R="$T/root"; mkdir -p "$R/catalog/lanes.d" "$R/bin/lib" "$R/state" "$R/logs" "$R
   || { echo "setup: could not install the lanes-build closure"; exit 1; }
 for f in "$DIR"/catalog/lanes.d/*.json; do cp "$f" "$R/catalog/lanes.d/"; done
 cp "$SC" "$R/state/settings-cache.json"
-ONE=fly-pool; sleep 3   # determinism: ok the copies must age past a stamp 2 s old by the wall clock; the clock is the only condition to wait on
+ONE=fly-pool; wait_until_epoch $(( $(date +%s) + 3 ))   # determinism: ok the copies must age past a stamp 2 s old by the wall clock; the clock is the only condition to wait on
 : > "$T/calls"
 PATH="$SHIM:$PATH" HARNESS="$R" LANE_GATE_NOW="$NOW" TMPDIR="$T/tmp" \
   "$BASH" -c '. "$1/bin/lib/lane-gate.sh"; lane_env_apply "$2" p' _ "$DIR" "$ONE" >/dev/null 2>&1 || :

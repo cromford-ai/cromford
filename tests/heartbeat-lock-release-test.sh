@@ -20,6 +20,7 @@
 # Run from anywhere: tests/heartbeat-lock-release-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$T/bin" "$T/fakebin" "$T/logs" "$T/flags" "$T/locks"
 cp "$DIR/bin/jobs-client.sh" "$T/bin/jobs-client.sh"
@@ -128,7 +129,7 @@ B2=$(cat "$T/beat2.pid" 2>/dev/null)
 run_caller '
   . "'"$T"'/bin/jobs-client.sh"
   B=$(job_beat_start job-3 1) || exit 8
-  sleep 2.6   # determinism: ok elapsed time is the assertion: a 1s beater must beat inside it
+  "$WF_HOLD" 2.6   # determinism: ok elapsed time is the assertion: a 1s beater must beat inside it
   job_beat_stop "$B"
 '
 BEATS=$(grep -c '/heartbeat' "$T/req.txt" 2>/dev/null)

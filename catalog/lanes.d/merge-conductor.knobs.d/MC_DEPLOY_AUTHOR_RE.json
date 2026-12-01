@@ -1,0 +1,11 @@
+{
+  "env": "MC_DEPLOY_AUTHOR_RE",
+  "read_in": "bin/lib/deploy-author-refused.sh",
+  "type": "string",
+  "default": "couldn.t verify an account|blocks this deployment before it can verify the commit author",
+  "min": null,
+  "max": null,
+  "unit": null,
+  "zero_means": null,
+  "note": "BH-10978: the regex (jq test, case-insensitive) that makes a Vercel failure status or a vercel[bot] PR comment a refusal of the commit author. Read only by the merge conductor (dar_check in bin/lib/deploy-author-refused.sh); the blocked-resolver and the review autopilot follow the conductor's row. Empty or a regex that does not compile reads as the default. Per-project row: lane.merge-conductor.<project>.mc_deploy_author_re."
+}

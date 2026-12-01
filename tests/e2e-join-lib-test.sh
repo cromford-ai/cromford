@@ -18,6 +18,7 @@ ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1" >&2; }
 # shellcheck source=../bin/lib/e2e-join.sh
 . "$LIB" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 
 check_max() { # check_max <label> <expected stdout> <expected rc>
   local label="$1" want="$2" wantrc="$3" got rc
@@ -39,7 +40,7 @@ with_max '-1' check_max "-1" 600 2
 # A live pid at the cap: rc 1 (NOT timeout's 124 — that would mean the poll is
 # unbounded), and the pid is still running afterwards because the helper never
 # kills what it waits on.
-sleep 30 & p=$!
+wf_hold 30 & p=$!
 timeout 5 bash -c '. "$1"; e2e_wait_pid_capped "$2" 1' _ "$LIB" "$p"; rc=$?
 [ "$rc" = 1 ] && ok || bad "cap 1 against a live pid: rc $rc (want 1; 124 means timeout fired and the poll is not bounded)"
 kill -0 "$p" 2>/dev/null && ok || bad "cap 1 against a live pid: the helper must not kill the pid"
@@ -52,7 +53,7 @@ timeout 5 bash -c '. "$1"; e2e_wait_pid_capped "$2" 10' _ "$LIB" "$p"; rc=$?
 kill "$p" 2>/dev/null || true
 
 # Cap 0 is "poll until it is gone": rc 0, and only after the pid really went.
-sleep 2 & p=$!
+wf_hold 2 & p=$!
 timeout 10 bash -c '. "$1"; e2e_wait_pid_capped "$2" 0' _ "$LIB" "$p"; rc=$?
 [ "$rc" = 0 ] && ok || bad "cap 0 against a short-lived pid: rc $rc (want 0)"
 kill -0 "$p" 2>/dev/null && bad "cap 0 returned 0 while the pid was still alive" || ok

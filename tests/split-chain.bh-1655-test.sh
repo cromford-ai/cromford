@@ -19,6 +19,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/split-chain.bh-1655-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -206,7 +207,7 @@ res "$P" TK-201 "PR_MERGED https://github.com/example-org/project-3/pull/376" >/
 res "$P" TK-202 "BUILD_DEFERRED file overlap" >/dev/null
 [ "$(due)" = TK-202 ] && ok || bad "L5: BUILD_DEFERRED is a re-offer terminal, TK-202 must stay due, got '$(due)'"
 LOCK="$H/locks/build-key-$P-TK-202.lock"
-( exec 9>"$LOCK"; flock -x 9; sleep 30 ) &
+( exec 9>"$LOCK"; flock -x 9; wf_hold 30 ) &
 LPID=$!
 for _ in $(seq 1 50); do ( exec 9>>"$LOCK"; flock -n 9 ) 2>/dev/null || break; sleep 0.1; done
 [ -z "$(due)" ] && ok || bad "L5: TK-202's build lock is held, must not be due, got '$(due)'"

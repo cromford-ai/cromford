@@ -646,7 +646,7 @@ cat > "$H/bin/jobs-client.sh" <<'SH'
 queue_list() { printf 'proj\tAB-11\t11\tclaimed\tbox\t0\tb\t-\t-\t-\n'; }
 SH
 : > "$H/locks/build-key-proj-AB-9.lock"
-flock "$H/locks/build-key-proj-AB-9.lock" sleep 5 & HOLDER=$!
+flock "$H/locks/build-key-proj-AB-9.lock" "$WF_HOLD" 5 & HOLDER=$!
 wait_holder "$HOLDER"
 OUT=$(run proj)
 grep -qF 'HELD: AB-5 overlaps in-flight AB-9 on code/e.ts' <<<"$OUT" && ok \

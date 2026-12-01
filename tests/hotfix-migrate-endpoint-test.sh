@@ -311,7 +311,7 @@ OUT=$(am x-os); XRC=$?
   || bad "5: the cron path on a non-endpoint project must stay a silent exit 0 (rc $XRC, out '$OUT')"
 # the cron tick owns the lock -> --files yields at once, it never queues
 : > "$T/posts.log"
-( flock -n 8 || exit 1; exec sleep 3 ) 8>"$T/h/locks/apply-migrations-project-1.lock" &
+( flock -n 8 || exit 1; wf_hold 3 ) 8>"$T/h/locks/apply-migrations-project-1.lock" &
 LPID=$!; wait_holder "$LPID"
 am project-1 --files 2026-09-15-a.sql >/dev/null 2>&1; LRC=$?
 wait $LPID 2>/dev/null
@@ -461,7 +461,7 @@ cat > "$T/status.json" <<'JSON'
 JSON
 RC=$(run_hm project-1 "$B" "$WT"); FP=$(jq -r '.fp' "$B/hotfix-migrate.json")
 reset
-( flock -n 9 || exit 1; exec sleep 3 ) 9>"$T/h/locks/hotfix-migrate-project-1-$FP.lock" &
+( flock -n 9 || exit 1; wf_hold 3 ) 9>"$T/h/locks/hotfix-migrate-project-1-$FP.lock" &
 LPID=$!; wait_holder "$LPID"
 RC=$(run_hm project-1 "$B" "$WT")
 wait $LPID 2>/dev/null

@@ -215,7 +215,7 @@ check "L4 says no replays" 'grep -q "no replays" <<<"$OUT"'
 scratch_rm "$LIVE/orphan" || exit 1
 # The dedupe lock: another edit is running -> rc 3, no wait.
 mkdir -p "$H/locks"
-( exec 8>"$H/locks/archie-learn.lock"; flock -n 8; exec sleep 5 ) &
+( exec 8>"$H/locks/archie-learn.lock"; flock -n 8; wf_hold 5 ) &
 LPID=$!; wait_holder "$LPID"
 S0=$(date +%s)
 ARCHIE_REPLAY_MODEL_CMD="$T/stubs/judge" LEARN edit brief-operator "$T/patched.md" --why x >/dev/null 2>&1; RC=$?

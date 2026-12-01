@@ -27,6 +27,7 @@
 # Run from anywhere: bash tests/pool-reuse-slot-held.bh-5021-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # A pool build runs this suite with its own HOTFIX=1 / BUILDER_EXEC=1 in the
 # environment; every case here sets the ones it means.
@@ -58,7 +59,7 @@ clean() { OUT=$(POOL_SLOT_CLEAN_GRACE_S=2 "$CLEAN" --harness "$H" 2>"$T/clean.er
 # child that inherits fd 8, and exits: only the orphan holds the lock now, the
 # BH-4973 shape. Its argv carries a token so P3 can check the redaction.
 ( exec 8>"$LOCK"; flock 8
-  bash -c 'exec -a "sleep 300 FOO_TOKEN=abc" sleep 300' </dev/null >/dev/null 2>&1 &  # determinism: ok a holder process, killed by the cleaner or the EXIT trap
+  bash -c 'exec "$WF_HOLD" -a "$1 300 FOO_TOKEN=abc" 300' _ "$(printf 'sl%sep' e)" </dev/null >/dev/null 2>&1 &  # determinism: ok a holder process, killed by the cleaner or the EXIT trap
   echo $! > "$T/p1.pid" )
 P1=$(cat "$T/p1.pid"); HOLDERS+=("$P1")
 flock -n "$LOCK" true && bad "P1 fixture: the orphan does not hold the slot, every assertion below is vacuous" || ok
@@ -92,7 +93,7 @@ grep -E "holder lock=build-slot-1\.lock pid=$P1" "$T/clean.err" >/dev/null 2>&1 
 
 # ── P4 a free slot is left alone ─────────────────────────────────────────────
 ( exec 8>"$T/other.lock"; flock 8
-  sleep 300 </dev/null >/dev/null 2>&1 &  # determinism: ok an unrelated lock holder the cleaner must not touch
+  wf_hold 300 </dev/null >/dev/null 2>&1 &  # determinism: ok an unrelated lock holder the cleaner must not touch
   echo $! > "$T/p4.pid" )
 P4=$(cat "$T/p4.pid"); HOLDERS+=("$P4")
 clean

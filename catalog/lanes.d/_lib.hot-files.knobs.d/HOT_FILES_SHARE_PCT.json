@@ -1,0 +1,13 @@
+{
+  "env": "HOT_FILES_SHARE_PCT",
+  "read_in": "bin/hot-files.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 100,
+  "unit": "percent",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-10004. A file is hot when more than this percent of the window's merged PRs changed it (20 = more than 1 in 5). Settings row lib.hot-files[.<project>].hot_files_share_pct; code fallback HOT_FILES_SHARE_PCT_DEFAULT=20. Outside 1..100 the run is rc 2, never clamped."
+}

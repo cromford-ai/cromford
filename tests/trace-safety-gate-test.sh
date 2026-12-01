@@ -22,6 +22,7 @@
 # exist, so nothing is deleted even if something runs them directly.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 RUN="$DIR/bin/test-trace-safety.sh"
 PASS=0; FAIL=0
@@ -83,7 +84,7 @@ has "HIT hit-test.sh rm /nonexistent-trace-safety-gate/harness" "$OUT" && ok || 
 G4=$(mktree slow)
 cat > "$G4/tests/hang-test.sh" <<'FIXEOF'
 #!/bin/bash
-sleep 30  # determinism: ok the sleep IS the fixture; the runner's 1s timeout is the assertion
+"$WF_HOLD" 30  # determinism: ok the sleep IS the fixture; the runner's 1s timeout is the assertion
 FIXEOF
 OUT=$(TRACE_SAFETY_TEST_TIMEOUT=1 "$RUN" --gate --verdict "$T/v4.txt" "$G4" 2>&1); RC=$?
 [ "$RC" -eq 1 ] && ok || bad "G4: a timed-out test must make --gate rc 1 (rc=$RC) [$OUT]"

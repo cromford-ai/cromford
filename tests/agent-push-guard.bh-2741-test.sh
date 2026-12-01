@@ -29,6 +29,7 @@
 #   bash tests/agent-push-guard.bh-2741-test.sh     exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -56,7 +57,7 @@ export FLEET_CONF="$T/fleet.conf"
 cat > "$T/fakebin/gh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$T/gh.log"
-[ -f "$T/gh/hang" ] && sleep 30   # determinism: ok a stub that never answers; A5 asserts the guard gives up on it
+[ -f "$T/gh/hang" ] && "$WF_HOLD" 30   # determinism: ok a stub that never answers; A5 asserts the guard gives up on it
 [ -f "$T/gh/fail" ] && { echo "API rate limit already exceeded (FIXTURE)" >&2; exit 1; }
 N=\$(printf '%s' "\$*" | sed -nE 's#.*/issues/([0-9]+).*#\1#p' | head -1)
 case "\$*" in

@@ -1,0 +1,11 @@
+{
+  "env": "REMOTE_GATE_MACHINE_FALLBACK",
+  "read_in": "bin/remote-gate.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "today's single-machine behavior: a short machine is exit 125 with no other machine tried",
+  "required": true,
+  "note": "BH-10104. 1: an unpinned run (no TESTHOST_MACHINE, empty TESTHOST_TARGET) whose test-host machine is short of free space reads the app's machine list once, probes each other started machine, and moves to the one with the fewest runs, then the most free MB, then the lower id. 0: no list read, no probe, exit 125 as before. Any other value is exit 125 before anything is sent."
+}

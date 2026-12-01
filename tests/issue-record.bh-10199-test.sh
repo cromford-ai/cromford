@@ -180,12 +180,14 @@ reset
 issue_record_sync o/r; eq "S8 not due rc" "$?" 0; eq "S8 not due GitHub" "$(n_gh)" 0
 scratch_rm "$H/state/issue-record-claim"
 printf '{"due":true,"since":"%s","started":"%s","pages_max":5}\n' "$AT1" "$AT2" > "$T/claim.json"
-jq -nc --arg a "$AT2" '[{number: 5, state: "open", title: "T", body: "b", labels: [{name: "hold"}], updated_at: $a},
+jq -nc --arg a "$AT2" '[{number: 5, state: "open", title: "T", body: "b", labels: [{name: "hold"}], updated_at: $a, comments: 2},
                         {number: 6, state: "closed", title: "P", body: null, labels: [], updated_at: $a, pull_request: {url: "x"}}]' > "$T/gh-list.json"
 issue_record_sync o/r; eq "S8 due rc" "$?" 0
 Q="issues?state=all&since=$AT1&sort=updated&direction=asc&per_page=100&page=1"  # determinism: ok since= is a fixture GitHub mark, not a clock window
 eq "S8 one list read" "$(grep -cF "$Q" "$T/gh.txt")" 1
 eq "S8 POST" "$(jq -c '[.repo, .started, .mark, .complete, (.items | length), .items[1].pull_request, .items[0].labels[0].name]' "$T/sync.json" 2>/dev/null)" "[\"o/r\",\"$AT2\",\"$AT2\",true,2,{},\"hold\"]"
+# BH-11129: each item carries GitHub's comment count (the worker's HELD rule); none = null
+eq "S8b comment counts" "$(jq -c '[.items[].comments]' "$T/sync.json" 2>/dev/null)" '[2,null]'
 reset; printf '{"due":true,"since":"%s","started":"%s","pages_max":5}\n' "$AT1" "$AT2" > "$T/claim.json"; : > "$T/gh-fail"
 issue_record_sync o/r; eq "S8 failed rc" "$?" 1; eq "S8 failed no POST" "$([ -f "$T/sync.json" ] && echo yes || echo no)" no
 

@@ -22,6 +22,7 @@
 # Run from anywhere: bash tests/pool-worktree-sweep.bh-8004-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 unset HOTFIX BUILDER_EXEC POOL_MODE POOL_WORKTREES_ROOT FLY_MACHINE_ID
 PASS=0; FAIL=0
@@ -36,7 +37,7 @@ HOLDERS=()
 trap 'for p in "${HOLDERS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done' EXIT
 # busy_in <dir> -> a background process with its cwd in <dir>; sets BP
 busy_in() {
-  ( cd "$1" && exec sleep 300 ) </dev/null >/dev/null 2>&1 &  # determinism: ok a cwd holder, killed by drop or the EXIT trap
+  ( cd "$1" && wf_hold 300 ) </dev/null >/dev/null 2>&1 &  # determinism: ok a cwd holder, killed by drop or the EXIT trap
   BP=$!; HOLDERS+=("$BP")
   local i=0; while [ "$(readlink -f "/proc/$BP/cwd" 2>/dev/null)" != "$(readlink -f "$1")" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done  # determinism: ok bounded wait for the holder's cd, 5s cap
 }

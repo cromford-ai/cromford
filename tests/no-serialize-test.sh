@@ -186,7 +186,7 @@ if command -v flock >/dev/null 2>&1; then
   # BH-6049: the holder outlives any honest gate run by far (20 s), so the
   # elapsed bound below can leave room for a loaded runner and still catch a
   # gate that waits for the slot (that run would take the full 20 s).
-  ( exec 7>"$T/h/locks/build-slot-1.lock"; flock 7; exec sleep 20 ) &
+  ( exec 7>"$T/h/locks/build-slot-1.lock"; flock 7; wf_hold 20 ) &
   HOLDER=$!
   wait_holder "$HOLDER"
   S=$(date +%s)

@@ -23,6 +23,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/box-ssh-probe.bh-7710-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LANE="$DIR/bin/box-ssh-probe.sh"
 FIX="$DIR/worker/jobs/test/fixtures/box-ssh-post.bh-7710.json"
@@ -53,7 +54,7 @@ for a in "$@"; do case "$a" in root@*) ip="${a#root@}" ;; esac; done
 echo "${ip:-none} $*" >> "$SSH_LOG"
 v=$(awk -v ip="${ip:-}" '$1 == ip {print $2}' "$SSH_MAP")
 # The sleep IS the hang under test: timeout must kill it.
-[ "$v" = hang ] && exec sleep 30   # determinism: ok race-sleep the stub simulates a hung ssh; timeout kills it
+[ "$v" = hang ] && exec "$WF_HOLD" 30   # determinism: ok race-sleep the stub simulates a hung ssh; timeout kills it
 exit "${v:-255}"
 SSH
 # The stub timeout: records the seconds it was given, then runs the real one.

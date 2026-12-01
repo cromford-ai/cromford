@@ -17,6 +17,7 @@
 # Run from anywhere: tests/remediator-agent-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # TEST-CHANGE BH-6052: the day stamp below is read by the code and again here; never straddle 00:00Z.
 . "$(dirname "$0")/lib/day-boundary.sh" || exit 1
@@ -238,7 +239,7 @@ quarantined 'nohandler:z' && ok || bad "an unknown verdict word suppressed the a
 reset; agent_on
 cat > "$T/bin/agent-call.sh" <<'EOF'
 #!/bin/bash
-sleep 30   # determinism: ok the hang IS the fixture — beat.sh's outer bound must kill it
+"$WF_HOLD" 30   # determinism: ok the hang IS the fixture — beat.sh's outer bound must kill it
 EOF
 chmod +x "$T/bin/agent-call.sh"
 fire "$(payload 'nohandler:z')"

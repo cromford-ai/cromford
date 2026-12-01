@@ -23,6 +23,7 @@
 # Run from anywhere: tests/share-mirror-cache.bh-5543-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -181,7 +182,7 @@ commit_one c; SHARE_MIRROR_CACHE_KEEP=2 run "$C7"
   || bad "C7 with KEEP=2 the oldest of 3 builds must be pruned (entries: $(ls "$C7"))"
 C7B="$T/c7b"
 commit_one d; run "$C7B"; FD=$(field dir)
-( exec 9>>"$FD.use"; flock -s 9; exec sleep 60 ) >/dev/null 2>&1 &
+( exec 9>>"$FD.use"; flock -s 9; wf_hold 60 ) >/dev/null 2>&1 &
 HOLD=$!
 waitfor grep -q '^sleep' "/proc/$HOLD/cmdline" || bad "C7 fixture: the holder never took the lock"
 commit_one e; SHARE_MIRROR_CACHE_KEEP=2 run "$C7B"

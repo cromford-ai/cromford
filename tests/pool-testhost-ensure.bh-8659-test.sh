@@ -25,6 +25,7 @@
 # Run from anywhere: bash tests/pool-testhost-ensure.bh-8659-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 DIR="$REPO"   # tests/lib/rendered.sh renders this repo's registry from $DIR
 . "$(dirname "$0")/lib/rendered.sh" || exit 1
@@ -274,10 +275,13 @@ fakelib() {
   LIBF="$C/fake/bin/lib/pool-testhost-route.sh"
   cat > "$C/fake/bin/testhost-tick.sh" <<'STUB'
 echo "TICK $* cred=${FLY_ACCESS_TOKEN:-}|${FLY_API_TOKEN:-}" >> "$CALLS"
-[ -f "$FIX/tick-sleep" ] && sleep 5   # determinism: ok race-sleep the stub simulates a hung tick; the 1 s timeout kills it
+[ -f "$FIX/tick-sleep" ] && "$WF_HOLD" 5   # determinism: ok race-sleep the stub simulates a hung tick; the 1 s timeout kills it
 cat "$FIX/tick-out" 2>/dev/null
 exit "$(cat "$FIX/tick-rc" 2>/dev/null || echo 0)"
 STUB
+  # The stub runs under the lib's env -i, where WF_HOLD is unset: write the
+  # path in now, or the hold is "" 5 (rc 127) and P5 never times out.
+  sed -i "s|\"\$WF_HOLD\"|$(printf '%q' "$WF_HOLD")|" "$C/fake/bin/testhost-tick.sh"
 }
 pcase() { # pcase <tick output> <want: none|started|notconf> <label> [rc]
   newcase; fakelib; O=$(newout); route "$O" "$((NOW + 21600))"

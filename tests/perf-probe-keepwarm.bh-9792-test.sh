@@ -19,6 +19,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/perf-probe-keepwarm.bh-9792-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/perf-probe-warm.bh-9792.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -128,7 +129,7 @@ kw
 # ══ P16j the lock is held ════════════════════════════════════════════════════
 setup p16j pp-p16j
 lockf="$PPT_H/locks/perf-probe-pp-p16j.lock"
-flock "$lockf" sleep 20 >/dev/null 2>&1 & holder=$!
+flock "$lockf" "$WF_HOLD" 20 >/dev/null 2>&1 & holder=$!
 i=0; while flock -n "$lockf" true 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i+1)); done
 kw
 pkill -P "$holder" 2>/dev/null; kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null

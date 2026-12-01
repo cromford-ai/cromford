@@ -20,6 +20,7 @@
 # Run from anywhere: tests/lane-reprobe.bh-1687-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -230,7 +231,7 @@ setup 8
 rec hub-grok "" 7200 1860; printf 'hub-grok\n' > "$STATE"
 # The holder touches a readiness file once it HOLDS the lock, and the run waits
 # for that file (bounded), never a fixed sleep that races a loaded host.
-flock "$H/locks/lane-reprobe.lock" sh -c ': > "$1"; sleep 5' _ "$H/holding" & holder=$!
+flock "$H/locks/lane-reprobe.lock" sh -c ': > "$1"; "$WF_HOLD" 5' _ "$H/holding" & holder=$!
 for _ in $(seq 1 200); do [ -e "$H/holding" ] && break; sleep 0.05; done
 [ -e "$H/holding" ] && ok || bad "L8: the lock holder never took the lock"
 PROBE_OUT=ok run; rc=$?

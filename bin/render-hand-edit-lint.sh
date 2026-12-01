@@ -18,19 +18,23 @@
 #   rc 0 clean
 #   rc 1 findings, one per stdout line:
 #        `<render>: render-hand-edit: <render> changed but nothing in <dir>/ did; edit the fragment in <dir>/, then run <cmd>`
+#        `<render>: render-stale: a fragment in <dir>/ changed but <render> is not a fresh render; run bin/render-split.sh --write <render>`
 #   rc 2 bad args, not a git work tree, unresolvable base, unreadable registry
 #
-# THE RENDERS: every row of catalog/splits.d/*.tsv, read by the root's own
-# `bin/render-split.sh --rows` (the registry is the source of truth; a new
-# split is covered with no edit here), plus the three renders with their own
-# renderer:
-#   rules/CLAUDE.md                    rules/topics/        bin/render-rules.sh --write
-#   .github/workflows/harness-ci.yml   config/harness-ci/   bin/render-ci-workflow.sh --write
-#   docs/PR-OWNERSHIP.md               docs/PR-OWNERSHIP.d/ bin/render-doc-sections.sh --write
+# THE RENDERS: the one render table, render_table_rows in
+# bin/lib/render-table.sh (BH-11110): every row of catalog/splits.d/*.tsv, read
+# by the root's own `bin/render-split.sh --rows` (the registry is the source of
+# truth; a new split is covered with no edit here), plus rules/CLAUDE.md,
+# .github/workflows/harness-ci.yml and docs/PR-OWNERSHIP.md with their own
+# renderers.
 #
-# ONLY THE PAIRING IS JUDGED: a render that changed with at least one of its
-# fragments is clean here; whether its bytes equal a fresh render is each
-# renderer's own --check (CI runs them). Renames count on both sides.
+# WHAT IS JUDGED. (1) The pairing, every render: a render that changed with
+# none of its fragments is render-hand-edit. (2) Freshness, splits.d renders
+# only (BH-11110): when a fragment in a splits.d row's dir changed, the root's
+# `bin/render-split.sh --check <render>` must pass, else render-stale. The
+# three fixed renders' freshness is their own renderer's --check, which the PR
+# lint job already runs (config/harness-ci/120-lint/), so it is not run again
+# here. Renames count on both sides.
 set -uo pipefail
 
 die2() { echo "render-hand-edit-lint: $*" >&2; exit 2; }
@@ -62,15 +66,12 @@ git -C "$ROOT" -c core.quotepath=off diff --name-only --no-renames --no-ext-diff
 
 # The render table: <render> TAB <fragment dir>/ TAB <command>.
 [ -f "$ROOT/bin/render-split.sh" ] || die2 "no bin/render-split.sh in $ROOT"
-bash "$ROOT/bin/render-split.sh" --root "$ROOT" --rows > "$TMP/rows" \
+LIB="$(dirname "$0")/lib/render-table.sh"
+[ -f "$LIB" ] || LIB="$ROOT/bin/lib/render-table.sh"
+# shellcheck source=bin/lib/render-table.sh
+. "$LIB" || die2 "cannot source $LIB"
+render_table_rows "$ROOT" > "$TMP/renders" \
   || die2 "bin/render-split.sh --rows could not read catalog/splits.d/"
-{
-  awk -F'\t' 'NF >= 2 { printf "%s\t%s\tbin/render-split.sh --write %s\n", $1, $2, $1 }' "$TMP/rows"
-  printf '%s\t%s\t%s\n' \
-    rules/CLAUDE.md rules/topics/ "bin/render-rules.sh --write" \
-    .github/workflows/harness-ci.yml config/harness-ci/ "bin/render-ci-workflow.sh --write" \
-    docs/PR-OWNERSHIP.md docs/PR-OWNERSHIP.d/ "bin/render-doc-sections.sh --write"
-} > "$TMP/renders"
 
 awk -F'\t' '
   NR == FNR { changed[$0] = 1; next }
@@ -82,9 +83,26 @@ awk -F'\t' '
   }
 ' "$TMP/changed" "$TMP/renders" > "$TMP/out" || die2 "the judging awk failed"
 
+# Freshness (BH-11110): each splits.d render whose fragment dir changed must
+# equal a fresh render. One --check per render, so a finding names only the
+# renders that drift (at most one per registry row).
+awk -F'\t' '
+  NR == FNR { changed[$0] = 1; next }
+  index($3, "bin/render-split.sh ") == 1 {
+    for (p in changed) if (index(p, $2) == 1) { printf "%s\t%s\n", $1, $2; break }
+  }
+' "$TMP/changed" "$TMP/renders" > "$TMP/fresh" || die2 "the freshness awk failed"
+while IFS=$'\t' read -r render dir; do
+  [ -n "$render" ] || continue
+  bash "$ROOT/bin/render-split.sh" --root "$ROOT" --check "$render" >"$TMP/check.out" 2>&1 && continue
+  printf '%s: render-stale: a fragment in %s changed but %s is not a fresh render; run bin/render-split.sh --write %s\n' \
+    "$render" "$dir" "$render" "$render" >> "$TMP/out"
+  sed -n '1,10p' "$TMP/check.out" >&2
+done < "$TMP/fresh"
+
 cat "$TMP/out"
 if [ -s "$TMP/out" ]; then
-  echo "render-hand-edit: $(grep -c . "$TMP/out") finding(s); a hand edit of a render is lost at the next render and clashes in a merge batch" >&2
+  echo "render-hand-edit: $(grep -c . "$TMP/out") finding(s); a hand edit or a stale render is lost at the next render and clashes in a merge batch" >&2
   exit 1
 fi
 exit 0

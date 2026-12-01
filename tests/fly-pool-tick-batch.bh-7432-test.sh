@@ -41,6 +41,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -374,7 +375,7 @@ tick "$H8"
 echo "B9: a held project lock — that project is started (its lock turns it away), the others batch"
 B9P=(b9-held b9-a b9-b); H9=$(mkhub b9 "${B9P[@]}")
 cache "$H9" '{"lane_placement.fly-pool":"fly"}'; fresh_pub "$H9" "${B9P[@]}"
-( exec 9>"$H9/locks/fly-pool-b9-held.lock"; flock 9; sleep 60 ) & HOLDERS+=("$!")
+( exec 9>"$H9/locks/fly-pool-b9-held.lock"; flock 9; wf_hold 60 ) & HOLDERS+=("$!")
 for _ in $(seq 1 50); do ( exec 9>>"$H9/locks/fly-pool-b9-held.lock"; flock -n 9 ) 2>/dev/null || break; sleep 0.1; done
 tick "$H9"
 grep -q '\[pool/b9-held\] already running' "$H9/logs/fly-pool.log" && ok "B9 the held project was started and its lock turned it away" || bad "B9 held: $(grep b9-held "$H9/logs/fly-pool.log")"

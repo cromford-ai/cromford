@@ -349,7 +349,7 @@ check "Q-EJECTED-NEG closed, not merged: no settle, no row" '[ "$(nlines "$T/set
 world; rowput 41 WAIT_CI 600 "$H41" "ci-pending"; pull 41 "$H41" merged; tick
 check "Q-EJECTED-NEG merged but no ejection evidence: left to the conductor" '[ "$(nlines "$T/settle.log")" = 0 ] && [ "$(rows)" = 0 ]'
 ejected_world
-( exec 8>"$H/locks/merge-conductor-fixt-41.lock"; flock -n 8; exec sleep 8 ) & LP=$!
+( exec 8>"$H/locks/merge-conductor-fixt-41.lock"; flock -n 8; wf_hold 8 ) & LP=$!
 wait_holder "$LP"; tick; kill "$LP" 2>/dev/null; wait "$LP" 2>/dev/null
 check "Q-EJECTED-NEG the conductor holds the PR lock: no claim, no settle" '[ "$(nlines "$T/settle.log")" = 0 ] && [ "$(rows)" = 0 ]'
 ejected_world; rm -f "$T/gh/repos_acme_fixt_pulls_41"; : > "$T/gh.down"; tick
@@ -392,7 +392,7 @@ world; rowput 43 WAIT_CI 600 "$H43" "ci-pending"; pull 43 "$H43" open clean; gre
 check "Q-WAITCI-NEG a 10 minute old row: no run, no row" '[ "$(nlines "$T/kick.log")" = 0 ] && [ "$(rows)" = 0 ]'
 waitci_world; pull 43 "$H43" open dirty; tick
 check "Q-WAITCI-NEG mergeable_state dirty: no run, no row" '[ "$(nlines "$T/kick.log")" = 0 ] && [ "$(rows)" = 0 ]'
-waitci_world; ( exec 8>"$H/locks/merge-conductor-fixt-43.lock"; flock -n 8; exec sleep 8 ) & LP=$!
+waitci_world; ( exec 8>"$H/locks/merge-conductor-fixt-43.lock"; flock -n 8; wf_hold 8 ) & LP=$!
 wait_holder "$LP"; tick; kill "$LP" 2>/dev/null; wait "$LP" 2>/dev/null
 check "Q-WAITCI-NEG the conductor is working the PR (its lock held): no run, no row" '[ "$(nlines "$T/kick.log")" = 0 ] && [ "$(rows)" = 0 ]'
 
@@ -721,7 +721,7 @@ ejected_world; tick ARCHIE_FMQ_ENABLED=0
 check "Q-OFF ARCHIE_FMQ_ENABLED=0: nothing read" '[ ! -s "$T/ghrest.log" ] && [ ! -s "$T/reqlog" ] && [ "$(cat "$T/rc")" = 0 ]'
 ejected_world; : > "$T/settings.down"; tick
 check "Q-OFF settings unreadable: the project is skipped, nothing read" '[ ! -s "$T/ghrest.log" ] && [ "$(rows)" = 0 ] && qlog | grep -q "could not be read"'
-ejected_world; ( exec 9>"$H/locks/archie-fm-queue.lock"; flock -n 9; exec sleep 8 ) & LP=$!
+ejected_world; ( exec 9>"$H/locks/archie-fm-queue.lock"; flock -n 9; wf_hold 8 ) & LP=$!
 wait_holder "$LP"; tick; kill "$LP" 2>/dev/null; wait "$LP" 2>/dev/null
 check "Q-LOCK the lane lock held: exit 0, no reads" '[ "$(cat "$T/rc")" = 0 ] && [ ! -s "$T/ghrest.log" ] && [ ! -s "$T/reqlog" ]'
 

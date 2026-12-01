@@ -27,6 +27,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-tick-lock.bh-6984-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 export LEAD_REVIEW_MAX_PER_PR_DAY=50
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -203,7 +204,7 @@ has_result() { grep -q 'POST /api/lead-reviews/r-7/result' "$T/log/worker" 2>/de
 wait_for 30 has_result && ok || bad "L4 the worker posted no result after its tick ended: $(logtxt)"
 [ "$(cat "$T/log/tmpdir" 2>/dev/null)" = kept ] && ok || bad "L4 the worker's TMPDIR was removed under it (tmpdir: $(cat "$T/log/tmpdir" 2>/dev/null))"
 # ── L5: review-pool's box count, and the memory term adds the others back ──
-LD="$T/live"; mkdir -p "$LD"; sleep 30 & SP=$!
+LD="$T/live"; mkdir -p "$LD"; wf_hold 30 & SP=$!
 echo "$SP" > "$LD/1-r0"; echo 999999 > "$LD/2-r0"
 printf 'MemTotal: 4194304 kB\nMemAvailable: 2097152 kB\n' > "$T/meminfo5"
 V=$(env -u LEAD_REVIEW_BOX_MAX REVIEW_POOL_MEMINFO="$T/meminfo5" REVIEW_POOL_NPROC=64 REVIEW_POOL_TMP_SWEEP= \

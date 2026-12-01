@@ -18,6 +18,7 @@
 # Run from anywhere: tests/fanin-zombie.bh-2247-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -43,7 +44,7 @@ trap cleanup EXIT
 
 # A real zombie: the child `sleep 0` exits, and its parent exec's into a
 # `sleep` that never reaps it.
-bash -c 'sleep 0 & echo $! > "$1"; exec sleep 30' _ "$T/zpid" &
+bash -c 'sleep 0 & echo $! > "$1"; exec "$WF_HOLD" 30' _ "$T/zpid" &
 HOLDER=$!
 Z=""
 for _ in $(seq 100); do
@@ -54,8 +55,8 @@ done
 if [ -z "$Z" ] || [ "$(pstate "$Z")" != Z ]; then
   echo "FAIL: setup — no zombie after 5s (pid ${Z:-none}, state $(pstate "${Z:-0}"))"; exit 1
 fi
-sleep 30 & LIVE=$!
-sleep 30 & STOPPED=$!; kill -STOP "$STOPPED"
+wf_hold 30 & LIVE=$!
+wf_hold 30 & STOPPED=$!; kill -STOP "$STOPPED"
 for _ in $(seq 100); do [ "$(pstate "$STOPPED")" = T ] && break; sleep 0.05; done
 [ "$(pstate "$STOPPED")" = T ] || { echo "FAIL: setup — pid $STOPPED never stopped"; exit 1; }
 

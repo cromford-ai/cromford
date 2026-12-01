@@ -9,6 +9,7 @@
 #   E1–E12 the audit, driven through bin/decision-log.sh in a scratch harness
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 export HARNESS_TEST_SANDBOX=1
 PASS=0; FAIL=0
@@ -82,7 +83,7 @@ run "BH-5022 :: skip :: a fix round is in progress on it under the operator's 03
 # E4: a held lock is evidence.
 reset
 LOCK="$H/locks/build-key-p-BH-1.lock"; : > "$LOCK"
-flock "$LOCK" sleep 30 & HOLDER=$!
+flock "$LOCK" "$WF_HOLD" 30 & HOLDER=$!
 for _ in $(seq 1 50); do ( exec 8<"$LOCK"; flock -n 8 ) 2>/dev/null || break; sleep 0.1; done
 run "BH-1 :: skip :: already building [evidence: lock $LOCK]"
 [ "$(audits)" = 0 ] && [ "$(alerts)" = 0 ] && ok "E4: a held lock is honoured (no audit, no ALERTS)" \
@@ -106,7 +107,7 @@ reset; run "BH-2 :: skip :: already building [evidence: lock /etc/passwd]" \
   || bad "E6: $(cat "$DLOG")"
 
 # E7: pids.
-reset; sleep 30 & LIVE=$!
+reset; wf_hold 30 & LIVE=$!
 run "BH-5 :: skip :: rebuild under way [evidence: pid $LIVE]"
 [ "$(audits)" = 0 ] && ok "E7: a live pid is honoured" || bad "E7: live pid audited: $(cat "$DLOG")"
 kill "$LIVE" 2>/dev/null; wait "$LIVE" 2>/dev/null

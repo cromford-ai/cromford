@@ -25,6 +25,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -107,7 +108,7 @@ LOG() { cat "$LOGF" 2>/dev/null; }
 DISPATCHED() { grep -qE "p1/o-p1-$1 \\[[^]]*\\] -> " "$LOGF"; }
 # HOLD <lock name> — a background sleep owns the flock until UNHOLD.
 HOLDER=""
-HOLD() { ( exec 9>"$H/locks/$1"; flock -n 9 || exit 1; exec sleep 300 ) & HOLDER=$!
+HOLD() { ( exec 9>"$H/locks/$1"; flock -n 9 || exit 1; wf_hold 300 ) & HOLDER=$!
          local i; for i in $(seq 1 50); do
            ( exec 8<"$H/locks/$1"; flock -n 8 ) 2>/dev/null || return 0; sleep 0.1; done
          echo "setup: the holder did not take $1"; exit 1; }

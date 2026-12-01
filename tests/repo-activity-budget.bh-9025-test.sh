@@ -23,6 +23,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/repo-activity-budget.bh-9025-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -75,14 +76,14 @@ ok_body() {
 }
 case "$mode" in
   ok) ok_body; exit 0 ;;
-  slow) case "$ep" in */pulls) sleep 1.5 ;; esac; ok_body; exit 0 ;;
+  slow) case "$ep" in */pulls) "$WF_HOLD" 1.5 ;; esac; ok_body; exit 0 ;;
   html)
     printf 'HTTP/2.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n'
     printf '<!DOCTYPE html>\n<html><head><title>Rate limit</title></head>\n<body>'
     for _ in 1 2 3 4 5 6 7 8 9 10; do printf 'fixture page text that runs past two hundred bytes. '; done
     printf '</body></html>\n'
     exit 0 ;;
-  hang) sleep 10; exit 0 ;;   # determinism: ok the hang IS the fixture; the GH_REST_TIMEOUT_S / budget kill under test ends it, not a wait for a condition
+  hang) "$WF_HOLD" 10; exit 0 ;;   # determinism: ok the hang IS the fixture; the GH_REST_TIMEOUT_S / budget kill under test ends it, not a wait for a condition
   down) exit 1 ;;
   *) printf 'HTTP/2.0 404 Not Found\r\nContent-Type: application/json\r\n\r\n{"message":"fixture not found"}'; exit 1 ;;
 esac

@@ -19,6 +19,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-paid-once.bh-4956-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lead-worklist-fixture.bh-4956.sh" || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -140,7 +141,7 @@ grep -q "^POST /api/lead-reviews/r-201/result .*\"reviewer_model\":\"lead-replay
 lwf_reset
 lwf_needs example-org/demo-os 101
 mkdir -p "$H/locks"
-( exec 8>"$H/locks/lead-review-lr-101-$S12.lock"; flock -n 8 || exit 1; : > "$T/held"; exec sleep 30 ) & HOLD=$!
+( exec 8>"$H/locks/lead-review-lr-101-$S12.lock"; flock -n 8 || exit 1; : > "$T/held"; wf_hold 30 ) & HOLD=$!
 lwf_wait 5 test -e "$T/held" || bad "P5 could not hold the key lock"
 lwf_tick
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -f "$T/held"

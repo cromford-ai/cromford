@@ -26,6 +26,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/fix-round-claim.bh-2530-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -255,7 +256,7 @@ neg e1 e1; neg e2 e2; neg e3 e3; neg e4 e4; neg e5 e5; neg e6 e6
 fresh
 row 1 b1 claimed 1 null ck 0
 jq -c '.[0]' "$T/rows.json" > "$T/row1.json"
-flock "$H/locks/fix-round-p-ck.lock" sleep 20 & HOLD=$!
+flock "$H/locks/fix-round-p-ck.lock" "$WF_HOLD" 20 & HOLD=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$H/locks/fix-round-p-ck.lock" true && sleep 0.2 || break; done
 ( export HARNESS="$H" LANE_REGISTRY="$T/lanes.json" PATH="$FAKE:$PATH"; unset BOX_NAME JOBS_URL HARNESS_SECRET GH_TOKEN
   bash "$H/bin/fix-round-claim.sh" --run 1 "$T/row1.json" >/dev/null 2>&1 ); RC=$?

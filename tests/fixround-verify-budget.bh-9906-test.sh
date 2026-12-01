@@ -27,6 +27,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/fixround-verify-budget.bh-9906-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -71,8 +72,8 @@ cat > "$T/fakebin/npm" <<EOF
 printf '%s %s\n' "\$PWD" "\$*" >> "$T/npm.log"
 m=\$(cat "$T/npm-mode" 2>/dev/null)
 case "\$*" in
-  "run typecheck") [ "\$m" = tc-sleep ] && sleep 20; exit 0 ;;   # determinism: ok a slow step the verify budget must kill; nothing waits on it
-  "run test:unit") [ "\$m" = unit-sleep ] && sleep 20; [ "\$m" = unit-124 ] && { echo " FAIL  a.test.ts"; exit 124; }; [ "\$m" = unit-red ] && [ -e agent-fix.txt ] && { echo " FAIL  a.test.ts"; exit 1; }; exit 0 ;;   # determinism: ok a slow step the verify budget must kill; nothing waits on it
+  "run typecheck") [ "\$m" = tc-sleep ] && "$WF_HOLD" 20; exit 0 ;;   # determinism: ok a slow step the verify budget must kill; nothing waits on it
+  "run test:unit") [ "\$m" = unit-sleep ] && "$WF_HOLD" 20; [ "\$m" = unit-124 ] && { echo " FAIL  a.test.ts"; exit 124; }; [ "\$m" = unit-red ] && [ -e agent-fix.txt ] && { echo " FAIL  a.test.ts"; exit 1; }; exit 0 ;;   # determinism: ok a slow step the verify budget must kill; nothing waits on it
 esac
 exit 0
 EOF
@@ -83,7 +84,7 @@ chmod +x "$T/fakebin/npm"
 cat > "$H/bin/agent-call.sh" <<AGENT
 #!/bin/bash
 printf '%s\n' "\$*" >> "$T/agent.txt"
-[ "\$(cat "$T/agent-mode" 2>/dev/null)" = sleep ] && sleep 30   # determinism: ok an agent the TERM case signals; nothing waits on it
+[ "\$(cat "$T/agent-mode" 2>/dev/null)" = sleep ] && "$WF_HOLD" 30   # determinism: ok an agent the TERM case signals; nothing waits on it
 printf 'fix %s\n' "\$(date +%s%N)" >> agent-fix.txt
 git add agent-fix.txt && git commit -qm "agent fix" && git rev-parse HEAD > "$T/agent-commit"
 exit "\$(cat "$T/agent-rc" 2>/dev/null || echo 0)"

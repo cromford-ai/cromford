@@ -15,6 +15,7 @@
 # Run from anywhere: tests/block-gate-lib-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -34,29 +35,14 @@ T_CLEAR=2026-09-17T18:52:00Z
 
 # The stub answers each source out of a file holding exactly what `gh api … -q`
 # prints: one TSV line per comment. $T/fail-<what> makes that read exit nonzero.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/gh-calls.txt"
-case "\$*" in
-  *"pr comment"*) [ -f "$T/comment-fails" ] && exit 1
-                  printf '%s\n' "\$*" >> "$T/gh-comments.txt"; exit 0 ;;
-  # bg_refuse's "has another box already said this?" read asks for bodies, not
-  # for the TSV the scan asks for, so it gets its own file.
-  *".[].body"*)                               [ -f "$T/fail-bodies" ] && exit 1
-                                              cat "$T/prbodies" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/issues/$PR/comments"*)    [ -f "$T/fail-comments" ] && exit 1
-                                              cat "$T/prcomments" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/pulls/$PR/reviews"*)      [ -f "$T/fail-reviews" ] && exit 1
-                                              cat "$T/reviews" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/issues/$ISSUE/comments"*) [ -f "$T/fail-issue404" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-                                              [ -f "$T/fail-issue" ] && { echo "gh: HTTP 502" >&2; exit 1; }
-                                              cat "$T/issuecomments" 2>/dev/null; exit 0 ;;
-  *"api repos/$SLUG/pulls/$PR/commits"*) cat "$T/headtime" 2>/dev/null; exit 0 ;;
-  *) echo "" ;;
-esac
-exit 0
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/gh-calls.txt" --then-rc 0
+ghfake_route "$T/fakebin/gh" '*"pr comment"*' --if -f "${T}/comment-fails" --rc 1 --fi --log "${T}/gh-comments.txt" '%s\n' --rc 0
+ghfake_route "$T/fakebin/gh" '*".[].body"*' --if -f "${T}/fail-bodies" --rc 1 --fi --cat-q "${T}/prbodies" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/issues/${PR}/comments\"*" --if -f "${T}/fail-comments" --rc 1 --fi --cat-q "${T}/prcomments" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/pulls/${PR}/reviews\"*" --if -f "${T}/fail-reviews" --rc 1 --fi --cat-q "${T}/reviews" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/issues/${ISSUE}/comments\"*" --if -f "${T}/fail-issue404" --err 'gh: Not Found (HTTP 404)' --rc 1 --fi --if -f "${T}/fail-issue" --err 'gh: HTTP 502' --rc 1 --fi --cat-q "${T}/issuecomments" --rc 0
+ghfake_route "$T/fakebin/gh" "*\"api repos/${SLUG}/pulls/${PR}/commits\"*" --cat-q "${T}/headtime" --rc 0
+ghfake_route "$T/fakebin/gh" '*' --out ''
 export PATH="$T/fakebin:$PATH"
 # shellcheck source=/dev/null
 . "$DIR/bin/lib/block-gate.sh" || { echo "cannot source bin/lib/block-gate.sh"; exit 1; }

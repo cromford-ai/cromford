@@ -20,6 +20,7 @@
 # Run from anywhere: bash tests/gh-rest-etag.bh-1322-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LIB="$DIR/bin/lib/gh-rest.sh"
 ELIB="$DIR/bin/lib/gh-rest-etag.sh"
@@ -116,7 +117,7 @@ fx 200 '{"b":2}' '"v2"'
 ( export GH_ETAG_COUNT_FILE="$COUNTS/c.$BASHPID"
   gh_rest GET repos/o/r/pulls/2 >/dev/null 2>&1
   touch "$T/child-ready"
-  sleep 30 ) &
+  wf_hold 30 ) &
 CPID=$!
 i=0; while [ ! -f "$T/child-ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done
 [ "$(countfiles 'c.*')" = 1 ] || bad "B setup: the child lane did not arm its own counter file"

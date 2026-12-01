@@ -15,6 +15,7 @@
 # TEST-CHANGE BH-5035: lead_authority_mode is lane only; a protected path is cleared under lane, a stored human mode row holds (rc 2)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gh-list-bridge.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -304,7 +305,7 @@ run_tick
 #      runs, so before BH-3778 the PR sat in HEAD_MOVED "REREVIEWING" tick after
 #      tick. The lead row now enqueues it on the first tick, both ticks once.
 setup
-sleep 600 & RRPID=$!
+wf_hold 600 & RRPID=$!
 mkdir -p "$T/h/state/merge-conductor/rereview"
 printf '{"status":"running","pid":%s,"started_at":%s}\n' "$RRPID" "$(date -u +%s)" \
   > "$T/h/state/merge-conductor/rereview/example-org_mgfy-os_31_$H2.json"

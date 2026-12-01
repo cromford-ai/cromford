@@ -11,9 +11,9 @@ PIDS=""
 trap 'kill $PIDS 2>/dev/null; scratch_cleanup' EXIT
 PASS=0; FAIL=0; ok() { PASS=$((PASS+1)); }; bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
-( exec -a "flyctl agent run /tmp/agent.log" sleep 300 ) 8>"$T/locks/fly-pool-p.lock" & A=$!
-( exec -a "flyctl agent run /tmp/agent2.log" sleep 300 ) & B=$!
-( exec -a "not-an-agent" sleep 300 ) 8>"$T/locks/fly-dispatch.lock" & C=$!
+( wf_hold -a "flyctl agent run /tmp/agent.log" 300 ) 8>"$T/locks/fly-pool-p.lock" & A=$!
+( wf_hold -a "flyctl agent run /tmp/agent2.log" 300 ) & B=$!
+( wf_hold -a "not-an-agent" 300 ) 8>"$T/locks/fly-dispatch.lock" & C=$!
 PIDS="$A $B $C"
 # The guard matches /proc/<pid>/cmdline, which reads the subshell's own command
 # line until `exec -a` has run. Wait until all three carry their new names.

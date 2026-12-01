@@ -26,6 +26,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 LIB="${LRI_LIB:-$REPO/bin/lib/lane-run-inputs.sh}"
 PASS=0; FAIL=0
@@ -257,7 +258,7 @@ PUB "$H9" demo; FETCH "$T/m9" demo
 sed -i 's/\topen\t100$/\tmerged\t200/' "$T/m9/$PS"
 CKPT "$T/m9" demo || bad "R9 checkpoint failed"
 QUEUE demo 1 "$POSTED"
-( flock -x 8; exec sleep 60 ) 8>>"$H9/$PS.lock" &
+( flock -x 8; wf_hold 60 ) 8>>"$H9/$PS.lock" &
 HOLDER=$!
 for _ in $(seq 1 50); do flock -n "$H9/$PS.lock" true || break; sleep 0.1; done
 B9=$(SHA "$H9/$PS"); : > "$T/req.log"

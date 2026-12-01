@@ -22,6 +22,7 @@
 # Run from anywhere: tests/backstop-per-pr.bh-6000-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -37,7 +38,7 @@ cat > "$R/bin/merge-conductor.sh" <<EOF
 #!/bin/bash
 f="$T/rec/\$(printf '%s' "\${MC_ONLY_PR:-unset}" | tr '/#' '__').\$\$"
 printf 'key=%s start=%s wake=%s done_by=%s\n' "\${MC_ONLY_PR:-unset}" "\$(date +%s)" "\${WAKE_LAUNCH:-}" "\${MC_WORKERS_DONE_BY:-}" > "\$f"
-sleep 10   # determinism: ok the per-PR step of the ticket's fixture (10 s of work), not a wait for a condition
+"$WF_HOLD" 10   # determinism: ok the per-PR step of the ticket's fixture (10 s of work), not a wait for a condition
 echo done >> "\$f"
 EOF
 chmod +x "$R/bin/merge-conductor.sh"

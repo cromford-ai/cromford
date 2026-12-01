@@ -24,6 +24,7 @@
 # M the allow-list mutation the ticket asks for, N the live-harness guard.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 RUN="$DIR/bin/test-trace-safety.sh"
 PASS=0; FAIL=0
@@ -251,7 +252,7 @@ SLOW=$(mktree slow)
 printf '#!/bin/bash\nexit 3\n' > "$SLOW/tests/failing-test.sh"
 cat > "$SLOW/tests/hang-test.sh" <<'FIXEOF'
 #!/bin/bash
-sleep 30  # determinism: ok the sleep IS the fixture here; the runner's 1s timeout is the assertion
+"$WF_HOLD" 30  # determinism: ok the sleep IS the fixture here; the runner's 1s timeout is the assertion
 FIXEOF
 OUT=$(TRACE_SAFETY_TEST_TIMEOUT=1 "$RUN" "$SLOW" 2>&1); RC=$?
 if [ "$RC" -eq 0 ] && has "TRACE: 2 tests, 2 nonzero exit(s), 0 hit(s)" "$OUT"; then ok
@@ -307,6 +308,8 @@ if [ -z "${TRACE_SAFETY_NEST:-}" ]; then
   mkdir -p "$NESTTREE/tests/lib" "$NESTTREE/bin"
   cp "$0" "$NESTTREE/tests/"
   cp "$(dirname "$0")/lib/scratch.sh" "$NESTTREE/tests/lib/"
+  # The suite also sources lib/wait-for.sh (BH-10689), which execs lib/wf-hold.
+  cp -p "$(dirname "$0")/lib/wait-for.sh" "$(dirname "$0")/lib/wf-hold" "$NESTTREE/tests/lib/"
   cp "$RUN" "$NESTTREE/bin/"
   OUT=$(TRACE_SAFETY_NEST=1 "$RUN" "$NESTTREE" 2>&1); RC=$?
   if [ "$RC" -eq 0 ] && has "0 nonzero exit(s), 0 hit(s)" "$OUT"; then ok

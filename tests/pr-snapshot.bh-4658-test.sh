@@ -32,6 +32,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/pr-snapshot.bh-4658-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lead-worklist-fixture.bh-4956.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -148,7 +149,7 @@ grep -q "$TIPB" "$D/pr-6.key" 2>/dev/null && ok || bad "S5 the re-stored key doe
 reset; pr 1 "$(sha 1)" true; pr 2 "$(sha 2)" true
 mkdir -p "$D"; echo '[{"number":99}]' > "$D/open.json"; echo "$((NOW - 120))" > "$D/open.meta"
 SUM=$(cksum < "$D/open.json")
-( flock "$D/open.lock" -c "touch '$T/held'; sleep 5" ) & BG=$!
+( flock "$D/open.lock" -c "touch '$T/held'; \"$WF_HOLD\" 5" ) & BG=$!
 for _ in $(seq 50); do [ -e "$T/held" ] && break; sleep 0.1; done
 [ -e "$T/held" ] && ok || bad "S6 the background lock never took hold"
 timeout 2 bash "$T/drv.sh" "prs_open_list $SLUG $T/o1" > "$T/drv.out" 2>&1; DRC=$?

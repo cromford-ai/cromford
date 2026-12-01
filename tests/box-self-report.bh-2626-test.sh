@@ -27,6 +27,7 @@
 # Run from anywhere: tests/box-self-report.bh-2626-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SELF="$DIR/bin/box-self-report.sh"
 DRIFT="$DIR/bin/rules-drift-check.sh"
@@ -87,7 +88,7 @@ OLDER_AT=$(iso $((NOW - 1200)))
 # ============================== S: the box lane ==============================
 mkdir -p "$T/clis" "$T/claude"
 # HANG=1 makes the stub a CLI that never answers; the sleep IS the hang under test, not a wait.
-printf '#!/bin/bash\n[ -n "${HANG:-}" ] && sleep 60\n[ "$1" = --version ] && echo "2.1.300 (Claude Code)"\n' > "$T/clis/claude"   # determinism: ok race-sleep the stub simulates a hung CLI; nothing synchronises on it
+printf '#!/bin/bash\n[ -n "${HANG:-}" ] && "%s" 60\n[ "$1" = --version ] && echo "2.1.300 (Claude Code)"\n' "$WF_HOLD" > "$T/clis/claude"   # determinism: ok race-sleep the stub simulates a hung CLI; nothing synchronises on it
 printf '#!/bin/bash\n[ "$1" = --version ] && echo "codex-cli 0.150.1"\n' > "$T/clis/codex"
 chmod +x "$T/clis/claude" "$T/clis/codex"
 printf 'rendered rules fixture\n' > "$T/claude/CLAUDE.md"
@@ -134,7 +135,7 @@ grep -q 'box-self-report: claude=' "$H/logs/box-self-report.log" && bad "S3 a fa
 
 # S4: the lock is held -> skip at once, nothing posted, nothing logged
 new_harness
-flock "$H/locks/box-self-report.lock" sleep 5 & HOLDER=$!   # determinism: ok race-sleep the holder only has to outlive the run below; readiness is polled
+flock "$H/locks/box-self-report.lock" "$WF_HOLD" 5 & HOLDER=$!   # determinism: ok race-sleep the holder only has to outlive the run below; readiness is polled
 for _ in $(seq 1 50); do flock -n "$H/locks/box-self-report.lock" true 2>/dev/null || break; sleep 0.1; done   # determinism: ok race-sleep bounded poll for the holder to own the lock
 START=$(date +%s); self; EL=$(( $(date +%s) - START ))
 [ "$(posts)" = 0 ] && ok || bad "S4 a held lock must mean no POST"

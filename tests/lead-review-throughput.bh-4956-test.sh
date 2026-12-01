@@ -15,6 +15,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-throughput.bh-4956-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lead-worklist-fixture.bh-4956.sh" || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -57,7 +58,7 @@ echo 4 > "$FX/settings/lead_review.concurrency"
 echo '[{"box":"box-other"},{"box":"box-other"},{"box":"box-third"}]' > "$FX/jobsrun.json"
 lwf_tick_bg
 lwf_wait 30 live_is 1 || bad "T1-4 nothing started: $(cat "$L" 2>/dev/null)"
-sleep 1.5
+wait_until_epoch $(( $(date +%s) + 2 ))   # nothing more may start in this window
 [ "$(lwf_live)" = 1 ] && ok || bad "T1-4 live=$(lwf_live) (want 1)"
 [ "$(lwf_agents)" = 1 ] && ok || bad "T1-4 agent calls=$(lwf_agents) (want 1)"
 grep -q '^GET /api/jobs?kind=lead_review&status=running&limit=500' "$T/log/worker" && ok || bad "T1-4 no running-count read"

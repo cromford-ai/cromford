@@ -24,6 +24,7 @@
 # Run from anywhere: tests/fleet-propagate-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -331,7 +332,7 @@ commit bin/run-build.sh "echo v10"
 GCHECK="$T/checkout-pr910"
 # exec, so the pid we kill IS the process holding the cwd (not a subshell that
 # would leave its sleep sitting in $T past teardown).
-( cd "$GCHECK" && exec sleep 10 ) & INUSE=$!
+( cd "$GCHECK" && wf_hold 10 ) & INUSE=$!
 for _i in $(seq 1 100); do [ "$(readlink /proc/$INUSE/cwd 2>/dev/null)" -ef "$GCHECK" ] && break; sleep 0.1; done
 [ "$(readlink /proc/$INUSE/cwd 2>/dev/null)" -ef "$GCHECK" ] && ok || bad "the in-use holder never reached $GCHECK"
 HARNESS_CHECKOUT="$GCHECK" run; RC=$?

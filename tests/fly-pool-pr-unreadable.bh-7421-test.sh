@@ -15,6 +15,7 @@
 # thing under test is the cut), never synchronisation; the clock reads only time the tick.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
@@ -104,16 +105,16 @@ FLY
 write_gh_stub() {
   cat > "$T/fakebin/gh" <<GH
 #!/bin/bash
-if [ "\${PROBEMODE:-}" = hang ] && [[ "\$*" == *"-i"* ]] && [[ "\$*" == *"repos/example-org/project-5"* ]] && [[ "\$*" != *"/"*"/"*"/"* ]]; then exec /bin/sleep 30; fi
-if [ "\${HOLDMODE:-}" = hang ] && [[ "\$*" == *"issues/"* ]] && [[ "\$*" != *"-i"* ]]; then exec /bin/sleep 30; fi
+if [ "\${PROBEMODE:-}" = hang ] && [[ "\$*" == *"-i"* ]] && [[ "\$*" == *"repos/example-org/project-5"* ]] && [[ "\$*" != *"/"*"/"*"/"* ]]; then exec "$WF_HOLD" 30; fi
+if [ "\${HOLDMODE:-}" = hang ] && [[ "\$*" == *"issues/"* ]] && [[ "\$*" != *"-i"* ]]; then exec "$WF_HOLD" 30; fi
 if [[ "\$*" == *"pulls?state=open"*"head="* ]]; then
   echo "\$*" >> "$T/pr-reads"
   case "\${PRMODE:-none}" in
     open) printf 'HTTP/1.1 200 OK\\n\\n[{"number":9,"html_url":"https://github.com/example-org/project-5/pull/9"}]\\n'; exit 0 ;;
     none) exit 1 ;;
     403) printf 'HTTP/1.1 403 Forbidden\\n\\n{"message":"rate limit"}\\n'; exit 0 ;;
-    hang) exec /bin/sleep 30 ;;
-    slow) /bin/sleep 2 ;;
+    hang) exec "$WF_HOLD" 30 ;;
+    slow) "$WF_HOLD" 2 ;;
   esac
   printf 'HTTP/1.1 200 OK\\n\\n[]\\n'; exit 0
 fi

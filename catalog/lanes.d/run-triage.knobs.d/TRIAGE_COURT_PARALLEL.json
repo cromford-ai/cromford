@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_COURT_PARALLEL",
+  "read_in": "bin/lib/rt/shards.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-10737: 1 = the client-court guard of a triage tick asks `triage-gate.sh <p> --buildable <tid>` for its shard units at the TRIAGE_SHARD_CONCURRENCY width (triage_shard_concurrency; 1 there means one at a time here too), and keeps the units in input order. 0 = one unit at a time, as before. Code fallback 1 in the guard block of bin/lib/rt/shards.sh. Per-project row: lane.run-triage.<project>.triage_court_parallel."
+}

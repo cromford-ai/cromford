@@ -12,6 +12,7 @@
 # assertions are RESULT, REAPED, the claim file, the sinks, the log and the pid.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 NOW=$(date +%s)
 PASS=0; FAIL=0
@@ -39,7 +40,7 @@ alive() {
 pgid_of() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $3}'; }
 
 BODY_DEFAULT='echo $$ > "$1"
-sleep 600 & wait'
+"$WF_HOLD" 600 & wait'
 
 fresh() { # scratch $HARNESS with recording stubs; sets T, ALERT_SINK, JOBS_SINK
   T=$(mktemp -d "$SCRATCH/case.XXXXXX")

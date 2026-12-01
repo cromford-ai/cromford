@@ -26,6 +26,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/hotfix-migrate-before-merge.bh-9403-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -118,7 +119,7 @@ case "$*" in
   "run list"*) if [ -s "$FX/runs.jsonl" ]; then jq -s . "$FX/runs.jsonl"; else echo '[]'; fi; exit 0 ;;
   "run watch "*)
     tok=$(cat "$FX/run-$3.tok" 2>/dev/null)
-    [ -f "$FX/hang-$(key "$tok")" ] && exec sleep 30  # determinism: ok a hung fake run; the stage under test kills it with its own timeout
+    [ -f "$FX/hang-$(key "$tok")" ] && exec "$WF_HOLD" 30  # determinism: ok a hung fake run; the stage under test kills it with its own timeout
     exit "$(cat "$FX/wrc-$(key "$tok")" 2>/dev/null || echo 0)" ;;
   "run view "*"--log"*)
     tok=$(cat "$FX/run-$3.tok" 2>/dev/null)

@@ -37,6 +37,7 @@
 # Run from anywhere: tests/ready-rekick.bh-6000-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -134,7 +135,7 @@ kick READY "$H1" ACTIONS=1
 awk '!f && /^mc_pr_lock_take\(\)[[:space:]]*\{/ {f=1; print; next} f {print} f && /^}/ {exit}' "$DIR/bin/lib/mc/locks.sh" > "$T/lock.sh"
 grep -q '^mc_pr_lock_take() {' "$T/lock.sh" && ok || bad "could not extract mc_pr_lock_take"
 LK="$T/pr.lock"
-( exec 8>"$LK"; flock 8; exec sleep 2 ) & HOLDER=$!
+( exec 8>"$LK"; flock 8; wf_hold 2 ) & HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$LK" true && sleep 0.1 || break; done
 ( . "$T/lock.sh"; exec 9>"$LK"; unset MC_PR_LOCK_WAIT_S; mc_pr_lock_take ) && bad "RK9 with no wait, a held lock is refused at once" || ok
 ( . "$T/lock.sh"; exec 9>"$LK"; MC_PR_LOCK_WAIT_S=10 mc_pr_lock_take ) && ok || bad "RK9 with MC_PR_LOCK_WAIT_S the run takes the lock once the holder drops it"

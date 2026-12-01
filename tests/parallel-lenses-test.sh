@@ -23,6 +23,7 @@
 # Run from anywhere: tests/parallel-lenses-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -98,7 +99,7 @@ run() { # run <env assignments...>   -> prints the final RESULT (or "none")
       PUSH_BRANCH() { :; }
       # Stands in for job_beat_start: a background child of THIS shell that
       # outlives every lens. Nothing in the block may wait on it.
-      [ "${BEATER:-0}" = 1 ] && { sleep 60 & }
+      [ "${BEATER:-0}" = 1 ] && { "$WF_HOLD" 60 & }
       # The stubbed agent. It records when it STARTED and when it FINISHED, so
       # overlap is a fact in the log rather than a wall-clock guess, and it
       # writes whichever artifact the real lens would have written.

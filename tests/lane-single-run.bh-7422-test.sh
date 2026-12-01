@@ -38,6 +38,7 @@
 # Run from anywhere: tests/lane-single-run.bh-7422-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
@@ -70,7 +71,7 @@ lane_gate_or_exit "${LANE_ID:-fake-a}" "${LANE_PROJECT:-}"
 echo WORKED
 [ -n "${READY:-}" ] && : > "$READY"
 if [ "${SPAWN_CHILD:-0}" = 1 ]; then
-  ( sleep 20 ) </dev/null >/dev/null 2>&1 &
+  ( "$WF_HOLD" 20 ) </dev/null >/dev/null 2>&1 &
   echo $! > "$HARNESS/child.pid"
   exit 0
 fi
@@ -230,7 +231,7 @@ release G
 
 # --- 13. stale claims are deleted ---------------------------------------------------------
 d="$H/state/lane-runs/fake-a/p9"; mkdir -p "$d"
-( sleep 30 ) & SP=$!
+( wf_hold 30 ) & SP=$!
 printf 'not-its-stamp\n' > "$d/$SP"
 printf 'x\n' > "$d/garbage"
 out=$(runl LANE_ID=fake-a LANE_PROJECT=p9 2>&1)
@@ -242,7 +243,7 @@ kill "$SP" 2>/dev/null
 # --- 14. the count lock held from outside --------------------------------------------------
 if command -v flock >/dev/null 2>&1; then
   mkdir -p "$H/locks/lane-run"
-  ( flock "$H/locks/lane-run/fake-a.p10.lock" sleep 4 ) & LP=$!
+  ( flock "$H/locks/lane-run/fake-a.p10.lock" "$WF_HOLD" 4 ) & LP=$!
   sleep 0.5
   out=$(runl LANE_RUN_LOCK_WAIT_S=1 LANE_ID=fake-a LANE_PROJECT=p10 2>&1)
   worked "$out" && ok || bad "14: a busy count lock must not stop the run: $out"

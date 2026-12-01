@@ -6,9 +6,13 @@ A heredoc `cat > "<dir>/gh" <<TAG … TAG` is converted only when ALL of it is a
 route match plus canned output: one `case` on "$*" (or " $* ", or an alias of
 "$*"), arms of echo / printf with a literal format / cat <file> / exit <n> /
 a call-log line / : > <file> / touch <file>, and at most `exit <n>` after
-`esac`. Every other fake is listed with the first reason it is kept, and its
-file is not changed. A suite is rewritten only when EVERY gh heredoc in it
-converts.
+`esac`. A file guard on a file the test writes is canned too (BH-10956), in
+an arm or before the case: `[ <op> F ] && exit <n>` or `|| exit <n>` (or a
+{ …; } group of canned commands that ends in exit <n>), `if [ <op> F ]; then
+…; [else …;] fi`, `cat F 2>/dev/null || echo <text>` and `cat F 2>/dev/null
+|| { …; exit <n>; }`, with <op> one of -f -e -s -r -d. Every other fake is
+listed with the first reason it is kept, and its file is not changed. A
+suite is rewritten only when EVERY gh heredoc in it converts.
 
 Verbs:
   list    [--root DIR] [--skip-file F] [files…]
@@ -366,6 +370,26 @@ class Case:
         self.arms = []  # (pattern raw text, [Cmd])
 
 
+class AndOr:
+    """`<left> && <right>` / `<left> || <right>`, right a simple command or a
+    { …; } group (a list of commands)."""
+    def __init__(self, left, op, right, group):
+        self.left = left
+        self.op = op
+        self.right = right
+        self.group = group
+        self.start = left.start
+
+
+class If:
+    """`if <test>; then <then>; [else <els>;] fi`."""
+    def __init__(self, start, test, then, els):
+        self.start = start
+        self.test = test
+        self.then = then
+        self.els = els
+
+
 class Parser:
     def __init__(self, toks, text):
         self.t = toks
@@ -384,16 +408,28 @@ class Parser:
             self.i += 1
 
     def command(self):
-        """One simple command, up to a separator. Returns Cmd or Case."""
+        """One command, up to a separator. Returns Cmd, Case, AndOr or If."""
         p = self.peek()
         if p[0] == 'op' and p[1] == '(':
             raise Keep('subshell')
         if p[0] == 'w':
             lit = p[1].literal()
-            if lit in CONTROL and all(not q[2] for q in p[1].parts):
+            unq = all(not q[2] for q in p[1].parts)
+            if lit == 'if' and unq:
+                return self.if_cmd()
+            if lit in CONTROL and unq:
                 raise Keep('control-flow')
-            if lit == 'case' and all(not q[2] for q in p[1].parts):
+            if lit == 'case' and unq:
                 return self.case()
+        cmd = self.simple()
+        p = self.peek()
+        if p is not None and p[0] == 'op' and p[1] in ('&&', '||'):
+            return self.and_or(cmd, p[1])
+        return cmd
+
+    def simple(self):
+        """One simple command, up to a separator or an and-or operator."""
+        p = self.peek()
         cmd = Cmd()
         cmd.start = p[1].start if p[0] == 'w' else p[3]
         while True:
@@ -419,10 +455,72 @@ class Parser:
                 cmd.redirs.append((p[1], p[2], tw[1], None, None))
                 continue
             if p[0] == 'op':
-                if p[1] in ('|', '||', '&&', '&', '|&'):
+                if p[1] in ('|', '&', '|&'):
                     raise Keep('pipeline')
                 break
         return cmd
+
+    def at_list_op(self):
+        p = self.peek()
+        return p is not None and p[0] == 'op' and p[1] in ('&&', '||', '|', '&', '|&')
+
+    def and_or(self, left, op):
+        """`<left> && <right>` or `<left> || <right>`: right is one simple
+        command or a { …; } group. A longer list stays `pipeline`."""
+        self.i += 1
+        while self.peek() is not None and self.peek()[0] == 'op' and self.peek()[1] == '\n':
+            self.i += 1
+        p = self.peek()
+        if p is None or p[0] != 'w':
+            raise Keep('pipeline')
+        lit = p[1].literal()
+        unq = all(not q[2] for q in p[1].parts)
+        if lit == '{' and unq:
+            self.i += 1
+            right = self.commands(stop=('}',))
+            if not self.at_word('}') or not right:
+                raise Keep('pipeline')
+            self.i += 1
+            group = True
+        else:
+            if unq and (lit in CONTROL or lit in ('case', 'if')):
+                raise Keep('pipeline')
+            right = [self.simple()]
+            group = False
+        if self.at_list_op():
+            raise Keep('pipeline')
+        return AndOr(left, op, right, group)
+
+    def if_cmd(self):
+        """`if [ <op> <word> ]; then …; [else …;] fi`. The test is checked by
+        the classifier; here only the shape: no elif, no `if !`, no [[ ]]."""
+        start = self.peek()[1].start
+        self.i += 1
+        p = self.peek()
+        if p is None or p[0] != 'w':
+            raise Keep('control-flow')
+        if p[1].literal() in CONTROL and all(not q[2] for q in p[1].parts):
+            raise Keep('control-flow')
+        test = self.simple()
+        if self.at_list_op():
+            raise Keep('control-flow')
+        self.skip_nl()
+        if not self.at_word('then'):
+            raise Keep('control-flow')
+        self.i += 1
+        then = self.commands(stop=('then', 'else', 'elif', 'fi'))
+        els = None
+        if self.at_word('else'):
+            self.i += 1
+            els = self.commands(stop=('then', 'else', 'elif', 'fi'))
+            if not els:
+                raise Keep('control-flow')
+        if not self.at_word('fi') or not then:
+            raise Keep('control-flow')
+        self.i += 1
+        if self.at_list_op():
+            raise Keep('pipeline')
+        return If(start, test, then, els)
 
     def case(self):
         self.i += 1
@@ -474,7 +572,7 @@ class Parser:
                 continue
             raise Keep('lex')
 
-    def commands(self, arm=False):
+    def commands(self, arm=False, stop=()):
         out = []
         while True:
             while self.peek() is not None and self.peek()[0] == 'op' and self.peek()[1] in ('\n', ';'):
@@ -482,6 +580,10 @@ class Parser:
             p = self.peek()
             if p is None:
                 return out
+            if stop and self.at_word(*stop):
+                return out
+            if stop and p[0] == 'op' and p[1] in (';;', ';&', ';;&'):
+                raise Keep('lex')
             if arm and ((p[0] == 'op' and p[1] in (';;', ';&', ';;&')) or self.at_word('esac')):
                 return out
             if p[0] == 'op' and p[1] == ')':
@@ -573,6 +675,10 @@ def redir_kinds(cmd):
 def actions_of(cmd, alias):
     """The ghfake actions for one simple command: a list of strings, where a
     write-time placeholder char stands for its variable."""
+    if isinstance(cmd, (AndOr, If)):
+        return cond_actions(cmd, alias)
+    if isinstance(cmd, Case):
+        raise Keep('nested-case')
     if not cmd.words:
         out, mode, _ = redir_kinds(cmd)
         if mode == 'write' and not any(r[0] in ('<<', '<<-') for r in cmd.redirs):
@@ -700,6 +806,91 @@ def actions_of(cmd, alias):
     raise Keep('helper:' + name)
 
 
+FILE_OPS = ('-f', '-e', '-s', '-r', '-d')
+
+
+def file_test(cmd, alias):
+    """(op, file) when cmd is `[ <op> <word> ]` with a file op; None when cmd
+    is not a `[` test; Keep('cond-op') for any other `[` test."""
+    if not isinstance(cmd, Cmd) or not cmd.words:
+        return None
+    w0 = cmd.words[0]
+    if w0.literal() != '[' or any(p[2] for p in w0.parts):
+        return None
+    ws = cmd.words
+    if cmd.redirs or ws[-1].literal() != ']':
+        raise Keep('cond-op')
+    if len(ws) != 4 or ws[1].literal() not in FILE_OPS or any(p[2] for p in ws[1].parts):
+        raise Keep('cond-op')
+    return ws[1].literal(), file_arg(ws[2], alias)
+
+
+def branch_actions(cmds, alias):
+    """The actions of a then/else body or a { } group: canned simple commands
+    only. A nested test, if or case is `cond-nested`."""
+    if any(not isinstance(c, Cmd) for c in cmds):
+        raise Keep('cond-nested')
+    return arm_actions(cmds, alias)
+
+
+def ends_in_exit(cmds, alias):
+    """True when the last command of a body is `exit <n>` (or the rc-file
+    form), so the body always ends the fake."""
+    return isinstance(cmds[-1], Cmd) and actions_of(cmds[-1], alias)[0] in ('--rc', '--rc-file')
+
+
+def quiet_cat(cmd, alias):
+    """The file of `cat <word> 2>/dev/null`, else None."""
+    if not isinstance(cmd, Cmd) or not cmd.words or cmd.words[0].literal() != 'cat':
+        return None
+    if len(cmd.words) != 2 or any(r[0] in ('<<', '<<-') for r in cmd.redirs):
+        return None
+    try:
+        out, mode, quiet = redir_kinds(cmd)
+    except Keep:
+        return None
+    if mode is not None or not quiet:
+        return None
+    return cmd.words[1]
+
+
+def cond_actions(node, alias):
+    """The --if / --cat-or actions of an and-or list or an if statement."""
+    if isinstance(node, If):
+        t = file_test(node.test, alias)
+        if t is None:
+            raise Keep('control-flow')
+        acts = branch_actions(node.then, alias)
+        # `if` with no branch taken has rc 0, not the test's rc.
+        els = branch_actions(node.els, alias) if node.els else ['--true']
+        return ['--if', t[0], t[1]] + acts + ['--else'] + els + ['--fi']
+    t = file_test(node.left, alias)
+    if t is not None:
+        acts = branch_actions(node.right, alias)
+        if not ends_in_exit(node.right, alias):
+            raise Keep('pipeline')
+        if node.op == '&&':
+            return ['--if', t[0], t[1]] + acts + ['--fi']
+        return ['--if', t[0], t[1], '--else'] + acts + ['--fi']
+    fw = quiet_cat(node.left, alias)
+    if fw is not None and node.op == '||':
+        f = file_arg(fw, alias)
+        if not node.group:
+            r = branch_actions(node.right, alias)
+            if len(r) == 2 and r[0] == '--out':
+                return ['--cat-or', f, r[1]]
+            raise Keep('pipeline')
+        # `cat` fails on a dir, where `[ -r ]` is true: keep a path that
+        # names a dir.
+        if f.endswith('/'):
+            raise Keep('cat-or-group')
+        acts = branch_actions(node.right, alias)
+        if not ends_in_exit(node.right, alias):
+            raise Keep('pipeline')
+        return ['--if', '-r', f, '--cat-q', f, '--else'] + acts + ['--fi']
+    raise Keep('pipeline')
+
+
 def classify(body_lines, quoted):
     """(ir, names): the conversion, or raise Keep(reason)."""
     names = []
@@ -749,17 +940,27 @@ def classify(body_lines, quoted):
             idx += 1
             continue
         break
+    # file guards and ifs after the log line: they run before the route, so
+    # every route starts with their actions.
+    pre = []
+    idx0 = idx
+    while idx < len(cmds) and isinstance(cmds[idx], (AndOr, If)):
+        pre += cond_actions(cmds[idx], alias)
+        idx += 1
+    if pre:
+        # A case with no arm taken has rc 0, whatever the guard's rc was.
+        pre.append('--true')
     rest = cmds[idx:]
     if guard is not None:
         # The shared fake logs, then applies the guard, then routes. The
         # inline one must do the same: the log line above the guard, every
         # other command below it.
         def line_of(c):
-            off = c.start if isinstance(c, Cmd) else c.subject.start
+            off = c.subject.start if isinstance(c, Case) else c.start
             return text.count('\n', 0, off)
         if log is not None and line_of(cmds[log_at]) > guard[0]:
             raise Keep('prelude-order')
-        if any(line_of(c) < guard[0] for c in rest):
+        if any(line_of(c) < guard[0] for c in cmds[idx0:]):
             raise Keep('prelude-order')
     cases = [k for k, c in enumerate(rest) if isinstance(c, Case)]
     if len(cases) > 1:
@@ -788,7 +989,7 @@ def classify(body_lines, quoted):
         for raw, body_cmds in node.arms:
             if re.search(r'[$`]', raw.replace('\\$', '')):
                 raise Keep('pattern-runtime')
-            routes.append((raw, arm_actions(body_cmds, alias)))
+            routes.append((raw, pre + arm_actions(body_cmds, alias)))
         after = rest[1:]
         if after:
             if len(after) > 1:
@@ -801,9 +1002,9 @@ def classify(body_lines, quoted):
                 raise Keep('after-esac')
             then_rc = a[1]
         if not any(re.fullmatch(r'\*', alt.strip()) for raw, _ in routes for alt in split_alts(raw)):
-            routes.append(('*', []))
+            routes.append(('*', list(pre)))
     else:
-        routes.append(('*', arm_actions(rest, alias)))
+        routes.append(('*', pre + arm_actions(rest, alias)))
     return {'log': log, 'guard': guard[1] if guard else None, 'then': then_rc,
             'padded': padded, 'routes': routes}, names
 
@@ -811,8 +1012,6 @@ def classify(body_lines, quoted):
 def arm_actions(cmds, alias):
     acts, ended = [], False
     for c in cmds:
-        if isinstance(c, Case):
-            raise Keep('nested-case')
         a = actions_of(c, alias)
         if ended:
             raise Keep('dead-code')
@@ -895,7 +1094,8 @@ def emit(ind, pathtxt, ir, names):
         while i < len(acts):
             a = acts[i]
             parts.append(a)
-            arity = {'--rc-file': 2, '--log': 2, '--true': 0}.get(a, 1)
+            arity = {'--rc-file': 2, '--log': 2, '--true': 0, '--if': 2, '--cat-or': 2,
+                     '--else': 0, '--fi': 0}.get(a, 1)
             for v in acts[i + 1:i + 1 + arity]:
                 parts.append(q(v, names))
             i += 1 + arity

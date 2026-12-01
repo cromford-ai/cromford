@@ -47,7 +47,8 @@ LAWS_DIR="$DIR/prompts/iron-laws.d"
 # TEST-CHANGE (BH-9925): the plan stage also carries prompts/iron-laws.d/20261124-schema-shape.md, and the review-levels class list gained schema-shape, so the block sha moved. Re-pinned after the merge with BH-10233 (navigation-registry), with the short schema-shape fragment.
 # Merge of BH-9929 with BH-10233: the plan stage carries both fragments, and the contract-change fragment is cut to its two rule sentences so A7 stays under 5%, so the sha is re-pinned for the block with both.
 # Merge of BH-9925 with BH-9929 + BH-10233: the plan stage carries schema-shape, contract-change and navigation-registry, so the sha is re-pinned for the block with all three (A7 at the owner's 10% cap).
-TICKET_SHA="dd97e3e48c2eb01f""17004fe6f861930d""9d213d40d3fadb98""706c622cddbfbe2e"
+# TEST-CHANGE (BH-10004): the plan stage also carries prompts/iron-laws.d/20261130-shared-files.md, so the block sha moved. A7 stays under 10% (~3,412 of 6,000 tokens).
+TICKET_SHA="a6131ffb9c4962fd""d822e5422bc175d1""6bcf2f1c0fd6aaf9""73ff2963e332e63c"
 T1='PERFORMANCE BY DEFAULT'
 T2="BUILDING FROM A DESIGNER'S PROTOTYPE"
 T3='REVIEW LEVELS (iron law, BH-7123'

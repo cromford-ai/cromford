@@ -43,6 +43,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$DIR/tests/lib/mc-budget.bh-6887.mjs"
 PASS=0; FAIL=0
@@ -143,8 +144,8 @@ mwait; hook PUT /__answer '{}'
 echo "L5: TERM during the wait"
 mrun "$T/l5.out"
 WAITFOR "grep -q 'waiting up to 30s' '$MLOG'" 50 || bad "L5 no wait line"
-sleep 1.3; kill -TERM "$MPID"; N=$(nacq); mwait 30
-sleep 1.2
+wait_until_epoch $(( $(date +%s) + 2 )); kill -TERM "$MPID"; N=$(nacq); mwait 30
+wait_until_epoch $(( $(date +%s) + 2 ))   # no acquire may follow the TERM in this window
 [ "$MRC" = 0 ] && grep -q '^PROF mc-project state=STOPPED ' "$T/l5.out" && ok "L5 state=STOPPED, exit 0" || bad "L5 rc=$MRC out=$(cat "$T/l5.out")"
 [ "$(nacq)" -le $((N + 1)) ] && ok "L5 no acquire after the TERM" || bad "L5 acquires went on: $N -> $(nacq)"
 [ ! -e "$T/conductor.ran" ] && grep -q 'TERM during the lease wait — nothing run' "$MLOG" && ok "L5 nothing ran, one log line" || bad "L5 log: $(cat "$MLOG")"

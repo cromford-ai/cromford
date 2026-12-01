@@ -24,6 +24,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -188,7 +189,7 @@ bash "$H/bin/watchdog-responder.sh" projfix-a >/dev/null 2>&1
 R7="$T/r7"; mkdir -p "$R7"; echo '{"old:1":1}' > "$R7/handled.json"
 printf 'fix:1\n' > "$R7/keys-fix"; printf 'fix:2\n' > "$R7/keys-fix2"
 ( exec 8>"$R7/handled.json.lock"; flock 8
-  base=$(cat "$R7/handled.json"); sleep 1.5
+  base=$(cat "$R7/handled.json"); wf_stall 1.5
   jq -c '. + {"run:A": 5}' <<<"$base" > "$R7/handled.json.A.tmp" && mv "$R7/handled.json.A.tmp" "$R7/handled.json" ) &
 RUNA=$!
 sleep 0.4

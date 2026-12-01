@@ -143,7 +143,7 @@ grep -q "family=actguard-pr-merge" "$T/logs/findings.log" \
 reset_logs
 cat > "$T/fakebin/jq" <<'STUB'
 #!/bin/bash
-sleep 10  # determinism: ok fixture — a child that outlives the guard's own bound
+"$WF_HOLD" 10  # determinism: ok fixture — a child that outlives the guard's own bound
 exec /usr/bin/jq "$@"
 STUB
 chmod +x "$T/fakebin/jq"
@@ -191,7 +191,7 @@ git init -q "$T/repo" 2>/dev/null || true
 git -C "$T/repo" checkout -q -b feat 2>/dev/null || true
 cat > "$T/fakebin/git" <<'STUB'
 #!/bin/bash
-exec sleep 20  # determinism: ok fixture — a child that hangs past the guard's bound
+exec "$WF_HOLD" 20  # determinism: ok fixture — a child that hangs past the guard's bound
 STUB
 chmod +x "$T/fakebin/git"
 GUARD_ENV=(PATH="$T/fakebin:$PATH" HARNESS="$T" HARNESS_LANE=execute HARNESS_LANE_PROJECT=testproj)
@@ -222,7 +222,7 @@ GUARD_ENV=(HARNESS="$T" HARNESS_LANE=execute HARNESS_LANE_PROJECT=testproj)
 reset_logs
 cat > "$T/fakebin/jq" <<'STUB'
 #!/bin/bash
-sleep 3  # determinism: ok fixture — slow enough to hold the trap, short enough to return on its own
+"$WF_HOLD" 3  # determinism: ok fixture — slow enough to hold the trap, short enough to return on its own
 exec /usr/bin/jq "$@"
 STUB
 chmod +x "$T/fakebin/jq"
@@ -254,7 +254,7 @@ GUARD_ENV=(HARNESS="$T" HARNESS_LANE=execute HARNESS_LANE_PROJECT=testproj)
 reset_logs
 cat > "$T/fakebin/date" <<'STUB'
 #!/bin/bash
-sleep 2  # determinism: ok fixture — hold the crash handler open across the second signal
+"$WF_HOLD" 2  # determinism: ok fixture — hold the crash handler open across the second signal
 exec /usr/bin/date "$@"
 STUB
 chmod +x "$T/fakebin/date"

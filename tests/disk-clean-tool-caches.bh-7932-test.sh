@@ -19,6 +19,7 @@
 # Run from anywhere: tests/disk-clean-tool-caches.bh-7932-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -114,7 +115,7 @@ build_fixture; : > "$LOG"
 FB="$T/fb"; mkdir -p "$FB"
 cat > "$FB/rm" <<SH
 #!/bin/bash
-case "\$*" in *"$C/"*) [ -e "$T/rm.slept" ] || { : > "$T/rm.slept"; sleep 3; } ;; esac  # determinism: ok the slow delete IS the input under test, not a wait; more load only makes it longer, and longer still passes the 2 s deadline
+case "\$*" in *"$C/"*) [ -e "$T/rm.slept" ] || { : > "$T/rm.slept"; "$WF_HOLD" 3; } ;; esac  # determinism: ok the slow delete IS the input under test, not a wait; more load only makes it longer, and longer still passes the 2 s deadline
 exec /bin/rm "\$@"
 SH
 chmod +x "$FB/rm"; rm -f "$T/rm.slept"

@@ -24,6 +24,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/conductor-full-tick-lock.bh-5463-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -129,7 +130,7 @@ waitfile() { local i; for i in $(seq 1 120); do [ -s "$1" ] && return 0; sleep 0
 # hold_a — hold a's full-tick lock from outside, as a running tick would.
 # `flock -o` closes the fd before it runs sleep, so killing $HOLD frees it.
 hold_a() {
-  mkdir -p "$H/locks"; flock -o "$LK_A" sleep 60 & HOLD=$!
+  mkdir -p "$H/locks"; flock -o "$LK_A" "$WF_HOLD" 60 & HOLD=$!
   local i; for i in $(seq 1 50); do held "$LK_A" && return 0; sleep 0.1; done
   return 1
 }

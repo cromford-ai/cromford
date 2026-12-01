@@ -26,6 +26,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$DIR/tests/lib/repair-on-push-worker.bh-6963.mjs"
 SCRIPT_REL=bin/repair-on-push.sh
@@ -238,7 +239,7 @@ pr 72; files_gh 72 src/a.js; echo 1 > "$STUB_DIR/rc.72"
 pr 73 READY true; files_gh 73 src/a.js
 pr 74 QUEUED; files_gh 74 src/a.js
 pr 75 READY false behind release; files_gh 75 src/a.js
-( flock -n 9 && sleep 30 ) 9>"$H/locks/merge-conductor-proj-71.lock" &
+( flock -n 9 && wf_hold 30 ) 9>"$H/locks/merge-conductor-proj-71.lock" &
 LPID=$!; PIDS+=("$LPID"); sleep 0.3
 run
 has "REPAIR pr=71 files=1 action=skip reason=locked" && ok "P7 a held PR lock: locked" || bad "P7 lock: $(cat "$(LOGF)")"

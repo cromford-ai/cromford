@@ -29,6 +29,7 @@
 # Run from anywhere: tests/mc-backstop-stale-row.bh-8310-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -198,7 +199,7 @@ seed s6 915 READY 1
 echo "CLOSED ticket/demo-915" > "$T/s6/pr/915"
 mkdir -p "$T/s6/h/locks" || exit 1
 LK6="$T/s6/h/locks/merge-conductor-demo-915.lock"
-flock "$LK6" sleep 60 &   # determinism: ok another worker's PR lock, held for the fire, killed below
+flock "$LK6" "$WF_HOLD" 60 &   # determinism: ok another worker's PR lock, held for the fire, killed below
 HOLD6=$!
 i=0; while ! [ -e "$LK6" ] || ( exec 7>>"$LK6" && flock -n 7 ) 2>/dev/null; do
   [ "$i" -lt 40 ] || break; sleep 0.25; i=$((i + 1))   # determinism: ok waits for the holder to take the lock, bounded at 10 s

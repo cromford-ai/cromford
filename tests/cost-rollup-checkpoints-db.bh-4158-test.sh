@@ -24,6 +24,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/cost-rollup-checkpoints-db.bh-4158-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null && command -v flock >/dev/null && command -v python3 >/dev/null \
   || { echo "jq/flock/python3 missing — skipping"; exit 0; }
@@ -465,7 +466,7 @@ grep -qE '^[0-9]+ [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$T/m
   && ok || bad "K4: the holder must write '<pid> <ISO-Z>' to locks/cost-rollup.running: $(cat "$T/mark.seen" 2>/dev/null)"
 [ ! -e "$KH/state/cost/rollup-running" ] && ok || bad "K4: the legacy state/cost/rollup-running must be removed and never rewritten"
 [ ! -e "$KH/locks/cost-rollup.running" ] && ok || bad "K4: the mark must go when the holder exits"
-flock -x "$KH/locks/cost-rollup.lock" -c 'sleep 20' &
+flock -x "$KH/locks/cost-rollup.lock" -c '"$WF_HOLD" 20' &
 HOLDER=$!; sleep 0.5   # determinism: ok waits for the background flock holder to take the lock
 printf '%s %s\n' 4343 '2026-10-04T08:00:00Z' > "$KH/locks/cost-rollup.running"
 touch -d '3 hours ago' "$KH/locks/cost-rollup.running"   # determinism: ok the age is relative to the file's own mtime check

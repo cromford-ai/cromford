@@ -46,6 +46,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SCRIPT_REL=bin/lane-move.sh
 PASS=0; FAIL=0
@@ -368,7 +369,7 @@ grep -q '^Verdict: KILLED' "$T/body.md" 2>/dev/null && ok "M10 the report says K
 
 # ── M11 lock held ───────────────────────────────────────────────────────────
 reset; good_pre
-( exec 9> "$H/locks/lane-move.lock"; flock -n 9; touch "$T/held"; sleep 5 ) &
+( exec 9> "$H/locks/lane-move.lock"; flock -n 9; touch "$T/held"; wf_hold 5 ) &
 holder=$!
 for _ in $(seq 1 100); do [ -e "$T/held" ] && break; sleep 0.05; done
 run

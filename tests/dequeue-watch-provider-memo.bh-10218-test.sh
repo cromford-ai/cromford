@@ -20,6 +20,7 @@
 #
 # Run from anywhere: bash tests/dequeue-watch-provider-memo.bh-10218-test.sh (exit 0 = pass)
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 . "$(dirname "$0")/lib/wake-feed-fixture.bh-10218.sh" || exit 1
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -147,16 +148,10 @@ eq "M a stored mergify is served" "$M" mergify
 
 # ══ E: the conditional read under the store ══
 mkdir -p "$T/ghbin" "$T/e"
-cat > "$T/ghbin/gh" <<'SH'
-#!/bin/bash
-printf '%s\n' "$*" >> "$T/e/gh.log"
-case "$*" in
-  *'If-None-Match: "e1"'*) printf 'HTTP/2.0 304 Not Modified\r\nETag: "e1"\r\nX-Ratelimit-Remaining: 4999\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Resource: core\r\n\r\n' ;;
-  *'repos/o/r/contents/.mergify.yml'*) printf 'HTTP/2.0 200 OK\r\nETag: "e1"\r\nX-Ratelimit-Remaining: 4998\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Resource: core\r\n\r\n{"content":"cXVldWVfcnVsZXM6Cg==","encoding":"base64"}' ;;
-  *) exit 1 ;;
-esac
-SH
-chmod +x "$T/ghbin/gh"
+ghfake_install "$T/ghbin/gh" --log '${T}/e/gh.log'
+ghfake_route "$T/ghbin/gh" '*'\''If-None-Match: "e1"'\''*' --printf 'HTTP/2.0 304 Not Modified\r\nETag: "e1"\r\nX-Ratelimit-Remaining: 4999\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Resource: core\r\n\r\n'
+ghfake_route "$T/ghbin/gh" '*'\''repos/o/r/contents/.mergify.yml'\''*' --printf 'HTTP/2.0 200 OK\r\nETag: "e1"\r\nX-Ratelimit-Remaining: 4998\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Resource: core\r\n\r\n{"content":"cXVldWVfcnVsZXM6Cg==","encoding":"base64"}'
+ghfake_route "$T/ghbin/gh" '*' --rc 1
 erun() { ( set +u; export T PATH="$T/ghbin:$PATH" HARNESS="$T/e/h" GH_POLICY_TTL_SECS=0; unset GH_LEDGER_BY_CALLER
   . "$DIR/bin/lib/gh-rest.sh"; . "$DIR/bin/lib/gh-policy-cache.sh"
   gh_policy_read o/r mergify repos/o/r/contents/.mergify.yml > "$T/e/body"; echo "rc=$? st=$GH_REST_STATUS" ); }

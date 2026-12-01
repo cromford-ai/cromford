@@ -35,6 +35,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$DIR/tests/lib/mc-wake-worker.bh-6975.mjs"
 SCRIPT_REL=bin/merge-conductor-wake.sh
@@ -346,7 +347,7 @@ run
 # --- C12: the lane lock held -------------------------------------------------------------------------
 fresh; plant
 wake pr 62 >/dev/null; C0=$(cursor)
-( flock -n 9 && sleep 20 ) 9>"$H/locks/merge-conductor-wake.lock" &
+( flock -n 9 && wf_hold 20 ) 9>"$H/locks/merge-conductor-wake.lock" &
 LPID=$!; PIDS+=("$LPID"); sleep 0.3
 run
 [ "$RC" = 0 ] && [ "$(calls)" = 0 ] && [ "$(cursor)" = "$C0" ] && ok "C12 lock held: exit 0, 0 calls, cursor unchanged" \

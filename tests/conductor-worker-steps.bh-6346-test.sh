@@ -32,6 +32,7 @@
 # Run from anywhere: tests/conductor-worker-steps.bh-6346-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -212,7 +213,7 @@ grep -qx ok4 "$UL/u1.out" && ok || bad "U1 200 steps cut earlier to 300 bytes ($
   mc_handoff_id() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'; }
   mc_log() { printf '%s\n' "$*" >> "$UL/u2/out"; }
   mc_attempt_has() { return 1; }; mc_attempt_put() { :; }
-  pr_worker() { mc_step lock-probe; sleep 30; }   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+  pr_worker() { mc_step lock-probe; wf_stall 30; }   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
   mc_worker_bounded "51"$'\t'"x"$'\t'"$(hd 51)"
   [ -f "$(_mc_deadline_mark "$SLUG#51")" ] && IFS=$'\t' read -r d stage step step_s earlier kind sto < "$(_mc_deadline_mark "$SLUG#51")"
   printf 'd=%s|stage=%s|step=%s|s=%s|e=%s|kind=%s|sto=%s\n' "${d:-}" "${stage:-}" "${step:-}" "${step_s:-}" "${earlier:-}" "${kind:-}" "${sto:-}"
@@ -369,7 +370,7 @@ u9() { ( unset -f gh; export HARNESS="$T/h" H="$T/h"
 for pair in "mc_merge_locked merge" "mc_git_locked git"; do
   set -- $pair
   LKF="$T/h/locks/merge-conductor-demo-$2.lock"
-  ( exec 6>"$LKF"; flock 6; : > "$T/u9-held"; sleep 30 ) & LKP=$!
+  ( exec 6>"$LKF"; flock 6; : > "$T/u9-held"; wf_hold 30 ) & LKP=$!
   for _ in $(seq 50); do [ -e "$T/u9-held" ] && break; sleep 0.1; done
   O=$(u9 "MC_WORKER_DEADLINE_AT=$(( $(date +%s) + 16 )); MC_MERGE_LOCK_WAIT=120; MC_GIT_LOCK_WAIT=120" "$1")  # determinism: ok a deadline relative to the live clock the function reads
   case "$O" in "rc=99 took="[01]*fds=0) ok ;; *) bad "U9 $1 with 1s left: 99 at once, no fd left ($O)" ;; esac
@@ -431,7 +432,7 @@ fresh; row READY 43 > "$ROWS"
 S0=$SECONDS; bs MC_MERGE_BUDGET=0; T_FREE=$((SECONDS - S0))
 fresh; row READY 43 > "$ROWS"; M0=$(loglen)
 LK="$T/h/locks/merge-conductor-demo-43.lock"
-( exec 9>"$LK"; flock 9; : > "$T/lk-held"; sleep 60 ) & LKP=$!
+( exec 9>"$LK"; flock 9; : > "$T/lk-held"; wf_hold 60 ) & LKP=$!
 for _ in $(seq 50); do [ -e "$T/lk-held" ] && break; sleep 0.1; done
 S0=$SECONDS; bs MC_MERGE_BUDGET=0; T_LOCK=$((SECONDS - S0))
 kill "$LKP" 2>/dev/null; wait "$LKP" 2>/dev/null; rm -f "$T/lk-held"

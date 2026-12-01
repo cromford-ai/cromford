@@ -30,6 +30,7 @@
 # Run from anywhere: tests/merge-path-stall.bh-4918-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -109,7 +110,7 @@ printf '%s\n' "\$*" >> "$T/c-calls.txt"
 A="\$*"
 N=\$(grep -oE '(pulls|issues)/[0-9]+' <<<"\$A" | head -1 | grep -oE '[0-9]+\$')
 if [ -n "\$N" ] && [ -e "$T/slow-\$N" ] && [ "\${HPL_READ_ROLE:-}" != list-lazy ]; then
-  if [ -e "$T/detach-\$N" ]; then rm -f "$T/detach-\$N"; setsid sleep 30 >/dev/null 2>&1 < /dev/null & echo \$! > "$T/detached.pid"; fi
+  if [ -e "$T/detach-\$N" ]; then rm -f "$T/detach-\$N"; setsid "$WF_HOLD" 30 >/dev/null 2>&1 < /dev/null & echo \$! > "$T/detached.pid"; fi
   echo "\$N" >> "$T/slow-hit.txt"; Z=\$(cat "$T/slow-\$N" 2>/dev/null); sleep "\${Z:-60}"
 fi
 HEADN=\$(printf '%02d%038d' "\${N:-0}" 0)
@@ -325,7 +326,7 @@ rm -f "$T/silent-33"
 # R4 — a PR whose lock an earlier worker still holds is held, with that reason.
 rows 35; M0=$(loglen)
 LK="$T/h/locks/merge-conductor-demo-35.lock"
-( exec 9>"$LK"; flock 9; : > "$T/lk-held"; sleep 60 ) & LKP=$!
+( exec 9>"$LK"; flock 9; : > "$T/lk-held"; wf_hold 60 ) & LKP=$!
 for _ in $(seq 50); do [ -e "$T/lk-held" ] && break; sleep 0.1; done
 bs MC_MERGE_BUDGET=5
 kill "$LKP" 2>/dev/null; wait "$LKP" 2>/dev/null

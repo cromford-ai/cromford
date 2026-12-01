@@ -26,6 +26,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/fix-round-run-max.bh-9906-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -181,9 +182,9 @@ case "$(cat "$T/stub.mode")" in
       wt="$H/tmp/brfix/brfix-hang"; mkdir -p "$wt"
       echo "FIX_WT $wt"
       ( cd "$wt" && exec timeout 999 sleep "$NAP" ) & echo $! > "$T/hang.timeout.pid"
-      ( cd "$T" && exec timeout 998 sleep 998 ) & echo $! > "$T/hang.out.pid"   # cwd outside the tree: only the session sweep reaches it
+      ( cd "$T" && exec timeout 998 "$WF_HOLD" 998 ) & echo $! > "$T/hang.out.pid"   # cwd outside the tree: only the session sweep reaches it
       ps -o sid= -p $$ | tr -d ' ' > "$T/hang.sid"
-      sleep 999 ;;   # determinism: ok the hung round the runner must kill at its bound; nothing waits on it
+      "$WF_HOLD" 999 ;;   # determinism: ok the hung round the runner must kill at its bound; nothing waits on it
 esac
 exit 0
 EOF
@@ -226,7 +227,7 @@ frc() {
 }
 rowfile() { jq -c --argjson id "$1" '.[] | select(.id==$id)' "$T/rows.json" > "$T/row$1.json"; printf '%s' "$T/row$1.json"; }
 hold() { # hold <lockfile> — a live flock holder in the background; prints its pid
-  ( exec flock -o "$1" sleep 60 ) >/dev/null 2>&1 &
+  ( exec flock -o "$1" "$WF_HOLD" 60 ) >/dev/null 2>&1 &
   local pid=$!
   for _ in $(seq 1 50); do flock -n "$1" true 2>/dev/null || break; sleep 0.1; done
   echo "$pid"
@@ -423,13 +424,13 @@ grep -q 'session' "$LOGF" && ok || bad "K2 the sweep is logged"
 # ── K3/K4: the cwd check before the removal ──────────────────────────────────
 fresh
 WT="$H/tmp/brfix/brfix-k3"; mkdir -p "$WT"
-( cd "$WT" && trap '' TERM && exec sleep 300 ) & K3P=$!
+( cd "$WT" && trap '' TERM && wf_hold 300 ) & K3P=$!
 sleep 0.3
 lrun frr_wt_remove "$WT" 2 >/dev/null; RC=$?
 [ "$RC" = 0 ] && ! kill -0 "$K3P" 2>/dev/null && [ ! -e "$WT" ] && ok || bad "K3 a TERM-proof process in the tree is KILLed, then the tree is removed (rc $RC)"
 wait "$K3P" 2>/dev/null
 WT="$H/tmp/brfix/brfix-k4"; mkdir -p "$WT"
-( cd "$WT" && exec sleep 300 ) & K4P=$!
+( cd "$WT" && wf_hold 300 ) & K4P=$!
 sleep 0.3
 ( export HARNESS="$H" LOG="$T/k4.log"; . "$H/bin/lib/fix-round-reap.sh" || exit 9
   kill() { return 1; }   # this pid cannot be killed

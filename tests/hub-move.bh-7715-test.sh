@@ -18,6 +18,7 @@
 # determinism: ok-file race-wall-bound the tick timeout and parallel cases time real child processes on purpose, with 1-5 s margins
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 HM_REL=bin/hub-move.sh
 PASS=0; FAIL=0
@@ -394,10 +395,10 @@ check D3-real-gh-once "$(grep -c '^gh ' "$VC")" 1
 has D3-only-view "$(grep '^gh ' "$VC")" "gh pr view 7"
 
 newcase d4
-printf '* * * * * sleep 5\n* * * * * true\n' > "$C/cron.txt"  # determinism: ok the sleep is the lane payload the 1 s tick timeout must kill, not a wait
+printf '* * * * * %s 5\n* * * * * true\n' "$WF_HOLD" > "$C/cron.txt"  # determinism: ok the sleep is the lane payload the 1 s tick timeout must kill, not a wait
 out=$(HUB_MOVE_TICK_TIMEOUT_S=1 HARNESS="$TGT" bash "$TGT/bin/hub-move.sh" tick 2>&1)
 f=$(printf '%s\n' "$out" | sed -n 's/^tick-file: //p')
-check D4-timeout-row "$(awk -F'\t' '$1=="sleep"{print $2"/"$5}' "$f")" "124/1"
+check D4-timeout-row "$(awk -F'\t' '$1=="wf-hold"{print $2"/"$5}' "$f")" "124/1"
 has D4-summary "$out" "timeout=1"
 
 newcase d5

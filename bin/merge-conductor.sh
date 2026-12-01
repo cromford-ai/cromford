@@ -865,6 +865,8 @@ pr_worker() {
   # BH-8417: the head commit time for the STUCK clock (kept across memo hits)
   # and the hung-CI arm (fragment bh-8417-head-clock).
   MC_CI_HUNG=""; command -v mc_ci_hung_check >/dev/null 2>&1 && { mc_headclock_note "$KEY" "$HEAD"; mc_ci_hung_check; }
+  # BH-10978: a deploy host that refused the commit author is BLOCKED_HUMAN, before any strike or rerun (fragment bh-10978-deploy-author-refused).
+  if command -v mc_deploy_author_hold >/dev/null 2>&1 && mc_deploy_author_hold; then return 0; fi
   # The strike ledger: one `red <key> <head>` per DIFFERENT head of this PR
   # that went red, not the same red seen on two ticks. Since BH-1671 it is a
   # record only — mc_classify no longer parks on it (`red-ci-twice` counted

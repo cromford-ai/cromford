@@ -25,6 +25,7 @@
 # Run from anywhere: tests/remote-gate.bh-1836-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 GATE="$DIR/bin/remote-gate.sh"
 PASS=0; FAIL=0
@@ -61,12 +62,12 @@ case "$1 ${2:-}" in
     shift 2
     # flyctl ssh issue <org> <path> --hours N
     p="$2"; echo "$p" >> "$FIX/fly-paths"
-    hang() { echo $$ >> "$FIX/hang-pids"; exec sleep 120; }   # determinism: ok a stub that never answers is the defect under test
+    hang() { echo $$ >> "$FIX/hang-pids"; exec "$WF_HOLD" 120; }   # determinism: ok a stub that never answers is the defect under test
     case " $* " in *" --overwrite "*) [ -f "$FIX/hang-on-overwrite" ] && hang ;; esac
     [ -f "$FIX/hang" ] && hang
     [ -f "$FIX/fail" ] && exit 1
     [ -f "$FIX/empty" ] && exit 0
-    [ -f "$FIX/slow" ] && sleep 2   # determinism: ok a slow issuer is what makes two gates overlap
+    [ -f "$FIX/slow" ] && "$WF_HOLD" 2   # determinism: ok a slow issuer is what makes two gates overlap
     printf 'new-private-key\n' > "$p"; printf 'new-cert\n' > "$p-cert.pub"
     rm -f "$FIX/cert-to"   # the new cert is good until the ssh-keygen default
     exit 0 ;;
@@ -195,14 +196,14 @@ wait "$pa"; ra=$?; wait "$pb"; rb=$?
 
 if command -v flock >/dev/null 2>&1; then
   reset; seed_cert +60
-  flock "$T/key.issue.lock" sleep 6 & HOLDERS+=($!)   # determinism: ok a lock holder that outlives the gate's fast path
+  flock "$T/key.issue.lock" "$WF_HOLD" 6 & HOLDERS+=($!)   # determinism: ok a lock holder that outlives the gate's fast path
   sleep 1                                              # determinism: ok let the holder take the lock first
   run
   [ "$RC" = 0 ] && [ "$EL" -lt 3 ] && ok || bad "D2 a valid cert with the lock held gave rc $RC after ${EL}s (want 0 in <3s, no wait): $OUT"
   [ "$(issues)" = 0 ] && ok || bad "D2b the gate issued while another held the lock"
 
   reset; KNOB_T=2
-  flock "$T/key.issue.lock" sleep 60 & HOLDERS+=($!)  # determinism: ok a wedged issuer holding the lock
+  flock "$T/key.issue.lock" "$WF_HOLD" 60 & HOLDERS+=($!)  # determinism: ok a wedged issuer holding the lock
   sleep 1                                              # determinism: ok let the holder take the lock first
   run
   [ "$RC" = 125 ] && [ "$EL" -lt 25 ] && ok || bad "D3 no cert with the lock wedged gave rc $RC after ${EL}s (want 125 in <25s): $OUT"

@@ -20,6 +20,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/ph-sections-filter.bh-4055-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/ph-sections-fixture.sh" || exit 1
 PASS=0; FAIL=0
@@ -98,7 +99,7 @@ ls "$D/state/health-fired."* >/dev/null 2>&1 && bad "S5: a health-fired temp fil
 echo "--- S6: a run in flight -> the sections run skips"
 D="$T/s6"; open "$D"
 cp "$D/state/health-active.txt" "$D/active.before"
-( exec 8>"$D/locks/pipeline-health.lock"; flock 8; exec sleep 30 ) & HOLDER=$!
+( exec 8>"$D/locks/pipeline-health.lock"; flock 8; wf_hold 30 ) & HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$D/locks/pipeline-health.lock" true && sleep 0.1 || break; done
 ph "$D" --sections stalepr
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
@@ -123,7 +124,7 @@ done
 echo "--- S8: a full run in flight -> the next full run skips (BH-6044)"
 D="$T/s8"; open "$D"
 cp "$D/state/health-active.txt" "$D/active.before"
-( exec 8>"$D/locks/pipeline-health-full.lock"; flock 8; exec sleep 30 ) & HOLDER=$!
+( exec 8>"$D/locks/pipeline-health-full.lock"; flock 8; wf_hold 30 ) & HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$D/locks/pipeline-health-full.lock" true && sleep 0.1 || break; done
 ph "$D"
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
@@ -131,7 +132,7 @@ kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
 cmp -s "$D/active.before" "$D/state/health-active.txt" && ok || bad "S8: ACTIVE changed while another full run held the lock"
 grep -q 'full run skipped, another full run is in flight' "$D/logs/pipeline-health.log" && ok || bad "S8: no full-run skip line"
 # A sections run is not a full run: it never holds the full-run lock.
-( exec 8>"$D/locks/pipeline-health-full.lock"; flock 8; exec sleep 30 ) & HOLDER=$!
+( exec 8>"$D/locks/pipeline-health-full.lock"; flock 8; wf_hold 30 ) & HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do flock -n "$D/locks/pipeline-health-full.lock" true && sleep 0.1 || break; done
 ph "$D" --sections stalepr
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null

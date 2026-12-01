@@ -15,7 +15,9 @@
 #   2. issue_record_sync: one list read per repo, at most once per
 #      issue_records.sync_every_s across the fleet (the worker's claim):
 #      issues?state=all&since=<mark>&sort=updated&direction=asc. A thread
-#      GitHub moved past the record is marked stale (a lost webhook).
+#      GitHub moved past the record is marked stale (a lost webhook),
+#      unless the record holds that change: each item carries GitHub's
+#      `comments` count for the worker's HELD rule (BH-11129).
 #   3. comments?since and a stored ETag: the next slice. gh_rest already
 #      sends a box-local If-None-Match.
 #
@@ -192,7 +194,7 @@ issue_record_sync() {
     [ "$len" -lt 100 ] && { complete=1; break; }
   done
   items=$(jq -sc '[.[][] | {number, state, title, body, labels: [(.labels // [])[] | {name: (.name // .)}],
-      updated_at, pull_request: (if .pull_request then {} else null end)}]' "$d"/p* 2>/dev/null) || { rm -rf "$d"; return 1; }
+      updated_at, comments, pull_request: (if .pull_request then {} else null end)}]' "$d"/p* 2>/dev/null) || { rm -rf "$d"; return 1; }
   rm -rf "$d"
   mark=$(jq -r '[.[].updated_at | strings] | max // empty' <<<"$items")
   body=$(jq -c --arg r "$lr" --arg s "$started" --arg m "$mark" --argjson c "$([ "$complete" = 1 ] && echo true || echo false)" \

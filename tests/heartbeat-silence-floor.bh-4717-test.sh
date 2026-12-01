@@ -17,6 +17,7 @@
 # Run from anywhere: tests/heartbeat-silence-floor.bh-4717-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -49,7 +50,7 @@ ALERTS="$H/logs/ALERTS.log"
 ALL="$T/all-alerts.log"; : > "$ALL"
 
 # A live pid this suite owns (`trap - EXIT` so the child never runs scratch.sh's trap).
-( trap - EXIT; exec sleep 300 ) & LIVE=$!
+( trap - EXIT; wf_hold 300 ) & LIVE=$!
 __fl_exit() { local rc=$?
               [ "${__scratch_owner_pid:-}" = "${BASHPID:-$$}" ] || return 0
               kill "$LIVE" 2>/dev/null

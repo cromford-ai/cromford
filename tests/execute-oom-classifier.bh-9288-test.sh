@@ -32,6 +32,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/execute-oom-classifier.bh-9288-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -201,9 +202,9 @@ TAG="$RUNID-c"
 # of any target, it dies only if its whole process GROUP is signalled.
 stub_session() {
   env HARNESS_EXEC_TAG="$1" RUNID="$RUNID" PF="$2" bash -c '
-    ( sleep 300 & echo $! >> "$PF"
-      setsid bash -c "echo \$\$ >> \"$PF\"; (sleep 300 & echo \$! >> \"$PF\"); exec sleep 300" &
-      sleep 300 & echo $! >> "$PF"
+    ( "$WF_HOLD" 300 & echo $! >> "$PF"
+      setsid bash -c "echo \$\$ >> \"$PF\"; (\"$WF_HOLD\" 300 & echo \$! >> \"$PF\"); exec \"$WF_HOLD\" 300" &
+      "$WF_HOLD" 300 & echo $! >> "$PF"
       wait ) &
     wait' &
   echo $! >> "$PIDS_FILE"
@@ -211,11 +212,11 @@ stub_session() {
 stub_session "$TAG" "$T/c.pids"
 waitfile "$T/c.pids" 4 && ok || bad "C0 the stub did not start 3 children (and the setsid one's own child)"
 cat "$T/c.pids" >> "$PIDS_FILE"
-env HARNESS_EXEC_TAG="$TAG" bash -c 'sleep 300 & echo $! > "$0"; wait' "$T/c-parent.pid" &
+env HARNESS_EXEC_TAG="$TAG" bash -c '"$WF_HOLD" 300 & echo $! > "$0"; wait' "$T/c-parent.pid" &
 echo $! >> "$PIDS_FILE"
-sleep 300 & UNTAGGED=$!; echo $UNTAGGED >> "$PIDS_FILE"
-env HARNESS_EXEC_TAG="$RUNID-other" sleep 300 & OTHER=$!; echo $OTHER >> "$PIDS_FILE"
-env HARNESS_EXEC_TAG="${TAG}x" sleep 300 & PREFIX=$!; echo $PREFIX >> "$PIDS_FILE"
+wf_hold 300 & UNTAGGED=$!; echo $UNTAGGED >> "$PIDS_FILE"
+env HARNESS_EXEC_TAG="$RUNID-other" "$WF_HOLD" 300 & OTHER=$!; echo $OTHER >> "$PIDS_FILE"
+env HARNESS_EXEC_TAG="${TAG}x" "$WF_HOLD" 300 & PREFIX=$!; echo $PREFIX >> "$PIDS_FILE"
 waitfile "$T/c-parent.pid" 1
 sleep 0.3
 for p in $(cat "$T/c.pids"); do alive "$p" && ok || bad "C0 child $p is not running before the reap"; done
@@ -237,10 +238,10 @@ alive "$UNTAGGED" && ok || bad "C4 an empty tag killed an untagged process"
 # --strays <claude-pid>: only orphaned test runners. The fake claude is a
 # tagged bash with a vitest-named child of its own.
 TAG2="$RUNID-s"
-env HARNESS_EXEC_TAG="$TAG2" bash -c '(exec -a vitest sleep 301) & echo $! > "$0"; echo $$ > "$1"; wait' "$T/s-own.pid" "$T/s-claude.pid" &
+env HARNESS_EXEC_TAG="$TAG2" bash -c '(exec "$WF_HOLD" -a vitest 301) & echo $! > "$0"; echo $$ > "$1"; wait' "$T/s-own.pid" "$T/s-claude.pid" &
 echo $! >> "$PIDS_FILE"
-env HARNESS_EXEC_TAG="$TAG2" bash -c '( (exec -a vitest sleep 302) & echo $! > "$0" )' "$T/s-stray.pid"
-env HARNESS_EXEC_TAG="$TAG2" bash -c '( (exec -a postgres sleep 303) & echo $! > "$0" )' "$T/s-pg.pid"
+env HARNESS_EXEC_TAG="$TAG2" bash -c '( (exec "$WF_HOLD" -a vitest 302) & echo $! > "$0" )' "$T/s-stray.pid"
+env HARNESS_EXEC_TAG="$TAG2" bash -c '( (exec "$WF_HOLD" -a postgres 303) & echo $! > "$0" )' "$T/s-pg.pid"
 waitfile "$T/s-own.pid" 1; waitfile "$T/s-claude.pid" 1; waitfile "$T/s-stray.pid" 1; waitfile "$T/s-pg.pid" 1
 cat "$T/s-own.pid" "$T/s-stray.pid" "$T/s-pg.pid" >> "$PIDS_FILE"
 sleep 0.3
@@ -273,7 +274,7 @@ run_hook() {
     bash -c '"$0" < "$1" > "$2" 2>&1; echo $? > "$3"' "$HOOK" "$1" "$T/d-out" "$T/d-rc"
 }
 d_stray() { rm -f "$T/d-stray.pid"
-  env HARNESS_EXEC_TAG="$1" bash -c '( (exec -a vitest sleep 304) & echo $! > "$0" )' "$T/d-stray.pid"
+  env HARNESS_EXEC_TAG="$1" bash -c '( (exec "$WF_HOLD" -a vitest 304) & echo $! > "$0" )' "$T/d-stray.pid"
   waitfile "$T/d-stray.pid" 1; cat "$T/d-stray.pid" >> "$PIDS_FILE"; sleep 0.2; }
 TAGD="$RUNID-d"; PD="$T/procdir"; mkdir -p "$PD"
 d_stray "$TAGD"; rm -f "$T/d-seen"
@@ -419,7 +420,7 @@ grep -q 'concurrent processes' "$F5/stop-reason.txt" 2>/dev/null && ok || bad "F
 [ "$(epx EXEC_OOM_HEAVY_RSS_MB=2000 -- ep_oom_cause "$FX/mk3659-procs.txt" 32768 | cut -f1)" != concurrent ] \
   && ok || bad "G2 EXEC_OOM_HEAVY_RSS_MB=2000 leaves only 1 heavy: not concurrent"
 TAGG="$RUNID-g"
-env HARNESS_EXEC_TAG="$TAGG" sleep 300 & GP=$!; echo $GP >> "$PIDS_FILE"
+env HARNESS_EXEC_TAG="$TAGG" "$WF_HOLD" 300 & GP=$!; echo $GP >> "$PIDS_FILE"
 sleep 0.2
 ERR=$(epx EXEC_PROC_REAP=0 -- ep_reap "$TAGG" 2>&1)
 alive "$GP" && ok || bad "G3 EXEC_PROC_REAP=0 reaped a process"

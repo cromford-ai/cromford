@@ -388,7 +388,7 @@ mv "$T/ledger-ttl.conf.bak" "$T/catalog/ledger-ttl.conf"
 reset
 HOSTBOX=$(hostname)
 sed "s/box-project-5-1/$HOSTBOX/" "$T/stale.json" > "$T/stale-here.json"
-flock "$T/locks/triage-key-project-5-pr-976.lock" sleep 20 &
+flock "$T/locks/triage-key-project-5-pr-976.lock" "$WF_HOLD" 20 &
 LOCKPID=$!
 wait_holder "$LOCKPID"
 run_wd env STALE_JSON="$T/stale-here.json"

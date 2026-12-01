@@ -19,6 +19,7 @@
 # Run from anywhere: tests/alert-hygiene.bh-2381-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -141,7 +142,7 @@ cp "$DIR/bin/lib/lane-down.sh" "$C/bin/lib/"
 latch() { ( export HARNESS="$C"; AUTH_CHECK_LIB=1 . "$DIR/bin/claude-auth-check.sh" >/dev/null 2>&1; ghvis_latch "$@" ) 2>>"$C/err.txt"; }
 CS="$C/state/claude-auth-down.txt"
 printf 'hub\n' > "$CS"
-( flock -x 9; touch "$C/held"; sleep 3 ) 9>"$C/locks/lane-down-state.lock" &
+( flock -x 9; touch "$C/held"; wf_hold 3 ) 9>"$C/locks/lane-down-state.lock" &
 HOLDER=$!
 for _ in $(seq 50); do [ -f "$C/held" ] && break; sleep 0.1; done
 t0=$(date +%s)

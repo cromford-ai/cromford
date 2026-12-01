@@ -32,6 +32,7 @@
 # Run from anywhere: tests/remote-gate.bh-1918-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 GATE="$DIR/bin/remote-gate.sh"
 PASS=0; FAIL=0
@@ -81,10 +82,10 @@ case "$1 ${2:-}" in
     shift 2
     p="$2"
     if [ -f "$FIX/hang" ]; then
-      sleep 120 </dev/null >/dev/null 2>&1 &   # determinism: ok a helper that must die with the gate
+      "$WF_HOLD" 120 </dev/null >/dev/null 2>&1 &   # determinism: ok a helper that must die with the gate
       echo $! >> "$FIX/helper-pids"
       echo $$ >> "$FIX/hang-pids"
-      exec sleep 120                           # determinism: ok a stub that never answers
+      exec "$WF_HOLD" 120                           # determinism: ok a stub that never answers
     fi
     mkdir "$FIX/inside" 2>/dev/null || echo "overlap $$" >> "$FIX/overlap"
     sleep 0.3                                  # determinism: ok an issue that takes time is what makes gates overlap
@@ -154,7 +155,7 @@ seed_cert() { # seed_cert <minutes left, signed>
   date_plus "$1" > "$FIX/cert-to"
 }
 issues() { [ -f "$FIX/fly-calls" ] || { echo 0; return; }; grep -c '^ssh issue' "$FIX/fly-calls"; }
-live_holder() { sleep 60 & HOLDERS+=($!); }    # determinism: ok a live lock holder
+live_holder() { wf_hold 60 & HOLDERS+=($!); }    # determinism: ok a live lock holder
 dead_pid() { sleep 0 & DEAD=$!; wait "$DEAD"; }  # determinism: ok a pid that is gone
 leftovers() { ls -d "$T"/key.issue.lock.d.* 2>/dev/null; }
 
@@ -175,7 +176,7 @@ sig_case() { # sig_case <name> <signal> <want rc>
   done
   [ -s "$FIX/hang-pids" ] || bad "$name setup: the issue never started: $(cat "$FIX/gate-sig.out")"
   sleep 0.3                                     # determinism: ok let the stub reach its exec
-  ( sleep 20; kill -KILL "$gp" ) </dev/null >/dev/null 2>&1 &   # determinism: ok a bound on a gate that ignores the signal
+  ( wf_stall 20; kill -KILL "$gp" ) </dev/null >/dev/null 2>&1 &   # determinism: ok a bound on a gate that ignores the signal
   wd=$!
   s=$SECONDS
   kill -"$sig" "$gp"

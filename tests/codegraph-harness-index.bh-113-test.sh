@@ -143,7 +143,7 @@ fi
 
 # A6. busy lock -> skipped, note untouched, rc 0
 BEFORE=$(sha256sum < "$NOTE")
-( flock 9; exec sleep 5 ) 9>"$H/locks/codegraph-harness-index.lock" &
+( flock 9; wf_hold 5 ) 9>"$H/locks/codegraph-harness-index.lock" &
 HOLDER=$!
 wait_holder "$HOLDER"
 idx CODEGRAPH_BIN="$T/nope"

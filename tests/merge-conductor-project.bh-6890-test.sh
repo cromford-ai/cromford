@@ -42,6 +42,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -291,7 +292,7 @@ grep -q 'mgfy project-fly: fallback=no-capacity (row [0-9]* withdrawn, backoff [
 [ -s "$KT/lists.txt" ] && ok "P3w and does its PR work" || bad "P3w no hub work"
 [ "$(mcrows | jq length)" = "$N0" ] && ok "P3w no row inside the backoff" || bad "P3w rows: $(mcrows)"
 setting mc_project_fly.nocap_backoff_s 1   # the backoff ends: the row is the knob, read live
-sleep 1.2
+wait_until_epoch $(( $(date +%s) + 2 ))   # the 1 s backoff must pass by the wall clock
 : > "$KT/lists.txt"
 htick
 [ "$(mcrows | jq length)" = $((N0 + 1)) ] && [ "$(mcrows | jq -r '.[0].status')" = queued ] && ok "P3w after the backoff the next tick enqueues a new row" \
@@ -432,7 +433,7 @@ done
 htick   # the newest row is done: one new row
 ID=$(finish_row 0 "PROF mc-project state=TICKED landed=0 queued=0 deferred=rebase fence=4")
 LK="$KH/locks/merge-conductor-mgfy-fulltick.lock"
-( exec 5>"$LK"; flock 5; sleep 8 ) & LP=$!
+( exec 5>"$LK"; flock 5; wf_hold 8 ) & LP=$!
 sleep 0.5
 : > "$KT/lists.txt"
 htick
@@ -492,7 +493,7 @@ ae 0 >/dev/null
 # ============================================================================
 echo "P12: attempts appends (mc_attempt_put) wait for attempts.txt.lock; the @rows ERE takes the repo's lines"
 A="$KH/state/merge-conductor/attempts.txt"; mkdir -p "$(dirname "$A")"; : > "$A"
-( exec 9>>"$A.lock"; flock 9; sleep 2 ) & LP=$!
+( exec 9>>"$A.lock"; flock 9; wf_hold 2 ) & LP=$!
 sleep 0.3
 T0=$(date +%s%N)
 ( env "${ENVS[@]}" bash -c '. "$HARNESS/bin/lib/merge-conductor-lib.sh" >/dev/null 2>&1; mc_attempt_put "red example-org/mgfy-os#31 abc"' )
@@ -509,7 +510,7 @@ printf '%s\n' "red $KSLUG#31 abc" "identityalert $KSLUG word 20261019" "citimeou
 echo "P13: the hub mark counts only for the same process (pid + start stamp) and while young"
 busy() { ( env "${ENVS[@]}" bash -c '. "$HARNESS/bin/lib/mc/project-placement.sh"; _mc_proj_hub_busy mgfy >/dev/null; echo "rc=$?"' 2>/dev/null | tail -1 ); }
 stamp() { ( env "${ENVS[@]}" bash -c '. "$HARNESS/bin/lib/mc/project-placement.sh"; _mc_proj_pid_start "$1"' _ "$1" ); }
-sleep 30 & SP=$!
+wf_hold 30 & SP=$!
 MK="$KH/state/merge-conductor/project-fly/mgfy.hubtick"; NOWS=$(date -u +%s)
 printf '%s %s %s\n' "$SP" "$(stamp "$SP")" "$NOWS" > "$MK"
 [ "$(busy)" = rc=0 ] && ok "P13 the live tick with its own start stamp is busy" || bad "P13 live: $(busy) ($(cat "$MK"))"

@@ -32,6 +32,7 @@ set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 
 TI="$DIR/bin/test-impact.sh"
 
@@ -186,7 +187,7 @@ printf 'helper() { :; }\n' > "$L/tests/lib/helper.sh"
 no_suite_refuses() { # <label> <root> <cmd>
   local root="$2" cmd="$3" fifo="$T/fifo.$1" rc
   rm -f "$fifo"; mkfifo "$fifo"
-  sleep 30 > "$fifo" &
+  wf_hold 30 > "$fifo" &
   local holder=$!
   timeout 20 "$TI" --root "$root" "$cmd" > "$T/nos.$1.out" 2>"$T/nos.$1.err" < "$fifo"
   rc=$?

@@ -27,6 +27,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/conductor-head-lag-cost.bh-6462-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -135,15 +136,15 @@ wb() { local c="$1" dl="$2" ll="$3" body="$4" n="$5"
   ) > "$UL/$c/out" 2>&1; }
 
 # H2 — a kill in diff-scan with no log line: the stage is the step.
-wb h2 2 - 'mc_step diff-scan; sleep 30' 61   # determinism: ok the stub worker IS the stall the deadline kills
+wb h2 2 - 'mc_step diff-scan; "$WF_HOLD" 30' 61   # determinism: ok the stub worker IS the stall the deadline kills
 DL=$(grep 'WORKER_DEADLINE' "$UL/h2/log" 2>/dev/null)
 grep -q 'at stage: diff-scan | step: diff-scan (' <<<"$DL" && ok || bad "H2 the stage is diff-scan ($DL)"
 ! grep -q 'stage: unknown' <<<"$DL" && ok || bad "H2 no stage: unknown ($DL)"
 [ "$(sed -n 5p "$UL/h2/sentry" 2>/dev/null | jq -r '.stage' 2>/dev/null)" = diff-scan ] && ok || bad "H2 extra.stage is diff-scan ($(sed -n 5p "$UL/h2/sentry" 2>/dev/null))"
 # H2 table: a log line for the PR wins; an empty trail is start.
-wb h2b 2 'merge deferred — budget' 'mc_step diff-scan; sleep 30' 62   # determinism: ok the stub worker IS the stall the deadline kills
+wb h2b 2 'merge deferred — budget' 'mc_step diff-scan; "$WF_HOLD" 30' 62   # determinism: ok the stub worker IS the stall the deadline kills
 grep -q 'at stage: 2026-10-13 00:00:00Z example-org/demo#62 merge deferred — budget | step: diff-scan (' "$UL/h2b/log" 2>/dev/null && ok || bad "H2 a log line for the PR is the stage ($(cat "$UL/h2b/log" 2>/dev/null))"
-wb h2c 2 - ': > "$MC_STEP_FILE"; sleep 30' 63   # determinism: ok the stub worker IS the stall the deadline kills
+wb h2c 2 - ': > "$MC_STEP_FILE"; "$WF_HOLD" 30' 63   # determinism: ok the stub worker IS the stall the deadline kills
 grep -q 'at stage: start | step: start (' "$UL/h2c/log" 2>/dev/null && ok || bad "H2 an empty trail: stage start ($(cat "$UL/h2c/log" 2>/dev/null))"
 # An old mark with no stage field (written before BH-6346): still unknown.
 # Its step is unknown too: BH-6351 reads a mark with no step field as step
@@ -160,7 +161,7 @@ grep -q 'at stage: unknown | step: unknown' "$UL/h2d/log" 2>/dev/null && ok || b
 
 # H5 — the calls segment at a kill.
 : > "$UL/alerts"
-wb h5 3 - 'mc_step head-lag; gh_rest GET "repos/o/r/branches/x?per_page=1" > /dev/null; sleep 30' 71   # determinism: ok the stub worker IS the stall the deadline kills
+wb h5 3 - 'mc_step head-lag; gh_rest GET "repos/o/r/branches/x?per_page=1" > /dev/null; "$WF_HOLD" 30' 71   # determinism: ok the stub worker IS the stall the deadline kills
 DL=$(grep 'WORKER_DEADLINE' "$UL/h5/log" 2>/dev/null)
 [[ "$DL" =~ \|\ calls:\ head-lag\ gh=1/[0-9]+\.[0-9]s\;\ slowest:\ gh\ GET\ repos/o/r/branches/x\ [0-9]+\.[0-9]s\ \(head-lag\)$ ]] && ok || bad "H5 the WORKER_DEADLINE line ends with the calls segment ($DL)"
 [ "$(grep -c 'WORKER_DEADLINE example-org/demo#71' "$UL/alerts")" = 1 ] && grep -q '| calls: head-lag gh=1/' "$UL/alerts" && ok || bad "H5 one lane alert with the calls segment ($(cat "$UL/alerts"))"
@@ -354,8 +355,8 @@ N=\$(grep -oE '(pulls|issues)/[0-9]+' <<<"\$A" | head -1 | grep -oE '[0-9]+\$')
 HEADN=\$(printf '%02d%038d' "\${N:-0}" 0)
 case "\$A" in
   *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
-  *"git/matching-refs/heads/"*) sleep 3; restpr --raw 200 "\$(cat "$F/refs.json")" ;;   # determinism: ok the slow GitHub read the pin saves
-  *"api -i -X GET repos/$SLUG/branches/"*) sleep 3; restpr --raw 200 '{"name":"x","commit":{"sha":"'"\$HEADN"'"}}' ;;   # determinism: ok the slow GitHub read the pin saves
+  *"git/matching-refs/heads/"*) "$WF_HOLD" 3; restpr --raw 200 "\$(cat "$F/refs.json")" ;;   # determinism: ok the slow GitHub read the pin saves
+  *"api -i -X GET repos/$SLUG/branches/"*) "$WF_HOLD" 3; restpr --raw 200 '{"name":"x","commit":{"sha":"'"\$HEADN"'"}}' ;;   # determinism: ok the slow GitHub read the pin saves
   *"api -i -X GET repos/$SLUG/pulls -f state=open"*) restpr --raw 200 "\$(cat "$F/open.json")" ;;
   *"api -i -X GET repos/$SLUG/rulesets"*) restpr --raw 200 '[]' ;;
   *"check-runs"*) restpr --raw 200 '{"total_count":1,"check_runs":[{"name":"Build + Unit tests","status":"completed","conclusion":"success","started_at":"2026-09-23T10:00:00Z"}]}' ;;

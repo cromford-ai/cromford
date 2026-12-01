@@ -21,6 +21,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 tests/prepush-gate.bh-7187-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/ratchet-delta.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -129,7 +130,7 @@ has "GREEN" && ok || bad "G3: no GREEN verdict line"
 # --- G4: could-not-run is never green ------------------------------------------------------
 printf 'ghost\tbin/no-such-tool-7187.sh --check\n' > "$T/t4a.tsv"
 printf 'stuck\tbash -c "exit 125"\n' >> "$T/t4a.tsv"
-printf 'slow\tbash -c "sleep 30"\n' >> "$T/t4a.tsv"  # determinism: ok the sleep is the component under test; the gate's 1 s timeout kills it, nothing waits on it
+printf 'slow\tbash -c "%s 30"\n' "$WF_HOLD" >> "$T/t4a.tsv"  # determinism: ok the sleep is the component under test; the gate's 1 s timeout kills it, nothing waits on it
 printf 'fine\ttrue\n' >> "$T/t4a.tsv"
 ( cd "$R" && PREPUSH_GATE_TABLE="$T/t4a.tsv" PREPUSH_GATE_TIMEOUT_S=1 bash bin/prepush-gate.sh --base origin/main --out "$T/g4a" ) >"$T/out" 2>&1; RC=$?; OUT=$(cat "$T/out")
 [ "$RC" = 1 ] && ok || bad "G4: rc $RC, want 1: $OUT"

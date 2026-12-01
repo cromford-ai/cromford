@@ -31,6 +31,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-concurrent.bh-5317-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 # BH-4956: these cases review one PR more than the per-PR-day tripwire allows
 # (LEAD_REVIEW_MAX_PER_PR_DAY, default 4, state/lead-review/started.tsv).
 export LEAD_REVIEW_MAX_PER_PR_DAY=50
@@ -69,7 +70,7 @@ cat > "$W/CLAUDE.md" <<EOF
 ## Verification Contract
 
 \`\`\`bash
-if [ -e "$T/leave.suite" ]; then sleep 30 & echo \$! >> "$T/left"; fi; true
+if [ -e "$T/leave.suite" ]; then "$WF_HOLD" 30 & echo \$! >> "$T/left"; fi; true
 \`\`\`
 EOF
 echo two >> "$W/a.txt"; git -C "$W" add -A; git -C "$W" commit -qm "pr change"
@@ -136,7 +137,7 @@ if [ -e "$T/killmode" ]; then
   kill -9 "\$PPID" "\$tk" 2>/dev/null
   exit 0
 fi
-if [ -e "$T/leave.agent" ]; then sleep 30 >/dev/null 2>&1 & echo \$! >> "$T/left"; fi
+if [ -e "$T/leave.agent" ]; then "$WF_HOLD" 30 >/dev/null 2>&1 & echo \$! >> "$T/left"; fi
 [ -e "$T/agent.sleep" ] && sleep "\$(cat "$T/agent.sleep")"
 printf 'Findings\n- none\n\nVERDICT: MERGE\n' > "\$5"
 exit 0
@@ -186,7 +187,7 @@ cnt() { local n; n=$(grep -c -- "$1" "$2" 2>/dev/null); echo "${n:-0}"; }
 
 # ── C1: the lock is held: skip at once, owe a rerun ──
 reset; mkdir -p "$H/locks"
-( exec 8>"$LOCK"; flock -n 8 || exit 1; : > "$T/held"; exec sleep 30 ) & HOLD=$!
+( exec 8>"$LOCK"; flock -n 8 || exit 1; : > "$T/held"; wf_hold 30 ) & HOLD=$!
 for i in $(seq 1 100); do [ -e "$T/held" ] && break; sleep 0.05; done
 S0=$SECONDS; tick; S1=$SECONDS
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null; rm -f "$T/held"

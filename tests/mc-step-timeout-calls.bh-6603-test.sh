@@ -15,6 +15,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-step-timeout-calls.bh-6603-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -44,7 +45,7 @@ mkdir -p "$UL/c1"; S0=$SECONDS
 ( . "$DIR/bin/lib/fanin.sh"
   env_stubs c1 1
   MC_WORKER_DEADLINE_S=30 MC_STEP_TIMEOUT_S=2 MC_STEP_POLL_S=1
-  pr_worker() { mc_step dep-gate; printf 'dep-gate\tgh\tGET repos/o/r/pulls/9\t1500\t200\n' >> "$HARNESS_CALL_TRACE_FILE"; sleep 30; }   # determinism: ok the stub worker IS the stall the step timeout kills
+  pr_worker() { mc_step dep-gate; printf 'dep-gate\tgh\tGET repos/o/r/pulls/9\t1500\t200\n' >> "$HARNESS_CALL_TRACE_FILE"; wf_stall 30; }   # determinism: ok the stub worker IS the stall the step timeout kills
   mc_worker_bounded "$(ROW 81)"; echo "rc=$?"
   m=$(_mc_deadline_mark "example-org/demo#81")
   [ -e "$m.calls" ] && echo "calls-before=y" || echo "calls-before=n"

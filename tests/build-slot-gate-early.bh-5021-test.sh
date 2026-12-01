@@ -22,6 +22,7 @@
 # Run from anywhere: bash tests/build-slot-gate-early.bh-5021-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # A pool build runs this suite with its own HOTFIX=1 / BUILDER_EXEC=1 /
 # POOL_MODE=1 in the environment; every case here sets the ones it means
@@ -39,7 +40,7 @@ HOLDERS=()
 trap 'for p in "${HOLDERS[@]:-}"; do [ -n "$p" ] && kill -9 "$p" 2>/dev/null; done' EXIT
 # hold <lock> -> starts a background holder, sets HP; the trap reaps it
 hold() {
-  ( exec 9>"$1"; flock 9; exec sleep 300 ) </dev/null >/dev/null 2>&1 &  # determinism: ok a slot holder, killed by drop or the EXIT trap
+  ( exec 9>"$1"; flock 9; wf_hold 300 ) </dev/null >/dev/null 2>&1 &  # determinism: ok a slot holder, killed by drop or the EXIT trap
   HP=$!; HOLDERS+=("$HP")
   local i=0; while flock -n "$1" true && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i+1)); done  # determinism: ok bounded wait for the holder's flock, 5s cap
 }

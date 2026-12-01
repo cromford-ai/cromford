@@ -29,6 +29,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/utilization-quiet.bh-3988-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -339,7 +340,7 @@ eq "DISABLED log" "$(last)" "disabled"
 eq "DISABLED no calls" "$(ncalls)" 0
 
 mkdir -p "$H/locks"
-flock "$H/locks/utilization-quiet.lock" sleep 30 &
+flock "$H/locks/utilization-quiet.lock" "$WF_HOLD" 30 &
 HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   flock -n "$H/locks/utilization-quiet.lock" true 2>/dev/null || break

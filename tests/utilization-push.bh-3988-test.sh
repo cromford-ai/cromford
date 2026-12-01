@@ -31,6 +31,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/utilization-push.bh-3988-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -228,7 +229,7 @@ mkdir -p "$H/locks"
 # -o: flock itself holds the lock and the sleep does not inherit it, so the
 # kill below releases it. Without it the orphaned sleep held the lock for 30 s
 # and, on a box where P10 finishes fast, P11 read `busy` and exited 0.
-flock -o "$H/locks/utilization-push.lock" sleep 30 &
+flock -o "$H/locks/utilization-push.lock" "$WF_HOLD" 30 &
 HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   flock -n "$H/locks/utilization-push.lock" true 2>/dev/null || break

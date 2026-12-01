@@ -29,6 +29,7 @@
 # Run from anywhere; exit 0 = all pass.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -50,7 +51,7 @@ mkdir -p "$out"
 case "${PACK:-clean}" in
   red)   echo "plan-diff-bind: changed-not-planned bin/x.sh .harness/specs/BH-1/plan.md" > "$out/findings.txt"
          echo "rules-pack: red: 1 finding(s)"; exit 1 ;;
-  slow)  sleep 5; exit 0 ;;  # determinism: ok race-sleep the stub pack outlasts FRPK_BUDGET_S=1 on purpose; nothing waits on it
+  slow)  "$WF_HOLD" 5; exit 0 ;;  # determinism: ok race-sleep the stub pack outlasts FRPK_BUDGET_S=1 on purpose; nothing waits on it
   skip)  echo "plan-diff-bind: skip (no plan at HEAD)" >&2; echo "rules-pack: clean"; exit 0 ;;
   *)     echo "rules-pack: clean"; exit 0 ;;
 esac

@@ -25,6 +25,7 @@
 # Run from anywhere: tests/disk-clean-harness-tmp.bh-7932-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -176,7 +177,7 @@ build_fixture
 scratch_rm "$HT"; mkdir -p "$HT"; mkent d1 8; mkent d2 8; mkent d3 8
 cat > "$FB/du" <<SH
 #!/bin/bash
-[ -e "$T/du.slept" ] || { : > "$T/du.slept"; sleep 3; }  # determinism: ok the slow scan IS the input under test, not a wait; more load only makes it longer, and longer still leaves left=2
+[ -e "$T/du.slept" ] || { : > "$T/du.slept"; "$WF_HOLD" 3; }  # determinism: ok the slow scan IS the input under test, not a wait; more load only makes it longer, and longer still leaves left=2
 exec /usr/bin/du "\$@"
 SH
 chmod +x "$FB/du"; rm -f "$T/du.slept"

@@ -20,6 +20,7 @@
 # Run from anywhere: tests/cost-live-reap.bh-4750-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -76,7 +77,7 @@ rm -rf "$T/tree"; mkdir -p "$T/tree"; cp -R "${REAP_BIN:-$DIR/bin}" "$T/tree/bin
 cat > "$T/tree/bin/transcript-cost.sh" <<EOF
 #!/bin/bash
 if [ -e "$T/slow-armed" ] && [ ! -e "$T/reading" ]; then
-  touch "$T/reading"; sleep 3; touch "$T/read.done" # determinism: ok the slow read under test, not synchronisation: the claude stub waits on $T/reading
+  touch "$T/reading"; "$WF_HOLD" 3; touch "$T/read.done" # determinism: ok the slow read under test, not synchronisation: the claude stub waits on $T/reading
 fi
 echo '5000|10|0|0|0.05|claude-fable-5-1|1|1|'
 EOF

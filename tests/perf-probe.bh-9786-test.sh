@@ -37,6 +37,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/perf-probe.bh-9786-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/perf-probe.bh-9786.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -165,7 +166,7 @@ ppt_tree l3 || exit 1; ppt_server_start l3 || exit 1; ppt_env_token pp-l3
 ppt_state "{\"paths\":{\"$SESSION\":$sess_ok,\"/\":{\"status\":200}}}"
 ppt_row pp-l3 "$(row pp-l3 '["/"]')"
 lockf="$PPT_H/locks/perf-probe-pp-l3.lock"
-flock "$lockf" sleep 20 >/dev/null 2>&1 & holder=$!
+flock "$lockf" "$WF_HOLD" 20 >/dev/null 2>&1 & holder=$!
 i=0; while flock -n "$lockf" true 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i+1)); done
 ppt_lane >/dev/null 2>&1 PERF_PROBE_LOCK_WAIT_S=0
 pkill -P "$holder" 2>/dev/null; kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null

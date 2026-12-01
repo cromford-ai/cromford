@@ -41,6 +41,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$REPO/tests/lib/gh-budget-worker.bh-6974.mjs"
@@ -245,7 +246,7 @@ case_start w11
 # second boundary, then writes as the webhook). The fleet's at was taken before
 # the command, so the webhook's value stays.
 hookwrite() {
-  sleep 1.2
+  wait_until_epoch "$(date +%s)"
   pr_record_put fixture-org/fixture-w 218 webhook '{"labels":["from-webhook"]}' "$(date -u +%FT%TZ)" >/dev/null || return 9
   printf '[{"name":"from-fleet"}]'
 }

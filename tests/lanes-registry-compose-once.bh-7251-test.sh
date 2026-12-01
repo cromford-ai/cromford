@@ -30,6 +30,7 @@
 # Run: bash tests/lanes-registry-compose-once.bh-7251-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -48,9 +49,12 @@ cat > "$R/bin/lanes-build.sh" <<'SH'
 # fixture renderer: --root R --to F
 to=""; while [ $# -gt 0 ]; do case "$1" in --to) to="$2"; shift ;; esac; shift; done
 echo x >> "$COMPOSES"
-[ "${SLOW:-0}" = 1 ] && sleep 2   # determinism: ok the slow renderer IS the fixture (C10 siblings start while one compose runs; any order gives 1 compose)
+[ "${SLOW:-0}" = 1 ] && "$WF_HOLD" 2   # determinism: ok the slow renderer IS the fixture (C10 siblings start while one compose runs; any order gives 1 compose)
 printf '{"lanes":[]}\n' > "$to"
 SH
+# Every call runs under env -i, where WF_HOLD is unset: write the path in now,
+# or the slow compose is "" 2 (rc 127) and C10 has no overlap to pin.
+sed -i "s|\"\$WF_HOLD\"|$(printf '%q' "$WF_HOLD")|" "$R/bin/lanes-build.sh"
 chmod +x "$R/bin/lanes-build.sh"
 printf '#!/bin/bash\necho x >> "%s/cksum-calls"\nexec %s "$@"\n' "$T" "$(command -v cksum)" > "$SHIM/cksum"
 chmod +x "$SHIM/cksum"
@@ -70,7 +74,7 @@ served() { [ "$RC" = 0 ] && [ "$OUTP" = "$R/catalog/lanes.json" ]; }
 # ── C1, C2 ──────────────────────────────────────────────────────────────────
 # The fixture is 3 s old before the first call, so the stamp the first call
 # writes (hash start - 2 s) is newer than every input.
-sleep 3   # determinism: ok wall time must pass: the fast path compares input ctime with the stamp mtime, and a ctime cannot be set back
+wait_until_epoch $(( $(date +%s) + 3 ))   # determinism: ok wall time must pass: the fast path compares input ctime with the stamp mtime, and a ctime cannot be set back
 call; check "C1 the first call composes and serves (rc=$RC, out=$OUTP)" 'served && [ "$(composes)" = 1 ]'
 call; check "C1 a second call with no change composes nothing ($(composes) composes)" 'served && [ "$(composes)" = 1 ]'
 check "C1 the second call digests no source: cksum ran $(cks) time(s), want 1 (the stamp key)" '[ "$(cks)" = 1 ]'
@@ -93,7 +97,7 @@ call; check "C14 a change outside lanes.d composes nothing ($(composes))" 'serve
 # ── C7: a same-content touch ────────────────────────────────────────────────
 touch "$R/catalog/lanes.d/a.json"
 call; check "C7 a same-content touch composes nothing ($(composes))" 'served && [ "$(composes)" = 6 ]'
-sleep 3   # determinism: ok wall time must pass: the touch must be older than the next stamp (hash start - 2 s), and a ctime cannot be set back
+wait_until_epoch $(( $(date +%s) + 3 ))   # determinism: ok wall time must pass: the touch must be older than the next stamp (hash start - 2 s), and a ctime cannot be set back
 call; call
 check "C7 once the touch is old, a call is fast again: cksum ran $(cks) time(s), want 1" 'served && [ "$(cks)" = 1 ] && [ "$(composes)" = 6 ]'
 

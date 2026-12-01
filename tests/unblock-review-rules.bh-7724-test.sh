@@ -18,6 +18,7 @@
 # Every case has its own scratch harness and its own ids: no shared state.
 # Run from anywhere: tests/unblock-review-rules.bh-7724-test.sh   (exit 0 = all pass)
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -207,7 +208,7 @@ r=$(recs lead-block-unrouted)
 [ -n "$r" ] && [ -z "$(recs lead-block-cap-only)" ] && [ "$(matches "$r")" = U5 ] && f "$r" .cap_line | grep -q 'outcome cap' && ok || bad "C1-near: a cap line next to code BLOCK lines is U5, not U6: $(cat "$C/out.jsonl")"
 newcase c1-fix block-7556.json
 LK="$C/h/locks/blocked-resolver-cromford-example-org-cromford-7556.lock"
-( exec 9>"$LK"; flock 9; touch "$C/held"; sleep 20 ) & HP=$!
+( exec 9>"$LK"; flock 9; touch "$C/held"; wf_hold 20 ) & HP=$!
 for _ in $(seq 1 50); do [ -f "$C/held" ] && break; sleep 0.1; done
 col
 kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null
@@ -383,7 +384,7 @@ j=$(judge test-weakening "$C/big.diff" "$REPO#7606@s:U4")
 # a held per-fp lock is `busy`, never a second call
 j=$(judge test-weakening "$FX/test-weakened.diff" "$REPO#7606@r:U4"); FPB=$(f "$j" .fp)
 rm -f "$C/h/state/unblock-judge/$FPB.json"; n0=$(nl_ "$C/ac.calls")
-( exec 9>"$C/h/locks/unblock-judge-${FPB:0:12}.lock"; flock 9; touch "$C/jheld"; sleep 20 ) & HP=$!
+( exec 9>"$C/h/locks/unblock-judge-${FPB:0:12}.lock"; flock 9; touch "$C/jheld"; wf_hold 20 ) & HP=$!
 for _ in $(seq 1 50); do [ -f "$C/jheld" ] && break; sleep 0.1; done
 j=$(judge test-weakening "$FX/test-weakened.diff" "$REPO#7606@r:U4")
 kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null

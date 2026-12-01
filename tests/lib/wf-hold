@@ -1,0 +1,26 @@
+#!/bin/bash
+# tests/lib/wf-hold — a test process that only has to stay alive (BH-10689).
+#
+#   wf-hold <seconds>              exec sleep <seconds>
+#   wf-hold -a <argv0> <seconds>   exec -a <argv0> sleep <seconds>
+#
+# For a stub script, an eval string or a cron payload that cannot call the
+# wf_hold / wf_stall functions of tests/lib/wait-for.sh (which exports this
+# path as WF_HOLD). It execs, so the process keeps its pid, its comm is
+# `sleep` (wait_holder reads that) and a signal or a timeout reaches it
+# directly. Exit 2 on a bad argument. It runs the system sleep by absolute
+# path: many suites put a fake `sleep` (exit 0) first on PATH for the code
+# under test, and a hold must not return at once there.
+usage() { echo "wf-hold: usage: wf-hold [-a <argv0>] <seconds>" >&2; exit 2; }
+a=""
+if [ "${1:-}" = -a ]; then
+  [ $# -eq 3 ] || usage
+  a="$2"; shift 2
+fi
+[ $# -eq 1 ] || usage
+[[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage
+s=/bin/sleep
+[ -x "$s" ] || s=/usr/bin/sleep
+[ -x "$s" ] || { echo "wf-hold: no /bin/sleep or /usr/bin/sleep" >&2; exit 2; }
+if [ -n "$a" ]; then exec -a "$a" "$s" "$1"; fi
+exec -a sleep "$s" "$1"

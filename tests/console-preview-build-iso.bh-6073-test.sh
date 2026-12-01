@@ -34,6 +34,7 @@
 # instead of skipping them.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -63,6 +64,11 @@ C7R=""
 # rm_c7r: remove C7's build root. It lives under $T, so scratch_rm owns it.
 rm_c7r() { [ -z "$C7R" ] || scratch_rm "$C7R"; C7R=""; }
 trap 'cleanup_procs; rm_c7r; __scratch_exit_trap' EXIT
+# The setpriv plants (C3, C7) run as another uid, which cannot reach
+# "$WF_HOLD" when this checkout is under /root (mode 700, the fleet layout).
+# $T is 755 under the temp base, so they exec a copy there.
+XHOLD="$T/wf-hold"
+cp "$WF_HOLD" "$XHOLD" && chmod 755 "$XHOLD" || { echo "FAIL: cannot copy wf-hold to $XHOLD"; exit 1; }
 
 # A uid with no process on this box: the build user of the self-mode cases.
 U=""
@@ -122,8 +128,8 @@ EOF
 # double-fork nohup sleep 300, both named $NAME-<x>, then $T/started.
 cat > "$T/detach.sh" <<EOF
 #!/bin/bash
-setsid bash -c 'exec -a $NAME-a sleep 300' </dev/null >/dev/null 2>&1 &
-( nohup bash -c 'exec -a $NAME-b sleep 300' </dev/null >/dev/null 2>&1 & )
+setsid bash -c 'exec "$WF_HOLD" -a $NAME-a 300' </dev/null >/dev/null 2>&1 &
+( nohup bash -c 'exec "$WF_HOLD" -a $NAME-b 300' </dev/null >/dev/null 2>&1 & )
 touch "$T/started"
 EOF
 # npm run build: detach, write dist, then (when $T/hold) wait for $T/go so the
@@ -246,7 +252,7 @@ fi
 if pidns_case C2; then
   reset
   SECONDS=0
-  ( CONSOLE_PREVIEW_BUILD_USER=self HARNESS_TEST_SANDBOX=1 CPV_TEST_UID="$U" lib "$T/c2.out" "" 2 bash -c "bash '$T/detach.sh'; sleep 60" ) & LP=$!
+  ( CONSOLE_PREVIEW_BUILD_USER=self HARNESS_TEST_SANDBOX=1 CPV_TEST_UID="$U" lib "$T/c2.out" "" 2 bash -c "bash '$T/detach.sh'; \"$WF_HOLD\" 60" ) & LP=$!
   wait_started || bad "C2 the build never started"
   sleep 0.3
   PIDS2=$(survivors)
@@ -262,7 +268,7 @@ fi
 # ── C3: a live build-user process before the build: nothing builds ───────────
 reset
 if [ "$ROOT" = 1 ]; then
-  setpriv --reuid="$U" --regid="$U" --clear-groups bash -c "exec -a $NAME-p sleep 300" </dev/null >/dev/null 2>&1 &
+  setpriv --reuid="$U" --regid="$U" --clear-groups bash -c "exec \"$XHOLD\" -a $NAME-p 300" </dev/null >/dev/null 2>&1 &
   PLANT=$!; disown "$PLANT"; PLANTS+=("$PLANT"); XP=""
   for _ in $(seq 1 50); do [ -n "$(pgrep -u "$U")" ] && break; sleep 0.1; done
 else
@@ -326,12 +332,12 @@ elif ! { C7R="$T/c7r" && mkdir -p "$C7R" && chmod 755 "$C7R"; }; then
 elif ! setpriv --reuid="$NB" --regid="$(id -g nobody)" --clear-groups test -x "$C7R"; then
   skip "C7: nobody (uid $NB) cannot traverse $C7R on $(hostname)"; rm_c7r
 else
-  setpriv --reuid="$U" --regid="$U" --clear-groups bash -c "exec -a $NAME-q sleep 300" </dev/null >/dev/null 2>&1 &
+  setpriv --reuid="$U" --regid="$U" --clear-groups bash -c "exec \"$XHOLD\" -a $NAME-q 300" </dev/null >/dev/null 2>&1 &
   PLANTS+=("$!"); disown "$!"
   for _ in $(seq 1 50); do [ -n "$(pgrep -u "$U")" ] && break; sleep 0.1; done
   ( unset HARNESS_TEST_SANDBOX; CONSOLE_PREVIEW_BUILD_USER=nobody CPV_TEST_UID="$U" LB="$C7R/lb" lib "$T/c7.out" "$T/passns" 10 touch ran ); RC=$?
   [ "$RC" = 0 ] && [ -e "$C7R/lb/w/ran" ] && ok || bad "C7 a busy CPV_TEST_UID must not refuse a nobody build: rc=$RC $(cat "$T/c7.out")"
-  setpriv --reuid="$NB" --regid="$(id -g nobody)" --clear-groups bash -c "exec -a $NAME-r sleep 300" </dev/null >/dev/null 2>&1 &
+  setpriv --reuid="$NB" --regid="$(id -g nobody)" --clear-groups bash -c "exec \"$XHOLD\" -a $NAME-r 300" </dev/null >/dev/null 2>&1 &
   PLANTS+=("$!"); disown "$!"
   for _ in $(seq 1 50); do [ -n "$(pgrep -u "$NB")" ] && break; sleep 0.1; done
   ( unset HARNESS_TEST_SANDBOX; CONSOLE_PREVIEW_BUILD_USER=nobody CPV_TEST_UID="$U" LB="$C7R/lb" lib "$T/c7.out" "$T/passns" 10 touch ran ); RC=$?

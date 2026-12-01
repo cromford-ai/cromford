@@ -20,6 +20,7 @@
 #       foreground-trap stall) and writes the killed row
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/model-route-stub.sh" || exit 1
 mrs_fixture "$T" testproj
@@ -47,7 +48,7 @@ cat > "$T/fakebin/claude" <<EOF
 #!/bin/bash
 case " \$* " in *" --help "*) printf -- '  --resume <sessionId>\n'; exit 0 ;; esac
 echo \$\$ > "$T/child.pid"; touch "$T/marker"
-exec sleep 30  # determinism: ok the fake CLI holding an in-flight call until the test signals it, not synchronisation
+exec "$WF_HOLD" 30  # determinism: ok the fake CLI holding an in-flight call until the test signals it, not synchronisation
 EOF
 cat > "$T/fakebin/timeout" <<'EOF'
 #!/bin/bash

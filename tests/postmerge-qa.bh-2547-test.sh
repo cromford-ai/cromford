@@ -33,6 +33,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/postmerge-qa.bh-2547-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 # BH-1941: the script under test resolves its vendor base URL through
 # endpoint_url (env, else the registry default); this sandbox composes no
@@ -271,7 +272,7 @@ run "$T" CLERK_UNBAN_NOOP=1
 [ "$(calls "$T")" = 0 ] && ok || bad "g: a BLOCKED run must make 0 agent calls (got $(calls "$T"))"
 
 T=$(new_harness); B=$(seed_build "$T" project-3-TK-8-202609260000)
-flock "$T/locks/qa-unban-project-3-user_QA.lock" sleep 20 &
+flock "$T/locks/qa-unban-project-3-user_QA.lock" "$WF_HOLD" 20 &
 HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   flock -n "$T/locks/qa-unban-project-3-user_QA.lock" true || break

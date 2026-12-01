@@ -1,0 +1,12 @@
+{
+  "env": "REMOTE_GATE_PROXY_PORT_SCAN",
+  "read_in": "bin/remote-gate.sh",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 200,
+  "unit": "ports",
+  "zero_means": null,
+  "required": true,
+  "note": "BH-10104. How many ports above TESTHOST_PORT an openssh run tries for a proxy of its own: when the proxy on TESTHOST_PORT goes to another machine than the pinned one, and for each machine the fallback probes. The run stops only the proxies it started. No closed port in the range is exit 125 with one line."
+}

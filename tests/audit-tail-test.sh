@@ -27,6 +27,7 @@
 # Run from anywhere: tests/audit-tail-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1247: catalog/lanes.json and cron/<box>.cron are GENERATED and not
 # committed. rendered_registry / rendered_cron render this repo's own into $T.
@@ -397,7 +398,7 @@ live HARNESS_ENV_DIR="$T/config-env"
 # (f) the lock is DEDUPE: a held lock is skipped, never waited on
 resetlive
 echo "$FX/single-unlink.txt" > "$T/fixture"
-flock "$T/h/locks/audit-tail.lock" sleep 30 &
+flock "$T/h/locks/audit-tail.lock" "$WF_HOLD" 30 &
 HOLDER=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   flock -n "$T/h/locks/audit-tail.lock" true || break

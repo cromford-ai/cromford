@@ -35,6 +35,7 @@
 # Run from anywhere; exit 0 = all pass.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -57,7 +58,7 @@ printf '%s\n' "$*" > "$FL_LOG.argv"; printf '%s\n' "${TMPDIR:-}" > "$FL_LOG.tmpd
 case "${FL:-clean}" in
   red)     echo "fast-lints: done tests/a-test.sh rc=1 0s"; echo "fast-lints: done tests/b-test.sh rc=0 0s"
            printf -- '--- tests/a-test.sh ---\nFAIL: a row is wrong\n--- end ---\n' >&2; exit 1 ;;
-  slow)    exec sleep 5 ;;  # determinism: ok race-sleep the stub set outlasts FRFL_BUDGET_S=1 on purpose; nothing waits on it
+  slow)    exec "$WF_HOLD" 5 ;;  # determinism: ok race-sleep the stub set outlasts FRFL_BUDGET_S=1 on purpose; nothing waits on it
   missing) echo "fast-lints: done tests/gone-test.sh rc=127 0s"; echo "fast-lints: tests/gone-test.sh is not a file" >&2; exit 2 ;;
   *)       echo "fast-lints: done tests/a-test.sh rc=0 0s"; exit 0 ;;
 esac
@@ -67,7 +68,7 @@ cat > "$WT/bin/rules-pack.sh" <<'SH'
 out=""; while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
 mkdir -p "$out"
 case "${PACK:-clean}" in
-  slow) exec sleep 5 ;;  # determinism: ok race-sleep the stub pack outlasts FRPK_BUDGET_S=1 on purpose; nothing waits on it
+  slow) exec "$WF_HOLD" 5 ;;  # determinism: ok race-sleep the stub pack outlasts FRPK_BUDGET_S=1 on purpose; nothing waits on it
   *)    echo "rules-pack: clean"; exit 0 ;;
 esac
 SH

@@ -23,6 +23,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/slice-board.bh-8333-test.sh   exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -295,7 +296,7 @@ settle "$REC" "$CUID" 1
 [ ! -e "$REC/slice-board" ] && ok || bad "S4: a skip leaves no ledger behind"
 
 case_dir S5; rec_c0 s5; mkdir -p "$REC/slice-board"
-( flock -x 8; : > "$C/held"; sleep 4 ) 8>"$REC/slice-board/.lock" &
+( flock -x 8; : > "$C/held"; wf_hold 4 ) 8>"$REC/slice-board/.lock" &
 LP=$!
 for _ in $(seq 1 50); do [ -e "$C/held" ] && break; sleep 0.1; done
 settle "$REC" "$CUID" 1

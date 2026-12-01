@@ -36,6 +36,7 @@
 # Run from anywhere: tests/mc-tick-fanout.bh-7879-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 TS="$DIR/bin/lib/mc/tick-scope.sh"
@@ -91,7 +92,7 @@ fan() {
 nl_() { grep -c -- "$2" "$1" 2>/dev/null || true; }
 # hold <file> / release — another process holds a flock on <file>.
 hold() {
-  flock -x "$1" sleep 60 & HP=$!
+  flock -x "$1" "$WF_HOLD" 60 & HP=$!
   local i; for i in $(seq 1 50); do flock -n "$1" true 2>/dev/null || return 0; sleep 0.1; done
   bad "hold: the holder never took $1"
 }

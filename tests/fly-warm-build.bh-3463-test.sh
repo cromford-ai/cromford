@@ -22,6 +22,7 @@
 # Run from anywhere: tests/fly-warm-build.bh-3463-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -45,7 +46,7 @@ wb() { # wb <cmd> <timeout> — runs the real script; output in $T/wb.out, rc in
 # ══ A a hung build is killed at its own timeout and the image still ships ════
 rm -f "$REPO/.warm-build-failed" "$REPO/.warm-build-timeout"
 T0=$(date +%s)
-wb 'sleep 120' 2   # determinism: ok race-sleep the command IS the simulated hung build the 2s timeout kills; nothing synchronises on it
+wb '"$WF_HOLD" 120' 2   # determinism: ok race-sleep the command IS the simulated hung build the 2s timeout kills; nothing synchronises on it
 EL=$(( $(date +%s) - T0 ))
 [ "$RC" = 0 ] && ok || bad "A a warm timeout must exit 0 — the warm layer never fails the image (rc=$RC): $(cat "$T/wb.out")"
 [ "$EL" -lt 40 ] && ok || bad "A the build must be killed at its own 2s timeout, took ${EL}s"

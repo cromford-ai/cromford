@@ -28,6 +28,7 @@
 # Run from anywhere: bash tests/gh-app-default.c2-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -56,7 +57,7 @@ case "\${TOKSTUB_MODE:-app}" in
   app)   printf '%s\n' "$APPTOK" ;;
   pat)   printf 'ghp_patfallback\n' ;;
   empty) exit 1 ;;
-  hang)  sleep 30 & wait; printf '%s\n' "$APPTOK" ;;
+  hang)  "$WF_HOLD" 30 & wait; printf '%s\n' "$APPTOK" ;;
 esac
 STUB
 chmod +x "$H/bin/gh-token.sh"

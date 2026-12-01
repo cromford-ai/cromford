@@ -30,6 +30,7 @@
 # Run from anywhere: tests/ticket-hold-bound.bh-7748-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok: $1"; }
@@ -82,7 +83,7 @@ rc()   { cat "$T/$1/rc" 2>/dev/null; }
 took() { cat "$T/$1/took" 2>/dev/null; }
 
 # ---- H1 a hung PR-thread read ends at the bound, held --------------------------
-hold_case h1 71 'hold_check_thread() { sleep 30.77481; }' MC_TICKET_HOLD_TIMEOUT_S=2   # determinism: ok the stub IS the hung read the bound cuts
+hold_case h1 71 'hold_check_thread() { "$WF_HOLD" 30.77481; }' MC_TICKET_HOLD_TIMEOUT_S=2   # determinism: ok the stub IS the hung read the bound cuts
 [ "$(rc h1)" = 0 ] && ok "H1 rc 0 (held)" || bad "H1 rc: $(rc h1) $(cat "$T/h1/out")"
 [ "$(took h1)" -le 7 ] && ok "H1 ended in $(took h1)s (<= 7)" || bad "H1 took $(took h1)s"
 grep -Eq '^o/r#71 TICKET_HOLD_TIMEOUT call=ticket-hold/pr-thread took=[2-6]s timeout=2s rc=124: ' "$T/h1/log" \
@@ -112,9 +113,9 @@ grep -q '^o/r#73 MERGE_HELD: ticket #5 is held (HOLD by fixture-user)' "$T/h2b/l
 # ---- H3 no bound: a slow read completes ---------------------------------------
 for v in unset 0 abc; do
   if [ "$v" = unset ]; then
-    hold_case "h3$v" 74 'hold_check_thread() { sleep 3; printf "clear\tslow\n"; return 0; }' MC_WORKER_DEADLINE_AT=   # determinism: ok a slow read that must NOT be cut
+    hold_case "h3$v" 74 'hold_check_thread() { "$WF_HOLD" 3; printf "clear\tslow\n"; return 0; }' MC_WORKER_DEADLINE_AT=   # determinism: ok a slow read that must NOT be cut
   else
-    hold_case "h3$v" 74 'hold_check_thread() { sleep 3; printf "clear\tslow\n"; return 0; }' MC_TICKET_HOLD_TIMEOUT_S="$v"   # determinism: ok a slow read that must NOT be cut
+    hold_case "h3$v" 74 'hold_check_thread() { "$WF_HOLD" 3; printf "clear\tslow\n"; return 0; }' MC_TICKET_HOLD_TIMEOUT_S="$v"   # determinism: ok a slow read that must NOT be cut
   fi
   [ "$(rc "h3$v")" = 1 ] && ok "H3 knob $v: the slow clear answer stands (rc 1)" || bad "H3 knob $v rc: $(rc "h3$v") $(cat "$T/h3$v/log")"
   ! grep -q TICKET_HOLD_TIMEOUT "$T/h3$v/log" && ok "H3 knob $v: no timeout line" || bad "H3 knob $v log: $(cat "$T/h3$v/log")"
@@ -156,7 +157,7 @@ grep -q '^o/r#75 MERGE_HELD: no worker time left for the hold check' "$T/h5x/log
 # ---- H6 a clear answer after the bound fired is still held -------------------
 # TERM is ignored in the caller, so the check is not stopped by the TERM and
 # answers clear after the bound: the timeout marker must win.
-hold_case h6 76 'trap "" TERM; hold_check_thread() { sleep 2.5; printf "clear\tlate\n"; return 0; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the late answer IS the race under test
+hold_case h6 76 'trap "" TERM; hold_check_thread() { "$WF_HOLD" 2.5; printf "clear\tlate\n"; return 0; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the late answer IS the race under test
 [ "$(rc h6)" = 0 ] && ok "H6 a late clear answer is held (rc 0)" || bad "H6 rc: $(rc h6) $(cat "$T/h6/log")"
 grep -Eq '^o/r#76 TICKET_HOLD_TIMEOUT call=ticket-hold/[a-z-]+ took=[0-9]+s timeout=1s rc=124' "$T/h6/log" && ok "H6 the timeout line" || bad "H6 log: $(cat "$T/h6/log")"
 
@@ -179,11 +180,11 @@ IFS=$'\t' read -r ct cp cw cpid ccs < "$c/call" 2>/dev/null
 bash -c '. "$1" || exit 1; to__call pr-read' _ "$TOL" && ok "C1 no TO_CALL_FILE: a no-op, rc 0" || bad "C1 no-op rc"
 
 # ---- C2 the other calls are named ---------------------------------------------
-hold_case c2a 77 'gh_auth_for() { sleep 30.77482; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the stub IS the hung token mint
+hold_case c2a 77 'gh_auth_for() { "$WF_HOLD" 30.77482; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the stub IS the hung token mint
 grep -q '^o/r#77 TICKET_HOLD_TIMEOUT call=ticket-hold/auth ' "$T/c2a/log" && ok "C2 hung mint: call auth" || bad "C2 auth log: $(cat "$T/c2a/log")"
-hold_case c2b 78 'hold_check() { sleep 30.77483; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the stub IS the hung ticket read
+hold_case c2b 78 'hold_check() { "$WF_HOLD" 30.77483; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the stub IS the hung ticket read
 grep -q '^o/r#78 TICKET_HOLD_TIMEOUT call=ticket-hold/ticket-thread ' "$T/c2b/log" && ok "C2 hung ticket read: call ticket-thread" || bad "C2 ticket log: $(cat "$T/c2b/log")"
-hold_case c2c 79 'gh_rest() { sleep 30.77484; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the stub IS the hung PR read
+hold_case c2c 79 'gh_rest() { "$WF_HOLD" 30.77484; }' MC_TICKET_HOLD_TIMEOUT_S=1   # determinism: ok the stub IS the hung PR read
 grep -q '^o/r#79 TICKET_HOLD_TIMEOUT call=ticket-hold/pr-read ' "$T/c2c/log" && ok "C2 hung PR read: call pr-read" || bad "C2 pr-read log: $(cat "$T/c2c/log")"
 
 # ---- C3 the conductor's call file after the answer -------------------------------
@@ -238,7 +239,7 @@ run_worker() {
 ev() { jq -rc "$2" "$T/$1/ev" 2>/dev/null | head -1; }
 
 # ---- H7 one PR hangs, the other still completes ----------------------------------
-H7STUB='hold_check_thread() { if [ "$2" = 81 ]; then sleep 30.77485; fi; printf "clear\tno hold\n"; return 0; }'   # determinism: ok PR 81's stub IS the hung read
+H7STUB='hold_check_thread() { if [ "$2" = 81 ]; then "$WF_HOLD" 30.77485; fi; printf "clear\tno hold\n"; return 0; }'   # determinism: ok PR 81's stub IS the hung read
 run_worker h7 "81 82" "$H7STUB" MC_WORKER_DEADLINE_S=30 MC_TICKET_HOLD_TIMEOUT_S=2 MC_STEP_TIMEOUT_S=0
 [ -e "$T/h7/done-82" ] && ok "H7 PR 82 reached step done" || bad "H7 PR 82: $(cat "$T/h7/out" "$T/h7/log")"
 [ "$(cat "$T/h7/rc-82" 2>/dev/null)" = 1 ] && ok "H7 PR 82 clear (rc 1)" || bad "H7 PR 82 rc: $(cat "$T/h7/rc-82" 2>/dev/null)"
@@ -250,7 +251,7 @@ grep -qx 'killed:deadline' "$T/h7/word-81" "$T/h7/word-82" && bad "H7 a worker w
 grep -q '^o/r#81 TICKET_HOLD_TIMEOUT call=ticket-hold/pr-thread ' "$T/h7/log" && ok "H7 PR 81 timeout line" || bad "H7 log: $(cat "$T/h7/log")"
 
 # ---- D1/D2 a deadline kill in ticket-hold names the call -------------------------
-D1STUB='hold_check_thread() { sleep 30.77486; }'   # determinism: ok the stub IS the stall the deadline kills
+D1STUB='hold_check_thread() { "$WF_HOLD" 30.77486; }'   # determinism: ok the stub IS the stall the deadline kills
 run_worker d1 61 "$D1STUB" MC_WORKER_DEADLINE_S=2 MC_STEP_TIMEOUT_S=0 MC_WORKER_DEADLINE_CAP_S=
 [ "$(cat "$T/d1/word-61")" = killed:deadline ] && ok "D1 outcome killed:deadline" || bad "D1 outcome: $(cat "$T/d1/word-61" "$T/d1/out")"
 [ "$(jq -s length "$T/d1/ev")" = 1 ] && ok "D1 one event" || bad "D1 events: $(cat "$T/d1/ev")"
@@ -273,7 +274,7 @@ HARNESS="$c/h" MC_WORKER_DEADLINE_S=1 MC_WORKER_DEADLINE_CAP_S= bash -c '
   mc_log() { printf "%s\n" "$*" >> "$c/log"; }; _mc_fanin_alert() { :; }
   mc_attempt_has() { return 1; }; mc_attempt_put() { :; }; mc_row_field() { echo QUEUED; }
   sentry_report() { jq -nc --arg message "$4" --argjson extra "${5:-null}" --argjson tags "${6:-null}" "{message:\$message,extra:\$extra,tags:\$tags}" >> "$c/ev"; }
-  pr_worker() { mc_step review; sleep 5; }   # determinism: ok the stub worker IS the stall the deadline kills
+  pr_worker() { mc_step review; "$WF_HOLD" 5; }   # determinism: ok the stub worker IS the stall the deadline kills
   row=$(printf "63\turl\t%s\tbr\tfalse\tCLEAN\t-" "$3")
   mc_worker_bounded "$row"; mc_fanin_outcome $? "$row" > "$c/word"' _ "$c" "$FANIN" "$HEAD" > "$c/out" 2>&1
 [ "$(ev d3 '.tags | has("call")')" = false ] && ok "D3 no call tag" || bad "D3 tags: $(ev d3 .tags)"

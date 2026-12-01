@@ -153,12 +153,21 @@ if [ "$SHARD_ON" = 1 ]; then
   # id<->key mapping the gate persists. Fail-open: any resolution failure keeps
   # the line in scope.
   # >>> client-court guard
+  # BH-10737: the per-unit check runs at the TRIAGE_SHARD_CONCURRENCY width of
+  # BH-10267 (triage_shard_concurrency), one worker per unit, each answer in
+  # its own file named by the unit's line number. The merge reads the units
+  # again in input order, so the order of the starvation pass is kept and an
+  # answer can never land on another unit. Off switch: the settings row
+  # TRIAGE_COURT_PARALLEL (catalog/lanes.d/run-triage.knobs.d/, code fallback
+  # 1 = on); 0 checks one unit at a time. No triage_shard_concurrency (a rig
+  # that runs this block alone) or no temp directory: one at a time, as before.
+  # A worker that dies leaves no answer, and the unit stays (fail-open).
   if [ -s "$SHARD_UNITS" ]; then
     _filtered=$(mktemp)
     _blocked=""
-    while IFS='	' read -r _k _cls _line; do
-      _tid="$_k"
-      if [ "$_cls" != "board" ]; then
+    _rt_court_one() { # _rt_court_one <key> <class> -> sets _gb to the gate answer
+      _tid="$1"
+      if [ "$2" != "board" ]; then
         # THE QUEUE ROW NAMES ITS OWN TICKET, so it is asked first (BH-1042,
         # audit fact #33). state/build-queue/<p>/<KEY>.json is written by
         # bin/fly-dispatch.sh at enqueue time and carries the ticket this unit
@@ -166,13 +175,13 @@ if [ "$SHARD_ON" = 1 ]; then
         # stale or, on a fetch failure, not rebuilt at all. `-`/`null`/empty is
         # the dispatcher's placeholder, not an answer — it falls through.
         _tid=""
-        _qf="$HARNESS/state/build-queue/$PROJECT/$_k.json"
+        _qf="$HARNESS/state/build-queue/$PROJECT/$1.json"
         if [ -s "$_qf" ]; then
           _tid=$(jq -r '.ticket_id // ""' "$_qf" 2>/dev/null) || _tid=""
         fi
         case "$_tid" in -|null) _tid="" ;; esac
         if [ -z "$_tid" ] && [ -s "$HARNESS/state/$PROJECT.keymap.json" ]; then
-          _tid=$(jq -r --arg k "$_k" '.[$k] // ""' "$HARNESS/state/$PROJECT.keymap.json" 2>/dev/null) || _tid=""
+          _tid=$(jq -r --arg k "$1" '.[$k] // ""' "$HARNESS/state/$PROJECT.keymap.json" 2>/dev/null) || _tid=""
         fi
       fi
       if [ -n "$_tid" ]; then
@@ -180,12 +189,53 @@ if [ "$SHARD_ON" = 1 ]; then
       else
         _gb="OK"
       fi
-      case "$_gb" in
-        BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
-        *) printf '%s	%s	%s
+    }
+    _ccw=1
+    if [ "${TRIAGE_COURT_PARALLEL:-1}" != 0 ] && command -v triage_shard_concurrency >/dev/null 2>&1; then
+      _ccw=$(triage_shard_concurrency "$HARNESS")
+      case "$_ccw" in ''|*[!0-9]*) _ccw=1 ;; esac
+    fi
+    _cdir=""
+    if [ "$_ccw" -gt 1 ]; then
+      _cdir=$(mktemp -d 2>/dev/null) || _cdir=""
+      [ -n "$_cdir" ] && [ -d "$_cdir" ] || _cdir=""
+    fi
+    if [ -n "$_cdir" ]; then
+      _ci=0; _cpids=""; _cpn=0
+      while IFS='	' read -r _k _cls _line; do
+        _ci=$((_ci+1))
+        # A worker never holds the tick's locks (fd 9 project, fd 8 key), the
+        # same as the prepare workers.
+        ( exec 8>&- 9>&-; _rt_court_one "$_k" "$_cls"; printf '%s' "$_gb" > "$_cdir/$_ci" ) &
+        _cpids="$_cpids $!"; _cpn=$((_cpn+1))
+        if [ "$_cpn" -ge "$_ccw" ]; then
+          # shellcheck disable=SC2086  # a list of pids
+          wait $_cpids 2>/dev/null; _cpids=""; _cpn=0
+        fi
+      done < "$SHARD_UNITS"
+      # shellcheck disable=SC2086  # a list of pids
+      [ -n "$_cpids" ] && wait $_cpids 2>/dev/null
+      _ci=0
+      while IFS='	' read -r _k _cls _line; do
+        _ci=$((_ci+1)); _gb="OK"
+        [ -r "$_cdir/$_ci" ] && _gb=$(<"$_cdir/$_ci")
+        case "$_gb" in
+          BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
+          *) printf '%s	%s	%s
 ' "$_k" "$_cls" "$_line" >> "$_filtered" ;;
-      esac
-    done < "$SHARD_UNITS"
+        esac
+      done < "$SHARD_UNITS"
+      rm -rf "$_cdir"
+    else
+      while IFS='	' read -r _k _cls _line; do
+        _rt_court_one "$_k" "$_cls"
+        case "$_gb" in
+          BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
+          *) printf '%s	%s	%s
+' "$_k" "$_cls" "$_line" >> "$_filtered" ;;
+        esac
+      done < "$SHARD_UNITS"
+    fi
     if [ -n "$_blocked" ]; then
       echo "$STAMP [$PROJECT] triage shards: client-court skipped$_blocked" >> "$LOG"
     fi
@@ -461,6 +511,7 @@ if [ "$SHARD_ON" = 1 ]; then
   done
   [ -n "$SHARD_PIDS" ] && _rt_shard_reap
   # <<< shard prepare
+  tick_step shard_prepare  # BH-10303 TICK-STEPS: the prstates prune and the parallel prepare (BH-10737)
   for K in $SHARD_KEYS; do
     SHARD_V=lost; SHARD_FP=""; SHARD_SFP=""; SHARD_TURN=""; SHARD_OV=""
     [ -n "$SHARD_PREP" ] && [ -r "$SHARD_PREP/$K" ] && { read -r SHARD_V; read -r SHARD_FP; read -r SHARD_SFP; read -r SHARD_TURN; } < "$SHARD_PREP/$K"
@@ -555,7 +606,6 @@ $SHARD_SOP"
     # selection is the TICK's, made once, so one ticket of a tick can never route
     # to a different runner than its siblings. The shard exports it as
     # RUNNER_TRIAGE, which is the variable bin/agent-call.sh actually reads.
-    tick_step shard_prepare
     ( HARNESS="$HARNESS" TSH_MODEL="$TRIAGE_MODEL" TSH_RUNNER="$SHARD_RUNNER" \
       TSH_EFFORT="$EFFECTIVE_GROK_EFFORT" TSH_GATE="$GATE_REASON" \
       TSH_SCOPE="$SCOPE_N" TSH_GH="$SHARD_GH" \
@@ -563,7 +613,6 @@ $SHARD_SOP"
       TSH_TS_HASH="$(command -v ts_shard_hash >/dev/null 2>&1 && ts_shard_hash "$K")" \
       lock_spawn_unheld setsid "$HARNESS/bin/triage-shard.sh" "$PROJECT" "$K" "$SHARD_PF" \
         </dev/null >/dev/null 2>&1 )
-    tick_step shard_start
     SHARD_LAUNCHED="$SHARD_LAUNCHED $K"; SHARD_N=$((SHARD_N+1))
     SHARD_INFLIGHT=$((SHARD_INFLIGHT+1))
     # Counted at DISPATCH, not by the shard: the cap has to bind on the tick that
@@ -574,6 +623,7 @@ $SHARD_SOP"
       SHARD_HN=$((SHARD_HN+1))
     fi
   done
+  tick_step shard_start  # BH-10303 TICK-STEPS: the start loop — prompt build, fingerprint writes, spawns (BH-10737)
   # THE FINGERPRINT IS CONSUMED AT DISPATCH, because handing a ticket to an owner
   # is what "this board state has been worked" now means — there is no single exit
   # code left to wait for. Every unit that did NOT get an owner is then put back,

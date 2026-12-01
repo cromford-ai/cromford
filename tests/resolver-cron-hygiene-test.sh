@@ -29,6 +29,7 @@ set -uo pipefail
 # its own scratch tree, on ONE line so the source still precedes the first
 # mktemp for checks/tests-scratch-only R1.
 . "$(dirname "$0")/lib/scratch.sh" 2>/dev/null || { T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; }
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -139,7 +140,7 @@ cat > "$HB/bin/ledger-put" <<EOF
 [ "\$1" = commented ] || exit 0
 flock -n "$HB/locks/blocked-resolver-tproj.lock" true; printf '%s' "\$?" > "$T/probe"
 # A detached child of the rung, the shape of the resolver's own setsid launches.
-setsid sleep 20 >/dev/null 2>&1 </dev/null &
+setsid "$WF_HOLD" 20 >/dev/null 2>&1 </dev/null &
 printf '%s' "\$!" > "$T/sleeper.pid"
 exit 0
 EOF

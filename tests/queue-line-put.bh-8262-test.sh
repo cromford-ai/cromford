@@ -14,6 +14,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/queue-line-put.bh-8262-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 unset HARNESS H HARNESS_CHECKOUT
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -105,7 +106,7 @@ put "$H4" project-3 TK-4 t M copy "$(printf 'one\ttwo\nthree  four\r')" >/dev/nu
 # --- A5: lock held -> rc 1 within QUEUE_LINE_PUT_LOCK_S, file untouched ------
 H5="$T/a5"; mk_h "$H5"
 printf '%s\n' "$FR" > "$H5/logs/READY-QUEUE.log"; cp "$H5/logs/READY-QUEUE.log" "$T/a5.before"
-flock "$H5/logs/READY-QUEUE.log.lock" sleep 8 & LP=$!
+flock "$H5/logs/READY-QUEUE.log.lock" "$WF_HOLD" 8 & LP=$!
 sleep 0.5
 S0=$(date +%s)
 QUEUE_LINE_PUT_LOCK_S=1 put "$H5" project-3 TK-5 t S bug locked >/dev/null 2>&1; RC=$?

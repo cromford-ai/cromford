@@ -39,6 +39,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/grok-envelope-probe.bh-1636-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PROBE="$DIR/bin/grok-envelope-probe.sh"
 PASS=0; FAIL=0
@@ -77,7 +78,7 @@ case "${FAKE_MODE:-good}" in
   empty)     : ;;
   partial)   base | head -c 40 ;;
   refusal)   echo 'Error: API Error: 402 credit limit reached for team' >&2 ;;
-  sleep)     sleep 5; base ;;  # determinism: ok the hang under test: the 1 s shimmed timeout kills this, nothing waits on it
+  sleep)     "$WF_HOLD" 5; base ;;  # determinism: ok the hang under test: the 1 s shimmed timeout kills this, nothing waits on it
 esac
 exit "${FAKE_RC:-0}"
 EOF

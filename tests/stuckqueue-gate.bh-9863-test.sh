@@ -20,6 +20,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/stuckqueue-gate.bh-9863-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -103,7 +104,7 @@ kcase K5 TK-773 call-guard-repeat-park "paid=2/2"
 printf '421\tfp\t%s\t0\ttriage-repeat-refused: x\n' "$NOW" > "$H/state/triage-repeat/$P/767.park"
 kcase K5b TK-767 call-guard-repeat-park "triage-repeat-refused: x"
 : > "$H/locks/build-key-$P-TK-8.lock"
-( exec 9>"$H/locks/build-key-$P-TK-8.lock"; flock 9; sleep 5 ) & LPID=$!
+( exec 9>"$H/locks/build-key-$P-TK-8.lock"; flock 9; wf_hold 5 ) & LPID=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   ( exec 9>"$H/locks/build-key-$P-TK-8.lock"; flock -n 9 ) 2>/dev/null || break
   sleep 0.1

@@ -26,6 +26,7 @@
 # Run from anywhere: tests/conductor-deadline-tags.bh-6347-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok: $1"; }
@@ -78,7 +79,7 @@ nev()  { wc -l < "$T/$1/ev"; }
 
 
 # ---- D1 the title names the step; the tags --------------------------------------
-run_case d1 'mc_step review; sleep 5' MC_WORKER_DEADLINE_S=1 MC_WORKER_DEADLINE_CAP_S=   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+run_case d1 'mc_step review; "$WF_HOLD" 5' MC_WORKER_DEADLINE_S=1 MC_WORKER_DEADLINE_CAP_S=   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
 [ "$(nev d1)" = 1 ] && ok "D1 one event" || bad "D1 want 1 event, got $(nev d1): $(cat "$T/d1/ev" "$T/d1/out")"
 M=$(ev d1 .message)
 [ "$M" = "WORKER_DEADLINE: worker killed after 1s on 6a7867e3 in step review" ] && ok "D1 title" || bad "D1 title: $M"
@@ -91,7 +92,7 @@ M=$(ev d1 .message)
 [ "$(cat "$T/d1/word")" = killed:deadline ] && ok "D1 outcome" || bad "D1 outcome: $(cat "$T/d1/word")"
 
 # ---- D2 no step boundary: `in step start` --------------------------------------
-run_case d2 'sleep 5' MC_WORKER_DEADLINE_S=1   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+run_case d2 '"$WF_HOLD" 5' MC_WORKER_DEADLINE_S=1   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
 M=$(ev d2 .message)
 [[ "$M" == *" in step start" ]] && [[ "$M" != *unknown* ]] && ok "D2 title in step start" || bad "D2 title: $M"
 [ "$(ev d2 .tags.step)" = start ] && ok "D2 tag step start" || bad "D2 tags: $(ev d2 .tags)"
@@ -122,7 +123,7 @@ for v in d3a d3b; do
 done
 
 # ---- D4 the start time and the configured deadline --------------------------------
-run_case d4 'mc_step review; sleep 5' MC_WORKER_DEADLINE_S=1 MC_WORKER_DEADLINE_CAP_S=   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+run_case d4 'mc_step review; "$WF_HOLD" 5' MC_WORKER_DEADLINE_S=1 MC_WORKER_DEADLINE_CAP_S=   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
 SA=$(ev d4 .extra.started_at); T0=$(cat "$T/d4/t0")
 [[ "$SA" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] && ok "D4 started_at is ISO UTC" || bad "D4 started_at: '$SA'"
 SE=$(date -u -d "$SA" +%s 2>/dev/null || echo 0)
@@ -133,7 +134,7 @@ SE=$(date -u -d "$SA" +%s 2>/dev/null || echo 0)
 [ "$(ev d4 .extra.stage)" = review ] && [ "$(ev d4 .extra.deadline_s)" = 1 ] && ok "D4 stage and deadline_s stay in extra" || bad "D4 extra: $(ev d4 .extra)"
 
 # ---- D5 a capped deadline is visible as capped -------------------------------------
-run_case d5 'mc_step review; sleep 5' MC_WORKER_DEADLINE_S=600 MC_WORKER_DEADLINE_CAP_S=1   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+run_case d5 'mc_step review; "$WF_HOLD" 5' MC_WORKER_DEADLINE_S=600 MC_WORKER_DEADLINE_CAP_S=1   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
 [ "$(ev d5 .tags.deadline_secs)" = 1 ] && ok "D5 deadline_secs is the capped value" || bad "D5 tags: $(ev d5 .tags)"
 [ "$(ev d5 .extra.deadline_cfg_s)" = 600 ] && ok "D5 deadline_cfg_s 600" || bad "D5 extra: $(ev d5 .extra)"
 [ "$(ev d5 .extra.deadline_cap_s)" = 1 ] && ok "D5 deadline_cap_s 1" || bad "D5 extra: $(ev d5 .extra)"
@@ -160,7 +161,7 @@ HARNESS="$c/h" HARNESS_CHECKOUT="$c/co" JOBS_BOX=box-t SENTRY_REPORT_NOW=1760000
     mc_handoff_id() { printf "%s" "${1//[^A-Za-z0-9._-]/_}"; }
     mc_log() { :; }; _mc_fanin_alert() { :; }
     mc_attempt_has() { return 1; }; mc_attempt_put() { :; }
-    pr_worker() { mc_step review; sleep 5; }   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+    pr_worker() { mc_step review; "$WF_HOLD" 5; }   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
     mc_worker_bounded "$2"; mc_fanin_outcome $? "$2"' _ "$c" "$ROW" "$FANIN" "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/sentry-report.sh" > "$c/word" 2>"$c/err"
 EV=$(sed -n 3p "$c/body" 2>/dev/null)
 [ "$(cat "$c/word")" = killed:deadline ] && ok "D6 outcome word exact" || bad "D6 outcome: $(cat "$c/word" "$c/err")"
@@ -181,7 +182,7 @@ run_case d7 'mc_step review; return 0' MC_WORKER_DEADLINE_S=5
 ! grep -q WORKER_DEADLINE "$T/d7/log" && ok "D7 no WORKER_DEADLINE log line" || bad "D7 log: $(cat "$T/d7/log")"
 
 # ---- D8 two kills of the same (PR, head): one event, one line --------------------------
-run_case d8 'mc_step review; sleep 5' MC_WORKER_DEADLINE_S=1 RUNS=2   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
+run_case d8 'mc_step review; "$WF_HOLD" 5' MC_WORKER_DEADLINE_S=1 RUNS=2   # determinism: ok the stub worker IS the stall the deadline kills, nothing waits on it
 [ "$(nev d8)" = 1 ] && ok "D8 one event for two kills" || bad "D8 events: $(nev d8)"
 [ "$(grep -c 'WORKER_DEADLINE:' "$T/d8/log")" = 1 ] && ok "D8 one log line for two kills" || bad "D8 log: $(cat "$T/d8/log")"
 [ "$(cat "$T/d8/word")" = killed:deadline ] && ok "D8 second kill still killed:deadline" || bad "D8 outcome: $(cat "$T/d8/word")"

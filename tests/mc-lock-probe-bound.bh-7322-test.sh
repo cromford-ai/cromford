@@ -38,6 +38,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-lock-probe-bound.bh-7322-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -103,7 +104,7 @@ case "\$A" in
       printf '%s\n' "\$N" >> "$F/body-reads.txt"
       M=\$(cat "$F/body-\$N" 2>/dev/null)
       case "\$M" in
-        hang) exec sleep 60 ;;   # determinism: ok the stub IS the stalled body read under test
+        hang) exec "$WF_HOLD" 60 ;;   # determinism: ok the stub IS the stalled body read under test
         slow:*) sleep "\${M#slow:}" ;;   # determinism: ok a slow answer the bound must not cut when off
         403) restpr --raw 403 '{"message":"Forbidden"}'; exit 0 ;;
         late403:*) sleep "\${M#late403:}"; restpr --raw 403 '{"message":"Forbidden"}'; exit 0 ;;   # determinism: ok a refusal that arrives under the bound
@@ -184,8 +185,8 @@ case "$1" in
       jq -nc --arg reason "$3" --arg message "$4" --argjson extra "${5:-null}" --argjson tags "${6:-null}" \
         '{reason:$reason,message:$message,extra:$extra,tags:$tags}' >> "$DRV_DIR/sev.$NUM"
     }
-    if [ "$STEPN" = start ]; then pr_worker() { sleep 5; }   # determinism: ok the stub worker IS the stall the deadline kills
-    else pr_worker() { mc_step "$STEPN"; sleep 5; }; fi       # determinism: ok the stub worker IS the stall the deadline kills
+    if [ "$STEPN" = start ]; then pr_worker() { "$WF_HOLD" 5; }   # determinism: ok the stub worker IS the stall the deadline kills
+    else pr_worker() { mc_step "$STEPN"; "$WF_HOLD" 5; }; fi       # determinism: ok the stub worker IS the stall the deadline kills
     ROW=$(printf '%s\turl\t6a7867e3ff00000000000000000000000000beef\tbr\tfalse\tCLEAN\t-' "$NUM")
     mc_worker_bounded "$ROW"; w=$(mc_fanin_outcome $? "$ROW")
     echo "word=$w lock=$( [ -n "$P" ] && mc_pr_lock "$P" "$NUM")" ;;
@@ -211,7 +212,7 @@ KF="$DIR/catalog/lanes.d/merge-conductor.knobs.d/MC_PR_PROBE_READ_TIMEOUT_S.json
 # L — the PR lock itself never waits on a cron tick (AT1).
 # ============================================================================
 LK="$F/h/locks/merge-conductor-demo-7.lock"
-( exec 9>"$LK"; flock 9; : > "$F/lk-held"; sleep 30 ) & LKP=$!   # determinism: ok a second process holds the lock for the L cases
+( exec 9>"$LK"; flock 9; : > "$F/lk-held"; wf_hold 30 ) & LKP=$!   # determinism: ok a second process holds the lock for the L cases
 for _ in $(seq 50); do [ -e "$F/lk-held" ] && break; sleep 0.1; done   # determinism: ok wait for the holder to take the lock
 R=$(drv bash "$F/drv.sh" take 7)
 grep -q "^rc=1 " <<<"$R" && [ "$(took "$R")" -lt 5 ] && grep -qF "lock=$LK" <<<"$R" && ok || bad "L1 a held lock: rc 1 in under 5 s, no wait ($R)"

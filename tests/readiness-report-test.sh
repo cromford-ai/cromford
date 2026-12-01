@@ -26,6 +26,7 @@
 # Run from anywhere: bash tests/readiness-report-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 RR="$DIR/bin/readiness-report.sh"
@@ -463,7 +464,7 @@ case "$(det c2 tests.green)" in *failing*) ok ;; *) bad "C2: the detail must car
 cat > "$T/bin/npm" <<STUB
 #!/bin/bash
 touch "$T/npm-called"
-sleep 30  # determinism: ok — not a wait: this stub must never finish. The report
+"$WF_HOLD" 30  # determinism: ok — not a wait: this stub must never finish. The report
           # runs it under \`timeout \$READINESS_TEST_TIMEOUT\` (1s below), and the
           # assertion is on the KILL. It was 1.5s, which raced the 1s budget on a
           # loaded box; 30 puts the outcome beyond any scheduling delay.

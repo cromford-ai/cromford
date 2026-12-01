@@ -41,6 +41,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -89,12 +90,8 @@ _jobs_req() {
 }
 EOF
 # A real gh must never run: log it and answer nothing.
-cat > "$T/fakebin/gh" <<EOF
-#!/bin/bash
-printf '%s\n' "\$*" >> "$T/realgh.txt"
-exit 1
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log "${T}/realgh.txt"
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 export PATH="$T/fakebin:$PATH"
 
 # THE gh_rest STUB, defined after the lift (it replaces gh-rest.sh's and the

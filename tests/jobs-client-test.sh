@@ -16,6 +16,7 @@
 # Run from anywhere: tests/jobs-client-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$T/logs" "$T/locks" "$T/flags" "$T/fakebin" "$T/bin" "$T/state"
 cp "$DIR/bin/jobs-client.sh" "$T/bin/jobs-client.sh"
@@ -189,12 +190,12 @@ OUT=$(probe down 'job_ledger_put merge X merged; echo "rc=$?"')
   . "$T/bin/jobs-client.sh"
   job_heartbeat job-1 start >/dev/null
   PARENT=$(bash -c 'export PATH="'"$T"'/fakebin:$PATH" HARNESS="'"$T"'" HARNESS_SECRET=test-secret JOBS_URL=https://jobs.invalid REQ_SINK="'"$T"'/req.txt" JOBS_BEAT_SECS=1
-     . "'"$T"'/bin/jobs-client.sh"; job_beat_start job-1 >/dev/null; echo $$; sleep 30' &
+     . "'"$T"'/bin/jobs-client.sh"; job_beat_start job-1 >/dev/null; echo $$; "$WF_HOLD" 30' &
     echo $!)
-  sleep 3   # determinism: ok two JOBS_BEAT_SECS=1 intervals of a real beater; elapsed time is the assertion
+  wait_until_epoch $(( $(date +%s) + 3 ))   # determinism: ok two JOBS_BEAT_SECS=1 intervals of a real beater; elapsed time is the assertion
   kill -9 "$PARENT" 2>/dev/null
   BEFORE=$(grep -c '/heartbeat' "$T/req.txt")
-  sleep 3   # determinism: ok the absence of beats after a kill can only be observed by waiting
+  wait_until_epoch $(( $(date +%s) + 3 ))   # determinism: ok the absence of beats after a kill can only be observed by waiting
   AFTER=$(grep -c '/heartbeat' "$T/req.txt")
   printf '%s %s\n' "$BEFORE" "$AFTER" > "$T/beats.txt" )
 read -r BEFORE AFTER < "$T/beats.txt"

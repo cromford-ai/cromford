@@ -23,6 +23,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-review-land-rings-conductor.bh-4057-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -165,7 +166,7 @@ grep -q 'conductor rung' <<<"$(LOGF)" && bad "D4e logged 'conductor rung' for a 
 # ── D4b: a done BLOCK -> no ring (the resolver owns it) ──
 reset; setreqs "$(req lr-1 BLOCK)"; tick
 [ "$RC" -eq 0 ] && ok || bad "D4b rc=$RC"
-sleep 1.5
+wait_until_epoch $(( $(date +%s) + 2 ))   # no ring may follow in this window
 [ "$(launches)" = 0 ] && ok || bad "D4b a BLOCK rang the conductor"
 summary | grep -qE 'rung=0$' && ok || bad "D4b the summary does not end rung=0: $(summary)"
 [ "$(stamps)" = 1 ] && ok || bad "D4b the BLOCK was not stamped (so the ring point was never reached): $(LOGF)"
@@ -179,7 +180,7 @@ tick
 mv "$H/bin/lead-verdict.sh.real" "$H/bin/lead-verdict.sh"
 [ "$RC" -eq 0 ] && ok || bad "D4c rc=$RC"
 LOGF | grep -q 'recorded as advice; lead-verdict status withheld' && ok || bad "D4c the withheld path did not run: $(LOGF)"
-sleep 1.5
+wait_until_epoch $(( $(date +%s) + 2 ))   # no ring may follow in this window
 [ "$(launches)" = 0 ] && ok || bad "D4c a withheld row rang the conductor"
 grep -q 'conductor rung' <<<"$(LOGF)" && bad "D4c logged 'conductor rung'" || ok
 [ "$(stamps)" = 1 ] && ok || bad "D4c not stamped (so the ring point was never reached): $(LOGF)"
@@ -191,7 +192,7 @@ jq -nc --arg h "$SHA" '[{id:1, repo:"example-org/demo-os", pr:41, head_sha:$h, v
 tick
 [ "$RC" -eq 0 ] && ok || bad "D4g rc=$RC"
 LOGF | grep -q 'its lead row is already recorded; stamping only' && ok || bad "D4g the stamp-only path did not run: $(LOGF)"
-sleep 1.5
+wait_until_epoch $(( $(date +%s) + 2 ))   # no ring may follow in this window
 [ "$(launches)" = 0 ] && ok || bad "D4g a withheld row on the stamp-only path rang the conductor"
 [ "$(stamps)" = 1 ] && ok || bad "D4g not stamped (so the ring point was never reached): $(LOGF)"
 
@@ -199,7 +200,7 @@ sleep 1.5
 reset; setreqs "$(req lr-1 MERGE)"; : > "$T/moved"; tick
 [ "$RC" -eq 0 ] && ok || bad "D4d rc=$RC"
 LOGF | grep -q 'but the PR head moved; not posted' && ok || bad "D4d post did not exit 3: $(LOGF)"
-sleep 1.5
+wait_until_epoch $(( $(date +%s) + 2 ))   # no ring may follow in this window
 [ "$(launches)" = 0 ] && ok || bad "D4d a dead head rang the conductor"
 summary | grep -qE 'rung=0$' && ok || bad "D4d the summary does not end rung=0: $(summary)"
 [ "$(stamps)" = 1 ] && ok || bad "D4d not stamped: $(stamps)"
@@ -207,7 +208,7 @@ summary | grep -qE 'rung=0$' && ok || bad "D4d the summary does not end rung=0: 
 # ── D4f: MC_KEYED_WAKE=0 -> no ring ──
 reset; setreqs "$(req lr-1 MERGE)"
 ( export MC_KEYED_WAKE=0; tick; echo "$RC" > "$T/rc" )
-sleep 1.5
+wait_until_epoch $(( $(date +%s) + 2 ))   # no ring may follow in this window
 [ "$(cat "$T/rc")" = 0 ] && ok || bad "D4f rc=$(cat "$T/rc")"
 [ "$(launches)" = 0 ] && ok || bad "D4f MC_KEYED_WAKE=0 still rang the conductor"
 summary | grep -qE 'rung=0$' && ok || bad "D4f the summary does not end rung=0: $(summary)"
@@ -216,7 +217,7 @@ summary | grep -qE 'rung=0$' && ok || bad "D4f the summary does not end rung=0: 
 # ── C2: the tick lock is held -> skip, leave rerun-owed for the holder ──
 reset; setreqs "$(req lr-1 MERGE)"
 mkdir -p "$H/state/lead-review-land"
-( exec 9>"$H/state/lead-review-land/tick.lock"; flock 9; exec sleep 30 ) & LP=$!
+( exec 9>"$H/state/lead-review-land/tick.lock"; flock 9; wf_hold 30 ) & LP=$!
 held() { ! flock -n "$H/state/lead-review-land/tick.lock" true; }
 wait_for 5 held || bad "C2 the background holder never took the lock"
 tick

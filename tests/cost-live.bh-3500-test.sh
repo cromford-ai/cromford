@@ -21,6 +21,7 @@
 # Run from anywhere: tests/cost-live.bh-3500-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 NOW=$(date +%s)
 LIB="$DIR/bin/lib/cost-live.sh"
@@ -219,7 +220,7 @@ grep -qx 'spawn box-t' "$T/spawns.log" 2>/dev/null && ok || bad "C5 the spawn do
 # the lock is held: dedupe, never wait
 rm -f "$T/spawns.log" "$T/logs/cost-live.log"
 # -o: the lock stays with flock, not its sleep, so killing flock frees it
-flock -o "$T/locks/cost-rows-push.lock" sleep 8 & HOLD=$!
+flock -o "$T/locks/cost-rows-push.lock" "$WF_HOLD" 8 & HOLD=$!
 wait_until 50 eval '! flock -n "$T/locks/cost-rows-push.lock" true'
 ( export HARNESS_SECRET=x JOBS_URL=http://jobs.invalid; . "$T/tree/bin/lib/cost-live.sh"; cost_live_boundary_push )
 sleep 0.5
@@ -307,7 +308,7 @@ mk_tree "$T/t8" "n=\$(( \$(cat \"$T/tc8.n\" 2>/dev/null || echo 0) + 1 )); echo 
 c8() { # c8 <cache-json|none> -> the COST_LIVE_PUSH_S applied; push clocks in $T/pushes
   rm -rf "$T/state/lane-gate" "$T/state/settings-cache.json" "$T/pushes" "$T/tc8.n"
   [ "$1" = none ] || printf '%s\n' "$1" > "$T/state/settings-cache.json"
-  sleep 30 & echo $! > "$T/p8.pid"
+  wf_hold 30 & echo $! > "$T/p8.pid"
   ( unset COST_LIVE_PUSH_S COST_LIVE_POLL_S JOBS_URL HARNESS_SECRET LANE_GATE_DISABLE OUT
     export LANE_REGISTRY="$T/lanes.json" LANE_GATE_NOW=1000000 HARNESS_ENV_DIR="$T/noenv"
     . "$DIR/bin/lib/lane-gate.sh" 2>/dev/null
@@ -346,7 +347,7 @@ c9() { # c9 <out> <tw mode: trip|never> <pid> -> meter pid in $T/m9.pid
     cost_live_meter "$3" s9 "$T" ) & echo $! > "$T/m9.pid"
 }
 mkdir -p "$T/builds/freeproj-BH-9-1"; O9="$T/builds/freeproj-BH-9-1/execute.out"; rm -f "$O9.tripwire"
-sleep 60 & P9=$!
+wf_hold 60 & P9=$!
 c9 "$O9" trip "$P9"; M9=$(cat "$T/m9.pid")
 wait_until 100 eval '! kill -0 "$M9" 2>/dev/null' && ok || { bad "C9 the meter did not return within 10 s of the trip"; kill "$M9" 2>/dev/null; }
 wait_until 20 eval '! kill -0 "$P9" 2>/dev/null' && ok || { bad "C9 the session pid is still alive after the trip"; kill "$P9" 2>/dev/null; }
@@ -356,14 +357,14 @@ read -r TW1 TWREST < "$O9.tripwire" 2>/dev/null || TW1=""
 [ "${TWREST:-}" = "usd=900 expected=100 mult=5" ] && ok || bad "C9 marker detail '${TWREST:-}'"
 [ "$(head -1 "$T/tw.args" 2>/dev/null)" = "freeproj BH-9 $T/builds/freeproj-BH-9-1 1.25" ] && ok || bad "C9 tw_check_build argv: $(head -1 "$T/tw.args" 2>/dev/null)"
 # negative: not a build outfile -> never asked, no marker
-mkdir -p "$T/misc"; sleep 3 & P9B=$!
+mkdir -p "$T/misc"; wf_hold 3 & P9B=$!
 c9 "$T/misc/out.txt" trip "$P9B"; M9B=$(cat "$T/m9.pid")
 wait_until 100 eval '! kill -0 "$M9B" 2>/dev/null' || kill "$M9B" 2>/dev/null
 wait "$P9B" 2>/dev/null
 [ -e "$T/tw.args" ] && bad "C9 tw_check_build was called for a non-build outfile" || ok
 [ -e "$T/misc/out.txt.tripwire" ] && bad "C9 a marker was written for a non-build outfile" || ok
 # negative: the contract's never-trip answer -> no marker, the session lives on
-rm -f "$O9.tripwire"; sleep 60 & P9C=$!
+rm -f "$O9.tripwire"; wf_hold 60 & P9C=$!
 c9 "$O9" never "$P9C"; M9C=$(cat "$T/m9.pid")
 n9() { local n; n=$(grep -c . "$T/tw.args" 2>/dev/null); [ "${n:-0}" -ge 3 ]; }
 wait_until 100 n9 && ok || bad "C9 never-trip: tw_check_build asked $(grep -c . "$T/tw.args" 2>/dev/null) times in 10 s, want 3"
@@ -388,7 +389,7 @@ c10() { # c10 <adv: 1|''> <pid>
     tw_check_build() { echo "$*" >> "$T/tw.args"; return 1; }
     cost_live_meter "$2" s10 "$T" ) & echo $! > "$T/m10.pid"
 }
-sleep 60 & P10=$!
+wf_hold 60 & P10=$!
 c10 1 "$P10"; M10=$(cat "$T/m10.pid")
 n10() { [ -s "$T/tw.args" ] && [ -s "$T/push10.log" ]; }
 wait_until 100 n10 && ok || bad "C10 the meter never asked the tripwire / pushed with the advisor on"
@@ -400,7 +401,7 @@ C10U=$(head -1 "$T/push10.log" 2>/dev/null | jq -r '.cost_usd' 2>/dev/null)
 awk -v u="${C10U:-x}" 'BEGIN{exit !(u+0 > 1.9999 && u+0 < 2.0001)}' && ok || bad "C10 live row cost_usd '$C10U', want 2"
 grep -q -- '--advisor' "$T/tc10.calls" 2>/dev/null && ok || bad "C10 the advisor was never priced"
 # control: no advisor on this attempt -> the advisor reader never runs, usd is the executor's
-sleep 60 & P10B=$!
+wf_hold 60 & P10B=$!
 c10 "" "$P10B"; M10B=$(cat "$T/m10.pid")
 wait_until 100 n10 && ok || bad "C10 control: no tripwire ask / push"
 kill "$P10B" 2>/dev/null; wait "$P10B" 2>/dev/null

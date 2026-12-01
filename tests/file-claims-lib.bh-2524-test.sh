@@ -15,6 +15,7 @@
 # Run from anywhere: tests/file-claims-lib.bh-2524-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
@@ -85,7 +86,7 @@ printf 'bin/a.sh\nbin/b.sh\n' >"$T/p1"; printf 'bin/c.sh\n' >"$T/p2"; printf 'bi
 ( export JOB_ID=j1; fclaim_put "$T/p1" ) >"$T/o" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ ! -s "$T/o" ] && ok || bad "S1 fclaim_put j1 rc=$rc out=[$(cat "$T/o")]"
 fclaim_put "$T/p2" j2 >"$T/o" 2>&1 && [ ! -s "$T/o" ] && ok || bad "S1 fclaim_put j2 failed: $(cat "$T/o")"
-sleep 1.1
+wait_until_epoch "$(date +%s)"   # the next claim must land in a later second
 seed j1b BH-1
 fclaim_put "$T/p1b" j1b && ok || bad "S1 fclaim_put j1b failed"
 mkdir -p "$T/out"
@@ -139,7 +140,7 @@ seed jn NULL; fclaim_put "$T/p2" jn && ok || bad "S2 fclaim_put jn failed"
 seed jl "$(printf 'A%.0s' $(seq 65))"; fclaim_put "$T/p2" jl && ok || bad "S2 fclaim_put jl failed"
 node "$T/drv.mjs" GET "/api/file-claims?project=cromford" | grep -q '"ticket_id":"../x"' && ok \
   || bad "S2 the worker does not list the ../x claim"
-touch "$T/marker"; sleep 1.1
+touch "$T/marker"; wait_until_epoch "$(date +%s)"   # writes after this are in a later second than the marker
 rm -rf "$T/out2"; mkdir -p "$T/out2/sub"
 fclaim_list_dir cromford "$T/out2/sub" >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && ok || bad "S2 fclaim_list_dir rc=$rc"

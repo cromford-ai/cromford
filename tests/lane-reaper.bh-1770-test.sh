@@ -31,6 +31,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lane-reaper.bh-1770-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/rendered.sh" || exit 1
 REG=$(rendered_registry)
@@ -64,7 +65,7 @@ alive() {
 pgid_of() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $3}'; }
 
 BODY='echo $$ > "$1"
-sleep 600 & wait'
+"$WF_HOLD" 600 & wait'
 
 fresh() { # a scratch $HARNESS with the lane gate, a stub worker and recording sinks
   T=$(mktemp -d "$SCRATCH/case.XXXXXX")

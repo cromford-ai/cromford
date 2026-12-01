@@ -1,0 +1,13 @@
+{
+  "env": "HOT_FILES_DAYS",
+  "read_in": "bin/hot-files.sh",
+  "type": "int",
+  "default": 14,
+  "min": 1,
+  "max": 365,
+  "unit": "days",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-10004. The window of merged PRs bin/hot-files.sh reads. Settings row lib.hot-files[.<project>].hot_files_days; code fallback HOT_FILES_DAYS_DEFAULT=14. Outside 1..365 the run is rc 2, never clamped."
+}

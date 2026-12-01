@@ -1,0 +1,11 @@
+{
+  "env": "MC_DEPLOY_AUTHOR_HOLD",
+  "read_in": "bin/merge-conductor.d/bh-10978-deploy-author-refused.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-10978 (#9211 item 4): 1 = on a red PR head (or a head the BH-9071 E2E hold marked red), the conductor reads the head's commit statuses and, when there is none, its vercel[bot] comments. A Vercel failure whose text matches MC_DEPLOY_AUTHOR_RE (the deploy host refused the commit author) parks the row BLOCKED_HUMAN deploy-author-refused with no rerun and no strike, and posts one PR comment per (PR, head). The blocked-resolver and the review autopilot read that row from state/merge-conductor/pr-state.tsv (no GitHub read of their own) and spend nothing on that head. A new commit clears it. 0 = off, and then the resolver and autopilot skips are off too (they only follow the conductor's row). Not a whole number reads as 1. Per-project row: lane.merge-conductor.<project>.mc_deploy_author_hold."
+}

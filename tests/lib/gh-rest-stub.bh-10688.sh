@@ -51,6 +51,16 @@
 #       --log <file> <fmt>   printf <fmt> "$*" >> <file> (a per-route record)
 #       --touch <file>  touch <file>         --truncate <file>  : > <file>
 #       --true          a no-op with rc 0 (`true`, `:`)
+#       --cat-or <file> <text>          cat <file> 2>/dev/null || echo <text>
+#       --if <op> <file> <actions…> [--else <actions…>] --fi
+#                       run the first actions when `[ <op> <file> ]` is true,
+#                       the --else actions when it is false. <op> is one of
+#                       -f -e -s -r -d. The rc is the test's rc until a run
+#                       action sets it, so `[ -f F ] && exit 3` is
+#                       `--if -f F --rc 3 --fi` (rc 1 when F is absent). No
+#                       nesting, and no --status/--status-file inside: the
+#                       fake exits 96 on either, on a bad op, and on an
+#                       unpaired --if/--else/--fi, before any output.
 #   A <file> argument expands $NAME and ${NAME} from the environment at CALL
 #   time, so a quoted inline fake's "$HARNESS/gh-calls.txt" stays a call-time
 #   read. No other argument is expanded.
@@ -169,21 +179,54 @@ _ghfake_match() {
 _ghfake_run() {
   local -a A=("$@")
   local i=0 n=${#A[@]} st="" last=0 sent=0 fmt
+  local inif=0 skip=0 hit=0
   local -a W
-  # The status first: the envelope must come before any body byte.
+  # The status first: the envelope must come before any body byte. The same
+  # pass checks the --if blocks, so a bad route prints nothing.
   while [ "$i" -lt "$n" ]; do
     case "${A[i]}" in
-      --status) st="${A[i+1]}"; i=$((i + 2)) ;;
-      --status-file) st=$(cat "$(_ghfake_x "${A[i+1]}")" 2>/dev/null || echo "${A[i+2]}"); i=$((i + 3)) ;;
-      --rc-file|--log) i=$((i + 3)) ;;
+      --status|--status-file)
+        [ "$inif" = 1 ] && { echo "gh-fake: --status inside --if" >&2; exit 96; }
+        if [ "${A[i]}" = --status ]; then st="${A[i+1]}"; i=$((i + 2))
+        else st=$(cat "$(_ghfake_x "${A[i+1]}")" 2>/dev/null || echo "${A[i+2]}"); i=$((i + 3)); fi ;;
+      --if)
+        [ "$inif" = 1 ] && { echo "gh-fake: nested --if" >&2; exit 96; }
+        case "${A[i+1]:-}" in -f|-e|-s|-r|-d) ;; *) echo "gh-fake: bad test op: ${A[i+1]:-}" >&2; exit 96 ;; esac
+        inif=1; i=$((i + 3)) ;;
+      --else) [ "$inif" = 1 ] || { echo "gh-fake: --else with no --if" >&2; exit 96; }; i=$((i + 1)) ;;
+      --fi) [ "$inif" = 1 ] || { echo "gh-fake: --fi with no --if" >&2; exit 96; }; inif=0; i=$((i + 1)) ;;
+      --rc-file|--log|--cat-or) i=$((i + 3)) ;;
       --true) i=$((i + 1)) ;;
       *) i=$((i + 2)) ;;
     esac
   done
+  [ "$inif" = 1 ] && { echo "gh-fake: --if with no --fi" >&2; exit 96; }
   if [ -n "$st" ] && [ "$_gf_inc" = 1 ]; then _ghs_send "$st" ""; sent=1; fi
   i=0
   while [ "$i" -lt "$n" ]; do
+    # In the branch of an --if that does not run: step over each action.
+    if [ "$skip" = 1 ]; then
+      case "${A[i]}" in
+        --else|--fi) ;;
+        --printf|--errf)
+          i=$((i + 2))
+          while [ "$i" -lt "$n" ] && [ "${A[i]}" = --with ]; do i=$((i + 2)); done
+          continue ;;
+        --rc-file|--log|--cat-or) i=$((i + 3)); continue ;;
+        --true) i=$((i + 1)); continue ;;
+        *) i=$((i + 2)); continue ;;
+      esac
+    fi
     case "${A[i]}" in
+      --if)
+        test "${A[i+1]}" "$(_ghfake_x "${A[i+2]}")"; hit=$?; last=$hit
+        [ "$hit" = 0 ] && skip=0 || skip=1
+        i=$((i + 3)) ;;
+      --else) [ "$hit" = 0 ] && skip=1 || skip=0; i=$((i + 1)) ;;
+      --fi) skip=0; i=$((i + 1)) ;;
+      --cat-or)
+        cat "$(_ghfake_x "${A[i+1]}")" 2>/dev/null || printf '%s\n' "${A[i+2]}"
+        last=$?; i=$((i + 3)) ;;
       --out|--json) printf '%s\n' "${A[i+1]}"; last=$?; i=$((i + 2)) ;;
       --outn) printf '%s' "${A[i+1]}"; last=$?; i=$((i + 2)) ;;
       --err) printf '%s\n' "${A[i+1]}" >&2; last=$?; i=$((i + 2)) ;;

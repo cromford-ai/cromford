@@ -19,6 +19,7 @@
 # Run from anywhere: tests/cmd-dispatch-issue.bh-6737-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -145,7 +146,7 @@ no_side_effects "D2 unreadable"
 
 echo "--- D3: already building is refused"
 reset
-( exec 9>"$H/locks/build-key-pa-PA-7.lock"; flock -x 9; exec sleep 30 ) & LP=$!
+( exec 9>"$H/locks/build-key-pa-PA-7.lock"; flock -x 9; wf_hold 30 ) & LP=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   flock -n "$H/locks/build-key-pa-PA-7.lock" true 2>/dev/null || break; sleep 0.1
 done

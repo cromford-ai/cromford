@@ -12,6 +12,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/alert-family-scripts.bh-2544-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/triage-tick.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -79,7 +80,7 @@ printf '%s %s %s parked=%s\n' "$METHOD" "$URL" "$BODY" "$(grep -c 'PARKED by reg
 # BH-6650: a one-shot delay on the registry fetch, inside the runner's deadline,
 # stands in for a loaded runner that is slow to reach its first verify.
 case "$METHOD $URL" in "GET "*/api/alert-family-scripts)
-  [ -f "$FK/curl-delay" ] && { rm -f "$FK/curl-delay"; sleep 2; } ;; esac   # determinism: ok the delay IS the fixture (BH-6650 start lag)
+  [ -f "$FK/curl-delay" ] && { rm -f "$FK/curl-delay"; "$WF_HOLD" 2; } ;; esac   # determinism: ok the delay IS the fixture (BH-6650 start lag)
 case "$METHOD $URL" in
   "GET "*/api/alert-family-scripts)
     if [ -f "$FK/rows-404" ]; then printf '{"error":"not found"}\n404\n'
@@ -274,7 +275,7 @@ case "$(summary)" in *" cleared=1 "*" unchecked=2") ok ;; *) bad "B4g: cleared=1
 # B4-deadline: the pass starts 2s late (a loaded runner), the first verify never
 # ends on its own, and its timeout, clamped to what is left of the 10s pass, kills
 # it; the second family is unchecked. No wall-clock race on the first start (BH-6650).
-reset "$L_A" "$L_G2"; mkverify slow 'exec sleep 60'   # determinism: ok the verify never ends; the deadline-clamped timeout is what stops it
+reset "$L_A" "$L_G2"; mkverify slow 'exec "$WF_HOLD" 60'   # determinism: ok the verify never ends; the deadline-clamped timeout is what stops it
 rows "[$(row r-slow akey_prefix orclane: slow)]"; touch "$T/curl-delay"
 run TRIAGE_VERIFY_DEADLINE_S=10 TRIAGE_VERIFY_TIMEOUT_S=30
 [ "$(nverify)" = 1 ] && ok || bad "B4-deadline: one verify started (got $(nverify))"

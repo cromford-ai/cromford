@@ -26,6 +26,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/slice-board-remainder.bh-10080-test.sh   exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -351,7 +352,7 @@ rm -rf "$T/h/state/slice-board"
 
 # D3 the merge's own lock: a held state-level lock defers a record ledger too.
 case_dir D3; mkrec d3; plan_pb618 "$REC/plan.md"; mkdir -p "$T/h/state/slice-board"
-( flock -x 7; : > "$C/held"; sleep 4 ) 7>"$T/h/state/slice-board/.lock-ledger-os-LG-9-pr752" &
+( flock -x 7; : > "$C/held"; wf_hold 4 ) 7>"$T/h/state/slice-board/.lock-ledger-os-LG-9-pr752" &
 LP=$!
 for _ in $(seq 1 50); do [ -e "$C/held" ] && break; sleep 0.1; done
 settle "$REC" "$CUID" 1

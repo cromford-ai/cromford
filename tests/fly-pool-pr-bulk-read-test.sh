@@ -16,6 +16,7 @@
 # determinism: ok-file the stub gh answers at once; the one sleep (F) is the stub's deliberate slow page, the thing under test is the budget cut.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
@@ -109,7 +110,7 @@ if [[ "$*" == *"pulls?state=open&per_page=100"* ]]; then
   if [ "${BULKMODE:-ok}" = fail2 ] && [ "$pg" = 2 ]; then
     printf 'HTTP/1.1 500 Server Error\n\n{}\n'; exit 0
   fi
-  [ "${BULKMODE:-ok}" = slow1 ] && [ "$pg" = 1 ] && /bin/sleep 2
+  [ "${BULKMODE:-ok}" = slow1 ] && [ "$pg" = 1 ] && "$WF_HOLD" 2
   n=20; { [ "$pg" = 1 ] || [ "${BULKMODE:-ok}" = endless ]; } && n=100
   [ "${BULKMODE:-ok}" = one ] && n=60
   sp='[]'; [ "$pg" = 1 ] && [ -f "$T/special.json" ] && sp=$(cat "$T/special.json")

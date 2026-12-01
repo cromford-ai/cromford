@@ -1,0 +1,9 @@
+{
+  "env": "GH_SOURCE_ISSUES",
+  "read_in": "bin/orphan-reconcile.sh",
+  "type": "string",
+  "default": "shadow",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-10199 (slice 2b): rows lib.orphan-reconcile.<project>.gh_source_issues, then lib.orphan-reconcile.gh_source_issues. Where pass 1 of the owner reconciler reads an issue's comment thread (or_issue_comments, bin/lib/issue-record-list.sh irr_list_comments): off = GitHub only (gh_rest_issue_comments, today's reads); shadow (default) = the issue record and GitHub, the lane acts on GitHub, logs one PRR_SHADOW line (key <repo>#<n>@comments:200) in logs/prr-shadow.log when they differ, and writes GitHub's answer back into the record (never an answer at the 200 cap); record = the issue record, 0 GitHub calls on a hit, and a miss reads GitHub, logs PRR_MISS and writes the answer back. Any other value is shadow plus one PRR_STEP line. The lane's GH_SOURCE step off (row lane.orphan-reconcile.gh_source) makes this off too. The blocker read (issues/N) stays on GitHub: it needs closed_at. Move to record only after a 48-hour shadow count of 0 (grep -c 'PRR_SHADOW lane=orphan-reconcile key=.*@comments' logs/prr-shadow.log)."
+}

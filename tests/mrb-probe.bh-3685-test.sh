@@ -11,6 +11,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/mrb-probe.bh-3685-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/../bin/lib/mrb-probe.sh" || exit 1
 LIB="$(cd "$(dirname "$0")/.." && pwd)/bin/lib/mrb-probe.sh"
 NOW=1790000000
@@ -108,7 +109,7 @@ echo '[ -z "${HARNESS_TEST_SANDBOX:-}" ] && [ -n "${TMPDIR:-}" ] && [ "$TMPDIR" 
 g add -A; g commit -qm A; A=$(g rev-parse HEAD)
 echo 'exit 1' > "$R/tests/x.sh"; echo 'exit 0' > "$R/tests/y.sh"
 g add -A; g commit -qm B; B=$(g rev-parse HEAD)
-printf '%s\n' 'exec sleep 30' > "$R/tests/z.sh"   # determinism: ok the suite under test must hang so the probe's timeout fires
+printf 'exec "%s" 30\n' "$WF_HOLD" > "$R/tests/z.sh"   # determinism: ok the suite under test must hang so the probe's timeout fires
 g add -A; g commit -qm C; C=$(g rev-parse HEAD)
 printf 'tests/x.sh\n' > "$T/x.list"
 printf 'tests/y.sh\n' > "$T/y.list"

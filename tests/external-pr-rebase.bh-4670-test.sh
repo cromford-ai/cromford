@@ -20,6 +20,7 @@
 # Run from anywhere: tests/external-pr-rebase.bh-4670-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -270,7 +271,7 @@ RUN
 # ===========================================================================
 RESET; PR "$H1"; COMMIT "$H1" 3660; MC 5 "$H2"
 mkdir -p "$H/locks"
-( exec 9>"$LOCKF"; flock 9; touch "$T/f/held"; sleep 30 ) &
+( exec 9>"$LOCKF"; flock 9; touch "$T/f/held"; wf_hold 30 ) &
 HOLDER=$!
 for _ in $(seq 1 50); do [ -f "$T/f/held" ] && break; sleep 0.1; done
 RUN

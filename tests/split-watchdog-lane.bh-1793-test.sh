@@ -452,7 +452,7 @@ echo '{"queue":[{"status":"failed","reason":"plan session\tproduced no output","
 SPLIT_WATCHDOG_PROJECTS="ghp" runfx
 check "queue row -> status, flat reason, epoch" '[ "$(field "$T/dec/GP-501.tsv" 1 11)" = failed ] && [ "$(field "$T/dec/GP-501.tsv" 1 12)" = "plan session produced no output" ] && [ "$(field "$T/dec/GP-501.tsv" 1 13)" = 1790589600 ]'
 reset
-( flock 8; exec sleep 5 ) 8>"$H/locks/build-key-ghp-GP-502.lock" &
+( flock 8; wf_hold 5 ) 8>"$H/locks/build-key-ghp-GP-502.lock" &
 LP=$!; wait_holder "$LP"
 SPLIT_WATCHDOG_PROJECTS="ghp" runfx
 kill "$LP" 2>/dev/null; wait "$LP" 2>/dev/null
@@ -465,7 +465,7 @@ check "no sandbox -> fixture not sourced" '[ ! -e "$T/fixture-loaded" ]'
 
 # 12b. Single flight: a held lane lock skips the tick.
 reset
-( flock 8; exec sleep 5 ) 8>"$H/locks/split-watchdog.lock" &
+( flock 8; wf_hold 5 ) 8>"$H/locks/split-watchdog.lock" &
 LP=$!; wait_holder "$LP"
 SPLIT_WATCHDOG_PROJECTS="ghp iap" run; rc=$?
 kill "$LP" 2>/dev/null; wait "$LP" 2>/dev/null

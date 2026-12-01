@@ -10,6 +10,7 @@
 # record their argv, plus their open fds, into calls.log.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LANE="$DIR/bin/box-console-commands.sh"
 BCX="$DIR/bin/lib/box-cmd-exec.sh"
@@ -281,7 +282,7 @@ WATCHERS=$(FLEET_CONF="$DIR/fleet.conf" "$DIR/bin/fleet-conf.sh" --box-ids | gre
 
 # --- A11: a held lock is dedupe (exit 0, no claim); children drop fd 9 --------
 reset
-( exec 9>"$T/locks/box-console-commands.lock"; flock 9; /bin/sleep 3 ) &
+( exec 9>"$T/locks/box-console-commands.lock"; flock 9; wf_hold 3 ) &
 HOLD=$!; /bin/sleep 0.3
 run_lane; RC=$?
 kill "$HOLD" 2>/dev/null; wait "$HOLD" 2>/dev/null

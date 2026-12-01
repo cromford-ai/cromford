@@ -29,6 +29,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -126,7 +127,7 @@ br_test_one() {
     while read -r k _; do readlink /proc/"$k"/fd/* 2>/dev/null; done < <(grep -v ' ps$' "$KIDS.tmp") >> "$KIDFDS"
   fi
   if [ "$(grep -c . "$RUNGS")" = 1 ]; then
-    [ -n "${SETSID_PID:-}" ] && { setsid sleep 300 </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$SETSID_PID"; }
+    [ -n "${SETSID_PID:-}" ] && { setsid "$WF_HOLD" 300 </dev/null >/dev/null 2>&1 & printf '%s\n' "$!" > "$SETSID_PID"; }
     sleep "${SLOW_SECS:-0}"
   fi
   return 0

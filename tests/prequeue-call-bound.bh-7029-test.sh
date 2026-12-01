@@ -32,6 +32,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/prequeue-call-bound.bh-7029-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 [ -f "$DIR/bin/lib/mc-prequeue.d/call-bound.sh" ] || { echo "FAIL: bin/lib/mc-prequeue.d/call-bound.sh does not exist"; exit 1; }
@@ -123,9 +124,9 @@ grep -Eq '^example-org/demo#1 PREQUEUE_CALL call=three took=[0-9]+\.[0-9]s rc=3$
 # ============================================================================
 mkdir -p "$UL/b2"
 ( load b2
-  sleep 30 & pre=$!                       # determinism: ok B3 a child that predates the call
+  wf_hold 30 & pre=$!                       # determinism: ok B3 a child that predates the call
   sleep 0.3                               # determinism: ok B3 the pre-existing child must be older than the call
-  in_call() { setsid sleep 30 & echo $! > "$C/setsid.pid"; sleep 30 || return 75; touch "$C/ran-to-end"; }   # determinism: ok B4 the stalled read the budget kills
+  in_call() { setsid "$WF_HOLD" 30 & echo $! > "$C/setsid.pid"; wf_stall 30 || return 75; touch "$C/ran-to-end"; }   # determinism: ok B4 the stalled read the budget kills
   _pq_budget_start 2
   pq_call slow in_call; echo "rc=$?"
   pq_over && echo "over=y" || echo "over=n"
@@ -186,7 +187,7 @@ grep -qx 'first=hold' "$UL/g2/out" && grep -qx 'second=proceed' "$UL/g2/out" && 
 # ============================================================================
 mkdir -p "$UL/g3"
 ( load g3; MC_PREQUEUE_CALL_BUDGET_S=1
-  pq_restamp() { sleep 3; touch "$C/restamp-done"; }   # determinism: ok the write runs past the budget on purpose
+  pq_restamp() { wf_stall 3; touch "$C/restamp-done"; }   # determinism: ok the write runs past the budget on purpose
   pq_gate "$SLUG" 80 u "$(hd 80)" main >/dev/null; echo "verdict=$PQ_VERDICT"
 ) > "$UL/g3/out" 2>&1
 [ -e "$UL/g3/restamp-done" ] && ok || bad "G3 the write call was not killed"
@@ -208,7 +209,7 @@ mkdir -p "$UL/g5"
   RESOLVE_WORD=hold try 85 resolve-hold
   gh_rest() { return 75; }; try 86 tip-unreadable
   MC_PREQUEUE_GATE=0 MC_PREQUEUE_FALLBACK=0 try 87 gate-off
-  gh_rest() { sleep 30 || return 75; }; try 88 over-budget   # determinism: ok the stalled read the budget kills
+  gh_rest() { wf_stall 30 || return 75; }; try 88 over-budget   # determinism: ok the stalled read the budget kills
 ) > "$UL/g5/out" 2>&1
 for w in proceed:proceed red:red rebase:rebase defer:defer resolve-hold:hold tip-unreadable:hold gate-off:proceed over-budget:hold; do
   grep -qx "${w%%:*} verdict=${w#*:} kids=\[\] files=\[\]" "$UL/g5/out" && ok || bad "G5 path ${w%%:*}: answer ${w#*:}, no timer left, no file left ($(grep "^${w%%:*} " "$UL/g5/out"))"
@@ -238,7 +239,7 @@ grep -qx 'verdict=hold' "$UL/d2/out" && grep -qx 'entry=pending' "$UL/d2/out" &&
 grep -q 'PREQUEUE_CALL_TIMEOUT call=resolve/settle budget=2s' "$UL/d2/log" 2>/dev/null && ok || bad "D2 the timeout names resolve/settle ($(cat "$UL/d2/log" 2>/dev/null))"
 
 ( load d3; MC_PREQUEUE_CALL_BUDGET_S=1
-  pq_dispatch_veto() { sleep 30; return 1; }   # determinism: ok the stalled veto read the budget kills
+  pq_dispatch_veto() { wf_stall 30; return 1; }   # determinism: ok the stalled veto read the budget kills
   pq_gate "$SLUG" 93 u "$(hd 93)" main >/dev/null; echo "verdict=$PQ_VERDICT"
   ls "$MC_STATE_DIR/prequeue" 2>/dev/null | sed 's/^/entry=/'
 ) > "$UL/d3/out" 2>&1
@@ -261,7 +262,7 @@ worker_case() { local c="$1" n="$2"; shift 2
     echo "word=$(mc_fanin_outcome 0 "$(ROW "$n")")"
     [ -e "$m.call" ] && echo "call-after=y" || echo "call-after=n"
   ) > "$UL/$c/out" 2>&1; }
-worker_case m1 101 'pq_call -w dispatch sleep 30'   # determinism: ok the stalled write the step watchdog kills
+worker_case m1 101 'pq_call -w dispatch "$WF_HOLD" 30'   # determinism: ok the stalled write the step watchdog kills
 grep -qx 'word=killed:step-timeout' "$UL/m1/out" && ok || bad "M1 the outcome is killed:step-timeout ($(cat "$UL/m1/out"))"
 [ "$(sed -n 6p "$UL/m1/sentry" 2>/dev/null | jq -r '.call' 2>/dev/null)" = dispatch ] && ok || bad "M1 the Sentry tags carry call=dispatch ($(cat "$UL/m1/sentry" 2>/dev/null))"
 sed -n 5p "$UL/m1/sentry" 2>/dev/null | jq -e '.call == "dispatch" and (.call_s | test("^[0-9]+$"))' >/dev/null 2>&1 && ok || bad "M1 extra has call and call_s ($(sed -n 5p "$UL/m1/sentry" 2>/dev/null))"
@@ -269,11 +270,11 @@ STL=$(grep 'example-org/demo#101 STEP_TIMEOUT' "$UL/m1/log" 2>/dev/null)
 [[ "$STL" == *"| call: dispatch ("*"s) | calls: "* ]] && ok || bad "M1 the STEP_TIMEOUT line names the call before the calls segment ($STL)"
 [ "$(sed -n 6p "$UL/m1/sentry" 2>/dev/null | jq -r '.step' 2>/dev/null)" = prequeue ] && ok || bad "M1 the step tag is unchanged ($(sed -n 6p "$UL/m1/sentry" 2>/dev/null))"
 
-worker_case m2 102 'pq_call resolve pq_call merge-test sleep 30'   # determinism: ok the stalled nested read the step watchdog kills
+worker_case m2 102 'pq_call resolve pq_call merge-test "$WF_HOLD" 30'   # determinism: ok the stalled nested read the step watchdog kills
 [ "$(sed -n 6p "$UL/m2/sentry" 2>/dev/null | jq -r '.call' 2>/dev/null)" = resolve/merge-test ] && ok || bad "M2 the tag is the call path ($(cat "$UL/m2/sentry" 2>/dev/null))"
 
 worker_case m4 104 'pq_call wf-probe true'
-worker_case m5 105 'sleep 30'   # determinism: ok a stalled step with no prequeue call, the step watchdog kills it
+worker_case m5 105 '"$WF_HOLD" 30'   # determinism: ok a stalled step with no prequeue call, the step watchdog kills it
 grep -qx 'fields=9' "$UL/m1/out" && grep -qx 'fields=7' "$UL/m5/out" && ok || bad "M5 fields 8-9 only when a call runs ($(cat "$UL/m1/out" "$UL/m5/out"))"
 [ "$(sed -n 6p "$UL/m5/sentry" 2>/dev/null | jq -r 'has("call")' 2>/dev/null)" = false ] && ! grep -q '| call:' "$UL/m5/log" && ok || bad "M5 no call tag, no call segment ($(cat "$UL/m5/sentry" "$UL/m5/log" 2>/dev/null))"
 grep -qx 'call-before=y' "$UL/m1/out" && grep -qx 'call-after=n' "$UL/m1/out" && ok || bad "M4 <mark>.call stays for the outcome and goes with it ($(cat "$UL/m1/out"))"

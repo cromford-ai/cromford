@@ -1,0 +1,10 @@
+tests/block-gate-lib-test.sh
+tests/block-gate.bh-1131-test.sh
+tests/br-merged-record.bh-10350-test.sh
+tests/ci-workflow-overlap.bh-10228-test.sh
+tests/dequeue-watch-provider-memo.bh-10218-test.sh
+tests/full-ci-label.bh-7241-test.sh
+tests/load-project-fix-placement.bh-10089-test.sh
+tests/repo-meta.bh-10218-test.sh
+tests/self-check-stop.bh-9434-test.sh
+tests/split-overlap.bh-9704-test.sh

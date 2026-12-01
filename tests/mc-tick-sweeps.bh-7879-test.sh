@@ -32,6 +32,7 @@
 # Run from anywhere: tests/mc-tick-sweeps.bh-7879-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 TS="$DIR/bin/lib/mc/tick-scope.sh"
@@ -100,7 +101,7 @@ nc; det 0 644; mr ''
 nc; det; mr '' 'MC_ONLY_KEYS= example-org/a#7 ' MC_MAIN_RED_DETECT=1
 [ "$(calls)" = 0 ] && ok || bad "U2: keyed tick: want no detector call, got $(calls)"
 nc; det
-flock -x "$C/locks/main-red-detect-tick.lock" sleep 60 & HP=$!
+flock -x "$C/locks/main-red-detect-tick.lock" "$WF_HOLD" 60 & HP=$!
 for _i in $(seq 1 50); do flock -n "$C/locks/main-red-detect-tick.lock" true 2>/dev/null || break; sleep 0.1; done
 mr ''
 kill "$HP" 2>/dev/null; wait "$HP" 2>/dev/null

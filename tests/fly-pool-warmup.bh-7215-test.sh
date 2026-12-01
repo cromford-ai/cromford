@@ -26,6 +26,7 @@
 # Run from anywhere: bash tests/fly-pool-warmup.bh-7215-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
@@ -58,7 +59,7 @@ EL=$(( $(date +%s) - S0 ))
 grep -q 'no job pushed within 5s' "$T/runner.log" && ok || bad "R1: the log must say 'no job pushed within 5s': $(cat "$T/runner.log")"
 # R2: the job arrives after 2 s -> the loop ends early and goes on.
 : > "$T/runner.log"; rm -f "$T/job.json"
-( /bin/sleep 2; echo '{}' > "$T/job.json" ) &
+( wf_stall 2; echo '{}' > "$T/job.json" ) &
 S0=$(date +%s)
 ROUT=$(timeout 20 env -i PATH="$PATH" WARMUP_WAIT_S=30 bash "$T/rwait.sh" "$T/job.json")
 EL=$(( $(date +%s) - S0 )); wait

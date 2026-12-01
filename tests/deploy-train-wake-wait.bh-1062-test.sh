@@ -12,6 +12,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/deploy-train-wake-wait.bh-1062-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 . "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 export HARNESS="$T" TRAIN_POLLS=3 TRAIN_POLL_SECS=6
@@ -84,7 +85,7 @@ ge() { awk -v a="$1" -v b="$2" 'BEGIN{ exit !(a >= b) }'; }
 # ---------------------------------------------------------------------------
 prep
 NOW=$(date +%s)
-( sleep 2; printf '%s\n' "$TARGET" > "$T/state/deploy-wake-p" ) &
+( wf_stall 2; printf '%s\n' "$TARGET" > "$T/state/deploy-wake-p" ) &
 run
 D1=$(wait_delta)
 { ge "$D1" 4.5 && le "$D1" 5.9; } && ok || bad "a wake file 2s after departure must end the wait at the 5s slice, not at the full 6s (got ${D1}s)"

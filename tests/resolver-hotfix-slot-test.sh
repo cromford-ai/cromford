@@ -27,6 +27,7 @@
 # Run from anywhere: tests/resolver-hotfix-slot-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -272,7 +273,7 @@ printf '{"labels":[{"name":"hotfix"}]}\n' > "$HOTREC/ticket-meta.json"
 LIVE_PID=""
 live_round() { # live_round <name> <hotfix 0|1> <started_at> — a REAL running pid
   mkdir -p "$ROUNDS"
-  sleep 600 >/dev/null 2>&1 <&- &   # determinism: ok this sleep is a process-liveness fixture, never waited on
+  wf_hold 600 >/dev/null 2>&1 <&- &   # determinism: ok this sleep is a process-liveness fixture, never waited on
   LIVE_PID=$!
   jq -nc --argjson pid "$LIVE_PID" --argjson t "$3" --argjson h "$2" --arg n "$1" \
     '{pid:$pid,started_at:$t,hotfix:$h,project:"tproj",ck:$n,rkey:$n}' > "$ROUNDS/$1.json"
@@ -380,7 +381,7 @@ ROUND BR_FIX_SLOTS=1 BR_HOTFIX_RESERVE=5 -- tproj o-tproj-9 head-not-reapproved 
 reset
 live_round oldest-live 0 "$((NOW - 900))"
 OLDEST=$LIVE_PID
-sleep 600 >/dev/null 2>&1 <&- &   # determinism: ok this sleep is a process-liveness fixture, never waited on
+wf_hold 600 >/dev/null 2>&1 <&- &   # determinism: ok this sleep is a process-liveness fixture, never waited on
 YOUNGER=$!
 jq -nc --argjson pid "$YOUNGER" --argjson t "$NOW" \
   '{pid:$pid,started_at:$t,hotfix:0,project:"tproj",ck:"younger",rkey:"younger"}' > "$ROUNDS/younger-live.json"

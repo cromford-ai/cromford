@@ -43,6 +43,7 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 LIB="$REPO/bin/lib/lane-run-inputs.sh"
 PHS="$REPO/bin/pipeline-health.sh"
@@ -451,7 +452,7 @@ echo "C2/C3: one lock for every writer of state/closeout-aged-out.tsv"
 H10="$T/h10"; mkhub "$H10" || exit 1
 # The holder keeps the lock 2 s. File mtimes come from a coarse kernel clock,
 # so the check is "written at least 1.5 s after the holder took the lock".
-( exec 9>"$H10/state/closeout-aged-out.tsv.lock"; flock 9; date +%s%N > "$T/c2.held.tmp"; mv "$T/c2.held.tmp" "$T/c2.held"; sleep 2 ) &
+( exec 9>"$H10/state/closeout-aged-out.tsv.lock"; flock 9; date +%s%N > "$T/c2.held.tmp"; mv "$T/c2.held.tmp" "$T/c2.held"; wf_hold 2 ) &
 HOLDER=$!
 n=0; until [ -e "$T/c2.held" ] || [ "$n" -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 envrun "$H10" "$H10/bin/pipeline-health.sh" --project fx

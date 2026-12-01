@@ -21,6 +21,7 @@
 # Run: bash tests/hub-overload-queue.bh-7139-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -178,8 +179,8 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/alerts"\nexit 0\n' "$T" > "$CH/
 chmod +x "$CH/bin/alert-line.sh"; : > "$T/alerts"
 PER=$(jq -r '.default' "$KNOBS/MC_FULL_TICK_PERIOD_S.json" 2>/dev/null); case "$PER" in ''|*[!0-9]*) PER=1800 ;; esac
 NOW=$(date +%s)
-bash -c 'exec -a merge-conductor.sh sleep 60' & LIVE=$!
-bash -c 'exec -a merge-conductor.sh sleep 60' & YOUNG=$!
+bash -c 'exec "$WF_HOLD" -a merge-conductor.sh 60' & LIVE=$!
+bash -c 'exec "$WF_HOLD" -a merge-conductor.sh 60' & YOUNG=$!
 waitfor 'grep -q merge-conductor "/proc/$LIVE/cmdline" 2>/dev/null && grep -q merge-conductor "/proc/$YOUNG/cmdline" 2>/dev/null' || true
 echo $((NOW - 2 * PER - 60)) > "$CH/state/merge-conductor/full-tick/$LIVE.start"
 echo $((NOW - 2 * PER + 300)) > "$CH/state/merge-conductor/full-tick/$YOUNG.start"

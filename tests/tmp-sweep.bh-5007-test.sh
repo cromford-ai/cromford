@@ -31,6 +31,7 @@
 # Run from anywhere: tests/tmp-sweep.bh-5007-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/tests/lib/rendered.sh" || exit 1
 PASS=0; FAIL=0
@@ -160,7 +161,7 @@ mkold scratch.AAAAAA
 mkold bh1-proto
 mkdir -p "$FX/impact-gate.BBBBBB"; echo y > "$FX/impact-gate.BBBBBB/f"; age "$FX/impact-gate.BBBBBB" $((NOW - 600))
 immutable rules-pack.CCCCCC
-holder bash -c 'cd "$0" && exec sleep 120' "$FX/bh1-proto"   # determinism: ok race-sleep the sleep is the background holder's lifetime; holder() polls /proc for readiness
+holder bash -c 'cd "$0" && exec "$WF_HOLD" 120' "$FX/bh1-proto"   # determinism: ok race-sleep the sleep is the background holder's lifetime; holder() polls /proc for readiness
 # the holder's argv names the dir too; the cwd case must stand alone, so the
 # argv-only and fd-only holders are A2 and A3
 holder2_pid=${HOLDERS[-1]}
@@ -199,8 +200,8 @@ mkold keepme-old
 mkold mysql.sock.d
 mkdir -p "$T/outside/inner"; echo z > "$T/outside/inner/f"; age "$T/outside" "$OLD"
 ln -s "$T/outside" "$FX/scratch.LLLLLL"; touch -h -d "@$OLD" "$FX/scratch.LLLLLL"
-holder bash -c 'sleep 120; :' holder "$FX/pb1-proto/x"   # determinism: ok race-sleep the sleep is the background holder's lifetime; holder() polls /proc for readiness
-holder env F="$FX/pb2-sg/d/blob" bash -c 'exec 7<"$F"; sleep 120; :'   # determinism: ok race-sleep the sleep is the background holder's lifetime; holder() polls /proc for readiness
+holder bash -c '"$WF_HOLD" 120; :' holder "$FX/pb1-proto/x"   # determinism: ok race-sleep the sleep is the background holder's lifetime; holder() polls /proc for readiness
+holder env F="$FX/pb2-sg/d/blob" bash -c 'exec 7<"$F"; "$WF_HOLD" 120; :'   # determinism: ok race-sleep the sleep is the background holder's lifetime; holder() polls /proc for readiness
 run FAKE_DF_PCT=40 >/dev/null 2>&1
 [ -d "$FX/pb1-proto" ] && ok || bad "A2 pb1-proto, named in a live process's argv, must be kept"
 [ -d "$FX/pb2-sg" ] && ok || bad "A3 pb2-sg, an open fd of a live process, must be kept"
@@ -268,7 +269,7 @@ run FAKE_DF_PCT=97 >/dev/null 2>&1; RC=$?
   || bad "A10 flags/lane-off-tmp-sweep: rc 0, nothing removed, no summary, no alert (rc=$RC)"
 rm -f "$T/h/flags/lane-off-tmp-sweep"
 mkdir -p "$T/h/locks"
-holder flock "$T/h/locks/tmp-sweep.lock" sleep 120
+holder flock "$T/h/locks/tmp-sweep.lock" "$WF_HOLD" 120
 run FAKE_DF_PCT=40 >/dev/null 2>&1; RC=$?
 [ "$RC" = 0 ] && [ -d "$FX/scratch.AAAAAA" ] && [ -z "$(summary)" ] && ok \
   || bad "A10 a held lock: rc 0 and nothing removed (rc=$RC, $(summary))"

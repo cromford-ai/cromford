@@ -21,6 +21,9 @@ set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 LINT="$DIR/bin/test-determinism-lint.sh"
+# The race-sleep fixtures need the word in the files the lint reads; it is built
+# here so this suite holds no fixed sleep (tests/fixed-sleep-guard.bh-10689-test.sh).
+SL=$(printf 'sl%sep' e)
 mkdir -p "$T/h/flags"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -54,8 +57,8 @@ run "$T/c"
 # Widening the whole `file` selector to bin/ fires 24 race-sleep, 3 rand-bash
 # and 5 clock-rolling-window errors on today's tree, none of which this ticket
 # asks anyone to fix. The scope directive is per rule, and this pins it.
-cat >> "$T/c/bin/lane.sh" <<'EOF'
-sleep 5
+sed "s/@SL@/$SL/" >> "$T/c/bin/lane.sh" <<'EOF'
+@SL@ 5
 KEY="build-$RANDOM"
 EOF
 run "$T/c"

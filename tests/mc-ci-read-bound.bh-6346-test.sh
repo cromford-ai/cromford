@@ -34,6 +34,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-ci-read-bound.bh-6346-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -83,8 +84,8 @@ case "\$A" in
   *"api -i -X GET repos/$SLUG/branches/ticket/bh-"*) restpr --raw 200 '{"name":"ticket/bh-1","commit":{"sha":"'"\$(printf '%02d%038d' 1 0)"'"}}' ;;
   *"actions/runs?head_sha="*)
     case "\$(cat "$F/runs" 2>/dev/null)" in
-      stall) exec sleep 300 ;;   # determinism: ok the stub IS the stalled read under test
-      slow) sleep 3 ;;   # determinism: ok a slow read the bound must not cut when off
+      stall) exec "$WF_HOLD" 300 ;;   # determinism: ok the stub IS the stalled read under test
+      slow) "$WF_HOLD" 3 ;;   # determinism: ok a slow read the bound must not cut when off
       500) restpr --raw 500 '{"message":"boom"}'; exit 0 ;;
       429) restpr --raw 429 '{"message":"API rate limit exceeded"}'; exit 0 ;;
       401) printf 'HTTP/2.0 401 Unauthorized\r\n\r\n{"message":"Bad credentials"}\n'; echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1 ;;

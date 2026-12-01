@@ -39,6 +39,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/mc-step-timeout.bh-6351-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -233,7 +234,7 @@ grep -qx gone "$UL/u2.out" && ok || bad "U2 mc_step_close removes the trail ($(c
 ( . "$DIR/bin/lib/fanin.sh"
   KEY="$SLUG#3"; mc_log() { printf '%s\n' "$*" >> "$UL/u3.log"; }; unset GH_REST_AUTH_FAIL_FILE
   MC_STEP_FILE="$UL/u3.steps"; : > "$MC_STEP_FILE"; MC_STEP_LOG=0; MC_STEP_SLOW_S=1
-  mc_step fast; mc_step a; sleep 2; mc_step b   # determinism: ok a 2 s step is the slow step under test
+  mc_step fast; mc_step a; wf_stall 2; mc_step b   # determinism: ok a 2 s step is the slow step under test
   MC_STEP_SLOW_S=0; mc_step c; sleep 1; mc_step d   # determinism: ok slow lines are off at 0
 ) > "$UL/u3.out" 2>&1
 [ "$(grep -c . "$UL/u3.log" 2>/dev/null)" = 1 ] && grep -Eq "^$SLUG#3 STEP_END step=a took=[2-3]s started=[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" "$UL/u3.log" \

@@ -34,6 +34,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/mc-verdict-read-bound.bh-8020-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "ok: $1"; }
@@ -94,13 +95,13 @@ grep -Eq '^o/r#81 VERDICT_READ took=[0-9]+\.[0-9]s calls: review-file=[0-9]+\.[0
   && ok "V1 the verdict equals the one outside the step" || bad "V1 verdict: '$(cat "$T/v1/verdict")' plain '$(cat "$T/v1/plain")'"
 
 # ---- V2 a read 1 s under the bound -----------------------------------------------
-vr_case v2 'job_verdict_headbound() { sleep 2; printf "n/a"; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=3   # determinism: ok a slow read that must NOT be cut
+vr_case v2 'job_verdict_headbound() { "$WF_HOLD" 2; printf "n/a"; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=3   # determinism: ok a slow read that must NOT be cut
 [ "$(rc v2)" = 0 ] && ok "V2 rc 0" || bad "V2 rc: $(rc v2) $(lg v2)"
 ! grep -q VERDICT_READ_TIMEOUT "$T/v2/log" && ok "V2 no timeout line" || bad "V2 log: $(lg v2)"
 [ "$(cat "$T/v2/verdict")" = "$WANT" ] && ok "V2 the slow answer counts" || bad "V2 verdict: $(cat "$T/v2/verdict")"
 
 # ---- V3 a hung headbound read ends at the bound -----------------------------------
-vr_case v3 'job_verdict_headbound() { sleep 30.80203; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=2   # determinism: ok the stub IS the hung read the bound cuts
+vr_case v3 'job_verdict_headbound() { "$WF_HOLD" 30.80203; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=2   # determinism: ok the stub IS the hung read the bound cuts
 [ "$(rc v3)" = 1 ] && ok "V3 mc_vr_end rc 1" || bad "V3 rc: $(rc v3) $(lg v3)"
 [ "$(took v3)" -le 10 ] && ok "V3 ended in $(took v3)s (<= 10)" || bad "V3 took $(took v3)s"
 grep -Eq '^o/r#81 VERDICT_READ_TIMEOUT call=verdict-read/headbound took=[23]s timeout=2s rc=124: ' "$T/v3/log" \
@@ -111,7 +112,7 @@ grep -Eq '^o/r#81 VERDICT_READ took=.* headbound=[0-9.]+s rc=124 ' "$T/v3/log" &
 [ -z "$(ls "$T/v3/state/ready-why" 2>/dev/null)" ] && ok "V3 a QUEUED row gets no ready-why note" || bad "V3 ready-why: $(ls "$T/v3/state/ready-why")"
 
 # ---- V4 knob 0: no bound; the bound's decision table ------------------------------
-vr_case v4 'job_verdict_headbound() { sleep 2; printf "n/a"; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=0   # determinism: ok a slow read that must NOT be cut
+vr_case v4 'job_verdict_headbound() { "$WF_HOLD" 2; printf "n/a"; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=0   # determinism: ok a slow read that must NOT be cut
 [ "$(rc v4)" = 0 ] && ! grep -q VERDICT_READ_TIMEOUT "$T/v4/log" && ok "V4 knob 0: the slow read completes" || bad "V4 knob 0: $(lg v4)"
 bound() {
   env -u MC_VERDICT_READ_CALL_TIMEOUT_S -u MC_WORKER_DEADLINE_AT "$@" bash -c '
@@ -145,13 +146,13 @@ for r in 1 2; do
 done
 
 # ---- V6 after a cut, a later read runs nothing ----------------------------------------
-vr_case v6 'job_verdict_headbound() { sleep 30.80206; }; job_verdict() { echo ran > "$c/ran"; return 1; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=1   # determinism: ok the stub IS the hung read the bound cuts
+vr_case v6 'job_verdict_headbound() { "$WF_HOLD" 30.80206; }; job_verdict() { echo ran > "$c/ran"; return 1; }; '"$STEP" MC_VERDICT_READ_CALL_TIMEOUT_S=1   # determinism: ok the stub IS the hung read the bound cuts
 [ ! -e "$T/v6/ran" ] && ok "V6 the ledger read did not run after the cut" || bad "V6 the ledger read ran"
 grep -Eq 'ledger-verdict=0\.0s rc=124' "$T/v6/log" && ok "V6 the skipped read reads rc=124" || bad "V6 log: $(lg v6)"
 [ "$(grep -c VERDICT_READ_TIMEOUT "$T/v6/log")" = 1 ] && ok "V6 still one timeout line" || bad "V6 lines: $(lg v6)"
 
 # ---- V7 the PR lock is free when the worker returns ------------------------------------
-vr_case v7 'job_verdict_headbound() { sleep 30.80207; }   # determinism: ok the stub IS the hung read the bound cuts
+vr_case v7 'job_verdict_headbound() { "$WF_HOLD" 30.80207; }   # determinism: ok the stub IS the hung read the bound cuts
   ( exec 9>"$c/lock"; flock 9 || exit 9; mc_vr_begin; mc_verdict "$URL" "$c/rec" > /dev/null; mc_vr_end; echo $? > "$c/rc" )
   if flock -n "$c/lock" true; then echo free > "$c/lockstate"; else echo held > "$c/lockstate"; fi' MC_VERDICT_READ_CALL_TIMEOUT_S=2
 [ "$(rc v7)" = 1 ] && ok "V7 the worker stopped on the cut (rc 1)" || bad "V7 rc: $(rc v7) $(lg v7)"
@@ -164,7 +165,7 @@ done
 [ "$left" = 0 ] && ok "V7 no stub sleep left after the cut" || bad "V7 left: $(pgrep -af '30[.]8020[37]')"
 
 # ---- V8 a cut on a READY row: fan-in reads it as held ----------------------------------
-ROWST=READY vr_case v8 'job_verdict_headbound() { sleep 30.80208; }   # determinism: ok the stub IS the hung read the bound cuts
+ROWST=READY vr_case v8 'job_verdict_headbound() { "$WF_HOLD" 30.80208; }   # determinism: ok the stub IS the hung read the bound cuts
   cksum < "$c/rows" > "$c/rows.before"
   '"$STEP"'
   SLUG=o/r; MC_FANIN_T0=0; MC_TICK_ID=t8
@@ -182,14 +183,14 @@ grep -Eq '^o/r#81 VERDICT_READ_TIMEOUT call=verdict-read/review-file took=0s tim
   && ok "V9 a took=0s timeout line" || bad "V9 log: $(lg v9)"
 
 # ---- V10 a slow write is never cut --------------------------------------------------------
-vr_case v10 'slow_write() { sleep 2; echo w > "$c/wrote"; }   # determinism: ok a slow write that must NOT be cut
+vr_case v10 'slow_write() { "$WF_HOLD" 2; echo w > "$c/wrote"; }   # determinism: ok a slow write that must NOT be cut
   mc_vr_begin; mc_vr_run -w eject-rebased slow_write; echo $? > "$c/wrc"; mc_vr_end; echo $? > "$c/rc"' MC_VERDICT_READ_CALL_TIMEOUT_S=1
 [ "$(cat "$T/v10/wrc")" = 0 ] && [ -e "$T/v10/wrote" ] && ok "V10 the write ran to its end (rc 0)" || bad "V10 wrc: $(cat "$T/v10/wrc") $(lg v10)"
 [ "$(rc v10)" = 0 ] && ! grep -q VERDICT_READ_TIMEOUT "$T/v10/log" && ok "V10 no timeout, step goes on" || bad "V10: $(lg v10)"
 grep -Eq 'eject-rebased=[2-9]\.[0-9]s rc=0' "$T/v10/log" && ok "V10 the write is named and timed" || bad "V10 line: $(lg v10)"
 
 # ---- V11 outside the step nothing changes --------------------------------------------------
-vr_case v11 'job_verdict_headbound() { sleep 2; printf "n/a"; }   # determinism: ok a slow read outside the step must NOT be cut
+vr_case v11 'job_verdict_headbound() { "$WF_HOLD" 2; printf "n/a"; }   # determinism: ok a slow read outside the step must NOT be cut
   MC_CALL_FILE="$c/mcall"; printf "stale\n" > "$MC_CALL_FILE"
   mc_verdict "$URL" "$c/rec" > "$c/verdict"; mc_contradiction_words "$URL" "$c/rec" > "$c/words"
   mc_vr_run -w eject-rebased true; echo $? > "$c/rc"' MC_VERDICT_READ_CALL_TIMEOUT_S=1
@@ -219,7 +220,7 @@ env MC_WORKER_DEADLINE_S=4 MC_STEP_TIMEOUT_S=0 MC_WORKER_DEADLINE_CAP_S= MC_VERD
   sentry_report() {
     jq -nc --arg message "$4" --argjson extra "${5:-null}" --argjson tags "${6:-null}" "{message:\$message,extra:\$extra,tags:\$tags}" >> "$c/ev"
   }
-  job_verdict_headbound() { sleep 30.80201; }   # determinism: ok the stub IS the stall the deadline kills
+  job_verdict_headbound() { "$WF_HOLD" 30.80201; }   # determinism: ok the stub IS the stall the deadline kills
   job_verdict() { return 2; }
   pr_worker() { KEY="o/r#81"; HEAD=$HEADSHA; mc_step verdict-read; mc_vr_begin; mc_verdict "$URL" "$c/rec" >/dev/null; mc_vr_end; mc_step done; }
   row=$(printf "81\t%s\t%s\tbr\tfalse\tCLEAN\t-" "$URL" "$HEADSHA")
@@ -231,7 +232,8 @@ ev() { jq -rc "$1" "$T/d1/ev" 2>/dev/null | head -1; }
 [ "$(ev .extra.call)" = verdict-read/headbound ] && [[ "$(ev .extra.call_s)" =~ ^[0-9]+$ ]] && ok "D1 extra call and call_s" || bad "D1 extra: $(ev .extra)"
 grep -Eq '^o/r#81 WORKER_DEADLINE: .*\| step: verdict-read \([0-9]+s\) .*\| call: verdict-read/headbound \([0-9]+s\) \| calls: ' "$c/log" \
   && ok "D2 the WORKER_DEADLINE line names the call" || bad "D2 log: $(cat "$c/log")"
-pgrep -f '30[.]80201' >/dev/null 2>&1 && sleep 6   # determinism: ok the killer's KILL pass is 5 s after its TERM
+_d1_stub_gone() { ! pgrep -f '30[.]80201' >/dev/null 2>&1; }   # the D1 hung stub is reaped
+wait_for 8 _d1_stub_gone || true   # determinism: ok the killer's KILL pass is 5 s after its TERM
 
 # ---- P0/P1 the WHOLE conductor tick -------------------------------------------------------------
 # The K1 fixture of tests/conductor-machine-lands-nothing.bh-6495-test.sh: one
@@ -305,7 +307,7 @@ cat > "$KB/curl" <<EOF
 URL="\${!#}"
 case "\$URL" in
   */api/lead-protected-paths*) "$KB/lpp-answer" GET "\$URL"; exit 0 ;;
-  */api/verdict\?*) [ -e "$KT/hang" ] && sleep 30.80209   # determinism: ok the stub IS the hung ledger read
+  */api/verdict\?*) [ -e "$KT/hang" ] && "$WF_HOLD" 30.80209   # determinism: ok the stub IS the hung ledger read
                     printf '{"error":"not found"}\n404\n' ;;
   */api/verdicts\?*) printf '{"standing":null}\n200\n' ;;
   */api/settings/lead_pr_authors) printf '{"setting":{"key":"lead_pr_authors","value":"lead-fixture-bot"}}\n200\n' ;;

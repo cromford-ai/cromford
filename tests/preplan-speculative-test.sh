@@ -161,7 +161,7 @@ unset PREPLAN_RELAY_DIR
 preplan_held "$T/locks/nope.lock" && bad "a missing lock file is not held" || ok
 : > "$T/locks/preplan-proj-AB-1.lock"
 preplan_held "$T/locks/preplan-proj-AB-1.lock" && bad "a free lock must not read as held" || ok
-flock "$T/locks/preplan-proj-AB-1.lock" sleep 4 & HOLDER=$!
+flock "$T/locks/preplan-proj-AB-1.lock" "$WF_HOLD" 4 & HOLDER=$!
 wait_holder "$HOLDER"
 preplan_held "$T/locks/preplan-proj-AB-1.lock" && ok || bad "a HELD lock must read as held"
 kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null
@@ -356,7 +356,7 @@ N=$(grep -c . "$T/launched.txt")
 
 # a pre-plan already in flight eats a slot
 : > "$T/launched.txt"; : > "$T/locks/preplan-proj-AB-20.lock"
-flock "$T/locks/preplan-proj-AB-20.lock" sleep 4 & HOLDER=$!
+flock "$T/locks/preplan-proj-AB-20.lock" "$WF_HOLD" 4 & HOLDER=$!
 wait_holder "$HOLDER"
 PREPLAN_PARALLEL=2 "$T/bin/preplan-tick.sh"; wait_for 10 nl_ge 1; sleep 0.5   # extra-launch window
 [ "$(grep -c . "$T/launched.txt")" = 1 ] && ok \
@@ -370,7 +370,7 @@ rm -f "$T/locks/preplan-proj-AB-20.lock"
 
 # a key whose build-key flock is held is already building — never pre-planned
 : > "$T/launched.txt"; : > "$T/locks/build-key-proj-AB-20.lock"
-flock "$T/locks/build-key-proj-AB-20.lock" sleep 4 & HOLDER=$!
+flock "$T/locks/build-key-proj-AB-20.lock" "$WF_HOLD" 4 & HOLDER=$!
 wait_holder "$HOLDER"
 PREPLAN_PARALLEL=1 "$T/bin/preplan-tick.sh"; wait_for 10 nl_ge 1; sleep 0.5   # extra-launch window
 [ "$(cut -d' ' -f3 "$T/launched.txt")" = "AB-21" ] && ok \

@@ -194,7 +194,7 @@ sys.exit(0 if n==[571,572] else 1)" && ok || bad "C4 a ticket left in scope is o
 # A shard of another project on the same box, or an old shard of this project,
 # does not use up the number: 2 new shards still start.
 reset "RUN board-changed" "$DIFF6"
-( exec 9>"$H/locks/triage-key-otherproject-999.lock"; flock 9; exec sleep 8 ) &
+( exec 9>"$H/locks/triage-key-otherproject-999.lock"; flock 9; wf_hold 8 ) &
 HOLDER=$!
 wait_holder "$HOLDER"
 STUB_SLEEP=3 TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_SHARD_CONCURRENCY=2
@@ -261,7 +261,7 @@ kill -9 "$HP" 2>/dev/null
 
 # ---------- O. one shard per ticket -------------------------------------------
 reset "RUN board-changed" "$DIFF6"
-( exec 9>"$H/locks/triage-key-$P-572.lock"; flock 9; exec sleep 8 ) &
+( exec 9>"$H/locks/triage-key-$P-572.lock"; flock 9; wf_hold 8 ) &
 HOLDER=$!
 wait_holder "$HOLDER"
 OV_SLEEP=1 TRIAGE_SHARD_MEM_MB=0 run

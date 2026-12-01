@@ -144,7 +144,8 @@ sweep and the disk alert cover them meanwhile.
 | `TESTHOST_PORT` | `10022` | the local port `flyctl proxy` binds |
 | `TESTHOST_KEY` | `$HOME/.fly/testhost-key` | the ssh key and its `-cert.pub` |
 | `TESTHOST_ORG` | `board-builders` | the org that issues the certificate |
-| `TESTHOST_TARGET` | unset (Fly picks) | one machine's 6PN address, passed to `flyctl proxy` as its remote host, when the app runs several and a port should pin one |
+| `TESTHOST_TARGET` | unset (Fly picks) | one machine's 6PN address, passed to `flyctl proxy` as its remote host, when the app runs several and a port should pin one. A pin: no machine fallback (BH-10104) |
+| `TESTHOST_MACHINE` | unset | one machine id. fly-ssh: `--machine <id>` on every call (BH-8725). openssh: the proxy target `<id>.vm.<app>.internal` (BH-10104). A pin: no machine fallback |
 | `REMOTE_GATE_BASE` | `main` | the branch CI diffs against; `origin/<it>` goes up with the tree |
 | `REMOTE_GATE_P` | `12` | suites in parallel (`-P`) |
 | `REMOTE_GATE_TAIL` | `80` | log lines per suite (`--tail`) |
@@ -169,6 +170,11 @@ reaches the host.
 | `REMOTE_GATE_SWEEP_MIN` | `30` | age in minutes before the sweep may remove litter (was a hardcoded 360). The gate also floors it **in code** at the suite cap plus a fifth (`REMOTE_GATE_SUITE_TIMEOUT` 1500 s → 30), because a caller's env bypasses the registry clamp |
 | `REMOTE_GATE_LOCK_WAIT_S` | `30` | how long the prep and the run-dir mkdir wait for `/srv/tmp.mount.lock`; past it the prep warns and does not mount, so a wedged holder cannot stall every gate on the host |
 | `REMOTE_GATE_CERT_ISSUE_TIMEOUT_S` | `60` | seconds `flyctl ssh issue` may run when the gate reissues its cert (TERM past it, KILL 5 s later); resolved and used on the gate's own machine, not the host (BH-1836) |
+| `REMOTE_GATE_MACHINE_FALLBACK` | `1` | 1: an unpinned run whose machine is short moves to another started machine with room; 0: today's single-machine exit 125. Any other value is exit 125 (BH-10104) |
+| `REMOTE_GATE_MACHINE_LIST_TIMEOUT_S` | `20` | the bound on the one `flyctl machine list -a <app> --json` call of a run (BH-10104) |
+| `REMOTE_GATE_PROXY_PORT_SCAN` | `20` | how many ports above `TESTHOST_PORT` an openssh run tries for a proxy of its own (BH-10104) |
+
+These three are fragments in `catalog/lanes.d/_lib.remote-gate.knobs.d/`.
 
 And one on the tick (lane `testhost-tick`, `bin/harness-ctl.sh set testhost-tick …`):
 
@@ -295,9 +301,10 @@ The key needs its cert beside it. Get one with
 raw `flyctl ssh issue`. The gate also reissues on its own when the cert is close
 to expiry.
 
-Leave `TESTHOST_TARGET` unset to let Fly pick a machine. What the wrapper did that
-the gate does not: choose the least-loaded of its four ports on its own. Pin a
-port per caller instead. The gate's other differences are deliberate: exit 125
+Leave `TESTHOST_TARGET` unset to let Fly pick a machine. An unpinned run that
+finds its machine short moves to the started machine with the fewest runs and
+room (BH-10104, below). A pinned run stays on its machine, through a proxy of
+its own when the one on its port goes elsewhere. The gate's other differences are deliberate: exit 125
 for a run that could not happen (the wrapper said 2), runs under `/srv/tmp/runs`
 (a tmpfs once the prep has mounted it), host-side cleanup, and the git context
 above, which the wrapper never sent.
@@ -456,6 +463,69 @@ A could-not-run selection gate carries the runner's reason in `gate.txt`:
 same why. A pool build's record carries `gate.txt` and `gate-run.tail.txt` (the
 last `SELECTION_GATE_RUN_TAIL_LINES`, 40, lines of run.txt, token lines
 dropped) to the hub's `builds/pool-<project>-<KEY>-<ts>/`.
+
+### Another machine when this one is full, and a pin that holds (BH-10104)
+
+The app runs several machines. Before BH-10104, an unpinned run landed where Fly
+sent it, and when `rg_room` found that machine short after its sweep, the run
+was exit 125 with "Retry on another machine (TESTHOST_TARGET)" while other
+machines sat idle. Now:
+
+1. An unpinned run (`TESTHOST_MACHINE` unset, `TESTHOST_TARGET` empty) with
+   `REMOTE_GATE_MACHINE_FALLBACK=1` bakes a mark into its job. A short
+   `rg_room` prints its usual lines, then one marker line
+   `<mark> <hostname> <free MB> <need MB>` on stdout. The client takes that line
+   out of the stream on both transports.
+2. The client reads the machine list once (`flyctl machine list -a <app>
+   --json`, bounded by `REMOTE_GATE_MACHINE_LIST_TIMEOUT_S`, parsed with `jq`).
+   On fly-ssh it uses the route's own token with `FLY_ACCESS_TOKEN` unset, the
+   same as every fly-ssh call. The pool's app-scoped SSH token has app read, so
+   the pool route needs no new credential and `pool-testhost-route.sh` does not
+   change.
+3. Each other STARTED machine gets one small probe job: the sweep, then
+   `ROOM <host> <free MB of /srv/tmp> <runs under /srv/tmp/runs>`. On openssh
+   the probe goes through a proxy this run starts to the machine's
+   `private_ip`.
+4. The candidates (free >= need) go in a total order: fewest runs, then most
+   free MB, then the lower id. One line names the move:
+   `remote-gate: test-host machine <A> has <n> MB free, need <n>; this run moves
+   to <B> (<n> MB free, <n> runs); refused: <A> <n> MB[, …]`. The run then does
+   the prep, the run dir, the upload and the job on B, with the same run id.
+5. A moved run that comes back short (another run took the room) tries the next
+   candidate. At most one attempt per machine.
+6. No machine with room: exit 125 and ONE last line, `remote-gate: RUNNER
+   FAILURE — no test-host machine has room for this run, need <n> MB: <A> <n> MB,
+   <B> <n> MB, …; this says nothing about the branch; nothing ran`. A machine
+   that gave no probe answer is `? MB`. The selection gate's could-not-run
+   reason is this line.
+7. A list that cannot be read (a flyctl error, the bound, no `jq`, not a JSON
+   list): exit 125 and one line that says so. No probe runs. The app has no
+   other started machine: the same, one line.
+
+A 125 with no marker (a failed copy, a compose failure, a command's own 125) is
+never a reason to move. A pinned run, or the knob at 0, bakes an empty mark: its
+output is today's, with "Retry on another machine (TESTHOST_TARGET)".
+
+Every run's prep now prints `remote-gate: reached test-host machine <hostname>`
+on stderr as its first line, once per attempt. `--image-id` runs no prep and
+prints no such line: its one `IMAGE` line is its whole output.
+
+**A pinned openssh run reaches its machine.** A proxy already listening on
+`TESTHOST_PORT` goes where it first went. A run pinned by `TESTHOST_MACHINE`
+(target `<id>.vm.<app>.internal`) or `TESTHOST_TARGET` (an address, mapped to an
+id through the machine list) asks that proxy for `hostname` once. The pinned id:
+the proxy is reused. Another id, no answer, or an address the list cannot map:
+the run starts its own proxy on the first closed port in
+`TESTHOST_PORT+1 .. +REMOTE_GATE_PROXY_PORT_SCAN`, with one line,
+`remote-gate: the proxy on port <old> goes to <id or "an unread machine">, not
+the pinned <pin>; this run uses its own proxy on port <P>`. No closed port is
+exit 125 with one line. At EXIT the run stops only the proxies it started, each
+only while `ps` still shows it as `flyctl proxy <P>:22`. A proxy it found
+listening is never signalled. The shared proxy a run starts on a closed
+`TESTHOST_PORT` stays up for reuse, as before.
+
+Tests: `tests/remote-gate-machine-fallback.bh-10104-test.sh`,
+`tests/remote-gate-proxy-pin.bh-10104-test.sh`.
 
 ### The host run matches CI: compose, and host notes (BH-8725)
 

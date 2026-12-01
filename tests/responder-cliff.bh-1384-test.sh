@@ -100,6 +100,12 @@ while [ "$n" -lt "${STUB_ENTRIES:-10}" ]; do
   printf '{"type":"assistant","uuid":"u-%s","timestamp":"2026-09-17T18:00:00Z","message":{"id":"msg_%s","model":"%s","usage":{"input_tokens":5000,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}\n' "$n" "$n" "$mdl" >> "$PROJ/$sid.jsonl"
   sleep 0.2
 done
+# BH-11048: hold the last transcript state for STUB_LINGER_S seconds (default 0).
+# The meter's first read can come seconds late on a loaded runner, and a row
+# that expects a stop needs the session still running when that read comes.
+# Short sleeps, so a TERM from the meter ends this script at once.
+i=0
+while [ "$i" -lt $(( ${STUB_LINGER_S:-0} * 5 )) ]; do sleep 0.2; i=$((i+1)); done
 printf '{"result":"CLEAN DONE","usage":{"input_tokens":50,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"session_id":"%s","total_cost_usd":0.01}\n' "$sid"
 EOF
 chmod +x "$T/fakebin/claude"
@@ -150,7 +156,7 @@ child_alive() {
 # 60 entries = 300,000 tokens: the ceiling has to be crossed with the session
 # still running, not on its last transcript line, or the assertion would be
 # about the meter's poll interval rather than about the ceiling.
-RC1=$(run_call "$T/out.a1" testproj cliff-fixture-1 STUB_ENTRIES=60 \
+RC1=$(run_call "$T/out.a1" testproj cliff-fixture-1 STUB_ENTRIES=60 STUB_LINGER_S=60 \
         CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=10000)
 [ "$RC1" != 0 ] \
   && ok || bad "A1: a session stopped at the cliff ceiling reported rc=0"
@@ -203,7 +209,7 @@ RC2=$(run_call "$T/out.a2" testproj nocliff-fixture STUB_ENTRIES=10 \
 
 # --- A3: a margin larger than the cliff floors at 1000 and SAYS so -----------
 : > "$T/logs/failovers.log"
-RC3=$(run_call "$T/out.a3" testproj cliff-fixture-1 STUB_ENTRIES=40 \
+RC3=$(run_call "$T/out.a3" testproj cliff-fixture-1 STUB_ENTRIES=40 STUB_LINGER_S=60 \
         CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=250000)
 [ "$RC3" != 0 ] \
   && ok || bad "A3: the floored ceiling never fired (rc=$RC3)"
@@ -217,7 +223,7 @@ FL3=$(grep -i 'floor' "$T/logs/failovers.log" 2>/dev/null | head -1)
 
 # --- A4: the lane cap already below the cliff wins, and is labelled as such --
 : > "$T/logs/ALERTS.log"
-RC4=$(run_call "$T/out.a4" caplow cliff-fixture-1 STUB_ENTRIES=40 \
+RC4=$(run_call "$T/out.a4" caplow cliff-fixture-1 STUB_ENTRIES=40 STUB_LINGER_S=60 \
         CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=10000)
 [ "$RC4" != 0 ] \
   && ok || bad "A4: the lane cap never fired (rc=$RC4)"
@@ -249,7 +255,7 @@ grep -q 'claude-opus-5' "$T/models-called" 2>/dev/null \
 
 # --- A7: the ceiling knobs never leak into the session this call starts ------
 : > "$T/logs/ALERTS.log"
-RC7=$(run_call "$T/out.a7" testproj cliff-fixture-1 STUB_ENTRIES=40 \
+RC7=$(run_call "$T/out.a7" testproj cliff-fixture-1 STUB_ENTRIES=40 STUB_LINGER_S=60 \
         CONTEXT_KILL_TOKENS=150000 CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=10000)
 [ "$(cat "$T/envsink" 2>/dev/null)" = "unset unset unset" ] \
   && ok || bad "A7: the child inherited the ceiling variables ('$(cat "$T/envsink" 2>/dev/null)') — every build it launches would be bounded by this lane's ceiling"
@@ -259,18 +265,22 @@ grep -q 'ceiling=150000' "$T/out.a7.ctxkill" 2>/dev/null \
   && ok || bad "A7: CONTEXT_KILL_TOKENS is the operator's own number — the cliff must not relabel it"
 
 # --- A10: the adversarial negatives -------------------------------------------
-# Each runs a 50,000-token session with a margin of 190,000. If the cliff were
-# applied the ceiling would be 10,000 and the session would die; a survivor is
-# the proof that the cliff was NOT applied. The positive control comes first,
-# so a fixture that simply cannot kill anything cannot make the row pass.
+# Each runs a 50,000-token session, held for A10_LINGER_S seconds, with a margin
+# of 190,000. The control and every negative share this one session shape: a
+# meter too slow to act inside it fails the control, it does not pass a negative.
+# If the cliff were applied the ceiling would be 10,000 and the session would
+# die; a survivor is the proof that the cliff was NOT applied. The positive
+# control comes first, so a fixture that simply cannot kill anything cannot make
+# the row pass.
+A10_LINGER_S=10  # test fixture timing (BH-11048), not a product limit
 neg() { # neg <name> <project> <model> [env...]
   local name="$1" proj="$2" mdl="$3"; shift 3
-  local rc; rc=$(run_call "$T/out.n" "$proj" "$mdl" STUB_ENTRIES=10 \
+  local rc; rc=$(run_call "$T/out.n" "$proj" "$mdl" STUB_ENTRIES=10 STUB_LINGER_S=$A10_LINGER_S \
     CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=190000 "$@")
   if [ "$rc" = 0 ] && [ ! -f "$T/out.n.ctxkill" ] && [ ! -f "$T/out.n.cliffcap" ]; then ok
   else bad "A10 $name: the ceiling was lowered by a cliff that must not apply (rc=$rc, ctxkill=$(cat "$T/out.n.ctxkill" 2>/dev/null), cliffcap=$(cat "$T/out.n.cliffcap" 2>/dev/null))"; fi
 }
-RCP=$(run_call "$T/out.n0" testproj cliff-fixture-1 STUB_ENTRIES=10 \
+RCP=$(run_call "$T/out.n0" testproj cliff-fixture-1 STUB_ENTRIES=10 STUB_LINGER_S=$A10_LINGER_S \
         CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=190000)
 { [ "$RCP" != 0 ] && [ -f "$T/out.n0.ctxkill" ]; } \
   && ok || bad "A10 control: a real cliff did NOT stop a 50K session at a 10,000 ceiling (rc=$RCP) — every negative below is vacuous"
@@ -283,17 +293,17 @@ neg "(c)6a CONTEXT_KILL_CLIFF=0"  testproj cliff-fixture-1 CONTEXT_KILL_CLIFF=0
 neg "(c)6b CONTEXT_KILL_CLIFF=yes" testproj cliff-fixture-1 CONTEXT_KILL_CLIFF=yes
 neg "(c)9 lane with no ceiling"  freeproj cliff-fixture-1
 # (c)6c — the variable unset entirely
-RCU=$(run_call "$T/out.n6c" testproj cliff-fixture-1 STUB_ENTRIES=10 CONTEXT_KILL_CLIFF_MARGIN=190000)
+RCU=$(run_call "$T/out.n6c" testproj cliff-fixture-1 STUB_ENTRIES=10 STUB_LINGER_S=$A10_LINGER_S CONTEXT_KILL_CLIFF_MARGIN=190000)
 { [ "$RCU" = 0 ] && [ ! -f "$T/out.n6c.ctxkill" ] && [ ! -f "$T/out.n6c.cliffcap" ]; } \
   && ok || bad "A10 (c)6c: the cliff applied with CONTEXT_KILL_CLIFF unset (rc=$RCU)"
 # (c)7 — the kill switches, with the cliff configured and a 200K session
 touch "$T/flags/context-kill-off"
-RCF=$(run_call "$T/out.n7" testproj cliff-fixture-1 STUB_ENTRIES=40 \
+RCF=$(run_call "$T/out.n7" testproj cliff-fixture-1 STUB_ENTRIES=40 STUB_LINGER_S=$A10_LINGER_S \
         CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=10000)
 { [ "$RCF" = 0 ] && [ ! -f "$T/out.n7.ctxkill" ] && [ ! -f "$T/out.n7.cliffcap" ]; } \
   && ok || bad "A10 (c)7a: flags/context-kill-off did not stop the cliff path (rc=$RCF)"
 rm -f "$T/flags/context-kill-off"
-RCO=$(run_call "$T/out.n7b" testproj cliff-fixture-1 STUB_ENTRIES=40 \
+RCO=$(run_call "$T/out.n7b" testproj cliff-fixture-1 STUB_ENTRIES=40 STUB_LINGER_S=$A10_LINGER_S \
         CONTEXT_KILL=0 CONTEXT_KILL_CLIFF=1 CONTEXT_KILL_CLIFF_MARGIN=10000)
 { [ "$RCO" = 0 ] && [ ! -f "$T/out.n7b.ctxkill" ] && [ ! -f "$T/out.n7b.cliffcap" ]; } \
   && ok || bad "A10 (c)7b: CONTEXT_KILL=0 did not stop the cliff path (rc=$RCO)"

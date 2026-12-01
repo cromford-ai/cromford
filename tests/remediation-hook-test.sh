@@ -14,6 +14,7 @@
 # Run from anywhere: tests/remediation-hook-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRC="$DIR/bin/beat.sh"
 mkdir -p "$T/bin/remediations" "$T/logs" "$T/state" "$T/flags" "$T/env" "$T/fakebin"
@@ -113,7 +114,7 @@ quarantined 'noexec:1' && ok || bad "a non-executable handler file suppressed th
 
 # ---------- 6. a hanging handler still emits (real SIGTERM at the bound) -----
 reset
-handler slow 'sleep 30; exit 0'   # determinism: ok the hang IS the fixture — beat.sh's timeout must kill it
+handler slow '"$WF_HOLD" 30; exit 0'   # determinism: ok the hang IS the fixture — beat.sh's timeout must kill it
 fire "$(payload 'slow:s1')"
 quarantined 'slow:s1' && ok || bad "a handler that ran past the timeout suppressed the alert"
 logged 'slow:s1' 'FAILOPEN-timeout' && ok || bad "timeout not logged as FAILOPEN-timeout: $(cat "$RLOG")"

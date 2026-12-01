@@ -23,6 +23,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/agent-cmd-limit.bh-9779-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 unset AGENT_CMD_LIMIT_S AGENT_CMD_TAIL_LINES AGENT_CMD_KILL_GRACE_S CLAUDE_CODE_SHELL_PREFIX
 PASS=0; FAIL=0
@@ -64,7 +65,7 @@ AGENT_CMD_LIMIT_S=5 "$W" "printf '{\"a\":1}'" > "$T/l4.out"
 [ "$(AGENT_CMD_LIMIT_S=5 "$W" bash -c 'echo multi')" = multi ] && ok || bad "L5 the multi-argument form"
 
 # ── L6 ───────────────────────────────────────────────────────────────────────
-O6=$(AGENT_CMD_LIMIT_S=2 AGENT_CMD_TAIL_LINES=5 AGENT_CMD_KILL_GRACE_S=2 "$W" 'seq 1 100; sleep 30' 2>&1)
+O6=$(AGENT_CMD_LIMIT_S=2 AGENT_CMD_TAIL_LINES=5 AGENT_CMD_KILL_GRACE_S=2 "$W" 'seq 1 100; "$WF_HOLD" 30' 2>&1)
 [ "$(sed -n '/^--- agent-cmd-limit: last 5 lines/,/^agent-cmd-limit: this command/p' <<<"$O6" | sed '1d;$d' | tr '\n' ' ')" = '96 97 98 99 100 ' ] && ok \
   || bad "L6 the last 5 lines after the header: $(tail -8 <<<"$O6")"
 

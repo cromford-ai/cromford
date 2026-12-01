@@ -44,6 +44,7 @@
 # Run from anywhere: tests/gh-budget-rest-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1625: the lane under test reads every verdict through bin/lib/verdict-parse.sh,
 # which this suite's scratch harness / extracted block does not carry by itself.
@@ -431,7 +432,7 @@ held() { # held <lockfile> -> rc 0 when SOMETHING ELSE holds it
 # hold the lock here, then this machine cannot show the trap at all and every
 # assertion below would pass vacuously.
 ( exec 9>"$E/control.lock"; flock -n 9 || exit 1
-  setsid sleep 40 >/dev/null 2>&1 & echo $! > "$E/control.pid" ) 2>/dev/null
+  setsid "$WF_HOLD" 40 >/dev/null 2>&1 & echo $! > "$E/control.pid" ) 2>/dev/null
 CTLPID=$(cat "$E/control.pid" 2>/dev/null); SLEEPERS="$SLEEPERS $CTLPID"
 kill -0 "$CTLPID" 2>/dev/null && held "$E/control.lock" \
   && ok || bad "E: the leaky control did NOT hold the lock — this box cannot demonstrate the fd-inheritance trap, so nothing below is evidence"
@@ -462,7 +463,7 @@ printf '#!/bin/bash\nprintf "{}\\n404\\n"\n' > "$EH/fakebin/curl"; chmod +x "$EH
 cat > "$EH/bin/agent-call.sh" <<EOF
 #!/bin/bash
 touch "$E/AGENT_CALLED"
-setsid sleep 40 >/dev/null 2>&1 &
+setsid "$WF_HOLD" 40 >/dev/null 2>&1 &
 echo \$! > "$E/tick-child.pid"
 exit 0
 EOF
@@ -486,7 +487,7 @@ chmod +x "$EH/bin/triage-contract.sh"
 cat > "$EH/bin/agent-call.sh" <<EOF
 #!/bin/bash
 touch "$E/SHARD_CALLED"
-setsid sleep 40 >/dev/null 2>&1 &
+setsid "$WF_HOLD" 40 >/dev/null 2>&1 &
 echo \$! > "$E/shard-child.pid"
 exit 0
 EOF

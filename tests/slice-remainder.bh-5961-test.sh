@@ -17,6 +17,7 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/slice-remainder.bh-5961-test.sh   exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 export GH_CLI_REST_ADAPTER="$DIR/tests/lib/gh-cli-rest-adapter.sh"
 # shellcheck source=tests/lib/gh-rest-fx.sh
@@ -366,7 +367,7 @@ W=$(ics); RC=$?
 
 # S5: another lane holds the record lock
 reset; routes; cp "$P/p2.md" "$REC/plan.md"; mkdir -p "$REC/slice-remainder"
-( flock -x 9; : > "$T/locked"; sleep 5 ) 9>"$REC/slice-remainder/.lock" &
+( flock -x 9; : > "$T/locked"; wf_hold 5 ) 9>"$REC/slice-remainder/.lock" &
 LP=$!
 for _ in $(seq 1 50); do [ -e "$T/locked" ] && break; sleep 0.1; done
 W=$(ics); RC=$?

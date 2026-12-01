@@ -27,9 +27,11 @@
 //   read (0 = no row). Every statement runs only while the stored rev is
 //   still base_rev, so a webhook that landed during the read wins and nothing
 //   is written (applied:false). Applied: the comments are upserted (seen_at
-//   moves), a stored comment not in the list is marked deleted, the issue
-//   fields are replaced, backfill_at = now, stale_at cleared when the read is
-//   not older than it, rev + 1. A fourth statement reads the row back. 200 {applied, rev}.
+//   moves; a stored comment is replaced only by one that is not older,
+//   BH-11129), a stored comment not in the list is marked deleted, the issue
+//   fields are replaced when the read is not older than the record,
+//   backfill_at = now, stale_at cleared when the read is not older than it,
+//   rev + 1. A fourth statement reads the row back. 200 {applied, rev}.
 //
 // POST /api/issue-record-syncs/claim  {repo}
 //   The per-repo list backstop is due when the last complete sync and the last
@@ -45,7 +47,10 @@
 //   One list read (`issues?state=all&since=&sort=updated&direction=asc`).
 //   Each item updates an EXISTING record only, when GitHub's updated_at is
 //   newer than the record's: the issue fields, gh_updated_at, stale_at (the
-//   comments may have changed), rev + 1. complete: synced_at = started (the
+//   comments may have changed), rev + 1. An item whose change the record
+//   already holds (its `comments` count equals the stored count and its
+//   updated_at is not past the newest stored comment) sets no stale_at and
+//   clears one at or before its time (BH-11129). complete: synced_at = started (the
 //   claim time). Incomplete: the mark moves, synced_at does not. 200
 //   {written, synced_at, mark}.
 import { d1Guarded, json } from "../lib/http.js";
@@ -207,7 +212,15 @@ export const PUT_COMMENTS_SQL = `INSERT INTO issue_comments
     ON CONFLICT(repo, comment_id) DO UPDATE SET
       number = excluded.number, author = excluded.author, author_type = excluded.author_type,
       gh_created_at = excluded.gh_created_at, gh_updated_at = excluded.gh_updated_at, body = excluded.body,
-      truncated = excluded.truncated, deleted = 0, seen_at = excluded.seen_at`;
+      truncated = excluded.truncated, deleted = 0, seen_at = excluded.seen_at
+    WHERE issue_comments.gh_updated_at IS NULL OR issue_comments.gh_updated_at <= excluded.gh_updated_at`;
+// BH-11129: NEVER OLDER. A reader's GitHub answer can be older than the record:
+// the gh PATH shim (bin/lib/gh-cache.sh) replays a list it fetched before an
+// edit when no wake dropped it (the harness's own edits are self-echo
+// deliveries, which write no wake). So the PUT writes a stored comment only
+// when the answer's updated_at is not older (the same time: the answer's body),
+// and the issue fields only when the answer's updated_at is not older than the
+// record's (ISSUE_FIELD below). An older answer still counts as a full read.
 // Binds: ?1 repo ?2 number ?3 the listed comment ids (JSON) ?4 now ?5 base_rev.
 export const PUT_ABSENT_SQL = `UPDATE issue_comments SET deleted = 1, seen_at = ?4
     WHERE repo = ?1 AND number = ?2 AND deleted = 0
@@ -215,12 +228,13 @@ export const PUT_ABSENT_SQL = `UPDATE issue_comments SET deleted = 1, seen_at = 
 // Binds: ?1 repo ?2 number ?3 is_pr ?4 state ?5 title ?6 body ?7 labels
 // ?8 gh_updated_at ?9 truncated ?10 now ?11 base_rev. Runs LAST: it is the
 // statement that moves rev, so the guard of the statements above still saw base.
+const ISSUE_FIELD = (c) => `${c} = CASE WHEN excluded.gh_updated_at >= coalesce(issue_records.gh_updated_at, '')
+                      THEN excluded.${c} ELSE issue_records.${c} END`;
 export const PUT_ISSUE_SQL = `INSERT INTO issue_records
       (repo, number, is_pr, state, title, body, labels, gh_updated_at, truncated, backfill_at, created_at, refreshed_at)
     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10 WHERE ${REV_GUARD(11)}
     ON CONFLICT(repo, number) DO UPDATE SET
-      is_pr = excluded.is_pr, state = excluded.state, title = excluded.title, body = excluded.body,
-      labels = excluded.labels, truncated = excluded.truncated,
+      ${["is_pr", "state", "title", "body", "labels", "truncated"].map(ISSUE_FIELD).join(",\n      ")},
       gh_updated_at = max(coalesce(issue_records.gh_updated_at, ''), excluded.gh_updated_at),
       stale_at = CASE WHEN issue_records.stale_at IS NOT NULL AND issue_records.stale_at > excluded.gh_updated_at
                       THEN issue_records.stale_at END,
@@ -241,12 +255,33 @@ export const CLAIM_SQL = `INSERT INTO issue_record_syncs (repo, claim_at) VALUES
       AND (issue_record_syncs.claim_at IS NULL OR issue_record_syncs.claim_at <= ?3)
     RETURNING mark`;
 // One listed item. Binds: ?1 repo ?2 number ?3 is_pr ?4 state ?5 title ?6 body
-// ?7 labels ?8 gh_updated_at ?9 truncated ?10 now. Existing rows only, GitHub's
-// updated_at newer than the record's.
+// ?7 labels ?8 gh_updated_at ?9 truncated ?10 now ?11 the item's comment count
+// (or NULL). Existing rows only. GitHub's updated_at newer than the record's:
+// the issue fields and gh_updated_at move, and stale_at is set (a change no
+// webhook brought) UNLESS the record already HOLDS it (BH-11129).
+//
+// HELD (BH-11129). An issue_comment delivery carries the issue's updated_at
+// from BEFORE the comment change, so the comment is stored while the record's
+// gh_updated_at stays behind GitHub's. The change is held when GitHub's time is
+// not past the newest stored comment and the item's comment count equals the
+// stored count: then no stale_at is set, and a stale_at at or before GitHub's
+// time is cleared (also when the item is not newer), so the next read is a hit.
+// A lost comment (another count), an item with no count, or a change after
+// the newest stored comment stays stale. Two counts, one SEARCH each on
+// idx_issue_comments_thread, once per item.
+const SYNC_NEWER = "(gh_updated_at IS NULL OR gh_updated_at < ?8)";
+const SYNC_HELD = `(?11 IS NOT NULL
+      AND ?8 <= coalesce((SELECT max(gh_updated_at) FROM issue_comments WHERE repo = ?1 AND number = ?2 AND deleted = 0), '')
+      AND ?11 = (SELECT COUNT(*) FROM issue_comments WHERE repo = ?1 AND number = ?2 AND deleted = 0))`;
+const SYNC_FIELD = (c, b) => `${c} = CASE WHEN ${SYNC_NEWER} THEN ${b} ELSE ${c} END`;
 export const SYNC_ITEM_SQL = `UPDATE issue_records SET
-      is_pr = ?3, state = ?4, title = ?5, body = ?6, labels = ?7, truncated = ?9,
-      gh_updated_at = ?8, stale_at = max(coalesce(stale_at, ''), ?8), rev = rev + 1, refreshed_at = ?10
-    WHERE repo = ?1 AND number = ?2 AND (gh_updated_at IS NULL OR gh_updated_at < ?8)`;
+      ${[["is_pr", "?3"], ["state", "?4"], ["title", "?5"], ["body", "?6"], ["labels", "?7"], ["truncated", "?9"], ["gh_updated_at", "?8"]]
+        .map(([c, b]) => SYNC_FIELD(c, b)).join(", ")},
+      stale_at = CASE WHEN ${SYNC_HELD} THEN (CASE WHEN stale_at > ?8 THEN stale_at END)
+                      WHEN ${SYNC_NEWER} THEN max(coalesce(stale_at, ''), ?8) ELSE stale_at END,
+      rev = rev + 1, refreshed_at = ?10
+    WHERE repo = ?1 AND number = ?2
+      AND (${SYNC_NEWER} OR (stale_at IS NOT NULL AND stale_at <= ?8 AND ${SYNC_HELD}))`;
 // Binds: ?1 repo ?2 mark or NULL ?3 synced_at or NULL ?4 rows.
 export const SYNC_STAMP_SQL = `INSERT INTO issue_record_syncs (repo, mark, synced_at, rows) VALUES (?1, ?2, ?3, ?4)
     ON CONFLICT(repo) DO UPDATE SET
@@ -362,7 +397,8 @@ async function writeSync({ env, t, body }) {
     const num = isObj(it) ? posInt(it.number) : null;
     const f = num === null ? null : issueFieldsOf(it, k.bodyMax);
     if (!f) return bad("items");
-    stmts.push(env.DB.prepare(SYNC_ITEM_SQL).bind(repo, num, f.is_pr, f.state, f.title, f.body, f.labels, f.gh_updated_at, f.truncated, t));
+    const cn = Number.isSafeInteger(it.comments) && it.comments >= 0 ? it.comments : null;
+    stmts.push(env.DB.prepare(SYNC_ITEM_SQL).bind(repo, num, f.is_pr, f.state, f.title, f.body, f.labels, f.gh_updated_at, f.truncated, t, cn));
   }
   stmts.push(env.DB.prepare(SYNC_STAMP_SQL).bind(repo, mark, body.complete ? started : null, body.items.length));
   stmts.push(env.DB.prepare(SYNC_GET_SQL).bind(repo));

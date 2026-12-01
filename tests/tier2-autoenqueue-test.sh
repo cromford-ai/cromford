@@ -14,6 +14,7 @@
 # Run from anywhere; exit 0 = all pass.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -739,7 +740,7 @@ if command -v flock >/dev/null 2>&1; then
   at25_reset
   printf '{"check_runs":[{"name":"Mergify Merge Queue","status":"in_progress","conclusion":null,"output":{"title":"In merge queue"},"app":{"slug":"mergify"}}]}' > "$T/c-mgfy-check"
   MLK="$T/h/locks/merge-conductor-mgfy-merge.lock"; mkdir -p "$T/h/locks"
-  ( exec 8>"$MLK"; flock -w 5 8 || exit 1; exec sleep 30 ) >/dev/null 2>&1 &
+  ( exec 8>"$MLK"; flock -w 5 8 || exit 1; wf_hold 30 ) >/dev/null 2>&1 &
   HOLDER=$!
   i=0; while flock -n "$MLK" true 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i+1)); done
   run_tick_env MC_MERGE_BUDGET=1 MC_MERGE_LOCK_WAIT=1 MC_AUTOENQUEUE=0

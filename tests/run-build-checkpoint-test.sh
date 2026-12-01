@@ -163,7 +163,7 @@ cd "\$WT" || exit 9
 . "$T/ckpt.sh"
 CHECKPOINT_EVERY_MIN=9 CKPT_START
 : > "$T/armed"   # BH-6049: the trap is installed; the test TERMs only after this
-sleep 3   # determinism: ok this sleep IS the stage under test — the drive is SIGTERM'd mid-sleep
+"$WF_HOLD" 3   # determinism: ok this sleep IS the stage under test — the drive is SIGTERM'd mid-sleep
 EOF
 HARNESS="$HARNESS" bash "$T/term-drive.sh" >/dev/null 2>&1 &
 DPID=$!

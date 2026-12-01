@@ -32,6 +32,7 @@
 # Run from anywhere: tests/lane-liveness-single-fact-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 # BH-3223: scratch.sh blanks JOBS_URL; this suite's fake curl answers a worker URL.
 export JOBS_URL=https://jobs.invalid
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -231,7 +232,7 @@ beat "$H" 'HB_PID=7 hb_start orphan-lane 300 0 "" ""'
 H=$(new_harness); touch "$H/flags/lane-liveness-db"
 cat > "$H/bin/jobs-client.sh" <<'SLOW'
 #!/bin/bash
-sleep 30  # determinism: ok — the STUB's body, modelling a worker that hangs; the test below waits on the CLOCK it must not have paid, not on this
+"$WF_HOLD" 30  # determinism: ok — the STUB's body, modelling a worker that hangs; the test below waits on the CLOCK it must not have paid, not on this
 SLOW
 chmod +x "$H/bin/jobs-client.sh"
 S=$(date +%s)

@@ -25,6 +25,7 @@
 # Run from anywhere: tests/heartbeat-reaper.bh-638-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # BH-1247: catalog/lanes.json and cron/<box>.cron are GENERATED and not
 # committed. rendered_registry / rendered_cron render this repo's own into $T.
@@ -83,7 +84,7 @@ hbf() { printf '%s/%s.%s.json' "$HBD" "$1" "$2"; }
 # point at, never a delay this suite waits on. `trap - EXIT` first: bash runs an
 # inherited EXIT trap when the child exits, and scratch.sh's would delete the
 # whole scratch tree out from under this file the moment the dead one dies.
-( trap - EXIT; exec sleep 300 ) & LIVE=$!
+( trap - EXIT; wf_hold 300 ) & LIVE=$!
 # The dead one exits on its OWN. Killing a background job is a race with the
 # line above it: a SIGTERM that lands before `trap - EXIT` has run leaves bash
 # executing the inherited trap, and scratch.sh's EXIT trap deletes $T.

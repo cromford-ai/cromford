@@ -449,7 +449,7 @@ grep -q 'PATCH .*/api/jobs/triage-project-5-pr-972-1789433970090 .*orphaned' "$T
 # lock is still working: age alone must not release it.
 rm -f "$T/req.log"; : > "$T/logs/jobs-watchdog.log"; : > "$T/state/jobs-watchdog-alerted.txt"
 sed 's/box-project-5-1/test-box/' "$T/pr-stale.json" > "$T/pr-stale-here.json"
-( exec 5>"$T/locks/triage-key-project-5-pr-972.lock"; flock -n 5 || exit 1; exec sleep 20 ) &
+( exec 5>"$T/locks/triage-key-project-5-pr-972.lock"; flock -n 5 || exit 1; wf_hold 20 ) &
 LOCKPID=$!
 wait_holder "$LOCKPID"
 run_watchdog env STALE_JSON="$T/pr-stale-here.json" JOBS_BOX=test-box

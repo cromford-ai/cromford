@@ -29,6 +29,7 @@
 # Run from anywhere: tests/tmp-sweep.bh-5608-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -152,7 +153,7 @@ run >/dev/null 2>&1
 [ -d "$FX/rv1234" ] && [ "$(field skipped_fresh)" = 1 ] && ok || bad "T2 a 30 min old rv1234 is kept, skipped_fresh=1 ($(summary))"
 
 reset_fx; mkold rv5; mkold mysql.sock.d
-(cd "$FX/rv5" && exec sleep 120) & HOLDERS+=("$!")   # determinism: ok race-sleep the sleep is the background holder's lifetime; the loop below polls /proc for readiness
+(cd "$FX/rv5" && wf_hold 120) & HOLDERS+=("$!")   # determinism: ok race-sleep the sleep is the background holder's lifetime; the loop below polls /proc for readiness
 for _ in $(seq 1 200); do [ "$(readlink "/proc/${HOLDERS[0]}/cwd" 2>/dev/null)" = "$FX/rv5" ] && break; sleep 0.05; done
 [ "$(readlink "/proc/${HOLDERS[0]}/cwd" 2>/dev/null)" = "$FX/rv5" ] && ok || bad "T3 fixture: the holder's cwd must really be rv5"
 run >/dev/null 2>&1

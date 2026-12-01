@@ -20,6 +20,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/self-check-stop.bh-9434-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/gh-rest-stub.bh-10688.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -41,11 +42,8 @@ git -C "$R" init -q -b main
 echo a > "$R/a.txt"; git -C "$R" add -A; git -C "$R" commit -qm M0
 git -C "$R" checkout -qb ticket/bh-1; echo b > "$R/a.txt"; git -C "$R" commit -qam "BH-1 change"
 mkdir -p "$T/fakebin"
-cat > "$T/fakebin/gh" <<'EOF'
-#!/bin/bash
-echo "$*" >> "$CASE_DIR/gh.log"; exit 1
-EOF
-chmod +x "$T/fakebin/gh"
+ghfake_install "$T/fakebin/gh" --log '${CASE_DIR}/gh.log'
+ghfake_route "$T/fakebin/gh" '*' --rc 1
 
 # run_case <name> <psc-mode: pass|refuse|cnr|refuse-edit> [VAR=value ...]
 run_case() {

@@ -265,7 +265,7 @@ cc=$(grep -n '^call ' "$H/order.log" | head -1 | cut -d: -f1)
 grep -q '^put repro_gate_claim .* released$' "$H/order.log" && ok || bad "M2: the claim was not released after the call"
 if command -v flock >/dev/null 2>&1; then
   H=$(mkh m2l); B="$T/m2l"; K=$(lkey "$H" "$TH"); KH=$(printf '%s' "$K" | sha256sum | cut -c1-16)
-  ( exec 9>"$H/locks/repro-drive-$KH.lock"; flock -n 9; exec sleep 5 ) & LP=$!
+  ( exec 9>"$H/locks/repro-drive-$KH.lock"; flock -n 9; wf_hold 5 ) & LP=$!
   wait_holder "$LP"
   THREAD_JSON="$TH" run "$H" "$B"
   kill "$LP" 2>/dev/null; wait "$LP" 2>/dev/null

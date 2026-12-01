@@ -38,6 +38,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/staff-outcomes-resolver.bh-5563-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "staff-outcomes-resolver: jq is required"; exit 1; }
 
@@ -264,7 +265,7 @@ reset; pending "$(row 1 watchman)"; issue 1 closed completed
 run STAFF_OUTCOMES_ENABLED=0
 eq "R14 ENABLED=0 reads nothing" "$(count . "$FXT/gh.log")" 0
 mkdir -p "$H/locks"
-( exec 8>"$H/locks/staff-outcomes.lock"; flock -n 8; touch "$T/held"; sleep 5 ) &
+( exec 8>"$H/locks/staff-outcomes.lock"; flock -n 8; touch "$T/held"; wf_hold 5 ) &
 LP=$!
 for _ in $(seq 1 50); do [ -f "$T/held" ] && break; sleep 0.1; done
 run; rc=$?

@@ -24,6 +24,7 @@
 # Run from anywhere: tests/heartbeat-reaper-lane-key.bh-9114-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -57,7 +58,7 @@ ALERTS="$H/logs/ALERTS.log"
 RLOG="$H/logs/heartbeat-reaper.log"
 
 # One live pid and three that already exited, all real.
-( trap - EXIT; exec sleep 300 ) & LIVE=$!
+( trap - EXIT; wf_hold 300 ) & LIVE=$!
 ( trap - EXIT; exit 0 ) & G1=$!; wait "$G1" 2>/dev/null
 ( trap - EXIT; exit 0 ) & G2=$!; wait "$G2" 2>/dev/null
 ( trap - EXIT; exit 0 ) & G3=$!; wait "$G3" 2>/dev/null

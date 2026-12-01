@@ -14,6 +14,7 @@
 # Run from anywhere: tests/merge-flow-lane-d-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -104,7 +105,7 @@ REG="$DIR/catalog/lanes.d/merge-conductor.json"
 # here while another PR's wake runs the prune.
 KWD="$T/h/state/merge-conductor/keyed-wake"; mkdir -p "$KWD"
 OLDLK="$KWD/example-org_demo-os#77.lock"; : > "$OLDLK"; touch -d '2 days ago' "$OLDLK"
-( exec 6>>"$KWD/.prune.lock"; flock -s 6; exec 9>>"$OLDLK"; flock 9; exec sleep 5 ) >/dev/null 2>&1 &
+( exec 6>>"$KWD/.prune.lock"; flock -s 6; exec 9>>"$OLDLK"; flock 9; wf_hold 5 ) >/dev/null 2>&1 &
 KWHOLD=$!
 wait_for '! flock -n "$OLDLK" true 2>/dev/null' || true
 MC_KEYED_WAKE_MIN_S=0 kw_conductor example-org/demo-os 78 "prune" >/dev/null

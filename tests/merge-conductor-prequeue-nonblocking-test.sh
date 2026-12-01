@@ -29,6 +29,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/merge-conductor-prequeue-nonblocking-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -99,7 +100,7 @@ grep -q 'its verdict is read on a later tick' "$UL/n0.out" && ok || bad "N0 PQ_W
 
 # --- N1/N2. pending run, git lock busy: returns at once ------------------------
 GITLOCK="$UL/hh/locks/merge-conductor-demo-git.lock"
-( exec 7>>"$GITLOCK"; flock 7; touch "$UL/holding"; sleep 60 ) &   # determinism: ok a rebase worker that holds the project git lock
+( exec 7>>"$GITLOCK"; flock 7; touch "$UL/holding"; wf_hold 60 ) &   # determinism: ok a rebase worker that holds the project git lock
 HOLDER=$!
 n=0; while [ ! -e "$UL/holding" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done   # determinism: ok waits for the holder to take the lock
 # shellcheck disable=SC2034  # MC_GIT_LOCK_WAIT is the box's wait; mc_git_locked reads it
@@ -135,7 +136,7 @@ HEAD5=$(printf 'cd%038d' 8)
 mkdir -p "$UL/state/prequeue"
 printf 'green %s 555 \n' "$(( $(date +%s) - 4000 ))" > "$UL/state/prequeue/example-org_demo_8_${HEAD5}_${OLD}"
 : > "$UL/dispatches"
-( exec 7>>"$GITLOCK"; flock 7; touch "$UL/holding5"; sleep 60 ) &   # determinism: ok a rebase worker that holds the project git lock
+( exec 7>>"$GITLOCK"; flock 7; touch "$UL/holding5"; wf_hold 60 ) &   # determinism: ok a rebase worker that holds the project git lock
 HOLDER=$!
 n=0; while [ ! -e "$UL/holding5" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done   # determinism: ok waits for the holder to take the lock
 ( load n5; RUN_STATE=none
