@@ -33,6 +33,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/queue-culprit-flip.bh-5373-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -275,18 +276,32 @@ settings '{}'
 MT="$DIR/bin/mergify-template.sh"
 CONF="$DIR/config/mergify/repos/cromford.conf"
 # compare, not cmp: the committed file carries hand comments the render does not.
-OUT=$(bash "$MT" compare "$CONF" "$DIR/.mergify.yml" 2>&1); RC=$?
-[ "$RC" = 0 ] && ok || bad "T3 the committed conf matches the committed .mergify.yml (rc $RC): $(head -5 <<<"$OUT")"
+# TEST-CHANGE (BH-10987, #11278): compare against the render of the lanes state
+# the committed file was synced with (tests/lib/mergify-lanes-state.sh).
+LANES=$(mergify_committed_lanes "$DIR/.mergify.yml")
+OUT=$(MERGIFY_QUEUE_LANES="$LANES" bash "$MT" compare "$CONF" "$DIR/.mergify.yml" 2>&1); RC=$?
+[ "$RC" = 0 ] && ok || bad "T3 the committed conf matches the committed .mergify.yml (lanes $LANES, rc $RC): $(head -5 <<<"$OUT")"
 [ "$(grep -c '^batch_failure_attempts=0$' "$CONF")" = 1 ] && ok || bad "T3 cromford.conf sets batch_failure_attempts=0 once"
 # TEST-CHANGE (BH-10987): the conf is queue_mode=parallel behind the settings
 # row queue_partition.lanes (seeded off). The live queue stays serial: the
 # row-off render (env unset) matches .mergify.yml (the compare above runs with
 # the env unset), and .mergify.yml carries no `mode: parallel` (next check).
 [ "$(grep -c '^queue_mode=parallel$' "$CONF")" = 1 ] && ok || bad "T3 cromford.conf is queue_mode=parallel once (behind the lanes row)"
-( unset MERGIFY_QUEUE_LANES; bash "$MT" compare "$CONF" "$DIR/.mergify.yml" >/dev/null 2>&1 ) && ok \
-  || bad "T3 the row-off render of the conf matches the committed .mergify.yml (no MERGIFY_CI_KEY: the live queue is serial)"
+# TEST-CHANGE (BH-10987, #11278): the flip's sync PR makes the committed file
+# the row-on render. The file must be exactly ONE state: the render of the
+# state it names matches (above), the other state's render does not, and the
+# `mode: parallel` line agrees with that state.
+case "$LANES" in on) OTHER=off ;; off) OTHER=on ;; *) OTHER=""; bad "T3 the committed .mergify.yml names a lanes state (got $LANES)" ;; esac
+if [ -n "$OTHER" ]; then
+  ( MERGIFY_QUEUE_LANES="$OTHER" bash "$MT" compare "$CONF" "$DIR/.mergify.yml" >/dev/null 2>&1 ) \
+    && bad "T3 the lanes-$OTHER render must not match the committed .mergify.yml (it is the lanes-$LANES file)" || ok
+fi
 # Anchored: the header comment names `merge_queue.mode: parallel` in prose.
-grep -q '^[[:space:]]*mode: parallel' "$DIR/.mergify.yml" && bad "T3 .mergify.yml has no parallel mode" || ok
+if grep -q '^[[:space:]]*mode: parallel' "$DIR/.mergify.yml"; then
+  [ "$LANES" = on ] && ok || bad "T3 .mergify.yml has a parallel mode only as the lanes-on render (lanes $LANES)"
+else
+  [ "$LANES" = off ] && ok || bad "T3 .mergify.yml has no parallel mode only as the lanes-off render (lanes $LANES)"
+fi
 # Per queue: the key under default only (awk over the queue_rules entries).
 per_queue() { awk '/^queue_rules:/{q=1;next} q && /^[^ #]/{q=0} q && /^  - name: /{n=$3}
   q && /^[[:space:]]+batch_max_failure_resolution_attempts:/{print n" "$2}' "$DIR/.mergify.yml"; }

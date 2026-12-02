@@ -13,6 +13,7 @@ import {
   WAKE_REPO_RE, hmacSha256Hex, hexEqual, ensureColumns,
 } from "../lib/core.js";
 import { githubWakeOf } from "../lib/wake-of-repository.js";
+import { wakeOfCache, recordCacheWake } from "../lib/wake-of-cache.js";
 import {
   deliveryIdOf, verifyJira, verifyLinear, linearFresh, jiraKeyOf, linearKeyOf,
   keyPrefix, jiraWakeOf, linearWakeOf, readWebhookConfig, trackerPreCheck,
@@ -75,6 +76,12 @@ async function recordWake(env, t, { vendor, deliveryId, repo, kind, key, ev, kee
   if (pruned === false) out.pruned = false;
   return out;
 }
+
+// The wake row's event: `<event>.<action>` when the action is a plain word.
+const eventOf = (event, payload) => {
+  const action = String((payload && typeof payload === "object" && payload.action) || "");
+  return /^[a-z_]{1,32}$/.test(action) ? `${event}.${action}` : event;
+};
 
 const changesOf = (r) => (r && r.meta && r.meta.changes) || 0;
 // BH-9934: with a claim the new row stores it (the record statements' guard);
@@ -155,6 +162,10 @@ async function githubDelivery(env, t, event, raw, deliveryId) {
   await recordGithubGate(env, t, event, payload, deliveryId);
   const w = githubWakeOf(event, payload); // BH-10218: wakeOf + `repository`
   let wakes = Boolean(w && w.key);
+  // BH-11227: a watched delivery that wakes no lane writes one `cache` row
+  // (lib/wake-of-cache.js) at the two no-wake exits below: after the records,
+  // and after the merge-queue batch committed (a dead letter writes none).
+  const cw = w ? null : wakeOfCache(event, payload);
   // BH-9934: an echo of the fleet's own App write (HARNESS_SELF_APPS, the
   // pairs in row webhook.github.self_echo_actions) writes the record and no
   // wake. The settings read runs only for a sender in the list.
@@ -178,15 +189,18 @@ async function githubDelivery(env, t, event, raw, deliveryId) {
   // subscribed a little too widely must not show up in GitHub's delivery
   // log as a wall of red, or the one real failure is invisible in it.
   if (!wakes && !mq.length) {
+    if (cw) await recordCacheWake(env, t, repo, cw, eventOf(event, payload));
     return json(202, selfApp ? { ok: true, ignored: "self-app", app: selfApp } : { ok: true, ignored: event || "unknown" });
   }
   // Only the retention row matters here; GitHub routes on the slug.
   const keepS = (await readWebhookConfig(env, "github", "")).keepS;
-  if (!wakes) return json(200, await recordQueueRows(env, t, { deliveryId, stmts: mq, keepS }));
+  if (!wakes) {
+    const out = await recordQueueRows(env, t, { deliveryId, stmts: mq, keepS });
+    if (cw) await recordCacheWake(env, t, repo, cw, eventOf(event, payload));
+    return json(200, out);
+  }
 
-  const pay = payload && typeof payload === "object" ? payload : {};
-  const action = String(pay.action || "");
-  const ev = w.event || (/^[a-z_]{1,32}$/.test(action) ? `${event}.${action}` : event);
+  const ev = w.event || eventOf(event, payload);
   // BH-9934: the record write rides the wake batch, guarded on this
   // delivery's claim: 20 identical deliveries make 1 record write.
   let claim = null, records = [];

@@ -1,0 +1,6 @@
+# TABLE REPORT (BH-11259, BH-9925 slice C2): each project's weekly table report
+# (empty old tables, wide tables, idle crons, dry-run retention jobs), as rows.
+# Gated by the bearer. /summary sits above the list route on purpose.
+GET /api/table-report/summary
+GET /api/table-report
+PUT /api/table-report

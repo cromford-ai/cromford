@@ -75,13 +75,16 @@ test('W4 webhook: labeled queued still lands', async () => {
   assert.equal(inserts(r).length, 1);
 });
 
-test('W5 webhook: assigned, edited, review_requested, unlabeled are ignored', async () => {
+test('W5 webhook: assigned, edited, review_requested, unlabeled wake no lane (one cache row)', async () => {
   for (const action of ['assigned', 'edited', 'review_requested', 'unlabeled']) {
     const r = await deliver('pull_request', {
       action, number: 3928, label: { name: 'queued' }, repository, pull_request: { number: 3928 },
     });
     assert.equal(r.status, 202, action);
-    assert.equal(inserts(r).length, 0, action);
+    // BH-11227: no lane row; exactly one `cache` row for PR 3928.
+    const ins = inserts(r);
+    assert.equal(ins.length, 1, action);
+    assert.deepEqual(ins[0].binds.slice(1, 4), ['cache', '3928', `pull_request.${action}`], action);
     assert.equal(wakeOf('pull_request', { action, number: 3928, label: { name: 'queued' } }), null, action);
   }
   // A non-queued label stays dropped too.

@@ -16,14 +16,18 @@
 #       One awk pass over the last <tail-lines> lines of the conductor log.
 #       For each row key: the newest cause line at or after the row's since
 #       (HOLD_REASON, PREQUEUE_CALL_TIMEOUT, PREQUEUE_RED, PREQUEUE_RENDER_CLASH,
-#       BLOCKED_*, queue-ejected, ` ejected `) and the newest action line (any line for the key but
+#       BLOCKED_*, queue-ejected, ` ejected `, `PARKED `, `HOLD <word>`,
+#       head-not-reapproved, main-red, MAIN_RED, prequeue-restamp) and the newest action line (any line for the key but
 #       STUCK, PREQUEUE_CALL timings and STEP_ lines). Prints key TAB cause TAB
 #       action TAB ticked; `-` for none. ticked is 1 when the tail has any
 #       line for the key: a row the conductor no longer logs about (a PR that
 #       closed without a CLOSED row) is 0, and the driver skips it.
 #   dd_cause_of <text>
 #       The fixed cause word for one line of text: render-clash, dep-hold,
-#       prequeue-timeout, prequeue-red, queue-ejected, or unknown.
+#       prequeue-timeout, prequeue-red, queue-ejected, stale-replan,
+#       head-not-reapproved, block-gate, main-red, prequeue-restamp (BH-11225
+#       fix: 25 of 36 hub rows were unknown on 2026-12-01), or unknown. The
+#       five newer classes escalate only: no allowed action serves them.
 #   dd_classify <state> <reason> <cause-line>
 #       cause TAB evidence. WAIT_LEAD is wait-lead. Else the cause line decides,
 #       else the row reason, else unknown.
@@ -71,7 +75,7 @@ dd_scan() {
       line = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ /, "", line)
       short = substr($2, 1, 5) "Z " line
       act[k] = short
-      if ($0 ~ /HOLD_REASON |PREQUEUE_CALL_TIMEOUT|PREQUEUE_RED |PREQUEUE_RENDER_CLASH|BLOCKED_[A-Z]+|queue-ejected| ejected /) cause[k] = short
+      if ($0 ~ /HOLD_REASON |PREQUEUE_CALL_TIMEOUT|PREQUEUE_RED |PREQUEUE_RENDER_CLASH|BLOCKED_[A-Z]+|queue-ejected| ejected |PARKED |HOLD [a-z]|head-not-reapproved|main-red|MAIN_RED|prequeue-restamp/) cause[k] = short
     }
     END { for (i = 1; i <= o; i++) { k = order[i]; print k, (k in cause ? cause[k] : "-"), (k in act ? act[k] : "-"), (k in seen ? 1 : 0) } }'
   rc=$?
@@ -87,6 +91,11 @@ dd_cause_of() {
     *PREQUEUE_CALL_TIMEOUT*|*prequeue-timeout*) printf 'prequeue-timeout' ;;
     *PREQUEUE_RED*|*prequeue-red*) printf 'prequeue-red' ;;
     *queue-ejected*|*" ejected "*) printf 'queue-ejected' ;;
+    *stale-replan*) printf 'stale-replan' ;;
+    *head-not-reapproved*) printf 'head-not-reapproved' ;;
+    *block-gate*) printf 'block-gate' ;;
+    *main-red*|*MAIN_RED*) printf 'main-red' ;;
+    *prequeue-restamp*) printf 'prequeue-restamp' ;;
     *) printf 'unknown' ;;
   esac
 }
@@ -114,6 +123,11 @@ dd_advice() {
     prequeue-timeout) printf '%s\t%s\n' "Check the test host load, then raise the pre-queue call budget if the host is healthy." "The conductor retries the pre-queue call each tick." ;;
     queue-ejected) printf '%s\t%s\n' "Read the failed batch check and push a fix to the PR." "The blocked-resolver fix round runs on its own budget." ;;
     wait-lead) printf '%s\t%s\n' "Post the lead verdict on the current head." "The PR stays in WAIT_LEAD." ;;
+    stale-replan) printf '%s\t%s\n' "Check the re-plan build the resolver's age rung started (bin/lib/br/opt/stale.sh); close this PR if the ticket is done." "The re-plan's PR supersedes this one; this PR stays parked until then." ;;
+    head-not-reapproved) printf '%s\t%s\n' "Read the lead's findings on the current head; the resolver fix round answers them, or post a new verdict." "The blocked-resolver fix round runs on its own budget." ;;
+    block-gate) printf '%s\t%s\n' "Read the standing CHANGES_REQUESTED review; push a commit that answers it, or ask its author to dismiss it." "The PR stays held until a newer commit lands or that author clears the review." ;;
+    main-red) printf '%s\t%s\n' "Fix main first (the fix-main-red PR); this PR needs no change." "The PR merges when the main-red flag is gone." ;;
+    prequeue-restamp) printf '%s\t%s\n' "Read the restamp rebase lines for this PR in logs/merge-conductor.log (rebase slots MC_LAND_REBASE_PARALLEL, merge mode)." "The conductor asks for the restamp rebase again each tick." ;;
     owner-question) printf '%s\t%s\n' "Answer the question in the thread." "The PR stays parked, and the doctor asks again on the next UTC day." ;;
     *) printf '%s\t%s\n' "Read the conductor lines for this PR in logs/merge-conductor.log." "No action; the PR stays in the daily table." ;;
   esac

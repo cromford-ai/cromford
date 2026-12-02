@@ -396,6 +396,13 @@ if . "$SELF/lib/daily-digest-human-gates.sh" 2>/dev/null; then
   [ -n "$hgs" ] && text="$text"$'\n\n'"$hgs"
 fi
 # <<< human gates (BH-9581)
+# >>> table report (BH-11259): the weekly block, the day after the hot-files lane stored it.
+# shellcheck source=bin/lib/daily-digest-table-report.sh
+if . "$SELF/lib/daily-digest-table-report.sh" 2>/dev/null; then
+  trs=$(dg_table_report_section "$NOW")
+  [ -n "$trs" ] && text="$text"$'\n\n'"$trs"
+fi
+# <<< table report (BH-11259)
 if ! { printf '%s\n' "$text" > "$SD/.$D.txt.tmp" && mv -f "$SD/.$D.txt.tmp" "$SD/$D.txt"; }; then
   alert_once render "daily-digest: could not write state/daily-digest/$D.txt. Nothing sent."
   summary render-failed; exit 0

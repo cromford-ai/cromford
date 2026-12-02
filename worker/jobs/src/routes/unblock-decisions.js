@@ -7,10 +7,22 @@
 //   POST /api/unblock/decisions/:id/answer   an escalated card -> answered
 //
 // CLAIM BEFORE SPEND (G10, G18). The lane claims the key with ONE
-// `INSERT ... ON CONFLICT(decision_key) DO NOTHING` before any model call or
-// write. Inserted = 200 {claimed:true, id}. A conflict = 409 {claimed:false,
-// id, outcome, decision}: another tick owns the key and this one stops. The
-// agent is always `tackler`: the body cannot name another.
+// `INSERT ... ON CONFLICT(decision_key) DO UPDATE ... WHERE` statement before
+// any model call or write. Inserted = 200 {claimed:true, id}. A conflict = 409
+// {claimed:false, id, outcome, decision}: another tick owns the key and this
+// one stops. The agent is always `tackler`: the body cannot name another.
+// SHADOW TO ACT (BH-11148). The one conflict that does NOT hold the key: the
+// old row is a shadow `would` (mode='shadow' AND outcome='would') and the new
+// claim is mode 'act'. The same statement then takes the row over: it copies
+// the shadow facts to shadow_would_at and shadow_prior (core.d/
+// bh-11148-unblock-shadow-act.js), and resets the row to a fresh act claim
+// (outcome 'claimed', created_at = now, acted_at/resolved_at/card NULL). The
+// id does not change. 200 {claimed:true, id, from_shadow:true,
+// shadow_would_at}. After that the row is act/claimed, so a second act claim
+// is a 409: the key is taken one time, and D1 serialises the two writes.
+// Every other old row holds the key as before: an act-mode `would`, a shadow
+// claim on a shadow `would`, and claimed, done, failed, refused, no-route,
+// escalated, answered, expired in either mode.
 //
 // RECORD. ONE `UPDATE ... WHERE decision_key=?1 AND outcome='claimed'`. A row
 // leaves `claimed` once: a second record is 409 not_claimed, an unknown key
@@ -90,8 +102,27 @@ export const CLAIM_SQL =
   `INSERT INTO unblock_decisions (decision_key, agent, project, repo, subject_kind, subject, head, stall_class,
      rule_id, rule_cites, evidence, decision, action, action_args, mode, outcome, created_at)
    VALUES (?1, 'tackler', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'claimed', ?15)
-   ON CONFLICT(decision_key) DO NOTHING`;
+   ON CONFLICT(decision_key) DO UPDATE SET
+     shadow_would_at = coalesce(unblock_decisions.acted_at, unblock_decisions.created_at),
+     shadow_prior = json_object('mode', unblock_decisions.mode, 'outcome', unblock_decisions.outcome,
+       'created_at', unblock_decisions.created_at, 'acted_at', unblock_decisions.acted_at,
+       'resolved_at', unblock_decisions.resolved_at, 'outcome_detail', unblock_decisions.outcome_detail,
+       'decision', unblock_decisions.decision, 'action', unblock_decisions.action,
+       'rule_id', unblock_decisions.rule_id, 'head', unblock_decisions.head,
+       'evidence', CASE WHEN json_valid(unblock_decisions.evidence) THEN json(unblock_decisions.evidence) END),
+     repo = excluded.repo, subject_kind = excluded.subject_kind, subject = excluded.subject, head = excluded.head,
+     stall_class = excluded.stall_class, rule_id = excluded.rule_id, rule_cites = excluded.rule_cites,
+     evidence = excluded.evidence, decision = excluded.decision, action = excluded.action,
+     action_args = excluded.action_args, mode = excluded.mode, outcome = 'claimed', outcome_detail = NULL,
+     card = NULL, model_calls = 0, cost_usd = 0, created_at = excluded.created_at, acted_at = NULL,
+     resolved_at = NULL
+   WHERE unblock_decisions.mode = 'shadow' AND unblock_decisions.outcome = 'would' AND excluded.mode = 'act'`;
+// shadow_would_at tells a takeover (not NULL) from a plain insert (NULL).
 export const CLAIM_READ_SQL =
+  `SELECT id, outcome, decision, shadow_would_at FROM unblock_decisions WHERE decision_key = ?1`;
+// The record route's read after 0 changes: the BH-7722 text, so a record never
+// needs the BH-11148 columns.
+export const RECORD_READ_SQL =
   `SELECT id, outcome, decision FROM unblock_decisions WHERE decision_key = ?1`;
 // ?1 key ?2 outcome ?3 detail ?4 model_calls ?5 cost_usd ?6 card ?7 now
 // ?8 acted (0|1) ?9 resolved (0|1)
@@ -124,6 +155,9 @@ const COLUMNS =
 // exist only after ensureColumns, so the route asks for them with
 // listSql(shape, {cards: true}) and the default text stays the BH-7722 one.
 const CARD_COLUMNS = `, answer_source, routed_to, routed_at, route_reason, paged_at, archie_claimed_at, archie_lever`;
+// BH-11148: the shadow facts of a key an act claim took (core.d/
+// bh-11148-unblock-shadow-act.js), on the same cards:true text.
+const SHADOW_COLUMNS = `, shadow_would_at, shadow_prior`;
 
 // listSql({subject, project, outcome, card}, {cards}) — the one statement for a filter
 // shape. The binds, in order: the filters present (subject, outcome, project),
@@ -161,7 +195,7 @@ function listSqlBase({ subject = false, project = false, outcome = false, card =
 // added line (the iron-law hit that parked #9000).
 export function listSql(shape = {}, { cards = false } = {}) {
   const sql = listSqlBase(shape);
-  return cards ? sql.replace(COLUMNS, () => COLUMNS + CARD_COLUMNS) : sql;
+  return cards ? sql.replace(COLUMNS, () => COLUMNS + CARD_COLUMNS + SHADOW_COLUMNS) : sql;
 }
 
 const bad = (field) => json(400, { error: field });
@@ -172,7 +206,10 @@ const parse = (s) => {
   if (typeof s !== "string") return s ?? null;
   try { return JSON.parse(s); } catch { return null; }
 };
-const rowOut = (r) => ({ ...r, evidence: parse(r.evidence), action_args: parse(r.action_args), card: parse(r.card) });
+const rowOut = (r) => ({
+  ...r, evidence: parse(r.evidence), action_args: parse(r.action_args), card: parse(r.card),
+  ...(r.shadow_prior === undefined ? {} : { shadow_prior: parse(r.shadow_prior) }),
+});
 
 export const routes = [
   // ── POST /api/unblock/decisions/claim — claim a key before any spend ────────
@@ -207,13 +244,19 @@ export const routes = [
       if (!MODES.has(b.mode)) return bad("mode");
       return d1Guarded(TABLE, async () => {
         await ensureTable(env, TABLE);
+        await ensureColumns(env, TABLE);
         const res = await env.DB.prepare(CLAIM_SQL).bind(
           b.decision_key, b.project, b.repo ?? null, b.subject_kind, b.subject, b.head ?? null, b.stall_class,
           b.rule_id ?? null, b.rule_cites.join(","), evidence, b.decision, b.action ?? null, args, b.mode, t,
         ).run();
         const row = await env.DB.prepare(CLAIM_READ_SQL).bind(b.decision_key).first();
         if (!row) return json(500, { error: "claim_unresolved", decision_key: b.decision_key });
-        if (changesOf(res) === 1) return json(200, { claimed: true, id: row.id });
+        if (changesOf(res) === 1) {
+          if (row.shadow_would_at != null) {
+            return json(200, { claimed: true, id: row.id, from_shadow: true, shadow_would_at: row.shadow_would_at });
+          }
+          return json(200, { claimed: true, id: row.id });
+        }
         return json(409, { claimed: false, id: row.id, outcome: row.outcome, decision: row.decision });
       });
     },
@@ -245,7 +288,7 @@ export const routes = [
           ACTED.has(b.outcome) ? 1 : 0, b.outcome === "escalated" ? 0 : 1,
         ).run();
         if (changesOf(res) === 1) return json(200, { ok: true, decision_key: b.decision_key, outcome: b.outcome });
-        const row = await env.DB.prepare(CLAIM_READ_SQL).bind(b.decision_key).first();
+        const row = await env.DB.prepare(RECORD_READ_SQL).bind(b.decision_key).first();
         if (!row) return json(404, { error: "decision not found" });
         return json(409, { error: "not_claimed", outcome: row.outcome });
       });

@@ -247,7 +247,9 @@ reset_case; cp "$DIR/.mergify.yml" "$T/mergify.yml"
 REQ=$(mc_mergify_required_checks "$SLUG"); rc=$?
 # BH-3348: minus lead-verdict, a commit status on the PR head that a batch
 # draft never carries (mc_mergify_required_checks skips it).
-WANT=$(sed -n '/^queue_rules:/,/^[a-z_]*:/p' "$DIR/.mergify.yml" | sed -n 's/.*check-success = "\(.*\)"$/\1/p' | grep -vx lead-verdict | awk '!s[$0]++')
+# TEST-CHANGE (#11278): the synced render writes `"check-success=<name>"`; the
+# hand file wrote `check-success = "<name>"`. WANT reads both shapes.
+WANT=$(sed -n '/^queue_rules:/,/^[a-z_]*:/p' "$DIR/.mergify.yml" | sed -nE 's/^ *- (check-success = "(.*)"|"check-success=(.*)")$/\2\3/p' | grep -vx lead-verdict | awk '!s[$0]++')
 [ "$rc" = 0 ] && [ -n "$WANT" ] && [ "$REQ" = "$WANT" ] && ok \
   || bad "§1f: the repo's .mergify.yml parses to its required names (rc=$rc, got: $REQ; want: $WANT)"
 [ "$(grep -c . <<<"$REQ")" = 7 ] && ok || bad "§1f: seven names (got: $(grep -c . <<<"$REQ"))"

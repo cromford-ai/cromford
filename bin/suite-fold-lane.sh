@@ -307,9 +307,12 @@ if [ "$SUITE_FOLD_LANE_ACT" = 0 ]; then
 fi
 
 # ── 13. commit and push ─────────────────────────────────────────────────────
+# BH-9211: the branch is pushed, so the commit carries THE row (gi_git), never
+# a lane identity. Missing lib = gi_git undefined = commit-failed, no push.
+# shellcheck source=bin/lib/git-identity.sh
+command -v gi_git >/dev/null 2>&1 || . "$H/bin/lib/git-identity.sh" 2>/dev/null
 git -C "$WT" add -A >/dev/null 2>&1 \
-  && git -C "$WT" -c user.name=suite-fold-lane -c user.email=harness@box \
-       commit -q -m "$TITLE" >/dev/null 2>&1 \
+  && gi_git -C "$WT" commit -q -m "$TITLE" >/dev/null 2>&1 \
   || { tick commit-failed; exit 1; }
 gh_default_auth_for_slug "$SLUG" >/dev/null 2>&1 || { tick auth-failed; exit 1; }
 # The push goes through hold_push (BH-2504), never a raw git push. The branch is

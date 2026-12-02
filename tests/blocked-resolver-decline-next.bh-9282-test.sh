@@ -130,8 +130,8 @@ FRESH() {
   local ph="$1" rh="$2"
   scratch_rm "$H/state/blocked-resolver"
   mkdir -p "$H/state/blocked-resolver/tproj"
-  jq -nc --arg u "$U9" --arg ph "$ph" --arg rh "$rh" --arg d "$FIXDETAIL" --argjson t "$((NOW - 7200))" \
-    '{project:"tproj",rkey:"tproj-TK-9",mechanicals:1,fixrounds:1,rebuilds:0,outcome:"",
+  jq -nc --arg u "$U9" --arg ph "$ph" --arg rh "$rh" --arg aa "$A" --arg d "$FIXDETAIL" --argjson t "$((NOW - 7200))" \
+    '{project:"tproj",rkey:"tproj-TK-9",mechanicals:1,fixrounds:1,rebuilds:0,outcome:"",mtr_heads:[$aa + "#1"],
       attempts:[{at:"2026-11-08 09:00:00Z",action:"mechanical",reason:"prequeue-red",detail:"merged main",url:$u},
                 {at:"2026-11-08 09:30:00Z",action:"fix-round-failed",reason:"prequeue-red",detail:$d,url:$u}],
       sup_pr:$u,sup_head:$ph,sup_at:$t,sup_settle:false}
@@ -146,7 +146,9 @@ FRESH() {
   echo OPEN > "$T/prstate"
   CI "$ph" red
   PARK RED_TWICE "$PREQ" "$ph"
-  BRENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=1800 BR_SUPERSEDE_DECLINE_ALERT_SECS=86400)
+  # BH-11225 fix: the one fix round this record spent was the merged-tree-red
+  # rung's (mtr_heads, on A); BR_MTR_HEAD_ATTEMPTS=1 keeps the cap at 1.
+  BRENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=1800 BR_SUPERSEDE_DECLINE_ALERT_SECS=86400 BR_MTR_HEAD_ATTEMPTS=1)
 }
 # TICK1: the decline tick. The ladder reaches rebuild-fresh, the guard declines
 # on the verdict and the BH-9029 mark is written. The log is then cleared, so

@@ -103,6 +103,11 @@ alert() { # alert <project> <KEY> <text>
 . "$H/bin/lib/gh-rest-list.sh" 2>/dev/null || true
 # shellcheck disable=SC1091
 . "$H/bin/lib/tracker.sh" 2>/dev/null || { ir_note "tracker did not load; nothing done"; exit 0; }
+# BH-10668: the report issues live on the harness's own project, named from
+# HARNESS_REPO (its default is in the deployment defaults home), not a literal.
+# shellcheck source=bin/lib/deployment.sh
+. "${HARNESS_DEPLOYMENT_FILE-$H/bin/lib/deployment.sh}" 2>/dev/null || { ir_note "deployment defaults did not load; nothing done"; exit 0; }
+IR_SELF_PROJECT="${HARNESS_REPO##*/}"
 
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/identity-release.XXXXXX") || exit 0
 trap 'rm -rf "$TMPD"' EXIT
@@ -280,8 +285,8 @@ probe_row() {
     1) gh_rest_comment "$slug" "$n" "$body" || { ir_note "$p $key probe: PR comment failed (retry next tick)"; return 0; } ;;
     *) ir_note "$p $key probe: PR comments unreadable (retry next tick)"; return 0 ;;
   esac
-  tracker_context cromford "$KIND" 2>/dev/null && [ "$TRK_ADAPTER" = github-issues ] \
-    || { ir_note "$p $key probe: no cromford tracker context (retry next tick)"; return 0; }
+  tracker_context "$IR_SELF_PROJECT" "$KIND" 2>/dev/null && [ "$TRK_ADAPTER" = github-issues ] \
+    || { ir_note "$p $key probe: no $IR_SELF_PROJECT tracker context (retry next tick)"; return 0; }
   rc=0; marker_on_report "$rn" "$marker" || rc=$?
   case "$rc" in
     0) ir_note "$p $key probe: marker already on #$rn" ;;

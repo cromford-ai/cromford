@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_IMPACTED_TESTS_CAP",
+  "read_in": "bin/lib/mc-prequeue.d/impact-ledger.sh",
+  "type": "int",
+  "default": 12,
+  "min": 0,
+  "max": 999,
+  "unit": "suites",
+  "zero_means": "off",
+  "note": "BH-11284: the per-PR suite cap of MC_PREQUEUE_IMPACTED_TESTS. When the suite ledger leaves more than this many impacted suites unverified, the pre-queue gate runs none of them (today's rule: the merge-queue batch runs them); the CI lint list still runs. 0 = off (impact=ledger, no suite runs). Per project: lane.merge-conductor.<project>.mc_prequeue_impacted_tests_cap."
+}

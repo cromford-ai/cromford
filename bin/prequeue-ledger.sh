@@ -4,6 +4,7 @@
 #
 #   bin/prequeue-ledger.sh --base B --head H --failed F --summary S
 #                          [--skip-suites FILE] [--also FILE]
+#                          [--run-cap N --run-budget-s S [--lints FILE]]
 #
 # .github/workflows/prequeue-gate.yml calls it in place of the impact gate when
 # its input `impact` is `ledger` (the hub sends it, bin/lib/mc-prequeue.d/
@@ -33,6 +34,15 @@
 # SUITE_LEDGER_TOKEN. Both names leave the environment first; the token reaches
 # only the bin/suite-reuse.sh call. It is never printed.
 #
+# --run-cap N (BH-11284, sent as impact=ledger-run-<N>-<S>): after the counts,
+# run each suite of --lints (main's catalog/prequeue-ci-lints.txt), then the
+# unverified suites when there are at most N of them (more: none, `run=over-cap`,
+# the rule before). Each runs alone through `bin/test-suite-run.sh --only-file`
+# on this tree, inside --run-budget-s seconds in all: a suite the budget cuts
+# (rc 124) stays unverified and no suite starts after it. A red joins --failed
+# and red; a pass moves an unverified suite to green. The summary line then ends
+# ` ran=K run=on|over-cap lints=L`. Without --run-cap nothing runs, as before.
+#
 # EXIT: 0 no ledger red; 1 a ledger red (in --failed); 2 no selection (the
 # plan runner's rc 2 or an empty list); 125 the selection could not run (any
 # other plan-runner rc, or bad arguments). It writes no ledger row.
@@ -54,7 +64,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 SRE='^tests/(mc/)?[A-Za-z0-9._-]+\.sh$'
 
 die() { echo "prequeue-ledger: $*" >&2; exit 125; }
-BASE="" HEAD_REF="" FAILED="" SUMMARY="" GATE_EXTRA=()
+BASE="" HEAD_REF="" FAILED="" SUMMARY="" GATE_EXTRA=() RUN_CAP="" RUN_BUDGET="" LINTS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --base) BASE="${2:-}"; shift ;;
@@ -62,12 +72,17 @@ while [ $# -gt 0 ]; do
     --failed) FAILED="${2:-}"; shift ;;
     --summary) SUMMARY="${2:-}"; shift ;;
     --skip-suites|--also) [ -n "${2:-}" ] || die "$1 needs a path"; GATE_EXTRA+=("$1" "$2"); shift ;;
+    --run-cap) RUN_CAP="${2:-}"; shift ;;
+    --run-budget-s) RUN_BUDGET="${2:-}"; shift ;;
+    --lints) LINTS="${2:-}"; shift ;;
     *) die "unknown argument $1" ;;
   esac
   shift
 done
 [ -n "$BASE" ] && [ -n "$HEAD_REF" ] && [ -n "$FAILED" ] && [ -n "$SUMMARY" ] \
   || die "needs --base, --head, --failed and --summary"
+[[ "$RUN_CAP" =~ ^[0-9]*$ ]] && [[ "$RUN_BUDGET" =~ ^[0-9]*$ ]] || die "--run-cap and --run-budget-s take whole numbers"
+[ -z "$LINTS" ] || [ -r "$LINTS" ] || die "--lints $LINTS is not readable"
 : > "$FAILED" && : > "$SUMMARY" || die "cannot write --failed or --summary"
 
 W=$(mktemp -d "${TMPDIR:-/tmp}/prequeue-ledger.XXXXXX") || die "mktemp failed"
@@ -135,8 +150,50 @@ else
     ($1 in inl) && !($1 in r) && !seen[$1]++ { n++ } END { print n + 0 }')
 fi
 U=$((N - G - R))
-printf 'selected=%s green=%s red=%s unverified=%s ledger=%s reds=%s reds_bad=%s\n' \
-  "$N" "$G" "$R" "$U" "$LEDGER" "$REDS_MODE" "$REDS_BAD" > "$SUMMARY"
+
+# 4. the run (BH-11284): the lint list, then the unverified suites under the cap.
+RUNTXT=""
+if [ "${RUN_CAP:-0}" -gt 0 ] 2>/dev/null; then
+  : > "$W/lints"; : > "$W/unv"; : > "$W/gset"
+  [ -n "$LINTS" ] && { grep -E "$SRE" "$LINTS" | grep -vF '..' | awk '!seen[$0]++' > "$W/lints"; }
+  NL=$(grep -c . < "$W/lints")
+  RUNMODE=on
+  if [ "$U" -gt "$RUN_CAP" ]; then
+    RUNMODE=over-cap
+    echo "prequeue-ledger: $U unverified > cap $RUN_CAP: none of them runs here (left to the batch)"
+  elif [ "$U" -gt 0 ]; then
+    # Unverified = in L, neither reused green nor red, in L's order.
+    [ "$LEDGER" = on ] && cut -f1 "$W/reused" > "$W/gset"
+    grep -vxF -f "$W/gset" "$W/L" | grep -vxF -f "$W/red.set" > "$W/unv"
+  fi
+  cat "$W/lints" "$W/unv" | awk '!seen[$0]++' > "$W/torun"
+  K=0; T0=$SECONDS; HAVE_TO=0; command -v timeout >/dev/null 2>&1 && HAVE_TO=1
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    LEFT=$(( ${RUN_BUDGET:-0} - (SECONDS - T0) ))
+    [ "$LEFT" -gt 0 ] || { echo "prequeue-ledger: the run budget of ${RUN_BUDGET:-0}s is spent before $s"; break; }
+    printf '%s\n' "$s" > "$W/one"
+    rc=0
+    if [ "$HAVE_TO" = 1 ]; then
+      ( cd "$ROOT" && timeout "$LEFT" bash bin/test-suite-run.sh --only-file "$W/one" tests tests/mc ) < /dev/null || rc=$?
+    else
+      ( cd "$ROOT" && bash bin/test-suite-run.sh --only-file "$W/one" tests tests/mc ) < /dev/null || rc=$?
+    fi
+    K=$((K + 1))
+    [ "$rc" = 124 ] && { echo "prequeue-ledger: $s was cut by the run budget: left unverified"; break; }
+    unv=0; grep -qxF "$s" "$W/unv" && unv=1
+    if [ "$rc" = 0 ]; then
+      [ "$unv" = 1 ] && { G=$((G + 1)); U=$((U - 1)); }
+    else
+      echo "prequeue-ledger: $s failed on this tree (rc $rc)"
+      [ "$unv" = 1 ] && U=$((U - 1))
+      grep -qxF "$s" "$FAILED" || { printf '%s\n' "$s" >> "$FAILED"; R=$((R + 1)); }
+    fi
+  done < "$W/torun"
+  RUNTXT=" ran=$K run=$RUNMODE lints=$NL"
+fi
+printf 'selected=%s green=%s red=%s unverified=%s ledger=%s reds=%s reds_bad=%s%s\n' \
+  "$N" "$G" "$R" "$U" "$LEDGER" "$REDS_MODE" "$REDS_BAD" "$RUNTXT" > "$SUMMARY"
 echo "prequeue-ledger: selected $N, green $G, red $R, unverified $U (left to the batch)"
 [ "$R" -gt 0 ] && exit 1
 exit 0

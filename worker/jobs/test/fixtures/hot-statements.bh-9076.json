@@ -35,7 +35,7 @@
     {
       "id": "H04-wake-claim-scan",
       "route": "POST /api/wakes/claim",
-      "sql": "SELECT * FROM wakes WHERE id > ?1 AND id <= ?5\n           AND (lower(repo) IN (SELECT value FROM json_each(?2))\n                OR kind IN (SELECT value FROM json_each(?3)))\n         ORDER BY id ASC LIMIT ?4",
+      "sql": "SELECT * FROM wakes WHERE id > ?1 AND id <= ?5\n           AND (lower(repo) IN (SELECT value FROM json_each(?2))\n                OR kind IN (SELECT value FROM json_each(?3)))\n           AND kind <> 'cache'\n         ORDER BY id ASC LIMIT ?4",
       "binds": [
         0,
         "[\"o/alpha\",\"o/bravo\"]",

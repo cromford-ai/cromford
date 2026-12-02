@@ -19,6 +19,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import worker from '../src/index.js';
 import { openDb, d1 } from './lib/d1-sqlite.bh-1030.js';
+import { ensureColumns } from '../src/lib/core.js';
 import { validate } from '../../../agent-core/src/index.js';
 import { RULES } from '../src/routes/retention.js';
 import { METRICS_WINDOW_SQL, DECISIONS_PAGE_SQL, CANDIDATES_SQL } from '../src/routes/unblock-metrics.js';
@@ -80,7 +81,7 @@ test('BH-7722 unblock decisions ledger', async (t) => {
   });
 
   await t.test('W2 EXPLAIN at 50 000 rows: every ledger read uses an index', async () => {
-    const { db } = await openDb();
+    const { db, DB } = await openDb();
     const R = await import('../src/routes/unblock-decisions.js');
     const ins = db.prepare(`INSERT INTO unblock_decisions (decision_key, project, subject_kind, subject, stall_class, rule_id,
       rule_cites, evidence, decision, mode, outcome, card, created_at) VALUES (?, ?, 'pr', ?, 's', 'U1', 'G1', '{}', ?, 'shadow', ?, ?, ?)`);
@@ -95,12 +96,17 @@ test('BH-7722 unblock decisions ledger', async (t) => {
         out === 'escalated' ? JSON.stringify({ id: `u-${(i % 4096).toString(16).padStart(6, '0')}`, options: ['a', 'b'] }) : null, at);
     }
     db.exec('COMMIT');
+    // BH-11148: CLAIM_READ_SQL reads shadow_would_at, a core.d column that
+    // exists only after ensureColumns (as the claim route runs it).
+    await ensureColumns({ DB }, 'unblock_decisions');
     db.exec('ANALYZE');
     const planOf = (sql, binds) => db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...binds).map((r) => r.detail);
     const ret = RULES.find((r) => r.rule === 'unblock_decisions.age');
     assert.ok(ret, 'retention.js RULES has unblock_decisions.age');
     const checks = [
+      // BH-11148: CLAIM_READ_SQL now also reads shadow_would_at; same index.
       ['claim conflict lookup', R.CLAIM_READ_SQL, ['w2-77'], 'sqlite_autoindex_unblock_decisions'],
+      ['BH-11148 record read', R.RECORD_READ_SQL, ['w2-77'], 'sqlite_autoindex_unblock_decisions'],
       ['record', R.RECORD_SQL.replace(/^\s*UPDATE/, 'UPDATE'), ['w2-77', 'would', null, 0, 0, null, '2026-10-21T00:00:00Z', 1, 1], 'sqlite_autoindex_unblock_decisions'],
       ['GET subject', R.listSql({ subject: true, project: true }), ['o/r#17', 'cromford', null, 51], 'idx_unblock_decisions_subject_id'],
       ['GET project', R.listSql({ project: true }), ['cromford', null, 51], 'idx_unblock_decisions_project_id'],
@@ -120,6 +126,18 @@ test('BH-7722 unblock decisions ledger', async (t) => {
       assert.ok(lines.some((l) => l.includes(idx)), `${name}: ${idx} not used: ${lines.join(' | ')}`);
       assert.ok(!lines.some((l) => /SCAN unblock_decisions\b/.test(l) && !/USING/.test(l)), `${name}: full scan: ${lines.join(' | ')}`);
     }
+    // BH-11148 claim upsert (CLAIM_SQL, INSERT ... ON CONFLICT(decision_key)
+    // DO UPDATE ... WHERE). SQLite prints NO EXPLAIN QUERY PLAN row for an
+    // INSERT ... VALUES upsert (recorded output at 50 000 rows: []). The
+    // conflict probe is the NoConflict opcode on the UNIQUE autoindex of
+    // decision_key, and the DO UPDATE writes that one row by rowid (SeekRowid):
+    // no statement step walks the table.
+    const claimBinds = ['w2-77', 'cromford', null, 'pr', 'o/r#77', null, 's', 'U1', 'G1', '{}', 'act', null, null, 'act', '2026-12-01T00:00:00Z'];
+    const upsertPlan = planOf(R.CLAIM_SQL, claimBinds);
+    assert.ok(!upsertPlan.some((l) => /SCAN unblock_decisions\b/.test(l)), `claim upsert: full scan: ${upsertPlan.join(' | ')}`);
+    const ops = db.prepare(`EXPLAIN ${R.CLAIM_SQL}`).all(...claimBinds).map((o) => o.opcode);
+    assert.ok(ops.includes('NoConflict'), `claim upsert: no UNIQUE-index conflict probe: ${ops.join(' ')}`);
+    assert.ok(ops.includes('SeekRowid'), `claim upsert: the DO UPDATE does not seek its row by rowid: ${ops.join(' ')}`);
   });
 
   await t.test('W3 the seeds: roster row, lane, classes, CHECKs, settings, routes', async () => {

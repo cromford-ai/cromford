@@ -462,8 +462,9 @@ br_shape() { # br_shape <json> -> small|large
 #   since the second one answers the findings the reviewer raised on what the
 #   FIRST one pushed. A review park has no conflict of its own to be small or
 #   large and no contested bonus to ride on, so that branch is the whole answer.
-#   Every other reason — and an absent one, which is how the ladder calls this —
-#   keeps the shape-driven cap, byte for byte.
+#   Every other reason — and an absent one — keeps the shape-driven cap, byte
+#   for byte. The ladder passes the reason since BH-11225 (the merged-tree-red
+#   arm, mtr_fix_cap, must answer at the rung choice too).
 #
 #   THE PROJECT IS THE THIRD ARGUMENT (BH-7123 wave B): the review cap is a
 #   settings row (br_review_fix_cap), per project first, so the project has to
@@ -473,6 +474,10 @@ br_fix_cap() {
   # A round the hub reap closed wrong-tree is refunded (BH-8896, frt_refund):
   # every branch adds fixround_refunds. Absent is 0, so the caps are unchanged.
   r=$(br_num "$st" fixround_refunds)
+  # BH-11225 fix: the merged-tree-red rung (bin/blocked-resolver.d/
+  # bh-11225-merged-tree-red.sh) owns the cap for its two reasons, so a round
+  # an EARLIER class spent does not send its first park to the rebuild.
+  command -v mtr_fix_cap >/dev/null 2>&1 && mtr_fix_cap "$st" "$reason" "$r" && return 0
   case "$reason" in
     review-changes-requested)
       # A suite that lifts br_fix_cap alone has no br_review_fix_cap: the

@@ -17,6 +17,9 @@
 #   tackler <p> <yesterday>: decisions <n>, would <n>, escalations <n>,
 #     overrides <n>, stall median <m>m p95 <m>m; 7d decisions/day <x>,
 #     escalations/day <y>, override rate <r>%, stall median <m>m p95 <m>m
+# A key that an act claim took from a shadow `would` (BH-11148) is one ledger
+# row, updated in place: it counts one time, under its act outcome, and no
+# more as a would. Its shadow time is in shadow_would_at, not in these counts.
 # A metric with no value prints n/a. An unreadable project is one line
 # `tackler <p>: metrics unreadable`; the other projects are still written.
 # After each metrics line, one cards line for the same day (BH-8817):

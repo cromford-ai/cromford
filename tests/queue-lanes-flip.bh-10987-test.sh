@@ -22,6 +22,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/queue-lanes-flip.bh-10987-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -125,9 +126,26 @@ chk bogus; RC=$?
 # F6: the committed conf and the committed .mergify.yml.
 [ "$(grep -c '^queue_mode=parallel$' "$CONF")" = 1 ] && [ "$(grep -c '^queue_mode=' "$CONF")" = 1 ] && ok \
   || bad "F6 the committed conf has queue_mode=parallel exactly once: $(grep '^queue_mode' "$CONF")"
-( unset MERGIFY_QUEUE_LANES; bash "$MT" compare "$CONF" "$DIR/.mergify.yml" ) >/dev/null 2>&1; RC=$?
-[ "$RC" = 0 ] && ok || bad "F6 compare of the committed conf (env unset) against the committed .mergify.yml is rc 0 (rc $RC)"
-grep -q '^[[:space:]]*mode: parallel' "$DIR/.mergify.yml" && bad "F6 the committed .mergify.yml has no mode: parallel" || ok
+# TEST-CHANGE (#11278, the flip's sync PR): the committed .mergify.yml is the
+# render of the lanes state it was synced with: the off render (byte for byte
+# the env-unset render) before the flip, the on render after it. It must be
+# exactly that ONE render (tests/lib/mergify-lanes-state.sh), and its
+# `mode: parallel` line must agree with the state.
+LANES=$(mergify_committed_lanes "$DIR/.mergify.yml")
+case "$LANES" in
+  off) cmp -s "$T/off.yml" "$T/unset.yml" && ok || bad "F6 premise: the off render is the env-unset render"
+       ( unset MERGIFY_QUEUE_LANES; bash "$MT" compare "$CONF" "$DIR/.mergify.yml" ) >/dev/null 2>&1; RC=$?
+       [ "$RC" = 0 ] && ok || bad "F6 compare of the committed conf (env unset) against the committed serial .mergify.yml is rc 0 (rc $RC)"
+       grep -q '^[[:space:]]*mode: parallel' "$DIR/.mergify.yml" && bad "F6 the committed serial .mergify.yml has no mode: parallel" || ok
+       MERGIFY_QUEUE_LANES=on bash "$MT" compare "$CONF" "$DIR/.mergify.yml" >/dev/null 2>&1; RC=$?
+       [ "$RC" = 1 ] && ok || bad "F6 the on render does not match the committed serial .mergify.yml (rc $RC)" ;;
+  on)  MERGIFY_QUEUE_LANES=on bash "$MT" compare "$CONF" "$DIR/.mergify.yml" >/dev/null 2>&1; RC=$?
+       [ "$RC" = 0 ] && ok || bad "F6 compare of the committed conf (lanes on) against the committed parallel .mergify.yml is rc 0 (rc $RC)"
+       grep -qx '  mode: parallel' "$DIR/.mergify.yml" && ok || bad "F6 the committed parallel .mergify.yml has '  mode: parallel'"
+       ( unset MERGIFY_QUEUE_LANES; bash "$MT" compare "$CONF" "$DIR/.mergify.yml" ) >/dev/null 2>&1; RC=$?
+       [ "$RC" = 1 ] && ok || bad "F6 the env-unset (off) render does not match the committed parallel .mergify.yml (rc $RC)" ;;
+  *)   bad "F6 the committed .mergify.yml names a lanes state (got $LANES)" ;;
+esac
 
 # NEG1: the flip changes neither batch_size nor max_parallel_checks.
 OFF=$(python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$T/off.yml")

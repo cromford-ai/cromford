@@ -67,6 +67,11 @@
 #      (nothing was spent).
 #      A new claim on a record with lead_request_open true and
 #      lead_request_id null logs one `lead-request-noid` line (BH-9446).
+#      BH-11148: an act claim on a key whose row is a shadow `would` takes that
+#      key one time (the jobs route keeps the shadow facts on the row). The 200
+#      then has from_shadow:true, and the tick logs one line
+#      `claim <key>: took the shadow key of row <id> (shadow would at <ts>)`,
+#      then goes on as for any claim. Every other old row holds the key (409).
 #   6. ROUTE (judge, card): lane_role_model <role> (unblock.judge,
 #      stage.unblock). No route = RECORD no-route (the detail names the role),
 #      0 model calls, and ONE bin/lane-alert.sh --severity warn --id
@@ -318,6 +323,10 @@ ubt_decide() {
   out=$(_jobs_req POST /api/unblock/decisions/claim "$body"); rc=$?
   case "$rc" in
     0) CLAIMED=$((CLAIMED + 1)); UBT_CLAIMED_KEY=$key
+       # BH-11148: an act claim that took a shadow `would` key.
+       if jq -e '.from_shadow == true' >/dev/null 2>&1 <<<"$out"; then
+         ubt_log "claim $key: took the shadow key of row $(jq -r '.id // "?"' <<<"$out") (shadow would at $(jq -r '.shadow_would_at // "?"' <<<"$out"))"
+       fi
        # BH-9446: once per PR head (the claim is UNIQUE per decision key).
        if jq -e '.evidence | type == "object" and .lead_request_open == true and has("lead_request_id") and .lead_request_id == null' >/dev/null 2>&1 <<<"$d"; then
          ubt_log "$(jq -r '"lead-request-noid \(.subject // "?") \((.head // "") | .[0:12]): an open lead request with no id read as not open"' <<<"$d")"

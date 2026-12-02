@@ -83,7 +83,10 @@ queue_done() { printf 'done %s\n' "\$*" >> "$T/queue.txt"; return 0; }
 queue_list() { return 1; }
 EOF
 touch "$H/flags/fly-pool-tproj"
-BASEENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=1800 BR_SUPERSEDE_DECLINE_ALERT_SECS=3600)
+# BH-11225 fix: a prequeue-red park's fix-round budget is the merged-tree-red
+# rung's (mtr_fix_cap). The record below spent it: one round on A (mtr_heads)
+# with BR_MTR_HEAD_ATTEMPTS=1, which gives the old cap of 1 for any fixrounds.
+BASEENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=1800 BR_SUPERSEDE_DECLINE_ALERT_SECS=3600 BR_MTR_HEAD_ATTEMPTS=1)
 BRENV=("${BASEENV[@]}")
 
 A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa   # the head the fix round pushed over
@@ -111,7 +114,7 @@ FRESH() {
   scratch_rm "$H/state/blocked-resolver"
   mkdir -p "$H/state/blocked-resolver/tproj"
   jq -nc --arg u "$U9" --arg f "$F" --arg a "$A" --argjson t "$((NOW - 7200))" \
-    '{project:"tproj",rkey:"tproj-TK-9",mechanicals:1,fixrounds:1,rebuilds:0,outcome:"",attempts:[],
+    '{project:"tproj",rkey:"tproj-TK-9",mechanicals:1,fixrounds:1,rebuilds:0,outcome:"",attempts:[],mtr_heads:[$a + "#1"],
       fix_pr:$u,fix_head:$f,fix_base:$a,fix_at:$t,sup_pr:$u,sup_head:$f,sup_at:$t,sup_settle:false}' > "$RECF"
   scratch_rm "$H/state/merge-conductor/handoff"
   scratch_rm "$H/state/merge-conductor/handoff-released"
@@ -174,7 +177,7 @@ printf '%s' "$C" > "$T/prhead"
 PARK RED_TWICE "$PREQ" "$C"
 jq -c --arg c "$C" '.fix_head=$c' "$RECF" > "$T/st.json" && cp "$T/st.json" "$RECF"
 : > "$LOGF"
-BRENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=0 BR_SUPERSEDE_DECLINE_ALERT_SECS=3600)
+BRENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=0 BR_SUPERSEDE_DECLINE_ALERT_SECS=3600 BR_MTR_HEAD_ATTEMPTS=1)
 RUN
 grep -q 'decline mark cleared: the PR head moved' "$LOGF" && ok || bad "M4: a new head clears the mark (log: $(tail -4 "$LOGF"))"
 [ "$(NSKIP)" = 0 ] && ok || bad "M4: no skip on a new head"
@@ -257,7 +260,7 @@ grep -q 'SUPERSEDE DECLINED (settle-window)' "$LOGF" && ok || bad "M7: the windo
 #     later skip ticks do not page again.
 # ============================================================================
 FRESH
-BRENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=1800 BR_SUPERSEDE_DECLINE_ALERT_SECS=600)
+BRENV=(BR_REGEN_RUNG=0 BR_SUPERSEDE_SETTLE_SECS=1800 BR_SUPERSEDE_DECLINE_ALERT_SECS=600 BR_MTR_HEAD_ATTEMPTS=1)
 RUN
 [ "$(ALERTS)" = 0 ] && ok || bad "M8: inside the threshold nothing pages"
 jq -c '.decl_since = (.decl_since - 3600)' "$RECF" > "$T/st.json" && cp "$T/st.json" "$RECF"

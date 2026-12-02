@@ -23,6 +23,10 @@
 //   median, p95  nearest rank over the sorted minutes
 //   uncovered    rows with no rule_id (U12)
 //   expired_cards outcome='expired'
+// SHADOW TO ACT (BH-11148): an act claim that takes a shadow `would` key
+// updates that one row in place (created_at = the act claim). So the key
+// counts one time, under its act outcome, and no more as a would; its shadow
+// time stays in shadow_would_at and shadow_prior, which no metric reads.
 // The window is `days` whole UTC days that end at `to` (a YYYY-MM-DD, default
 // today, exclusive): [to - days, to).
 //

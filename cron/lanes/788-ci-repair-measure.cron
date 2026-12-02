@@ -1,0 +1,12 @@
+# @hub-lanes
+
+# ── CI REPAIR MEASURE + STOP RULE (BH-11124) ─────────────────────────────────
+# Daily at 06:50Z: two reads of GET /api/metrics/ci-repair (the last
+# CI_REPAIR_MEASURE_WINDOW_DAYS days and the window before). One log line per
+# project: rounds, success rate, cost per round with and without the CI log
+# handle. A weekly warn report per knob-on project. The stop rule sets
+# ci_log_handles.<project>.enabled to 0 when the success rate fell more than
+# CI_REPAIR_STOP_DROP_PTS points, with one warn line. It gates no other lane.
+# Kill: flags/lane-off-ci-repair-measure. Log: logs/ci-repair-measure.log.
+# docs/notes/2026-11-30-BH-11124-ci-repair-measure.md.
+50 6 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/ci-repair-measure.sh >/dev/null 2>&1

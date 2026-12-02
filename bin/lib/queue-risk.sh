@@ -10,6 +10,7 @@
 #                                       `<score>\t<threshold>\t<solo|batch>\t<reasons>`
 #   qr_enqueue_step <slug> <num> <head> mc_enqueue_mergify's block; rc 0 always
 #   qr_share_daily                      the daily QRISK_SHARE line (BH-10643)
+#   qr_culprit_route <slug> <num> <head> the repeat-culprit quarantine (BH-11284)
 #
 # WHY. Mergify batches PRs in arrival order (batch_size 8) and stacks each batch
 # on the ones ahead of it, so one risky PR fails its own batch and every stacked
@@ -345,6 +346,78 @@ _qr_record() {
   return 0
 }
 
+# THE REPEAT-CULPRIT QUARANTINE (BH-11284, knob MC_CULPRIT_SOLO_AFTER, default
+# 2, 0 = off). One culprit PR took its whole batch down twice on 2026-11-30/12-01
+# while queue_risk.mode stayed shadow, so the ejected_before score wrote no
+# label. A PR named culprit in N distinct batches gets the solo label at its
+# next enqueue, in shadow and enforce, until it passes one solo run (it merges);
+# a new head clears it. A victim (bystander) has no bejculprit line: it never counts.
+#
+# _qr_cq_after — the knob: row lane.merge-conductor[.<project>].mc_culprit_solo_after
+# through lane_knob, else the env var, else the fallback 2
+# (catalog/lanes.d/merge-conductor.knobs.d/MC_CULPRIT_SOLO_AFTER.json).
+_qr_cq_after() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob merge-conductor MC_CULPRIT_SOLO_AFTER "${P:-}" 2>/dev/null)
+  [ -n "$v" ] || v="${MC_CULPRIT_SOLO_AFTER:-}"
+  case "$v" in ''|*[!0-9]*) v=2 ;; esac
+  printf '%s' "$v"
+}
+
+# qr_culprit_route <slug> <num> <head> — sets QR_CQ to solo, end or none, and
+# QR_CQ_N to the culprit-batch count. Run in THIS shell, never in $( ).
+#   count  the distinct drafts in which a head of this PR was named culprit: a
+#          head with a `bejculprit <slug>#<n> <head>` line adds the draft of its
+#          `bejv` line, and every `failed` draft of that head in the failed-batch
+#          record (a queue-ejected-twice head's second batch); a culprit head
+#          with neither counts once.
+#   mark   `cqsolo <slug>#<n> <head> <count>`: a quarantine, with the count it
+#          used. Never read in file order (the pr-state rows group by kind).
+#   solo   a mark names this head, or count - the largest marked count >= N:
+#          then the mark is written for this head.
+#   end    a mark names another head (a new head clears it).
+#   none   no mark and the count is under N, or the knob is 0, or no ledger.
+qr_culprit_route() {
+  local slug="$1" num="$2" head="$3" key="$1#$2" n t f base=0 here=0 other=0 cnt=0
+  QR_CQ=none; QR_CQ_N=0
+  n=$(_qr_cq_after); [ "$n" -gt 0 ] 2>/dev/null || return 0
+  command -v mc_attempt_lines >/dev/null 2>&1 || return 0
+  t=$(mktemp "${TMPDIR:-/tmp}/qr-cq.XXXXXX") || return 0
+  mc_attempt_lines "bejculprit|bejv|cqsolo" "$key" "$t"
+  f=$(printf '%s/failed-batch/%s_%s' "${MC_STATE_DIR:-/nonexistent}" "${slug//\//_}" "$num")
+  [ -r "$f" ] || f=/dev/null
+  # One awk over both: the ledger lines (space-split) then the record (tab-split).
+  read -r cnt base here other <<<"$(awk -v key="$key" -v h="$head" '
+    FILENAME == ARGV[1] {
+      if ($1 == "bejculprit" && $2 == key) cul[$3] = 1
+      else if ($1 == "bejv" && $2 == key && $4 != "bystander") dr[$3] = $7
+      else if ($1 == "cqsolo" && $2 == key) { if ($3 == h) here = 1; else other = 1; if ($4 + 0 > base) base = $4 + 0 }
+      next
+    }
+    { split($0, a, "\t"); if (a[4] == "failed" && a[6] != "" && a[6] != "-") fd[a[2]] = fd[a[2]] " " a[6] }
+    END {
+      for (c in cul) {
+        k = 0
+        if ((c in dr) && dr[c] != "" && dr[c] != "-") { d[dr[c]] = 1; k = 1 }
+        if (c in fd) { m = split(fd[c], x, " "); for (i = 1; i <= m; i++) { d[x[i]] = 1; k = 1 } }
+        if (!k) d["head:" c] = 1
+      }
+      for (x2 in d) cnt++
+      print cnt + 0, base + 0, here + 0, other + 0
+    }' "$t" "$f" 2>/dev/null)"
+  rm -f "$t"
+  case "$cnt" in ''|*[!0-9]*) cnt=0 ;; esac
+  QR_CQ_N="$cnt"
+  if [ "$here" = 1 ]; then QR_CQ=solo; return 0; fi
+  if [ $((cnt - ${base:-0})) -ge "$n" ]; then
+    QR_CQ=solo
+    command -v mc_attempt_put >/dev/null 2>&1 && mc_attempt_put "cqsolo $key $head $cnt"
+    return 0
+  fi
+  [ "$other" = 1 ] && QR_CQ=end
+  return 0
+}
+
 # THE LABEL SOURCE RIDES IN `reasons` (BH-10643). qr_enqueue_step appends two
 # weight-0 tokens to the reasons it records, after the label action:
 #   queue:+0(solo|batch)                 the label state AFTER this step
@@ -387,9 +460,13 @@ _qr_bv_mark() {
 _qr_label_source() {
   local slug="$1" num="$2" head="$3" mode="$4" route="$5" rows="" enc nq="" ns="" nh="" n=0 ev="" a
   QR_SRC=unknown; QR_SRC_END=""; QR_SRC_ACTOR=""
+  # BH-11284: a repeat culprit's quarantine on this head owns the label.
+  [ "${QR_CQ:-none}" = solo ] && { QR_SRC=culprit; return 0; }
   if [ "${QR_KEEP_SOLO:-0}" = 1 ] || { [ -n "${PQ_SOLO_HEAD:-}" ] && [ "$PQ_SOLO_HEAD" = "$head" ]; }; then
     QR_SRC=batch-victim; return 0
   fi
+  # BH-11284: a quarantine on an older head ends at this new head (qr_culprit_route).
+  [ "${QR_CQ:-none}" = end ] && { QR_SRC=culprit; QR_SRC_END="new head"; return 0; }
   if command -v _jobs_req >/dev/null 2>&1; then
     enc=$(jq -rn --arg r "$slug" '$r | @uri')
     # idx_queue_risk_scores_repo_pr serves this read.
@@ -527,6 +604,8 @@ qr_enqueue_step() {
   QR_SOLO_LABEL="$label"
   mode=$(qr_mode)
   [ "$mode" = off ] && return 0
+  # BH-11284: the repeat-culprit quarantine, before the label source is read.
+  qr_culprit_route "$slug" "$num" "$head"
   # The rows once for this step: qr_score's $( ) and the steps below share them.
   qr_rules_load; QR_RULES_READY=1
   files=$(mktemp "${TMPDIR:-/tmp}/qr-files.XXXXXX") || files=""
@@ -569,9 +648,24 @@ qr_enqueue_step() {
   if [ "$has" = 1 ] && [ -n "$QR_SRC_END" ]; then
     if err=$(gh api -X DELETE "repos/$slug/issues/$num/labels/$enc" 2>&1 >/dev/null); then
       has=0
-      _qr_log "QRISK_BV_END $slug#$num@${head:0:12} ($QR_SRC_END) — the batch-victim $label label is removed; this head queues by its score"
+      if [ "$src" = culprit ]; then
+        _qr_log "QRISK_CQ_END $slug#$num@${head:0:12} ($QR_SRC_END) — the repeat-culprit $label label is removed; this head queues by its score"
+      else
+        _qr_log "QRISK_BV_END $slug#$num@${head:0:12} ($QR_SRC_END) — the batch-victim $label label is removed; this head queues by its score"
+      fi
     else
       _qr_log "QRISK $slug#$num: batch-victim label $label could not be removed ($(head -1 <<<"$err")) — it stays solo"
+    fi
+  fi
+  # BH-11284: a repeat culprit queues solo in shadow and enforce alike.
+  if [ "${QR_CQ:-none}" = solo ] && [ -n "$pj" ]; then
+    if [ "$has" = 1 ]; then
+      src=culprit; actor=""
+    elif err=$(gh api -X POST "repos/$slug/issues/$num/labels" -f "labels[]=$label" 2>&1 >/dev/null); then
+      has=1; src=culprit; actor=""
+      _qr_log "QRISK_CULPRIT_SOLO $slug#$num@${head:0:12} — named culprit in $QR_CQ_N batches (MC_CULPRIT_SOLO_AFTER=$(_qr_cq_after)): $label until it passes one solo run; a new head clears it"
+    else
+      _qr_log "QRISK $slug#$num: repeat-culprit label $label could not be added ($(head -1 <<<"$err")) — it queues in default"
     fi
   fi
   [ "$mode" = enforce ] && _qr_enforce_label
@@ -611,6 +705,9 @@ _qr_enforce_label() {
     else
       _qr_log "QRISK $slug#$num: label $label could not be added ($(head -1 <<<"$err")) — it queues in default"
     fi
+  elif [ "$has" = 1 ] && [ "$src" = culprit ]; then
+    # BH-11284: the repeat-culprit quarantine put it on for this head.
+    _qr_log "QRISK $slug#$num: keeps label $label (a repeat culprit, BH-11284)"
   elif [ "$has" = 1 ] && [ "$src" = batch-victim ]; then
     # BH-9253: a batch victim's solo requeue (mc_bv_solo, _dqw_requeue_solo,
     # QR_KEEP_SOLO=1, or PQ_SOLO_HEAD = this head) put this label on just now;

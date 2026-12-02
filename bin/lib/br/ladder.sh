@@ -277,6 +277,13 @@ br_reason_of() {
     # ladder. An ejection that names no tests/*.sh suite (a conflict, a bare
     # `push a fix`) still answers "" and stays with the conductor.
     queue-ejected*tests/*.sh*)   echo merged-tree-red ;;
+    # BH-11225 fix: the same one-culprit ejection that names a failing CHECK
+    # (`queue-ejected — Tests, traced (shard 7/11) failed in draft #n and only
+    # this PR reaches it`), not a suite. The rung reads the CI log itself. The
+    # shared-draft shape (`draft #n failed <check>; N PRs reach it, waiting on
+    # the solo re-run`) and the base-branch shape (`failed <check> for N PRs
+    # tested alone`) stay unmapped: the conductor still owns those.
+    "queue-ejected — "*" failed in draft #"*) echo merged-tree-red ;;
     # A LOSER OF A CONTESTED PATH IS NOT THE LADDER'S (BH-579). Another ticket
     # won the path this PR conflicts on and holds it; this lane answers the hold
     # itself (br_one's loser skip) and the conductor gets the row back when the

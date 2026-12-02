@@ -11,6 +11,10 @@
 #   prequeue-red, queue-ejected with a named suite (tests/<x>.sh in the
 #       evidence line) -> re-dispatch bin/blocked-resolver.sh for that PR
 #       (BR_ONLY_PR, the launch shape of mc_eject_fix_now and mst_fix_now)
+#   queue-ejected with a named failing CHECK and no suite (dd_check_of), and
+#       every queue-ejected-twice -> the same re-dispatch (BH-11225 fix): the
+#       resolver maps the ejection to merged-tree-red, and that rung reads the
+#       CI log itself, so a check name is enough
 #   prequeue-timeout -> read the conductor's effective step budget
 #       (mc_step_timeout_s prequeue, bin/lib/fanin.sh, after
 #       lane_env_apply merge-conductor, as bin/merge-conductor.sh reads it).
@@ -20,9 +24,20 @@
 # row kind drain_doctor_act, key "<owner/repo#n> <head12> <action> <n>",
 # claimed BEFORE the action. When attempts 1..cap are all taken, the PR goes to
 # the escalation. A ledger that does not answer acts on nothing.
+# The claim's stale_s is 86400, the most the jobs worker's
+# POST /api/ledger/claim accepts (worker/jobs/src/routes/ledger.js: 30..86400,
+# else HTTP 400). The cap does not depend on it: the claim passes `acted` as
+# terminal, so a taken attempt row is never re-claimed, and the head is in the
+# key, so a new head starts its own attempts.
 #
 #   dd_suite_of <text>
 #       The first tests/<x>.sh path in <text>, else nothing (rc 1).
+#   dd_check_of <text>
+#       The failing CHECK a queue ejection names in <text>: `queue-ejected —
+#       <check> failed in draft #n` (the one-culprit shape, mc-batch-eject.sh),
+#       or the word queue-ejected-twice for that park. rc 1 when none. The
+#       shape is the one bin/lib/br/ladder.sh br_reason_of maps to
+#       merged-tree-red, so the re-dispatched resolver acts on it.
 #   dd_project_of <harness> <owner/repo>
 #       The fleet.conf project whose repo is <owner/repo> (case-blind), through
 #       bin/fleet-conf.sh. rc 1 when no project has it.
@@ -60,6 +75,14 @@ dd_suite_of() {
   printf '%s' "$s"
 }
 
+dd_check_of() {
+  local t="${1:-}" d='—' re
+  re="queue-ejected $d (.+) failed in draft #[0-9]+"
+  if [[ "$t" =~ $re ]]; then printf '%s' "${BASH_REMATCH[1]}"; return 0; fi
+  case "$t" in *queue-ejected-twice*) printf 'queue-ejected-twice'; return 0 ;; esac
+  return 1
+}
+
 _dd_lower() { printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]'; }
 
 dd_project_of() {
@@ -81,7 +104,7 @@ dd_attempt() {
   command -v job_ledger_claim >/dev/null 2>&1 || return 1
   while [ "$n" -le "$cap" ]; do
     rc=0
-    job_ledger_claim drain_doctor_act "$key ${head:0:12} $act $n" acted 31536000 acted >/dev/null 2>&1 || rc=$?
+    job_ledger_claim drain_doctor_act "$key ${head:0:12} $act $n" acted 86400 acted >/dev/null 2>&1 || rc=$?
     case "$rc" in
       0) printf '%s' "$n"; return 0 ;;
       3) n=$((n + 1)) ;;

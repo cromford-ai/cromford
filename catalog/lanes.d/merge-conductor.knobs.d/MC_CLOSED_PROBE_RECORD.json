@@ -1,0 +1,11 @@
+{
+  "env": "MC_CLOSED_PROBE_RECORD",
+  "read_in": "bin/lib/mc/settle.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11117: 1 = the closed-unmerged probe (closed_unmerged_rows) first reads the PR record's trusted open list of the repo (pr_record_list <slug> open: one jobs GET, no GitHub call) and skips each candidate that list holds, so an open PR that the author-filtered open list leaves out costs no pulls/<n> read. A record miss (stale, no-sync, truncated, unknown, unreadable) skips nothing. The CLOSED-PROBE line counts the skips as record_open=<n>. 0 = off: every candidate is probed as before."
+}

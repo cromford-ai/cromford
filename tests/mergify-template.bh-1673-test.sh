@@ -14,6 +14,7 @@
 # Run from anywhere: tests/mergify-template.bh-1673-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 BIN="$DIR/bin/mergify-template.sh"
 REPOS="$DIR/config/mergify/repos"
@@ -213,10 +214,13 @@ tojson "$DIR/.mergify.yml" > "$T/live.json" \
 # ---------------------------------------------------------------------------
 # The drift value is 5: any value the live default queue does not carry (it
 # was 3 until BH-8267 made 3 the live value).
-want_rc "A4 compare cromford.conf .mergify.yml" 0 "$BIN" compare "$BHC" "$DIR/.mergify.yml"
+# TEST-CHANGE (BH-10987, #11278): both compares run against the render of the
+# lanes state the committed file was synced with (tests/lib/mergify-lanes-state.sh).
+LANES=$(mergify_committed_lanes "$DIR/.mergify.yml")
+want_rc "A4 compare cromford.conf .mergify.yml (lanes $LANES)" 0 env MERGIFY_QUEUE_LANES="$LANES" "$BIN" compare "$BHC" "$DIR/.mergify.yml"
 default_batch "$DIR/.mergify.yml" "$T/copy.yml" 5
 cmp -s "$DIR/.mergify.yml" "$T/copy.yml" && bad "A4 setup: the default batch_size edit changed nothing" || ok
-want_rc "A4 compare with default batch_size 5" 1 "$BIN" compare "$BHC" "$T/copy.yml"
+want_rc "A4 compare with default batch_size 5" 1 env MERGIFY_QUEUE_LANES="$LANES" "$BIN" compare "$BHC" "$T/copy.yml"
 grep -q '"batch_size": 5' "$T/out" && ok || bad "A4 drift diff does not show batch_size 5: $(head -c 400 "$T/out")"
 grep -q '^+++ ' "$T/out" && ok || bad "A4 drift output is not a unified diff"
 

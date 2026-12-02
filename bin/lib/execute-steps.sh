@@ -322,22 +322,27 @@ es_commit_step() { # es_commit_step <s> <N> <label> <rc> [hash8]
     ex+=(":!$tok/*" ":!*/$tok/*")
   done
   ex+=(":(exclude)__pycache__/*" ":(exclude)*/__pycache__/*" ":(exclude)*.pyc" ":(exclude)*.pyo")
-  local -a id=()
-  git config user.email >/dev/null 2>&1 \
-    || id=(-c "user.name=${CHECKPOINT_GIT_NAME:-harness}" -c "user.email=${CHECKPOINT_GIT_EMAIL:-harness@localhost}")
+  # BH-9211: the build branch is pushed, so a step commit carries THE row
+  # (gi_git), never the repo's local config or a lane default; the same rule
+  # as bin/lane-checkpoint.sh. Missing lib = gi_git undefined = the commit
+  # fails and nothing is pushed.
+  # shellcheck source=bin/lib/git-identity.sh
+  command -v gi_git >/dev/null 2>&1 \
+    || . "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null \
+    || . "${HARNESS:-${H:-}}/bin/lib/git-identity.sh" 2>/dev/null
   git add -A -- . "${ex[@]}" 2>/dev/null
   if [ "$rc" = 0 ]; then
     subj="${KEY:-?} step $s/$n [p$h]: $label"
     if git diff --cached --quiet 2>/dev/null; then
-      git ${id[@]+"${id[@]}"} commit -q --allow-empty --no-verify -m "$subj" >/dev/null 2>&1 || return 1
+      gi_git commit -q --allow-empty --no-verify -m "$subj" >/dev/null 2>&1 || return 1
       echo marker; return 0
     fi
-    git ${id[@]+"${id[@]}"} commit -q --no-verify -m "$subj" >/dev/null 2>&1 || return 1
+    gi_git commit -q --no-verify -m "$subj" >/dev/null 2>&1 || return 1
     echo committed; return 0
   fi
   if git diff --cached --quiet 2>/dev/null; then echo nochange; return 0; fi
   subj="${KEY:-?} step $s/$n [p$h] partial: $label"
-  git ${id[@]+"${id[@]}"} commit -q --no-verify -m "$subj" >/dev/null 2>&1 || return 1
+  gi_git commit -q --no-verify -m "$subj" >/dev/null 2>&1 || return 1
   echo partial
 }
 

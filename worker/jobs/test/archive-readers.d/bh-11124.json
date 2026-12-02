@@ -1,0 +1,16 @@
+{
+ "ticket": "BH-11124",
+ "note": "The CI repair cost read (src/routes/ci-repair.js, GET /api/metrics/ci-repair). It reads cost_rows only inside a window of at most metrics.ci_repair.max_window_days days (seed 15, clamped to 31), far inside cost_rows' hot floor, so it stays on the hot store. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/ci-repair.js",
+   "line_hint": 88,
+   "match": "FROM cost_rows WHERE ts >= ? AND ts < ? AND (stage='ci-log-reader'",
+   "table": "cost_rows",
+   "window": "at most metrics.ci_repair.max_window_days days (seed 15, max 31)",
+   "window_days": 31,
+   "class": "narrow",
+   "status": "hot-only"
+  }
+ ]
+}

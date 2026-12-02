@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_WIDE_COLUMNS",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 40,
+  "min": 1,
+  "max": 1600,
+  "unit": "columns",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: a table with MORE than this many columns is listed as wide. Settings row lane.hot-files-fleet[.<project>].table_report_wide_columns; code fallback 40 in bin/table-report.sh. Outside 1..1600 the run is `error` naming the knob, never clamped."
+}

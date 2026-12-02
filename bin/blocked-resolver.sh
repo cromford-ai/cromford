@@ -7524,8 +7524,8 @@ br_one() {
   # TICKET's counters (br_ladder_rung), and every word it answers is one the
   # dispatch below already had.
   if [ "$action" = ladder ]; then
-    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st")")
-    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$(br_num "$st" fixrounds)/$(br_fix_cap "$st") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
+    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st" "$reason" "$p")")
+    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$(br_num "$st" fixrounds)/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
     # RUNG 1b SITS IN FRONT OF THE LADDER'S ANSWER, never instead of it: the
     # displaced action rides into br_regen_rung and is dispatched by it in this
     # same tick whenever the free merge landed nothing (br_regen_ladder). It

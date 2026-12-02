@@ -1,0 +1,3 @@
+[
+    {"path": "ci-repair-measure", "class": "box-local", "authority": "the once-per-id alert stamps of bin/ci-repair-measure.sh (BH-11124)", "note": "state/ci-repair-measure/<id>, one empty file per warn line sent (ci-repair-report-*, ci-repair-stop-*, ci-repair-stopfail-*; the id carries the UTC day), written only after bin/alert-line.sh returns 0; and pending.ci-repair-stop-<p>-<day>, a stop line whose send failed, sent by the next run. Both are deleted after CI_REPAIR_MEASURE_WINDOW_DAYS + 1 days (15 at the default) by the same run. The lane runs on the hub only (hub-lease). Losing the dir costs at most one repeat line per id that day, or one unsent stop line (the knob row stays 0 either way)."}
+]

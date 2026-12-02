@@ -221,11 +221,16 @@ test('7 wakeOf output for every fixture delivery is the pre-BH-5667 value', () =
 
 test('7 a check_run.created on an MQ ref is 200 with queue rows and no wake; on a ticket branch it is 202 ignored', async (t) => {
   const c = await setup(t); if (!c) return;
-  const r = await sendDelivery(worker, c.env, checkDelivery('w-1', { name: 'lint' }));
+  const w1 = checkDelivery('w-1', { name: 'lint' });
+  const r = await sendDelivery(worker, c.env, w1);
   assert.equal(r.status, 200);
   assert.deepEqual(r.body.queue, { rows: 1 });
   assert.equal(r.body.wake, undefined);
-  assert.equal(c.count('wakes'), 0);
+  // BH-11227: no lane wake row; one `cache` row for the head sha (the gh
+  // shim's invalidation, never claimed by a lane).
+  assert.equal(c.count('wakes', "WHERE kind <> 'cache'"), 0);
+  assert.deepEqual(c.db.prepare('SELECT repo, kind, key, event FROM wakes').all().map((x) => ({ ...x })),
+    [{ repo: REPO, kind: 'cache', key: w1.payload.check_run.head_sha, event: 'check_run.created' }]);
   assert.equal(c.count('webhook_deliveries', `WHERE delivery_id='w-1'`), 1);
   const n = await sendDelivery(worker, c.env, checkDelivery('w-2', { name: 'lint', ref: 'ticket/bh-101', draft: 101 }));
   assert.equal(n.status, 202);

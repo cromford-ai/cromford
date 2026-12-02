@@ -35,7 +35,8 @@
 # claimed BEFORE the action. A PR that was acted on this run is not escalated;
 # past the cap it goes to the escalation above. A cause not on the list never
 # acts.
-#   1. prequeue-red / queue-ejected with a named suite: re-dispatch
+#   1. prequeue-red / queue-ejected with a named suite, or a queue ejection
+#      that names a failing check, or queue-ejected-twice: re-dispatch
 #      bin/blocked-resolver.sh for that PR (BR_ONLY_PR). DRAIN_DOCTOR_REDISPATCH.
 #   2. prequeue-timeout: the conductor's effective step budget under
 #      DRAIN_DOCTOR_BUDGET_CAP_S puts the exact settings command in the
@@ -193,6 +194,9 @@ while IFS=$'\t' read -r KEY ST _ AGEMIN WHY URL HEADSHA; do
     case "$CAUSE" in
       prequeue-red|queue-ejected)
         SUITE=$(dd_suite_of "$EV") || SUITE=""
+        # A queue ejection that names a failing check (or a second ejection) is
+        # enough: the resolver's merged-tree-red rung reads the CI log itself.
+        if [ -z "$SUITE" ] && [ "$CAUSE" = queue-ejected ] && CHK=$(dd_check_of "$EV $WHY"); then SUITE="check ${CHK:0:80}"; fi
         if [ -z "$SUITE" ]; then ACTION="none(no-suite)"
         elif [ "$REDISPATCH" != 1 ]; then ACTION="off(redispatch)"
         elif ! PROJ=$(dd_project_of "$H" "$SLUG"); then ACTION="none(no-project)"
@@ -291,7 +295,7 @@ if [ "$START_TESTHOST" = 1 ]; then
     if ! OVER=$(dd_overloaded "$W/load"); then TH="not-overloaded(timeouts=$TOUTS)"
     else
       CRC=1
-      command -v job_ledger_claim >/dev/null 2>&1 && { job_ledger_claim drain_doctor_testhost "slot $((NOW / (TH_GAP * 60)))" started 31536000 started >/dev/null 2>&1; CRC=$?; }
+      command -v job_ledger_claim >/dev/null 2>&1 && { job_ledger_claim drain_doctor_testhost "slot $((NOW / (TH_GAP * 60)))" started 86400 started >/dev/null 2>&1; CRC=$?; }
       case "$CRC" in
         0) "$H/bin/testhost-tick.sh" start-one > "$W/start" 2>/dev/null </dev/null || true
            RES=$(sed -n 's/^start-one-result: //p' "$W/start" | tail -n 1); RES="${RES:-unknown}"

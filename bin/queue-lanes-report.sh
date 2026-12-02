@@ -59,7 +59,7 @@ die64() { echo "$ME: $*" >&2; usage >&2; exit 64; }
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$BIN/lib/deployment.sh}" || exit 1
 DAYS=7; TOP=5; SLUG="$HARNESS_REPO"; LOGF=""; LEDGER="$H/logs/ci-batch-ledger.log"
-CONF="$H/config/mergify/repos/cromford.conf"
+CONF="$H/config/mergify/repos/${HARNESS_REPO##*/}.conf"
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;

@@ -1,0 +1,3 @@
+# CI REPAIR (BH-11124): the cost per CI repair round (cilh= tags on cost_rows)
+# and the repair success rate (br_attempt ledger rows), per project. Bearer-gated.
+GET /api/metrics/ci-repair

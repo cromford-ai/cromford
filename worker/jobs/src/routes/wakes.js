@@ -179,10 +179,13 @@ export const routes = [
       // Each list is ONE json bind (json_each), so a long repo list can never
       // reach the bind cap. The lower(repo) and kind predicates are what
       // idx_wakes_repo_lc_id and idx_wakes_kind_id serve (BH-6799): keep their text.
+      // BH-11227: a `cache` row (lib/wake-of-cache.js) is for the gh shim's
+      // GET since= read only. No lane claims it; scanned_top still passes it.
       const scanned = (await env.DB.prepare(
         `SELECT * FROM wakes WHERE id > ?1 AND id <= ?5
            AND (lower(repo) IN (SELECT value FROM json_each(?2))
                 OR kind IN (SELECT value FROM json_each(?3)))
+           AND kind <> 'cache'
          ORDER BY id ASC LIMIT ?4`
       ).bind(cursor, JSON.stringify(repos), JSON.stringify(kinds), b.limit, hi).all()).results || [];
       const mine = new Set();

@@ -12,6 +12,7 @@
 # Run from anywhere: tests/mergify-config.bh-6337-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 BIN="$DIR/bin/mergify-template.sh"
 CONF="$DIR/config/mergify/repos/cromford.conf"
@@ -47,8 +48,11 @@ if tojson "$YML" > "$T/yml.json" && one_parallel "$T/yml.json"; then ok
 else bad "C2 .mergify.yml max_parallel_checks (got $(jq -c '.merge_queue' "$T/yml.json" 2>/dev/null))"; fi
 
 # C3: the conf and the committed file agree.
-"$BIN" compare "$CONF" "$YML" > "$T/cmp.out" 2>&1; rc=$?
-[ "$rc" = 0 ] && ok || bad "C3 compare rc $rc (want 0): $(head -c 400 "$T/cmp.out")"
+# TEST-CHANGE (BH-10987, #11278): against the render of the lanes state the
+# committed file was synced with (tests/lib/mergify-lanes-state.sh).
+LANES=$(mergify_committed_lanes "$YML")
+MERGIFY_QUEUE_LANES="$LANES" "$BIN" compare "$CONF" "$YML" > "$T/cmp.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && ok || bad "C3 compare (lanes $LANES) rc $rc (want 0): $(head -c 400 "$T/cmp.out")"
 
 # C4: the queue rule names did not change (BH-7279 added flake-fix after hotfix).
 jq -e '[.queue_rules[].name] == ["hotfix","flake-fix","solo","default"]' "$T/yml.json" >/dev/null \

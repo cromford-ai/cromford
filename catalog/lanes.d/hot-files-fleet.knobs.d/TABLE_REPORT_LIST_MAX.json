@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_LIST_MAX",
+  "read_in": "worker/jobs/src/routes/table-report.js",
+  "type": "int",
+  "default": 500,
+  "min": 1,
+  "max": 500,
+  "unit": "rows",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: the most hit rows GET /api/table-report returns (settings row lane.hot-files-fleet.table_report_list_max, read by the jobs worker); the summary reads at most 4 times this many status rows. Code fallback 500 in worker/jobs/src/routes/table-report.js."
+}

@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_IMPACTED_TESTS",
+  "read_in": "bin/lib/mc-prequeue.d/impact-ledger.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11284: 1 = the pre-queue gate (impact=ledger mode, BH-9178) also runs main's CI lint list (catalog/prequeue-ci-lints.txt) and the impacted suites the suite ledger leaves unverified, when they are at most MC_PREQUEUE_IMPACTED_TESTS_CAP, on PR head merged onto main (workflow input impact=ledger-run-<cap>-<budget_s>, sent by bin/lib/mc-prequeue.d/impact-ledger.sh when the hub's bin/prequeue-ledger.sh knows --run-cap). A red is the existing prequeue-red hold. 0 = off: impact=ledger, the rule before (unverified suites left to the merge-queue batch). Rollback: set lane.merge-conductor.mc_prequeue_impacted_tests to 0. Per project: lane.merge-conductor.<project>.mc_prequeue_impacted_tests."
+}

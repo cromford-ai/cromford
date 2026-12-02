@@ -195,11 +195,25 @@ test('prune: a row exactly at the cutoff is KEPT', async (t) => {
   const fx = await fixture(t, []);
   if (!fx) return;
   // Ask first with an empty table so `before` is known, then plant a row on it.
-  const probe = await prune(fx, { days: 30 });
-  const edge = probe.body.before;
-  fx.db.prepare('INSERT INTO wakes (repo, kind, key, event, minute, at) VALUES (?,?,?,?,?,?)')
-    .run('example-org/project-3', 'pr', 'edge', 'pr', edge.slice(0, 16) + ':00Z', edge);
-  const r = await prune(fx, { days: 30 });
+  // Both calls run on ONE frozen clock: the route derives `before` from the
+  // clock on every call, so with a live clock a second boundary between the two
+  // calls moves the cutoff past the planted row and the test flakes.
+  // One captured anchor (a fixed instant, not the real clock): this test plants
+  // its own row from the probe's `before`, so no fixture depends on wall time.
+  const RealDate = globalThis.Date;
+  const frozen = RealDate.parse('2026-06-01T12:00:00.000Z');
+  globalThis.Date = class extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(frozen); }
+    static now() { return frozen; }
+  };
+  let edge, r;
+  try {
+    const probe = await prune(fx, { days: 30 });
+    edge = probe.body.before;
+    fx.db.prepare('INSERT INTO wakes (repo, kind, key, event, minute, at) VALUES (?,?,?,?,?,?)')
+      .run('example-org/project-3', 'pr', 'edge', 'pr', edge.slice(0, 16) + ':00Z', edge);
+    r = await prune(fx, { days: 30 });
+  } finally { globalThis.Date = RealDate; }
   assert.equal(r.body.deleted, 0, `a row at exactly ${edge} is inside retention and must survive`);
   assert.deepEqual(left(fx).map((x) => x.key), ['edge']);
   fx.db.close();

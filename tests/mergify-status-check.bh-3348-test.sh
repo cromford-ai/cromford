@@ -70,7 +70,10 @@ for QN in $QNS; do
   grep -qE 'lead-verdict|harness-verdict' <<<"$(q "$DIR/.mergify.yml" "$QN" merge_conditions)" && bad "M4: .mergify.yml $QN.merge_conditions must not require lead-verdict" || ok
 done
 [ "$(grep -cF '"check-success~=^(lead-verdict|harness-verdict)$"' "$DIR/.mergify.yml")" = "$(wc -w <<<"$QNS")" ] && ok || bad "M4: lead-verdict appears exactly once per queue ($QNS) in .mergify.yml"
-[ "$(grep -c '^ *- -check-failure = lead-verdict$' "$DIR/.mergify.yml")" = "$(wc -w <<<"$QNS")" ] && ok || bad "M4: the lead-verdict veto appears once per queue ($QNS) in .mergify.yml"
+# TEST-CHANGE (#11278): the synced render writes the veto quoted with no spaces
+# ("-check-failure=lead-verdict"); the hand file wrote `-check-failure = lead-verdict`.
+# Both are the same Mergify condition; the count per queue is unchanged.
+[ "$(grep -cE '^ *- "?-check-failure ?= ?lead-verdict"?$' "$DIR/.mergify.yml")" = "$(wc -w <<<"$QNS")" ] && ok || bad "M4: the lead-verdict veto appears once per queue ($QNS) in .mergify.yml"
 
 # M5 — project-5 does not move, and the refusals.
 "$MT" render "$DIR/config/mergify/repos/project-5.conf" > "$T/ts.yml" 2>"$T/err"; RC=$?

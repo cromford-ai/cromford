@@ -1,0 +1,8 @@
+-- ── BH-11124: GET /api/metrics/ci-repair read-limit knobs ──────────────────────
+-- worker/jobs/src/routes/ci-repair.js reads these rows in its one settings
+-- statement (ciRepairKnobs). No table is created here.
+-- INSERT OR IGNORE: a re-apply changes nothing and an operator's value stays.
+INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES ('metrics.ci_repair.max_window_days','15','BH-11124: the longest since..until window GET /api/metrics/ci-repair reads, so the idx_cost_rows_ts range stays selective; integer 1-31; code fallback 15 (CI_REPAIR_MAX_WINDOW_DAYS in worker/jobs/src/routes/ci-repair.js)','seed','2026-11-30T00:00:00Z');
+INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES ('metrics.ci_repair.settle_hours','24','BH-11124: a pushed CI repair round younger than this many hours at the time of the read is pending, not green; integer 1-168; code fallback 24 (CI_REPAIR_SETTLE_HOURS in worker/jobs/src/routes/ci-repair.js)','seed','2026-11-30T00:00:00Z');
+INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES ('metrics.ci_repair.attempt_cap','20000','BH-11124: the most br_attempt ledger rows one GET /api/metrics/ci-repair read takes (truncated_attempts: true past it); integer 100-100000; code fallback 20000 (CI_REPAIR_ATTEMPT_CAP in worker/jobs/src/routes/ci-repair.js)','seed','2026-11-30T00:00:00Z');
+INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES ('metrics.ci_repair.group_cap','500','BH-11124: the most project/tag cost groups one GET /api/metrics/ci-repair read takes (truncated_cost: true past it); integer 1-5000; code fallback 500 (CI_REPAIR_GROUP_CAP in worker/jobs/src/routes/ci-repair.js)','seed','2026-11-30T00:00:00Z');

@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_PUT_ROWS_MAX",
+  "read_in": "worker/jobs/src/routes/table-report.js",
+  "type": "int",
+  "default": 500,
+  "min": 1,
+  "max": 500,
+  "unit": "rows",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: the most hit rows one section of PUT /api/table-report may store (settings row lane.hot-files-fleet.table_report_put_rows_max, read by the jobs worker). bin/table-report.sh sends the first rows by name up to this cap and the true count in found. Code fallback 500 in worker/jobs/src/routes/table-report.js; a value outside 1..500 uses the fallback."
+}

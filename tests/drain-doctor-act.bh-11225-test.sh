@@ -53,7 +53,15 @@ stub harness-ctl.sh "printf '%s\n' \"\$*\" >> \"$FX/ctl\""
 stub testhost-tick.sh "printf '%s\n' \"\$1\" >> \"$FX/th\"; case \"\$1\" in load) cat \"$FX/load\" ;; start-one) echo 'start-one-result: started-now m2' ;; esac"
 
 job_ledger_get() { [ -f "$DD_FX/down" ] && return 1; grep -qxF "$1|$2" "$DD_FX/ledger" 2>/dev/null || return 2; printf "escalated"; }
-job_ledger_claim() { [ -f "$DD_FX/down" ] && return 1; grep -qxF "$1|$2" "$DD_FX/ledger" 2>/dev/null && return 3; printf '%s|%s\n' "$1" "$2" >> "$DD_FX/ledger"; printf '%s' "$3"; return 0; }
+# THE CLAIM ROUTE'S CONTRACT (BH-11225 fix): POST /api/ledger/claim answers
+# HTTP 400 for a stale_s outside 30..max, and job_ledger_claim reads a 4xx as
+# rc 1 (ledger down). The max is read from the route source, so the fake
+# refuses exactly what the worker refuses. On the hub every act claim sent
+# 31536000 and logged ledger-down(redispatch): 0 actions ran.
+DD_STALE_MAX=$(grep -oE 'staleS > [0-9]+' "$DIR/worker/jobs/src/routes/ledger.js" | grep -oE '[0-9]+$')
+[ "$DD_STALE_MAX" = 86400 ] && ok || bad "A0 the claim route's stale_s max is read from worker/jobs/src/routes/ledger.js (got '$DD_STALE_MAX'; pinned 86400)"
+export DD_STALE_MAX
+job_ledger_claim() { [ -f "$DD_FX/down" ] && return 1; printf '%s %s\n' "$1" "$4" >> "$DD_FX/stale"; [[ "$4" =~ ^[0-9]+$ ]] && [ "$4" -ge 30 ] && [ "$4" -le "${DD_STALE_MAX:-86400}" ] || return 1; grep -qxF "$1|$2" "$DD_FX/ledger" 2>/dev/null && return 3; printf '%s|%s\n' "$1" "$2" >> "$DD_FX/ledger"; printf '%s' "$3"; return 0; }
 gh_rest() { return 44; }
 trk_gh_comments_since() { echo '[]'; }
 gh_auth_for() { return 1; }
@@ -72,7 +80,7 @@ row() { # row <n> <state> <head> <reason>
   printf 'example-org/demo#%s\t%s\t%s\t%s\t%s\t-\t%s\t%s\n' "$1" "$2" "$S0" "$3" "$SHA" "$4" "https://github.com/example-org/demo/pull/$1"
 }
 mline() { printf '%s example-org/demo#%s %s\n' "$(iso $((S0 + 60)))" "$1" "$2"; }
-reset() { : > "$FX/alerts"; : > "$FX/ledger"; : > "$FX/br"; : > "$FX/ctl"; : > "$FX/th"; : > "$FX/load"; rm -f "$FX/down" "$DL"; : > "$ROWS"; : > "$MLOG"; }
+reset() { : > "$FX/alerts"; : > "$FX/ledger"; : > "$FX/stale"; : > "$FX/br"; : > "$FX/ctl"; : > "$FX/th"; : > "$FX/load"; rm -f "$FX/down" "$DL"; : > "$ROWS"; : > "$MLOG"; }
 doctor() { # doctor <now> [VAR=value ...]
   local n="$1"; shift
   env HARNESS="$H" HARNESS_TEST_SANDBOX=1 DRAIN_DOCTOR_NOW="$n" DRAIN_DOCTOR_SETTINGS_CHECK=0 "$@" \
@@ -93,6 +101,8 @@ mline 401 "PREQUEUE_RED on 4b1d2e30: tests/foo-test.sh rc=1" > "$MLOG"
 doctor "$NOW"; br_wait 401
 [ "$(br_n 401)" = 1 ] && ok || bad "R1 one BR_ONLY_PR launch for #401 on the first run (got $(br_n 401): $(cat "$FX/br"))"
 grep -qxF "drain_doctor_act|example-org/demo#401 ${SHA:0:12} redispatch 1" "$FX/ledger" && ok || bad "R1 attempt 1 is a once-ledger row ($(cat "$FX/ledger"))"
+grep -q "act=ledger-down" "$DL" && bad "A1 a claim the route accepts never reads as ledger-down ($(grep 'row example-org/demo#401' "$DL"))" || ok
+awk -v m="$DD_STALE_MAX" '$NF + 0 > m + 0 { bad = 1 } END { exit bad }' "$FX/stale" && ok || bad "A1 every claim's stale_s is within the route's limit $DD_STALE_MAX ($(cat "$FX/stale"))"
 [ "$(esc_n 401)" = 0 ] && ok || bad "R1 an acted PR is not escalated in that run"
 grep -q "row example-org/demo#401 .*esc=acted act=redispatch#1" "$DL" && ok || bad "R1 the row line says acted: $(grep 'row example-org/demo#401' "$DL")"
 doctor $((NOW + 3600)); wait_for 5 test "$(br_n 401)" = 2
@@ -116,6 +126,19 @@ reset
 row 403 READY "$SHA" "prequeue red" > "$ROWS"; mline 403 "PREQUEUE_RED on 4b1d2e30: tests/bar-test.sh rc=1" > "$MLOG"
 touch "$FX/down"; doctor "$NOW"
 [ ! -s "$FX/br" ] && ok || bad "R5 a ledger that does not answer: no launch"
+# A queue ejection that names a failing CHECK, not a suite, and a second
+# ejection: the resolver maps both (merged-tree-red, ci-red), so the doctor
+# re-dispatches (BH-11225 fix; on the hub 16 rows were none(no-suite)).
+reset
+{ row 404 BLOCKED_HUMAN "$SHA" "queue-ejected — Tests, traced (shard 7/11) failed in draft #812 and only this PR reaches it (impact map)"
+  row 405 BLOCKED_HUMAN "$SHA" "queue-ejected-twice: 2 checks (Pure-logic gate fixtures) on 4b1d2e30"; } > "$ROWS"
+{ mline 404 "-> BLOCKED_HUMAN reason=queue-ejected — Tests, traced (shard 7/11) failed in draft #812 and only this PR reaches it (impact map)"
+  mline 405 "BLOCKED_AGENT queue-ejected-twice — its batch build fails against current main"; } > "$MLOG"
+doctor "$NOW"; br_wait 404; br_wait 405
+[ "$(br_n 404)" = 1 ] && ok || bad "R6 a named failing check re-dispatches the resolver (got $(br_n 404): $(grep 'row example-org/demo#404' "$DL"))"
+grep -q "act example-org/demo#404 redispatch attempt 1 of 2: .*check Tests, traced (shard 7/11)" "$DL" && ok || bad "R6 the act line names the check ($(grep 'act example-org/demo#404' "$DL"))"
+[ "$(br_n 405)" = 1 ] && ok || bad "R7 queue-ejected-twice re-dispatches the resolver (got $(br_n 405): $(grep 'row example-org/demo#405' "$DL"))"
+grep -q "act=none(no-suite)" "$DL" && bad "R6 no row is none(no-suite) ($(grep 'no-suite' "$DL"))" || ok
 
 # ---------------------------------------------------------------------------
 # N — a cause not on the list never acts.
@@ -166,6 +189,7 @@ tlines 3 5 > "$H/logs/blocked-resolver.log"
 printf 'TESTHOST_LOAD m1 39.5 16\n' > "$FX/load"
 doctor "$NOW"
 [ "$(cnt '^start-one$' "$FX/th")" = 1 ] && ok || bad "T1 timeouts and a host over its cores: one start-one ($(cat "$FX/th"))"
+grep -q "^drain_doctor_testhost " "$FX/stale" && awk -v m="$DD_STALE_MAX" '$NF + 0 > m + 0 { bad = 1 } END { exit bad }' "$FX/stale" && ok || bad "A2 the test-host claim's stale_s is within the route's limit ($(cat "$FX/stale"))"
 L=$(grep -- "--id drain-doctor-testhost-" "$FX/alerts")
 [[ "$L" == *"started-now m2"* && "$L" == *"stops it again after TESTHOST_IDLE_STOP_MIN idle minutes"* && "$L" == *"m1 load 39.5 on 16 cores"* ]] && ok || bad "T1 the alert names the start, the load and the stop-after-idle note (got: $L)"
 doctor $((NOW + 600))

@@ -1,0 +1,11 @@
+# catalog/prequeue-ci-lints.txt — the CI lint set the pre-queue gate runs on
+# PR head merged onto main (BH-11284, knob MC_PREQUEUE_IMPACTED_TESTS). The
+# workflow reads THIS file from main, never the PR's copy. One tests/[mc/]*.sh
+# per line; lines starting with # are comments. Each is a whole-repo lint of a
+# few seconds that the impact map selects only for its own inputs, and each
+# turned a merge batch red on 2026-11-30/12-01.
+tests/verification-map-no-commit-test.sh
+tests/generated-files-train-test.sh
+tests/ticket-branch-ratchet.bh-3835-test.sh
+tests/test-determinism-lint.bh-1901-test.sh
+tests/test-impact-ratchets.bh-9439-test.sh

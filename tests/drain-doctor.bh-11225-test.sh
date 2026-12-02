@@ -149,6 +149,36 @@ doctor $((NOW + 600))
 [ "$(esc_n 202)" = 1 ] && ok || bad "B1 a second run that day sends nothing more (got $(esc_n 202))"
 
 # ---------------------------------------------------------------------------
+# U — the reasons the hub saw as `unknown` (BH-11225 fix: 25 of 36 rows on
+# 2026-12-01). Each gets its own class and a recommended next step, and none
+# acts (escalation only).
+# ---------------------------------------------------------------------------
+: > "$T/alerts.txt"; : > "$FX/ledger"
+S3=$((NOW - 4 * 3600))
+{
+  row "example-org/demo#701" BLOCKED_HUMAN "$S3" "$SHA" "stale-replan: no head or verdict change for 5d"
+  row "example-org/demo#702" BLOCKED_HUMAN "$S3" "$SHA" "head-not-reapproved"
+  row "example-org/demo#703" READY "$S3" "$SHA" "clean"
+  row "example-org/demo#704" READY "$S3" "$SHA" "clean"
+  row "example-org/demo#705" READY "$S3" "$SHA" "clean"
+} > "$ROWS"
+{
+  echo "$(iso $((S3 + 60))) example-org/demo#701 PARKED stale-replan on 4b1d2e30"
+  echo "$(iso $((S3 + 60))) example-org/demo#702 -> BLOCKED_HUMAN head=4b1d2e30 reason=head-not-reapproved"
+  echo "$(iso $((S3 + 60))) example-org/demo#703 HOLD block-gate on 4b1d2e30: CHANGES_REQUESTED by a reviewer stands"
+  echo "$(iso $((S3 + 60))) example-org/demo#704 READY and HELD by the main-red freeze on 4b1d2e30"
+  echo "$(iso $((S3 + 60))) example-org/demo#705 READY why=prequeue-restamp: the restamp rebase waits (slots); asked next tick"
+} > "$MLOG"
+doctor "$NOW" DRAIN_DOCTOR_GH_READS_MAX=0
+for kc in 701:stale-replan 702:head-not-reapproved 703:block-gate 704:main-red 705:prequeue-restamp; do
+  k=${kc%%:*}; c=${kc#*:}
+  grep -q "row example-org/demo#$k .*cause=$c esc=sent act=- " "$DL" && ok || bad "U1 #$k is $c, escalated, no action: $(grep "row example-org/demo#$k " "$DL")"
+  L=$(grep -- "--id drain-doctor-example-org_demo_$k-" "$T/alerts.txt")
+  [[ "$L" == *"cause $c"* && "$L" != *"Read the conductor lines for this PR"* ]] && ok || bad "U2 #$k has its own recommended next step (got: $L)"
+done
+grep -q "row .*cause=unknown" "$DL" && bad "U1 no row is unknown ($(grep 'cause=unknown' "$DL"))" || ok
+
+# ---------------------------------------------------------------------------
 # F — GitHub budget 0 and the kill switch.
 # ---------------------------------------------------------------------------
 : > "$T/alerts.txt"; : > "$FX/ledger"; : > "$FX/gh.calls"

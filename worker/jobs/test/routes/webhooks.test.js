@@ -137,25 +137,33 @@ test('webhook: each event class lands on the lane that owns it', async () => {
   }
 });
 
-test('webhook: events nobody owns are accepted and dropped, never rows', async () => {
+test('webhook: events nobody owns are accepted and dropped, never lane rows', async () => {
   const repository = { full_name: 'example-org/project-3' };
   const sha = 'b'.repeat(40);
+  // [event, payload, the one `cache` row's [kind, key, event] or null]. BH-11227:
+  // a watched event that wakes no lane writes one `cache` row (the gh shim's
+  // invalidation; POST /api/wakes/claim never returns it). The rest write none.
   const ignored = [
     // A push to a feature branch must never wake the deploy train.
-    ['push', { ref: 'refs/heads/feature/x', after: sha, repository }],
+    ['push', { ref: 'refs/heads/feature/x', after: sha, repository }, null],
     // An in-flight check suite is not a completed one.
-    ['check_suite', { action: 'requested', repository, check_suite: { head_sha: sha } }],
+    ['check_suite', { action: 'requested', repository, check_suite: { head_sha: sha } },
+      ['cache', sha, 'check_suite.requested']],
     // A deployment still in flight is not a deployment to QA. (A FAILED one is
     // a deploy_failed row since BH-4058, never a deploy: wakeof-new-events.bh-4058.)
-    ['deployment_status', { repository, deployment: { sha }, deployment_status: { state: 'pending' } }],
+    ['deployment_status', { repository, deployment: { sha }, deployment_status: { state: 'pending' } }, null],
     // A label change on a PR moves nothing the conductor watches.
-    ['pull_request', { action: 'labeled', number: 3, repository, pull_request: { number: 3 } }],
-    ['star', { action: 'created', repository }],
+    ['pull_request', { action: 'labeled', number: 3, repository, pull_request: { number: 3 } },
+      ['cache', '3', 'pull_request.labeled']],
+    ['star', { action: 'created', repository }, null],
   ];
-  for (const [event, payload] of ignored) {
+  for (const [event, payload, cache] of ignored) {
     const r = await deliver(event, payload);
     assert.equal(r.status, 202, `${event} should be accepted-and-dropped, not failed`);
-    assert.ok(!r.db._calls.some((c) => /INSERT INTO wakes/.test(c.sql)), `${event} wrote a row`);
+    const ins = r.db._calls.filter((c) => /INSERT INTO wakes/.test(c.sql));
+    if (!cache) { assert.equal(ins.length, 0, `${event} wrote a row`); continue; }
+    assert.equal(ins.length, 1, `${event}: expected one cache row`);
+    assert.deepEqual(ins[0].binds.slice(1, 4), cache, event);
   }
 });
 

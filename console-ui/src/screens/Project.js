@@ -28,6 +28,7 @@ import MergeTrainsPanel from './MergeTrainsPanel.js';
 import ConflictHotspotsPanel from './ConflictHotspotsPanel.js';
 import ContractChangesPanel from './ContractChangesPanel.js';
 import HotFilesPanel from './HotFilesPanel.js';
+import TableReportPanel from './TableReportPanel.js';
 import { SetupRunLink } from './SetupLine.js';
 import GateCountsPanel from './GateCountsPanel.js';
 import LaneStartsPanel from './LaneStartsPanel.js';
@@ -236,6 +237,7 @@ export function ProjectScreen({ project }) {
           <${Section} title="CONFLICT HOTSPOTS" note="files that conflicted or were rebased most, measured weekly on this project's box"><${ConflictHotspotsPanel} project=${project}/><//>
           <${Section} title="CONTRACT CHANGES" note="schema changes run as expand, migrate and contract steps, with the backup and the verdict of each"><${ContractChangesPanel} project=${project}/><//>
           <${Section} title="HOT FILES" note="files and SQL functions that more than the set share of merged PRs changed, measured daily on this project's box"><${HotFilesPanel} project=${project}/><//>
+          <${Section} title="TABLE REPORT" note="weekly, from the project's own read-only database query: empty tables older than 30 days, tables over 40 columns, crons that wrote 0 rows for 7 days, retention jobs still in dry run"><${TableReportPanel} project=${project}/><//>
 
           <${Section} title="LOG TAIL" note=${`fetched live from the ${project} box on request`}>
             <${LogPane}

@@ -1008,9 +1008,26 @@ closed_unmerged_rows() {
   [ "$total" -gt 0 ] || return 0
   now=$(mc_now)
   tmp=$(mktemp "${TMPDIR:-/tmp}/mc-closed.XXXXXX") || return 0
+  # BH-11117: a candidate the PR record's TRUSTED open list holds is open, so
+  # it costs no `pulls/<n>` read. The open list above is author-filtered, so on
+  # a repo with outside authors every enrolled open PR was a candidate for ever
+  # (hub 2026-12-01: 3,062 probes, 310 closed; project-9 candidates=39 = its
+  # whole open list). pr_record_list is one jobs GET, never a GitHub call, and
+  # trusts the list only while its last full sync is PR_RECORD_LIST_MAX_AGE_S
+  # fresh and whole; a close webhook drops the PR from it. Any miss: no skip,
+  # the probe of before. A skip only defers a settle; it never queues or
+  # merges. Knob MC_CLOSED_PROBE_RECORD (catalog/lanes.d/merge-conductor.knobs.d/;
+  # code fallback 1), 0 = off.
+  local recopen=" " rskip=0
+  if [ "${MC_CLOSED_PROBE_RECORD:-1}" != 0 ] && command -v pr_record_list >/dev/null 2>&1 \
+     && pr_record_list "$slug" open "$tmp" >/dev/null 2>&1; then
+    recopen=" $(jq -r '.[]? | .number // empty' "$tmp" 2>/dev/null | tr '\n' ' ') "
+  fi
+  rm -f "$tmp.sync" 2>/dev/null; : > "$tmp"
   for line in "${CAND[@]}"; do
     [ "$probed" -lt "$budget" ] || break
     IFS=$'\t' read -r _ num url <<<"$line"
+    case "$recopen" in *" $num "*) rskip=$((rskip + 1)); continue ;; esac
     # `> file`, never `$( )`: GH_REST_STATUS has to reach the log line below.
     rc=0; mc_rest_pr_json "$slug" "$num" > "$tmp" || rc=$?
     if [ "$rc" = 44 ]; then
@@ -1035,7 +1052,7 @@ closed_unmerged_rows() {
     probed=$((probed + 1))
   done
   rm -f "$tmp"
-  mc_log "$slug CLOSED-PROBE candidates=$total probed=$probed closed=$closed deferred=$((total - probed)) budget=$budget"
+  mc_log "$slug CLOSED-PROBE candidates=$total probed=$probed closed=$closed deferred=$((total - probed - rskip)) budget=$budget record_open=$rskip"
   return 0
 }
 

@@ -64,24 +64,30 @@ test('webhook: pull_request.labeled with label queued is stored as a pr wake', a
 
 // BH-9934: `merge-queue` left this list. It is one of WAKE_PR_LABELS now and
 // wakes as pull_request.labeled.merge-queue (test/webhook-receiver.bh-9934 L1).
-test('webhook: any other label, or a label-less labeled, is still dropped', async () => {
+test('webhook: any other label, or a label-less labeled, still wakes no lane (one cache row)', async () => {
   for (const label of [{ name: 'checking' }, { name: 'Queued' }, undefined]) {
     const payload = { action: 'labeled', number: 3928, repository, pull_request: { number: 3928 } };
     if (label) payload.label = label;
     const r = await deliver('pull_request', payload);
     assert.equal(r.status, 202, `label ${JSON.stringify(label)} must be accepted-and-dropped`);
     assert.equal(r.body.ignored, 'pull_request');
-    assert.equal(inserts(r).length, 0, `label ${JSON.stringify(label)} wrote a row`);
+    // BH-11227: no `pr` row; exactly one `cache` row for PR 3928 (no lane claims it).
+    const ins = inserts(r);
+    assert.equal(ins.length, 1, `label ${JSON.stringify(label)}: expected one cache row`);
+    assert.deepEqual(ins[0].binds.slice(1, 4), ['cache', '3928', 'pull_request.labeled'], `label ${JSON.stringify(label)}`);
   }
 });
 
-test('webhook: unlabeled queued is dropped', async () => {
+test('webhook: unlabeled queued wakes no lane (one cache row)', async () => {
   const r = await deliver('pull_request', {
     action: 'unlabeled', number: 3928, label: { name: 'queued' }, repository,
     pull_request: { number: 3928 },
   });
   assert.equal(r.status, 202);
-  assert.equal(inserts(r).length, 0);
+  // BH-11227: no `pr` row; exactly one `cache` row for PR 3928.
+  const ins = inserts(r);
+  assert.equal(ins.length, 1);
+  assert.deepEqual(ins[0].binds.slice(1, 4), ['cache', '3928', 'pull_request.unlabeled']);
 });
 
 test('webhook: pull_request.closed is unchanged', async () => {

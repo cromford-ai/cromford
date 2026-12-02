@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_IDLE_DAYS",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 7,
+  "min": 1,
+  "max": 365,
+  "unit": "days",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: the window of the idle-cron check: a cron that ran at least once and wrote 0 rows on every run in this many days, and whose first run is at least this old, is listed and raises the one idle-cron alert of the project. Settings row lane.hot-files-fleet[.<project>].table_report_idle_days; code fallback 7 in bin/table-report.sh. Outside 1..365 the run is `error`, never clamped."
+}

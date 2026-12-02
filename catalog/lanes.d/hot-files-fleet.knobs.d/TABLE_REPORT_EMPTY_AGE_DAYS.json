@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_EMPTY_AGE_DAYS",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 30,
+  "min": 1,
+  "max": 3650,
+  "unit": "days",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: an empty table is listed only when its creating migration was added more than this many days ago (\"older than\", so 30 days is not listed). Settings row lane.hot-files-fleet[.<project>].table_report_empty_age_days; code fallback 30 in bin/table-report.sh. Outside 1..3650 the project's run is `error` naming the knob, never clamped."
+}

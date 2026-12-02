@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_TIMEOUT_S",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 600,
+  "min": 30,
+  "max": 7200,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: the wall clock of one project's database read (node bin/lib/table-report.mjs under timeout and nice -n 19). Past it every database section is `timeout` and the last good rows stay. Settings row lane.hot-files-fleet[.<project>].table_report_timeout_s; code fallback 600 in bin/table-report.sh. Outside 30..7200 the run is `error`, never clamped."
+}

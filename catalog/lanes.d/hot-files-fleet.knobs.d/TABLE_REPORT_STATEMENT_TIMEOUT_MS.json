@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_STATEMENT_TIMEOUT_MS",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 30000,
+  "min": 1000,
+  "max": 600000,
+  "unit": "milliseconds",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: SET LOCAL statement_timeout inside the read-only transaction of the table report, so one slow statement cannot hold the project database. Settings row lane.hot-files-fleet[.<project>].table_report_statement_timeout_ms; code fallback 30000 in bin/table-report.sh. Outside 1000..600000 the run is `error`, never clamped."
+}

@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_WEEKDAY",
+  "read_in": "bin/hot-files-fleet.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 7,
+  "unit": "weekday",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-11259: the UTC weekday (date -u +%u, 1 = Monday .. 7 = Sunday) on which the daily hot-files run also runs bin/table-report.sh for each project (the weekly table report). 0 = off. Settings row lane.hot-files-fleet.table_report_weekday; code fallback 1 in bin/hot-files-fleet.sh. An explicit value outside 0..7 is one log line and no table report that day, never clamped."
+}

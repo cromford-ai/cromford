@@ -1,0 +1,82 @@
+{
+  "id": "ci-repair-measure",
+  "name": "CI repair measure and stop rule",
+  "scope": "hub",
+  "script": "bin/ci-repair-measure.sh",
+  "cadence": "50 6 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-ci-repair-measure",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "CI_REPAIR_MEASURE_WINDOW_DAYS",
+      "type": "int",
+      "default": 14,
+      "min": 1,
+      "max": 15,
+      "unit": "days",
+      "zero_means": null,
+      "note": "BH-11124: W, the length of each success-rate window. CUR is the last W days, PREV the W days before. 14 is the ticket's 2 weeks; 15 is the route's metrics.ci_repair.max_window_days seed. A bad value falls back to 14 and the run log says so."
+    },
+    {
+      "env": "CI_REPAIR_STOP_DROP_PTS",
+      "type": "float",
+      "default": 5,
+      "min": 0,
+      "max": 100,
+      "unit": "points",
+      "zero_means": null,
+      "note": "BH-11124: the stop rule fires when the PREV success rate minus the CUR success rate is MORE than this (strict), and sets ci_log_handles.<project>.enabled to 0. 5 is the ticket's number. A bad value falls back to 5."
+    },
+    {
+      "env": "CI_REPAIR_STOP_MIN_ROUNDS",
+      "type": "int",
+      "default": 10,
+      "min": 1,
+      "max": 1000,
+      "unit": "rounds",
+      "zero_means": null,
+      "note": "BH-11124: the stop rule needs at least this many decided CI repair rounds (green + red + failed) in CUR and in PREV. Under 10 rounds one round moves the rate 10 points or more. A bad value falls back to 10."
+    },
+    {
+      "env": "CI_REPAIR_MEASURE_REPORT_WEEKDAY",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 7,
+      "unit": "weekday",
+      "zero_means": "off",
+      "note": "BH-11124: the UTC weekday (date +%u, 1 = Monday) of the weekly warn report line per project with the CI log handle on. 0 = no report. A bad value falls back to 1."
+    },
+    {
+      "env": "CI_REPAIR_MEASURE_NOW",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam: the ISO time bin/ci-repair-measure.sh uses as now, only when HARNESS_TEST_SANDBOX=1. NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "HARNESS_TEST_SANDBOX",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "required": false,
+      "note": "Test seam gate: bin/ci-repair-measure.sh honours CI_REPAIR_MEASURE_NOW only when this is 1 (the test harness sets it). Never set on a box, and NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/ci-repair-measure.log"
+  }
+}

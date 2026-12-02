@@ -334,6 +334,8 @@ export const api = {
   // BH-9925: one project's hot files and hot SQL functions. No limit asks for the worker's
   // default, the settings row lane.hot-files-fleet.hot_files_list_default.
   hotFiles: (project) => get(`/api/coord/hot-files?project=${encodeURIComponent(project)}`),
+  // BH-11259: one project's weekly table report (status per section plus the hit rows).
+  tableReport: (project) => get(`/api/coord/table-report?project=${encodeURIComponent(project)}`),
   // BH-9929: the contract-change step rows of one project (expand, migrate, contract), newest first.
   // No limit asks for the worker's cap, the settings row lib.contract-change.contract_changes_list_max.
   contractChanges: (project) => get(`/api/coord/contract-changes?project=${encodeURIComponent(project)}`),

@@ -111,10 +111,14 @@ test('W6: another workflow path with a pre-queue-shaped title -> checks', async 
   assert.equal(w2.kind, 'checks');
 });
 
-test('W7: a requested pre-queue run writes no row', async () => {
+test('W7: a requested pre-queue run writes no pr row (one cache row on its head sha)', async () => {
   const r = await deliver('workflow_run', wr({}, 'requested'));
   assert.equal(r.status, 202);
-  assert.equal(inserts(r).length, 0);
+  // BH-11227: the lane row is still only for `completed`; the run's head
+  // (MAIN's tip) gets exactly one `cache` row, which no lane claims.
+  const ins = inserts(r);
+  assert.equal(ins.length, 1);
+  assert.deepEqual(ins[0].binds.slice(1, 4), ['cache', MAIN, 'workflow_run.requested']);
 });
 
 test('W8: a plain workflow_run (no title) still lands as checks on its head', async () => {

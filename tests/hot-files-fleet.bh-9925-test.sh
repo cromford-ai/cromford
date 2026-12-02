@@ -135,6 +135,12 @@ chmod +x "$H/bin/lane-alert.sh"
 scratch_install_closure bin/hot-files-fleet.sh "$H" >/dev/null || bad "closure: hot-files-fleet.sh"
 scratch_install_closure bin/jobs-client.sh "$H" >/dev/null || bad "closure: jobs-client.sh"
 cp "$DIR/bin/hot-files.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/box-for.sh" "$H/bin/"
+# BH-11259: the lane also runs the weekly table report on TABLE_REPORT_WEEKDAY;
+# on that weekday a missing writer would read as a failed report. lane() pins
+# TABLE_REPORT_WEEKDAY=0 so this suite does not depend on today's weekday; the
+# weekly loop is covered by tests/table-report.bh-11259-test.sh.
+scratch_install_closure bin/table-report.sh "$H" >/dev/null || bad "closure: table-report.sh"
+cp "$DIR/bin/table-report.sh" "$H/bin/"; cp "$DIR/bin/lib/table-report.mjs" "$H/bin/lib/"
 # The composed lane registry, as on a box: lane_knob and the measurer's
 # lib_env_apply read the knob list (and settable) from it.
 mkdir -p "$H/catalog"; cp "$DIR/catalog/lanes.json" "$H/catalog/lanes.json" || bad "no composed catalog/lanes.json"
@@ -195,7 +201,7 @@ export PATH="$T/fakebin:$PATH"
 lane() { env -u HOT_FILES_DAYS -u HOT_FILES_SHARE_PCT -u HOT_FILES_EXCLUDE -u HOT_FILES_TOP -u HOT_FILES_TIMEOUT_S -u HOT_FILES_FETCH_TIMEOUT_S \
   HARNESS="$H" FLEET_CONF="$H/fleet.conf" REPOS_ROOT="$REPOS" BOX_NAME=box-a \
   HARNESS_SECRET=s JOBS_URL=https://jobs.test JOBS_RETRIES=0 JOBS_RETRY_SLEEP=0 JOBS_TIMEOUT=60 JOBS_ALERT=0 \
-  JOBS_BOX=box-a LANE_GATE_CACHE_S=0 "$@" bash "$H/bin/hot-files-fleet.sh" ${LARGS:-} >"$T/lane.out" 2>"$T/lane.err"; LRC=$?; }
+  JOBS_BOX=box-a LANE_GATE_CACHE_S=0 TABLE_REPORT_WEEKDAY=0 "$@" bash "$H/bin/hot-files-fleet.sh" ${LARGS:-} >"$T/lane.out" 2>"$T/lane.err"; LRC=$?; }
 # expected <project>: the measurer's own data rows, kind<TAB>name<TAB>changed<TAB>prs, sorted.
 expected() { env -u HOT_FILES_DAYS -u HOT_FILES_SHARE_PCT -u HOT_FILES_EXCLUDE "$DIR/bin/hot-files.sh" -C "$REPOS/$1" --ref origin/main --kinds 2>/dev/null \
   | awk 'NR > 1 && !/^# ref=/' | LC_ALL=C sort; }

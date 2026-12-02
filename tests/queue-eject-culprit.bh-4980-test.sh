@@ -18,6 +18,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/queue-eject-culprit.bh-4980-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 . "$(dirname "$0")/lib/mergify-pause-filter.sh" || exit 1
 . "$(dirname "$0")/lib/mergify-status-any-filter.sh" || exit 1
 . "$(dirname "$0")/lib/lpp-stub.sh" || exit 1
@@ -408,8 +409,12 @@ if git -C "$DIR" rev-parse --verify -q origin/main >/dev/null; then
 else
   echo "M2 no origin/main ref — byte-identity against main skipped"
 fi
-bash "$MT" compare "$DIR/config/mergify/repos/cromford.conf" "$DIR/.mergify.yml" >/dev/null 2>&1; RC=$?
-[ "$RC" = 0 ] && ok || bad "M2 cromford.conf still matches the committed .mergify.yml (rc $RC)"
+# TEST-CHANGE (BH-10987, #11278): the committed file is the render WITH the
+# lanes switch it was synced with; compare against the render of that state
+# (tests/lib/mergify-lanes-state.sh), still the whole file.
+LANES=$(mergify_committed_lanes "$DIR/.mergify.yml")
+MERGIFY_QUEUE_LANES="$LANES" bash "$MT" compare "$DIR/config/mergify/repos/cromford.conf" "$DIR/.mergify.yml" >/dev/null 2>&1; RC=$?
+[ "$RC" = 0 ] && ok || bad "M2 cromford.conf still matches the committed .mergify.yml (lanes $LANES, rc $RC)"
 # M3 — 9 is refused, naming the line.
 { cat "$T/m-base.conf"; echo "batch_failure_attempts=9"; } > "$T/m3.conf"
 N=$(grep -c '' "$T/m3.conf")

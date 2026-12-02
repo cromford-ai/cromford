@@ -1,0 +1,1 @@
+{"name":"lane-off-ci-repair-measure","readers":["bin/ci-repair-measure.sh"],"box_scoped":false,"what":"turns off the daily CI repair measure lane (BH-11124): no ci-repair read, no report and no stop rule"}

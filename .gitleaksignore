@@ -111,6 +111,7 @@ tests/gh-app-ratchet-owner.bh-1984-test.sh:generic-api-key:120
 tests/gh-app-ratchet-owner.bh-1984-test.sh:generic-api-key:122
 tests/gh-app-ratchet-owner.bh-1984-test.sh:generic-api-key:135
 tests/gh-budget-report-served.bh-8066-test.sh:generic-api-key:103
+tests/gh-cache-cache-wake.bh-11227-test.sh:generic-api-key:37
 tests/gh-cache-comment-edit.bh-11135-test.sh:generic-api-key:40
 tests/gh-cache-event-valid.bh-9451-test.sh:generic-api-key:38
 tests/gh-cache-prr-stamp.bh-10460-test.sh:generic-api-key:42
@@ -206,8 +207,8 @@ tests/prompt-render.bh-7971-test.sh:generic-api-key:32
 tests/prompt-resolve.bh-7940-test.sh:generic-api-key:32
 tests/qa-wiring-check.bh-6254-test.sh:stripe-access-token:112
 tests/qa-wiring-check.bh-6254-test.sh:generic-api-key:148
-tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:224
-tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:341
+tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:242
+tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:359
 tests/queue-partition.bh-4979-test.sh:generic-api-key:193
 tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:198
@@ -338,6 +339,7 @@ worker/jobs/test/secret-envelopes.bh-7964.test.js:generic-api-key:19
 worker/jobs/test/stmt-stats.bh-9076.test.js:generic-api-key:36
 worker/jobs/test/ticket-edges.bh-6977.test.js:generic-api-key:18
 worker/jobs/test/verdict-blocks.bh-9905.test.js:generic-api-key:23
+worker/jobs/test/wake-cache.bh-11227.test.js:generic-api-key:22
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:130
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:146
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:195

@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_BATCH",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 100,
+  "min": 1,
+  "max": 1000,
+  "unit": "tables",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: how many tables one emptiness statement of the table report probes (SELECT i, EXISTS (SELECT 1 FROM t LIMIT 1) ... UNION ALL); 400 tables at 100 = 4 statements. Settings row lane.hot-files-fleet[.<project>].table_report_batch; code fallback 100 in bin/table-report.sh. Outside 1..1000 the run is `error` naming the knob, never clamped."
+}

@@ -54,6 +54,28 @@ lad() { bash -c '. "$1"; shift; "$@"' _ "$LADDER" "$@"; }
 lad br_skips_mechanical merged-tree-red && ok || bad "L7 merged-tree-red skips the mechanical rung"
 [ "$(lad br_ladder_rung merged-tree-red 0 0 1)" = fix-round ] && ok || bad "L8 rung 1 of merged-tree-red is the fix round"
 [ "$(lad br_action merged-tree-red)" = ladder ] && ok || bad "L9 br_action merged-tree-red is ladder"
+# BH-11225 fix: a one-culprit ejection that names a failing CHECK, not a suite.
+RAW_CHK="queue-ejected — Pure-logic gate fixtures failed in draft #77 and only this PR reaches it (impact map)"
+[ "$(lad br_reason_of "$RAW_CHK")" = merged-tree-red ] && ok || bad "L10 an ejection naming a failing check is merged-tree-red: [$(lad br_reason_of "$RAW_CHK")]"
+[ -z "$(lad br_reason_of "queue-ejected — draft #77 failed Tests, traced (shard 7/11); 3 PRs reach it, waiting on the solo re-run")" ] && ok || bad "L11 a shared draft waiting on its solo re-run stays unmapped"
+[ -z "$(lad br_reason_of "queue-ejected — main-red freeze is on; re-queued when it lifts")" ] && ok || bad "L12 a main-red freeze ejection stays unmapped"
+[ -z "$(lad br_reason_of "queue-ejected — b at 1234 failed Tests for 3 PRs tested alone; re-queued once b moves")" ] && ok || bad "L13 a base-branch red stays unmapped"
+
+# --- M. the fix round comes FIRST (BH-11225 fix, #11181) ---------------------------
+# #11181 (prequeue-red) had spent the ticket's one fix round before slice 3. Its
+# next parks resolved to rebuild-fresh, the supersede guard declined
+# (head-moved) 15 times, and mtr_round never ran. br_fix_cap (record.sh) now
+# asks mtr_fix_cap for these two reasons, at the rung choice and in the round.
+cap_of() { bash -c '. "$1" && . "$2" && . "$3" && shift 3 && "$@"' _ "$DIR/bin/lib/br/record.sh" "$LADDER" "$FRAG" "$@"; }
+rung_of() { # rung_of <state-json> <reason> [VAR=val...]
+  local st="$1" r="$2"; shift 2
+  env "$@" bash -c '. "$1" && . "$2" && . "$3" && c=$(br_fix_cap "$4" "$5" p) && br_ladder_rung "$(br_ladder_class "$5")" 0 "$(br_num "$4" fixrounds)" "$c"' _ "$DIR/bin/lib/br/record.sh" "$LADDER" "$FRAG" "$st" "$r"
+}
+[ "$(rung_of '{"fixrounds":1}' prequeue-red)" = fix-round ] && ok || bad "M1 a prequeue-red park whose ticket spent its one fix round on another class goes to the fix round, not rebuild-fresh (got $(rung_of '{"fixrounds":1}' prequeue-red))"
+[ "$(rung_of '{"fixrounds":1}' merged-tree-red)" = fix-round ] && ok || bad "M2 the same for merged-tree-red"
+[ "$(rung_of "$(jq -nc --arg a "$HEAD40#1" --arg b "$OTHER40#1" '{fixrounds: 3, mtr_heads: [$a, $b]}')" prequeue-red)" = rebuild-fresh ] && ok || bad "M3 after BR_MTR_HEAD_ATTEMPTS (2) merged-tree-red rounds on the ticket, the rebuild (bounded across heads)"
+[ "$(rung_of '{"fixrounds":1}' prequeue-red BR_MTR_RUNG=0)" = rebuild-fresh ] && ok || bad "M4 BR_MTR_RUNG=0: the cap is the old ticket-wide one"
+[ "$(cap_of br_fix_cap '{"fixrounds":1}' red-twice p)" = 1 ] && ok || bad "M5 another reason keeps its cap (got $(cap_of br_fix_cap '{"fixrounds":1}' red-twice p))"
 
 # --- S. mtr_class / mtr_suites ----------------------------------------------------
 frag() { bash -c '. "$1"; shift; "$@"' _ "$FRAG" "$@"; }
@@ -131,6 +153,8 @@ has b1 "OWN files" && ok || bad "B7 the brief says to fix in the PR's own files"
 { has b1 "Never weaken" && has b1 "ratchet bound"; } && ok || bad "B8 the brief forbids a weakened test and a raised ratchet bound"
 { has b1 "catalog/estate-limits.json" && ! has b1 "catalog/prompt-markers.json"; } && ok || bad "B9 the brief names the rule that refused it, and only rules this repo has"
 hasc b1 "push mtr_heads $HEAD40#1" && ok || bad "B10 the attempt is recorded on (PR, head) before the round"
+n=$(grep -c "^say .*merged-tree-red round 1 of 2 on ${HEAD40:0:8}: started, brief added (suites: tests/estate-limits.bh-10657-test.sh; failing lines: the failed-job log" "$T/b1.calls")
+[ "$n" = 1 ] && ok || bad "G1 mtr_round logs ONE line per round: start, attempt n of cap, outcome (got $n: $(grep '^say' "$T/b1.calls"))"
 
 # --- C. the conductor's invariant comment -----------------------------------------
 cat > "$T/comments.json" <<EOF
@@ -169,6 +193,7 @@ start=$(grep -n '^br_fix_round()' "$BRD" | cut -d: -f1)
 end=$(awk -v s="$start" 'NR > s && /^}/ { print NR; exit }' "$BRD")
 at=$(grep -n 'mtr_round' "$BRD" | cut -d: -f1)
 [ -n "$at" ] && [ "$at" -gt "$start" ] && [ "$at" -lt "$end" ] && ok || bad "D2 the call is inside br_fix_round"
+grep -qF 'br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st" "$reason" "$p")"' "$BRD" && ok || bad "D4 the ladder reads br_fix_cap with the reason, so the rung chosen and the round that runs read one cap"
 for k in BR_MTR_RUNG:1 BR_MTR_HEAD_ATTEMPTS:2 BR_MTR_LINES_BYTES:4000; do
   f="$DIR/catalog/lanes.d/blocked-resolver.knobs.d/${k%%:*}.json"
   [ "$(jq -r '.default' "$f" 2>/dev/null)" = "${k#*:}" ] && ok || bad "D3 knob ${k%%:*} has default ${k#*:}"

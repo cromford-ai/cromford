@@ -26,6 +26,7 @@
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/verdict-builder-context.bh-9039-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 FAIL=0
 bad() { FAIL=$((FAIL+1)); echo "FAIL: verdict-builder-context: $1"; }
@@ -405,7 +406,9 @@ PY
   # ---- M4 the conf line and the repo sync ----
   grep -qx 'status_check_any=lead-verdict|harness-verdict' "$CONF" || no "M4 cromford.conf carries status_check_any=lead-verdict|harness-verdict"
   ! grep -qx 'status_check=lead-verdict' "$CONF" || no "M4b cromford.conf no longer carries status_check=lead-verdict"
-  "$MT" compare "$CONF" "$DIR/.mergify.yml" > "$M/cmp.out" 2>&1 || no "M4c .mergify.yml equals the render ($(head -20 "$M/cmp.out"))"
+  # TEST-CHANGE (BH-10987, #11278): the render of the lanes state the committed
+  # file was synced with (tests/lib/mergify-lanes-state.sh).
+  MERGIFY_QUEUE_LANES="$(mergify_committed_lanes "$DIR/.mergify.yml")" "$MT" compare "$CONF" "$DIR/.mergify.yml" > "$M/cmp.out" 2>&1 || no "M4c .mergify.yml equals the render ($(head -20 "$M/cmp.out"))"
   # ---- M5, M6 the parse refusals ----
   mk() { { printf 'slug=o/r\ncheck=ci\n'; printf '%s\n' "$@"; } > "$M/t.conf"; }
   refused() { # refused <label> <line>...

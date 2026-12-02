@@ -27,7 +27,8 @@
 # it (a daily measurement, not a page).
 #
 # --project P   only P, which must be one of this box's projects (rc 2 if not).
-# --dry-run     print each PUT body on stdout and send nothing.
+# --dry-run     print each PUT body on stdout and send nothing (a weekly
+#               table-report body goes to stderr).
 #
 # Knobs (lane_knob hot-files-fleet <ENV> <project>, catalog/lanes.d/hot-files-fleet.json):
 #   HOT_FILES_TOP (200)        rows stored per project, 1..500
@@ -35,6 +36,8 @@
 #   HOT_FILES_FETCH_TIMEOUT_S (300)  the `git fetch` wall clock, 10..3600
 # An explicit value outside its range makes that project's run `error`, naming
 # the knob; it is never clamped.
+#   TABLE_REPORT_WEEKDAY (1)  the UTC weekday of the weekly table report, 0..7, 0 = off
+#     (BH-11259; bin/table-report.sh reads the other TABLE_REPORT_* knobs)
 # Dedupe, not a queue: a run already holding locks/hot-files.lock makes this
 # one log `skip: already running` and exit 0.
 set -uo pipefail
@@ -171,8 +174,32 @@ while IFS= read -r P; do
   fi
 done <<< "$PROJECTS"
 
-if [ "$DRY" = 1 ]; then log "box=$BOX projects=$N ok=$NOK failed=$NFAIL skipped=$NSKIP dry-run"
-else log "box=$BOX projects=$N ok=$NOK failed=$NFAIL skipped=$NSKIP"; fi
+# BH-11259 (BH-9925 C2): once a week, on the UTC weekday TABLE_REPORT_WEEKDAY
+# (date -u +%u; 0 = off), the same run also stores each project's table report
+# (bin/table-report.sh: empty old tables, wide tables, idle crons, dry-run
+# retention jobs). Same lock, same log. A report that did not store adds
+# `P=table-report` to the one warn alert below.
+NTR=0; NTRBAD=0
+if TRW=$(knob TABLE_REPORT_WEEKDAY "" 1 0 7); then
+  if [ "$TRW" != 0 ] && [ "$TRW" = "$(date -u +%u)" ]; then
+    while IFS= read -r P; do
+      [ -n "$P" ] || continue
+      lane_paused "$LANE" "$P" && continue
+      NTR=$((NTR+1))
+      TRA=(--project "$P" --box "$BOX"); [ "$DRY" = 1 ] && TRA+=(--dry-run)
+      # Under --dry-run its body goes to stderr: stdout stays the hot-files bodies.
+      if ! HARNESS="$H" "$H/bin/table-report.sh" "${TRA[@]}" >&2; then
+        NTRBAD=$((NTRBAD+1)); BADLIST="$BADLIST $P=table-report"
+      fi
+    done <<< "$PROJECTS"
+  fi
+else
+  log "box=$BOX table-report: TABLE_REPORT_WEEKDAY=$TRW is not a whole number in 0..7; no table report"
+fi
+TRSUM=""; [ "$NTR" -gt 0 ] && TRSUM=" table_reports=$NTR table_report_failed=$NTRBAD"
+
+if [ "$DRY" = 1 ]; then log "box=$BOX projects=$N ok=$NOK failed=$NFAIL skipped=$NSKIP$TRSUM dry-run"
+else log "box=$BOX projects=$N ok=$NOK failed=$NFAIL skipped=$NSKIP$TRSUM"; fi
 if [ -n "$BADLIST" ] && [ "$DRY" = 0 ]; then
   "$H/bin/lane-alert.sh" --severity warn "$LANE" \
     "hot files on $BOX did not store:$BADLIST (logs/hot-files.log)" >/dev/null 2>&1 || true

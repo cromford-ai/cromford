@@ -49,6 +49,34 @@ mtr_class() {
   return 0
 }
 
+# mtr_fix_cap <state-json> <reason> <refunds> — the fix-round cap for the two
+#   merged-tree-red reasons, read by br_fix_cap (bin/lib/br/record.sh) at the
+#   rung choice and in br_fix_round. rc 1 (no output) for any other reason or
+#   with BR_MTR_RUNG=0: br_fix_cap then answers as before.
+#   WHY (BH-11225 fix, #11181, 2026-12-01): the ticket-wide counter `fixrounds`
+#   (cap 1) was already spent by an earlier round, so each prequeue-red park
+#   went to rebuild-fresh, which declined `SUPERSEDE DECLINED (head-moved)` 15
+#   times; mtr_round never ran. The merged-tree-red rounds now have their own
+#   budget: BR_MTR_HEAD_ATTEMPTS rounds per TICKET (each entry of mtr_heads is
+#   one round), on top of the rounds other classes spent, plus the contested
+#   bonus and the refunds. Bounded: a round that pushes a new head restarts the
+#   per-head count in mtr_round, but not this total.
+mtr_fix_cap() {
+  local st="${1:-}" r="${3:-0}" f m b cap
+  [ "${BR_MTR_RUNG:-1}" != 0 ] || return 1
+  [ -n "$(mtr_class "${2:-}")" ] || return 1
+  f=$(jq -r '.fixrounds // 0' <<<"$st" 2>/dev/null)
+  m=$(jq -r '[.mtr_heads[]?] | length' <<<"$st" 2>/dev/null)
+  b=$(jq -r '.fixround_bonus // 0' <<<"$st" 2>/dev/null)
+  case "$f" in ''|*[!0-9]*) f=0 ;; esac
+  case "$m" in ''|*[!0-9]*) m=0 ;; esac
+  case "$b" in ''|*[!0-9]*) b=0 ;; esac
+  case "$r" in ''|*[!0-9]*) r=0 ;; esac
+  cap=$(mtr_int "${BR_MTR_HEAD_ATTEMPTS:-2}" 2 1 20)
+  f=$((f - m)); [ "$f" -ge 0 ] || f=0
+  printf '%s' $((f + cap + b + r))
+}
+
 # mtr_int <value> <fallback> <min> <max> — an integer knob value, range-checked.
 mtr_int() {
   local v="${1:-}"
@@ -177,6 +205,7 @@ mtr_round() {
       return 1
     fi
     br_event resolver_rung "$p" "$ck" "$reason" "merged-tree-red round $((k + 1)) of $cap on ${head:0:8}"
+    k=$((k + 1))
   fi
   bytes=$(mtr_int "${BR_MTR_LINES_BYTES:-4000}" 4000 500 20000)
   raw=$(mtr_raw "$st" "$url")
@@ -210,5 +239,8 @@ mtr_round() {
     txt="$txt"$'\n'"THE FAILING LINES: none could be read here. Reproduce them with step 1."
   fi
   brief="$brief"$'\n\n'"$txt"
+  # ONE log line per round (BH-11225 fix): start, attempt n/cap, outcome. The
+  # cap and mark stops above log through mtr_stop.
+  say "$p/$rkey [$reason]: merged-tree-red round ${k:-0} of ${cap:-?} on ${head:0:8}: started, brief added (suites: $(printf '%s' "${suites:-none named}" | tr '\n' ' '); failing lines: ${src:-none read})"
   return 0
 }

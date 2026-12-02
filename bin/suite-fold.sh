@@ -59,7 +59,11 @@ if [ "$VERB" = fold ]; then
   TOPIC="${1:-}"; [ $# -gt 0 ] && shift
   [[ "$TOPIC" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "suite-fold: fold needs a topic ([a-z0-9][a-z0-9._-]*)" >&2; usage; }
 fi
-REPO="$SELF"; PROJECT="cromford"; PRS=""; QFILE=""; QSET=0; WRITE=0
+# BH-10668: the default project is the harness's own, read from HARNESS_REPO
+# (its default lives in the deployment defaults home), never a literal.
+# shellcheck source=bin/lib/deployment.sh
+. "${HARNESS_DEPLOYMENT_FILE-$SELF/bin/lib/deployment.sh}" || exit 2
+REPO="$SELF"; PROJECT="${HARNESS_REPO##*/}"; PRS=""; QFILE=""; QSET=0; WRITE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo)       [ $# -ge 2 ] || usage; REPO="$2"; shift ;;

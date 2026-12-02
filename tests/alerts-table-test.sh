@@ -162,7 +162,7 @@ run "$T/c0" "$S0" "$DIR/bin/alert-digest.sh"
 [ "$(alerts_n "$T/c0")" -ge 1 ] && ok || bad "flag absent: lane-alert wrote no ALERTS.log line"
 
 # fleet-heartbeat-unreach removed 2026-09-22: see the c7 note below.
-for suite in alert-state-machine lane-alert alert-project-routing dora-digest; do
+for suite in alert-state-machine lane-alert alert-project-routing.bh-11194 dora-digest; do
   ( cd "$DIR" && bash "tests/$suite-test.sh" ) >/dev/null 2>&1
   RC=$?
   [ "$RC" -eq 0 ] && ok || bad "tests/$suite-test.sh regressed (rc=$RC)"

@@ -1,0 +1,11 @@
+{
+  "env": "MC_CULPRIT_SOLO_AFTER",
+  "read_in": "bin/lib/queue-risk.sh",
+  "type": "int",
+  "default": 2,
+  "min": 0,
+  "max": 20,
+  "unit": "batches",
+  "zero_means": "off",
+  "note": "BH-11284: a PR named culprit (bejculprit; the failed-batch record adds a queue-ejected-twice head's second draft) in this many distinct merge batches gets the queue-solo label at its next enqueue (qr_enqueue_step, shadow and enforce), recorded as solo-source culprit with the ledger mark `cqsolo <slug>#<n> <head> <count>`. The label stays on that head until it passes its solo run (it merges); a new head removes it, and only culprit batches counted after the mark count again. A PR that was only a victim (bystander) never counts. queue_risk.mode=off turns it off with the rest of the risk routing. 0 = off. Rollback: set lane.merge-conductor.mc_culprit_solo_after to 0. Per project: lane.merge-conductor.<project>.mc_culprit_solo_after."
+}

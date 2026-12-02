@@ -63,6 +63,15 @@ async function dropped(event, payload, why) {
   assert.equal(r.status, 202, `${why}: expected 202, got ${r.status}`);
   assert.equal(inserts(r).length, 0, `${why}: wrote a row`);
 }
+// BH-11227: a watched delivery that wakes no lane writes exactly one row of
+// kind `cache` for its object (the gh shim's invalidation; no lane claims it).
+async function cached(event, payload, key, ev, why) {
+  const r = await deliver(event, payload);
+  assert.equal(r.status, 202, `${why}: expected 202, got ${r.status}`);
+  const ins = inserts(r);
+  assert.equal(ins.length, 1, `${why}: expected one cache row`);
+  assert.deepEqual(ins[0].binds.slice(0, 4), [repository.full_name, 'cache', key, ev], why);
+}
 
 const labeled = (name, extra = {}) => ({
   action: 'labeled', repository, issue: { number: 41 },
@@ -78,15 +87,15 @@ test('W2: issues.labeled hotfix and AI-Build (case variant) -> issue row', async
   await lands('issues', labeled('AI-Build'), 'issue', '41', 'issues.labeled');
 });
 
-test('W3: issues.labeled with an unrelated label, a near-miss or no label -> no row', async () => {
-  await dropped('issues', labeled('bug'), 'bug label');
-  await dropped('issues', labeled('ai-build-later'), 'near-miss label');
-  await dropped('issues', labeled(undefined), 'no label object');
-  await dropped('issues', labeled(''), 'empty label name');
+test('W3: issues.labeled with an unrelated label, a near-miss or no label -> no lane row, one cache row', async () => {
+  await cached('issues', labeled('bug'), '41', 'issues.labeled', 'bug label');
+  await cached('issues', labeled('ai-build-later'), '41', 'issues.labeled', 'near-miss label');
+  await cached('issues', labeled(undefined), '41', 'issues.labeled', 'no label object');
+  await cached('issues', labeled(''), '41', 'issues.labeled', 'empty label name');
 });
 
-test('W4: issues.unlabeled ai-build -> no row', async () => {
-  await dropped('issues', { ...labeled('ai-build'), action: 'unlabeled' }, 'unlabeled');
+test('W4: issues.unlabeled ai-build -> no lane row, one cache row', async () => {
+  await cached('issues', { ...labeled('ai-build'), action: 'unlabeled' }, '41', 'issues.unlabeled', 'unlabeled');
 });
 
 test('W5: deployment_status failure/error -> deploy_failed; success stays deploy; pending dropped', async () => {
@@ -102,22 +111,22 @@ test('W5: deployment_status failure/error -> deploy_failed; success stays deploy
 test('W6: check_run.completed -> checks (guard on the arm that was already on main)', async () => {
   await lands('check_run', { action: 'completed', repository, check_run: { head_sha: SHA } },
     'checks', SHA, 'check_run.completed');
-  await dropped('check_run', { action: 'created', repository, check_run: { head_sha: SHA } }, 'check_run created');
+  await cached('check_run', { action: 'created', repository, check_run: { head_sha: SHA } }, SHA, 'check_run.created', 'check_run created');
 });
 
-test('W7: status success/failure/error -> checks keyed on the sha; pending and a bad sha dropped', async () => {
+test('W7: status success/failure/error -> checks keyed on the sha; pending is a cache row; a bad sha dropped', async () => {
   for (const state of ['success', 'failure', 'error']) {
     await lands('status', { repository, sha: SHA, state }, 'checks', SHA, 'status');
   }
-  await dropped('status', { repository, sha: SHA, state: 'pending' }, 'status pending');
+  await cached('status', { repository, sha: SHA, state: 'pending' }, SHA, 'status', 'status pending');
   await dropped('status', { repository, sha: 'zz', state: 'success' }, 'status bad sha');
 });
 
-test('W8: workflow_run.completed -> checks; requested/in_progress dropped', async () => {
+test('W8: workflow_run.completed -> checks; requested/in_progress are cache rows', async () => {
   const wr = (action) => ({ action, repository, workflow_run: { head_sha: SHA } });
   await lands('workflow_run', wr('completed'), 'checks', SHA, 'workflow_run.completed');
-  await dropped('workflow_run', wr('requested'), 'workflow_run requested');
-  await dropped('workflow_run', wr('in_progress'), 'workflow_run in_progress');
+  await cached('workflow_run', wr('requested'), SHA, 'workflow_run.requested', 'workflow_run requested');
+  await cached('workflow_run', wr('in_progress'), SHA, 'workflow_run.in_progress', 'workflow_run in_progress');
 });
 
 test('W9: merge_group checks_requested/destroyed -> merge_group; other actions dropped', async () => {

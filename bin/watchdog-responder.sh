@@ -318,7 +318,7 @@ echo "$(STAMP) responder pass project=$LLP_PROJECT: $NP persisted key(s), wedged
 # assumption in this repo - the registry is the source, the prompt is a view.
 # $HARNESS, not $H, and they are the same path: it is exported at the top of this
 # file (so nothing here is unbound under `set -u` any more), and
-# tests/alert-project-routing-test.sh pins this call site verbatim.
+# tests/alert-project-routing.bh-11194-test.sh drives this render.
 FLEET_PROJECTS=$("$HARNESS/bin/fleet-conf.sh" --projects 2>/dev/null | grep -xF -- "$LLP_PROJECT" | tr '\n' ' ')
 [ -n "${FLEET_PROJECTS// /}" ] || FLEET_PROJECTS="(fleet.conf unreadable - name the project from the alert itself)"
 

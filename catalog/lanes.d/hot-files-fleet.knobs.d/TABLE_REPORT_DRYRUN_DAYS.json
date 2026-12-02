@@ -1,0 +1,12 @@
+{
+  "env": "TABLE_REPORT_DRYRUN_DAYS",
+  "read_in": "bin/table-report.sh",
+  "type": "int",
+  "default": 7,
+  "min": 1,
+  "max": 365,
+  "unit": "days",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11259: a retention job still in dry-run mode MORE than this many days after its release is listed. Settings row lane.hot-files-fleet[.<project>].table_report_dryrun_days; code fallback 7 in bin/table-report.sh. Outside 1..365 the run is `error`, never clamped."
+}
