@@ -348,9 +348,18 @@ bmk "pool-alpha-os-TK-7-$S40" 40 "$MERGED"; seed rr-relay "alpha-os/TK-7@pool-al
 bmk "pool-alpha-os-TK-8-$S30" 30 "$MERGED"; seed rr-relay "alpha-os/TK-8@pool-alpha-os-TK-8-$S30" parked
 brun
 kept "pool-alpha-os-TK-7-$S40" && ok || bad "B7: the first group (oldest) is kept"
-kept "pool-alpha-os-TK-8-$S30" && bad "B7: the group past the cap must move" || ok
+# BH-11154: a group past the cap is kept (relay-deferred) and read on a later run.
+kept "pool-alpha-os-TK-8-$S30" && ok || bad "B7: the group past the cap is kept (relay-deferred)"
 eq "B7: relay_deferred=1" "$(rfield relay_deferred)" 1
 eq "B7: relay_reads=1" "$(rfield relay_reads)" 1
+seed rr-consumed "alpha-os/TK-7@pool-alpha-os-TK-7-$S40" staged; seed rr-consumed "alpha-os/TK-8@pool-alpha-os-TK-8-$S30" staged
+brun
+kept "pool-alpha-os-TK-7-$S40" && bad "B7: run 2 reads the oldest group (consumed) and moves it" || ok
+kept "pool-alpha-os-TK-8-$S30" && ok || bad "B7: run 2 has spent its one read: TK-8 is still deferred"
+eq "B7: run 2 relay_deferred=1" "$(rfield relay_deferred)" 1
+brun
+kept "pool-alpha-os-TK-8-$S30" && bad "B7: run 3 reads TK-8 (consumed) and moves it" || ok
+eq "B7: run 3 relay_deferred=0" "$(rfield relay_deferred)" 0
 breset; bmk "pool-alpha-os-TK-9-$S40" 40 "FAILED build died"; seed rr-relay "alpha-os/TK-9@pool-alpha-os-TK-9-$S40" parked
 bmk "pool-alpha-os-TK-10-$S40" 40 "FAILED build died"
 brun

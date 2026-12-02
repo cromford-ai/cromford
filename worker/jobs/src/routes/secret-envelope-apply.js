@@ -17,9 +17,19 @@
 // POST /api/secrets/envelope/sweep {dry_run}   (main bearer)
 //   400 when dry_run is there and not a boolean; absent = a dry run.
 //   Deletes expired envelopes (dead ciphertext) and archives, then deletes,
-//   events older than the retention row. A dry run deletes nothing and counts
-//   what it would delete. Exactly ONE `sweep` event per 200, detail
-//   {dry_run, envelopes, events, archive, more}; the answer has the same fields.
+//   events older than the retention row. With no archive binding, old events
+//   are deleted with no copy when settings row
+//   secret_envelope_events_unarchived_delete is 1 (archive "not bound",
+//   unarchived_delete true), and kept when it is 0, missing or not 0|1. That
+//   delete never removes the newest event of an envelope or a `stored` event
+//   (EVENTS_OLD_UNARCHIVED_SQL): every reader that gives an AI account or an
+//   envelope its state reads one of those two rows. A dry run deletes nothing
+//   and counts what it would delete. Exactly ONE `sweep` event per 200 (the
+//   audit row of the run), detail {dry_run, envelopes, events, archive, more,
+//   unarchived_delete, retention_days, table_envelopes, table_events,
+//   old_events_left, oldest_envelope_days, oldest_event_days}; the answer has
+//   the same fields. table_*, old_events_left and oldest_* are read after the
+//   deletes; oldest_* are whole days (floor), null for an empty table.
 // PUT /api/secrets/envelope/public-key {pem}   (main bearer AND hub token)
 //   400 unless pem is one PUBLIC KEY block of base64 lines, 1200 chars max, with
 //   no PRIVATE. Upserts settings hub_envelope_public_key (actor envelope-keygen)
@@ -40,6 +50,24 @@ export const CONFIRM_LOOKUP_SQL =
   "SELECT event, scope FROM secret_envelope_events WHERE envelope_id = ?1 AND event IN ('consumed','applied','apply_failed')";
 // ?1 cutoff, ?2 limit. ix_secret_envelope_events_at.
 export const EVENTS_OLD_SQL = "SELECT * FROM secret_envelope_events WHERE at < ?1 ORDER BY at LIMIT ?2";
+// ?1 cutoff, ?2 limit. The no-archive delete (BH-11154): an old event that is
+// not `stored` and not the newest event of its envelope. accountStateFrom,
+// NEWEST_EVENT_SQL and fleet-accounts STATE_SQL read the newest (MAX id);
+// STORED_SCOPE_SQL reads `stored`. The inner GROUP BY is not correlated: it
+// runs once on ix_secret_envelope_events_env. The `sweep` audit rows
+// (envelope_id NULL) are deletable. ix_secret_envelope_events_at.
+export const EVENTS_OLD_UNARCHIVED_SQL =
+  "SELECT id, at FROM secret_envelope_events WHERE at < ?1 AND event <> 'stored' " +
+  "AND id NOT IN (SELECT MAX(id) FROM secret_envelope_events WHERE envelope_id IS NOT NULL GROUP BY envelope_id) " +
+  "ORDER BY at LIMIT ?2";
+// ?1 cutoff. What is in the two tables, one statement, uncorrelated scalar
+// subqueries. MIN(at) and the old count read ix_secret_envelope_events_at;
+// secret_envelopes holds tens of rows (an envelope dies on read or at expiry).
+export const TABLE_COUNTS_SQL =
+  "SELECT (SELECT COUNT(*) FROM secret_envelopes) AS env_n, (SELECT MIN(created_at) FROM secret_envelopes) AS env_min, " +
+  "(SELECT COUNT(*) FROM secret_envelope_events) AS ev_n, (SELECT MIN(at) FROM secret_envelope_events) AS ev_min, " +
+  "(SELECT COUNT(*) FROM secret_envelope_events WHERE at < ?1) AS ev_old";
+const EVENTS_DELETE_SQL = "DELETE FROM secret_envelope_events WHERE id IN (SELECT value FROM json_each(?1))";
 
 // Fallback of the lane knob SECRETS_APPLY_BATCH (settings row
 // lane.secrets-apply.secrets_apply_batch); the hub always sends its own limit.
@@ -51,6 +79,9 @@ const PENDING_LIMIT_MAX = 100;
 const RETENTION_DAYS_DEFAULT = 90;
 // Fallback of settings row secret_envelope_sweep_batch (1..5000).
 const SWEEP_BATCH_DEFAULT = 500;
+// Fallback of settings row secret_envelope_events_unarchived_delete (0|1): 0
+// keeps old events when no archive is bound, so a settings outage deletes nothing.
+const UNARCHIVED_DELETE_DEFAULT = 0;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DETAIL_RE = /^[A-Za-z0-9 =/:._,@-]{0,200}$/;
 const PEM_RE = /^-----BEGIN PUBLIC KEY-----\n(?:[A-Za-z0-9+/=]{1,76}\n)+-----END PUBLIC KEY-----\n?$/;
@@ -90,6 +121,11 @@ async function sha16(text) {
 }
 
 const idsJson = (rows) => JSON.stringify(rows.map((r) => r.id));
+// Whole days from an ISO time to now (floor); null for no time.
+const ageDays = (at, nowMs) => {
+  const ms = Date.parse(at ?? "");
+  return Number.isFinite(ms) ? Math.floor((nowMs - ms) / 86400e3) : null;
+};
 
 export const routes = [
   [
@@ -158,6 +194,8 @@ export const routes = [
         let envelopes = expired.length;
         let events = old.length;
         let archive = "dry";
+        let more = expired.length === batch || old.length === batch;
+        let unarchivedDelete = false;
         if (!dry) {
           // Expired envelopes go whatever the archive says: dead ciphertext, not history.
           envelopes = 0;
@@ -167,8 +205,23 @@ export const routes = [
             envelopes = Number(r?.meta?.changes ?? 0);
           }
           events = 0;
-          if (!archiveBound(env)) archive = "not bound";
-          else {
+          if (!archiveBound(env)) {
+            archive = "not bound";
+            // The decision of BH-11154: old events need no archive copy and go
+            // when the row is 1, except the rows a state reader uses
+            // (EVENTS_OLD_UNARCHIVED_SQL). A dry run still counts EVENTS_OLD_SQL.
+            // Fallback of settings row secret_envelope_events_unarchived_delete (0|1).
+            const del = await intSetting(env.DB, "secret_envelope_events_unarchived_delete", 0, 1, UNARCHIVED_DELETE_DEFAULT);
+            if (del === 1) {
+              unarchivedDelete = true;
+              const sel = (await env.DB.prepare(EVENTS_OLD_UNARCHIVED_SQL).bind(cutoff, batch).all()).results || [];
+              more = expired.length === batch || sel.length === batch;
+              if (sel.length) {
+                const r = await env.DB.prepare(EVENTS_DELETE_SQL).bind(idsJson(sel)).run();
+                events = Number(r?.meta?.changes ?? 0);
+              }
+            }
+          } else {
             let copied = false;
             try {
               if (old.length) {
@@ -180,14 +233,20 @@ export const routes = [
             }
             archive = copied ? "ok" : "failed";
             if (copied && old.length) {
-              const r = await env.DB.prepare("DELETE FROM secret_envelope_events WHERE id IN (SELECT value FROM json_each(?1))")
-                .bind(idsJson(old)).run();
+              const r = await env.DB.prepare(EVENTS_DELETE_SQL).bind(idsJson(old)).run();
               events = Number(r?.meta?.changes ?? 0);
             }
           }
         }
-        const out = { dry_run: dry, envelopes, events, archive, more: expired.length === batch || old.length === batch };
-        await envelopeEvent(env.DB, null, null, "sweep", JSON.stringify(out));
+        const tc = (await env.DB.prepare(TABLE_COUNTS_SQL).bind(cutoff).first()) || {};
+        const nowMs = Date.parse(t);
+        const out = {
+          dry_run: dry, envelopes, events, archive, more,
+          unarchived_delete: unarchivedDelete, retention_days: days,
+          table_envelopes: Number(tc.env_n ?? 0), table_events: Number(tc.ev_n ?? 0), old_events_left: Number(tc.ev_old ?? 0),
+          oldest_envelope_days: ageDays(tc.env_min, nowMs), oldest_event_days: ageDays(tc.ev_min, nowMs),
+        };
+        await envelopeEvent(env.DB, null, null, "sweep", JSON.stringify(out), { whole: true });
         return noStore(200, out);
       });
     },

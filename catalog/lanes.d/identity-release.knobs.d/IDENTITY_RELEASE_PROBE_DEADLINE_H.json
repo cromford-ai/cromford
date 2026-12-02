@@ -1,0 +1,11 @@
+{
+  "env": "IDENTITY_RELEASE_PROBE_DEADLINE_H",
+  "type": "int",
+  "default": 72,
+  "min": 1,
+  "max": 720,
+  "unit": "hours",
+  "zero_means": null,
+  "read_in": "bin/identity-release.sh",
+  "note": "BH-10980. Hours after the release with no posted check-runs line before the probe row reads overdue and one alert is written. Read by bin/identity-release.sh as ${IDENTITY_RELEASE_PROBE_DEADLINE_H:-72}; the code fallback equals this default."
+}

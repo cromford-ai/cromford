@@ -1,0 +1,11 @@
+{
+  "env": "IDENTITY_RELEASE_CLAIM_STALE_S",
+  "type": "int",
+  "default": 3600,
+  "min": 600,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/identity-release.sh",
+  "note": "BH-10980. Age after which a `claimed` identity-release row whose queue-put failed is taken again (job_ledger_claim stale_s). Read by bin/identity-release.sh as ${IDENTITY_RELEASE_CLAIM_STALE_S:-3600}; the code fallback equals this default."
+}

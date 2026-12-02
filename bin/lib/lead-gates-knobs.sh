@@ -25,9 +25,10 @@
 #   LGK_RCOOL     LEAD_REVIEW_RELEASE_COOLDOWN_MIN   15 (0 = off) 95-retry-reclaim.sh (BH-8579)
 #   LGK_MERGE_CARRY LEAD_REVIEW_MERGE_CARRY          1 (0 = off; any other value
 #                 reads 0, one log line)               07-merge-carry.sh (BH-8705)
+#   LGK_PSCREPAIR PR_SELF_CHECK_REPAIR               1 (0 = off) 75, 78 (lgsc_repair, BH-11103)
 
 declare -g _LGK_DONE="" LGK_RC=0 LGK_MAXT="" LGK_RETRYMAX="" LGK_PSC="" LGK_PSCMAX=""
-declare -g LGK_TWAIT="" LGK_TJOB="" LGK_TWF="" LGK_TMAX="" LGK_RBHOLD="" LGK_RCOOL="" LGK_MERGE_CARRY=""
+declare -g LGK_TWAIT="" LGK_TJOB="" LGK_TWF="" LGK_TMAX="" LGK_RBHOLD="" LGK_RCOOL="" LGK_MERGE_CARRY="" LGK_PSCREPAIR=""
 
 # _lgk_print — one knob a line, in the order lgk_load reads them back.
 _lgk_print() {
@@ -35,7 +36,8 @@ _lgk_print() {
     "${PR_SELF_CHECK:-}" "${PR_SELF_CHECK_MAX_WAIT_MIN:-}" "${LEAD_REVIEW_TRACED_WAIT:-}" \
     "${LEAD_REVIEW_TRACED_JOB:-}" "${LEAD_REVIEW_TRACED_WORKFLOW:-}" \
     "${LEAD_REVIEW_TRACED_MAX_WAIT_MIN:-}" "${LEAD_REVIEW_REBASE_HOLD:-}" \
-    "${LEAD_REVIEW_RELEASE_COOLDOWN_MIN:-}" "${LEAD_REVIEW_MERGE_CARRY:-}" | tr -d '\r'
+    "${LEAD_REVIEW_RELEASE_COOLDOWN_MIN:-}" "${LEAD_REVIEW_MERGE_CARRY:-}" \
+    "${PR_SELF_CHECK_REPAIR:-}" | tr -d '\r'
 }
 
 lgk_load() {
@@ -67,5 +69,7 @@ lgk_load() {
     *) command -v _lgt_log >/dev/null 2>&1 && _lgt_log "LEAD_REVIEW_MERGE_CARRY='$LGK_MERGE_CARRY' is not 0 or 1; the merge carry is off"
        LGK_MERGE_CARRY=0 ;;
   esac
+  # Code fallback 1: the registry row PR_SELF_CHECK_REPAIR (catalog/lanes.d/lead-review.knobs.d/).
+  LGK_PSCREPAIR="${v[11]:-1}"; [ "$LGK_PSCREPAIR" = 0 ] || LGK_PSCREPAIR=1
   return 0
 }

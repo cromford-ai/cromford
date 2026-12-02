@@ -270,6 +270,9 @@ test('S3 an absent dry_run is a dry run; a non-boolean dry_run is 400 with no ev
 
 test('S4 the archive unbound: old events are not deleted, archive "not bound"', async (t) => {
   const o = await fresh(t); if (!o) return;
+  // BH-11154 seeds secret_envelope_events_unarchived_delete=1 (delete with no
+  // archive, tested in secret-envelope-sweep-ends.bh-11154); 0 is the keep path.
+  setting(o.db, 'secret_envelope_events_unarchived_delete', '0');
   for (let i = 0; i < 4; i++) seedEvent(o.db, `old-fixture-${i}`, 'stored', iso(NOW_MS - 91 * DAY));
   for (let i = 0; i < 2; i++) seedEvent(o.db, `new-fixture-${i}`, 'stored', iso(NOW_MS - 89 * DAY));
   const r = await sweep(o.DB, { dry_run: false });

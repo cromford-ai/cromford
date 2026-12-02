@@ -1,0 +1,8 @@
+# ── IDENTITY RELEASE (BH-10980, BH-9211 slice C3) ───────────────────────────
+# The identity-release lane script — hourly at :17 on box small. For each row of
+# catalog/identity-release.d/*.tsv: releases the `abandoned` ledger row and
+# writes one READY-QUEUE line, once per ticket (job_ledger_claim before the
+# put); then posts project-14 TK-16's check-runs line on #9211 once. After every
+# row is terminal it reads 5 ledger rows per tick and does nothing else.
+# Off: flags/lane-off-identity-release. Log: logs/identity-release.log.
+17 * * * * /root/harness/bin/identity-release.sh >> /root/harness/logs/identity-release.log 2>&1

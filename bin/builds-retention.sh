@@ -12,19 +12,31 @@
 # pool-, fly-, -remote<ts>[-n], -r2-/-rerun- (ba_parse). A group moves only
 # whole and only when every rule holds; the first rule that fails is the
 # group's kept reason in the run line:
-#   no-stamp     a dir name with no build stamp (a hand-made dir)
+#   no-stamp     a dir name with no build stamp (a hand-made dir). Kept with no
+#                end: the name gives no age and no group, and a hand delete
+#                under builds/ is an operator's call, not this lane's
 #   young        a name stamp, or the mtime of a RESULT or COMMENTED, is newer
 #                than cut = now - (window_days + 1) days
 # RULE 1, a group with a dir whose RESULT line 1 starts PR_MERGED:
 #   unswept      a dir with RESULT and no COMMENTED, RELAYED or DEFERRED, line
-#                1 not QUEUED_FLY/BUILD_DEFERRED (bin/orphan-reconcile.sh)
-#   remote-json  state/remote-results/<p>/<K>.json exists
-#   relay-parked a pool- dir's sent relay json is still owed to its box: the
-#                rr-relay row is parked and no rr-consumed row exists
-#                (bin/lib/rr-relay.sh rrr_open; BH-8364). An outage, no row, no
-#                lib or a read past relay_reads_max is no keep
+#                1 not QUEUED_FLY/BUILD_DEFERRED: it waits for the results
+#                sweep or bin/orphan-reconcile.sh to write the close-out marker.
+#                Kept with no end: an unswept dir is a close-out comment still
+#                owed to a client, and a move would hide that debt from the sweep
+#   remote-json  state/remote-results/<p>/<K>.json exists: it waits for staging
+#                to consume the json (rrc_json_consume). Kept with no end: the
+#                build dir and its -remote dir are the dedupe evidence staging
+#                reads (bin/lib/rt/staging.sh), and a move could let a later
+#                stage post a second close-out comment
 #   live         locks/build-key-<p>-<K>.lock is held
 #   collision    a dir already archived (index row or archive path); +1 error
+#   relay-parked a pool- dir's sent relay json is still owed to its box: the
+#                rr-relay row is parked and no rr-consumed row exists
+#                (bin/lib/rr-relay.sh rrr_open; BH-8364). The LAST check, so a
+#                read goes only to a group no other rule keeps. An outage, no
+#                row or no lib is no keep
+#   relay-deferred  relay_reads_max reads were spent before a pool- dir of the
+#                group was read; a later run reads it, oldest group first
 # RULE 2, `settled`, a group with no PR_MERGED dir (BH-7931):
 #   not-merged   settled_window_days is 0 (rule 2 off)
 #   unswept      as rule 1, but a SUPERSEDED or TERMINAL custody marker also
@@ -32,7 +44,7 @@
 #   settled-young  a name stamp, or the mtime of any dir of the group or any
 #                file at depth 1 in it, is newer than now - (settled_window_days
 #                + 1) days
-#   remote-json, relay-parked, collision  as rule 1
+#   remote-json, collision  as rule 1
 #   live         as rule 1, or a claim file state/claims/<p>/<K> exists
 #   then the group moves when ONE of these holds:
 #     superseded    a dir has a SUPERSEDED marker, or another group of the
@@ -44,9 +56,14 @@
 #                   through the tracker contract; one read per ticket per run)
 #   else it is kept:
 #     settled-open        the ticket is open
-#     tracker-unreadable  no ticket id, a failed read, or a rate limit (after
-#                         the first rc 75 the run reads no more tickets)
+#     tracker-unreadable  a failed read or a rate limit (after the first rc
+#                         75 the run reads no more tickets; the group is read
+#                         again next run), or no ticket id and a newest name
+#                         stamp younger than unreadable_age_days + 1. An older
+#                         no-id group moves (no-ticket-aged in the ends line)
 #     tracker-budget      tracker_reads_max reads were already spent this run
+#   and a group that would move is last checked for relay-parked and
+#   relay-deferred, as rule 1
 #
 # Settings rows (setting_get; a missing row, an outage or a bad value uses the
 # code default, named in the run line as `(default)`):
@@ -59,6 +76,9 @@
 #   builds_retention.tracker_reads_max    200   tracker reads per run (rule 2)
 #   builds_retention.relay_reads_max      200   rr-relay reads per run
 #                                               (relay-parked); 0 = no reads
+#   builds_retention.unreadable_age_days  30    days; 0 = no age end
+#   builds_retention.growth_moved_min     10    growth alert; 0 = off
+#   builds_retention.growth_span_days     4     growth alert window
 # The flip of dry_run is an operator step: docs/HARNESS-COORDINATION.md.
 #
 # Per dir: the index row first, then `mv -T -n`, then a check that the source
@@ -73,8 +93,15 @@
 #   collision=<n> settled-open=<n> settled-young=<n> tracker-unreadable=<n>
 #   tracker-budget=<n> capped=<0|1> errors=<n> settled=<d>[(default)]
 #   tracker_reads=<n> wall=<s>s
-# and, just before it when the rr-relay lib is loaded:
+# and, just before it:
+#   <ts> ends no-ticket-aged=<n> unreadable_age_days=<d>[(default)]
+#   (eligible groups only)
+# and, between the two when the rr-relay lib is loaded:
 #   <ts> relay relay-parked=<n> relay_reads=<n> relay_deferred=<n> relay_reads_max=<n>
+#   relay_deferred_dirs=<n> relay_days=<n|->
+# relay_deferred counts groups, relay_deferred_dirs their unread pool- dirs, and
+# relay_days = ceil(relay_deferred_dirs / relay_reads_max), the daily runs the
+# backlog needs at the cap (`-` when the cap is 0).
 #   | <ts> already running | <ts> cross-fs (no move)
 #
 # Exit 0 on every path. Alerts (bin/lane-alert.sh, warn):
@@ -84,6 +111,11 @@
 #                              line (less than 48 h old) was also real and
 #                              capped; a real run that is not capped resolves
 #                              it, a dry run does neither
+#   builds-retention:growth    the last 3 run lines are real, at most
+#                              growth_span_days old, `dirs` strictly rises and
+#                              each `moved` is under growth_moved_min; a real
+#                              run where that is false resolves it, a dry run
+#                              does neither
 #
 # Env (test seams, not settable): BUILDS_RETENTION_NOW (epoch seconds for the
 # clock), BUILDS_RETENTION_FORCE_XFS=1 (act as if cross-filesystem),
@@ -91,7 +123,8 @@
 # OFF: flags/lane-off-builds-retention (bin/harness-ctl.sh off builds-retention).
 # Registry: catalog/lanes.d/builds-retention.json.
 # Doc: docs/notes/2026-10-19-BH-7437-builds-retention.md,
-#      docs/notes/2026-10-22-BH-7931-builds-retention-settled.md.
+#      docs/notes/2026-10-22-BH-7931-builds-retention-settled.md,
+#      docs/notes/2026-11-30-BH-11154-cleanup-lane-ends.md.
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 SELF="$(cd "$(dirname "$0")" && pwd)"
@@ -155,6 +188,12 @@ knob builds_retention.settled_window_days 30 '^(0|[1-9][0-9]{0,3})$'; SWIN="$KNO
 knob builds_retention.tracker_reads_max 200 '^[1-9][0-9]{0,4}$'; TRMAX="$KNOB"
 # 200 is the documented fallback of the settings row builds_retention.relay_reads_max.
 knob builds_retention.relay_reads_max 200 '^(0|[1-9][0-9]{0,4})$'; RRMAX="$KNOB"
+# 30 is the documented fallback of the settings row builds_retention.unreadable_age_days.
+knob builds_retention.unreadable_age_days 30 '^(0|[1-9][0-9]{0,3})$'; UAGE="$KNOB"; UAGE_TAG="$KNOB_TAG"
+# 10 is the documented fallback of the settings row builds_retention.growth_moved_min.
+knob builds_retention.growth_moved_min 10 '^(0|[1-9][0-9]{0,5})$'; GMMIN="$KNOB"
+# 4 is the documented fallback of the settings row builds_retention.growth_span_days.
+knob builds_retention.growth_span_days 4 '^[1-9][0-9]{0,2}$'; GSPAN="$KNOB"
 [ "$FORCE_DRY" = 1 ] && DRY=1
 
 B="$H/builds"
@@ -185,6 +224,11 @@ if [ "$SWIN" -gt 0 ]; then
   SREF=$(mktemp "${TMPDIR:-/tmp}/bret-sref.XXXXXX") || { line "run failed (mktemp)"; exit 0; }
   touch -d "@$SCUT_E" "$SREF"
 fi
+
+# The age end of a no-ticket group (unreadable_age_days): its newest name stamp
+# is older than now - (N + 1) days. Empty = the end is off (the row is 0).
+UCUT=""
+[ "$UAGE" -gt 0 ] && UCUT=$(date -u -d "@$(( NOW - (UAGE + 1) * 86400 ))" +%Y%m%d%H%M%S)
 
 # ── the archived names, read once ───────────────────────────────────────────
 declare -A INDEXED=()
@@ -242,31 +286,40 @@ if [ "$SWIN" -gt 0 ]; then
     done <<<"${GDIRS[$g]}"
   done
 fi
-TREADS=0; TRL=0; RRREADS=0; RRDEF=0
+TREADS=0; TRL=0; RRREADS=0; RRDEF=0; RRDEFD=0
 
-declare -A KEPT=([no-stamp]=$NOSTAMP [young]=0 [not-merged]=0 [unswept]=0 [remote-json]=0 [relay-parked]=0 [live]=0 [collision]=0
-                 [settled-open]=0 [settled-young]=0 [tracker-unreadable]=0 [tracker-budget]=0)
+declare -A KEPT=([no-stamp]=$NOSTAMP [young]=0 [not-merged]=0 [unswept]=0 [remote-json]=0 [relay-parked]=0 [relay-deferred]=0
+                 [live]=0 [collision]=0 [settled-open]=0 [settled-young]=0 [tracker-unreadable]=0 [tracker-budget]=0)
+# ENDS counts the eligible groups that a keep with an age end let go. GENDS is
+# the list for the group judge() looks at now.
+declare -A ENDS=([no-ticket-aged]=0)
+GENDS=""
 NGROUPS=${#GDIRS[@]}
 ELIG=0; MOVED=0; WOULD=0; CAPPED=0; ERRS=0; DONE=0
 LIST="$H/logs/builds-retention-dryrun.txt"
 [ "$DRY" = 1 ] && : > "$LIST"
 
-# relay_owed <p> <k> <group> — rc 1 with KEPT_WHY=relay-parked when a pool- dir
-# of the group has a sent relay json still owed to its box (rrr_open rc 0). An
-# rc 1 or 2, a read past relay_reads_max, a non-pool dir or no lib is rc 0, the
-# answer before BH-8364. A group with a pool- dir past the cap counts once in
-# relay_deferred.
+# relay_owed <p> <k> <group> — the LAST check before a group moves, so a read
+# goes only to a group that no other rule keeps. rc 1 with KEPT_WHY=relay-parked
+# when a pool- dir of the group has a sent relay json still owed to its box
+# (rrr_open rc 0). rc 1 with KEPT_WHY=relay-deferred when relay_reads_max reads
+# were already spent before a pool- dir of the group was read: the group counts
+# once in relay_deferred, its pool- dirs that were not read in
+# relay_deferred_dirs, and a later run reads it (oldest group first). An
+# rrr_open rc 1 or 2, a non-pool dir, no lib or a cap of 0 is rc 0, the answer
+# before BH-8364.
 relay_owed() {
-  local n s capped=0
+  local n s unread=0 capped=0
   command -v rrr_open >/dev/null 2>&1 && [ "$RRMAX" -gt 0 ] || return 0
   while IFS=$'\t' read -r n s; do
     case "$n" in pool-*) ;; *) continue ;; esac
-    if [ "$RRREADS" -ge "$RRMAX" ]; then capped=1; continue; fi
+    if [ "$capped" = 1 ] || [ "$RRREADS" -ge "$RRMAX" ]; then capped=1; unread=$((unread + 1)); continue; fi
     RRREADS=$((RRREADS + 1))
     if rrr_open "$1" "$2" "$n" </dev/null; then KEPT_WHY=relay-parked; return 1; fi
   done <<<"${GDIRS[$3]}"
-  [ "$capped" = 0 ] || RRDEF=$((RRDEF + 1))
-  return 0
+  [ "$capped" = 1 ] || return 0
+  RRDEF=$((RRDEF + 1)); RRDEFD=$((RRDEFD + unread))
+  KEPT_WHY=relay-deferred; return 1
 }
 
 # judge <group> — rc 0 eligible, else KEPT_WHY names the rule. File reads and
@@ -307,14 +360,13 @@ judge() {
   fi
   [ "$unsw" = 0 ] || { KEPT_WHY=unswept; return 1; }
   [ ! -e "$H/state/remote-results/$p/$k.json" ] || { KEPT_WHY=remote-json; return 1; }
-  relay_owed "$p" "$k" "$g" || return 1
   lk="$H/locks/build-key-$p-$k.lock"
   if [ -e "$lk" ] && ! { flock -n 7 ; } 7<"$lk" 2>/dev/null; then KEPT_WHY=live; return 1; fi
   while IFS=$'\t' read -r n s; do
     [ -n "$n" ] || continue
     if [ -n "${INDEXED[$n]:-}" ] || [ -e "$AR/${s:0:6}/$n" ]; then KEPT_WHY=collision; return 1; fi
   done <<<"${GDIRS[$g]}"
-  return 0
+  relay_owed "$p" "$k" "$g"
 }
 
 # settled <group> <unswept> <all-terminal> <superseded-marker> — rule 2 for a
@@ -329,7 +381,6 @@ settled() {
     KEPT_WHY=settled-young; return 1
   fi
   [ ! -e "$H/state/remote-results/$p/$k.json" ] || { KEPT_WHY=remote-json; return 1; }
-  relay_owed "$p" "$k" "$g" || return 1
   [ ! -e "$H/state/claims/$p/$k" ] || { KEPT_WHY=live; return 1; }
   lk="$H/locks/build-key-$p-$k.lock"
   if [ -e "$lk" ] && ! { flock -n 7 ; } 7<"$lk" 2>/dev/null; then KEPT_WHY=live; return 1; fi
@@ -337,16 +388,22 @@ settled() {
     [ -n "$n" ] || continue
     if [ -n "${INDEXED[$n]:-}" ] || [ -e "$AR/${s:0:6}/$n" ]; then KEPT_WHY=collision; return 1; fi
   done <<<"${GDIRS[$g]}"
-  [ "$4" = 1 ] && return 0
-  [ "$3" = 1 ] && return 0
+  if [ "$4" = 1 ] || [ "$3" = 1 ]; then relay_owed "$p" "$k" "$g"; return; fi
   while IFS=$'\t' read -r n s; do
     v="${TID[$n]:-}"
     case "$v" in ''|-) continue ;; esac
     ck="$p"$'\t'"$v"
-    [[ ${PTMAX[$ck]:-} > ${GMAX[$g]} ]] && return 0
+    if [[ ${PTMAX[$ck]:-} > ${GMAX[$g]} ]]; then relay_owed "$p" "$k" "$g"; return; fi
     case " $ids " in *" $v "*) ;; *) ids="$ids $v" ;; esac
   done <<<"${GDIRS[$g]}"
-  [ -n "$ids" ] || { KEPT_WHY=tracker-unreadable; return 1; }
+  # No ticket id: no read can settle the group, so it ends by age
+  # (unreadable_age_days). A group with an id whose read failed or hit a rate
+  # limit is not this case: it stays kept and is read again next run.
+  if [ -z "$ids" ]; then
+    [ -n "$UCUT" ] && [[ ${GMAX[$g]} < $UCUT ]] || { KEPT_WHY=tracker-unreadable; return 1; }
+    GENDS+=" no-ticket-aged"
+    relay_owed "$p" "$k" "$g"; return
+  fi
   for id in $ids; do
     ck="$p"$'\t'"$id"
     st="${TCACHE[$ck]:-}"
@@ -369,7 +426,7 @@ settled() {
       *) KEPT_WHY=tracker-unreadable; return 1 ;;
     esac
   done
-  return 0
+  relay_owed "$p" "$k" "$g"
 }
 
 # Oldest group first (its newest stamp), so a capped run settles the oldest.
@@ -377,12 +434,14 @@ while IFS=$'\t' read -r _ p k; do
   [ -n "$p" ] || continue
   g="$p"$'\t'"$k"
   if [ "$DONE" -ge "$MAX" ]; then CAPPED=1; break; fi
+  GENDS=""
   if ! judge "$g"; then
     KEPT[$KEPT_WHY]=$(( ${KEPT[$KEPT_WHY]} + 1 ))
     [ "$KEPT_WHY" = collision ] && ERRS=$((ERRS + 1))
     continue
   fi
   ELIG=$((ELIG + 1))
+  for e in $GENDS; do ENDS[$e]=$(( ${ENDS[$e]} + 1 )); done
   while IFS=$'\t' read -r n s; do
     [ -n "$n" ] || continue
     rel="${s:0:6}/$n"
@@ -409,9 +468,13 @@ done < <(for g in "${!GDIRS[@]}"; do printf '%s\t%s\n' "${GMAX[$g]:-0}" "$g"; do
 
 [ "$DRY" = 1 ] && WOULD=$(( $(wc -l < "$LIST" 2>/dev/null || echo 0) ))
 PREV=$(tac "$LOG" 2>/dev/null | grep -m 1 ' run ')
-# The relay counts ride their own line: the run line's fields are pinned.
+# The ends and relay counts ride their own lines: the run line's fields are pinned.
+line "ends no-ticket-aged=${ENDS[no-ticket-aged]} unreadable_age_days=$UAGE$UAGE_TAG"
+# relay_days: runs (one a day) to read the deferred dirs at relay_reads_max a run.
+RDAYS=-
+[ "$RRMAX" -gt 0 ] && RDAYS=$(( (RRDEFD + RRMAX - 1) / RRMAX ))
 command -v rrr_open >/dev/null 2>&1 && \
-  line "relay relay-parked=${KEPT[relay-parked]} relay_reads=$RRREADS relay_deferred=$RRDEF relay_reads_max=$RRMAX"
+  line "relay relay-parked=${KEPT[relay-parked]} relay_reads=$RRREADS relay_deferred=$RRDEF relay_reads_max=$RRMAX relay_deferred_dirs=$RRDEFD relay_days=$RDAYS"
 line "run dry=$DRY window=$WIN$WIN_TAG cut=${CUT:0:12} dirs=$NDIRS groups=$NGROUPS eligible_groups=$ELIG moved=$MOVED would_move=$WOULD kept no-stamp=${KEPT[no-stamp]} young=${KEPT[young]} not-merged=${KEPT[not-merged]} unswept=${KEPT[unswept]} remote-json=${KEPT[remote-json]} live=${KEPT[live]} collision=${KEPT[collision]} settled-open=${KEPT[settled-open]} settled-young=${KEPT[settled-young]} tracker-unreadable=${KEPT[tracker-unreadable]} tracker-budget=${KEPT[tracker-budget]} capped=$CAPPED errors=$ERRS settled=$SWIN$SWIN_TAG tracker_reads=$TREADS wall=${SECONDS}s"
 # ── the drain alert: two real runs in a row hit max_dirs ────────────────────
 # The previous run line must be dry=0 capped=1 and less than 48 h old. A dry
@@ -426,6 +489,33 @@ if [ "$DRY" = 0 ]; then
     fi
   else
     alert --resolve --id builds-retention:drain builds-retention "builds-retention drained the backlog on $BOX."
+  fi
+  # ── the growth alert: dirs rose on 3 real runs in a row, each moving under
+  # growth_moved_min, all 3 within growth_span_days of now. The newest run line
+  # is the one just written. A dry run neither raises nor resolves it.
+  grow=0
+  if [ "$GMMIN" -gt 0 ]; then
+    mapfile -t RL < <(tac "$LOG" 2>/dev/null | grep -m 3 ' run ')
+    if [ "${#RL[@]}" = 3 ]; then
+      grow=1; gd=()
+      for l in "${RL[@]}"; do
+        le=$(date -u -d "${l%% *}" +%s 2>/dev/null) || le=0
+        if [[ " $l " == *" dry=0 "* && $l =~ \ dirs=([0-9]+)\  ]] && gd+=("${BASH_REMATCH[1]}") \
+           && [[ $l =~ \ moved=([0-9]+)\  ]] && [ "${BASH_REMATCH[1]}" -lt "$GMMIN" ] \
+           && [ "$le" -gt 0 ] && [ $(( NOW - le )) -le $(( GSPAN * 86400 )) ]; then
+          :
+        else
+          grow=0; break
+        fi
+      done
+      [ "$grow" = 1 ] && [ "${gd[2]}" -lt "${gd[1]}" ] && [ "${gd[1]}" -lt "${gd[0]}" ] || grow=0
+    fi
+  fi
+  if [ "$grow" = 1 ]; then
+    alert --id builds-retention:growth --severity warn builds-retention \
+      "builds-retention moved under $GMMIN dirs on 3 runs in a row on $BOX while builds/ grew from ${gd[2]} to ${gd[0]} dirs. Read logs/builds-retention.log."
+  else
+    alert --resolve --id builds-retention:growth builds-retention "builds-retention moves dirs again on $BOX."
   fi
 fi
 if [ "$ERRS" -gt 0 ]; then

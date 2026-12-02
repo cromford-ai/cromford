@@ -4,7 +4,8 @@
 # the PR-body section lint (BH-5790): the body-* rules of
 # catalog/pr-self-check.tsv, on the same psc_check run as 75-self-check.sh
 # (lgsc_run caches it per head).
-#   A `REFUSE body-*` line  lgsc_hold, as gate 7: rc 11 inside the bound, rc 0
+#   A `REFUSE body-*` line  first lgsc_repair (BH-11103), as gate 7; still
+#       refused after it  lgsc_hold, as gate 7: rc 11 inside the bound, rc 0
 #       past it.
 #   On a pass it writes the head's notes ONCE to the enqueue's per-head file
 #   state/lead-review-enqueue/selfcheck-notes-<slug_>-<n>-<h12> and never
@@ -32,6 +33,9 @@ lg_gate_body_lint() {
   head=$(printf '%s' "$3" | tr 'A-F' 'a-f')
   command -v lgsc_run >/dev/null 2>&1 || return 0
   lgsc_run "$1" "$2" "$head" || return 0
+  if [ -n "$(lgsc_refusals body)" ] && command -v lgsc_repair >/dev/null 2>&1; then
+    lgsc_repair "$1" "$2" "$head" || :
+  fi
   all=$(lgsc_refusals all)
   if [ -n "$(lgsc_refusals body)" ]; then
     lgsc_hold "$1" "$2" "$head" "$all" || rc=$?

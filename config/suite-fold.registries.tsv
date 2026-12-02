@@ -1,0 +1,23 @@
+# config/suite-fold.registries.tsv — the registries bin/suite-fold.sh knows (BH-10685).
+# Columns: <path or glob, repo-relative>	<mode>	<why>. Lines starting with # are comments.
+# rewrite: the token tests/<member basename> becomes tests/<topic>-test.sh; a rewritten
+#          line that now equals an earlier line of the same file is dropped. A line that
+#          names the basename without the tests/ prefix refuses the member (bare-name).
+# refuse:  a row here is a per-suite contract; a member it names is not folded.
+# A member named by any other tracked file is refused as "unplaced <file>".
+catalog/test-impact-always.txt	rewrite	always-suites; read by bin/test-impact.sh and bin/test-impact-gate.sh
+catalog/test-impact-always-prepush.txt	rewrite	pre-push always-suites; read by bin/lib/prepush-record.sh and bin/test-impact.sh
+catalog/test-impact-learned.d/*.tsv	rewrite	learned path edges; read by bin/impact-learn.sh, bin/impact-learn-lane.sh and bin/test-impact.sh
+catalog/test-quarantine-protected.txt	rewrite	suites the flaky tier never quarantines; read by bin/lib/test-protected.sh
+catalog/suite-reuse-never.tsv	rewrite	suites the suite ledger never reuses; read by bin/lib/suite-fingerprint.sh and bin/suite-reuse.sh
+catalog/ci-infra-canary.txt	rewrite	CI infra canary suites; read by bin/lib/ci-batch-escalate.sh
+catalog/prequeue-learned-seed.d/*.txt	rewrite	pre-queue learned seed rows; read by bin/prequeue-learned.sh
+catalog/ci-batch-regression.d/*.txt	rewrite	batch regression suites; read by bin/lib/ci-batch-escalate.sh and bin/lib/ci-member-reach.sh
+catalog/test-tiers.tsv	refuse	tier rows of two members do not merge (bin/test-tiers.sh, bin/ci-plan.sh)
+catalog/nightly-strict.txt	refuse	the nightly strict list is a per-suite contract
+catalog/rules-pack.tsv	refuse	bin/rules-pack.sh runs the suite as a fast rule
+catalog/prequeue-fast-lints.tsv	refuse	runs bash <suite> as a lint
+catalog/prequeue-invariants.tsv	refuse	runs the suite with a time budget
+catalog/prepush-fast-lints.d/*	refuse	runs the suite pre-push
+catalog/selection-gate-host-notes.d/*	refuse	output patterns keyed by suite
+catalog/list-files.tsv	refuse	the suite has a fragment dir keyed by its name

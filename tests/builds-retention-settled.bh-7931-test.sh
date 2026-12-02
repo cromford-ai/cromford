@@ -163,7 +163,11 @@ MOVES=$(printf '%s\n' "alpha-os-SA-1-$S32" "alpha-os-SE-1-$S40" "alpha-os-SH-1-$
 cp -a "$H/builds" "$T/before"
 exec 9>"$H/locks/build-key-alpha-os-SR-1.lock"; flock 9
 
-# S10 no settings: the defaults, dry
+# S10 no dry_run or settled row: the defaults, dry. The one row is
+# builds_retention.unreadable_age_days=3650, so S4 keeps testing the no-id keep
+# (BH-11154 gives it an age end, tested in its own suite).
+U3650='"builds_retention.unreadable_age_days":"3650"'
+settings "{$U3650}"
 run
 [ "$RC" = 0 ] && ok "S10 rc 0" || bad "S10 rc=$RC $(cat "$T/run.out")"
 expect "S10 no settings: dry=1 settled=30(default) moved=0 would_move=8" dry=1 'settled=30(default)' moved=0 would_move=8
@@ -173,7 +177,7 @@ got=$(cut -f1 "$H/logs/builds-retention-dryrun.txt" | sort)
 [ "$got" = "$MOVES" ] && ok "S10 the dry list is exactly the eligible dirs" || bad "S10 list [$got] want [$MOVES]"
 
 # The real run.
-settings '{"builds_retention.dry_run":"0"}'
+settings "{\"builds_retention.dry_run\":\"0\",$U3650}"
 run
 expect "S1-S6 real run: moved=8 eligible_groups=5 errors=0" dry=0 moved=8 eligible_groups=5 errors=0 capped=0
 expect "S2 kept settled-young=9" settled-young=9

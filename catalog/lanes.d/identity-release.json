@@ -1,0 +1,23 @@
+{
+  "id": "identity-release",
+  "name": "identity release (BH-9211 C3)",
+  "scope": "box",
+  "script": "bin/identity-release.sh",
+  "cadence": "17 * * * *",
+  "boxes": [
+    "small"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-identity-release",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/identity-release.log"
+  }
+}

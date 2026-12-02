@@ -1,0 +1,10 @@
+{
+  "env": "IDENTITY_RELEASE_NOW",
+  "type": "string",
+  "default": "",
+  "unit": null,
+  "zero_means": null,
+  "read_in": "bin/identity-release.sh",
+  "note": "BH-10980 test seam: epoch seconds used as the clock (the release time and the overdue check). Only all-digit values are used. NOT settable from the control plane.",
+  "settable": false
+}

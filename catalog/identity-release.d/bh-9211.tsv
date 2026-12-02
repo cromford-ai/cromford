@@ -1,0 +1,8 @@
+# BH-9211 slice C3 (BH-10980): the four tickets the blocked-resolver abandoned
+# before the C0 git identity fix. bin/identity-release.sh releases each one
+# once and queues it once; probe=1 rows also get the check-runs line on #9211.
+# Columns (tab-separated): project KEY ticket-id size kind probe
+project-14	TK-16	16	M	bug	1
+project-13	TK-13	13	M	bug	0
+project-12	TK-8	8	M	bug	0
+cromford	TK-47	47	M	bug	0

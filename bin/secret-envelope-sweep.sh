@@ -6,6 +6,9 @@
 # The jobs worker deletes expired envelopes nobody read, archives and then
 # deletes events older than settings row secret_envelope_events_retention_days,
 # batch-bounded by secret_envelope_sweep_batch, and writes ONE `sweep` event.
+# With no ARCHIVE binding it deletes those events with no copy when settings row
+# secret_envelope_events_unarchived_delete is 1 (archive=not-bound, events=<n>),
+# except the newest event of each envelope and its `stored` event.
 # SECRET_ENVELOPE_SWEEP_DRY_RUN (default 1, dry-run first) only counts.
 #
 # Exit 0 on a 200 (one ALERTS line when the archive copy failed). 1 on a bad
@@ -13,6 +16,12 @@
 # answer or answers 5xx.
 # Log line (logs/secret-envelope-sweep.log):
 #   <ts> sweep dry_run=<b> envelopes=<n> events=<n> archive=<word> more=<b>
+#        table_envelopes=<n> table_events=<n> old_events_left=<n|->
+#        oldest_envelope_days=<n|-> oldest_event_days=<n|->
+# The table_, old_events_left and oldest_ fields are what is left in the two
+# tables after this run (`-` = empty table); old_events_left counts the events
+# still past the retention row. So events=0 reads as "nothing old" or "cannot
+# sweep".
 # OFF: flags/lane-off-secret-envelope-sweep. Registry: catalog/lanes.d/secret-envelope-sweep.json.
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
@@ -57,7 +66,7 @@ if ! _jobs_req POST /api/secrets/envelope/sweep "$BODY" > "$TMP/out.json"; then
   esac
   line "worker-failed (${ST:-no answer})"; exit 75
 fi
-FIELDS=$(jq -r '"dry_run=\(.dry_run) envelopes=\(.envelopes) events=\(.events) archive=\(.archive|gsub(" ";"-")) more=\(.more)"' "$TMP/out.json" 2>/dev/null) \
+FIELDS=$(jq -r '"dry_run=\(.dry_run) envelopes=\(.envelopes) events=\(.events) archive=\(.archive|gsub(" ";"-")) more=\(.more) table_envelopes=\(.table_envelopes // "-") table_events=\(.table_events // "-") old_events_left=\(.old_events_left // "-") oldest_envelope_days=\(.oldest_envelope_days // "-") oldest_event_days=\(.oldest_event_days // "-")"' "$TMP/out.json" 2>/dev/null) \
   || { line "worker-failed (bad sweep answer)"; exit 75; }
 line "sweep $FIELDS"
 if [ "$(jq -r '.archive' "$TMP/out.json")" = failed ]; then

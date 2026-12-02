@@ -7,7 +7,10 @@
 # (closes-not-met), evidence bound to an older head (evidence-head), a file
 # outside the plan (plan-files), another ticket's test (test-ownership).
 #   No such refusal, or the check cannot run (lgsc_run rc 2)  rc 0.
-#   A refusal  lgsc_hold (bin/lib/lead-gates-selfcheck.sh): one PR comment per
+#   A refusal  first lgsc_repair (BH-11103): one try per (head, body cksum) to
+#       append the missing body-why / body-acceptance / test-ownership text
+#       from the plan the PR diff carries, PATCH the body and check again.
+#       No such refusal left after it  rc 0. Else lgsc_hold (bin/lib/lead-gates-selfcheck.sh): one PR comment per
 #       (head, body) naming EVERY refusal, body-* ones too; rc 11 while the
 #       hold is younger than PR_SELF_CHECK_MAX_WAIT_MIN, rc 0 past it.
 # It runs after 60-risk.sh, so a low-tier sign-off is never held here (the
@@ -23,5 +26,8 @@ lg_gate_self_check() {
   command -v lgsc_run >/dev/null 2>&1 || return 0
   lgsc_run "$1" "$2" "$head" || return 0
   [ -n "$(lgsc_refusals other)" ] || return 0
+  if command -v lgsc_repair >/dev/null 2>&1 && lgsc_repair "$1" "$2" "$head"; then
+    [ -n "$(lgsc_refusals other)" ] || return 0
+  fi
   lgsc_hold "$1" "$2" "$head" "$(lgsc_refusals all)"
 }

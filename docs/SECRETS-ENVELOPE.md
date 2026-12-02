@@ -136,9 +136,14 @@ the sweep deletes it.
   sends `POST /api/secrets/envelope/sweep {dry_run}`. The worker then:
   - deletes the expired envelopes nobody read.
   - archives, then deletes, the events older than `secret_envelope_events_retention_days` (default 90).
+    With no `ARCHIVE` binding it deletes them with no copy when the settings row
+    `secret_envelope_events_unarchived_delete` is 1 (the seed), and keeps them when it is 0.
+    That delete never removes the newest event of an envelope or its `stored` event.
   - deletes at most `secret_envelope_sweep_batch` rows (default 500) per table per call.
   - writes ONE `sweep` event per call, with detail
-    `{dry_run, envelopes, events, archive, more}`.
+    `{dry_run, envelopes, events, archive, more, unarchived_delete, retention_days,
+    table_envelopes, table_events, old_events_left, oldest_envelope_days, oldest_event_days}`.
+    The `table_`, `old_events_left` and `oldest_` fields are read after the deletes.
 - The knob `SECRET_ENVELOPE_SWEEP_DRY_RUN` is 1 by default (dry-run first): the
   sweep only counts. Set it to 0 to delete.
 
@@ -147,8 +152,12 @@ the sweep deletes it.
 - On the worker: no plain value, ever. After the read, the envelope row is gone. The audit rows in
   `secret_envelope_events` stay: `stored`, `consumed`, `expired`, `applied`,
   `apply_failed`, `sweep`, `public_key_set`. Their detail is a fixed reason or a
-  count, never a value. Old events go to the archive database (`env.ARCHIVE`), never a silent delete.
-  With the archive unbound, the sweep deletes no events and says `archive:"not bound"`.
+  count, never a value. Old events go to the archive database (`env.ARCHIVE`) when it is bound.
+  With the archive unbound and `secret_envelope_events_unarchived_delete` = 1, the sweep deletes
+  them with no copy and says `archive:"not bound"`, `unarchived_delete:true`; its `sweep` event is
+  the audit row of that delete (BH-11154). It keeps the newest event and the `stored` event of each
+  envelope with no end: the AI account state, the status route and the scope read reads them.
+  With the row 0, old events stay.
 - On a box: the env file or `accounts.d` file that was written.
 - On a partial write (exit 4), the good boxes keep the file, and `apply_failed`
   names the failed boxes. Re-send the secret in a new envelope to finish.

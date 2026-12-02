@@ -53,7 +53,7 @@ tests/box-watch-lever.bh-10231-test.sh:generic-api-key:50
 tests/box-watch-lever.bh-10231-test.sh:generic-api-key:63
 tests/box-watch.bh-10231-test.sh:generic-api-key:146
 tests/br-pool-fixround-fetch.bh-8458-test.sh:github-pat:137
-tests/builds-retention-settled.bh-7931-test.sh:generic-api-key:286
+tests/builds-retention-settled.bh-7931-test.sh:generic-api-key:290
 tests/call-guard-pending.bh-10452-test.sh:generic-api-key:53
 tests/ci-durations-missing-row.bh-5653-test.sh:curl-auth-header:68
 tests/ci-local.bh-6897-test.sh:generic-api-key:156
@@ -333,6 +333,7 @@ worker/jobs/test/routes/cost.test.js:generic-api-key:136
 worker/jobs/test/scheduler-ready.bh-6979.test.js:generic-api-key:19
 worker/jobs/test/scheduler.bh-6978.test.js:generic-api-key:19
 worker/jobs/test/secret-envelope-apply.bh-7965.test.js:generic-api-key:21
+worker/jobs/test/secret-envelope-sweep-ends.bh-11154.test.js:generic-api-key:27
 worker/jobs/test/secret-envelopes.bh-7964.test.js:generic-api-key:19
 worker/jobs/test/stmt-stats.bh-9076.test.js:generic-api-key:36
 worker/jobs/test/ticket-edges.bh-6977.test.js:generic-api-key:18

@@ -62,15 +62,18 @@ const ciphertextOk = (ct) =>
   typeof ct === "string" && ct.length >= 344 && ct.length <= 1024 && ct.length % 4 === 0 && B64_RE.test(ct);
 
 // The audit row's INSERT, bound and not run, so POST can batch it with its row.
-function eventStmt(db, envelopeId, scope, event, detail) {
+function eventStmt(db, envelopeId, scope, event, detail, whole = false) {
+  const d = detail == null ? null : (whole ? String(detail) : String(detail).slice(0, 200));
   return db.prepare("INSERT INTO secret_envelope_events (envelope_id, scope, event, detail, at) VALUES (?1,?2,?3,?4,?5)")
-    .bind(envelopeId ?? null, scope ?? null, event, detail == null ? null : String(detail).slice(0, 200), isoAt(Date.now()));
+    .bind(envelopeId ?? null, scope ?? null, event, d, isoAt(Date.now()));
 }
 
 // One audit row. detail is a fixed reason word, capped at 200 chars; a caller
-// never passes a ciphertext or a token.
-export function envelopeEvent(db, envelopeId, scope, event, detail) {
-  return eventStmt(db, envelopeId, scope, event, detail).run();
+// never passes a ciphertext or a token. { whole: true } skips the cap for a
+// detail the worker builds only from numbers, booleans and fixed words (the
+// sweep's JSON, about 250 chars), so the row stays valid JSON.
+export function envelopeEvent(db, envelopeId, scope, event, detail, { whole = false } = {}) {
+  return eventStmt(db, envelopeId, scope, event, detail, whole).run();
 }
 
 async function ensureTables(env) {
