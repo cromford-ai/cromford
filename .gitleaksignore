@@ -207,8 +207,8 @@ tests/prompt-render.bh-7971-test.sh:generic-api-key:32
 tests/prompt-resolve.bh-7940-test.sh:generic-api-key:32
 tests/qa-wiring-check.bh-6254-test.sh:stripe-access-token:112
 tests/qa-wiring-check.bh-6254-test.sh:generic-api-key:148
-tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:242
-tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:359
+tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:244
+tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:361
 tests/queue-partition.bh-4979-test.sh:generic-api-key:193
 tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:198

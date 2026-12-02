@@ -77,7 +77,7 @@ test('L2 a bad field is 400 naming the field, and writes nothing', async (t) => 
   const cases = [
     [{ ...ok, lane: undefined }, 'lane'], [{ ...ok, lane: 'Run Triage' }, 'lane'], [{ ...ok, lane: 'x'.repeat(65) }, 'lane'],
     [{ ...ok, lane: '' }, 'lane'], [{ ...ok, lane: 7 }, 'lane'],
-    [{ ...ok, project: undefined }, 'project'], [{ ...ok, project: 'project-3 os' }, 'project'], [{ ...ok, project: 'project-3' }, 'project'], [{ ...ok, project: '' }, 'project'],
+    [{ ...ok, project: undefined }, 'project'], [{ ...ok, project: 'project-3 os' }, 'project'], [{ ...ok, project: 'PROJECT-3' }, 'project'], [{ ...ok, project: '' }, 'project'],
     [{ ...ok, source: 'cron' }, 'source'], [{ ...ok, source: undefined }, 'source'], [{ ...ok, source: 'Timer' }, 'source'],
     [{ ...ok, box: 'a b' }, 'box'], [{ ...ok, box: 5 }, 'box'],
     [{ ...ok, missed: 2 }, 'missed'], [{ ...ok, missed: '1' }, 'missed'], [{ ...ok, missed: true }, 'missed'], [{ ...ok, missed: -1 }, 'missed'],

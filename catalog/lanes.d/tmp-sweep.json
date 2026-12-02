@@ -71,10 +71,10 @@
     {
       "env": "TMP_SWEEP_PATTERNS",
       "type": "string",
-      "default": "pb*-proto pb*-sg bh*-proto bh*-rp scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]* lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-*",
+      "default": "pb*-proto pb*-sg bh*-proto bh*-rp scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]* lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-* fr[0-9]*-template-*",
       "zero_means": null,
       "read_in": "bin/tmp-sweep.sh",
-      "note": "Space-separated basename globs bin/tmp-sweep.sh may remove from the top level of /tmp. This is the deletion scope of a root lane, so it is NOT settable from the control plane; only env/global.env on the box moves it. BH-5007, BH-5608, BH-6041.",
+      "note": "Space-separated basename globs bin/tmp-sweep.sh may remove from the top level of /tmp. This is the deletion scope of a root lane, so it is NOT settable from the control plane; only env/global.env on the box moves it (a box that sets it there keeps its own list). fr[0-9]*-template-* = project-3 project-test template copies. BH-5007, BH-5608, BH-6041, BH-9055.",
       "settable": false
     },
     {

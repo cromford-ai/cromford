@@ -1,0 +1,13 @@
+select	PASS: A1
+select	FAIL: C1: U10 under noise should pass
+select	ok 3 - x
+select	not ok 4 - y
+select	RESULT: 4 passed, 0 failed
+select	gh-fake: 12 passed
+skip	passing the token
+skip	  PASS with leading spaces
+skip	OKAY
+skip	okay then
+skip	notok
+skip	RESULTS
+skip	the PASS word in the middle

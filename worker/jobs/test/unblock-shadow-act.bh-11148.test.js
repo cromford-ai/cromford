@@ -91,7 +91,10 @@ test('BH-11148 shadow would -> act claim', async (t) => {
     assert.equal(row.outcome_detail, null);
     assert.equal(row.acted_at, null);
     assert.equal(row.resolved_at, null);
-    assert.deepEqual(JSON.parse(row.evidence), { pr: 1, fresh: true }, 'the act claim carries its own evidence');
+    // TEST-CHANGE (BH-11341): field asserts in place of a whole-object deep-equal (payload-pin lint).
+    const ev = JSON.parse(row.evidence);
+    assert.equal(ev.pr, 1, 'the act claim carries its own evidence: pr');
+    assert.equal(ev.fresh, true, 'the act claim carries its own evidence: fresh');
     assert.equal(row.shadow_would_at, shadow.acted_at);
     const prior = JSON.parse(row.shadow_prior);
     assert.equal(prior.mode, 'shadow');

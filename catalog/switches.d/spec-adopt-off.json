@@ -1,0 +1,1 @@
+{"name":"spec-adopt-off","readers":["bin/lib/rb/gates.d/spec-adopt.sh"],"box_scoped":true,"what":"makes the spec-only branch adopt a no-op; a build cuts ticket/<key>-rN beside a spec-only branch and plans fresh, the pipeline before BH-10522"}

@@ -99,3 +99,35 @@ pre-tick run.
 - **Counts are proved.** `removed` and `freed_kb` move only after `[ ! -e ]`
   proved the removal; the KB is measured before it.
 - **A warn, not a page; unknown is not 0%.**
+
+## Unmatched entries and the review-prs /tmp alert (BH-9055)
+
+On 2026-11-04 an project-3 box held 1,431 `fr<n>-template-*` dirs that no glob
+matched. The sweep removed 0 of them, and review-prs started no worker for
+about 14 hours with no project alert.
+
+**Deletion scope.** The default `TMP_SWEEP_PATTERNS` holds
+`fr[0-9]*-template-*`. The same keep rules apply to it as to every glob. A box
+that sets `TMP_SWEEP_PATTERNS` in `env/global.env` keeps its own list.
+
+**Unmatched entries are reported, never removed.** The summary line ends with
+`unmatched=<n>`. When /tmp is still over `TMP_ALERT_PCT` after a real sweep,
+the sweep measures the unmatched entries and groups them by name prefix (digit
+runs fold to `#`, the name is cut after its last `-` or `.`). It writes
+`unmatched top: <group> <n> entries <mb> MB; ...` for the largest
+`TMP_SWEEP_UNMATCHED_TOP` (3, 1..20) groups, and adds
+`Largest unmatched (not swept): ...` to the `tmp-high-<host>` warn. To see it
+on a box: `grep 'unmatched top:' /root/harness/logs/tmp-sweep.log`.
+
+**The review-prs alert.** When review-prs does not start a worker because free
+/tmp is under `REVIEW_TMP_MIN_MB`, `rpool_tmp_ok` writes one alert with
+`--project <project>` and the id `review-pool-tmp-low-review-prs-<project>-<box>`:
+`[review-prs] <project> on <box>: /tmp has <n>MB free, below
+REVIEW_TMP_MIN_MB=<min>MB: no new review workers start; <k> PRs wait`. The
+marker `state/review-pool-tmp-low.review-prs.<project>` stops a second alert in
+the same episode. When free /tmp is at or over the floor (checked by
+`rpool_tmp_ok`, and once a tick by `rpool_init`), the marker is removed and the
+same id is sent with `--severity resolved`. lead-review sets no project: it
+keeps the id `review-pool-tmp-low-lead-review` and gets only the resolve. To
+see it: the Mission Control project page, Alerts section;
+`ls /root/harness/state/review-pool-tmp-low.*` on the box.

@@ -1,0 +1,11 @@
+{
+  "env": "TMP_SWEEP_UNMATCHED_TOP",
+  "read_in": "bin/tmp-sweep.sh",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 20,
+  "zero_means": null,
+  "required": false,
+  "note": "BH-9055. How many name groups of the /tmp entries that match no TMP_SWEEP_PATTERNS glob bin/tmp-sweep.sh names (largest first) in its `unmatched top:` log line and in the tmp-high-<host> warn, when /tmp is still over TMP_ALERT_PCT after the sweep. Report text only: it never widens the deletion scope. Not a whole number from 1 to 20 is logged and 3 is used. Read as ${TMP_SWEEP_UNMATCHED_TOP:-3}."
+}

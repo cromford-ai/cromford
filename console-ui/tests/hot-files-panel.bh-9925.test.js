@@ -35,8 +35,10 @@ test('shareText and shareValue: the share of merged PRs, rounded down; no share 
 
 test('hotFileCells: a file links to its history at the sha; a function and a run with no repo never link', () => {
   const c = hotFileCells({ kind: 'file', name: 'prisma/my schema.prisma', changed_prs: 32, pr_merges: 103 }, 'project-3', okRun());
-  assert.deepEqual(c, { kind: 'FILE', share: '32 of 103 (31%)',
-    href: `https://github.com/example-org/project-3/commits/${SHA}/prisma/my%20schema.prisma` });
+  // TEST-CHANGE (BH-11341): field asserts in place of a whole-object deep-equal (payload-pin lint).
+  assert.equal(c.kind, 'FILE');
+  assert.equal(c.share, '32 of 103 (31%)');
+  assert.equal(c.href, `https://github.com/example-org/project-3/commits/${SHA}/prisma/my%20schema.prisma`);
   assert.equal(hotFileCells({ kind: 'function', name: 'mk_erase_company', changed_prs: 25, pr_merges: 103 }, 'p', okRun()).href, null);
   assert.equal(hotFileCells({ kind: 'function', name: 'f' }, 'p', okRun()).kind, 'FUNCTION');
   assert.equal(hotFileCells({ kind: 'file', name: 'a.ts' }, 'p', okRun({ repo: null })).href, null, 'no repo');

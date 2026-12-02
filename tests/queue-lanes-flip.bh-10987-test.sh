@@ -76,7 +76,9 @@ MERGIFY_QUEUE_LANES=on bash "$MT" render "$CONF" > "$T/on.yml"; RC=$?
 ON=$(python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))' "$T/on.yml" 2>/dev/null)
 [ "$RC" = 0 ] && grep -qx '  mode: parallel' "$T/on.yml" && ok || bad "F2 on renders '  mode: parallel' (rc $RC)"
 # TEST-CHANGE (BH-10987 fix): Mergify accepts only `manual: null` (#11257 config check).
-[ "$(jq -c .scopes <<<"$ON")" = '{"source":{"manual":null},"default_capacity":1}' ] && ok \
+# TEST-CHANGE (BH-11341): pin the owned fields, not the whole object (payload-pin lint);
+# has("manual") keeps the "key present, value null" check.
+[ "$(jq -c '[(.scopes.source | has("manual")), .scopes.source.manual, .scopes.default_capacity]' <<<"$ON")" = '[true,null,1]' ] && ok \
   || bad "F2 on renders scopes.source.manual with default_capacity 1: $(jq -c .scopes <<<"$ON")"
 # F3: a near miss is rc 2 naming the env, never parallel.
 for v in ON 1 true bogus ' on' 'on '; do

@@ -2402,7 +2402,8 @@ if CKPT_RESUME_LINE=$("$HARNESS/bin/lane-checkpoint.sh" --resume-branch "$WT" "$
   fi
 fi
 # <<< checkpoint adopt
-if [ -z "$CKPT_START_POINT" ] && grep -qx "refs/heads/$BRANCH" <<<"$TAKEN"; then
+. "$RB_GATES_D/spec-adopt.sh"
+if [ -z "$CKPT_START_POINT" ] && [ -z "${SA_ADOPTED:-}" ] && grep -qx "refs/heads/$BRANCH" <<<"$TAKEN"; then
   RN=2; while grep -qx "refs/heads/$BRANCH-r$RN" <<<"$TAKEN"; do RN=$((RN+1)); done
   BRANCH="$BRANCH-r$RN"
   echo "$(STAMP) [$PROJECT/$KEY] branch name taken on remote — building as $BRANCH" >> "$BUILD/pipeline.log"

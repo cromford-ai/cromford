@@ -2232,6 +2232,8 @@ if [ "$RP_POOL" = 1 ]; then
     RP_SCRATCH_ROOT="$(rp_tmp_base)/review-prs-wk-$$"
     rp_scratch_reap
   fi
+  # The low-/tmp alert is a project alert that counts the PRs left (rpool_tmp_ok).
+  RPOOL_PROJECT="$PROJECT"
   rpool_init review-prs REVIEW "$RP_K" "$RP_POOL_DIR" rp_pool_log
   # Once per cap episode, and again each REVIEW_TMP_CAPPED_REPORT_S while the
   # episode lasts, with the measured numbers (BH-6130). A tick that is not
@@ -2246,11 +2248,15 @@ if [ "$RP_POOL" = 1 ]; then
   trap 'command -v job_lane_close >/dev/null 2>&1 && job_lane_close "$REVIEW_RC" "review-prs $PROJECT"; rpool_finish; [ -n "$RP_SCRATCH_ROOT" ] && rm -rf -- "${RP_SCRATCH_ROOT:?}" 2>/dev/null' EXIT
 fi
 RP_RUNNING_AT_CLOSE=0
+RP_PR_TOTAL=$(cut -f1 <<<"$PRS" | grep -c .); RP_PR_SEEN=0
 while IFS=$'\t' read -r NUM SHA AUTHOR TITLE; do
   [ -n "$NUM" ] || continue
+  RP_PR_SEEN=$((RP_PR_SEEN + 1))
   if [ "$RP_POOL" = 1 ]; then
     while [ "$(rpool_running)" -ge "$RPOOL_K" ]; do rpool_wait_one || break; done
     rpool_reap
+    # this PR and every PR after it wait for a later tick when /tmp is low
+    RPOOL_WAITING=$((RP_PR_TOTAL - RP_PR_SEEN + 1))
     rpool_tmp_ok || break
     if rpool_paused; then
       echo "$(STAMP) [$PROJECT] review-prs: new starts paused ${RPOOL_PAUSE_LEFT}s more after a rate limit; #$NUM and the PRs after it wait for a later tick" >> "$LOG"

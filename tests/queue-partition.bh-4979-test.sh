@@ -466,7 +466,9 @@ Y=$(python3 -c 'import json,sys,yaml; print(json.dumps(yaml.safe_load(open(sys.a
 [ "$RC" = 0 ] && [ "$(jq -r '.merge_queue.mode' <<<"$Y")" = parallel ] && ok || bad "R2 parallel renders merge_queue.mode: parallel (rc $RC): $(head -5 "$T/par.yml")"
 # TEST-CHANGE (BH-10987 fix): Mergify rejects `manual: {}` ("Input should be None @
 # root.scopes.source.manual", 2026-12-01, PR #11257); the render writes `manual: null`.
-[ "$(jq -c '.scopes' <<<"$Y")" = '{"source":{"manual":null},"default_capacity":1}' ] && ok || bad "R2 the scopes block: $(jq -c .scopes <<<"$Y")"
+# TEST-CHANGE (BH-11341): pin the owned fields, not the whole object (payload-pin lint);
+# has("manual") keeps the "key present, value null" check.
+[ "$(jq -c '[(.scopes.source | has("manual")), .scopes.source.manual, .scopes.default_capacity]' <<<"$Y")" = '[true,null,1]' ] && ok || bad "R2 the scopes block: $(jq -c .scopes <<<"$Y")"
 # compare still treats manual: {} (an older live file) and manual: null as one thing
 sed 's/manual: null/manual: {}/' "$T/par.yml" > "$T/par-null.yml"
 MERGIFY_QUEUE_LANES=on bash "$MT" compare "$T/par.conf" "$T/par-null.yml" >/dev/null; RC=$?

@@ -244,6 +244,30 @@ files changed` (exit 5), so the pool's relaunch cap counts it, and
 a change. `execute-transcript.md` now finds a killed session through
 `$OUT.session` and the account's `CLAUDE_CONFIG_DIR`.
 
+## Spec-only branches (BH-10522)
+
+A build commits its spec (`spec(<KEY>): the plan this build was executed from`,
+`bin/lib/rb/spec.sh`) after EXECUTE. If it pushed that commit and then died,
+origin holds a branch with no wip commit, so the checkpoint adopt does not take
+it. `bin/lib/rb/gates.d/spec-adopt.sh` runs next and asks
+`bin/lib/spec-adopt.sh` (`sa_find`) about the newest attempt of the ticket's
+branch. It adopts the branch only when all of these are true:
+
+- every commit past the fork has one parent and the subject `spec(<KEY>): `;
+- every changed path is under `.harness/specs/<SPEC_ID>/`;
+- the tip's `plan.md` is not empty and its line 1 is not BLOCKED;
+- the branch has no PR in any state, and `gh` answered;
+- the key is not a child key (`<KEY>.<n>`).
+
+On adopt, the build keeps the branch name (no `-rN`). It seeds `$BUILD/plan.md`
+(and `requirements.md`) from the tip and writes `plan-thread-at` (the fork date),
+`preplan-outcome` and `spec-adopt`. The PLAN stage then reuses the plan, after
+the plan thread gate compares it with the thread. The branch is re-cut from
+`$BASE`. The first push replaces the spec commit under a lease on its sha.
+Any other answer writes one `SPEC ADOPT no: <why>` line and changes nothing.
+Kill switch: `lane_switch spec-adopt-off` (settings row or `flags/spec-adopt-off`).
+Tests: `tests/run-build-spec-adopt.bh-10522-test.sh`.
+
 ## Config
 
 All of it is read from `env/global.env` (or a flag file), with the documented

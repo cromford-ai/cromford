@@ -1,0 +1,23 @@
+{
+  "libs": [
+    {
+      "id": "gh-fake-port-check",
+      "file": "bin/gh-fake-port-check.sh",
+      "note": "BH-11206. bin/gh-fake-port-check.sh proves a hand port of a suite's inline gh fake to tests/lib/gh-rest-stub.bh-10688.sh: it runs the suite on the base (a private worktree) and at the root, and compares the rc and the verdict lines. A build-time tool, not a lane: no cron reads it. Applied by the tool itself with lib_env_apply gh-fake-port-check.",
+      "knobs": [
+        {
+          "env": "GH_FAKE_PORT_CHECK_TIMEOUT_S",
+          "type": "int",
+          "default": 600,
+          "min": 10,
+          "max": 3600,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "read_in": "bin/gh-fake-port-check.sh",
+          "note": "The timeout of one suite run (base or head). A run cut off counts with rc 124: a base run reads RED-BASE and the suite is dropped as a candidate, so the default is long enough for the slowest suites. A value outside 10..3600 makes the tool exit 2. Read as ${GH_FAKE_PORT_CHECK_TIMEOUT_S:-600}."
+        }
+      ]
+    }
+  ]
+}

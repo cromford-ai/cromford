@@ -78,9 +78,19 @@
 #                      REVIEW_WORKER_MEM_MB.
 #   P_TMP_MIN_MB       no NEW worker starts while free space under
 #                      $REVIEW_POOL_TMP_PATH (default /tmp) is below it
-#                      (default 1536). One alert line per low episode
-#                      (state/review-pool-tmp-low.<lane>, removed when space
-#                      is back). Unreadable space = fail open.
+#                      (default 1536). One alert line per low episode,
+#                      resolved (alert-line.sh --severity resolved, same id)
+#                      when free space is back at or over the floor. With
+#                      RPOOL_PROJECT set (review-prs) it is a project alert:
+#                      --project <project>, id
+#                      review-pool-tmp-low-<lane>-<project>-<box>, marker
+#                      state/review-pool-tmp-low.<lane>.<project>, and the text
+#                      names the lane, the project, the box and RPOOL_WAITING
+#                      PRs. Without it (lead-review) the id is
+#                      review-pool-tmp-low-<lane> and the marker
+#                      state/review-pool-tmp-low.<lane>. The box is
+#                      $REVIEW_POOL_HOST, else `hostname -s`. Unreadable
+#                      space = fail open.
 #   the spend cap      rpool_spend_ok asks bin/lib/llm-gate.sh's
 #                      llm_gate_precall (the lane's LLM_USD_CAP_DAY) before a
 #                      start, at most once per REVIEW_POOL_SPEND_TTL_S (60) per
@@ -108,7 +118,10 @@
 #                               $HARNESS/bin/tmp-sweep.sh; empty = off), bounded
 #                               at 120 s, rc ignored, so stale scratch is gone
 #                               before free /tmp sizes the pool (BH-5608).
-#   rpool_tmp_ok                rc 0 = room to start a worker
+#   rpool_tmp_ok [--resolve-only]  rc 0 = room to start a worker; with
+#                               --resolve-only a low reading is rc 1 with no
+#                               log, marker or alert (rpool_init calls it so a
+#                               tick with no PR to start still ends the episode)
 #   rpool_spend_ok <stage> <project>  rc 0 = under the cap or unknown
 #   rpool_start <id> <cmd...>   fork a worker running <cmd...>
 #   rpool_gate_open             (in a worker) let the tick start the next unit
@@ -127,6 +140,7 @@
 
 RPOOL_K=1; RPOOL_DIR=""; RPOOL_LANE=""; RPOOL_PFX=""; RPOOL_LOGFN=""; RPOOL_CAP_BY=""; RPOOL_CAP_WHY=""
 RPOOL_TMP_PREFIX=""; RPOOL_LIVE_DIR=""
+RPOOL_PROJECT=""; RPOOL_WAITING=""   # set by the lane: the /tmp alert's project and PR count
 RPOOL_STARTED=0
 declare -gA _RPOOL_PIDS=()   # pid -> id
 declare -gA _RPOOL_SPEND_AT=() _RPOOL_SPEND_RC=()
@@ -194,6 +208,7 @@ rpool_init() { # rpool_init <lane> <prefix> <k> <dir> <logfn>
   # its own lane gate honours flags/lane-off-tmp-sweep.
   sw="${REVIEW_POOL_TMP_SWEEP-${h:+$h/bin/tmp-sweep.sh}}"
   [ -n "$sw" ] && [ -x "$sw" ] && timeout 120 "$sw" >/dev/null 2>&1
+  rpool_tmp_ok --resolve-only >/dev/null 2>&1 || :
   box=$(_rpool_knob BOX_MAX "")
   if [ -n "$box" ]; then
     [ "$box" -lt "$k" ] && { k=$box; reason="${RPOOL_PFX}_BOX_MAX=$box"; RPOOL_CAP_BY=box_max; }
@@ -226,19 +241,64 @@ rpool_init() { # rpool_init <lane> <prefix> <k> <dir> <logfn>
   return 0
 }
 
-rpool_tmp_ok() {
-  local free min mark h="${HARNESS:-${H:-}}"
+# _rpool_tmp_ids <harness> — the low-/tmp episode's marker, alert id and who
+# (_RPT_MARK, _RPT_ID, _RPT_WHO): per project when RPOOL_PROJECT is set.
+_rpool_tmp_ids() {
+  local box="${REVIEW_POOL_HOST:-$(hostname -s 2>/dev/null)}"
+  if [ -n "$RPOOL_PROJECT" ]; then
+    _RPT_MARK="$1/state/review-pool-tmp-low.$RPOOL_LANE.$RPOOL_PROJECT"
+    _RPT_ID="review-pool-tmp-low-$RPOOL_LANE-$RPOOL_PROJECT-$box"
+    _RPT_WHO="$RPOOL_PROJECT on $box"
+  else
+    _RPT_MARK="$1/state/review-pool-tmp-low.$RPOOL_LANE"
+    _RPT_ID="review-pool-tmp-low-$RPOOL_LANE"
+    _RPT_WHO="on $box"
+  fi
+}
+# _rpool_tmp_alert <harness> <project or ""> <alert-line args...> — never
+# fails the caller.
+_rpool_tmp_alert() {
+  local h="$1" pj="$2"; shift 2
+  [ -x "$h/bin/alert-line.sh" ] || return 0
+  HARNESS="$h" "$h/bin/alert-line.sh" ${pj:+--project "$pj"} "$@" >/dev/null 2>&1
+  return 0
+}
+# _rpool_tmp_resolve <harness> <free> <min> — space is back: end the open
+# episode (marker first, then the resolve of the same id). A per-lane marker
+# from before the project id existed is resolved under its old id once.
+_rpool_tmp_resolve() {
+  local h="$1" free="$2" min="$3" old
+  if [ -e "$_RPT_MARK" ]; then
+    rm -f "$_RPT_MARK" 2>/dev/null
+    _rpool_tmp_alert "$h" "$RPOOL_PROJECT" --severity resolved --id "$_RPT_ID" \
+      "[$RPOOL_LANE] $_RPT_WHO: $(_rpool_tmp_path) has ${free}MB free again (floor ${min}MB): review workers start again"
+  fi
+  old="$h/state/review-pool-tmp-low.$RPOOL_LANE"
+  if [ -n "$RPOOL_PROJECT" ] && [ -e "$old" ]; then
+    rm -f "$old" 2>/dev/null
+    _rpool_tmp_alert "$h" "" --severity resolved --id "review-pool-tmp-low-$RPOOL_LANE" \
+      "[$RPOOL_LANE] $(_rpool_tmp_path) has ${free}MB free again (floor ${min}MB): review workers start again"
+  fi
+  return 0
+}
+
+rpool_tmp_ok() { # rpool_tmp_ok [--resolve-only]
+  local free min h="${HARNESS:-${H:-}}" ro=0 wait=""
+  [ "${1:-}" = --resolve-only ] && ro=1
   free=$(_rpool_tmp_free_mb) || return 0
   min=$(_rpool_knob TMP_MIN_MB 1536)
-  mark="$h/state/review-pool-tmp-low.$RPOOL_LANE"
-  if [ "$free" -ge "$min" ]; then rm -f "$mark" 2>/dev/null; return 0; fi
+  [ -n "$h" ] && _rpool_tmp_ids "$h"
+  if [ "$free" -ge "$min" ]; then
+    [ -n "$h" ] && _rpool_tmp_resolve "$h" "$free" "$min"
+    return 0
+  fi
+  [ "$ro" = 1 ] && return 1
   _rpool_log "no new worker: $(_rpool_tmp_path) has ${free}MB free, below ${RPOOL_PFX}_TMP_MIN_MB=$min"
-  if [ -n "$h" ] && [ ! -e "$mark" ]; then
-    mkdir -p "$h/state" 2>/dev/null; : > "$mark"
-    if [ -x "$h/bin/alert-line.sh" ]; then
-      HARNESS="$h" "$h/bin/alert-line.sh" --id "review-pool-tmp-low-$RPOOL_LANE" \
-        "[$RPOOL_LANE] $(_rpool_tmp_path) has ${free}MB free, below ${RPOOL_PFX}_TMP_MIN_MB=${min}MB: no new review workers start until it is cleared (BH-5284)" >/dev/null 2>&1
-    fi
+  if [ -n "$h" ] && [ ! -e "$_RPT_MARK" ]; then
+    mkdir -p "$h/state" 2>/dev/null; : > "$_RPT_MARK"
+    _rpool_int "$RPOOL_WAITING" && wait="; $RPOOL_WAITING PRs wait"
+    _rpool_tmp_alert "$h" "$RPOOL_PROJECT" --id "$_RPT_ID" \
+      "[$RPOOL_LANE] $_RPT_WHO: $(_rpool_tmp_path) has ${free}MB free, below ${RPOOL_PFX}_TMP_MIN_MB=${min}MB: no new review workers start$wait (BH-5284, BH-9055)"
   fi
   return 1
 }

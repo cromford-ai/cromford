@@ -21,7 +21,8 @@
 #     the suite and prototype leftovers, plus the builder and reviewer
 #     checkouts rv*, wt*, r[0-9]*, bh[0-9]*, pr[0-9]*, pb*-*, lanes-build.*,
 #     review-prs-*, a lead-review worker's own lr[0-9]* dir and a
-#     rules-pack-snap.* snapshot a killed worker left);
+#     rules-pack-snap.* snapshot a killed worker left, and the project-3 project
+#     tests' fr[0-9]*-template-* copies);
 #   - it is not a symlink, socket or FIFO, and sits on the same mount as /tmp;
 #   - its NEWEST mtime anywhere inside is older than MIN_AGE_MIN minutes
 #     (default 180), read within TMP_SWEEP_SCAN_TIMEOUT_S, else it is kept;
@@ -35,6 +36,14 @@
 # It never touches /tmp itself, anything below the top level that is not part
 # of a removed entry, or anything across a mount. Each removal logs
 # `removed <path> <kb> KB age_min=<n>`.
+#
+# UNMATCHED. An entry whose basename matches no glob is never removed. The
+# summary line counts them (unmatched=<n>). When /tmp is still over
+# TMP_ALERT_PCT after a real sweep, the sweep measures them (du, bounded by
+# TMP_SWEEP_SCAN_TIMEOUT_S each and by the run deadline), groups them by name
+# prefix (unmatched_group) and names the largest TMP_SWEEP_UNMATCHED_TOP groups
+# in one `unmatched top: <group> <n> entries <mb> MB; ...` log line and in the
+# tmp-high-<host> warn, so a new leak that no glob matches has a name.
 #
 # WORKTREES. A removed entry whose .git file points into <repo>/worktrees/ was
 # a git worktree; after the loop `git worktree prune` runs once in each such
@@ -94,7 +103,7 @@ ROOT="${TMP_SWEEP_ROOT:-/tmp}"
 PROC="${TMP_SWEEP_PROC:-/proc}"
 NOW_S="${TMP_SWEEP_NOW:-$(date +%s)}"
 STOPGAP="${TMP_SWEEP_STOPGAP_FILE:-/etc/cron.d/tmp-sweep}"
-PATTERNS="${TMP_SWEEP_PATTERNS:-pb*-proto pb*-sg bh*-proto bh*-rp scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]* lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-*}"
+PATTERNS="${TMP_SWEEP_PATTERNS:-pb*-proto pb*-sg bh*-proto bh*-rp scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]* lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-* fr[0-9]*-template-*}"
 CLAIMS="${TMP_SWEEP_CLAIMS:-$H/state/claims}"
 HOST=$(hostname)
 
@@ -116,6 +125,31 @@ int_knob() {
   [ "$((10#$1))" -ge "$2" ] || return 1
   [ -z "${3:-}" ] || [ "$((10#$1))" -le "$3" ] || return 1
   printf '%s' "$((10#$1))"
+}
+
+# unmatched_group <basename> — the name prefix an unmatched entry is reported
+# under: each run of digits folds to #, then the name is cut after its last
+# `-` or `.` that is not the first character (the separator is kept). With no
+# such separator the folded name is the group. fr631-template-aB3 ->
+# fr#-template-, mysql.sock.d -> mysql.sock., .hidden -> .hidden.
+# A control character (tab and newline among them) becomes `?`: a /tmp name
+# is anyone's text, and the group goes into a tab-and-newline list, the log
+# and the alert (BH-9055 review: a split line ran `$(...)` in arithmetic).
+unmatched_group() {
+  local n="$1" f="" c d=0 i head rest pre
+  for ((i = 0; i < ${#n}; i++)); do
+    c="${n:i:1}"
+    case "$c" in
+      [0-9]) [ "$d" = 1 ] || f+="#"; d=1 ;;
+      [[:cntrl:]]) f+="?"; d=0 ;;
+      *) f+="$c"; d=0 ;;
+    esac
+  done
+  head="${f:0:1}"; rest="${f:1}"
+  case "$rest" in
+    *[-.]*) pre="${rest%[-.]*}"; printf '%s%s%s' "$head" "$pre" "${rest:${#pre}:1}" ;;
+    *) printf '%s' "$f" ;;
+  esac
 }
 
 kb_of() { # kb_of <path> — KB on this filesystem, empty when unreadable
@@ -191,7 +225,7 @@ is_held() {
   return 1
 }
 
-removed=0; freed=0; WTDIRS=(); held_n=0; fresh=0; unread=0; unlocked=0; failed=0; would=0; left=0
+removed=0; freed=0; WTDIRS=(); unmatched=0; UNM=(); held_n=0; fresh=0; unread=0; unlocked=0; failed=0; would=0; left=0
 SWEPT=0; SKIP_WHY=""
 TMPREAL=$(cd -P -- "$ROOT" 2>/dev/null && pwd)
 if [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ -z "${TMP_SWEEP_ROOT:-}" ]; then
@@ -228,7 +262,7 @@ else
       case "$base" in $g) match=1; break ;; esac
     done
     set +f
-    [ "$match" = 1 ] || continue
+    [ "$match" = 1 ] || { unmatched=$((unmatched + 1)); UNM+=("$e"); continue; }
     [ -L "$e" ] && continue
     [ -S "$e" ] || [ -p "$e" ] && continue
     [ -e "$e" ] || continue
@@ -283,7 +317,7 @@ if command -v disk_used_pct >/dev/null 2>&1; then
   PCT=$(disk_used_pct "$DF_AT"); AVAIL=$(disk_free_mb "$DF_AT")
 fi
 if [ "$SWEPT" = 1 ]; then
-  say "tmp-sweep$MODE removed=$removed freed_kb=$freed skipped_held=$held_n skipped_fresh=$fresh skipped_unreadable=$unread unlocked=$unlocked failed=$failed would_remove=$would left=$left min_age_min=$MIN_AGE tmp_use=${PCT:-unknown}% tmp_avail_mb=${AVAIL:-unknown}"
+  say "tmp-sweep$MODE removed=$removed freed_kb=$freed skipped_held=$held_n skipped_fresh=$fresh skipped_unreadable=$unread unlocked=$unlocked failed=$failed would_remove=$would left=$left min_age_min=$MIN_AGE tmp_use=${PCT:-unknown}% tmp_avail_mb=${AVAIL:-unknown} unmatched=$unmatched"
 fi
 
 # ── the box-health row ───────────────────────────────────────────────────────
@@ -312,6 +346,43 @@ if [ "$DRY" = 0 ] && [ "$SWEPT" = 1 ]; then
   fi
 fi
 
+# unmatched_report — the largest TMP_SWEEP_UNMATCHED_TOP name groups of the
+# unmatched entries (UNM), `<group> <n> entries <mb> MB` joined by `; `, KB
+# descending. Symlinks, sockets, FIFOs and other mounts are skipped; each du is
+# bounded by SCAN_T and the pass stops at the run deadline. Empty = nothing.
+unmatched_report() {
+  local top e g k out="" n=0 mb
+  # Fallback 3; the knob row is catalog/lanes.d/tmp-sweep.knobs.d/TMP_SWEEP_UNMATCHED_TOP.json.
+  if ! top=$(int_knob "${TMP_SWEEP_UNMATCHED_TOP:-3}" 1 20); then
+    say "TMP_SWEEP_UNMATCHED_TOP invalid (${TMP_SWEEP_UNMATCHED_TOP:-}) - using 3"; top=3
+  fi
+  [ "${#UNM[@]}" -gt 0 ] || return 0
+  local -A gkb=() gn=()
+  for e in "${UNM[@]}"; do
+    [ $((SECONDS - START)) -ge "$DEADLINE" ] && break
+    [ -L "$e" ] && continue
+    [ -S "$e" ] || [ -p "$e" ] && continue
+    [ -e "$e" ] || continue
+    [ "$(stat -c %m -- "$e" 2>/dev/null)" = "$TMPMNT" ] || continue
+    k=$(timeout "$SCAN_T" du -skx -- "$e" 2>/dev/null | cut -f1)
+    case "$k" in ''|*[!0-9]*) k=0 ;; esac
+    g=$(unmatched_group "${e##*/}")
+    gkb[$g]=$(( ${gkb[$g]:-0} + k )); gn[$g]=$(( ${gn[$g]:-0} + 1 ))
+  done
+  while IFS=$'\t' read -r k g; do
+    [ -n "$g" ] || continue
+    # Digits only before any arithmetic: bash evaluates `$(...)` inside an
+    # array index in $(( )), so a stray line must never reach it.
+    case "$k" in ''|*[!0-9]*) continue ;; esac
+    [ -n "${gn[$g]+x}" ] || continue
+    n=$((n + 1)); [ "$n" -le "$top" ] || break
+    mb=$((k / 1024))
+    if [ "${gn[$g]}" = 1 ]; then e="1 entry"; else e="${gn[$g]} entries"; fi
+    out+="${out:+; }$g $e $mb MB"
+  done < <(for g in "${!gkb[@]}"; do printf '%s\t%s\n' "${gkb[$g]}" "$g"; done | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2)
+  printf '%s' "$out"
+}
+
 # ── the /tmp warn ────────────────────────────────────────────────────────────
 if [ "$DRY" = 0 ] && [ -n "$PCT" ]; then
   if ! ALERT_PCT=$(int_knob "${TMP_ALERT_PCT:-85}" 50 99); then
@@ -321,6 +392,11 @@ if [ "$DRY" = 0 ] && [ -n "$PCT" ]; then
   if [ "$PCT" -gt "$ALERT_PCT" ]; then
     if [ "$SWEPT" = 1 ]; then
       WHAT="The sweep removed $removed dirs ($((freed / 1024)) MB). What is left is held or younger than $MIN_AGE min: see logs/tmp-sweep.log."
+      TOPU=$(unmatched_report)
+      if [ -n "$TOPU" ]; then
+        say "unmatched top: $TOPU"
+        WHAT="$WHAT Largest unmatched (not swept): $TOPU."
+      fi
     else
       WHAT="The sweep did not run: $SKIP_WHY. See logs/tmp-sweep.log."
     fi
