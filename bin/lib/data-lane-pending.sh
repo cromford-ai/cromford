@@ -186,19 +186,22 @@ dlp_names_file() {
 }
 
 dlp_probe() {
-  local p="${1:-}" repo="${2:-}" head="${3:-}" path="${4:-}" root envd envf base tok sum t code body bn row
+  local p="${1:-}" repo="${2:-}" head="${3:-}" path="${4:-}" root envd base tok route sum t code body bn row
   root="${HARNESS:-${H:-}}"
   [ -n "$p" ] && [ -n "$repo" ] && [ -n "$head" ] && [ -n "$path" ] || { echo unknown; echo "probe: missing argument"; return 75; }
   envd="${HENV:-}"
   if [ -z "$envd" ] && [ -n "$root" ]; then
     if command -v harness_env_dir >/dev/null 2>&1; then envd=$(harness_env_dir "$root"); else envd="$root/env"; fi
   fi
-  envf="${envd:+$envd/$p.env}"
-  base=$(sed -n 's/^DATA_LANE_APP_BASE=//p' "$envf" 2>/dev/null | sed -n '$p' | tr -d "\"' ")
-  tok=$(sed -n 's/^MIGRATION_TOKEN=//p' "$envf" 2>/dev/null | sed -n '$p' | tr -d "\"' ")
-  if [ -z "$base" ] || [ -z "$tok" ]; then
-    echo not-configured; echo "probe: DATA_LANE_APP_BASE or MIGRATION_TOKEN is not set in env/$p.env"; return 3
+  # The host, token and route come from mmh_ledger_resolve, the merge
+  # conductor's resolver (a read token reads migrations/ledger).
+  # shellcheck source=bin/lib/migration-hold.sh
+  declare -F mmh_ledger_resolve >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/migration-hold.sh" 2>/dev/null
+  declare -F mmh_ledger_resolve >/dev/null 2>&1 || { echo unknown; echo "probe: bin/lib/migration-hold.sh did not load"; return 75; }
+  if ! mmh_ledger_resolve "$p" "$envd"; then
+    echo not-configured; echo "probe: $MLR_WHY"; return 3
   fi
+  base="$MLR_BASE"; tok="$MLR_TOK"; route="$MLR_ROUTE"
   if ! git -C "$repo" cat-file -e "$head:$path" 2>/dev/null; then
     git -C "$repo" fetch -q origin 2>/dev/null || true
   fi
@@ -207,20 +210,22 @@ dlp_probe() {
     || { echo unknown; echo "probe: $path is not readable at ${head:0:12}"; return 75; }
   t=$(mktemp -d "${TMPDIR:-/tmp}/dlp-probe.XXXXXX") || { echo unknown; echo "probe: no temp dir"; return 75; }
   ( umask 077; printf 'Authorization: Bearer %s\n' "$tok" > "$t/auth" )
-  code=$(curl -sS -m 30 -H @"$t/auth" -o "$t/body" -w '%{http_code}' "${base%/}/api/internal/migrations/status" 2>/dev/null) || code=000
+  code=$(curl -sS -m 30 -H @"$t/auth" -o "$t/body" -w '%{http_code}' "${base%/}/api/internal/migrations/$route" 2>/dev/null) || code=000
   body=$(cat "$t/body" 2>/dev/null)
   rm -rf "$t"
   case "$code" in
     2??) ;;
-    401|403) echo unknown; echo "probe: the migration token was refused (HTTP $code)"; return 75 ;;
-    *) echo unknown; echo "probe: migrations/status answered HTTP $code"; return 75 ;;
+    401|403) echo unknown; echo "probe: the token was refused (HTTP $code, $MLR_TOKVAR)"; return 75 ;;
+    *) echo unknown; echo "probe: migrations/$route answered HTTP $code"; return 75 ;;
   esac
   printf '%s' "$body" | jq -e 'type == "object" and (.applied | type == "array")' >/dev/null 2>&1 \
-    || { echo unknown; echo "probe: migrations/status did not answer a JSON applied list"; return 75; }
+    || { echo unknown; echo "probe: migrations/$route did not answer a JSON applied list"; return 75; }
   bn="${path##*/}"
   row=$(printf '%s' "$body" | jq -r --arg f "$bn" --arg c "$sum" \
     'first(.applied[] | select(type == "object" and .filename == $f and .checksum == $c)) | "\(.appliedAt // .applied_at // "?") by \(.actor // .appliedBy // .applied_by // "?")"' 2>/dev/null)
-  if [ -n "$row" ]; then
+  if [ "$row" = "? by ?" ]; then
+    echo confirmed; echo "ledger: $bn applied at the head checksum"; return 0
+  elif [ -n "$row" ]; then
     echo confirmed; echo "ledger: $bn applied at $row"; return 0
   fi
   row=$(printf '%s' "$body" | jq -r --arg f "$bn" 'first(.applied[] | select(type == "object" and .filename == $f)) | (.checksum // "") | tostring' 2>/dev/null)
@@ -260,6 +265,8 @@ dlp_probe_alert_line() {
   url=$(sed -n 's/^url=//p' "$r/data-lane-pending" | sed -n 1p)
   path=$(sed -n 's/^file=//p' "$r/data-lane-pending" | sed -n 1p)
   case "$rc:$d" in
+    75:*"token was refused"*MIGRATION_LEDGER_READ_TOKEN*)
+      fix="set a MIGRATION_LEDGER_READ_TOKEN the app accepts in env/$p.env" ;;
     75:*"token was refused"*)
       fix="set a MIGRATION_TOKEN the app accepts in env/$p.env" ;;
     75:*|1:*)
@@ -270,7 +277,7 @@ dlp_probe_alert_line() {
       if [ "$rc" = 1 ]; then
         fix="apply $path at the draft's head to production, then post HUMAN-STEP-DONE: $path"
       else
-        fix="check DATA_LANE_APP_BASE in env/$p.env and the app's /api/internal/migrations/status route"
+        fix="check DATA_LANE_APP_BASE in env/$p.env and the app's /api/internal/migrations/status or migrations/ledger route"
       fi ;;
     *) return 1 ;;
   esac

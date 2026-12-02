@@ -1,0 +1,10 @@
+{
+  "env": "DRAIN_DOCTOR_MAIN_RED_LABELS",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "string",
+  "default": "ai-build,hotfix,fix-main-red",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 4: the labels (comma list) on the hotfix issue the main-red check files: the build trigger, the hotfix lane label and the main-red label. A value that is not a comma list of label words reads as the default. Settings row lane.drain-doctor.drain_doctor_main_red_labels; code fallback ai-build,hotfix,fix-main-red."
+}

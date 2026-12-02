@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_MAIN_RED_MIN_PRS",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 2,
+  "min": 2,
+  "max": 50,
+  "unit": "PRs or batches",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 4: the fewest distinct PRs (conductor lines), or distinct red merge-queue batch records, that must fail or be held on the same suite inside DRAIN_DOCTOR_MAIN_RED_WINDOW_MIN before the doctor checks that suite on main. Settings row lane.drain-doctor.drain_doctor_main_red_min_prs; code fallback 2."
+}

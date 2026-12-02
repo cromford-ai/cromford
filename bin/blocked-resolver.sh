@@ -7899,8 +7899,7 @@ CAPSAID=" "
 # the remainder is carried, once, and clamped to BR_PER_TICK — the budget may at
 # most double, and a long outage can never produce one enormous tick.
 #
-# A dotfile in $ST for the same reason .saturation.tsv is one: br_from_rebuilds
-# globs "$ST"/*/*.json. Written whole with tmp+mv.
+# A dotfile in $ST for the same reason .saturation.tsv is one: br_from_rebuilds globs "$ST"/*/*.json. Written whole with tmp+mv.
 #
 # NO LOCK, AND THE WINDOW IS ACCEPTED (review I3). The cron lock is NOT the
 # guard the first cut claimed: br_cron_unlock releases it at the top of the
@@ -7911,8 +7910,7 @@ CAPSAID=" "
 # bounded, it is the same shape .saturation.tsv already accepts (D33: a lock
 # held across a tick end would be a queue), and the per-TICKET rebuild ledger
 # (br_jobs_count) is what actually stops a ticket being rebuilt twice. Making
-# both a windowed on-disk ledger under flock is a real change with its own
-# failure modes and belongs to whoever builds the concurrent-rung lane.
+# both a windowed on-disk ledger under flock is a real change with its own failure modes and belongs to whoever builds the concurrent-rung lane.
 # A project run carries its own budget (BH-5913): runs of different projects
 # overlap, and one shared file would hand one project's carry to another. A one-PR run (BH-9369) neither spends nor writes it.
 BUDGET_FILE="$ST/.tick-budget${ONLY:+-$ONLY}"
@@ -7920,6 +7918,7 @@ CARRY_IN=$([ -n "${BR_ONLY_PR:-}" ] || head -1 "$BUDGET_FILE" 2>/dev/null)
 case "$CARRY_IN" in ''|*[!0-9]*) CARRY_IN=0 ;; esac
 [ "$CARRY_IN" -le "$PER_TICK" ] || CARRY_IN="$PER_TICK"
 EFF_PER_TICK=$(( PER_TICK + CARRY_IN ))
+command -v brps_scale >/dev/null 2>&1 && brps_scale  # BH-11290: + rungs for the parks the last budget tick left waiting
 br_remote_open_prime
 # The per-project share (br_per_tick_for) and the saturation alert keep reading
 # BR_PER_TICK: the carry raises what the FLEET may spend this tick, never what
@@ -8530,6 +8529,7 @@ if [ "$SAT_ENDED" = 1 ] && [ -z "${br_only_pr_run:-}" ]; then  # BH-9369: a one-
     if [ "${#SAT_RUNGS[@]}" -gt 0 ]; then
       for PJ in "${!SAT_RUNGS[@]}"; do printf 'rungs\t%s\t%s\n' "$PJ" "${SAT_RUNGS[$PJ]}"; done
     fi
+    if command -v brps_wait_line >/dev/null 2>&1; then brps_wait_line; fi  # BH-11290: the count of PRs left waiting (rc 0 without it: the mv below runs)
   } > "$SAT_TMP" 2>/dev/null && mv -f "$SAT_TMP" "$SAT_FILE"
   rm -f "$SAT_TMP" 2>/dev/null
 elif [ -z "${br_only_pr_run:-}" ] && [ "$STOPREASON" != gh-budget-empty ]; then

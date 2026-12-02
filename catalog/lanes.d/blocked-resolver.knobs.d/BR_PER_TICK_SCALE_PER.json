@@ -1,0 +1,9 @@
+{
+  "env": "BR_PER_TICK_SCALE_PER",
+  "type": "int",
+  "default": 2,
+  "min": 1,
+  "max": 50,
+  "read_in": "bin/blocked-resolver.d/bh-11290-per-tick-scale.sh",
+  "note": "BH-11290: the waiting parks per added rung. A tick after a budget-saturated tick adds ceil(waiting / this) rungs, capped by BR_PER_TICK_SCALE_X. Settings row: lane.blocked-resolver.br_per_tick_scale_per."
+}

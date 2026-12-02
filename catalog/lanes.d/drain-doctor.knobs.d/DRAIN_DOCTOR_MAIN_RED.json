@@ -1,0 +1,12 @@
+{
+  "env": "DRAIN_DOCTOR_MAIN_RED",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 4: 1 = when DRAIN_DOCTOR_MAIN_RED_MIN_PRS PRs or red batches fail or are held on one suite and the selection-gate baseline store says that suite is red on the main head, the doctor sends ONE critical alert and files ONE fix-main-red hotfix issue per (suite, main head) (once-ledger kind drain_doctor_main_red). It never pauses the queue, reverts or pushes. 0 = no main-red check. Settings row lane.drain-doctor.drain_doctor_main_red; code fallback 1."
+}

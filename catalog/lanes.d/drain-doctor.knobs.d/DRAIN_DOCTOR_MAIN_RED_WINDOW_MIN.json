@@ -1,0 +1,13 @@
+{
+  "env": "DRAIN_DOCTOR_MAIN_RED_WINDOW_MIN",
+  "read_in": "bin/drain-doctor.sh",
+  "type": "int",
+  "default": 120,
+  "min": 10,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11225 slice 4: how far back the main-red check reads conductor lines and batch records for PRs and batches that failed or were held on one suite. Settings row lane.drain-doctor.drain_doctor_main_red_window_min; code fallback 120."
+}

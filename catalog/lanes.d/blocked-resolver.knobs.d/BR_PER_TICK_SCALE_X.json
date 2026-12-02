@@ -1,0 +1,10 @@
+{
+  "env": "BR_PER_TICK_SCALE_X",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 10,
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11290-per-tick-scale.sh",
+  "note": "BH-11290: the cap of the backlog scale. When the last tick of the same scope stopped on its rung budget (reason=budget), the next tick adds rungs for the parks it left waiting, up to this many times BR_PER_TICK (PER_TICK_SCALE line). 0 = off: the rung budget is BR_PER_TICK plus the carry, as before. Settings row: lane.blocked-resolver.br_per_tick_scale_x."
+}

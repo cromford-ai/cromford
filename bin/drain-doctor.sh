@@ -55,8 +55,18 @@
 #      mismatch escalates once per row per UTC day (kind drain_doctor_setting).
 #      DRAIN_DOCTOR_SETTINGS_CHECK.
 #
+# MAIN-RED (slice 4, bin/lib/drain-doctor-mainred.sh). DRAIN_DOCTOR_MAIN_RED_MIN_PRS
+# or more PRs (conductor lines) or red batch records held or failed on ONE
+# suite in the last DRAIN_DOCTOR_MAIN_RED_WINDOW_MIN minutes, and that suite
+# red on the main head in the selection-gate baseline store (the conductor's
+# main-red probe): ONE critical alert and ONE fix-main-red hotfix issue per
+# (suite, main head), once-ledger kind drain_doctor_main_red. It names the
+# suite, the failing line and the first red / newest green main heads. It
+# never pauses the queue, reverts or pushes. DRAIN_DOCTOR_MAIN_RED.
+#
 # Log: logs/drain-doctor.log, one `row` line per stalled PR, one `testhost`
-# line, one `setting` line per mismatch and one `run` summary line. Every
+# line, one `setting` line per mismatch, one `mainred` line per candidate
+# suite and one `run` summary line. Every
 # path exits 0.
 # Off: the switch lane-off-drain-doctor (settings row or flag). With the switch
 # on, the conductor pages STUCK as before.
@@ -87,6 +97,8 @@ mkdir -p "$H/logs" 2>/dev/null
 . "$SELF/lib/drain-doctor.sh" || { log "run status=lib-missing"; exit 0; }
 # shellcheck source=bin/lib/drain-doctor-act.sh
 . "$SELF/lib/drain-doctor-act.sh" || { log "run status=act-lib-missing"; exit 0; }
+# shellcheck source=bin/lib/drain-doctor-mainred.sh
+. "$SELF/lib/drain-doctor-mainred.sh" || { log "run status=mainred-lib-missing"; exit 0; }
 
 # _dd_int <value> <default> <min> <max> — a whole number in range, else the default.
 _dd_int() {
@@ -114,6 +126,12 @@ TH_MIN=$(_dd_int "${DRAIN_DOCTOR_TESTHOST_TIMEOUTS_MIN:-}" 2 1 1000)
 TH_LOGS="${DRAIN_DOCTOR_TESTHOST_LOGS:-logs/merge-conductor.log logs/blocked-resolver.log logs/blocked-resolver-cron.log}"
 SETTINGS_CHECK=$(_dd_int "${DRAIN_DOCTOR_SETTINGS_CHECK:-}" 1 0 1)
 SETTINGS_MAX=$(_dd_int "${DRAIN_DOCTOR_SETTINGS_MAX_ROWS:-}" 200 1 5000)
+# Slice 4, the main-red knobs.
+MAIN_RED=$(_dd_int "${DRAIN_DOCTOR_MAIN_RED:-}" 1 0 1)
+MR_MIN=$(_dd_int "${DRAIN_DOCTOR_MAIN_RED_MIN_PRS:-}" 2 2 50)
+MR_WIN=$(_dd_int "${DRAIN_DOCTOR_MAIN_RED_WINDOW_MIN:-}" 120 10 1440)
+MR_LABELS="${DRAIN_DOCTOR_MAIN_RED_LABELS:-ai-build,hotfix,fix-main-red}"
+[[ "$MR_LABELS" =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]] || MR_LABELS=ai-build,hotfix,fix-main-red
 SEV="${DRAIN_DOCTOR_SEVERITY:-warn}"
 case "$SEV" in info|warn|critical) ;; *) SEV=warn ;; esac
 
@@ -335,5 +353,31 @@ if [ "$SETTINGS_CHECK" = 1 ]; then
     done < "$W/settings"
   fi
 fi
-log "run status=ok stuck=$STUCK unticked=$UNTICKED sent=$SENT already=$ALREADY acted=$ACTED ledger_down=$DOWN gh_reads=$((GH0 - DD_GH_LEFT)) table=$TABLE testhost=$TH settings=$SETS mismatches=$SMIS stall_min=$STALL_MIN collapse=$COLLAPSE rows=$ROWS"
+# MAIN-RED (slice 4): one suite that holds 2+ PRs or batches, red on main too.
+MR=off MRN=0
+if [ "$MAIN_RED" = 1 ]; then
+  MR=ok
+  # shellcheck source=bin/lib/deployment.sh
+  [ -n "${HARNESS_REPO:-}" ] || . "$SELF/lib/deployment.sh" 2>/dev/null || true
+  # shellcheck source=bin/lib/tracker.sh
+  command -v tracker_create >/dev/null 2>&1 || . "$SELF/lib/tracker.sh" 2>/dev/null || true
+  MR_SE=$((NOW - MR_WIN * 60))
+  MR_SINCE=$(date -u -d "@$MR_SE" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date -u -r "$MR_SE" '+%Y-%m-%d %H:%M:%S')
+  ddm_suites "$MC_LOG_FILE" "$TAIL_LINES" "$MR_SINCE" "${HARNESS_REPO:-}" "$H/state/ci-batch-red/runs" "$MR_SE" > "$W/mr" 2>/dev/null || : > "$W/mr"
+  while IFS=$'\t' read -r MS MNP MND MPL MDL MEV; do
+    [ -n "$MS" ] || continue
+    [ "$MNP" -ge "$MR_MIN" ] || [ "$MND" -ge "$MR_MIN" ] || continue
+    MRN=$((MRN+1))
+    IFS=$'\t' read -r MMAIN MVERD MFR MNG < <(ddm_main "$H/state/selection-gate/baseline" "$H/state/selection-gate/prime.tsv" "$MS" || printf -- '-\tnone\t-\t-\n')
+    MESC=none
+    if [ "$MVERD" = red ]; then
+      MLINE=$(ddm_fail_line "$H/builds" "$MS" 20) || MLINE="$MEV"
+      command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$HARNESS_REPO" >/dev/null 2>&1 || true; }
+      DDM_RES=""; ddm_act "$H" "$HARNESS_REPO" "$MS" "$MMAIN" "$MFR" "$MNG" "$MPL" "$MDL" "$MLINE" "$MR_LABELS"
+      MESC="${DDM_RES:-ledger-down}"
+    fi
+    log "mainred $MS prs=$MNP drafts=$MND main=${MMAIN:0:12} on_main=$MVERD first_red=${MFR:0:12} newest_green=${MNG:0:12} esc=$MESC"
+  done < "$W/mr"
+fi
+log "run status=ok stuck=$STUCK unticked=$UNTICKED sent=$SENT already=$ALREADY acted=$ACTED ledger_down=$DOWN gh_reads=$((GH0 - DD_GH_LEFT)) table=$TABLE testhost=$TH settings=$SETS mismatches=$SMIS mainred=$MR mainred_suites=$MRN stall_min=$STALL_MIN collapse=$COLLAPSE rows=$ROWS"
 exit 0

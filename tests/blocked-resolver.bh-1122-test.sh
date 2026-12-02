@@ -552,7 +552,7 @@ CLEAN; JOBS_OK
 ROWADD "o/p1#1"  "$((NOW - 3000))" "$MFT" "https://github.com/o/p1/pull/1"
 ROWADD "o/p1#11" "$((NOW - 2500))" "$MFT" "https://github.com/o/p1/pull/11"
 ROWADD "o/p2#2"  "$((NOW - 2000))" "$MFT" "https://github.com/o/p2/pull/2"
-BRENV=(BR_PER_TICK=1 BR_SATURATED_TICKS=2)
+BRENV=(BR_PER_TICK=1 BR_SATURATED_TICKS=2 BR_PER_TICK_SCALE_X=0)  # BH-11290: a fixed budget, no scale-up on tick 2
 RUN; RUN
 BRENV=()
 [ "$(NALERT 'SATURATED')" = 1 ] && ok || bad "the consumers case must page once: $(cat "$T/alerts.txt")"

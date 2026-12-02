@@ -20,9 +20,11 @@
 #                                           lane (leave the PR to that lane, no alert)
 #   mc_migration_hold.cache_s               answer cache window (default 300)
 #   mc_migration_hold.probe_timeout_s       probe curl -m, 1..60 (default 15)
-# The probe host and token come from env/<project>.env (DATA_LANE_APP_BASE,
-# MIGRATION_TOKEN), the same as dlp_probe in bin/lib/data-lane-pending.sh: the
-# host the token is sent to is never a settings row.
+# The probe host, token and route come from mmh_ledger_resolve (below), the
+# same as dlp_probe in bin/lib/data-lane-pending.sh: a
+# MIGRATION_LEDGER_READ_TOKEN reads migrations/ledger and MIGRATION_TOKEN is not
+# sent; else MIGRATION_TOKEN reads migrations/status. The host the token is
+# sent to is never a settings row.
 #
 # The root comes from HARNESS or H only (D43). With neither set, every read
 # answers "unreadable", never "applied".
@@ -174,7 +176,95 @@ mmh_head_sums() {
   return 0
 }
 
-# mmh_probe <project> <name>... — one GET of the app's migration status. Sets
+# THE LEDGER READ (BH-11150). Which host, token and route a probe uses.
+# mmh_ledger_resolve <project> <env-dir> — the order:
+#   1. <env-dir>/<project>.env MIGRATION_LEDGER_READ_TOKEN=<non-empty>
+#      -> route ledger, that token. MIGRATION_TOKEN is not read on this path.
+#   2. process env MIGRATION_LEDGER_READ_TOKEN_<P> (the Fly lane-run secret)
+#      -> route ledger.
+#   3. <env-dir>/<project>.env MIGRATION_TOKEN=<non-empty> -> route status.
+#   4. else not configured.
+# The base: <project>.env DATA_LANE_APP_BASE=, else process env
+# DATA_LANE_APP_BASE_<P>. <P> is mmh_ledger_up <project>. The process env is
+# never read for MIGRATION_TOKEN in any form: the write token stays on the hub.
+# In a file the last line of a key wins; quotes and spaces are stripped.
+# Sets MLR_BASE MLR_TOK, MLR_TOKVAR (the token's NAME, for messages), MLR_FROM
+# (the env file or `process env`), MLR_ROUTE (ledger | status) and MLR_WHY
+# (one line when not configured). rc 0 configured; rc 3 not configured.
+
+# mmh_ledger_up <project> — the env var suffix: upper case, `.` and `-` as `_`
+# (the bin/lib/fly-token.sh rule).
+mmh_ledger_up() { printf '%s' "${1:-}" | tr '[:lower:].-' '[:upper:]__'; }
+
+# _mmh_file_get <file> <VAR> — the last value of VAR in <file>, or nothing.
+_mmh_file_get() {
+  [ -n "${1:-}" ] && [ -r "$1" ] || return 0
+  sed -n "s/^$2=//p" "$1" 2>/dev/null | sed -n '$p' | tr -d "\"' "
+}
+
+# _mmh_env_get <VAR> — a process env value by name, or nothing.
+_mmh_env_get() {
+  [[ ${1:-} =~ ^[A-Z_][A-Z0-9_]*$ ]] || return 0
+  printf '%s' "${!1:-}"
+}
+
+mmh_ledger_resolve() {
+  local p="${1:-}" envd="${2:-}" envf="" up where v why=""
+  MLR_BASE=""; MLR_TOK=""; MLR_TOKVAR=""; MLR_FROM=""; MLR_ROUTE=""; MLR_WHY=""
+  if ! [[ $p =~ ^[A-Za-z0-9._-]+$ ]]; then
+    MLR_WHY="bad project name '$p'"; return 3
+  fi
+  up=$(mmh_ledger_up "$p")
+  if [ -n "$envd" ]; then envf="$envd/$p.env"; where="$envf"; else where="no env dir"; fi
+
+  MLR_BASE=$(_mmh_file_get "$envf" DATA_LANE_APP_BASE)
+  [ -n "$MLR_BASE" ] || MLR_BASE=$(_mmh_env_get "DATA_LANE_APP_BASE_$up")
+
+  v=$(_mmh_file_get "$envf" MIGRATION_LEDGER_READ_TOKEN)
+  if [ -n "$v" ]; then
+    MLR_TOK="$v"; MLR_TOKVAR=MIGRATION_LEDGER_READ_TOKEN; MLR_FROM="$envf"; MLR_ROUTE=ledger
+  else
+    v=$(_mmh_env_get "MIGRATION_LEDGER_READ_TOKEN_$up")
+    if [ -n "$v" ]; then
+      MLR_TOK="$v"; MLR_TOKVAR="MIGRATION_LEDGER_READ_TOKEN_$up"; MLR_FROM="process env"; MLR_ROUTE=ledger
+    else
+      v=$(_mmh_file_get "$envf" MIGRATION_TOKEN)
+      if [ -n "$v" ]; then
+        MLR_TOK="$v"; MLR_TOKVAR=MIGRATION_TOKEN; MLR_FROM="$envf"; MLR_ROUTE=status
+      fi
+    fi
+  fi
+
+  [ -n "$MLR_BASE" ] || why="DATA_LANE_APP_BASE is not set in the env this lane reads ($where; process env DATA_LANE_APP_BASE_$up)"
+  if [ -z "$MLR_TOK" ]; then
+    if [ -n "$envf" ]; then where="MIGRATION_LEDGER_READ_TOKEN or MIGRATION_TOKEN in $envf"; fi
+    why="${why:+$why; }no ledger token is set in the env this lane reads ($where; process env MIGRATION_LEDGER_READ_TOKEN_$up)"
+  fi
+  if [ -n "$why" ]; then
+    MLR_BASE=""; MLR_TOK=""; MLR_TOKVAR=""; MLR_FROM=""; MLR_ROUTE=""; MLR_WHY="$why"
+    return 3
+  fi
+  return 0
+}
+
+# mmh_ledger_stage_lines <project> <env-dir> — the Fly secret list for the
+# merge conductor's lane-run app: exactly two lines,
+# DATA_LANE_APP_BASE_<P>=<v> and MIGRATION_LEDGER_READ_TOKEN_<P>=<v>, read from
+# the hub's <env-dir>/<project>.env, for stdin to
+# `flyctl secrets import --stage`. It never prints MIGRATION_TOKEN. rc 2 and
+# no stdout when either value is missing or the project name is bad.
+mmh_ledger_stage_lines() {
+  local p="${1:-}" envd="${2:-}" up base tok
+  [[ $p =~ ^[A-Za-z0-9._-]+$ ]] && [ -n "$envd" ] || return 2
+  up=$(mmh_ledger_up "$p")
+  base=$(_mmh_file_get "$envd/$p.env" DATA_LANE_APP_BASE)
+  tok=$(_mmh_file_get "$envd/$p.env" MIGRATION_LEDGER_READ_TOKEN)
+  [ -n "$base" ] && [ -n "$tok" ] || return 2
+  printf 'DATA_LANE_APP_BASE_%s=%s\nMIGRATION_LEDGER_READ_TOKEN_%s=%s\n' "$up" "$base" "$up" "$tok"
+}
+
+# mmh_probe <project> <name>... — one GET of the app's migration ledger, on
+# the route mmh_ledger_resolve picks (migrations/ledger or migrations/status). Sets
 # MMH_VERDICT applied | missing | unreadable, MMH_NAMES (for missing: the
 # absent ones) and MMH_DETAIL. The token rides a 0600 header file, never argv.
 # With MMH_PATHS set (mmh_decide), a row that carries a checksum must equal the
@@ -182,7 +272,7 @@ mmh_head_sums() {
 # are read only when a row with the name exists and a checksum is to be
 # compared. A head file that cannot be read is `unreadable`.
 mmh_probe() {
-  local p="${1:-}" envd envf base tok t code to n miss="" chg="" sums="" need sumsok=1 hs rs rc
+  local p="${1:-}" envd base tok route t code to n miss="" chg="" sums="" need sumsok=1 hs rs rc
   shift
   MMH_NAMES="$*"
   envd="${HENV:-}"
@@ -192,23 +282,21 @@ mmh_probe() {
     command -v harness_env_dir >/dev/null 2>&1 || . "$(_mmh_root)/bin/lib/env-path.sh" 2>/dev/null
     command -v harness_env_dir >/dev/null 2>&1 && envd=$(harness_env_dir "$(_mmh_root)")
   fi
-  envf="${envd:+$envd/$p.env}"
-  base=$(sed -n 's/^DATA_LANE_APP_BASE=//p' "$envf" 2>/dev/null | sed -n '$p' | tr -d "\"' ")
-  tok=$(sed -n 's/^MIGRATION_TOKEN=//p' "$envf" 2>/dev/null | sed -n '$p' | tr -d "\"' ")
-  if [ -z "$base" ] || [ -z "$tok" ]; then
-    MMH_VERDICT=unreadable; MMH_DETAIL="probe not configured: set DATA_LANE_APP_BASE and MIGRATION_TOKEN in env/$p.env"; return 0
+  if ! mmh_ledger_resolve "$p" "$envd"; then
+    MMH_VERDICT=unreadable; MMH_DETAIL="probe not configured: $MLR_WHY"; return 0
   fi
+  base="$MLR_BASE"; tok="$MLR_TOK"; route="$MLR_ROUTE"
   to=$(_mmh_int mc_migration_hold.probe_timeout_s "$MMH_TIMEOUT_DEFAULT" 1 60)
   t=$(mktemp -d "${TMPDIR:-/tmp}/mmh-probe.XXXXXX") || { MMH_VERDICT=unreadable; MMH_DETAIL="probe: no temp dir"; return 0; }
   ( umask 077; printf 'Authorization: Bearer %s\n' "$tok" > "$t/auth" )
-  code=$(curl -sS -m "$to" -H @"$t/auth" -o "$t/body" -w '%{http_code}' "${base%/}/api/internal/migrations/status" 2>/dev/null) || code=000
+  code=$(curl -sS -m "$to" -H @"$t/auth" -o "$t/body" -w '%{http_code}' "${base%/}/api/internal/migrations/$route" 2>/dev/null) || code=000
   case "$code" in
     2??) ;;
-    401|403) rm -rf "$t"; MMH_VERDICT=unreadable; MMH_DETAIL="probe unreadable: the migration token was refused (HTTP $code)"; return 0 ;;
-    *) rm -rf "$t"; MMH_VERDICT=unreadable; MMH_DETAIL="probe unreadable: migrations/status answered HTTP ${code:-000}"; return 0 ;;
+    401|403) rm -rf "$t"; MMH_VERDICT=unreadable; MMH_DETAIL="probe unreadable: the token was refused (HTTP $code, $MLR_TOKVAR from $MLR_FROM)"; return 0 ;;
+    *) rm -rf "$t"; MMH_VERDICT=unreadable; MMH_DETAIL="probe unreadable: migrations/$route answered HTTP ${code:-000}"; return 0 ;;
   esac
   if ! jq -e 'type == "object" and (.applied | type == "array")' "$t/body" >/dev/null 2>&1; then
-    rm -rf "$t"; MMH_VERDICT=unreadable; MMH_DETAIL="probe unreadable: migrations/status did not answer a JSON applied list"; return 0
+    rm -rf "$t"; MMH_VERDICT=unreadable; MMH_DETAIL="probe unreadable: migrations/$route did not answer a JSON applied list"; return 0
   fi
   if [ -z "$MMH_PATHS" ]; then
     for n in "$@"; do
