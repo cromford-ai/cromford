@@ -1,0 +1,9 @@
+# @hub-lanes
+# Daily waste lane (BH-10462). No model call. Reads state/cost/fleet-cost.csv
+# (and the claude transcripts on the hub) for yesterday's UTC day, prices six
+# waste patterns per project and stage, writes state/waste/<date>.json; the
+# DORA digest prints at most 3 lines from it. 05:05Z: after the 04:45Z full
+# cost rollup, before the 05:50 hourly refresh rewrites the file.
+# Kill: flags/lane-off-waste-lane or flags/all-off (lane_gate_or_exit).
+# Registry: catalog/lanes.d/waste-lane.json. Log: logs/waste-lane.log.
+5 5 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/waste-lane.sh >/dev/null 2>&1

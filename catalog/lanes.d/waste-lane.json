@@ -1,0 +1,138 @@
+{
+  "id": "waste-lane",
+  "name": "Waste lane (daily: prices six waste patterns in the cost rows, writes state/waste/<date>.json; no model call)",
+  "scope": "hub",
+  "script": "bin/waste-lane.sh",
+  "cadence": "5 5 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-waste-lane",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "WASTE_BYTES_PER_TOKEN",
+      "type": "int",
+      "default": 4,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_bytes_per_token over the env, then this default). Bytes per token for the tool_result_oversize estimate.",
+      "min": 1,
+      "max": 16,
+      "settable": true
+    },
+    {
+      "env": "WASTE_CACHE_TTL_1H_S",
+      "type": "int",
+      "default": 3600,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_cache_ttl_1h_s over the env, then this default). Seconds of idle gap after which a 1h-TTL session's cache write counts as a rewrite.",
+      "min": 1,
+      "max": 86400,
+      "settable": true
+    },
+    {
+      "env": "WASTE_CACHE_TTL_5M_S",
+      "type": "int",
+      "default": 300,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_cache_ttl_5m_s over the env, then this default). Seconds of idle gap after which a 5m-TTL session's cache write counts as a rewrite.",
+      "min": 1,
+      "max": 86400,
+      "settable": true
+    },
+    {
+      "env": "WASTE_DIGEST_LINES",
+      "type": "int",
+      "default": 3,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_digest_lines over the env, then this default). Lines the DORA digest prints from state/waste/<date>.json; capped at 3 by bin/dora_waste.py; DORA_WASTE_LINES overrides it in the digest.",
+      "min": 0,
+      "max": 3,
+      "settable": true
+    },
+    {
+      "env": "WASTE_KEEP_DAYS",
+      "type": "int",
+      "default": 90,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_keep_days over the env, then this default). Retention: state/waste/<date>.json files more than this many days before the priced day are deleted after a good write.",
+      "min": 1,
+      "max": 3650,
+      "settable": true
+    },
+    {
+      "env": "WASTE_READONLY_TOOLS",
+      "type": "string",
+      "default": "Read+Grep+Glob+LS",
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_readonly_tools over the env, then this default). The tool names (joined with +) a subagent may use and still count as read-only.",
+      "settable": true
+    },
+    {
+      "env": "WASTE_REPEAT_WINDOW_S",
+      "type": "int",
+      "default": 3600,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_repeat_window_s over the env, then this default). Seconds within which a second paid row with the same guard_fp is a repeat prompt.",
+      "min": 1,
+      "max": 86400,
+      "settable": true
+    },
+    {
+      "env": "WASTE_TOOL_RESULT_MAX_KB",
+      "type": "int",
+      "default": 40,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_tool_result_max_kb over the env, then this default). A tool_result block larger than this many KB counts as oversize.",
+      "min": 1,
+      "max": 10240,
+      "settable": true
+    },
+    {
+      "env": "WASTE_TOP_N",
+      "type": "int",
+      "default": 3,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_top_n over the env, then this default). Offenders kept per pattern in the JSON.",
+      "min": 1,
+      "max": 50,
+      "settable": true
+    },
+    {
+      "env": "WASTE_TRANSCRIPT_MAX",
+      "type": "int",
+      "default": 2000,
+      "zero_means": null,
+      "note": "BH-10462: read by bin/waste-lane.sh (an operator settings row lane.waste-lane.waste_transcript_max over the env, then this default). The most in-window claude sessions whose transcripts one run reads, newest first; the rest are reported as sessions_capped and the transcript patterns as incomplete.",
+      "min": 1,
+      "max": 100000,
+      "settable": true
+    },
+    {
+      "env": "WASTE_PRICES_FILE",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "Test and operator seam: the price table bin/waste-lane.sh reads (default catalog/model-prices.json). Not settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "WASTE_HOST",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "Test seam: the host name an n/a line names (default the box's hostname). Not settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/waste-lane.log"
+  }
+}

@@ -1,0 +1,8 @@
+[
+    {
+        "path": "waste",
+        "class": "box-local",
+        "authority": "the daily waste lane bin/waste-lane.sh (BH-10462)",
+        "note": "state/waste/: <YYYY-MM-DD>.json, one priced UTC day each (read by bin/dora_waste.py for the DORA digest), deleted WASTE_KEEP_DAYS days after the priced day; .alerted-<YYYY-MM-DD>, the one-alert-a-day marker for an unreadable source, same retention. Hub only. Losing it costs the digest's waste lines until the next 05:05Z run; any day can be re-priced with --date while its cost rows exist"
+    }
+]

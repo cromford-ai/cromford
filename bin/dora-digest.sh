@@ -113,6 +113,12 @@
 #                            integer, anything else falls back to 7
 #   DORA_SUBAGENT_STAGES=execute  the fleet-cost.csv stages the subagent_share
 #                            block counts, joined with + (execute+fix)
+#   DORA_WASTE_LINES=  the waste lines (BH-10462) from state/waste/<date>.json;
+#                            empty reads the file's WASTE_DIGEST_LINES, then 3;
+#                            never more than 3
+#   DORA_WASTE_MAX_AGE_DAYS=2  the oldest waste file, in days before today,
+#                            the digest still prints (settings row
+#                            conf.dora-digest.dora_waste_max_age_days)
 #   QUOTA_DIR=$H/state/quota
 # Kill switch: settings row switch.dora-digest-off.<box> or switch.dora-digest-off
 # (1 = off), read by lane_switch (bin/lib/lane-switch.sh); flags/dora-digest-off
@@ -430,6 +436,7 @@ DORA_REVIEW_ALERT_FILE="$WORK/review-alert" DORA_REVIEW_COST_STAGE_RE="${DORA_RE
 DORA_LANDING_DIR="$LANDING_DIR" DORA_LANDING_STATUS="$LANDING_STATUS" DORA_LANDING_WHY="$LANDING_WHY" \
 DORA_MAIN_RED_LABEL="$LANDING_LABEL" \
 DORA_SUBAGENT_SHARE_DAYS="$SA_DAYS" DORA_SUBAGENT_STAGES="${DORA_SUBAGENT_STAGES:-execute}" \
+DORA_WASTE_DIR="${DORA_WASTE_DIR:-$H/state/waste}" \
   python3 "$BIN/dora-digest.py"
 RC=$?
 if [ "$RC" -ne 0 ]; then

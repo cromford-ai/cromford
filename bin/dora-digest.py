@@ -1038,6 +1038,32 @@ else:
 fleet["subagent_share"] = subagent_share
 # <<< subagent share block
 
+# >>> waste block (BH-10462)
+# At most 3 lines from the newest state/waste/<date>.json that the daily waste
+# lane (bin/waste-lane.sh) wrote. Off (no key printed) when this box has no
+# state/waste/ directory: only the hub runs the lane. The reading is
+# bin/dora_waste.py; a failure here is status error, never a digest crash.
+try:
+    import dora_waste  # noqa: E402  (bin/ is on sys.path: it is this script's dir)
+except ImportError:
+    dora_waste = None
+WASTE_DIR = ENV.get("DORA_WASTE_DIR") or ""
+try:
+    WASTE_AGE = int(ENV.get("DORA_WASTE_MAX_AGE_DAYS") or 2)  # row conf.dora-digest.dora_waste_max_age_days
+except ValueError:
+    WASTE_AGE = 2
+if not WASTE_DIR or not os.path.isdir(WASTE_DIR):
+    waste = {"status": "off", "unavailable": "n/a (no state/waste/ on this box)"}
+elif dora_waste is None:
+    waste = {"status": "error", "unavailable": "n/a (bin/dora_waste.py is not installed)"}
+else:
+    try:
+        waste = dora_waste.block(WASTE_DIR, UNTIL, WASTE_AGE)
+    except Exception as exc:  # noqa: BLE001  (a broken block must not end the digest)
+        waste = {"status": "error", "unavailable": "n/a (the waste block failed: %s)" % type(exc).__name__}
+fleet["waste"] = waste
+# <<< waste block
+
 with open(OUT_JSON, "w") as fh:
     json.dump(payload, fh, indent=1, sort_keys=False)
     fh.write("\n")
@@ -1176,6 +1202,14 @@ if dora_subagent is not None:
 else:
     L.append("subagent share: " + subagent_share["unavailable"])
 # <<< subagent share lines
+
+# >>> waste lines (BH-10462)
+if waste["status"] != "off":
+    try:
+        L.extend(dora_waste.text_lines(waste, ENV.get("DORA_WASTE_LINES") or None))
+    except Exception as exc:  # noqa: BLE001
+        L.append("waste: " + (waste.get("unavailable") or "n/a (%s)" % type(exc).__name__))
+# <<< waste lines
 
 top = [a for a in accounts if a["cost_usd"] > 0][:4]
 if top:
