@@ -6,7 +6,12 @@
 # today cromford, shadow). Kill
 # switches first, then the collectors, the rules, a claim before any spend,
 # and one ledger row per decision. With no collector wired a tick logs
-# "0 collectors, 0 rows". A per-project lock (unb_scope_lock) dedupes; timeout 540.
+# "0 collectors, 0 rows". A per-project lock (unb_scope_lock) dedupes.
+# BH-11321: one process per project, in parallel, each with its own lock and
+# its own limit (UNBLOCK_PROJECT_TIMEOUT_S, default 540, max 560, plus a KILL
+# grace of max 30), so the run ends before the next start, 600 s later. A
+# stopped project logs "tick <p>: stopped by the time limit after <n>s at
+# <step>"; 3 in a row (UNBLOCK_TIME_LIMIT_ALERT_AFTER) send one warn alert.
 # Off: unblock.enabled=0, flags/lane-off-unblock, staff-kill-tackler,
 # flags/staff-off-tackler, or bin/harness-ctl.sh off unblock.
 4-59/10 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/unblock.sh tick >/dev/null 2>&1

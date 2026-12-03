@@ -1,0 +1,10 @@
+{
+  "env": "UNBLOCK_DISPATCHED",
+  "read_in": "bin/unblock.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "settable": false,
+  "note": "BH-11321: internal seam, not an operator setting, so not settable and no settings row drives it. The dispatcher of bin/unblock.sh tick sets it to the project's mode (shadow or act) on each child it starts, with UNBLOCK_TIMED=1 and --project. With both, the child skips stage 0 and uses this mode. Any other value is the in-process path."
+}

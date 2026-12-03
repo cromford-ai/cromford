@@ -379,6 +379,11 @@ for P in $("$H/bin/fleet-conf.sh" --projects 2>/dev/null); do
     fi
     # <<< full-tick lock
     ( exec 5>&-
+      # BH-11207: lane.merge-conductor.<project>.* rows. The driver's lane_env_apply
+      # (bin/merge-conductor.sh) runs once with no project, so a per-project row of an
+      # env-read knob (MC_STEP_TIMEOUT_S ...) had no effect. This subshell is this
+      # project's own, so its exports never reach another project.
+      command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply merge-conductor "$P"
       tick_project "$P"
       # BH-6890: the hub mark of a take-back tick ends with the tick.
       command -v mc_proj_hub_unmark >/dev/null 2>&1 && mc_proj_hub_unmark "$P"

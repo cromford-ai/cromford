@@ -91,9 +91,37 @@
 #      (unblock_card_page_direct) and the tick line adds `paged_direct=<n>`.
 #   8. One summary line per project:
 #      <UTC> tick <p> mode=<m> collectors=<n> unwired=<n> failed=<n>
-#        records=<n> decisions=<n> claimed=<n> rows=<n> deferred=<n>
+#        records=<n> decisions=<n> claimed=<n> rows=<n> deferred=<n> wall=<s>s
 #      and, when no collector is wired and no claim was new:
-#      <UTC> tick <p> mode=<m> 0 collectors, 0 rows
+#      <UTC> tick <p> mode=<m> wall=<s>s 0 collectors, 0 rows
+#      wall= (BH-11321) is the project's own seconds. The optional fields
+#      (rules=, seam_defect=, waited=, ...) come after it.
+#
+# TIME LIMIT (BH-11321, slice C1 of BH-11148): one process per project, each
+# with its own lock and its own limit.
+#   The cron path (no UNBLOCK_TIMED, `timeout` on PATH) is a DISPATCHER. It
+#   runs stage 0 once, reads the project list once, then starts one child per
+#   project with mode shadow or act, in parallel:
+#     UNBLOCK_TIMED=1 UNBLOCK_DISPATCHED=<mode> UNBLOCK_STEP_FILE=<tmp>/step-<p>
+#     timeout -k <grace> <limit> bash bin/unblock.sh tick --project <p>
+#   and waits for each. A slow project cannot take the time of another.
+#   <limit> is UNBLOCK_PROJECT_TIMEOUT_S (row lane.unblock.unblock_project_timeout_s,
+#   1..560, fallback 540); <grace> is UNBLOCK_PROJECT_KILL_GRACE_S (row
+#   lane.unblock.unblock_project_kill_grace_s, 1..30, fallback 10). 560 + 30 <
+#   600 s, the cron gap. A bad value is one warn line and the fallback.
+#   A CHILD skips stage 0, keeps its parent's GH_SOURCE and mode, and writes
+#   its step (lock, collect, pr-resolve, rules, unreadable-fold, decide <i>/<n>,
+#   card-sweep, summary, done) to UNBLOCK_STEP_FILE. TERM = exit 143, so its
+#   EXIT trap removes its temp dir.
+#   A child that ends rc 124 or 137 (the limit) is one line:
+#     <UTC> tick <p>: stopped by the time limit after <limit>s at <step>
+#   After UNBLOCK_TIME_LIMIT_ALERT_AFTER (row
+#   lane.unblock.unblock_time_limit_alert_after, 1..100, fallback 3) stopped
+#   lines of <p> in a row in logs/unblock.log, ONE bin/lane-alert.sh --severity
+#   warn --id unblock-time-limit-<p>. The first completed tick after a stopped
+#   line resolves that id. The log is the only store.
+#   UNBLOCK_TIMED=1 with no dispatched mode is the IN-PROCESS path (the
+#   suites, and a host with no `timeout`): every project in sequence, no limit.
 #
 # THE SEAMS (S0 defines them; the families and stages wire to them):
 #   ub_collect_<family> <project> <repo>  in collectors/<family>.sh -> JSONL
@@ -137,8 +165,14 @@ while [ $# -gt 0 ]; do
     *) echo "usage: unblock.sh tick [--project <p>]" >&2; exit 2 ;;
   esac
 done
-if [ "${UNBLOCK_TIMED:-}" != 1 ] && command -v timeout >/dev/null 2>&1; then
-  UNBLOCK_TIMED=1 exec timeout 540 bash "$0" "$VERB" ${PROJECTS:+--project "$PROJECTS"}
+# BH-11321: the run shape (see TIME LIMIT). UB_DISPATCH=1 is the cron path
+# (the dispatcher); UB_CHILD=<mode> is one dispatched project; neither is the
+# in-process path (UNBLOCK_TIMED=1 alone, or no `timeout` on PATH).
+UB_DISPATCH=0 UB_CHILD=""
+if [ "${UNBLOCK_TIMED:-}" = 1 ]; then
+  if [ -n "$PROJECTS" ] && [[ ${UNBLOCK_DISPATCHED:-} =~ ^(shadow|act)$ ]]; then UB_CHILD=$UNBLOCK_DISPATCHED; fi
+elif command -v timeout >/dev/null 2>&1; then
+  UB_DISPATCH=1
 fi
 . "$H/bin/lib/env-path.sh" 2>/dev/null || . "$SELF/lib/env-path.sh" 2>/dev/null \
   || harness_env_dir() { printf '%s\n' "${1:-$H}/env"; }
@@ -215,37 +249,51 @@ LOG="$H/logs/unblock.log"
 ubt_log() { printf '%s %s\n' "$(date -u -d "@${NOW:-$(date -u +%s)}" +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG"; }
 
 # ═════ 0. KILL: before any read ══════════════════════════════════════════════
-for F in staff-kill-all staff-kill-tackler; do
-  if flag_active "$F"; then ubt_log "killed by $F"; exit 0; fi
-done
-command -v lane_switch >/dev/null 2>&1 || lane_switch() { [ -f "$H/flags/$1" ]; }   # no lib: the file
-if lane_switch staff-off-tackler file; then ubt_log "killed by staff-off-tackler"; exit 0; fi
-command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit unblock
-command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply unblock
-# BH-10158: the step of the lane's GitHub reads, once per tick (see THE STEP).
-# shellcheck source=bin/lib/prr-shadow.sh
-if . "$SELF/lib/prr-shadow.sh" 2>/dev/null; then GH_SOURCE=$(prr_step unblock); else GH_SOURCE=off; fi
-export GH_SOURCE
-EN=$(setting_get unblock.enabled 2>/dev/null); rc=$?
-EN=$(printf '%s' "$EN" | tr -d '[:space:]')
-case "$rc:$EN" in
-  0:1|2:*) ;;
-  0:0) ubt_log "off: unblock.enabled=0"; exit 0 ;;
-  0:*) ubt_log "off: unblock.enabled='$EN' is not 0 or 1 (fail closed)"; exit 0 ;;
-  *) # BH-9556: an outage is an error, not a quiet skip: one line, ONE alert, rc 1.
-     ubt_log "unblock.enabled unreadable (rc $rc); tick skipped (error)"
-     HARNESS="$H" "$H/bin/lane-alert.sh" --severity warn --id unblock-settings-unreachable unblock \
-       "[unblock-settings-unreachable] the settings read of unblock.enabled failed (rc $rc). The unblock tick did not run." >/dev/null 2>&1 || true
-     exit 1 ;;
-esac
+# A dispatched child (BH-11321) skips stage 0: its parent ran it once for the
+# whole run and exported what it set (lane_env_apply's knobs, GH_SOURCE).
+ubt_stage0() {
+  for F in staff-kill-all staff-kill-tackler; do
+    if flag_active "$F"; then ubt_log "killed by $F"; exit 0; fi
+  done
+  command -v lane_switch >/dev/null 2>&1 || lane_switch() { [ -f "$H/flags/$1" ]; }   # no lib: the file
+  if lane_switch staff-off-tackler file; then ubt_log "killed by staff-off-tackler"; exit 0; fi
+  command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit unblock
+  command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply unblock
+  # BH-10158: the step of the lane's GitHub reads, once per tick (see THE STEP).
+  # shellcheck source=bin/lib/prr-shadow.sh
+  if . "$SELF/lib/prr-shadow.sh" 2>/dev/null; then GH_SOURCE=$(prr_step unblock); else GH_SOURCE=off; fi
+  export GH_SOURCE
+  EN=$(setting_get unblock.enabled 2>/dev/null); rc=$?
+  EN=$(printf '%s' "$EN" | tr -d '[:space:]')
+  case "$rc:$EN" in
+    0:1|2:*) ;;
+    0:0) ubt_log "off: unblock.enabled=0"; exit 0 ;;
+    0:*) ubt_log "off: unblock.enabled='$EN' is not 0 or 1 (fail closed)"; exit 0 ;;
+    *) # BH-9556: an outage is an error, not a quiet skip: one line, ONE alert, rc 1.
+       ubt_log "unblock.enabled unreadable (rc $rc); tick skipped (error)"
+       HARNESS="$H" "$H/bin/lane-alert.sh" --severity warn --id unblock-settings-unreachable unblock \
+         "[unblock-settings-unreachable] the settings read of unblock.enabled failed (rc $rc). The unblock tick did not run." >/dev/null 2>&1 || true
+       exit 1 ;;
+  esac
+}
+if [ -z "$UB_CHILD" ]; then ubt_stage0
+elif [ -z "${GH_SOURCE:-}" ]; then
+  # shellcheck source=bin/lib/prr-shadow.sh
+  if . "$SELF/lib/prr-shadow.sh" 2>/dev/null; then GH_SOURCE=$(prr_step unblock); else GH_SOURCE=off; fi
+  export GH_SOURCE
+fi
 
 MAXREC="${UNBLOCK_MAX_RECORDS:-200}"
 if ! [[ $MAXREC =~ ^[0-9]+$ ]] || [ "$MAXREC" -lt 10 ] || [ "$MAXREC" -gt 1000 ]; then
-  ubt_log "warn: UNBLOCK_MAX_RECORDS='$MAXREC' is not 10..1000; 200 used"
+  # A dispatched child does not log it again: its parent logged it once.
+  [ -n "$UB_CHILD" ] || ubt_log "warn: UNBLOCK_MAX_RECORDS='$MAXREC' is not 10..1000; 200 used"
   MAXREC=200
 fi
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/unblock.XXXXXX") || exit 0
 trap 'rm -rf "$TMPD"' EXIT
+# BH-11321: timeout stops a child with TERM. exit 143 runs the EXIT trap, so
+# the child's temp dir goes with it.
+[ -n "$UB_CHILD" ] && trap 'exit 143' TERM
 # The per-tick memo of the record's open lists (bin/lib/prr-shadow.d/unblock.sh).
 export UBP_MEMO_DIR="$TMPD/ubp-memo"
 mkdir -p "$UBP_MEMO_DIR" 2>/dev/null || UBP_MEMO_DIR=""
@@ -382,18 +430,106 @@ ubt_decide() {
   return 0
 }
 
-# The projects: --project <p>, else unb_scope_projects (mode not off).
-if [ -n "$PROJECTS" ]; then
+# The projects: --project <p>, else unb_scope_projects (mode not off). A
+# dispatched child uses its parent's mode and reads no setting for it.
+if [ -n "$UB_CHILD" ]; then
+  LIST=$(printf '%s\t%s\n' "$PROJECTS" "$UB_CHILD")
+elif [ -n "$PROJECTS" ]; then
   LIST=$(printf '%s\t%s\n' "$PROJECTS" "$(unb_scope_mode "$PROJECTS")")
 else
   LIST=$(unb_scope_projects)
   [ -n "$LIST" ] || ubt_log "tick: no project has an unblock mode other than off"
 fi
+
+# ═════ TIME LIMIT (BH-11321) ══════════════════════════════════════════════════
+# ubt_step <step> — a dispatched child writes the step it is at to
+# UNBLOCK_STEP_FILE, so its parent can name it in the stopped line.
+ubt_step() {
+  [ -n "$UB_CHILD" ] && [ -n "${UNBLOCK_STEP_FILE:-}" ] && printf '%s\n' "$1" > "$UNBLOCK_STEP_FILE" 2>/dev/null
+  return 0
+}
+# ubt_knob_int <env> <default> <min> <max> — prints the knob's integer. Empty
+# is the default; a value that is not an integer in min..max is one warn line
+# in logs/unblock.log and the default.
+ubt_knob_int() {
+  local v="${!1:-}"
+  if [ -z "$v" ]; then printf '%s' "$2"; return 0; fi
+  if [[ $v =~ ^[0-9]{1,6}$ ]] && [ $((10#$v)) -ge "$3" ] && [ $((10#$v)) -le "$4" ]; then
+    printf '%s' "$((10#$v))"; return 0
+  fi
+  ubt_log "warn: $1='$v' is not $3..$4; $2 used"
+  printf '%s' "$2"
+}
+# _ubt_tick_lines <p> — the tick lines and the stopped lines of <p> in
+# logs/unblock.log, newest first. Only ` tick <p> mode=` and
+# ` tick <p>: stopped by the time limit` count: `lock held`, `mode off`,
+# `budget empty` and the lines of p20 or p2x do not.
+_ubt_tick_lines() {
+  [ -r "$LOG" ] || return 0
+  tac "$LOG" 2>/dev/null | awk -v a=" tick $1 mode=" -v b=" tick $1: stopped by the time limit" \
+    'index($0, a) || index($0, b)'
+}
+# ubt_limit_streak <p> stopped <step> | <p> done — the stopped-streak alert.
+# stopped: when the newest UB_ALERT_AFTER (or more) lines of <p> are all
+# stopped lines, ONE warn alert unblock-time-limit-<p> (lane-alert dedups an
+# open id). done: when the line before this tick line is a stopped line, one
+# resolve of that id. The log is the only store: no state file.
+ubt_limit_streak() {
+  local p="$1" n
+  if [ "$2" = stopped ]; then
+    n=$(_ubt_tick_lines "$p" | awk '/: stopped by the time limit/ { n++; next } { exit } END { print n + 0 }')
+    [ "${n:-0}" -ge "$UB_ALERT_AFTER" ] || return 0
+    HARNESS="$H" "$H/bin/lane-alert.sh" --severity warn --id "unblock-time-limit-$p" unblock \
+      "[unblock-time-limit] tick $p stopped by the time limit $n ticks in a row (limit ${UB_LIMIT}s, last step $3)" >/dev/null 2>&1 || true
+  else
+    _ubt_tick_lines "$p" | sed -n 2p | grep -q ': stopped by the time limit' || return 0
+    HARNESS="$H" "$H/bin/lane-alert.sh" --resolve --id "unblock-time-limit-$p" unblock \
+      "[unblock-time-limit] tick $p completed again inside its time limit" >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+# THE DISPATCHER (the cron path): one child per project, in parallel, each
+# under its own limit and with its own lock. The parent waits for each child.
+if [ "$UB_DISPATCH" = 1 ]; then
+  # Fallbacks of the settings rows lane.unblock.unblock_project_timeout_s,
+  # lane.unblock.unblock_project_kill_grace_s and
+  # lane.unblock.unblock_time_limit_alert_after (lane_env_apply exports them).
+  # 560 + 30 < 600, the cron gap: the run ends before the next cron start.
+  UB_LIMIT=$(ubt_knob_int UNBLOCK_PROJECT_TIMEOUT_S 540 1 560)
+  UB_GRACE=$(ubt_knob_int UNBLOCK_PROJECT_KILL_GRACE_S 10 1 30)
+  UB_ALERT_AFTER=$(ubt_knob_int UNBLOCK_TIME_LIMIT_ALERT_AFTER 3 1 100)
+  UB_NAMES=() UB_PIDS=()
+  while IFS=$'\t' read -r -u 3 P MODE; do
+    [ -n "$P" ] || continue
+    if [ "$MODE" != shadow ] && [ "$MODE" != act ]; then ubt_log "tick $P: $P mode off; no collector"; continue; fi
+    : > "$TMPD/step-$P"
+    UNBLOCK_TIMED=1 UNBLOCK_DISPATCHED="$MODE" UNBLOCK_STEP_FILE="$TMPD/step-$P" \
+      timeout -k "$UB_GRACE" "$UB_LIMIT" bash "$0" tick --project "$P" &
+    UB_NAMES+=("$P") UB_PIDS+=("$!")
+  done 3<<< "$LIST"
+  for i in "${!UB_NAMES[@]}"; do
+    P=${UB_NAMES[$i]}
+    wait "${UB_PIDS[$i]}"; rc=$?
+    STEP=$(head -n1 "$TMPD/step-$P" 2>/dev/null); STEP=${STEP:-start}
+    case "$rc" in
+      124|137) # timeout: 124 after TERM, 137 after the KILL of the grace.
+        ubt_log "tick $P: stopped by the time limit after ${UB_LIMIT}s at $STEP"
+        ubt_limit_streak "$P" stopped "$STEP" ;;
+      0) [ "$STEP" = done ] && ubt_limit_streak "$P" done ;;
+    esac
+  done
+  # BH-10158: the retention of the answer cache state/unblock-prr/ (3 days).
+  declare -F ubp_gc >/dev/null && ubp_gc
+  exit 0
+fi
 # ubt_unlock — release what unb_scope_lock took (fd 9 and the shared fd 4).
 ubt_unlock() { exec 9>&- 4>&- 2>/dev/null; return 0; }
 while IFS=$'\t' read -r -u 3 P MODE; do
   [ -n "$P" ] || continue
+  PT0=$SECONDS
   if [ "$MODE" != shadow ] && [ "$MODE" != act ]; then ubt_log "tick $P: $P mode off; no collector"; continue; fi
+  ubt_step lock
   if ! unb_scope_lock "$P"; then ubt_log "tick $P: lock held (locks/unblock-$P.lock); skipped"; continue; fi
   REPO=$("$H/bin/fleet-conf.sh" "$P" repo 2>/dev/null)
   [[ $REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { ubt_log "tick $P: no fleet.conf repo; skipped"; ubt_unlock; continue; }
@@ -404,10 +540,12 @@ while IFS=$'\t' read -r -u 3 P MODE; do
     ubt_unlock; break
   fi
   CLAIMED=0 ROWS=0 DEFERRED=0 NDEC=0 WAITED=0 PAGED_DIRECT=0 ALERTED=""
+  ubt_step collect
   UBC_MAX=$MAXREC ubc_collect "$P" "$REPO" "$COLLECTORS_DIR" > "$TMPD/records.jsonl"
   # BH-9446: a ticket-subject record gets its open PR (pr, head, has_pr).
   # In this shell (redirects, not a pipe) so the per-tick memo stays. A
   # failed pass keeps the collected records.
+  ubt_step pr-resolve
   if declare -F ub_ticket_pr_enrich >/dev/null; then
     if ub_ticket_pr_enrich "$P" "$REPO" < "$TMPD/records.jsonl" > "$TMPD/records.enriched" 2>/dev/null; then
       mv "$TMPD/records.enriched" "$TMPD/records.jsonl"
@@ -426,6 +564,7 @@ while IFS=$'\t' read -r -u 3 P MODE; do
   UBC_RECORDS=$((UBC_RECORDS - SEAMD))
   [ "$UBC_BAD" -gt 0 ] || [ "$UBC_OWN" -gt 0 ] && ubt_log "tick $P: dropped bad=$UBC_BAD own=$UBC_OWN"
   [ "$UBC_TRUNCATED" -gt 0 ] && ubt_log "tick $P: records truncated=$UBC_TRUNCATED (UNBLOCK_MAX_RECORDS=$MAXREC)"
+  ubt_step rules
   RULES=wired
   : > "$TMPD/decisions.jsonl"
   if ! declare -F ub_rules_eval >/dev/null; then
@@ -436,12 +575,15 @@ while IFS=$'\t' read -r -u 3 P MODE; do
   fi
   # BH-9446: a U12 escalation with an unread GitHub input waits; after
   # UNBLOCK_UNREADABLE_CARD_AFTER_TICKS ticks in a row, one card per repo.
+  ubt_step unreadable-fold
   HELD=0
   if declare -F ubu_fold >/dev/null; then
     HELD=$(ubu_fold "$P" "$TMPD/decisions.jsonl"); [[ $HELD =~ ^[0-9]+$ ]] || HELD=0
   fi
+  NLINES=$(grep -c . "$TMPD/decisions.jsonl" 2>/dev/null); NLINES=${NLINES:-0}; DI=0
   while IFS= read -r D; do
     [ -n "$D" ] || continue
+    DI=$((DI + 1)); ubt_step "decide $DI/$NLINES"
     jq -e 'type == "object"' >/dev/null 2>&1 <<<"$D" || { ubt_log "tick $P: a decision line is not an object; dropped"; continue; }
     NDEC=$((NDEC + 1))
     ubt_decide "$D" "$MODE"
@@ -450,14 +592,18 @@ while IFS=$'\t' read -r -u 3 P MODE; do
   # handed back (needs-operator) or left open past unblock.archie_answer_max_min.
   # It runs whatever UNBLOCK_ACT says: that switch stops new cards, and must
   # not strand a card already routed to Archie. Shadow makes no sweep read.
+  ubt_step card-sweep
   SWEPT=0
   if [ "$MODE" = act ] && declare -F unblock_card_sweep >/dev/null; then
     SWEPT=$(unblock_card_sweep "$P" "${NOW:-$(date -u +%s)}"); [[ $SWEPT =~ ^[0-9]+$ ]] || SWEPT=0
   fi
+  ubt_step summary
+  # BH-11321: wall= is this project's own seconds, from its first step.
+  WALL=$((SECONDS - PT0))
   if [ "$UBC_COLLECTORS" = 0 ] && [ "$CLAIMED" = 0 ]; then
-    LINE="tick $P mode=$MODE 0 collectors, 0 rows"
+    LINE="tick $P mode=$MODE wall=${WALL}s 0 collectors, 0 rows"
   else
-    LINE="tick $P mode=$MODE collectors=$UBC_COLLECTORS unwired=$UBC_UNWIRED failed=$UBC_FAILED records=$UBC_RECORDS decisions=$NDEC claimed=$CLAIMED rows=$ROWS deferred=$DEFERRED"
+    LINE="tick $P mode=$MODE collectors=$UBC_COLLECTORS unwired=$UBC_UNWIRED failed=$UBC_FAILED records=$UBC_RECORDS decisions=$NDEC claimed=$CLAIMED rows=$ROWS deferred=$DEFERRED wall=${WALL}s"
   fi
   [ "$RULES" = unwired ] && [ "$UBC_RECORDS" -gt 0 ] && LINE="$LINE rules=unwired"
   [ "$SEAMD" -gt 0 ] && LINE="$LINE seam_defect=$SEAMD"
@@ -467,8 +613,10 @@ while IFS=$'\t' read -r -u 3 P MODE; do
   [ "$PAGED_DIRECT" -gt 0 ] && LINE="$LINE paged_direct=$PAGED_DIRECT"
   ubt_log "$LINE"
   printf '%s\n' "$LINE"
+  ubt_step done
   ubt_unlock
 done 3<<< "$LIST"
 # BH-10158: the retention of the answer cache state/unblock-prr/ (3 days).
-declare -F ubp_gc >/dev/null && ubp_gc
+# A dispatched child leaves it to its parent (once per run).
+[ -z "$UB_CHILD" ] && declare -F ubp_gc >/dev/null && ubp_gc
 exit 0

@@ -89,8 +89,31 @@ pq_ir_map() {
     [ $((now - mt)) -gt "$t" ] || return 1
     rm -rf "$lk" 2>/dev/null; mkdir "$lk" 2>/dev/null || return 1
   fi
+  # BH-11207: a killed build leaves its temp file; remove the dead ones first.
+  _pq_ir_tmp_gc "$MC_TICK_DIR" "$t"
   _pq_ir_build "$root" "$sha" "$m" "$lk" "$t"
   return 1
+}
+
+# _pq_ir_tmp_gc <dir> <bound_s> — remove each map temp file in <dir> (the name
+#   pq-ti-map.<sha>.tmp.<pid>, and the old inline name <tick>.pq-ti-map.<sha>.tmp.<pid>)
+#   whose mtime is more than <bound_s> ago (BH-11207). A live build runs under
+#   `timeout <bound_s>`, so its temp file is never that old. Nothing on stdout
+#   (the caller's stdout is the map path); one log line when it removed a file.
+_pq_ir_tmp_gc() {
+  local dir="$1" bound="$2" f mt now n=0
+  case "$bound" in ''|*[!0-9]*) return 0 ;; esac
+  now=$(date +%s)
+  for f in "$dir"/*pq-ti-map.*.tmp.*; do
+    [ -f "$f" ] || continue
+    mt=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)
+    case "$mt" in ''|*[!0-9]*) continue ;; esac
+    [ $((now - mt)) -gt "$bound" ] || continue
+    rm -f "$f" 2>/dev/null && [ ! -e "$f" ] && n=$((n + 1))
+  done
+  [ "$n" -gt 0 ] && command -v mc_log >/dev/null 2>&1 \
+    && mc_log "PREQUEUE impact-map tmp-gc removed=$n older_than=${bound}s" >/dev/null 2>&1
+  return 0
 }
 
 # _pq_ir_build <root> <sha> <map> <claim> <bound_s> — the detached build: its

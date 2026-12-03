@@ -1,0 +1,12 @@
+{
+  "env": "UNBLOCK_PROJECT_KILL_GRACE_S",
+  "read_in": "bin/unblock.sh",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "max": 30,
+  "unit": "seconds",
+  "zero_means": null,
+  "note": "BH-11321 (slice C1 of BH-11148): settings row lane.unblock.unblock_project_kill_grace_s. The seconds between the TERM and the KILL that timeout -k sends to a project child of the unblock tick that passed UNBLOCK_PROJECT_TIMEOUT_S. The max 30 plus the max limit 560 stays under the 600 s cron gap. A value that is not an integer in range is one warn line in logs/unblock.log and the code fallback 10.",
+  "settable": true
+}

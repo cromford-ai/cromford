@@ -186,7 +186,7 @@ mkharness s1 CAP_ONLY
 tick; rc=$?
 L=$(tline)
 [ "$rc" = 0 ] && ok || bad "S1: tick rc $rc: $(head -c 600 "$C/tick.out")"
-[[ $L == *"mode=shadow collectors=1 unwired=0 failed=0 records=4 decisions=4 claimed=4 rows=4 deferred=0" ]] && ok \
+[[ $L =~ mode=shadow\ collectors=1\ unwired=0\ failed=0\ records=4\ decisions=4\ claimed=4\ rows=4\ deferred=0\ wall=[0-9]+s$ ]] && ok \
   || bad "S1: tick line '$L'; log: $(ulog)"
 [ "$(claims | jq -r .rule_id | sort | paste -sd' ' -)" = "U11 U5 U6 U7" ] && ok || bad "S1: want one claim each for U11 U5 U6 U7: $(claims)"
 [ "$(claims | jq -r '[.mode, .decision] | join(" ")' | sort -u)" = "shadow act" ] && ok || bad "S1: every claim must be mode shadow, decision act: $(claims)"
@@ -240,7 +240,7 @@ tick
 # ── S3: shadow with UNBLOCK_ACT=1 is still shadow ────────────────────────────
 mkharness s3-act CAP_ONLY
 tick UNBLOCK_ACT=1
-[[ $(tline) == *"claimed=4 rows=4 deferred=0" ]] && ok || bad "S3: tick line '$(tline)'"
+[[ $(tline) =~ claimed=4\ rows=4\ deferred=0\ wall=[0-9]+s$ ]] && ok || bad "S3: tick line '$(tline)'"
 [ "$(claims | jq -r .mode | sort -u)" = shadow ] && ok || bad "S3: UNBLOCK_ACT=1 under mode shadow must claim shadow: $(claims)"
 [ "$(records | jq -r .outcome | sort -u)" = would ] && ok || bad "S3: UNBLOCK_ACT=1 under mode shadow must record would: $(records)"
 

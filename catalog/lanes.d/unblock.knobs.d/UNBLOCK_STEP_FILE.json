@@ -1,0 +1,10 @@
+{
+  "env": "UNBLOCK_STEP_FILE",
+  "read_in": "bin/unblock.sh",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "settable": false,
+  "note": "BH-11321: internal seam, not an operator setting, so not settable and no settings row drives it. The dispatcher of bin/unblock.sh tick sets it on each child to a file in its own temp dir; the child writes its step there (lock, collect, pr-resolve, rules, unreadable-fold, decide <i>/<n>, card-sweep, summary, done) and the parent names that step in the stopped line. Read only by a dispatched child."
+}
