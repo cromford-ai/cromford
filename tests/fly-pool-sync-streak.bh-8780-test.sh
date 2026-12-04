@@ -21,8 +21,8 @@
 #       gate does not trip; a state path that is a file: no streak, no alert.
 #   U11 an unknown verb: rc 2, the count does not move.
 # STATIC:
-#   S1  the lib is sourced once from config/fly-pool.d/0100-head.sh, beside the
-#       other pool libs; no config/fly-pool.d/*-bh-8780-* fragment exists.
+#   S1  the lib is sourced once from ONE real config/fly-pool.d/ fragment (2
+#       mentions, 1 source line, both in that fragment), beside the other pool libs; no config/fly-pool.d/*-bh-8780-* fragment exists.
 # DRIVEN (`bash bin/fly-pool.sh project-5`, fly/gh/curl stubbed onto $PATH, the
 # rig of tests/fly-pool-fly-stderr-test.sh, copied; each case its own scratch):
 #   D1  streak 4, one row, the sftp fails: the FAILED line, streak 5, ONE alert
@@ -155,11 +155,13 @@ u "$H" pss_note fail project-5 BH-1 m x; u "$H" pss_note bogus project-5 BH-1 m;
 
 # ══ STATIC ═══════════════════════════════════════════════════════════════════
 # S1
-[ "$(grep -c 'pool-sync-streak.sh' "$DIR/config/fly-pool.d/0100-head.sh")" = 2 ] \
-  && [ "$(grep -c '^\[ -r "\$HARNESS/bin/lib/pool-sync-streak.sh" \] && \. ' "$DIR/config/fly-pool.d/0100-head.sh")" = 1 ] && ok \
-  || bad "S1: 0100-head.sh must source bin/lib/pool-sync-streak.sh once"
+S1H=$(cd "$DIR/config/fly-pool.d" && grep -l 'pool-sync-streak.sh' [0-9][0-9][0-9][0-9]-*.sh 2>/dev/null)
+[ -n "$S1H" ] && [ "$(wc -l <<<"$S1H")" = 1 ] \
+  && [ "$(grep -c 'pool-sync-streak.sh' "$DIR/config/fly-pool.d/$S1H")" = 2 ] \
+  && [ "$(grep -c '^\[ -r "\$HARNESS/bin/lib/pool-sync-streak.sh" \] && \. ' "$DIR/config/fly-pool.d/$S1H")" = 1 ] && ok \
+  || bad "S1: one fragment must source bin/lib/pool-sync-streak.sh once (holders: $(echo $S1H))"
 S1F=$(shopt -s globstar dotglob nullglob; for p in "$DIR"/config/fly-pool.d/**/*-bh-8780-*; do printf '%s\n' "$p"; done)
-[ -z "$S1F" ] && ok || bad "S1: no ticket fragment for BH-8780 (the lib is sourced from 0100-head.sh): $S1F"
+[ -z "$S1F" ] && ok || bad "S1: no ticket fragment for BH-8780 (the lib is sourced from a head fragment): $S1F"
 
 # ══ DRIVEN ═══════════════════════════════════════════════════════════════════
 # rig <name> — a fresh scratch harness, fake bin and row file for one case.

@@ -13,14 +13,23 @@
 # that defines <helper> it prints one status line:
 #   identical <path>              same body after normalization
 #   differs <path>                then a unified diff (std, then local body)
-#   nested <path>                 an indented definition (if, function, ||)
-#   multiple <path>               two or more column-0 definitions
+#   nested <path>                 an indented definition (if, function, &&)
+#   multiple <path>               two or more definitions (column 0 or fallback)
 #   shadow <path> <name>          the write would change which body <name> binds to
 #   unresolved-source <path> <n>  line <n> sources a file it cannot resolve
 #   no-source-form <path>         no lib source line to copy the form from
 #   error <path>                  --write could not write the file
 # and last `std-codemod: <helper> <dir> identical=N differs=N nested=N
 # multiple=N shadow=N unresolved=N no-form=N written=N`.
+#
+# A fallback definition is `<guard> <helper> ... || <helper>() {...}`
+# at any indent, where the guard is `command -v`, `declare -F` or `type` and
+# names the same helper; a multi-line one ends at the first `<indent>}` line.
+# It is classified like a column-0 definition, and its identical or differs
+# line ends with the word `fallback`. --write keeps the guard text byte for
+# byte and puts the source line after its `||`, so std is sourced only when
+# the caller has no such helper. A sourced std lib also binds the other std
+# names; the shadow check sees only this file's bindings, not its callers'.
 #
 # --write changes only `identical` files: the definition lines become one source
 # line at the same place (or go, when the file sources the std lib above them).
@@ -182,6 +191,15 @@ def nested_re(name):
     n = re.escape(name)
     return re.compile(r"(?:^|[\s;&|({])(?:function\s+%s(?=[\s({])|%s\s*\(\s*\)\s*\{)" % (n, n))
 
+def fallback_re(name):
+    """`<guard> <name> [redirs] || <name>() {` on a code line: the guard is
+    command -v, declare -F or type, and it names the same helper."""
+    n = re.escape(name)
+    return re.compile(
+        r"^(\s*)((?:command\s+-v|declare\s+-F|type(?:\s+-t)?)\s+%s"
+        r"(?:\s+[0-9&]?>\s*/dev/null|\s+[0-9]?>&[0-9])*)\s*\|\|\s*"
+        r"(?:function\s+%s(?=[\s({])\s*(?:\(\s*\))?|%s\s*\(\s*\))\s*\{" % (n, n, n))
+
 COL0_ANY = re.compile(r"^(?:function\s+([A-Za-z_][A-Za-z0-9_:.-]*)(?=[\s({])\s*(?:\(\s*\))?|([A-Za-z_][A-Za-z0-9_:.-]*)\s*\(\s*\))\s*\{")
 SRC_RE = re.compile(r"(?:^|[;&|{(]|(?:^|\s)(?:then|else|do|if|!)\s)\s*(?:\.|source)\s+(\S)")
 
@@ -260,6 +278,38 @@ def definitions(lines, mask):
         if j >= len(lines):
             i += 1; continue
         out.append((name, i, j, [rest] + lines[i + 1:j]))
+        i = j + 1
+    return out
+
+def fallback_defs(lines, mask, name):
+    """[(prefix, start, end, body_lines)] for each fallback definition of
+    <name>. prefix = the line text up to and with `||` and the blanks after
+    it (indent and guard kept byte for byte). A multi-line body ends at the
+    first line that is `<indent>}`; with no such line it is not a fallback."""
+    out, rx, i = [], fallback_re(name), 0
+    while i < len(lines):
+        if not mask[i]:
+            i += 1; continue
+        head = strip_comment(lines[i])
+        m = rx.match(mask_single_quotes(head))
+        if not m:
+            i += 1; continue
+        indent = m.group(1)
+        bar = re.compile(r"\s*\|\|\s*").match(head, m.end(2))
+        prefix = head[:bar.end()]
+        rest = head[m.end():]
+        if brace_depth(head) <= 0:
+            body = rest.rstrip()
+            if body.endswith("}"):
+                body = body[:-1]
+            out.append((prefix, i, i, [body]))
+            i += 1; continue
+        j = i + 1
+        while j < len(lines) and lines[j] != indent + "}":
+            j += 1
+        if j >= len(lines):
+            i += 1; continue
+        out.append((prefix, i, j, [rest] + lines[i + 1:j]))
         i = j + 1
     return out
 
@@ -385,27 +435,29 @@ def source_line_for(lines, srcs, fdir):
     return None
 
 def classify(path):
-    """(status, extra, new_lines_or_None)"""
+    """(status, extra, new_lines_or_None[, is_fallback])"""
     lines = read_lines(path)
     mask = code_mask(lines)
     defs = definitions(lines, mask)
     mine = [d for d in defs if d[0] == helper]
+    fbs = fallback_defs(lines, mask, helper)
     nre = nested_re(helper)
-    col0_lines = {d[1] for d in mine}
+    col0_lines = {d[1] for d in mine} | {f[1] for f in fbs}
     nested = any(mask[i] and i not in col0_lines and nre.search(strip_comment(ln))
                  for i, ln in enumerate(lines))
-    if not mine and not nested:
+    if not mine and not fbs and not nested:
         return None
-    if len(mine) > 1:
+    if len(mine) + len(fbs) > 1:
         return ("multiple", "", None)
     if nested:
         return ("nested", "", None)
-    name, s, e, body = mine[0]
+    fb = fbs[0] if fbs else None
+    _n, s, e, body = fb if fb else mine[0]
     local = normalize(body)
     if local != STD_BODY:
         d = "\n".join(difflib.unified_diff(STD_BODY.split("; "), local.split("; "),
                                            "std/" + std_file, path, lineterm=""))
-        return ("differs", d, None)
+        return ("differs", d, None, fb is not None)
     fdir = os.path.dirname(os.path.abspath(path))
     srcs = sources(lines, mask, fdir)
     before = [x for x in srcs if x[0] < s]
@@ -445,10 +497,12 @@ def classify(path):
         new = source_line_for(lines, before, fdir)   # a form line below may use a var set later
         if new is None:
             return ("no-source-form", "", None)
+        if fb:
+            new = fb[0] + new   # the guard stays: std is sourced only when the caller has none
         out = lines[:s] + [new] + lines[e + 1:]
     else:
         out = lines[:s] + lines[e + 1:]
-    return ("identical", "", out)
+    return ("identical", "", out, fb is not None)
 
 def write_file(path, out):
     st = os.stat(path)
@@ -477,10 +531,11 @@ for path_now in sorted(glob.glob(os.path.join(scan_dir, "*.sh"))):
     res = classify(path_now)
     if res is None:
         continue
-    status, extra, out = res
+    status, extra, out = res[:3]
+    is_fb = len(res) > 3 and res[3]
     counts[key.get(status, status)] += 1
     print(("%s %s %s" % (status, path_now, extra)).rstrip() if status in ("shadow", "unresolved-source")
-          else "%s %s" % (status, path_now))
+          else "%s %s" % (status, path_now) + (" fallback" if is_fb else ""))
     if status == "differs":
         print(extra)
     if status == "identical" and write:

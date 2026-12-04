@@ -2248,10 +2248,11 @@ pr_worker() {
           mc_attempt_has "mainredhold $KEY $HEAD" 2>/dev/null \
             || { mc_attempt_put "mainredhold $KEY $HEAD"
                  mc_log "$KEY READY and HELD by the main-red freeze on ${HEAD:0:8} — $SLUG main is red (flags/$MAIN_RED); it merges as soon as the flag is gone, and nothing about this PR needs doing"; }
+          command -v mc_main_red_park >/dev/null 2>&1 && mc_main_red_park "$KEY" "$HEAD" "$MAIN_RED"  # BH-11337: park, not a page (fragment bh-11337-main-red-park.sh)
           mc_ready_why "$KEY" "$HEAD" main-red "HELD by the main-red freeze: $SLUG main is red (flags/$MAIN_RED); it merges as soon as the flag is gone" logged
           return 0
         fi
-      fi
+      fi; [ -z "$MAIN_RED" ] && command -v mc_main_red_unpark >/dev/null 2>&1 && mc_main_red_unpark "$KEY" "$HEAD"  # BH-11337: the first green tick unparks, then this arm goes on to merge
       # PRODUCTION RED HOLDS THE MERGE (BH-8781): mc_prod_red_hold, fragment
       # bh-8781-prod-red-hold.sh. The row stays READY; no gh write, no budget.
       if command -v mc_prod_red_hold >/dev/null 2>&1 && mc_prod_red_hold; then return 0; fi

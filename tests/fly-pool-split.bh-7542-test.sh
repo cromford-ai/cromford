@@ -3,8 +3,9 @@
 # is a committed render of the fragments in config/fly-pool.d/, joined by
 # bin/fly-pool-build.sh.
 #
-# The set is complete (BH-8740): config/fly-pool.d/ holds 0100-head.sh and the
-# 20 fine tail fragments, and catalog/list-files.tsv holds the bin/fly-pool.sh
+# The set is complete (BH-8740, BH-7545): config/fly-pool.d/ holds the 19
+# fine head fragments (0100-header.sh to 1900-spawn-decision.sh) and the fine
+# tail fragments, and catalog/list-files.tsv holds the bin/fly-pool.sh
 # row. Each scratch tree copies every REAL fragment and README.md, and its
 # bin/fly-pool.sh is the LC_ALL=C cat of those fragments.
 #
@@ -15,12 +16,14 @@
 #   C1 the real tree: bin/fly-pool.sh is tracked with mode 100755, and the
 #      generator is tracked with mode 100755; --check is rc 0 and silent;
 #      fpb_render equals bin/fly-pool.sh and git show HEAD:bin/fly-pool.sh
-#   C2 order: 1950-bh-9001-alpha.sh renders between 0100-head.sh and the real
+#   C2 order: 1950-bh-9001-alpha.sh renders between the real head fragments
+#      ([01]NNN, ending at 1900-spawn-decision.sh) and the real
 #      2000-... to 3900-... tail fragments; with a caller
 #      LC_ALL=en_US.UTF-8, x-y.sh still renders before x.sh (C order)
 #   C3 every real fragment passes bash -n, is not empty and ends in a newline;
-#      0100-head.sh is a byte prefix of bin/fly-pool.sh as of the commit that
-#      last wrote 0100-head.sh (so a sibling edit of bin/fly-pool.sh is not red)
+#      the LC_ALL=C cat of the real [01]NNN head fragments is a byte prefix of
+#      bin/fly-pool.sh as of the commit that last wrote any of them (so a
+#      sibling edit of bin/fly-pool.sh is not red)
 #   C4 stale: one edited line in 2000-qrow-and-machine-io.sh -> --check rc 1 naming --write, render unchanged;
 #      --write -> --check rc 0, mode 755; a deleted fragment -> --check rc 1
 #   C5 malformed names, a missing dir, usage, a bash -n failure, and no
@@ -103,10 +106,10 @@ R=$(mk c2) || bad "C2 scratch tree"
 printf 'fpb_alpha_9001() { echo alpha; }\n' > "$R/config/fly-pool.d/1950-bh-9001-alpha.sh"
 run "$R" --write
 n_alpha=$(line_of "$R/bin/fly-pool.sh" 'fpb_alpha_9001()')
-n_head=$(wc -l < "$FRAG/0100-head.sh")
+n_head=$(cd "$FRAG" && LC_ALL=C cat [01][0-9][0-9][0-9]-*.sh | wc -l)
 [ "$RC" = 0 ] && [ "$n_alpha" = $((n_head + 1)) ] \
   && cmp -s <(tail -n +$((n_head + 2)) "$R/bin/fly-pool.sh") <(cd "$FRAG" && LC_ALL=C cat [23][0-9][0-9][0-9]-*.sh) \
-  && ok "C2 1950-bh-9001-alpha.sh renders after 0100-head.sh and before the real 2000-3900 fragments" \
+  && ok "C2 1950-bh-9001-alpha.sh renders after the real head fragments and before the real 2000-3900 fragments" \
   || bad "C2 rc=$RC alpha at line '$n_alpha', head has $n_head lines; out: $OUT"
 en=$(locale -a 2>/dev/null | grep -iE '^en_US\.utf-?8$' | head -1)
 if [ -n "$en" ]; then
@@ -134,21 +137,24 @@ done
 [ "$nfr" -ge 1 ] && [ "$c3" = 0 ] && ok "C3 $nfr real fragment(s): each passes bash -n, is not empty, ends in a newline" \
   || bad "C3 fragments=$nfr"
 # The prefix is checked against bin/fly-pool.sh AT THE COMMIT THAT LAST WROTE
-# 0100-head.sh, not against today's file: until slice C1 nothing keeps the two in
-# step, and a sibling PR that edits the head part of bin/fly-pool.sh must not turn
-# this suite red in the merge queue. An uncommitted head is checked against the
-# working tree.
+# ANY HEAD FRAGMENT, not against today's file: until slice C1 nothing keeps the
+# two in step, and a sibling PR that edits the head part of bin/fly-pool.sh must
+# not turn this suite red in the merge queue. An uncommitted head is checked
+# against the working tree.
+c3spec=':(glob)config/fly-pool.d/[01]*.sh'
 c3src=$REPO/bin/fly-pool.sh; c3at="the working tree"
 if git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 \
-  && git -C "$REPO" diff --quiet HEAD -- config/fly-pool.d/0100-head.sh 2>/dev/null; then
-  c3c=$(git -C "$REPO" log -1 --format=%H -- config/fly-pool.d/0100-head.sh 2>/dev/null)
+  && git -C "$REPO" diff --quiet HEAD -- "$c3spec" 2>/dev/null \
+  && [ -z "$(git -C "$REPO" ls-files --others --exclude-standard -- "$c3spec" 2>/dev/null)" ]; then
+  c3c=$(git -C "$REPO" log -1 --format=%H -- "$c3spec" 2>/dev/null)
   if [ -n "$c3c" ] && git -C "$REPO" show "$c3c:bin/fly-pool.sh" > "$T/c3-render" 2>/dev/null; then
     c3src=$T/c3-render; c3at="commit ${c3c:0:12}"
   fi
 fi
-if [ -s "$FRAG/0100-head.sh" ] && head -n "$(wc -l < "$FRAG/0100-head.sh")" "$c3src" | cmp -s - "$FRAG/0100-head.sh"; then
-  ok "C3 0100-head.sh is a byte prefix of bin/fly-pool.sh at $c3at"
-else bad "C3 0100-head.sh is not a byte prefix of bin/fly-pool.sh at $c3at (re-cut it, see README.md)"; fi
+(cd "$FRAG" && LC_ALL=C cat [01][0-9][0-9][0-9]-*.sh) > "$T/c3-head" 2>/dev/null
+if [ -s "$T/c3-head" ] && head -n "$(wc -l < "$T/c3-head")" "$c3src" | cmp -s - "$T/c3-head"; then
+  ok "C3 the head fragments are a byte prefix of bin/fly-pool.sh at $c3at"
+else bad "C3 the head fragments are not a byte prefix of bin/fly-pool.sh at $c3at (re-cut them, see README.md)"; fi
 OUT=$( ( . "$GEN" && fpb_validate "$REPO" ) 2>&1); RC=$?
 [ "$RC" = 0 ] && ok "C3 fpb_validate (sourced) on the real tree is rc 0" || bad "C3 fpb_validate rc=$RC out: $OUT"
 
@@ -245,9 +251,11 @@ cd "$REPO" || exit 1
 SPG="$REPO/bin/state-paths-guard.sh"
 # Find the line by its text, not its number: main moves bin/fly-pool.sh often,
 # and every re-cut shifts the line numbers.
-line=$(grep -m1 -xF 'POOL="$HARNESS/state/fly-pool/$P"; PDIR="$HARNESS/state/pool/$P"' "$FRAG/0100-head.sh")
-case "$line" in *state/pool/*) ok "C9 0100-head.sh holds the state/pool write the guard flags" ;;
-  *) bad "C9 0100-head.sh has no POOL=/PDIR= state/pool line: $line" ;; esac
+c9w='POOL="$HARNESS/state/fly-pool/$P"; PDIR="$HARNESS/state/pool/$P"'
+c9f=$(cd "$FRAG" && grep -l -m1 -xF -- "$c9w" [0-9][0-9][0-9][0-9]-*.sh 2>/dev/null)
+line=$(cd "$FRAG" && grep -h -m1 -xF -- "$c9w" [0-9][0-9][0-9][0-9]-*.sh 2>/dev/null)
+case "$line" in *state/pool/*) ok "C9 $c9f holds the state/pool write the guard flags" ;;
+  *) bad "C9 no real fragment has the POOL=/PDIR= state/pool line: $line" ;; esac
 G="$T/c9"; mkdir -p "$G/bin" "$G/config/zz.d" "$G/config/fly-pool.d" || bad "C9 dirs"
 printf '#!/bin/bash
 %s
@@ -255,11 +263,11 @@ printf '#!/bin/bash
 printf '%s
 ' "$line" > "$G/config/zz.d/0100-x.sh"
 printf '%s
-' "$line" > "$G/config/fly-pool.d/0100-head.sh"
+' "$line" > "$G/config/fly-pool.d/0200-log-and-queue-order.sh"
 spg() { printf '%s
 ' "$@" > "$G/files"; OUT=$(cd "$G" && SPG_FILES="$G/files" "$SPG" 2>&1); RC=$?; }
-spg config/fly-pool.d/0100-head.sh
-[ "$RC" = 0 ] && ok "C9 added config/fly-pool.d/0100-head.sh: guard rc 0" || bad "C9 fragment rc=$RC out: $OUT"
+spg config/fly-pool.d/0200-log-and-queue-order.sh
+[ "$RC" = 0 ] && ok "C9 added config/fly-pool.d/0200-log-and-queue-order.sh: guard rc 0" || bad "C9 fragment rc=$RC out: $OUT"
 OUT=$(cd "$REPO" && printf '%s\n' "$FRAG"/[0-9][0-9][0-9][0-9]-*.sh | sed "s|^$REPO/||" > "$G/real" && SPG_FILES="$G/real" "$SPG" 2>&1); RC=$?
 [ "$RC" = 0 ] && ok "C9 the real fragments: guard rc 0" || bad "C9 real fragments rc=$RC out: $OUT"
 spg bin/zz-new.sh

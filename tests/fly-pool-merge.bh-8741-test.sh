@@ -60,7 +60,7 @@ touch "$MCLOG"
 # afm_rr_run sets the union allowlist before it resolves a path; so does this.
 AFM_RR_GLOBS=$AFM_RR_GLOBS_DEFAULT
 
-NHEAD=$(wc -l < "$FRAG/0100-head.sh")
+NHEAD=$(cd "$FRAG" && LC_ALL=C cat [01][0-9][0-9][0-9]-*.sh | wc -l)
 R=""; WHY=""; RC=""
 g() { git -C "$R" "$@" >/dev/null 2>&1; }
 commit() { g add -A && git -C "$R" -c commit.gpgsign=false commit -q -m "$1" >/dev/null 2>&1; }

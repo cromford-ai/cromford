@@ -27,6 +27,7 @@
   # caller does not run stuck_rekick, which for WAIT_CI is a CI kick that would
   # not move a row GitHub is refusing on identity.
   mc_identity_blocked "$why" && return 1
+  declare -F mc_main_red_parked >/dev/null && mc_main_red_parked "$key" "$st" "$head" && return 1  # BH-11337: a red main parks a held READY row, no page (before the marker: the triple stays unspent)
   mkdir -p "$MC_STUCK_DIR" 2>/dev/null
   mark="$MC_STUCK_DIR/$(mc_handoff_id "$key")_${st}_$(mc_handoff_id "${head:0:12}")"
   waiting=$(mc_stuck_waiting_on "$st" "$why" "$key" "$head")

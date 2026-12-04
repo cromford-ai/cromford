@@ -19,10 +19,35 @@ fragments and the render together.
 
 ## The fragments
 
-`0100-head.sh` is line 1 up to the line before the
-`# <<< pool terminal / spawn cap / hold gate` line. The tail is 21 fine
-fragments, one per top-level unit (BH-8740). Each one starts at its
-`# >>>` marker, or at the `#` block above its function:
+The head is 19 fine fragments (BH-7545), line 1 up to the line before the
+`# <<< pool terminal / spawn cap / hold gate` line. Each one starts at its
+`# >>>` marker, at its heading paragraph, or at the `#` block above its
+function. The "holds" column names code that the fragment name does not say:
+
+| fragment | holds |
+|---|---|
+| `0100-header.sh` | the shebang, the lane header, and the flag, lock and env setup |
+| `0200-log-and-queue-order.sh` | `STAMP()`, `say()`, `POOL=`/`PDIR=`, `job_is_hot()`, `job_is_now()`, `hotfix_first()`, `pool_walk_rotate()` |
+| `0300-lane-failure-and-spawn-hold.sh` | `pool_lane_failure()`, the spawn hold, and `pool_key_live()` |
+| `0400-rows-only-queue.sh` | the rows-only queue (BH-1026.3): `pool_unclaim()` |
+| `0500-machines-rows.sh` | the first `# >>> machines rows (BH-1035)` block, and `fp_mc_lib_load()` |
+| `0600-gh-default-auth.sh` | both `# >>> gh default auth` blocks, the `# >>> issue record (BH-11117)` block (`pool_hold_check_issue()`, `pool_rearm_gh()`), the `pool-sync-streak.sh` source line, `gh_rotate_armed()` |
+| `0700-builders-app-profile.sh` | the builders App profile (BH-1578) |
+| `0800-pr-verify-rest.sh` | the PR verify REST block (BH-709) |
+| `0900-terminal-and-pr-reads.sh` | `pool_rest_read()` up to the open-PR reads, with `pool_open_list_load()` and `pool_pr_other_for_key()` (BH-10730) |
+| `1000-hold-check.sh` | `pool_hold_check()`, `pool_hold_read()` |
+| `1100-pr-bulk-read.sh` | the per-tick open-PR read: `pool_pr_bulk_read()`, `pool_pr_bulk_prime()` |
+| `1200-hold-cache.sh` | the hold cache (BH-6549), `pool_newest_rearm_at()` and the `POOL_REARM_RE` knobs |
+| `1300-spawn-cap.sh` | the per-project spawn cap (BH-7190): `pool_spawn_cap_*()` |
+| `1400-terminal-check.sh` | `pool_terminal_rearm_row()`, `pool_terminal_check()`, and the doc block of `pool_pr_comment_once()` |
+| `1500-hold-markers.sh` | the held-skip markers (BH-1461): `pool_hold_marker_path()` to `pool_hold_comment_once()` |
+| `1600-terminal-skip-noted.sh` | the terminal skip note (BH-5006), `pool_pr_comment_once()`, `pool_gates_applicable()` |
+| `1700-after-release.sh` | the after-release gate (BH-5967): `pool_after_*()`, `pool_cheap_list()` |
+| `1800-sibling-stack.sh` | the one-line doc of `pool_spawn_decision()`, then `pool_sibling_stack()` |
+| `1900-spawn-decision.sh` | `pool_spawn_decision()` |
+
+The tail is 21 fine fragments, one per top-level unit (BH-8740). Each one
+starts at its `# >>>` marker, or at the `#` block above its function:
 
 | fragment | holds |
 |---|---|

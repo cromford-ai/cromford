@@ -1,7 +1,7 @@
 #!/bin/bash
 # tests/fly-pool-cut-tail.bh-8740-test.sh — BH-8740 (BH-7454 slice C1 plus the
-# fine tail cut): config/fly-pool.d/ holds 0100-head.sh and the fine tail
-# fragments, and their render is bin/fly-pool.sh byte for byte.
+# fine tail cut): config/fly-pool.d/ holds the fine head fragments (BH-7545)
+# and the fine tail fragments, and their render is bin/fly-pool.sh byte for byte.
 #
 # BH-10491: the fragment set is read from the folder
 # (config/fly-pool.d/[0-9][0-9][0-9][0-9]-*.sh under LC_ALL=C, the order rule of
@@ -14,7 +14,8 @@
 #   K3 ^QROW(), ^next_job_or_destroy() and ^spawn_one() are each defined in one
 #      fragment only, the one named for it
 #   K4 3900-spawn-loop.sh holds the last line of bin/fly-pool.sh and starts at
-#      the SECOND "# >>> machines rows (BH-1035)"; 0100-head.sh holds the first
+#      the SECOND "# >>> machines rows (BH-1035)"; exactly one real [01]NNN
+#      head fragment holds the first
 #   K5 each "# >>> <section>" anchor is line 1 of its fragment; each function
 #      fragment starts at the "#" block above its definition (or at the
 #      definition when a blank line is above it)
@@ -71,8 +72,9 @@ MR='# >>> machines rows (BH-1035)'
 [ "$(tail -n1 "$SRC")" = "$(tail -n1 "$REPO/config/fly-pool.d/3900-spawn-loop.sh")" ] \
   && ok "K4 3900-spawn-loop.sh holds the last line of bin/fly-pool.sh" || bad "K4 last lines differ"
 [ "$(head -n1 "$REPO/config/fly-pool.d/3900-spawn-loop.sh")" = "$MR" ] \
-  && [ "$(grep -cxF -- "$MR" "$SRC")" = 2 ] && grep -qxF -- "$MR" "$FRAG/0100-head.sh" \
-  && ok "K4 3900-spawn-loop.sh starts at the second '$MR'; 0100-head.sh holds the first" \
+  && [ "$(grep -cxF -- "$MR" "$SRC")" = 2 ] && K4H=$(cd "$FRAG" && grep -lxF -- "$MR" [01][0-9][0-9][0-9]-*.sh 2>/dev/null) \
+  && [ -n "$K4H" ] && [ "$(wc -l <<<"$K4H")" = 1 ] \
+  && ok "K4 3900-spawn-loop.sh starts at the second '$MR'; $K4H, the one head fragment that holds it, holds the first" \
   || bad "K4 '$MR' split is wrong (3900 line 1: $(head -n1 "$REPO/config/fly-pool.d/3900-spawn-loop.sh"))"
 
 # K5 — <fragment> <exact line 1>
