@@ -1,0 +1,9 @@
+{
+  "env": "GH_SOURCE_ISSUES",
+  "read_in": "bin/lib/unblock/collectors/review.sh",
+  "type": "string",
+  "default": "shadow",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-11177 (rest of BH-10199): settings row lane.unblock.gh_source_issues. Where the unblock review collector reads a lead-BLOCK PR's comments (R4, the findings-comment test fc, one page of 100): _ucr_cm_gh on irr_list_comments (bin/lib/issue-record-list.sh). off = GitHub only (gh_rest_issue_comments, one page, the same request shadow makes); shadow (default) = the issue record and GitHub, the lane acts on GitHub, logs one IRR_COMPARE line per compare and one PRR_SHADOW line (key <repo>#<n>@comments:100) in logs/prr-shadow.log when they differ, and writes GitHub's answer back into the record; record = the issue record, 0 GitHub calls on a hit, and a miss reads GitHub, logs PRR_MISS and writes the answer back. Any other value is shadow plus one PRR_STEP line. The lane's GH_SOURCE step off (row lane.unblock.gh_source) makes this off too. The read stays inside the answer cache (ubp_cached). Move to record only after a 48-hour shadow count: grep -c 'IRR_COMPARE lane=unblock .* same=1' and grep -c 'PRR_SHADOW lane=unblock key=.*@comments' in logs/prr-shadow.log (docs/verification-map/entries/BH-11177.md)."
+}

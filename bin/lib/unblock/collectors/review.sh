@@ -57,7 +57,9 @@
 # record the PR record answers them. The reviews and comments reads of R4 and
 # R5 go through ubp_cached: in step record a PR with the same head and no `pr`
 # wake since its last read is served from state/unblock-prr/, 0 GitHub calls.
-# Steps off and shadow read GitHub as before.
+# Steps off and shadow read GitHub as before. Inside that cache, the comments
+# read of R4 goes through the issue record (_ucr_cm_gh, BH-11177) at the step
+# GH_SOURCE_ISSUES (row lane.unblock.gh_source_issues, default shadow).
 #
 # THE CHANGE GATE (BH-10197, bin/lib/unblock/change-gate.sh, site review). One
 # check per tick runs beside R3. In step record a PR that is not due takes the
@@ -122,6 +124,43 @@ _ucr_gh() {
   [ "$rc" = 0 ] && jq -e . "$2" >/dev/null 2>&1
 }
 
+# _ucr_irr_load: the comment list through the issue record (BH-11177), loaded
+# once after _ucr_load (gh_rest is defined, so gh-rest-list.sh sources no
+# transport of its own). No lib: _ucr_cm_gh reads GitHub as before.
+_ucr_irr_load() {
+  # shellcheck source=bin/lib/gh-rest-list.sh
+  declare -F gh_rest_issue_comments >/dev/null || . "$_UCR_DIR/../../gh-rest-list.sh" 2>/dev/null || true
+  # shellcheck source=bin/lib/issue-record-list.sh
+  declare -F irr_list_comments >/dev/null || . "$_UCR_DIR/../../issue-record-list.sh" 2>/dev/null || true
+}
+
+# _ucr_cm_gh <tmp> <out-file> <slug> <pr>: the PR's comments for R4 (the fc
+# test), at most 100 (one page, as before). rc 0 = a JSON array in <out-file>.
+# The step is the knob GH_SOURCE_ISSUES (row lane.unblock.gh_source_issues;
+# empty = shadow, the code fallback): off, or the lane's step off (ubp_step)
+# = gh_rest_issue_comments alone, the same GitHub read shadow makes; shadow =
+# irr_list_comments for lane unblock, GitHub decides and the record gets the
+# compare line; record = the record, 0 GitHub calls on a hit. Read only
+# (IRR_READ_ONLY=1, JOBS_ALERT=0): no sync claim and no write-back, so the
+# collector still makes no worker write but the change gate's commit. No lib
+# = the old one-page read. calls.rest gets `r` when GitHub answered
+# (PRR_SOURCE github); calls.worker keeps counting the collector's own reads.
+_ucr_cm_gh() {
+  local st="${GH_SOURCE_ISSUES:-shadow}" rc=0
+  if ! declare -F irr_list_comments >/dev/null || ! declare -F gh_rest_issue_comments >/dev/null \
+     || ! declare -F ubp_step >/dev/null; then
+    _ucr_gh "$1" "$2" "repos/$3/issues/$4/comments?per_page=100"; return $?
+  fi
+  PRR_SOURCE=github
+  if [ "$st" = off ] || [ "$(ubp_step)" = off ]; then
+    gh_rest_issue_comments "$3" "$4" 100 > "$2" 2>/dev/null || rc=$?
+  else
+    IRR_READ_ONLY=1 JOBS_ALERT=0 IRR_LANE=unblock IRR_STEP="$st" irr_list_comments "$3" "$4" 100 > "$2" 2>/dev/null || rc=$?
+  fi
+  [ "${PRR_SOURCE:-github}" = record ] || echo r >> "$1/calls.rest"
+  [ "$rc" = 0 ] && jq -e 'type == "array"' "$2" >/dev/null 2>&1
+}
+
 # The GitHub side of R1 and R2 (prr_read's github-fn): <out-file> <slug>.
 _ucr_open_gh() { _ucr_gh "$_UCR_TMP" "$1" "repos/$2/pulls?state=open&per_page=100"; }
 _ucr_cr_gh() { _ucr_gh "$_UCR_TMP" "$1" "search/issues?q=repo:$2+is:pr+is:open+review:changes_requested&per_page=100"; }
@@ -166,6 +205,7 @@ unblock_collect_review() {
     || { echo "usage: review.sh --project <p> --repo <owner/name>" >&2; return 2; }
   command -v jq >/dev/null 2>&1 || { echo "review.sh: jq is required" >&2; return 2; }
   _ucr_load || { echo "review.sh: bin/lib/gh-rest.sh, bin/jobs-client.sh or bin/lib/br/record.sh did not load" >&2; return 2; }
+  _ucr_irr_load
 
   local prmax="${UNBLOCK_REVIEW_PR_MAX:-100}" par="${UNBLOCK_REVIEW_PAR:-6}" stale="${UNBLOCK_LEAD_STALE_S:-900}"
   local now="${UNBLOCK_NOW:-}" logins="${UNBLOCK_CR_DISMISS_LOGINS:-}"
@@ -250,7 +290,7 @@ unblock_collect_review() {
         [ -f "$tmp/rv-$pr.ok" ] || { UBP_FRESH=$nc ubp_cached "$slug" "$pr" "$head" reviews "$tmp/rv-$pr.json" \
           _ucr_gh "$tmp" "$tmp/rv-$pr.json" "repos/$slug/pulls/$pr/reviews?per_page=100" && echo 0 > "$tmp/rv-$pr.ok" && : > "$tmp/rv-$pr.fresh"; }
         [ -f "$tmp/fc-$pr" ] || { UBP_FRESH=$nc ubp_cached "$slug" "$pr" "$head" comments "$tmp/cm-$pr.json" \
-          _ucr_gh "$tmp" "$tmp/cm-$pr.json" "repos/$slug/issues/$pr/comments?per_page=100" && echo 0 > "$tmp/cm-$pr.ok"; }; } &
+          _ucr_cm_gh "$tmp" "$tmp/cm-$pr.json" "$slug" "$pr" && echo 0 > "$tmp/cm-$pr.ok"; }; } &
     elif [[ $sv == MERGE* ]] && [ -n "$crset" ] && jq -e --argjson n "$pr" 'index($n) != null' <<<"$crset" >/dev/null; then
       ubg_skip "$g" "$pr" rv
       v=$(ubg_stored "$g" "$pr" rv) && { printf '%s\n' "$v" > "$tmp/rv-$pr.json"; echo 0 > "$tmp/rv-$pr.ok"; }

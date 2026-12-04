@@ -19,12 +19,19 @@
 #         shadow: issue_record_sync first, then prr_read <lane>
 #               "<repo>#<n>@comments:<max>": GitHub decides, one PRR_SHADOW
 #               line when the record differs, and a miss or a difference
-#               writes GitHub's answer back.
+#               writes GitHub's answer back. Each compare (a record hit and
+#               a GitHub answer) also logs one line in logs/prr-shadow.log:
+#               `IRR_COMPARE lane=<l> key=<lower-repo>#<n>@comments:<max> same=<1|0>`.
 #         record: the record decides (0 GitHub calls on a hit); a miss reads
 #               GitHub, logs PRR_MISS and writes the answer back.
 #       The record answer is its comments, oldest first, cut to max, in the
 #       REST fields the readers use: id, body, created_at, updated_at,
 #       user.login, user.type.
+#
+# READ ONLY (BH-11177). With IRR_READ_ONLY=1 the read makes no jobs write: no
+# issue_record_sync claim and no write-back, in every step. A lane whose
+# contract is "no worker write" (the unblock review collector) sets it; the
+# compare lines and the record answer are the same.
 #
 # A GITHUB ANSWER AT THE CAP IS NOT THE THREAD. gh_rest_issue_comments stops
 # at max, and a full write marks every comment that is not in the list as
@@ -67,6 +74,7 @@ irr_clist_norm() {
 # <out> <github-rc> <why> <owner/repo> <n> <max> <markdir>
 irr_clist_note() {
   local len f
+  [ "${IRR_READ_ONLY:-}" = 1 ] && return 0
   [ "${2:-}" = 0 ] && command -v irr_comments_note >/dev/null 2>&1 || return 0
   len=$(jq 'if type == "array" then length else -1 end' "${1:-}" 2>/dev/null) || return 0
   [[ "$len" =~ ^[0-9]+$ ]] && [ "$len" -lt "${6:-200}" ] || return 0
@@ -86,13 +94,18 @@ irr_list_comments() {
   fi
   md=$(mktemp -d "${TMPDIR:-/tmp}/irr-clist.XXXXXX") || { gh_rest_issue_comments "$repo" "$n" "$max"; return $?; }
   out="$md/out"
-  issue_record_sync "$repo" >/dev/null 2>&1 || true
+  [ "${IRR_READ_ONLY:-}" = 1 ] || issue_record_sync "$repo" >/dev/null 2>&1 || true
   GH_SOURCE="$step" GH_SOURCE_LANE="$lane" \
     prr_read "$lane" "$(_irr_lower "$repo")#$n@comments:$max" "$out" irr_clist_record irr_clist_github irr_clist_norm "$repo" "$n" "$max" "$md"
   rc=$?
   # Shadow: write GitHub's answer back when the record missed or differs.
+  # Each compare (a record hit and a GitHub answer) logs one IRR_COMPARE line,
+  # so a shadow count has its denominator (BH-11177).
   if [ "$step" = shadow ] && [ "$rc" = 0 ]; then
     nr=$(cat "$md/norm" 2>/dev/null); ng=$(irr_clist_norm "$out")
+    if [ -n "$nr" ] && [ -n "$ng" ] && command -v _prr_shadow_log >/dev/null 2>&1; then
+      _prr_shadow_log "IRR_COMPARE lane=$lane key=$(_irr_lower "$repo")#$n@comments:$max same=$([ "$nr" = "$ng" ] && echo 1 || echo 0)"
+    fi
     [ -n "$nr" ] && [ "$nr" = "$ng" ] || irr_clist_note "$out" 0 shadow "$repo" "$n" "$max" "$md"
   fi
   [ "$rc" = 0 ] && cat "$out"

@@ -1,0 +1,6 @@
+# BH-11177 (rest of BH-10199): the PR record sweep's comment-count compare.
+# Written by bin/prr-sweep.sh (its `comments` step, one POST per 500 open PRs
+# of a repo): each item runs the webhook's count check on the issue record
+# (COUNT_STALE_SQL) and marks a record with a different stored count stale.
+# Bearer-gated.
+POST /api/issue-record-counts

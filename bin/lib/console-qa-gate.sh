@@ -47,9 +47,23 @@ _CQG_LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
 
 # cqg_comments <repo> <pr> <out> — every page of the PR's issue comments as ONE
 # array in <out>. rc 0 = a whole read; anything else = not a whole read.
+#
+# BH-11177: in the lead-review lane (lr_issue_comments defined, its libs.d
+# fragment) the list comes through the issue record, capped at step shadow:
+# the record stores no author_association or html_url, so GitHub always
+# decides here; the record gets the compare line and the write-back. An
+# answer of 1000 items is the pager's 10-page stop (bin/lib/gh-rest-list.sh),
+# not a whole list: the old page loop below reads it again.
 cqg_comments() {
-  local repo="$1" pr="$2" out="$3" p=1 rc tmp
+  local repo="$1" pr="$2" out="$3" p=1 rc tmp n
   declare -F gh_rest >/dev/null || return 75
+  if declare -F lr_issue_comments >/dev/null 2>&1; then
+    rc=0; lr_issue_comments "$repo" "$pr" 1000 shadow > "$out" 2>/dev/null || rc=$?
+    if [ "$rc" != 0 ]; then echo '[]' > "$out"; return "$rc"; fi
+    n=$(jq 'if type == "array" then length else -1 end' "$out" 2>/dev/null) || n=-1
+    [[ "$n" =~ ^[0-9]+$ ]] || { echo '[]' > "$out"; return 75; }
+    [ "$n" -lt 1000 ] && return 0
+  fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/cqg-c.XXXXXX") || return 75
   echo '[]' > "$out"
   while :; do

@@ -216,6 +216,15 @@ lp_evidence() {
   # gh_rest runs as a plain command into a file: GH_REST_STATUS is set in the
   # calling shell, and a $( ) subshell would lose it (tests/gh-rest-no-subshell-lint.sh).
   tf=$(mktemp "${TMPDIR:-/tmp}/lp-evidence.XXXXXX") || { echo "(no live-probe evidence: no temp file)"; return 0; }
+  # BH-11177: in the lead-review lane the list comes through the issue record
+  # (lr_issue_comments, its libs.d fragment; step GH_SOURCE_ISSUES). 500 is
+  # the old cap of 5 pages. The record keeps user.login, so the App's own
+  # comments still match; it does not keep performed_via_github_app.
+  if declare -F lr_issue_comments >/dev/null 2>&1; then
+    lr_issue_comments "$slug" "$n" 500 > "$tf" 2>/dev/null && jq -e 'type == "array"' "$tf" >/dev/null 2>&1 \
+      || { rm -f "$tf"; echo "(no live-probe evidence: the PR comments could not be read, HTTP ${GH_REST_STATUS:-000})"; return 0; }
+    all=$(jq -c . "$tf"); page=6
+  fi
   while [ "$page" -le 5 ]; do
     gh_rest GET "repos/$slug/issues/$n/comments?per_page=100&page=$page" > "$tf" 2>/dev/null \
       && raw=$(cat "$tf") && jq -e 'type == "array"' <<<"$raw" >/dev/null 2>&1 \

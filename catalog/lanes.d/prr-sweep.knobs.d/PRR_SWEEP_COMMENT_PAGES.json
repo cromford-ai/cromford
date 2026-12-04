@@ -1,0 +1,12 @@
+{
+  "env": "PRR_SWEEP_COMMENT_PAGES",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 10,
+  "unit": "pages",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/prr-sweep.sh",
+  "note": "BH-11177 (rest of BH-10199): the most pages (100 open issues and PRs each) of issues?state=open one sweep of a repo reads for the comment-count compare (the `comments` step of sweep_repo). The PR items go to POST /api/issue-record-counts, 100 per POST: an issue record whose stored comment count differs from GitHub's is marked stale, so the next read repairs a lost comment webhook. 0 = off (no read, no POST). A list longer than the pages compares only the PRs it read. One PRR_SWEEP_COMMENTS line per repo sweep in logs/prr-sweep.log."
+}

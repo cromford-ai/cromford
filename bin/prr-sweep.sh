@@ -44,10 +44,17 @@
 #            uncut list. It renews the list sync stamp of the repo. The same
 #            list goes to pr_record_default_branch_note (the default-branch
 #            and cross-repo memos of BH-9938 C1).
+#   comments (BH-11177) at most PRR_SWEEP_COMMENT_PAGES pages of
+#            issues?state=open (PRs carry GitHub's `comments` count). The PR
+#            items go to POST /api/issue-record-counts, 100 a POST: an issue
+#            record whose stored comment count differs is marked stale, so
+#            its next read repairs a lost comment webhook. A backstop: no
+#            ledger row, no effect on the sweep's result or the raise.
 # The gone reads and the status reads together are at most
 # PRR_SWEEP_PR_READS_MAX for a repo in one sweep. 50 open PRs with no change
-# cost 5 GitHub calls: 1 list, 1 runs page, 2 rotation reads, and 1 rate_limit
-# read when the budget memo of bin/lib/gh-budget.sh is cold.
+# cost 6 GitHub calls: 1 list, 1 runs page, 2 rotation reads, 1 open issue
+# page (the comments step), and 1 rate_limit read when the budget memo of
+# bin/lib/gh-budget.sh is cold.
 #
 # NEWER ONLY. Every write carries the sweep start as its time. The worker
 # replaces a field only when its stored time is not newer, and answers which
@@ -95,6 +102,8 @@
 #   alert), PRR_SWEEP_PR_READS_MAX 10, PRR_SWEEP_STATUS_ROTATE 2,
 #   PRR_SWEEP_RUNS_PAGES 3 (0 = no checks compare), PRR_SWEEP_LIST_SLACK_S 300,
 #   PRR_SWEEP_QUIET_DAYS 7, PRR_SWEEP_RAISE_FACTOR 2 (1 = no raise).
+#   PRR_SWEEP_COMMENT_PAGES 3 (0 = no comment-count compare; its own file
+#   catalog/lanes.d/prr-sweep.knobs.d/PRR_SWEEP_COMMENT_PAGES.json).
 #   PRR_SWEEP_NOW (epoch) is the test clock.
 #
 # LOGS. logs/prr-shadow.log:
@@ -104,6 +113,7 @@
 #   <UTC> PRR_SWEEP_RAISE lane=<l> key=<k> from=<a> to=<b>
 # logs/prr-sweep.log: one line per swept repo,
 #   <repo> open=<n> fixes=<n> stale=<n> gh_calls=<n> pr_reads=<n> sync=<ok|failed|skipped>
+#   PRR_SWEEP_COMMENTS repo=<r> sent=<n> stale=<n> pages=<n>   (the comments step, when it answered)
 # Hub only. Kill switch: flags/lane-off-prr-sweep (bin/harness-ctl.sh off prr-sweep).
 # Doc: docs/notes/2026-11-26-BH-9939-prr-sweep.md; docs/EVENTS.md section 8.3.
 #
@@ -150,6 +160,8 @@ ALERT_24H=$(knob PRR_SWEEP_FIX_ALERT_24H 20 0 100000)
 PR_READS_MAX=$(knob PRR_SWEEP_PR_READS_MAX 10 0 1000)
 STATUS_ROTATE=$(knob PRR_SWEEP_STATUS_ROTATE 2 0 1000)
 RUNS_PAGES=$(knob PRR_SWEEP_RUNS_PAGES 3 0 10)
+# catalog/lanes.d/prr-sweep.knobs.d/PRR_SWEEP_COMMENT_PAGES.json (BH-11177).
+COMMENT_PAGES=$(knob PRR_SWEEP_COMMENT_PAGES 3 0 10)
 LIST_SLACK_S=$(knob PRR_SWEEP_LIST_SLACK_S 300 0 3600)
 QUIET_DAYS=$(knob PRR_SWEEP_QUIET_DAYS 7 1 90)
 RAISE_FACTOR=$(knob PRR_SWEEP_RAISE_FACTOR 2 1 10)
@@ -352,6 +364,45 @@ put_fix() {
   return 0
 }
 
+# sweep_comments <owner/repo> <lower-repo> — the comment-count compare
+# (BH-11177). At most PRR_SWEEP_COMMENT_PAGES pages of issues?state=open (PRs
+# carry `comments`); the PR items go to POST /api/issue-record-counts, 100 a
+# POST (one page; under the worker's issue_records.items_max). A record whose
+# stored count differs is marked stale there, and its next read repairs it.
+# A backstop: it never changes the sweep's rc, PARTIAL, FIXES or the ledger.
+# An unreadable page or a failed POST is one log line; a cut list compares
+# only the PRs it read. GH_CALLS grows by the pages read.
+sweep_comments() {
+  local repo="$1" lr="$2" p=0 i=0 n ans sent=0 stale=0 rc=0 max
+  [ "$COMMENT_PAGES" -gt 0 ] || return 0
+  max=$((COMMENT_PAGES * 100))
+  # The pager (bin/lib/gh-rest-list.sh), never a direct list call: the filter
+  # keeps one row per raw item, so `max` stops it at the knob's page count
+  # exactly. The PR rows are picked after the read, not inside the pager (a
+  # select there would read past the knob on a repo with many plain issues).
+  GH_REASON=backstop _gh_rest_list "$repo" issues "$max" '{number, comments, updated_at, pr: (.pull_request != null)}' -f state=open > "$W/cm.all" 2>/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    # The page that failed is not knowable from the pager; count 1.
+    GH_CALLS=$((GH_CALLS + 1))
+    log "$lr: the open issue list is unreadable (rc $rc, ${GH_REST_REASON:-}); comment counts not compared"; return 0
+  fi
+  n=$(jq 'length' "$W/cm.all" 2>/dev/null) || n=
+  case "$n" in ''|*[!0-9]*) GH_CALLS=$((GH_CALLS + 1)); log "$lr: the open issue list is not a list; comment counts not compared"; return 0 ;; esac
+  if [ "$n" -ge "$max" ]; then p=$COMMENT_PAGES; else p=$((n / 100 + 1)); fi
+  GH_CALLS=$((GH_CALLS + p))
+  jq -c '[.[] | select(.pr) | {number, comments, updated_at}]' "$W/cm.all" > "$W/cm.json" 2>/dev/null \
+    || { log "$lr: the open issue list did not parse; comment counts not compared"; return 0; }
+  n=$(jq 'length' "$W/cm.json")
+  while [ "$i" -lt "$n" ]; do
+    ans=$(_jobs_req POST /api/issue-record-counts "$(jq -c --arg r "$lr" --argjson i "$i" '{repo: $r, items: .[$i:$i + 100]}' "$W/cm.json")" 2>/dev/null) \
+      && jq -e '(.sent | type) == "number" and (.stale | type) == "array"' <<<"$ans" >/dev/null 2>&1 \
+      || { log "$lr: POST /api/issue-record-counts failed; comment counts not compared"; return 0; }
+    sent=$((sent + $(jq '.sent' <<<"$ans"))); stale=$((stale + $(jq '.stale | length' <<<"$ans")))
+    i=$((i + 100))
+  done
+  log "PRR_SWEEP_COMMENTS repo=$lr sent=$sent stale=$stale pages=$p"
+}
+
 # sweep_repo <owner/repo> <last-sweep epoch or 0> — rc 0 when the sweep compared
 # everything; rc 2 when a compare or a write failed (PARTIAL=1), which renews the
 # interval stamp but is not a completed sweep, so it never counts toward a raise;
@@ -489,6 +540,7 @@ sweep_repo() {
     # the cross-repo memo, which pr_record_open_rest needs to serve the list.
     command -v pr_record_default_branch_note >/dev/null 2>&1 && pr_record_default_branch_note "$repo" "$W/gh.json" full
   fi
+  sweep_comments "$repo" "$lr"
   log "$lr open=$(jq 'length' "$W/gh.json") fixes=$FIXES stale=$STALE gh_calls=$GH_CALLS pr_reads=$PR_READS sync=$sync partial=$PARTIAL"
 
   # The 24-hour limit: one alert while a repo is above it.

@@ -276,6 +276,7 @@ worker/jobs/test/fleet-first-run.bh-7939.test.js:generic-api-key:18
 worker/jobs/test/human-verdict-auth-daily.bh-10595.test.js:generic-api-key:20
 worker/jobs/test/ironlaw-accept-indexes.bh-4157.test.js:generic-api-key:13
 worker/jobs/test/ironlaw-accept.bh-4157.test.js:generic-api-key:25
+worker/jobs/test/issue-record-counts.bh-11177.test.js:generic-api-key:25
 worker/jobs/test/issue-records-edit-stale.bh-11129.test.js:generic-api-key:23
 worker/jobs/test/issue-records.bh-10199.test.js:generic-api-key:43
 worker/jobs/test/landing-decisions-cursor.bh-6748.test.js:generic-api-key:17

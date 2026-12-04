@@ -293,7 +293,8 @@ eq "G8 then it is quiet" "$(prcalls)" 0
 # ═════ G9: a missing field is read alone ══════════════════════════════════════
 jq 'map(if .n == 35 then .verdict = "BLOCK" | .cr = false else . end)' "$FXT/prs.json" > "$T/prs.tmp" && cp "$T/prs.tmp" "$FXT/prs.json"
 tick 1000 1000 GH_SOURCE=record
-eq "G9 only the missing comments read of #35 runs" "$(grep -E "$PRCALL" "$FXT/gh-calls.txt" | sed 's/?.*//')" "GET repos/$SLUG/issues/35/comments"
+# BH-11177: the comments read goes through gh_rest_issue_comments (query as -F args).
+eq "G9 only the missing comments read of #35 runs" "$(grep -E "$PRCALL" "$FXT/gh-calls.txt" | sed -E 's/\?.*//; s/ -F .*//')" "GET repos/$SLUG/issues/35/comments"
 eq "G9 #35 is a lead BLOCK record now" "$(jq -c 'select(.pr == 35) | [.kind, .cr_on_head, .findings_comment_on_head]' "$FXT/records.jsonl")" '["lead-block-unrouted",false,false]'
 eq "G9 the row keeps rv and adds fc" "$(jq -c '."review:35".fields | keys' "$FXG_DIR/rows.json")" '["fc","rv"]'
 # G9b a due PR stores only its fresh fields: a head change drops the old ones

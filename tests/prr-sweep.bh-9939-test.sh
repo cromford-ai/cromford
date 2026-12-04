@@ -186,6 +186,9 @@ cnt() { if [ -r "$2" ]; then grep -c -- "$1" "$2" || true; else echo 0; fi; }
 ghn()   { cnt '^api -i -X GET ' "$T/gh-calls.txt"; }
 # Every gh invocation that goes to the network. `gh auth token` reads the local credential store.
 ghnet() { cnt '^api ' "$T/gh-calls.txt"; }
+# BH-11177: the comments step reads open issue pages (issues?state=open). The
+# bounds below count the PR-record reads without them; ghiss pins that step.
+ghiss() { cnt '^api -i -X GET repos/[^ ]*/issues -f state=open ' "$T/gh-calls.txt"; }
 ghall() { cnt . "$T/gh-calls.txt"; }
 fixes() { cnt 'PRR_SWEEP_FIX ' "$S/logs/prr-shadow.log"; }
 ledger() { cnt . "$S/state/prr-sweep/fixes.tsv"; }
@@ -207,9 +210,10 @@ NOW=$((NOW0 + 3600)); sweep -- project "$PROJ"
 fresh; seed a2 50
 sweep -- project "$PROJ"
 # The count is every network call, the rate_limit read of a cold budget memo included.
-A2_CALLS=$(ghnet)
+A2_CALLS=$(( $(ghnet) - $(ghiss) ))
 [ "$A2_CALLS" -ge 1 ] && [ "$A2_CALLS" -le 5 ] && ok || bad "A2 50 PRs with no change: 1..5 GitHub calls, got $A2_CALLS: $(cat "$T/gh-calls.txt")"
-echo "A2 measured: $A2_CALLS GitHub calls for 50 open PRs with no change ($(ghn) REST reads + $(cnt '^api rate_limit' "$T/gh-calls.txt") rate_limit); not network: $(grep -v '^api ' "$T/gh-calls.txt" | sort | uniq -c | tr -s ' \n' ' ')"
+[ "$(ghiss)" = 1 ] && ok || bad "A2 the comments step reads 1 open issue page, got $(ghiss)"
+echo "A2 measured: $A2_CALLS GitHub calls for 50 open PRs with no change, plus $(ghiss) open issue page of the comments step ($(ghn) REST reads + $(cnt '^api rate_limit' "$T/gh-calls.txt") rate_limit); not network: $(grep -v '^api ' "$T/gh-calls.txt" | sort | uniq -c | tr -s ' \n' ' ')"
 [ "$(fixes)" = 0 ] && [ "$(ledger)" = 0 ] && ok || bad "A2 no change makes 0 fixes: $(cat "$S/logs/prr-shadow.log")"
 [ "$(grep -c 'commits/.*/status' "$T/gh-calls.txt")" = 2 ] && ok || bad "A2 the status rotation reads 2 PRs: $(grep -c 'commits/.*/status' "$T/gh-calls.txt")"
 [ "$(recq a2 '.sync')" = "\"$(iso "$NOW0")\"" ] && ok || bad "A8 the sweep writes the sync stamp at its start time: $(recq a2 '.sync')"
@@ -223,7 +227,8 @@ NOW=$((NOW0 + 600)); sweep -- project "$PROJ"
 [ "$(ghall)" = 0 ] && ok || bad "A8 a repo that is not due makes 0 GitHub calls, got $(ghall)"
 [ "$(cnt . "$S/state/prr-sweep/sweeps.tsv")" = 1 ] && ok || bad "A8 a run that is not due adds no sweep row"
 NOW=$((NOW0 + 3600)); sweep -- project "$PROJ"
-[ "$(ghnet)" -le 5 ] && [ "$(ghnet)" -ge 1 ] && ok || bad "A8 the next due sweep: 1..5 calls, got $(ghnet)"
+[ "$(( $(ghnet) - $(ghiss) ))" -le 5 ] && [ "$(( $(ghnet) - $(ghiss) ))" -ge 1 ] && [ "$(ghiss)" = 1 ] && ok \
+  || bad "A8 the next due sweep: 1..5 calls and 1 open issue page, got $(ghnet) with $(ghiss) issue pages"
 [ "$(grep 'commits/.*/status' "$T/gh-calls.txt" | sort)" != "$FIRST" ] && ok || bad "A2 the rotation must move to other PRs in the next sweep"
 [ "$(recq a2 '.sync')" = "\"$(iso "$NOW")\"" ] && ok || bad "A8 the second sweep renews the stamp: $(recq a2 '.sync')"
 
@@ -262,7 +267,7 @@ grep -q "commits/$(sha 7)/status" "$T/gh-calls.txt" && ok || bad "A4 a PR with a
 [ "$(fixes)" = 1 ] && grep -q 'PRR_SWEEP_FIX repo=o/a4 n=7 field=statuses' "$S/logs/prr-shadow.log" && ok || bad "A4 1 statuses fix for PR 7: $(cat "$S/logs/prr-shadow.log") / $(head -5 "$T/err")"
 [ "$(recq a4 '.rows["7"].statuses["lead-verdict"] | [.state, .description, .sha]')" = "[\"success\",\"MERGE\",\"$(sha 7)\"]" ] && ok \
   || bad "A4 the record holds GitHub's status on the head: $(recq a4 '.rows["7"].statuses')"
-[ "$(ghn)" -le 5 ] && ok || bad "A4 1 list + 1 runs + 1 pending + 2 rotation = 5 REST reads at most, got $(ghn)"
+[ "$(( $(ghn) - $(ghiss) ))" -le 5 ] && [ "$(ghiss)" = 1 ] && ok || bad "A4 1 list + 1 runs + 1 pending + 2 rotation = 5 REST reads at most, plus 1 open issue page, got $(ghn) with $(ghiss) issue pages"
 
 # ---- A5: a lost labeled webhook ---------------------------------------------------------
 fresh; seed a5 3
