@@ -399,6 +399,62 @@ PY2
 Nothing in this block pages. The route decision on the share (10% or more adds
 a subagent model route) is a later slice of BH-10209.
 
+## Terms block (BH-11369)
+
+`fleet.terms` in `state/dora/<date>.json`, one fleet line and at most
+`DORA_TERMS_MAX_ROWS` project lines in the message:
+
+```
+terms alpha 7d (prior 7d): merged 12 (9), jobs/PR 3.10 (4.20), calls/job 14.0 (12.1), tok/call in 2.1k out 8.0k cr 310k cw 41k (in 1.9k out 7.5k cr 290k cw 40k), $/PR $41.20 ($52.00), $/PR @2026-11-16 $38.10 ($50.30) [src fleet-cost.csv+merge-conductor.log+price_audit]
+```
+
+What it is: the cost of a merged PR split into its terms, this week against
+the week before (the figure in brackets). Two windows of `DORA_TERMS_DAYS`
+days (default 7): `cur` = [now - 7d, now], `prior` = [now - 14d, now - 7d).
+They do not follow `--window`. The counting is `bin/dora_terms.py`.
+
+```
+USD per PR = jobs per PR * calls per job * tokens per call * USD per token
+```
+
+Sources:
+
+* `state/cost/fleet-cost.csv`, read by header name (`ts`, `project`, `model`,
+  `input_toks`, `output_toks`, `cache_read`, `cache_write`, `cost_usd`,
+  `job_id`). `calls` = every row of the project in the window. `jobs` =
+  DISTINCT `job_id`; `""` and `-` are not a job id. Tokens are the four sums.
+  `usd` = sum of `cost_usd`; an empty `cost_usd` adds $0 and counts in
+  `unpriced_rows`.
+* `logs/merge-conductor.log`: DISTINCT `<repo>#<pr>` of the `MERGED` lines,
+  repo to project by `fleet.conf`. A window that starts before the first
+  stamped line of the log has `merged` `null` and
+  `merged_unavailable` `n/a (log starts <ts>)`.
+* `GET /api/price-audit?kind=model&limit=200` and `state/model-prices.json`
+  (or `MODEL_PRICES`): the model rates at `DORA_TERMS_PRICE_DATE`.
+
+Per project and fleet, per window: `merged`, `calls`, `jobs`, `tokens`,
+`usd`, `jobs_per_pr`, `calls_per_job` (counts calls with no job id, so the
+terms multiply back to `usd_per_pr`), `tokens_per_call`, `usd_per_mtok`,
+`usd_per_pr`, `usd_per_pr_at_date`, `at_date_unavailable` and
+`kept_recorded_rows`. A 0 or `null` denominator gives `null` (`n/a`), never 0.
+
+The constant-price figure prices each row's tokens at its own model's list
+rates in force at the end of the price date: the `price_audit` row with the
+highest version effective by then (its new rates), else the lowest later
+version's old rates, else, for a model with no audit row, the current
+`model-prices.json` row when its `effective_at` is absent or by then. A null
+rate is 0, as in `cost_price_tokens`. No cliff doubling, no 1h cache-write
+rate. A row with 0 tokens and a cost keeps its recorded cost. The figure is
+`n/a` when the date is not `YYYY-MM-DD`, the audit read failed or is off, the
+audit page is full (`capped`), `model-prices.json` is unreadable, or a row
+with tokens has a model with no price at the date (the reason names it).
+`source.prices` says which.
+
+`n/a` forms of the whole block: `terms: n/a (source state/cost/fleet-cost.csv
+absent)` (status `absent`); `terms: n/a (state/cost/fleet-cost.csv header
+lacks job_id)` or a read failure (status `error`); `terms: n/a (the terms
+block failed: <class>)`. Nothing in this block pages.
+
 ## Config
 
 Every threshold is a config value. Environment first, then
@@ -425,6 +481,9 @@ config cannot become a second entry point into the lane.
 | `DORA_REVIEW_COST_STAGE_RE` | `review` | the `stage_breakdown` stages counted as review cost in the review block. |
 | `DORA_SUBAGENT_SHARE_DAYS` | `7` | the trailing days of the subagent share block (settings row `conf.dora-digest.dora_subagent_share_days`). Not a positive integer: a logged fallback to 7. |
 | `DORA_SUBAGENT_STAGES` | `execute` | the `fleet-cost.csv` stages the subagent share block counts, joined with `+` (`execute+fix`); settings row `conf.dora-digest.dora_subagent_stages`. |
+| `DORA_TERMS_DAYS` | `7` | the days of each terms block window (settings row `conf.dora-digest.dora_terms_days`). Not a positive integer: a logged fallback to 7. |
+| `DORA_TERMS_PRICE_DATE` | `2026-11-16` | the date whose model prices give the constant-price USD per PR (settings row `conf.dora-digest.dora_terms_price_date`). Not `YYYY-MM-DD`: that figure is `n/a`. |
+| `DORA_TERMS_MAX_ROWS` | `5` | project lines of the terms block in the message (settings row `conf.dora-digest.dora_terms_max_rows`). The json holds every project. |
 
 Kill switch: `flags/dora-digest-off`.
 

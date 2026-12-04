@@ -229,8 +229,12 @@ eq "the ledger was consulted" "$(grep -c 'metrics/dora' "$T/calls/jobs" 2>/dev/n
 # repo. This stub answers every route with the dora fixture, which has no
 # `rows` array, so every decisions read is refused and nothing else is read
 # (the block says n/a). The list stays exact; it gains those three lines.
-eq "the worker reads are a GET on dora days=1, review-tiers days=7, then landing decisions per repo" "$(cat "$T/calls/jobs")" "GET /api/metrics/dora?days=1
+# TEST-CHANGE BH-11369: the terms block reads the model price versions once
+# (GET /api/price-audit). The dora fixture has no `rows` array, so the read is
+# refused and the constant-price figure says n/a. The list stays exact.
+eq "the worker reads are a GET on dora days=1, review-tiers days=7, price-audit, then landing decisions per repo" "$(cat "$T/calls/jobs")" "GET /api/metrics/dora?days=1
 GET /api/metrics/review-tiers?days=7
+GET /api/price-audit?kind=model&limit=200
 GET /api/landing-decisions?repo=Org/alpha&limit=200
 GET /api/landing-decisions?repo=Org/beta&limit=200
 GET /api/landing-decisions?repo=Org/gamma&limit=200"

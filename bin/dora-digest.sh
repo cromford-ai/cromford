@@ -119,6 +119,18 @@
 #   DORA_WASTE_MAX_AGE_DAYS=2  the oldest waste file, in days before today,
 #                            the digest still prints (settings row
 #                            conf.dora-digest.dora_waste_max_age_days)
+#   DORA_TERMS_DAYS=7        the days of each of the terms block's two windows
+#                            (BH-11369: this week against the week before),
+#                            whatever --window says; settings row
+#                            conf.dora-digest.dora_terms_days; a positive
+#                            integer, anything else falls back to 7
+#   DORA_TERMS_PRICE_DATE=2026-11-16  the date whose model prices give the
+#                            terms block's second USD per PR (settings row
+#                            conf.dora-digest.dora_terms_price_date); not
+#                            YYYY-MM-DD = that figure is n/a
+#   DORA_TERMS_MAX_ROWS=5    project lines of the terms block in the message
+#                            (settings row conf.dora-digest.dora_terms_max_rows);
+#                            the json holds every project
 #   QUOTA_DIR=$H/state/quota
 # Kill switch: settings row switch.dora-digest-off.<box> or switch.dora-digest-off
 # (1 = off), read by lane_switch (bin/lib/lane-switch.sh); flags/dora-digest-off
@@ -227,6 +239,14 @@ case "$WARN_PCT" in ''|*[!0-9]*)
 SA_DAYS="${DORA_SUBAGENT_SHARE_DAYS:-7}"
 case "$SA_DAYS" in ''|*[!0-9]*|0|00*)
   say "DORA_SUBAGENT_SHARE_DAYS='$SA_DAYS' is not a number — using 7"; SA_DAYS=7 ;; esac
+# BH-11369: the terms block's knobs; fallbacks name their settings rows.
+TERMS_DAYS="${DORA_TERMS_DAYS:-7}"            # row conf.dora-digest.dora_terms_days
+case "$TERMS_DAYS" in ''|*[!0-9]*|0|00*)
+  say "DORA_TERMS_DAYS='$TERMS_DAYS' is not a number — using 7"; TERMS_DAYS=7 ;; esac
+TERMS_ROWS="${DORA_TERMS_MAX_ROWS:-5}"        # row conf.dora-digest.dora_terms_max_rows
+case "$TERMS_ROWS" in ''|*[!0-9]*)
+  say "DORA_TERMS_MAX_ROWS='$TERMS_ROWS' is not a number — using 5"; TERMS_ROWS=5 ;; esac
+TERMS_DATE="${DORA_TERMS_PRICE_DATE:-2026-11-16}"  # row conf.dora-digest.dora_terms_price_date
 
 # <n>h / <n>d -> hours. A window nobody can parse is refused rather than guessed:
 # every number below is labelled with it, and a mislabelled window is worse than
@@ -306,6 +326,29 @@ if [ -z "$RV_MARGIN_SRC" ] && [ -n "${DORA_REVIEW_TIER_REVERT_MARGIN:-}" ]; then
 fi
 [ -n "$RV_MARGIN_SRC" ] || { RV_MARGIN=0.02; RV_MARGIN_SRC=default; }
 # <<< review tiers read
+
+# >>> terms price audit read (BH-11369)
+# The model price versions for the terms block's constant-price figure: one
+# GET /api/price-audit?kind=model at the route's maximum page (the worker
+# clamps limit to 200; bin/dora_terms.py calls a full page capped, so a cut
+# history is n/a, never a wrong price). TERMS_AUDIT_STATUS: ok | error (the
+# read failed) | off (DORA_LEDGER=0, no client). The block reads the current
+# table from MODEL_PRICES or state/model-prices.json.
+TERMS_AUDIT_FILE=""; TERMS_AUDIT_STATUS=off; TERMS_AUDIT_WHY="DORA_LEDGER=0"
+if [ "$LEDGER" = 1 ]; then
+  if command -v _jobs_req >/dev/null 2>&1; then
+    if _jobs_req GET "/api/price-audit?kind=model&limit=200" > "$WORK/price-audit.json" 2>/dev/null \
+       && jq -e '.rows | type == "array"' "$WORK/price-audit.json" >/dev/null 2>&1; then
+      TERMS_AUDIT_FILE="$WORK/price-audit.json"; TERMS_AUDIT_STATUS=ok; TERMS_AUDIT_WHY=""
+    else
+      TERMS_AUDIT_STATUS=error; TERMS_AUDIT_WHY="/api/price-audit failed, http=${JOBS_HTTP:-none}"
+      say "price audit read failed ($TERMS_AUDIT_WHY) — the terms block's constant-price figure says n/a"
+    fi
+  else
+    TERMS_AUDIT_WHY="no worker client (bin/jobs-client.sh)"
+  fi
+fi
+# <<< terms price audit read
 
 # ---- project -> repo, from the one registry that records it ------------------
 : > "$WORK/repos.tsv"
@@ -437,6 +480,9 @@ DORA_LANDING_DIR="$LANDING_DIR" DORA_LANDING_STATUS="$LANDING_STATUS" DORA_LANDI
 DORA_MAIN_RED_LABEL="$LANDING_LABEL" \
 DORA_SUBAGENT_SHARE_DAYS="$SA_DAYS" DORA_SUBAGENT_STAGES="${DORA_SUBAGENT_STAGES:-execute}" \
 DORA_WASTE_DIR="${DORA_WASTE_DIR:-$H/state/waste}" \
+DORA_TERMS_DAYS="$TERMS_DAYS" DORA_TERMS_MAX_ROWS="$TERMS_ROWS" DORA_TERMS_PRICE_DATE="$TERMS_DATE" \
+DORA_TERMS_AUDIT_FILE="$TERMS_AUDIT_FILE" DORA_TERMS_AUDIT_STATUS="$TERMS_AUDIT_STATUS" \
+DORA_TERMS_AUDIT_WHY="$TERMS_AUDIT_WHY" DORA_TERMS_PRICES_FILE="${MODEL_PRICES:-$H/state/model-prices.json}" \
   python3 "$BIN/dora-digest.py"
 RC=$?
 if [ "$RC" -ne 0 ]; then

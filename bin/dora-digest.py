@@ -1064,6 +1064,40 @@ else:
 fleet["waste"] = waste
 # <<< waste block
 
+# >>> terms block (BH-11369)
+# The cost equation of a merged PR, per project and fleet, over two windows of
+# DORA_TERMS_DAYS days (week against week, not the digest window): jobs per PR,
+# calls per job, tokens per call, USD per PR, and USD per PR at the model prices
+# of DORA_TERMS_PRICE_DATE. The counting is bin/dora_terms.py; a failure here
+# is status error, never a digest crash, and nothing in this block pages.
+try:
+    import dora_terms  # noqa: E402  (bin/ is on sys.path: it is this script's dir)
+except ImportError:
+    dora_terms = None
+try:
+    TERMS_DAYS = int(ENV.get("DORA_TERMS_DAYS") or 7)  # row conf.dora-digest.dora_terms_days
+except ValueError:
+    TERMS_DAYS = 7
+if TERMS_DAYS <= 0:
+    TERMS_DAYS = 7
+TERMS_DATE = ENV.get("DORA_TERMS_PRICE_DATE") or "2026-11-16"  # row conf.dora-digest.dora_terms_price_date
+if dora_terms is None:
+    terms = {"status": "error", "days": TERMS_DAYS, "fleet": None, "projects": None,
+             "unavailable": "n/a (bin/dora_terms.py is not installed)"}
+else:
+    try:
+        terms = dora_terms.block(
+            FC_PATH, MC_LOG, REPO_PROJ, UNTIL, TERMS_DAYS, TERMS_DATE,
+            dora_terms.load_audit(ENV.get("DORA_TERMS_AUDIT_FILE") or "",
+                                  ENV.get("DORA_TERMS_AUDIT_STATUS") or "off",
+                                  ENV.get("DORA_TERMS_AUDIT_WHY") or ""),
+            dora_terms.load_prices(ENV.get("DORA_TERMS_PRICES_FILE") or ""))
+    except Exception as exc:  # noqa: BLE001  (a broken block must not end the digest)
+        terms = {"status": "error", "days": TERMS_DAYS, "fleet": None, "projects": None,
+                 "unavailable": "n/a (the terms block failed: %s)" % type(exc).__name__}
+fleet["terms"] = terms
+# <<< terms block
+
 with open(OUT_JSON, "w") as fh:
     json.dump(payload, fh, indent=1, sort_keys=False)
     fh.write("\n")
@@ -1210,6 +1244,20 @@ if waste["status"] != "off":
     except Exception as exc:  # noqa: BLE001
         L.append("waste: " + (waste.get("unavailable") or "n/a (%s)" % type(exc).__name__))
 # <<< waste lines
+
+# >>> terms lines (BH-11369)
+try:
+    TERMS_ROWS = int(ENV.get("DORA_TERMS_MAX_ROWS") or 5)  # row conf.dora-digest.dora_terms_max_rows
+except ValueError:
+    TERMS_ROWS = 5
+if terms["status"] == "ok":
+    try:
+        L.extend(dora_terms.text_lines(terms, TERMS_ROWS))
+    except Exception as exc:  # noqa: BLE001
+        L.append("terms: n/a (%s)" % type(exc).__name__)
+else:
+    L.append("terms: " + (terms.get("unavailable") or "n/a (%s)" % terms["status"]))
+# <<< terms lines
 
 top = [a for a in accounts if a["cost_usd"] > 0][:4]
 if top:
