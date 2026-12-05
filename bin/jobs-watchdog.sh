@@ -781,7 +781,7 @@ fi
 QDEFER_MAX="${JOBS_QUEUE_DEFER_MAX:-6}"
 DEFSEEN="$H/state/jobs-watchdog-deferred.txt"
 touch "$DEFSEEN" 2>/dev/null
-QDEFER=0; QDPARK=0; QDCG=0
+QDEFER=0; QDPARK=0; QDCG=0; QDCLOSED=0
 
 # A REVIEW ROW THE CALL GUARD REFUSED IS TERMINAL FOR ITS HEAD (BH-9160; the operator's
 # comment 6502199389 on #8734, 2026-10-29). An RR or LR row closed with
@@ -843,6 +843,47 @@ jw_cg_note() {
   fi
   echo "$(STAMP) queue-cg-terminal $p/$k: not re-queued; $verdict" >> "$LOG"
 }
+# BH-9027 (the operator, comment 7338883401): A CLOSED ISSUE IS NEVER RE-QUEUED. The
+# build gate refuses it (bin/lib/rb/gates.d/closed-issue-skip.sh), and the
+# sweep below used to hand the row straight back: one requeue and one ALERTS
+# line per tick, up to the cap. So before a park or a requeue the sweep reads
+# the issue state with the same lib and REST read as that gate, and a closed
+# issue ends the row in its OWN terminal status with the reason
+# `skipped:issue-closed ...`. That reason has no REFUSED and no BUILD_DEFERRED,
+# so neither the worker's reason_deferred filter nor the case below returns the
+# row again. queue_done and every other reason are unchanged.
+# FAIL-OPEN as at the gate: an UNKNOWN read, the SKIP_CLOSED=0 switch,
+# flags/skip-closed-off, a board/Jira/Linear project or a key that is not
+# <PREFIX>-<n> all take today's path.
+# shellcheck source=bin/lib/issue-state-lib.sh
+command -v issue_is_closed >/dev/null 2>&1 || . "$H/bin/lib/issue-state-lib.sh" 2>/dev/null || true
+# jw_issue_closed <project> <key> — rc 0 when the issue is CLOSED, and sets
+#   JW_IC_REF (`#<n> on <repo>`); rc 1 when it is open or not known.
+jw_issue_closed() {
+  local p="$1" k="$2" n repo
+  JW_IC_REF=""
+  command -v issue_is_closed >/dev/null 2>&1 || return 1
+  [[ $k =~ ^[A-Za-z]+-([0-9]+)$ ]] || return 1
+  n="${BASH_REMATCH[1]}"
+  command -v tracker_board_prefix >/dev/null 2>&1 || . "$H/bin/lib/tracker.sh" 2>/dev/null || return 1
+  [ "$(tracker_board_prefix "$p" 2>/dev/null)" = "-" ] || return 1
+  repo=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null) || repo=""
+  [ -n "$repo" ] || return 1
+  issue_is_closed "$repo" "$n" "$H" || return 1
+  JW_IC_REF="#$n on $repo"
+}
+# jw_end_closed <project> <key> <status> <reason> — ends the row in its own
+#   status. Counted and logged only when the PATCH lands; a failed PATCH is not
+#   latched, so the next tick tries again. No ALERTS line on either path.
+jw_end_closed() {
+  local p="$1" k="$2" st="$3" r="${4:0:500}"
+  if queue_done "$p" "$k" "$st" "$r" >/dev/null 2>&1; then
+    QDCLOSED=$((QDCLOSED+1))
+    echo "$(STAMP) queue-defer-closed $p/$k: $r" >> "$LOG"
+  else
+    echo "$(STAMP) queue-defer-closed-retry $p/$k: queue_done failed" >> "$LOG"
+  fi
+}
 if command -v queue_list >/dev/null 2>&1; then
   for QDST in done failed; do
     QDROWS=$(queue_list "" "$QDST" "" deferred 2>/dev/null) || continue
@@ -871,6 +912,13 @@ if command -v queue_list >/dev/null 2>&1; then
             continue
           fi ;;
       esac
+      # BH-9027: the pool's SKIP_CLOSED refusal already says the issue is
+      # closed. No GitHub read.
+      case "${DRSN:-}" in
+        "BUILD_REFUSED SKIP_CLOSED "*)
+          jw_end_closed "$DP" "$DK" "$QDST" "skipped:issue-closed ${DRSN#BUILD_REFUSED SKIP_CLOSED }"
+          continue ;;
+      esac
       case "${DATT:-}" in ''|*[!0-9]*) DATT=0 ;; esac
       DDEF=$(printf '%s' "${DMETA:-}" | jq -r '.deferrals // 0' 2>/dev/null)
       case "${DDEF:-}" in ''|*[!0-9]*) DDEF=0 ;; esac
@@ -880,6 +928,11 @@ if command -v queue_list >/dev/null 2>&1; then
       # later is not.
       DLATCH="$DP/$DK#d$DNEXT"
       grep -qxF "$DLATCH" "$DEFSEEN" 2>/dev/null && continue
+      # BH-9027: after the latch, so a row already handled costs no GitHub read.
+      if jw_issue_closed "$DP" "$DK"; then
+        jw_end_closed "$DP" "$DK" "$QDST" "skipped:issue-closed $JW_IC_REF — the issue is closed; not re-queued"
+        continue
+      fi
       case "${DTID:-}" in -) DTID="" ;; esac
       case "${DTG:-}" in ''|-) DTG=local ;; esac
       # BH-3316: a `local` row on a fly1/pool project is requeued as `fly`,
@@ -989,7 +1042,7 @@ fi
 # An unreachable worker is jobs-client's own daily alert, not this script's — it
 # already says "coordination is degraded". Here it is one log line, because a
 # watchdog that cannot see is not the same event as a job that died.
-echo "$(STAMP) scan: $FOUND stale row(s), $ORPHANED orphaned, $QUEUED queued for retry, $PARKED parked, $QUIET silent (thresholds ${ORPHAN_MIN}m/${SILENT_MIN}m); lanes: $LANES_SEEN seen, $LANES_STALE newly silent, $LANES_BACK resumed; queue: $QRELEASED stale claim(s) released (over ${QUEUE_CLAIM_MIN}m), $QDEFER deferral(s) requeued, $QDPARK parked (cap $QDEFER_MAX), $QDCG call-guard review row(s) held terminal; pr-rows: $PRREAPED reaped (TTL ${PR_ROW_TTL_MIN}m); ledger: $TTL_REAPED past TTL ($TTL_REQUEUED requeued, $TTL_PARKED parked at cap $REQUEUE_MAX, $TTL_HELD held), $RECONCILED merged-PR claim(s) closed, $RECLOSED abandoned-PR claim(s) closed (reconcile tick $TICKN, every $RECONCILE_EVERY)" >> "$LOG"
+echo "$(STAMP) scan: $FOUND stale row(s), $ORPHANED orphaned, $QUEUED queued for retry, $PARKED parked, $QUIET silent (thresholds ${ORPHAN_MIN}m/${SILENT_MIN}m); lanes: $LANES_SEEN seen, $LANES_STALE newly silent, $LANES_BACK resumed; queue: $QRELEASED stale claim(s) released (over ${QUEUE_CLAIM_MIN}m), $QDEFER deferral(s) requeued, $QDPARK parked (cap $QDEFER_MAX), $QDCG call-guard review row(s) held terminal, $QDCLOSED closed-issue row(s) ended skipped:issue-closed; pr-rows: $PRREAPED reaped (TTL ${PR_ROW_TTL_MIN}m); ledger: $TTL_REAPED past TTL ($TTL_REQUEUED requeued, $TTL_PARKED parked at cap $REQUEUE_MAX, $TTL_HELD held), $RECONCILED merged-PR claim(s) closed, $RECLOSED abandoned-PR claim(s) closed (reconcile tick $TICKN, every $RECONCILE_EVERY)" >> "$LOG"
 # LAST, AND DELIBERATELY AFTER THE VERDICTS ABOVE (BH-1031). Every judgement
 # this sweep makes lands on the rows first, so the resume pass reads a ledger
 # this tick has already settled rather than racing it — a dir whose claim was

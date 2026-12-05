@@ -15,6 +15,10 @@
 #   A4  no `Cut digest:` line: rc 1, `no Cut digest line`
 #   A5  the right hash with the wrong byte count: rc 1
 #   A6  this suite leaves `git status --porcelain` of the checkout unchanged
+# Since BH-10255 C1 registered the folder, the 10227 suite runs S6 (the
+# renderer's golden) on a registered checkout and S3 there no more. A3-A5 pin
+# S3's Cut digest arm, so they run on a head-only snapshot (headonly): the
+# C0 shape, fragments below 5000, no registry row, the head's own digest.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,6 +60,19 @@ snap() {
   fi
 }
 
+# headonly <dest>: turn a snapshot into the C0 (BH-10227) shape: drop the
+# tail fragments (5000 and up), their README rows and the registry row, and set
+# the README `Cut digest:` line to the head concatenation's digest. The script
+# stays whole: the head is its byte prefix.
+headonly() {
+  local d="$1" h n
+  rm -f -- "$d/$FDIR"/[5-9][0-9][0-9][0-9]-*.txt "$d/catalog/splits.d/bh-10255-blocked-resolver.tsv"
+  sed -i -E '/^\| `[5-9][0-9]{3}-[^`]*\.txt` \|/d' "$d/$FDIR/README.md"
+  h=$( (shopt -s nullglob; LC_ALL=C; cat "$d/$FDIR"/[0-9][0-9][0-9][0-9]-*.txt) | sha256sum); h=${h%% *}
+  n=$( (shopt -s nullglob; LC_ALL=C; cat "$d/$FDIR"/[0-9][0-9][0-9][0-9]-*.txt) | wc -c)
+  sed -i -E "s/^Cut digest: .*/Cut digest: sha256 ${h:0:16} ${h:16:16} ${h:32:16} ${h:48:16} $n bytes/" "$d/$FDIR/README.md"
+}
+
 # run <dest>: the 10227 suite inside <dest>; OUT and RC.
 run() {
   OUT=$(cd "$1" && HARNESS_TEST_SANDBOX=1 bash "$SUITE" 2>&1); RC=$?
@@ -80,11 +97,12 @@ else
   bad "A2 setup: cannot build the snapshot"
 fi
 
-LAST=$(cd "$DIR/$FDIR" && LC_ALL=C ls -1 | LC_ALL=C grep -E '^[0-9]{4}-.*\.txt$' | tail -1)
+# the last HEAD fragment (headonly drops the tail)
+LAST=$(cd "$DIR/$FDIR" && LC_ALL=C ls -1 | LC_ALL=C grep -E '^[0-4][0-9]{3}-.*\.txt$' | tail -1)
 
 # A3 one flipped byte in the last fragment
 R="$T/a3"
-if snap "$R"; then
+if snap "$R" && headonly "$R"; then
   python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); b[len(b)//2]^=1; open(p,"wb").write(b)' "$R/$FDIR/$LAST"
   G -C "$R" commit -q --amend --no-edit -a  # still one root commit: the snapshot shape
   run "$R"
@@ -96,7 +114,7 @@ fi
 
 # A4 no Cut digest line
 R="$T/a4"
-if snap "$R"; then
+if snap "$R" && headonly "$R"; then
   sed -i '/^Cut digest:/d' "$R/$FDIR/README.md"
   G -C "$R" commit -q --amend --no-edit -a  # still one root commit: the snapshot shape
   run "$R"
@@ -108,12 +126,13 @@ fi
 
 # A5 the right hash with the wrong byte count
 R="$T/a5"
-if snap "$R"; then
+if snap "$R" && headonly "$R"; then
+  cp -- "$R/$FDIR/README.md" "$T/a5.readme"
   python3 -I -c '
 import re, sys; p = sys.argv[1]; s = open(p).read()
 s = re.sub(r"^(Cut digest: sha256 [0-9a-f]{16} [0-9a-f]{16} [0-9a-f]{16} [0-9a-f]{16} )([0-9]+)( bytes)$", lambda m: m.group(1) + str(int(m.group(2)) + 1) + m.group(3), s, flags=re.M)
 open(p, "w").write(s)' "$R/$FDIR/README.md"
-  if grep -q '^Cut digest:' "$DIR/$FDIR/README.md" && ! cmp -s "$DIR/$FDIR/README.md" "$R/$FDIR/README.md"; then ok
+  if grep -q '^Cut digest:' "$R/$FDIR/README.md" && ! grep -qF "$(grep -m1 '^Cut digest:' "$R/$FDIR/README.md")" "$T/a5.readme"; then ok
   else bad "A5 setup: the byte count on the Cut digest line must change"; fi
   G -C "$R" commit -q --amend --no-edit -a  # still one root commit: the snapshot shape
   run "$R"

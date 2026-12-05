@@ -1,0 +1,341 @@
+#
+# THE PREFLIGHT'S RE-REVIEW IS NOT A NO-VERDICT READ (BH-1992). br_preflight
+# buys a head-bound re-review when findings on an older head meet green CI at
+# the new one; that is not silence from the reviewer, so it passes a 7th
+# argument `preflight` and is charged to its own counter (`preflight_rereviews`)
+# and logged [preflight-rereview]. It is bounded once per head by the
+# preflight's own `preflight_heads`, so BR_NOVERDICT_MAX and the lane-failure cap
+# do not gate it, and its lane failures are not no-verdict lane failures.
+br_rereview() {
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6" kind="${7:-no-verdict}"
+  local evid="${8:-}" dlreason="${9:-}"
+  local st n lf lfep slug num head rev outf v rc why rpkept tag ctr lfctr bought nth rrreason rrlede reused
+  st=$(br_load "$p" "$rkey"); n=$(br_num "$st" rereviews); lf=$(br_num "$st" lanefails)
+  if [ "$kind" = preflight ]; then
+    tag=preflight-rereview; ctr=preflight_rereviews; lfctr=""; nth="the preflight's one re-review of this head"
+    bought='after the fix-round preflight found the findings were posted on an older head'
+  elif [ "$kind" = data-lane ]; then
+    # BH-4926: bounded once per fp+head by br_data_lane_release's claim, so the
+    # no-verdict caps below are skipped like the preflight's.
+    tag=data-lane-rereview; ctr=data_lane_rereviews; lfctr=""; nth="the data lane's one re-review of this head"
+    bought='after the data lane applied and probed the migration'
+  else
+    tag=no-verdict; ctr=rereviews; lfctr=lanefails; nth="read $((n+1)) of $BR_NOVERDICT_MAX"
+    bought='after the conductor got no verdict'
+  fi
+  # ...AND THAT CAP NEEDS THE SAME RELEASE EVENT THE CONDUCTOR'S DOES
+  # (BH-1019). `lanefails` only ever incremented: "this rung stops buying
+  # attempts until it is fixed" named no mechanical event that counts as fixed,
+  # so five lane failures during one quota outage stranded the row for good —
+  # the conductor's park released when the lane came back and the resolver's cap
+  # did not, which strands the same rows one lane further down. The counter is
+  # therefore bound to the lane-health epoch (mc_lane_epoch, shared with the
+  # conductor: the fleet auth monitor's line OR the conductor's own marker), and
+  # a lane that comes back gives this rung its failures back. The PR's READ
+  # budget is untouched by this, exactly as before.
+  if [ "$kind" != preflight ] && [ "$kind" != data-lane ]; then
+    lfep=$(mc_lane_epoch)
+    if [ "$lf" -gt 0 ] && [ "$(br_num "$st" lanefail_epoch)" != "$lfep" ]; then
+      br_set_num   "$p" "$rkey" lanefails 0
+      br_set_field "$p" "$rkey" lanefail_epoch "$lfep"
+      say "$p/$rkey [$tag]: the review lane's health changed (epoch $lfep) — the $lf lane failure(s) counted against the previous outage are forgotten; this rung may ask again"
+      lf=0
+    fi
+    if [ "$lf" -ge "$BR_LANEFAIL_MAX" ]; then
+      say "$p/$rkey [$tag]: the review lane has failed $lf times on this PR — this rung stops buying attempts until it is fixed. The PR stays OPEN and parked, and its $((BR_NOVERDICT_MAX - n)) remaining reads are still waiting for it; nothing here closes it."
+      br_lane_down_alert "$p" "$rkey" "$url" "$lf"
+      return 0
+    fi
+    if [ "$n" -ge "$BR_NOVERDICT_MAX" ]; then
+      # Out of reads, and NOT out of PR. Deduped by the akey: one line per park,
+      # not one per tick.
+      say "$p/$rkey [$tag]: $n reads bought and not one came back with a verdict — the review lane is the broken thing, so this rung stops spending. The PR stays OPEN and parked; nothing here closes it."
+      br_lane_down_alert "$p" "$rkey" "$url" "$n"
+      return 0
+    fi
+  fi
+  if [ "$OBSERVE" = 1 ]; then say "$p/$rkey [$tag]: WOULD buy another re-review ($nth) — observe mode"; return 0; fi
+  # >>> br rereview post (tests/review-record-integrity-test.sh section 2 drives this block)
+  slug=$(mc_slug_of_url "$url"); num=$(mc_num_of_url "$url")
+  # NO READ, NO SPEND. A re-review is bought FOR a head; buying one against a
+  # head this tick could not read would rebind an approval to nothing.
+  head=$(br_pr_field "$url" .head.sha 'head sha'); rc=$?
+  if [ "$rc" = 75 ]; then
+    say "$p/$rkey [$tag]: the PR head could not be read this tick — re-review not bought, no counter spent; the park is offered again next tick"
+    return 0
+  fi
+  rev=$(mc_row_field "$(printf '%s#%s' "$slug" "$num")" 5)
+  outf=$(mktemp)
+  # A VERDICT ALREADY PAID FOR ON THIS HEAD IS NOT RE-BOUGHT (BH-3930, F5).
+  # review_bought answers from the D1 rows and the box history; a hit skips
+  # both the llm count and the read, and the arms below run on its verdict. Only
+  # class `approve` is an APPROVE; anything else is a BLOCK. A miss or a failed
+  # read buys as before, under this rung's own reason (`preflight`, or
+  # `brnv<n>` for no-verdict read n), so K=1 on the conductor's key never
+  # refuses the ladder.
+  # AN APPROVE IS REUSED ONLY WITH ITS PROVENANCE (BH-4134): one whose serving
+  # lane is unknown or a fallback (review_bought_prov) is not reused, and this
+  # rung buys its read as on a miss. A lead/human row is cleared (BH-1525); a
+  # BLOCK merges nothing and is reused whatever served it.
+  reused=""
+  # A data-lane release is NOT reused: the BLOCK on this head was bought before
+  # the migration was applied, and the evidence is what this read is for.
+  if [ "${kind:-}" != data-lane ] && command -v review_bought >/dev/null 2>&1 && command -v review_dedupe_on >/dev/null 2>&1 \
+     && review_dedupe_on && review_bought "$slug" "$num" "$head" >/dev/null 2>&1; then
+    command -v mc_hnr_reuse >/dev/null 2>&1 && mc_hnr_reuse "$(printf '%s#%s' "$slug" "$num")" "$head" "$p/$rkey [$tag]" || reused="${RB_SOURCE:-}"
+    if [ "${RB_CLASS:-}" = approve ]; then
+      case "$(review_bought_prov 2>/dev/null || echo unknown)" in
+        unknown|fallback)
+          say "$p/$rkey [$tag]: $RB_SOURCE's APPROVE on ${head:0:8} carries provenance '${RB_SERVED:-none}' — not reused, buying the read"
+          reused="" ;;
+      esac
+    fi
+  fi
+  if [ -n "$reused" ]; then
+    v=BLOCK; [ "${RB_CLASS:-}" = approve ] && v=APPROVE
+    rc=0
+    printf 'Not re-bought: %s already verdicted %s on %s.\n' "$RB_SOURCE" "$RB_WORD" "${head:0:12}" > "$outf"
+    say "$p/$rkey [$tag]: review_skip_unchanged — $RB_SOURCE verdicted $RB_WORD on ${head:0:8}; no re-review bought"
+  else
+    case "${kind:-}" in preflight) rrreason=preflight ;; data-lane) rrreason="${dlreason:-data-lane}" ;; *) rrreason="brnv$(( ${n:-0} + 1 ))" ;; esac
+    br_count llm
+    # The data-lane release states only what br_data_lane_route checked before
+    # it asked: the ledger row and the probe both name this fp.
+    rrlede=""
+    [ "${kind:-}" = data-lane ] && rrlede="the migration ledger says ${BR_DL_FILE:-the migration} is applied at fp ${BR_DL_FP:0:12}, and this probe file names that fp; the harness checked both before asking"
+    v=$(MC_RR_REASON="$rrreason" MC_RR_EVIDENCE="${evid:-}" MC_RR_EVIDENCE_LEDE="$rrlede" mc_rereview "$slug" "$num" "$p" "$url" "$rev" "$head" "$rec" "$outf"); rc=$?
+  fi
+  if [ "$rc" = 0 ] && [ "$v" = APPROVE ]; then
+    [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ] && echo "$head" > "$rec/reviewed-sha"
+    type job_verdict_rebind >/dev/null 2>&1 && job_verdict_rebind "$url" "$head" >/dev/null 2>&1 || true
+    if [ -n "$reused" ]; then
+      rpkept=$(rp_post "$rec" "$head" "$outf" "$url" "$(printf '_Re-review not bought: %s verdicted %s on this exact head (%s). Approval rebound to %s. No new review was run._' "$reused" "$RB_WORD" "${head:0:12}" "$head")") \
+        || say "$p/$rkey [$tag]: the reused verdict is persisted at ${rpkept:--} but the PR comment did NOT post (gh rc $?)"
+    else
+      rpkept=$(rp_post "$rec" "$head" "$outf" "$url" "$(printf '_Extra re-review bought by `bin/blocked-resolver.sh` %s: APPROVE — approval rebound to %s. Static review, no build run._' "$bought" "$head")") \
+        || say "$p/$rkey [$tag]: the re-review is persisted at ${rpkept:--} but the PR comment did NOT post (gh rc $?)"
+    fi
+    mc_transition "$(printf '%s#%s' "$slug" "$num")" WAIT_REVIEW "resolver re-review approved ${head:0:8}" "$head" "$head" "$url" APPROVE UNKNOWN "$rec" >/dev/null
+    if [ -n "$reused" ]; then br_record "$p" "$rkey" re-review reused "APPROVE from $reused on record — approval rebound to ${head:0:8}, no read bought" ""
+      say "$p/$rkey [$tag]: $reused's APPROVE on ${head:0:8} rebound — unparked, nothing bought"
+    else br_record "$p" "$rkey" re-review "$tag" "APPROVE — approval rebound to ${head:0:8}" "$ctr"
+      say "$p/$rkey [$tag]: extra re-review APPROVED ${head:0:8} — unparked"; fi
+  elif [ "$rc" = 0 ] && [ -n "$v" ]; then
+    if [ -n "$reused" ]; then
+      rpkept=$(rp_post "$rec" "$head" "$outf" "$url" "$(printf '_Re-review not bought: %s verdicted %s on this exact head (%s). The resolver runs an agent fix round next._' "$reused" "$RB_WORD" "${head:0:12}")") \
+        || say "$p/$rkey [$tag]: the reused verdict is persisted at ${rpkept:--} but the PR comment did NOT post (gh rc $?)"
+    else
+      rpkept=$(rp_post "$rec" "$head" "$outf" "$url" '_Extra re-review bought by `bin/blocked-resolver.sh`: BLOCK. The resolver runs an agent fix round against these findings next._') \
+        || say "$p/$rkey [$tag]: the findings are persisted at ${rpkept:--} but the PR comment did NOT post (gh rc $?)"
+    fi
+    mc_transition "$(printf '%s#%s' "$slug" "$num")" BLOCKED_HUMAN head-not-reapproved "$head" "$rev" "$url" BLOCK UNKNOWN "$rec" >/dev/null
+    if [ -n "$reused" ]; then br_record "$p" "$rkey" re-review reused "BLOCK from $reused on record — fix round next, no read bought" ""
+      say "$p/$rkey [$tag]: $reused's $RB_WORD on ${head:0:8} stands — reclassified head-not-reapproved, fix round next tick, nothing bought"
+    else br_record "$p" "$rkey" re-review "$tag" "BLOCK — findings posted, fix round next" "$ctr"
+      say "$p/$rkey [$tag]: extra re-review BLOCKED — reclassified head-not-reapproved, fix round next tick"; fi
+  elif [ "$rc" = 3 ]; then
+    # DEFERRED BY THE CALL-GUARD (K3): agent-call.sh refused a repeat read of
+    # this head before calling anything. Not a lane failure — no lanefail
+    # counter, no lane-down alert — and not a read: nothing is spent.
+    say "$p/$rkey [$tag]: the re-review was deferred by the call-guard ($(head -1 "$outf.lanefail" 2>/dev/null | cut -c1-160)) — nothing called, no counter spent; the park is offered again later"
+  elif [ "$rc" = 2 ]; then
+    # THE LANE FAILED, NOT THE REVIEW (mc_review_lane_failure): an account
+    # limit, a dead survival ladder, a non-Claude runner. Nothing read the code,
+    # so no counter is spent — a read we never got must not count as a read we
+    # bought — and the next tick asks again.
+    why=$(head -1 "$outf.lanefail" 2>/dev/null || true)
+    br_record "$p" "$rkey" re-review-lane-failed "$tag" "${why:-the review lane failed} — no read counter spent, asked again next tick" "$lfctr"
+    # WHICH OUTAGE these failures belong to, so the cap above can forget them
+    # when the lane comes back (BH-1019). Re-read rather than reused: mc_rereview
+    # may have marked the lane down on THIS very failure.
+    [ -n "$lfctr" ] && br_set_field "$p" "$rkey" lanefail_epoch "$(mc_lane_epoch)"
+    say "$p/$rkey [$tag]: the review lane failed (${why:-no detail}) — nothing read the code, so no counter spent and nothing closed; the park is offered again next tick"
+  else
+    br_record "$p" "$rkey" re-review "$tag" "still no verdict — asked again next tick, PR left open" "$ctr"
+    say "$p/$rkey [$tag]: $nth produced no verdict either — the park is offered again next tick. The PR is NOT closed: silence from our reviewer is not a failed event of this build."
+  fi
+  # .account included (BH-1090): the per-account lane-down marker reads it, and
+  # a sidecar left behind by the previous re-ask would name the wrong account.
+  rm -f "$outf" "$outf.runner" "$outf.model" "$outf.json" "$outf.err" "$outf.events" "$outf.prompt" "$outf.promptsha" "$outf.lanefail" "$outf.account"
+  # <<< br rereview post
+}
+
+# br_lane_down_alert <project> <rkey> <pr-url> <reads>
+#   ONE actionable line when the review lane has swallowed every read this rung
+#   bought. It names what is down, what it is holding, and who can clear it —
+#   and it says out loud that the PR was NOT closed, because the whole point of
+#   this rung is that it no longer closes one.
+br_lane_down_alert() {
+  local p="$1" rkey="$2" url="${3:--}" reads="$4" line
+  line="[blocked-resolver] REVIEW LANE DOWN $p/$rkey: $reads head-bound reads were bought for this PR and not one returned a verdict (see logs/blocked-resolver.log for which failed and how). That is our review lane (claude account quota, or a survival ladder that cannot carry a review-sized prompt), not this build — so the PR is parked and left OPEN, never closed, and no rebuild was started. Clear the lane (quota/ladder) and the next tick merges it. ${url:+PR: $url}"
+  if [ -x "$H/bin/lane-alert.sh" ]; then
+    "$H/bin/lane-alert.sh" blocked-resolver "$line" >/dev/null 2>&1 || true
+  else
+    HARNESS="$H" "$H/bin/alert-line.sh" "$line"
+    "$H/bin/beat.sh" "$(jq -nc --arg p "$p" --arg akey "blocked-resolver-lane-down:$p:$rkey" --arg l "$line" \
+      '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1 || true
+  fi
+}
+
+# STALLED (BH-1122). Not a terminal for the TICKET — nothing is closed, nothing
+# is abandoned, no counter is spent — a terminal for the SPENDING. The park has
+# answered the same way N times in a row and the next tick would answer it again
+# for the same reason, so it leaves the candidate budget until its row changes.
+#
+# br_stall_fp <reason> <url> <record> — THE PARK'S ROW, as one string.
+#   "Until its row changes" has to be a question this lane can answer locally on
+#   every tick, so it is: the reason it was classified with, the PR, the build
+#   record, and the head the conductor has on file for that PR. The head is a
+#   read of state/merge-conductor/pr-state.tsv, never a gh call — a fingerprint
+#   that costs an API request on every candidate is a fingerprint that goes stale
+#   the first time the bucket runs out.
+br_stall_fp() {
+  local reason="${1:--}" url="${2:--}" rec="${3:--}" head="-" slug num
+  if [ -n "$url" ] && [ "$url" != "-" ]; then
+    slug=$(mc_slug_of_url "$url" 2>/dev/null)
+    num=$(mc_num_of_url "$url" 2>/dev/null)
+    if [ -n "$slug" ] && [ -n "$num" ]; then
+      head=$(mc_row_field "$slug#$num" 4 2>/dev/null)
+      [ -n "$head" ] || head="-"
+    fi
+  fi
+  printf '%s|%s|%s|%s' "${reason:--}" "${url:--}" "${rec:--}" "$head"
+}
+
+# br_stall <project> <cap-key> <rkey> <reason> <url> <record> <ticket-key>
+#          <what> <why> <fingerprint> <n>
+#   THE STATE IS WRITTEN BEFORE THE SEND, always. A page that does not deliver
+#   must still stop the spending, or the lane is back to paying for the same
+#   answer every ten minutes with an alert nobody got; and an outcome written
+#   after a failed send would be "paged but still spending". Both halves are on
+#   disk first, the alert second.
+br_stall() {
+  local p="$1" ck="$2" rkey="$3" reason="$4" url="$5" rec="$6" tkey="$7"
+  local what="$8" why="$9" fp="${10}" n="${11:-0}" line
+  br_record "$p" "$ck" stalled "$reason" "$what: $why"
+  br_set_outcome "$p" "$ck" STALLED
+  br_set_field "$p" "$ck" stalled_fp "$fp"
+  br_event resolver_stalled "$p" "$ck" "$reason" "$n identical $what outcomes in a row — $why"
+  line="[blocked-resolver] STALLED $p/${tkey:--}: $n identical $what outcomes in a row — $why. No rung is spent on this park until its row changes (its reason, its PR, its build record, or its head). Fix what that reason names, then set .outcome to \"\" in state/blocked-resolver/$p/$ck.json to put it back in the stream — never delete that file, for a closed-PR park it is the only thing that re-offers the ticket. PR: ${url:--none} record: ${rec:--none}"
+  if [ -x "$H/bin/lane-alert.sh" ]; then
+    "$H/bin/lane-alert.sh" blocked-resolver "$line" >/dev/null 2>&1 || true
+  else
+    HARNESS="$H" "$H/bin/alert-line.sh" "$line"
+    "$H/bin/beat.sh" "$(jq -nc --arg p "$p" --arg akey "blocked-resolver-stalled:$p:$ck" --arg l "$line" \
+      '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1 || true
+  fi
+  say "$p/$rkey [$reason]: STALLED — $n identical $what outcomes in a row ($why); one ALERTS line written, no rung spent until its row changes"
+}
+
+# ABANDONED. The terminal, and the only thing in this lane that alerts.
+#
+# It is an OUTCOME RECORD. It does not ask anybody to do anything, because the
+# whole point is that asking did not work: it says what this ticket is, what was
+# tried, and why each attempt failed, so that the next decision about it is made
+# with evidence instead of with a backlog.
+br_abandon() { # br_abandon <project> <rkey> <reason> <pr-url> <record> <why> <ticket-key>
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" why="$6" tkey="${7:--}" st lines line crc
+  # rc 3 on every external arm, never 0 (BH-4667 refute 1): br_abandon_rebuild
+  # and cirepair read rc 0 as "closed and ABANDONED recorded" and act on it.
+  if br_is_external "$p" "$rkey" "$reason"; then
+    if command -v br_xpr_terminal >/dev/null 2>&1; then
+      local xrc=0; br_xpr_terminal "$@" || xrc=$?
+      [ "$xrc" = 0 ] && xrc=3
+      return "$xrc"
+    fi
+    br_xpr_parked "$p/$rkey [$reason]: external PR — never closed or rebuilt; left for the author"; return 3
+  fi
+  st=$(br_load "$p" "$rkey")
+  [ "$(printf '%s' "$st" | jq -r '.outcome // ""')" = ABANDONED ] && return 0
+  # A DATA-LANE PARK IS NEVER ABANDONED (BH-4926). The guard agrees with the
+  # route (lead BLOCK on dbed6c45): it refuses ONLY a row the route parked,
+  # outcome DATA_LANE, whose review is still a candidate (rc 0) or unreadable
+  # (rc 2), until its one release ran or the park was handed back on this
+  # fp+head. Any other row (a lead CHANGES_REQUESTED on another bug, a rebuild
+  # or CI-repair cap on another failure, a record whose OLD review has a
+  # DATA_LANE line) is the ladder's, and an exhausted ladder records ABANDONED.
+  # A refusal is never silent: the park is escalated once (br_dl_escalate,
+  # deduped on the fp), and rc 4 means nothing closed or recorded.
+  if command -v dl_candidate >/dev/null 2>&1 && [ "$(printf '%s' "$st" | jq -r '.outcome // ""')" = DATA_LANE ]; then
+    local dlrc=0
+    br_dl_eval "$p" "${rec:--}" "$tkey" || dlrc=$?
+    if [ "$dlrc" = 2 ] || { [ "$dlrc" = 0 ] \
+         && [ "$(printf '%s' "$st" | jq -r '.data_lane_released // ""')" != "$BR_DL_FP $BR_DL_HEAD" ] \
+         && [ "$(printf '%s' "$st" | jq -r '.data_lane_unbound // ""')" != "$BR_DL_FP $BR_DL_HEAD" ]; }; then
+      # rc 2 read nothing: the park's own record names its file and fp.
+      [ -n "$BR_DL_FILE" ] || BR_DL_FILE=$(printf '%s' "$st" | jq -r '.data_lane_file // "its migration"')
+      [ -n "$BR_DL_FP" ] || BR_DL_FP=$(printf '%s' "$st" | jq -r '.data_lane_fp // "unreadable"')
+      say "$p/$rkey [$reason]: ABANDON refused — data-lane park ($BR_DL_FILE), the row stays a data-lane park, nothing closed"
+      if [ "$dlrc" = 2 ]; then
+        br_dl_escalate "$p" "$rkey" "$reason" "$url" "$rkey" "$tkey" "the ladder ran out ($why), and the park's review could not be read (reviewed sha, diff or file), so nothing can release it"
+      else
+        br_dl_escalate "$p" "$rkey" "$reason" "$url" "$rkey" "$tkey" "the ladder ran out ($why) while the row waits on the data lane"
+      fi
+      return 4
+    fi
+  fi
+  if command -v prh_close_gate >/dev/null 2>&1; then prh_close_gate "$p" "$rkey" "$reason" "$url" "$tkey" || return $?; fi; if command -v zr_close_gate >/dev/null 2>&1; then zr_close_gate "$p" "$rkey" "$reason" "$url" || return $?; fi; if command -v br_head_gate >/dev/null 2>&1; then br_head_gate "$p" "$rkey" "$reason" "$url" || return $?; fi
+  command -v brpp_stop >/dev/null 2>&1 && brpp_stop "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$why" && return 3  # BH-9052
+  if [ "$OBSERVE" = 1 ]; then say "$p/$rkey [$reason]: WOULD abandon ($why) — observe mode"; return 0; fi
+  # THE CLOSE COMES BEFORE THE STAMP (#783). A terminal recorded over a PR this
+  # lane could not close is the worst of both: the ticket reads ABANDONED, the
+  # PR stays open, and no later tick looks at it again. So the close is attempted
+  # first and a 75 defers the whole terminal to the next tick — nothing is
+  # recorded, nothing is alerted, nothing is told.
+  lines=$(br_load "$p" "$rkey" | jq -r '.attempts[]? | "  - \(.at) \(.action) [\(.reason)]: \(.detail)"' 2>/dev/null)
+  crc=0
+  br_close_pr "$url" "Abandoned by \`bin/blocked-resolver.sh\` after its ladder was exhausted. What was tried:
+$lines$(br_close_facts "$p" "$rkey" "$url")" || crc=$?
+  if [ "$crc" = 3 ]; then
+    br_xpr_parked "$p/$rkey [$reason]: $url is an external author's PR — parked for the author, nothing recorded"
+    return 3
+  fi
+  if [ "$crc" != 0 ]; then
+    say "$p/$rkey [$reason]: ABANDON deferred — the PR could not be closed this tick, so the outcome was NOT recorded; retried next tick"
+    return 75
+  fi
+  br_record "$p" "$rkey" abandoned "$reason" "$why"
+  br_set_outcome "$p" "$rkey" ABANDONED
+  command -v bpr_stamp >/dev/null 2>&1 && bpr_stamp "$p" "$rkey" "$url"
+  br_row_closed "$p" "$tkey" "$rec" "$url" abandoned "closed unmerged: resolver ladder exhausted — $why" "$reason"
+  # EVERY HOLD THIS TICKET WON ENDS HERE (BH-579). The winner is gone, so the
+  # PRs it was holding go back to the conductor in this same tick — waiting out
+  # the ttl would park other people's work behind a ticket that is finished.
+  if [ -n "$tkey" ] && [ "$tkey" != "-" ]; then
+    local hf
+    while IFS= read -r hf; do
+      [ -n "$hf" ] || continue
+      [ "$(jq -r 'select(type=="object")|.winner_key // ""' "$hf" 2>/dev/null)" = "$tkey" ] || continue
+      mc_contested_release "$hf" "winner abandoned" alert
+    done < <(mc_contested_list "$p")
+  fi
+  br_event resolver_abandoned "$p" "$rkey" "$reason" "the ladder is exhausted: $why"
+  [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ] && { : > "$rec/.blocked-resolver-abandoned"; touch "$rec/COMMENTED" 2>/dev/null; }
+  # The conductor row moves to its terminal, so no later tick walks it back into
+  # the pipeline and no budget ages it.
+  local ckey=""
+  if [ -n "$url" ] && [ "$url" != "-" ]; then
+    ckey=$(mc_slug_of_url "$url")
+    [ -n "$ckey" ] && mc_transition "$ckey#$(mc_num_of_url "$url")" ABANDONED "blocked-resolver: $why" "-" "-" "$url" "-" "-" "${rec:--}" >/dev/null
+  fi
+  # And the queue row, so the pool never re-offers it either.
+  [ "$tkey" != "-" ] && command -v queue_done >/dev/null 2>&1 \
+    && queue_done "$p" "$tkey" failed "ABANDONED by the blocked-resolver: $why" >/dev/null 2>&1
+  # ...and the fleet's ledger (2026-09-23). The queue row is not enough on its
+  # own: a watcher's triage re-offers an open ticket, bin/run-build.sh's
+  # queue_put turns the failed row back into a queued one, and BH-1681 was
+  # rebuilt twice after its ABANDONED (19:04, 00:06, requested_by
+  # box-small). This record lives on the hub; the ledger row is what a
+  # watcher can read before it enqueues. An operator releases it with
+  # `jobs-client.sh ledger-put abandoned "<project> <KEY>" released`.
+  [ "$tkey" != "-" ] && command -v job_ledger_put >/dev/null 2>&1 \
+    && job_ledger_put abandoned "$p $tkey" abandoned "$(head -c 300 <<<"$why")" >/dev/null 2>&1
+  line="[blocked-resolver] ABANDONED $p/$rkey ($reason): $why. This is an outcome record, not a review request — the agent ladder ran and did not land it. Attempts:
+$lines
+Evidence: ${rec:-no build record}${url:+ | $url}"
+  HARNESS="$H" "$H/bin/alert-line.sh" "$line"
+  "$H/bin/beat.sh" "$(jq -nc --arg p "$p" --arg akey "blocked-resolver-abandoned:$p:$rkey" --arg l "$line" \
+    '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1 || true
+  say "$p/$rkey [$reason]: ABANDONED — $why"
+}
+

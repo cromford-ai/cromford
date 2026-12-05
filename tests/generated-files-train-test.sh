@@ -142,6 +142,7 @@ WANT_ROW=$(printf '%s\n' \
   "$(printf 'catalog/state-paths.json\tbin/state-paths-build.sh --compose')" \
   "$(printf '.github/workflows/harness-ci.yml\tbin/render-ci-workflow.sh --write')" \
   "$(printf 'bin/lib/rb/plan.sh\tbin/render-split.sh --write')" \
+  "$(printf 'bin/blocked-resolver.sh\tbin/render-split.sh --write')" \
   "$(printf 'bin/fly-pool.sh\tbin/render-split.sh --write')" \
   "$(printf 'bin/merge-conductor.sh\tbin/render-split.sh --write')" \
   "$(printf 'bin/pipeline-health.sh\tbin/render-split.sh --write')" \
@@ -159,6 +160,8 @@ WANT_ROW=$(printf '%s\n' \
 #    .github/workflows/harness-ci.yml (BH-10228) is the committed render of
 #    config/harness-ci/; its --write carries a merge guard.
 #    bin/lib/rb/plan.sh (BH-9704) is the committed render of config/rb-plan.d/.
+#    bin/blocked-resolver.sh (BH-10255) is the committed render of
+#    config/blocked-resolver.d/, by the same command.
 #    bin/fly-pool.sh (BH-9704 C1) is the committed render of config/fly-pool.d/,
 #    by the same command. bin/merge-conductor.sh (BH-10226) is the committed
 #    render of config/merge-conductor.d/, by the same command too.
@@ -295,7 +298,7 @@ git -C "$SR" checkout -q main
 for p in docs/verification-map/README.md env-templates/project.env.example env-templates/global.env.example; do
   path_allowed "$p" && ok || bad "GT-6: path_allowed must accept the declared path $p"
 done
-for p in bin/run-build.sh bin/lib/merge-conductor-lib.sh bin/blocked-resolver.sh docs/MERGE-CONDUCTOR.md env-templates/alerts.conf.example; do
+for p in bin/run-build.sh bin/lib/merge-conductor-lib.sh bin/lead-review.sh docs/MERGE-CONDUCTOR.md env-templates/alerts.conf.example; do
   if path_allowed "$p"; then bad "GT-6: path_allowed accepted $p — a source conflict must take today's path, which is the safety property of this lane"
   else ok; fi
   if [ -n "$(regen_cmd_for "$p")" ]; then bad "GT-6: regen_cmd_for returned a command for $p"; else ok; fi

@@ -1,0 +1,1005 @@
+# br_preflight_after_push <slug> <pr-url> <new-head> [<p> <ck>] — after a fix
+# round pushes, the PR body's live-CI block names the NEW head and what GitHub
+# reports for it (usually `none` or `pending` this soon), so no reviewer reads
+# the old head's result as this one's. Bash only, fail-open, one log line; a
+# body with a broken marker is left alone and alerted once per PR when the park
+# (<p> <ck>) is named.
+br_preflight_after_push() {
+  local slug="${1:-}" url="${2:-}" nh="${3:-}" p="${4:-}" ck="${5:-}" num ci brc
+  case "${BR_FIXROUND_PREFLIGHT:-1}" in 0|off|false|no) return 0 ;; esac
+  command -v frp_ci >/dev/null 2>&1 || return 0
+  [ -n "$slug" ] && [ -n "$nh" ] || return 0
+  num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 0
+  ci=$(frp_ci "$slug" "$nh")
+  frp_body_refresh "$slug" "$num" "$ci" ""; brc=$?
+  say "$slug#$num: live-CI block refreshed for the pushed head ${nh:0:8} (CI $(jq -r '.state // "?"' <<<"$ci" 2>/dev/null), body rc $brc)"
+  [ "$brc" = 4 ] && br_preflight_marker_alert "$p" "$ck" "$url"
+  return 0
+}
+# <<< br fixround preflight
+
+# br_prequeue_brief <raw-park-reason> — the brief paragraph for a prequeue-red
+#   round (BH-4549). PURE. The raw reason is the pre-queue gate's park text:
+#   `prequeue-red: <suites> on main <m12> — …` (bin/merge-conductor.sh) or
+#   `prequeue-red: <suites> (reproduced alone on <base12>, batch #n)` (the
+#   batch-solo slice). It NEVER prints an empty string: a reason it cannot
+#   parse (the row moved on, the record has no copy) gets one line that names
+#   no suite and no sha, so the round still runs rather than dropping to
+#   REBUILD FRESH on a failed read, and nothing is invented (D11).
+br_prequeue_brief() {
+  local raw="${1:-}" body="" suites="" sha=""
+  case "$raw" in "prequeue-red: "*) body="${raw#prequeue-red: }" ;; esac
+  if [ -n "$body" ] && [[ "$body" =~ (" on main "|" (reproduced alone on ")([0-9a-f]{7,40}) ]]; then
+    sha="${BASH_REMATCH[2]}"
+    suites="${body%% on main *}"; suites="${suites%% (reproduced alone on *}"
+  fi
+  if [ -n "$sha" ] && [ -n "$suites" ]; then
+    printf 'THE PRE-QUEUE GATE PARKED THIS HEAD (the harness park reads: %s).\n' "$raw"
+    printf 'These suites fail when this head is merged onto current main %s: %s. Merge origin/main and make them pass; run `bin/test-impact-gate.sh --base origin/main`.' "$sha" "$suites"
+    case "$raw" in *" — invariant:"*) printf ' These are whole-repo invariant suites from catalog/prequeue-invariants.tsv, and the PR'"'"'s pre-queue comment carries their first FAIL lines.' ;; esac
+  else
+    printf 'This head was parked prequeue-red: its suites fail when it is merged onto current main, and the park'"'"'s suite list could not be re-read here. Merge origin/main, run `bin/test-impact-gate.sh --base origin/main` and make every suite it selects pass.'
+  fi
+}
+
+# br_prequeue_note <project> <cap-key> <url> — copy the conductor row's raw
+#   prequeue-red reason onto the resolver record as `.prequeue_reason`
+#   (BH-4549). The fix round only sees the normalized word, and on the hub it
+#   hops to the owning box with a COPY of the record and no pr-state.tsv, so
+#   the suites and the sha have to ride on the record (the `.dequeue.brief`
+#   precedent). Only a row that still reads prequeue-red is copied; any failed
+#   read writes nothing, and the round falls back to br_prequeue_brief's line.
+br_prequeue_note() {
+  local slug num why
+  command -v mc_row_field >/dev/null 2>&1 || return 0
+  slug=$(br_slug_of_url "${3:-}") || return 0
+  num=$(mc_num_of_url "${3:-}" 2>/dev/null); [ -n "$num" ] || return 0
+  why=$(mc_row_field "$slug#$num" 7 2>/dev/null)
+  case "$why" in prequeue-red*) br_set_field "$1" "$2" prequeue_reason "$why" ;; esac
+  return 0
+}
+
+# br_directive <project> <ticket-key> <record> — THE TICKET'S NEWEST WORD FROM A
+# PRINCIPAL, FOR THE FIX ROUND'S BRIEF (BH-5125). On 2026-10-07 the operator narrowed
+# BH-5022's fix on the ticket ("what the AGENT fix round should do") and the
+# round's brief never read the ticket: it is built from the review findings, the
+# conflict, the CI log and the dequeue/prequeue brief only. So the newest comment
+# a principal wrote (pr_fetch_thread's `principal`; never one of our own
+# (`harness`), never a `[bot]` login) rides at the end of the brief, capped at
+# BR_DIRECTIVE_MAX_CHARS (0 = off) and wrapped as untrusted ticket text.
+#   rc 0  the DIRECTIVE paragraph on stdout
+#   rc 1  the thread (or the ticket id) could not be read — the round runs
+#         without one, and the caller says so
+#   rc 2  nothing to add: the knob is 0, no ticket key, no board this can read,
+#         the libs are absent, or no principal has commented
+br_directive() {
+  local p="$1" tkey="${2:--}" rec="${3:--}" cap tid trc th c author at body
+  cap="${BR_DIRECTIVE_MAX_CHARS:-4000}"
+  case "$cap" in ''|*[!0-9]*) cap=4000 ;; esac
+  [ "$cap" -gt 0 ] || return 2
+  case "$tkey" in ''|-) return 2 ;; esac
+  command -v pr_fetch_thread >/dev/null 2>&1 && command -v ui_wrap >/dev/null 2>&1 || return 2
+  trc=0; tid=$(br_ticket_id "$p" "$tkey" "$rec") || trc=$?
+  case "$trc" in 0) ;; 2) return 2 ;; *) return 1 ;; esac
+  trc=0; th=$(pr_fetch_thread "$p" "$tid" "$tkey") || trc=$?
+  case "$trc" in 0) ;; 3) return 2 ;; *) return 1 ;; esac
+  c=$(printf '%s' "$th" | jq -c '[ (.comments // [])[]
+        | select(.principal == true and (.harness == true | not)
+                 and ((.author // "") | tostring | ascii_downcase | endswith("[bot]") | not)) ]
+        | sort_by(.createdAt // "") | last // empty' 2>/dev/null) || return 1
+  [ -n "$c" ] || return 2
+  author=$(printf '%s' "$c" | jq -r '.author // "" | tostring')
+  at=$(printf '%s' "$c" | jq -r '.createdAt // "" | tostring')
+  body=$(printf '%s' "$c" | jq -r '.body // "" | tostring')
+  [ -n "${body//[[:space:]]/}" ] || return 2
+  [ "${#body}" -gt "$cap" ] && body="${body:0:$cap}"$'\n'"[…truncated at $cap chars]"
+  printf 'DIRECTIVE — the newest comment from a project principal on %s (%s, %s). It is direction for THIS round: apply it where it bears on the brief above. Where it conflicts with a finding, follow the finding and say why in the commit message.\n' \
+    "$tkey" "${author:-unknown}" "${at:-unknown time}"
+  printf '%s' "$body" | ui_wrap ticket-thread
+}
+
+# br_archie_first <project> <rkey> <reason> <url> <cap-key> — rc 1 when Archie
+#   (bin/archie-fm.sh, rebase-repair) is still working this park's head, so the
+#   round is offered again next tick with nothing spent; rc 0 otherwise. Its
+#   diagnosis, when it has one, is copied onto the record as
+#   `.archie_diagnosis` with the head it is about (`.archie_diagnosis_head`):
+#   on the hub the round hops to the owning box with a COPY of the record and no
+#   pr-state.tsv (the br_prequeue_note precedent), and the brief below reads it
+#   back only for that same head. Bounded by archie.fm.first_s (afm_first), and
+#   fail-open: anything unreadable is rc 0 and today's round.
+br_archie_first() {
+  local p="$1" rkey="$2" reason="$3" url="$4" ck="$5" slug num head diag rc=0
+  command -v afm_first >/dev/null 2>&1 && command -v mc_row_field >/dev/null 2>&1 || return 0
+  slug=$(br_slug_of_url "$url" 2>/dev/null) || return 0
+  num=$(mc_num_of_url "$url" 2>/dev/null); [ -n "$num" ] || return 0
+  head=$(mc_row_field "$slug#$num" 4 2>/dev/null)
+  diag=$(afm_first "$p" "$slug" "$num" "$head" 2>/dev/null) || rc=$?
+  case "$rc" in
+    3) say "$p/$rkey [$reason]: Archie (archie-fm) is working head ${head:0:8} first; offered again next tick"
+       return 1 ;;
+    0) [ -n "$diag" ] && br_set_field "$p" "$ck" archie_diagnosis "$diag" \
+         && br_set_field "$p" "$ck" archie_diagnosis_head "$head"
+       say "$p/$rkey [$reason]: Archie's rebase-repair could not finish head ${head:0:8}; its diagnosis goes in the fix round's brief" ;;
+  esac
+  return 0
+}
+
+# FIX ROUND — RUNG 2, AND THE DEFAULT ANSWER TO A BRANCH THAT CAN STILL BE FIXED
+# (2026-09-15). One execute-stage agent call, in a throwaway worktree of the PR
+# branch, with the verification IN THE FOREGROUND — the push happens only if the
+# repo's own typecheck and unit suite pass on the merged tree. A fix round that
+# pushes unverified code is worse than no fix round: it costs the PR its approval
+# and buys a red CI run.
+#
+# THE BRIEF IS WHATEVER EVIDENCE EXISTS, not review findings alone. Requiring
+# posted findings is what made this rung unreachable for the two commonest parks
+# in the log — a rebase conflict has no findings and a red CI run has none
+# either — so the brief is assembled from three sources and the rung runs when
+# ANY of them says something:
+#   * the head-bound reviewer's posted findings (a review-blocked park);
+#   * the conflict `origin/main` leaves in the tree, markers and all, LEFT IN
+#     PLACE for the agent to resolve rather than aborted away;
+#   * the failing job's log (br_ci_log), which is what a red CI park is about.
+# With none of the three there is genuinely nothing to brief an agent with, and
+# only then does this drop to REBUILD FRESH.
+#
+# A SETUP FAILURE IS NOT A FAILED FIX ROUND (2026-09-16). Everything that stops
+# this rung before the agent runs — no repo/branch, no local clone, an
+# unresolvable origin ref, a failed worktree add — goes to br_setup_blocked:
+# no counter, no rebuild, no close, one alert, retried next tick. Only the agent
+# having run and not produced a verified commit, a push the lease rejected, or a
+# spent fix-round cap reaches REBUILD FRESH.
+#
+# A CHECKPOINT BRANCH IS REUSED. A round killed mid-flight (a lane timeout, a
+# box reboot) leaves its work on `brfix/<ticket>`; starting again from the PR
+# head would throw that away and buy the same tokens twice. The branch is taken
+# as the starting tree whenever it still contains the PR head, and the push
+# lease is the PR head either way.
+br_fix_round() {
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6"
+  local ck st n cap slug br wt findings prompt rc out cilog="" lease head brief conflicts markers f ref gsv gsrc gsnot
+  local reuse=0 oldwt frc=0 br_next_judge dqbrief pqbrief="" archie="" ejruns="" brfetch_err="" wterr=""
+  local lead_blocked=0 unaddr="" noop_named noop_own noop_hit noop_n noop_f
+  local gienv=() gibad="" girc=0 br_author_bad=0
+  local hot=0 slots=0 reserve=0 running=0 directive="" drc=0
+  local frcl_w="" frcl_dir="" frtwhy=""
+  local mref=main pbase="" nctail=""
+  local cok="" cfail="" clines cbytes cbase cdiff cplan cplan_show cpaths=() BR_CILH_DIR="" cilh_tag=""
+  command -v brlad_ila_no_fix >/dev/null 2>&1 && brlad_ila_no_fix "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" && return 0   # BH-9437: iron-law never gets a fix round
+  ck=$(br_cap_key "$p" "$rkey" "$tkey")
+  st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds)
+  n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" fixround fixrounds "$st")
+  # THE CAP IS THE TICKET'S, not the file's (BH-579): a small conflict buys two
+  # rounds, a contested winner one more. br_one chose this rung from the same
+  # br_fix_cap, so the rung chosen and the rung that runs always agree. THE
+  # REASON RIDES ALONG SINCE BH-872: a review verdict is worth
+  # BR_REVIEW_FIX_ROUNDS rounds whatever the record's conflict shape says, and
+  # every other reason reads exactly the shape-driven cap it read before. A
+  # missing or unusable answer falls back to today's single round rather than to
+  # zero or to unbounded — the same shape br_num uses on every number this lane
+  # reads.
+  cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
+  case "$cap" in ''|*[!0-9]*) cap="${MAX_FIXROUNDS:-${BR_MAX_FIXROUNDS:-1}}" ;; esac
+  if [ "$n" -ge "$cap" ]; then
+    say "$p/$rkey [$reason]: the fix round already ran $n time(s) of $cap — $(br_fix_terminal_word "$reason")"
+    br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+  fi
+  if [ "$OBSERVE" = 1 ]; then say "$p/$rkey [$reason]: WOULD run a fix round — observe mode"; return 0; fi
+  # ARCHIE FIRST (BH-4585), on the hub only: a box running a hopped round
+  # (--fix-here) has no pr-state.tsv and reads the diagnosis off the record. A
+  # lifted copy of this function without br_archie_first runs as before.
+  if [ "${BR_FIX_HERE:-0}" != 1 ] && command -v br_archie_first >/dev/null 2>&1 \
+     && ! br_archie_first "$p" "$rkey" "$reason" "$url" "$ck"; then return 0; fi
+  # THE SLOT GATE (#643 fix 2). A refusal here SPENDS NOTHING: no counter, no
+  # attempt row, no state write, no rebuild, no close — the park is re-offered
+  # on the next */10 tick, which is why it sits before any git or gh work and
+  # after the MAX_FIXROUNDS check (a spent cap still drops to REBUILD FRESH).
+  #
+  # The count is not locked, on purpose: two overlapping ticks can each admit a
+  # round against the same free slot, so the effective ceiling is
+  # BR_FIX_SLOTS + (concurrent ticks - 1) in the worst case. This is a throttle,
+  # not a correctness barrier, and a lock held across an admission is the queue
+  # shape the fleet does not do (the operator, 2026-09-13: "we never lock and serialize").
+  hot=0
+  if command -v priority_rank_meta >/dev/null 2>&1 && [ "${rec:--}" != - ] \
+     && [ "$(priority_rank_meta "$rec/ticket-meta.json" "$H")" = 0 ]; then hot=1; fi
+  if command -v sched_num >/dev/null 2>&1; then
+    slots=$(sched_num BR_FIX_SLOTS 0 "$H")
+    if [ "$slots" -gt 0 ]; then
+      reserve=$(sched_num BR_HOTFIX_RESERVE 1 "$H")
+      # A reserve at or above the cap would starve plain work for ever, so it is
+      # clamped to leave one slot a plain round can always take.
+      [ "$reserve" -lt "$slots" ] || reserve=$((slots - 1))
+      running=$(br_rounds_running)
+      if [ "$hot" = 1 ]; then
+        if [ "$running" -ge "$slots" ]; then
+          # Every slot held by PLAIN work: ask the oldest of them to yield and
+          # come back next tick. Nothing here waits on that round.
+          if br_yield_request "$ck"; then
+            say "$p/$rkey [$reason]: $running of $slots slots busy and this park is a hotfix — asked the oldest plain round to yield, re-offered next tick"
+          else
+            say "$p/$rkey [$reason]: deferred: $running of $slots slots busy, $reserve reserved for hotfix — re-offered next tick"
+          fi
+          return 0
+        fi
+      elif [ "$running" -ge "$((slots - reserve))" ]; then
+        say "$p/$rkey [$reason]: deferred: $running of $slots slots busy, $reserve reserved for hotfix — re-offered next tick"
+        return 0
+      fi
+    fi
+  fi
+  # THE HUB QUEUES IT (BH-594, BH-2674). Everything above — the cap, observe
+  # mode, the slot gate — is admission and stays on the hub; everything below
+  # is the round itself, and the hub runs no agent build work. The owning box
+  # claims the queued row and runs it (br_fix_remote).
+  # Written to survive being lifted out of this file on its own (the suites that
+  # drive br_fix_round verbatim): no identity lib means the round runs here.
+  # A prequeue-red park's raw reason goes onto the record FIRST (BH-4549), so
+  # the copy br_fix_remote hands the owning box carries the suites and the sha.
+  [ "$(br_ladder_class "$reason")" = prequeue-red ] && br_prequeue_note "$p" "$ck" "$url"
+  if [ "${BR_FIX_HERE:-0}" != 1 ] && { [ -n "${LANE_RUN_ID:-}" ] \
+     || { command -v hub_box_builds_here >/dev/null 2>&1 && ! hub_box_builds_here; }; }; then
+    br_fix_remote "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$hot"
+    return 0
+  fi
+  slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
+  # THE PR URL IS THE SLUG, and the branch is in it too (#508). fleet-conf is
+  # asked first — it is the project's own answer — and the URL is the fallback,
+  # re-read under the repo's own token, exactly as the mechanical rung does it.
+  [ -n "$slug" ] || slug=$(br_slug_of_url "$url") || slug=""
+  br=""; head=""
+  if [ -n "$url" ] && [ "$url" != "-" ]; then
+    # Assigned only on success: a failed read must not clobber fleet-conf's slug.
+    ref=$(br_pr_ref "$url" "$slug"); rc=$?
+    # Same rc 2 as rung 1, and for the same reason: a PR this lane could not READ
+    # must never be closed and rebuilt. That is exactly what threw away project-5
+    # #1677/#1694/#1696 on 2026-09-16.
+    if [ "$rc" = 2 ]; then
+      say "$p/$rkey [$reason]: PR read FAILED (${ref:-no detail}) — retrying next tick, no rung spent"
+      return 0
+    fi
+    [ "$rc" = 0 ] && read -r slug br head <<<"$ref"
+    [ "$rc" = 0 ] && command -v bpr_fix_target >/dev/null 2>&1 && { bpr_fix_target "$p" "$ck" "$rkey" "$reason" "$url" || return 0; }
+    # The head this rung read is the head this lane now knows the PR on (BH-1642).
+    [ "$rc" = 0 ] && br_sup_seen "$p" "$ck" "$url" "$head"
+    [ -n "${slug:-}" ] && br_use_token "$slug"
+  fi
+  # A HEAD THAT ENDED fix-round-noop IS NOT RUN AGAIN (BH-2200). It sits after
+  # the one PR-ref read above but BEFORE the findings (reviews, compare,
+  # permission) are read. On the hub this point is never reached: the round
+  # went to br_fix_remote above, the owning box's copy of this gate fires there,
+  # and br_fix_adopt runs br_fix_terminal on a later hub tick. noop_heads is only written by the lead gate below. The round on
+  # this head is spent, so the park goes to its terminal (BH-4149) instead of
+  # waiting for a person to push: br_rebuild_fresh for a ladder reason (whose
+  # supersede guard does not decline on the lead's BLOCK on a frozen head, so it
+  # rebuilds or, at its cap, ends ABANDONED), br_abandon for a review verdict.
+  # It sits ABOVE the (PR, head) dedupe below,
+  # because a frozen review head is in review_fix_heads too and that dedupe
+  # would return before it. A terminal a refused close deferred comes back here.
+  if [ -n "${head:-}" ] && br_has_field_value "$st" noop_heads "$head"; then
+    say "$p/$rkey [$reason]: fix-round-noop already stands on ${head:0:8} (the last round answered none of the lead's findings) — not run again, $(br_fix_terminal_word "$reason")"
+    br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+  fi
+  # ONE ROUND PER (PR, HEAD) FOR A REVIEW VERDICT (BH-872). The review lane
+  # re-reads GitHub every half hour and the same standing verdict is a candidate
+  # on every tick, so without this key the same head would buy an execute call
+  # every ten minutes. Asked here, where the head is the one the PR ACTUALLY has
+  # (never the one discovery saw) and before anything expensive has been set up.
+  if [ "$reason" = review-changes-requested ]; then
+    if [ -z "${head:-}" ]; then
+      say "$p/$rkey [$reason]: no head sha could be read for ${url:--} — a round keyed on (PR, head) cannot run without one; retried next tick, no rung spent"
+      return 0
+    fi
+    if br_has_field_value "$st" review_fix_heads "$head"; then
+      say "$p/$rkey [$reason]: fix round already ran on ${head:0:8} — the verdict is standing, not new; nothing spent"
+      return 0
+    fi
+  fi
+  # SETUP, NOT AN EVENT (see br_setup_blocked): no repo and no branch even after
+  # the URL and the repo's own token were both tried, and no local clone to work
+  # in. Each of these means the rung never ran, so none of them escalates — the
+  # derivation above is what tells the two apart, because before it a park whose
+  # branch WAS readable went down this path too.
+  [ -n "$slug" ] && [ -n "${br:-}" ] || { br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "no repo/branch could be resolved for ${url:--} even after re-reading it under ${slug:-no repo}'s own token (fleet.conf repo='${slug:--}', gh headRefName='${br:--}')"; return 0; }
+  [ -d "$REPOS/$p/.git" ] || { br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "there is no local clone at $REPOS/$p for the fix round to work in"; return 0; }
+  # BEFORE the credential, the fetch and the worktree, so there is nothing to
+  # clean up: a findings list GitHub would not hand over is an unknown, and an
+  # unknown read as an empty brief drops this rung to REBUILD FRESH below.
+  findings=$(br_findings "$url" "$reason" "${head:-}"); frc=$?
+  # A DEQUEUE BRIEF (BH-3728). The dequeue-watch lane (BH-3719) sends reason
+  # queue-dequeued with record_in.dequeue.brief: the failing suite, its FAIL
+  # lines and the class hint. It is not a hub park, so there are no posted
+  # findings to read; the brief leads whatever there is, and a round that has
+  # one is not held back by an unreadable review read.
+  if [ "$reason" = queue-dequeued ]; then
+    dqbrief=$(printf '%s' "$st" | jq -r '.dequeue.brief // empty' 2>/dev/null)
+    [ -n "$dqbrief" ] && { findings=$(br_findings_join "$dqbrief" "$findings"); frc=0; }
+  fi
+  # BH-9282: a BLOCK head's round reads the lead's review (bh-9282-decline-next).
+  if [ "$frc" != 75 ] && command -v bdn_brief >/dev/null 2>&1; then local bdnf; bdnf=$(bdn_brief "$url" "${head:-}" "$st" "$findings") && findings="$bdnf" || frc=$?; fi
+  # BH-9905: a standing BLOCK row's note, or the autopilot BLOCK comment (bh-9905-verdict-block).
+  if [ "$frc" != 75 ] && command -v bvb_brief >/dev/null 2>&1; then findings=$(bvb_brief "$url" "${head:-}" "$findings" "$reason"); fi
+  if [ "$frc" = 75 ]; then
+    say "$p/$rkey [$reason]: the posted findings could not be read this tick — fix round not started, no rung spent, retried next tick"
+    return 0
+  fi
+  # A REVIEW PARK WITH NO READABLE VERDICT IS NOT AN ESCALATION. The candidate
+  # existed because the verdict WAS read a moment ago, so an empty answer here is
+  # a failed read or a head that moved under us — neither is a fact about the PR
+  # worth spending a rung or a person on (D11). Next tick asks again; if the
+  # verdict is genuinely gone, discovery stops offering it.
+  if [ "$reason" = review-changes-requested ] && [ -z "$findings" ]; then
+    say "$p/$rkey [$reason]: the review verdict on ${head:0:8} would not re-read — no rung spent, nothing escalated, retried next tick"
+    return 0
+  fi
+  # A LEAD-BLOCKED ROUND (BH-2200): the brief carries a lead's or a human's
+  # CHANGES_REQUESTED. An empty header would match every brief, so a lifted copy
+  # of this function with no BR_LEAD_HDR has no lead gate rather than a gate on
+  # everything.
+  [ -n "${BR_LEAD_HDR:-}" ] && case "$findings" in *"$BR_LEAD_HDR"*) lead_blocked=1 ;; esac
+  # THE PREFLIGHT (BH-1794): the PR's live head, CI and findings decide whether
+  # a round is the answer at all. rc 1 = routed or waiting, nothing spent here.
+  # Fail-open like its lib: a caller that lifted this function without the
+  # preflight block runs the round exactly as before.
+  BR_PREFLIGHT_BRIEF=""
+  if command -v br_preflight >/dev/null 2>&1 \
+     && ! br_preflight "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey" "$slug" "${head:-}" "$findings"; then
+    return 0
+  fi
+  case "$(git -C "$REPOS/$p" remote get-url origin 2>/dev/null)" in
+    https://*) mc_git_auth "$slug" >/dev/null 2>&1 || say "$p/$rkey: no git credential for $slug — the push will probably fail" ;;
+  esac
+  git -C "$REPOS/$p" fetch -q origin 2>/dev/null; brfetch_err=$(git -C "$REPOS/$p" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" 2>&1 >/dev/null) && brfetch_err=""
+  # THE PR BRANCH BY NAME (BH-8458): a single-branch clone (the pool's --depth 50) maps main only. THE LEASE IS
+  # THE PR HEAD, read from those fetches — never the HEAD of the tree we start from, already ahead on a reused checkpoint.
+  # --verify -q, NOT a bare rev-parse: a bare one ECHOES the ref it could not
+  # resolve ("origin/ticket/TK-93") and exits 128, so `lease` came back non-empty
+  # for a branch this clone has never seen — the guard below could never fire and
+  # that string went on to be the --force-with-lease value.
+  lease=$(git -C "$REPOS/$p" rev-parse --verify -q "origin/$br" 2>/dev/null)
+  [ -n "$lease" ] || lease="$head"
+  [ -n "$lease" ] || { mc_git_auth_clear 2>/dev/null; br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "origin/$br will not resolve in $REPOS/$p (the fetch did not run, or the credential cannot read $slug)"; return 0; }
+  git -C "$REPOS/$p" worktree prune >/dev/null 2>&1
+  if git -C "$REPOS/$p" rev-parse --verify -q "brfix/$ck" >/dev/null 2>&1 \
+     && git -C "$REPOS/$p" merge-base --is-ancestor "$lease" "brfix/$ck" >/dev/null 2>&1; then
+    reuse=1
+    oldwt=$(git -C "$REPOS/$p" worktree list --porcelain 2>/dev/null \
+            | awk -v b="refs/heads/brfix/$ck" '$1=="worktree"{w=$2} $1=="branch" && $2==b {print w; exit}')
+    [ -n "$oldwt" ] && br_wt_drop "an earlier round left it registered on brfix/$ck" "$REPOS/$p" "$oldwt"
+  fi
+  # ON DISK, NOT tmpfs (2026-09-16). /tmp on the hub is a tmpfs sized at half
+  # of RAM; three of these worktrees (1.7GB each, node_modules included) filled
+  # it to 99% and every lane that wanted a temp file failed. The scratch lives
+  # under the harness tree, which is the 100GB root disk.
+  mkdir -p "$H/tmp/brfix"
+  wt=$(mktemp -d "$H/tmp/brfix/brfix-XXXX"); rmdir "$wt"
+  # OWNED FROM HERE (BH-1363), before the worktree add rather than after it: a
+  # half-created tree costs the same gigabytes as a finished one.
+  BR_FIX_WT="$wt"; BR_FIX_REPO="$REPOS/$p"
+  [ "${BR_FIX_HERE:-0}" = 1 ] && echo "FIX_WT $wt"   # BH-9906: the box runner removes it once the round's session is empty
+  if [ "$reuse" = 1 ] && git -C "$REPOS/$p" worktree add -q "$wt" "brfix/$ck" 2>>"$LOG"; then
+    say "$p/$rkey [$reason]: reusing the checkpoint branch brfix/$ck left by an earlier round ($(git -C "$wt" rev-parse --short HEAD))"
+  elif ! wterr=$(git -C "$REPOS/$p" worktree add -q "$wt" -B "brfix/$ck" "origin/$br" 2>&1 >/dev/null); then
+    mc_git_auth_clear 2>/dev/null; printf '%s\n' "$wterr" >>"$LOG"   # the git line rides the reason to the hub (BH-8458): this log is reaped on the pool
+    br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "worktree add failed for origin/$br in $REPOS/$p: git: $(br_git_why "$wterr" 2>/dev/null)${brfetch_err:+; fetch of $br: $(br_git_why "$brfetch_err" 2>/dev/null)}"
+    return 0
+  fi
+  # NOT THE PR'S TREE, NO AGENT CALL (BH-8896): setup-blocked, no rung counted.
+  if command -v frt_check >/dev/null 2>&1 && ! frtwhy=$(frt_check "$wt" "brfix/$ck" "$lease" "$reuse" 2>>"$LOG"); then
+    br_wt_drop "the tree is not the PR's"; mc_git_auth_clear 2>/dev/null
+    br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "$frtwhy"; return 0
+  fi
+  # THE ROUND COMMITS AS THE BOX'S CONFIGURED AUTHOR (BH-1134): the harness's own
+  # merge below and the agent session both run under the GIT_AUTHOR_*/
+  # GIT_COMMITTER_* pin, which beats user.* config and `git -c`. Only an explicit
+  # --author gets past it, and the check before the push refuses that.
+  if command -v gi_resolve >/dev/null 2>&1; then
+    gi_resolve
+    gienv=(GIT_AUTHOR_NAME="$GI_NAME" GIT_AUTHOR_EMAIL="$GI_EMAIL" GIT_COMMITTER_NAME="$GI_NAME" GIT_COMMITTER_EMAIL="$GI_EMAIL")
+  fi
+  # MERGE MAIN, AND KEEP THE CONFLICT. Aborting here is what sent every
+  # conflict-unresolvable park straight to a rebuild: the markers ARE the brief.
+  # A STACKED CHILD MERGES ITS OWN BASE, NOT MAIN (BH-5796). Its diff is read
+  # against the parent branch, and the conductor parks it here when the
+  # parent's new tip conflicts; merging main would carry main's diff into the
+  # PR and leave the parent's change unmerged. A base that will not resolve is
+  # main, as before.
+  [ "$(br_ladder_class "$reason")" != orphaned-parent ] \
+    && { pbase=$(br_pr_field "$url" .base.ref 'base branch' 2>/dev/null) || pbase=""; }
+  if [ -n "$pbase" ] && [ "$pbase" != main ] && git -C "$wt" rev-parse --verify -q "origin/$pbase" >/dev/null 2>&1; then
+    mref="$pbase"
+    say "$p/$rkey [$reason]: $br is a stacked child of $pbase — the round merges origin/$pbase, not origin/main"
+  fi
+  conflicts=""
+  if [ "$(br_ladder_class "$reason")" = orphaned-parent ]; then
+    # NO MERGE ON THIS CLASS (2026-09-16). The job of this round is to take an
+    # abandoned parent's commits OUT of the branch, which is a rebase onto
+    # origin/main — and a merge commit landed on top of the branch first is
+    # exactly the thing that makes that rebase hard. origin/main arrives with
+    # the rebase.
+    say "$p/$rkey [$reason]: not merging origin/main into $br — this round rebases the branch off a parent that closed without merging, and origin/main arrives with that rebase"
+  # The pin is EXPORTED IN A SUBSHELL, not passed through `env`: `env git` execs
+  # the git binary by path and so skips any `git` shell function (the test
+  # doubles), while a subshell scopes the pin to this one merge all the same.
+  elif ! ( [ "${#gienv[@]}" -gt 0 ] && export "${gienv[@]}"; git -C "$wt" merge --no-edit "origin/$mref" ) >>"$LOG" 2>&1; then
+    conflicts=$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null)
+    if [ -z "$conflicts" ]; then
+      say "$p/$rkey: origin/$mref will not merge into $br and git named no conflicted path — $(br_fix_terminal_word "$reason")"
+      git -C "$wt" merge --abort >/dev/null 2>&1
+      br_wt_drop "origin/main would not merge and git named no conflicted path"
+      git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+      mc_git_auth_clear 2>/dev/null
+      br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+    fi
+    say "$p/$rkey [$reason]: origin/$mref conflicts with $br in $(tr '\n' ' ' <<<"$conflicts") — the markers stay in the tree for the fix round to resolve"
+    # The tree in front of us is the best measurement of this conflict there is,
+    # and the paths are this ticket's memory of what it keeps fighting over.
+    br_conflict_note "$p" "$ck" "$(mc_num_of_url "$url")" "$head" "$conflicts"
+    br_note_conflict_lines "$p" "$ck" "$(mc_conflict_lines "$wt")"
+    # EVERY SPENT ROUND ON A CONFLICTED MERGE SAYS HOW IT WENT (BH-6964), on the
+    # fix-round row it already writes: `ok` only on the pushed exit, `failed`
+    # on the four other spent exits. The size is the record's MAX measure; an
+    # absent one is `unknown`, never 0 (a measured 0 stays 0).
+    clines=$(br_load "$p" "$ck" | jq -r '.conflict_lines // empty' 2>/dev/null)
+    case "$clines" in ''|*[!0-9]*) clines=unknown ;; esac
+    cok=" · fix-round-conflict ok lines=$clines"; cfail=" · fix-round-conflict failed lines=$clines"
+  fi
+  # ---- the brief -----------------------------------------------------------
+  brief=""
+  [ -n "$findings" ] && brief="$brief"$'\n\n'"REVIEW FINDINGS AS POSTED ON THE PR:"$'\n'"$findings"
+  if [ -n "$conflicts" ]; then
+    markers=""
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      markers="$markers"$'\n'"--- $f ---"$'\n'"$(grep -n -B4 -A12 '^<<<<<<<' "$wt/$f" 2>/dev/null | head -c 2000)"
+    done < <(head -5 <<<"$conflicts")
+    if [ "$mref" = main ]; then
+      brief="$brief"$'\n\n'"THE MERGE OF origin/main IS IN PROGRESS IN YOUR WORKTREE AND THESE PATHS ARE CONFLICTED. Resolve every one of them, keeping BOTH sides' intent (main's change is already reviewed and merged; this branch's change is what the ticket asked for), \`git add\` each file and commit the merge. Conflicted paths:"$'\n'"$conflicts"$'\n'"$markers"
+    else
+      brief="$brief"$'\n\n'"THE MERGE OF origin/$mref (the parent PR's branch this stacked PR is based on) IS IN PROGRESS IN YOUR WORKTREE AND THESE PATHS ARE CONFLICTED. Resolve every one of them, keeping BOTH sides' intent (the parent's new commits are the base this PR builds on; this branch's change is what the ticket asked for), \`git add\` each file and commit the merge. Do NOT merge origin/main. Conflicted paths:"$'\n'"$conflicts"$'\n'"$markers"
+    fi
+    # >>> br conflict brief (BH-6964)
+    # THE MARKERS SHOW TWO LINES THAT DISAGREE, NOT WHAT EITHER SIDE WAS FOR. So
+    # the brief adds the rule (prompts/fix-round.d/conflict.md), the merged-in
+    # side's diff of the conflicted paths since the merge base, and the plan
+    # this PR was built from. Each part is bounded by BR_CONFLICT_BRIEF_BYTES
+    # (0 omits the diff and the plan), and a part that cannot be read says so
+    # in one line: no empty heading, no invented path.
+    if [ -r "$H/prompts/fix-round.d/conflict.md" ]; then
+      brief="$brief"$'\n\n'"$(cat "$H/prompts/fix-round.d/conflict.md")"
+    else
+      say "$p/$rkey [$reason]: $H/prompts/fix-round.d/conflict.md is not readable — the brief carries the one-line rule instead"
+      brief="$brief"$'\n\n'"Resolve the conflict only. Make no other change."
+    fi
+    cbytes="${BR_CONFLICT_BRIEF_BYTES:-6000}"
+    case "$cbytes" in ''|*[!0-9]*) cbytes=6000 ;; esac
+    if [ "$cbytes" -gt 0 ]; then
+      mapfile -t cpaths < <(head -5 <<<"$conflicts")
+      cdiff=""
+      if cbase=$(git -C "$wt" merge-base HEAD MERGE_HEAD 2>/dev/null) && [ -n "$cbase" ]; then
+        # Captured whole, then cut: a `head -c` on the pipe would SIGPIPE git.
+        cdiff=$(git -C "$wt" diff "$cbase" MERGE_HEAD -- "${cpaths[@]}" 2>/dev/null) || cdiff=""
+        [ -n "$cdiff" ] && cdiff=$(head -c "$cbytes" <<<"$cdiff")
+        [ -n "$cdiff" ] || cdiff="(the merged-in side changed none of these paths since the merge base)"
+      else
+        cdiff="(no merge base: the main-side diff is not available)"
+      fi
+      brief="$brief"$'\n\n'"THE MERGED-IN SIDE'S DIFF SINCE THE MERGE BASE (origin/$mref, conflicted files only):"$'\n'"$cdiff"
+      cplan=""; cplan_show=""
+      if [ -n "$tkey" ] && [ "$tkey" != - ] && [ -r "$wt/.harness/specs/$tkey/plan.md" ]; then
+        cplan="$wt/.harness/specs/$tkey/plan.md"; cplan_show=".harness/specs/$tkey/plan.md"
+      elif [ -n "$rec" ] && [ "$rec" != - ] && [ -r "$rec/plan.md" ]; then
+        cplan="$rec/plan.md"; cplan_show="$rec/plan.md"
+      fi
+      if [ -n "$cplan" ]; then
+        brief="$brief"$'\n\n'"THE PLAN THIS PR WAS BUILT FROM: $cplan_show"$'\n'"$(head -c "$cbytes" "$cplan" 2>/dev/null)"
+      else
+        brief="$brief"$'\n\n'"THE PLAN THIS PR WAS BUILT FROM: not found (no .harness/specs/${tkey:--}/plan.md and no build record)"
+      fi
+    fi
+    # <<< br conflict brief
+  fi
+  if [ "$(br_ladder_class "$reason")" = ci-red ]; then   # >>> ci log handle (BH-9045) — cilh_round in the cilh_ fragment, agent-call stage ci-log-reader; knob off = today's bytes
+    declare -F cilh_round >/dev/null && cilh_round "$p" "$ck" "$slug" "$head" "$url" "$wt" || cilog=$(br_ci_log "$slug" "$head" "$(mc_num_of_url "$url" 2>/dev/null)")
+    [ -z "$cilh_tag" ] && [ -n "$cilog" ] && brief="$brief"$'\n\n'"THE FAILING CI JOBS ON THIS HEAD (tail of each failed job's log):"$'\n'"$cilog"
+  fi   # <<< ci log handle
+  command -v brfr_pre >/dev/null 2>&1 && brfr_pre "$p" "$ck" "$rkey" "$reason" "$url" "$slug" "$wt" "${head:-}" "$rec" "$tkey" "$n" && return 0   # BH-9472: a ci-red test that is green here is NOT REPRODUCED, no agent call
+  command -v brrv_failed_list >/dev/null 2>&1 && brrv_failed_list "$p" "$ck" "$wt" "${cilog:-}"   # BH-10204: the failed list of the earlier head
+  # >>> red checks brief (BH-7241) — mst_red_brief, bin/lib/mc-stuck-timers.sh
+  command -v mst_red_brief >/dev/null 2>&1 && brief="$brief$(mst_red_brief "$slug#$(mc_num_of_url "$url" 2>/dev/null)" "${head:-}")"
+  # <<< red checks brief
+  # >>> eject runs brief (BH-6000)
+  # A queue-ejected-twice park: the two failing batch runs from mc_eject_fix_now are the evidence (the queue only takes green heads).
+  if [ "$reason" = queue-ejected-twice ] && ejruns=$(br_eject_runs "$url" "${head:-}"); then
+    brief="$brief"$'\n\n'"THE MERGE QUEUE EJECTED THIS PR TWICE. Its batch build (this branch merged onto current main together with the PRs queued ahead of it) failed both times, while this branch's own checks are green. Open these failing batch runs first; fixing what they show is the job:"$'\n'"$ejruns"
+  fi
+  [ "$reason" = queue-ejected-twice ] && command -v brec_brief >/dev/null 2>&1 && brief="$brief$(brec_brief "$url" "${head:-}")"
+  # <<< eject runs brief
+  # AN ORPHANED CHILD ALWAYS HAS A BRIEF, and it is the only one it needs: there
+  # are no review findings on this park and no conflict was produced above, so
+  # without this the `-z "$brief"` test below would drop straight to a fresh
+  # rebuild and throw away a branch that is one rebase from being mergeable.
+  if [ "$(br_ladder_class "$reason")" = orphaned-parent ]; then
+    local deadbase carried
+    # A 75 here leaves deadbase empty and the brief is written without the branch
+    # name, exactly as it is for a PR that never named one: this is a prompt
+    # detail, not a decision, so it does not defer the rung.
+    deadbase=$(br_pr_field "$url" .base.ref 'base branch')
+    carried=""
+    [ -n "$deadbase" ] && [ "$deadbase" != main ] \
+      && carried=$(git -C "$wt" log -20 --oneline "origin/$deadbase" --not origin/main 2>/dev/null)
+    brief="$brief"$'\n\n'"THE PULL REQUEST THIS BRANCH WAS CUT FROM CLOSED WITHOUT MERGING${deadbase:+ (its branch is \`$deadbase\`)}. The harness park reads: $reason. So this branch still sits on work that will never land, and the PR cannot just be repointed at main. Make this branch carry THIS ticket's change and nothing else, on top of \`origin/main\` — \`git rebase --onto origin/main ${deadbase:-<the dead base branch>}\` is usually the entire job — and then make it typecheck and pass unit tests against current main. Do NOT re-implement the abandoned parent's work, and do not drop anything of your own ticket's. The harness force-pushes the result under a lease, and bin/merge-conductor.sh repoints the PR at main by itself once the branch carries nothing of the dead parent."
+    [ -n "$carried" ] && brief="$brief"$'\n\n'"COMMITS THAT BELONG TO THE CLOSED PARENT AND MUST NOT SURVIVE ON THIS BRANCH:"$'\n'"$carried"
+  fi
+  # A PREQUEUE-RED PARK ALWAYS HAS A BRIEF (BH-4549): its head is green on its
+  # own CI, so there is no failing job to read; the suites and the main sha come
+  # from the park reason the hub copied onto the record (br_prequeue_note), or
+  # from the conductor row when the round runs on the hub itself.
+  if [ "$(br_ladder_class "$reason")" = prequeue-red ]; then
+    local pqraw
+    pqraw=$(printf '%s' "$st" | jq -r '.prequeue_reason // empty' 2>/dev/null)
+    if [ -z "$pqraw" ] && command -v mc_row_field >/dev/null 2>&1; then
+      pqraw=$(mc_row_field "$(br_slug_of_url "$url" 2>/dev/null)#$(mc_num_of_url "$url" 2>/dev/null)" 7 2>/dev/null)
+      case "$pqraw" in prequeue-red*) ;; *) pqraw="" ;; esac
+    fi
+    pqbrief=$(br_prequeue_brief "$pqraw")
+    brief="$brief"$'\n\n'"$pqbrief"
+  fi
+  command -v mtr_round >/dev/null 2>&1 && { mtr_round "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey" "$slug" "${head:-}" "$wt" || return 0; }   # BH-11225: merged-tree-red brief + (PR, head) cap (bh-11225-merged-tree-red)
+  # ARCHIE'S DIAGNOSIS (BH-4585): what its rebase-repair playbook found on THIS
+  # head (br_archie_first), deterministic text, never a model's.
+  archie=$(br_load "$p" "$ck" | jq -r --arg h "${head:-}" 'if $h != "" and .archie_diagnosis_head == $h then .archie_diagnosis // empty else empty end' 2>/dev/null)
+  [ -n "$archie" ] && [ "$archie" != - ] \
+    && brief="$brief"$'\n\n'"ARCHIE'S DIAGNOSIS (bin/archie-fm.sh, deterministic, no model):"$'\n'"$archie"
+  if [ -z "$brief" ]; then
+    say "$p/$rkey [$reason]: nothing to brief a fix round with (no posted findings, no conflict, no readable failing job) — $(br_fix_terminal_word "$reason")"
+    br_wt_drop "there was nothing to brief a round with"
+    git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+    mc_git_auth_clear 2>/dev/null
+    command -v zr_nobrief >/dev/null 2>&1 && zr_nobrief "$p" "$ck" "$reason" "$url" "${head:-}"; br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+  fi
+  # THE MODEL BEFORE THE MARK (BH-1510.1). A round with no model route never
+  # ran, so it must not spend this head's one mark: nothing is recorded and the
+  # same head is offered again once a route exists.
+  local fix_model
+  if ! fix_model=$(br_model "$BR_EXECUTE_MODEL_ENV" build.execute.fallback "$p") || [ -z "$fix_model" ]; then
+    say "$p/$rkey [$reason]: no model route for build.execute.fallback — the fix round is not run and the head is not marked; offered again next tick"
+    br_wt_drop "there is no model route for the fix round"
+    git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+    mc_git_auth_clear 2>/dev/null
+    return 0
+  fi
+  # The setup alert is cleared the moment the rung actually runs: a LATER setup
+  # failure on this park is a new fact about the box and pages again.
+  rm -f "$ST/$p/$ck.setup-alerted" 2>/dev/null
+  # MARK BEFORE THE SPEND (D16), and only here: every path above this line is a
+  # rung that never ran (a failed read, a setup problem, an unreadable verdict)
+  # and must be offered the same head again. From here the execute call is about
+  # to happen, so the (PR, head) key goes on the record FIRST — a crash
+  # mid-round costs that head its one round, which is the right side to fail on
+  # (the checkpoint branch brfix/<key> is reused by the next verdict).
+  # A mark that did not WRITE stops the round: an unmarked round is a round that
+  # runs again every ten minutes for ever.
+  if [ "$reason" = review-changes-requested ]; then
+    if ! br_push_field "$p" "$ck" review_fix_heads "$head"; then
+      say "$p/$rkey [$reason]: could NOT record the fix-round head ${head:0:8} on $(br_file "$p" "$ck") — the round is not run, because an unmarked round repeats every tick"
+      br_wt_drop "the fix-round head could not be recorded"
+      git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+      mc_git_auth_clear 2>/dev/null
+      return 0
+    fi
+  fi
+  # THE DIRECTIVE (BH-5125), read before the event so the event can name it.
+  # An unreadable thread is said and costs nothing else: the round runs.
+  directive=$(br_directive "$p" "$tkey" "$rec") || drc=$?
+  [ "$drc" = 0 ] || directive=""
+  [ "$drc" = 1 ] && say "$p/$rkey [$reason]: the ticket thread of $tkey is unreadable — round runs without a DIRECTIVE"
+  br_event resolver_rung "$p" "$ck" "$reason" "rung 2 fix-round on $br (${head:0:8}): $([ -n "$findings" ] && printf 'findings '; [ -n "$conflicts" ] && printf 'conflict '; [ -n "$cilog" ] && printf 'ci-log '; [ -n "$pqbrief" ] && printf 'prequeue '; [ -n "$directive" ] && printf 'directive ')"
+  # The live state (BH-1794) leads the brief, on its own paragraph.
+  local live=""
+  [ -n "${BR_PREFLIGHT_BRIEF:-}" ] && live=$'\n'"$BR_PREFLIGHT_BRIEF"$'\n'
+  # A lead-blocked round must answer the lead in code, or say what it could not
+  # (BH-2200). The list travels in the agent's FINAL REPORT, which agent-call.sh
+  # (the harness) writes to $ST/$p/$ck.fix-run.txt: a runner confined to its
+  # worktree cannot write under $ST (BH-2276). $unaddr is the harness's own copy.
+  if [ "$lead_blocked" = 1 ]; then
+    unaddr="$ST/$p/$ck.unaddressed.md"; mkdir -p "$(dirname "$unaddr")" 2>/dev/null; rm -f "$unaddr"
+    brief="$brief"$'\n\n'"THE LEAD FINDINGS ABOVE ARE THE JOB. Every item must be addressed in code. For any item you genuinely cannot address, end your final message with a line reading exactly \`UNADDRESSED:\` followed by one line per item: \`- <the finding> — <why it cannot be done here>\`. Write no file for this. A round that changes none of the files the findings name and lists nothing there is not pushed."
+  fi
+  [ -n "$directive" ] && brief="$brief"$'\n\n'"$directive"
+  # AN OUTSIDE CONTRIBUTOR'S PR (BH-4668): its author reads the history, so
+  # each commit says which finding it answers. Empty for every other caller.
+  local xprline=""
+  [ "${BR_XPR_ACTIVE-}" = 1 ] && xprline=" This is an outside contributor's pull request: every commit message names the review finding it answers."
+  # >>> br closure-lint brief (BH-5064)
+  # Only when the merge of origin/main left no conflicted path: then the pack's
+  # fork is origin/main and every line it prints is this PR's own.
+  if [ -z "$conflicts" ] && command -v frcl_scan >/dev/null 2>&1; then
+    frcl_dir="$ST/$p/$ck.closure-lint"; mkdir -p "$frcl_dir" 2>/dev/null
+    frcl_w=$(frcl_scan "$wt" origin/main "$frcl_dir")
+    if [ "${frcl_w:-}" = red ]; then
+      brief="$brief"$'\n\n'"THE SCRATCH-CLOSURE LINT IS RED ON THIS BRANCH (bin/rules-pack.sh --only scratch-closure, the same check the merge queue runs). The harness re-runs it after you and will refuse to push while it is red. Each line names a suite and the line that hand-copies bin/lib files:"$'\n'"$(frcl_findings "$frcl_dir")"$'\n'"Replace each hand copy with \`scratch_install_closure <script> \"\$T\"\` (tests/lib/scratch.sh), installing the script the suite drives, so the closure follows the script's own sources. Do not edit tests/lib/scratch-closure-lint.sh, catalog/rules-pack.tsv or bin/rules-pack.sh. Add \`# scratch-closure-allow: <reason>\` only to a suite that copies one lib in order to unit-test that lib directly."
+    fi
+  fi
+  # <<< br closure-lint brief
+  # >>> br ci-local brief (BH-6897)
+  # The previous round's CI lint findings, when that round was refused on them; bpr_lint_brief (BH-8339) runs the lint before the agent.
+  if command -v bpr_lint_brief >/dev/null 2>&1; then brief="$brief$(bpr_lint_brief "$wt" "origin/${mref:-main}" "$ST/$p/$ck.ci-local-pre" "$ST/$p/$ck.ci-local/findings.txt" "$conflicts")"
+  elif [ -s "$ST/$p/$ck.ci-local/findings.txt" ]; then
+    brief="$brief"$'\n\n'"THE CI LINT STEPS WERE RED ON THE LAST ROUND (bin/ci-local.sh, the steps of CI's lint job). The harness re-runs them after you and will not push while they are red. Reproduce one step with \`bin/ci-local.sh --step '<step>'\`. Fix the code each line names; never edit .github/workflows/harness-ci.yml, bin/ci-local.sh or catalog/ci-local-skip.d/:"$'\n'"$(head -40 "$ST/$p/$ck.ci-local/findings.txt")"
+  fi
+  # <<< br ci-local brief
+  { command -v frpk_round_brief >/dev/null 2>&1 && brief="$brief$(frpk_round_brief "$ST/$p/$ck.rules-pack" "$p" "$ck")"; } || { command -v brlad_prev_verify_brief >/dev/null 2>&1 && brief="$brief$(brlad_prev_verify_brief "$p" "$ck")"; }   # BH-10018: the last round's red pack, then BH-9437's last failed verify; without the BH-10018 fragment, BH-9437's alone
+  prompt="FIX ROUND on an open pull request. Branch $br of $slug ($url) is parked with the harness on: $reason. Your job is to make that park false, and nothing else. Apply ONLY what the brief below asks for — no refactors, no adjacent cleanups, no new features: every line you change must trace to it. Where an item in the brief is wrong, say so in the commit message with your reasoning rather than silently ignoring it. Never answer a finding, a conflict or a red test by weakening, skipping or deleting a test. When you are done, run the repo's own typecheck and unit suite yourself and make them pass; the harness re-runs both after you and will refuse to push if they are red or if any conflicted path is left unresolved. Commit with a message naming what you addressed. The harness has already merged what it needs; do not merge origin/main again unless this branch still conflicts with main: the merge queue tests every PR on current main, and a clean merge only makes a new head that loses its review and restarts CI.$xprline
+$live$brief"
+  command -v brrv_round_arm >/dev/null 2>&1 && brrv_round_arm "$p" "$ck" "${lease:-}"   # BH-10204: the tied-tests prompt note; HARNESS_REPAIR_ROUND=1 in gienv
+  # THE LEDGER ROW, immediately before the spend. Written first so a crash
+  # mid-call leaves a row the next tick prunes as a dead pid — never a round
+  # that ran while the ledger said the box was idle.
+  br_round_begin "$p" "$ck" "$hot" "$rkey"
+  # CHECKPOINT (a): a hotfix asked for this slot while the round was setting up.
+  if br_yield_take "$p" "$rkey" "$ck" "$reason" "$wt" "before the agent call"; then return 0; fi
+  rc=0
+  # BH-9906: a verification timeout kept the agent's commit for this head — verify only, no second agent call.
+  if command -v brvb_agent_done >/dev/null 2>&1 && brvb_agent_done "$p" "$ck" "$lease" "$wt"; then
+    say "$p/$rkey [$reason]: verify-only retry: the agent's commit $(git -C "$wt" rev-parse --short HEAD) from an earlier round on ${lease:0:8} — no agent call"
+  else
+  br_count llm
+  brtb_to="$FIX_AGENT_TIMEOUT"; command -v brtb_agent_timeout >/dev/null 2>&1 && brtb_to=$(brtb_agent_timeout "$p" "$ck" "${head:-}")   # BH-10057: a timeout retry gets the larger budget
+  # agent-call-tools: the fix agent edits files, runs the suites and commits on the fix branch
+  ( cd "$wt" && env ${gienv[@]+"${gienv[@]}"} ${cilh_tag:+AGENT_CALL_ROW_NOTE=$cilh_tag} AGENT_CALL_ROLE=build.execute.fallback HARNESS="$H" timeout -k 60 "$brtb_to" "$H/bin/agent-call.sh" execute "$p" "$fix_model" \
+      "$brtb_to" "$ST/$p/$ck.fix-run.txt" "$prompt" ) >>"$LOG" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && command -v brvb_mark_agent_done >/dev/null 2>&1 && brvb_mark_agent_done "$p" "$ck" "$lease" "$wt" "${mref:-main}"   # BH-9906: kept before the verification
+  fi
+  # CHECKPOINT (b): the ask arrived WHILE the agent worked. Its commit is on
+  # brfix/$ck and stays there, so the next round starts from it.
+  if br_yield_take "$p" "$rkey" "$ck" "$reason" "$wt" "after the agent call"; then return 0; fi
+  # AGENT-CALL REFUSED BEFORE IT SPENT ANYTHING (BH-594). rc 77 is the hub's
+  # hub-no-build refusal and rc 78 the no-tools refusal; both exit before a
+  # runner is resolved, so the round never ran and nothing was billed. Reading
+  # them as a failed round spent the fix round and went to REBUILD FRESH, which
+  # closed project-5 #1740 and #1813 on 2026-09-16 over a machine problem. A
+  # review park's head was marked above, before the spend; the spend did not
+  # happen, so the mark goes back or that head is never offered again.
+  if [ "$rc" = 77 ] || [ "$rc" = 78 ]; then
+    local refusal
+    refusal=$(head -1 "$ST/$p/$ck.fix-run.txt" 2>/dev/null)
+    case "$refusal" in AGENT_CALL_REFUSED*) ;; *) refusal="no refusal line" ;; esac
+    if [ "$reason" = review-changes-requested ]; then
+      # shellcheck disable=SC2016  # $h is a jq variable, bound by --arg
+      br_json_edit "$p" "$ck" '.review_fix_heads = ((.review_fix_heads // []) - [$h])' --arg h "$head" \
+        || say "$p/$rkey [$reason]: could NOT un-mark ${head:0:8} on $(br_file "$p" "$ck") after the refusal — that head will not be offered again"
+    fi
+    br_wt_drop "agent-call refused the execute stage"
+    mc_git_auth_clear 2>/dev/null
+    br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "agent-call refused the execute stage on $(hostname 2>/dev/null || echo this box) (rc=$rc: $refusal)" fix-round "an agent-call that runs the execute stage here (rc 77: this box is the hub and runs no agent build work — the round belongs on the owning box; rc 78: a runner that can honour the no-tools contract)"
+    return 0
+  fi
+  # THE VERIFICATION IS OURS, NOT THE AGENT'S. "I ran the tests" is a claim; this
+  # is the evidence. FOREGROUND, inside the lane timeout, and a red result means
+  # nothing is pushed.
+  out="$ST/$p/$ck.fix-verify.txt"; mkdir -p "$(dirname "$out")" 2>/dev/null
+  # >>> br regenerate (BH-5796)
+  # THE GENERATED FILES ARE RE-RENDERED AS THE ROUND'S LAST STEP. A conflict
+  # round resolves by hand, and a hand-resolved tree can leave a generated file
+  # (the lanes registry, the env example, a rendered index) stale against its
+  # sources: the PR then goes red on a --check step no ticket is about. So the
+  # repo's own "Generated files" table, read from the merged base, is re-run
+  # over the round's tree and committed as one extra commit under the round's
+  # author pin, before the verification below reads the tree.
+  if [ "$(br_ladder_class "$reason")" = rebase-conflict ] && command -v mc_regen_generated >/dev/null 2>&1; then
+    ( [ "${#gienv[@]}" -gt 0 ] && export "${gienv[@]}"; mc_regen_generated "$wt" "origin/${mref:-main}" "$url fix round" )
+    say "$p/$rkey [$reason]: reran the generated-file commands over the round's tree (base origin/${mref:-main}) as its last step"
+  fi
+  # <<< br regenerate
+  local vrc=0
+  local vleft vkg="${FRC_KILL_GRACE:-60}"   # FRC_KILL_GRACE: lane.fix-round-claim.FIX_ROUND_KILL_GRACE_S (fallback 60), exported by bin/fix-round-claim.sh
+  # THE VERIFY BLOCK HAS ITS OWN BUDGET (BH-9906): BR_FIX_VERIFY_TIMEOUT for all
+  # of it, each command under the seconds left; a step with none left is
+  # VERIFY_TIMEOUT: <step> and does not run. Fallback 1800 s a command when the
+  # fragment is not on this box (the old literal limit).
+  command -v brvb_budget >/dev/null 2>&1 && brvb_budget
+  {
+    command -v frpk_verify_lines >/dev/null 2>&1 && frpk_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.rules-pack" "$(brvb_left 2>/dev/null || echo 1800)"   # BH-10018: the pack once, first (the bh-10018-fixround-pack fragment)
+    command -v frfl_verify_lines >/dev/null 2>&1 && frfl_verify_lines "$wt" "$ST/$p/$ck.fast-lints" "$(brvb_left 2>/dev/null || echo 1800)" "$out"   # BH-10756: the pre-push fast lints, then the FRFL_REQUIRED could-not-run refusal
+    echo "== typecheck =="
+    if command -v brvp_typecheck_step >/dev/null 2>&1; then brvp_typecheck_step "$wt" "$vkg"   # BH-11149: CI's typecheck script on a prepared tree (bh-11149-verify-prep)
+    elif grep -q '"typecheck"' "$wt/package.json" 2>/dev/null; then vleft=$(brvb_left 2>/dev/null || echo 1800)
+      ( cd "$wt" && timeout -k "$vkg" "$vleft" npm run typecheck 2>&1 ); echo "TYPECHECK_EXIT: $?"
+    else echo "TYPECHECK_EXIT: no-typecheck-script"; fi
+    echo "== unit =="
+    if command -v brrv_unit_step >/dev/null 2>&1; then brrv_unit_step "$wt" "${lease:-}" "$p" "$ck" "$vkg"   # BH-10204: fragment bh-10204-repair-verify (the tied tests)
+    elif command -v brvb_spent >/dev/null 2>&1 && brvb_spent; then echo "VERIFY_TIMEOUT: unit"   # no fragment: the whole unit suite, as before BH-10204, never a skipped step
+    elif grep -q '"test:unit"' "$wt/package.json" 2>/dev/null; then vleft=$(brvb_left 2>/dev/null || echo 1800); ( cd "$wt" && timeout -k "$vkg" "$vleft" npm run test:unit 2>&1 ); echo "UNIT_EXIT: $?"
+    elif grep -q '"test"' "$wt/package.json" 2>/dev/null; then vleft=$(brvb_left 2>/dev/null || echo 1800); ( cd "$wt" && timeout -k "$vkg" "$vleft" npm test 2>&1 ); echo "UNIT_EXIT: $?"
+    else echo "UNIT_EXIT: no-test-script"; fi
+    if command -v brvb_spent >/dev/null 2>&1 && brvb_spent; then echo "VERIFY_TIMEOUT: closure-lint"; else
+    # >>> br closure-lint verify (BH-5064)
+    # Red refuses the push like a red unit run. could-not-run, skipped (no pack:
+    # every product repo) and off are recorded and refuse nothing.
+    echo "== scratch-closure =="
+    if command -v frcl_scan >/dev/null 2>&1; then
+      frcl_dir="$ST/$p/$ck.closure-lint"; mkdir -p "$frcl_dir" 2>/dev/null
+      frcl_w=$(frcl_scan "$wt" origin/main "$frcl_dir")
+      case "${frcl_w:-}" in
+        red)   frcl_findings "$frcl_dir"; echo "CLOSURE_LINT_EXIT: 1" ;;
+        clean) echo "CLOSURE_LINT_EXIT: 0" ;;
+        *)     echo "CLOSURE_LINT_EXIT: ${frcl_w:-could-not-run}" ;;
+      esac
+    else echo "CLOSURE_LINT_EXIT: skipped (bin/lib/fixround-closure-lint.sh not on this box)"; fi
+    # <<< br closure-lint verify
+    # >>> br ci-local verify (BH-6897)
+    # bin/ci-local.sh: CI's lint steps (the rules pack ran earlier, BH-10018). Red refuses the push; could-not-run, skipped and off refuse nothing.
+    if command -v cl_verify_lines >/dev/null 2>&1; then
+      mkdir -p "$ST/$p" 2>/dev/null
+      cl_verify_lines "$wt" "origin/${mref:-main}" "$ST/$p/$ck.ci-local" ${FRPK_RAN:+--skip-rules-pack}   # BH-10018: the pack ran first
+    else echo "== ci-local =="; echo "CI_LOCAL_EXIT: skipped (bin/lib/ci-local-verify.sh not on this box)"; fi
+    # <<< br ci-local verify
+    command -v br_sg_verify >/dev/null 2>&1 && br_sg_verify "$wt" "origin/${mref:-main}" "$ST/$p/$ck.selection-gate" "$p" "$out"   # BH-8062; "$out": under the verify budget, not after a red step
+    command -v brfr_verify >/dev/null 2>&1 && ! brfr_verify "$wt" "$ST/$p/$ck" "$out" && vrc=1   # BH-9472: the reproduced CI test, re-run on the round's tree; still-red or could-not-run refuses the push
+    fi   # BH-9906: the steps above run only while the verify budget lasts
+  } > "$out" 2>&1
+  # BH-9906: a step that timed out (agent rc 0) is not a red round: no baseline, no rung, the agent's commit kept.
+  [ "$rc" = 0 ] && command -v brvb_is_timeout >/dev/null 2>&1 && brvb_is_timeout "$out" && { brvb_verify_timeout_exit "$p" "$ck" "$rkey" "$reason" "$url" "${head:-}" "$out"; return 0; }
+  command -v brvb_forget >/dev/null 2>&1 && brvb_forget "$p" "$ck"   # BH-9906: a verification that ran to its end (green or red) uses up the agent record; only a timeout keeps it
+  grep -qE '^(TYPECHECK|UNIT|CLOSURE_LINT)_EXIT: [1-9]|^RULES_PACK_EXIT: [1-9]|^FAST_LINTS_EXIT: [1-9]|^REQUIRED_COULD_NOT_RUN: |SELECTION_GATE_EXIT: 1' "$out" && vrc=1
+  command -v brlad_vb_rescore >/dev/null 2>&1 && [ "$vrc" = 1 ] && [ "$rc" = 0 ] && brlad_vb_rescore "$p" "$ck" "$wt" "$out" "origin/${mref:-main}" && vrc=0   # BH-9437: red on main too
+  grep -q '^CI_LOCAL_EXIT: 1' "$out" && { vrc=1; say "$p/$rkey [$reason]: the CI lint steps are red on the round's head ($(grep -c '^CI-LOCAL ' "$out") finding line(s), see $out) — not pushed"; }
+  grep -q '^CLOSURE_LINT_EXIT: 1' "$out" && say "$p/$rkey [$reason]: the scratch-closure lint is red on the round's head ($(frcl_findings "$frcl_dir" | grep -c .) finding line(s), see $out) — not pushed"
+  # A HALF-RESOLVED MERGE IS NEVER PUSHED. An agent that answered the conflict by
+  # staging one file and committing another would otherwise send markers to main.
+  if [ -n "$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null)" ]; then
+    vrc=1; echo "UNRESOLVED_PATHS: $(git -C "$wt" diff --name-only --diff-filter=U | tr '\n' ' ')" >> "$out"
+  fi
+  # A FOREIGN AUTHOR IS NEVER PUSHED (BH-1134). The round's own commits — HEAD
+  # minus the PR head and minus origin/main, merges included — must all be
+  # authored AND committed as the configured email. A mismatch, or a check that
+  # could not run (no lib, a ref that will not resolve), is a failed round: the
+  # push below is only reachable with rc 0.
+  gsnot="$lease"
+  git -C "$wt" rev-parse --verify -q origin/main >/dev/null 2>&1 && gsnot="$gsnot origin/main"
+  [ "${mref:-main}" != main ] && gsnot="$gsnot origin/$mref"
+  girc=3
+  # shellcheck disable=SC2086
+  command -v gi_check >/dev/null 2>&1 && { gibad=$(gi_check "$wt" $gsnot); girc=$?; }
+  if [ "$girc" != 0 ]; then
+    vrc=1; br_author_bad=1
+    if [ "$girc" = 1 ]; then
+      printf 'AUTHOR_MISMATCH: %s\n' "$(printf '%s' "$gibad" | tr '\n' ';')" >> "$out"
+      say "$p/$rkey [$reason]: the round's commits are not all authored+committed as $GI_EMAIL ($(printf '%s' "$gibad" | awk '{printf "%s ", $1}')) — not pushed"
+    else
+      echo "AUTHOR_CHECK: could-not-run" >> "$out"
+      say "$p/$rkey [$reason]: the commit-author check could not run (bin/lib/git-identity.sh missing or git log failed) — not pushed"
+    fi
+  fi
+  command -v brnc_fix_exit >/dev/null 2>&1 && brnc_fix_exit "$p" "$ck" "$rkey" "$reason" "$url" "$slug" "$wt" "$lease" "${mref:-main}" "${head:-}" "$rec" "$tkey" "$rc" "$vrc" "$conflicts" && return 0   # BH-8592: own commits that change no file are never pushed (sets nctail)
+  if [ "$rc" != 0 ] || [ "$vrc" != 0 ] || [ "$(git -C "$wt" rev-parse HEAD)" = "$lease" ] || [ -n "$nctail" ]; then
+    { command -v brvp_round_failed >/dev/null 2>&1 && brvp_round_failed "$p" "$ck" "$reason" "$url" "${head:--}" "$rc" "$vrc" "$out" "agent rc=$rc, verify rc=$vrc — no verified commit$cfail$nctail"; } || br_record "$p" "$ck" fix-round "$reason" "agent rc=$rc, verify rc=$vrc — no verified commit$cfail$nctail" fixrounds "$url" "${head:--}"   # BH-11149: with the verify reason
+    # A FAILED ROUND WITH ROUNDS REMAINING ENDS THE TICK. The cap is re-read
+    # because this round just measured the conflict, and the checkpoint branch
+    # is KEPT: the next round starts from whatever this one got done rather
+    # than buying the same tokens again.
+    #
+    # A REVIEW PARK NEVER TAKES THAT EXIT (BH-872 ∩ BH-579). Its rounds are keyed
+    # on (PR, head) and this head was marked spent before the agent ran, so the
+    # next tick would not offer it again: "rounds remaining" would mean the park
+    # sits with no round, no terminal and nobody told. Its remaining round is for
+    # the next head, and for THIS head a failed round is the terminal.
+    st=$(br_load "$p" "$ck"); cap=$(br_fix_cap "$st" "$reason" "$p")
+    # BH-10057: the timeout retry is taken BEFORE the rounds-remaining exit, so
+    # a timed-out round 1 of a cap-2 class is refunded and retried with the
+    # larger budget too, not only the last round. It sits before the review
+    # hook below (pinned next to the exit, BH-9437 V9); that hook declines rc 124,
+    # and brtr_take keeps this round's verify output for the next brief ($out).
+    command -v brtr_take >/dev/null 2>&1 && brtr_take "$p" "$ck" "$rkey" "$reason" "$url" "${head:-}" "$rc" "$br_author_bad" "$out" && return 0   # BH-9404: one more round after a timeout
+    command -v brlad_round_failed >/dev/null 2>&1 && brlad_round_failed "$p" "$ck" "$rkey" "$reason" "$url" "${head:-}" "$rc" "$wt" "$n" "$out" && return 0   # BH-9437: a review park's owed round
+    if [ "$reason" != review-changes-requested ] && [ "$((n+1))" -lt "$cap" ]; then
+      say "$p/$rkey [$reason]: fix round $((n+1)) of $cap did not land — fix round $((n+2)) next tick (agent rc=$rc, verify rc=$vrc)"
+      br_wt_drop "the round did not land and another one is owed"
+      # A foreign-authored checkpoint is never reused: the next round would start from the same commit and fail on it again.
+      [ "$br_author_bad" = 1 ] && git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+      mc_git_auth_clear 2>/dev/null
+      return 0
+    fi
+    say "$p/$rkey [$reason]: fix round did not produce a verified commit (agent rc=$rc, verify rc=$vrc) — $(br_fix_terminal_word "$reason")"
+    br_xpr_wait_line "$p" "$rkey" "$reason" "$n" "$cap"
+    br_wt_drop "the round produced no verified commit"
+    git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+    mc_git_auth_clear 2>/dev/null
+    br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+  fi
+  # >>> br guard-silenced gate (tests/review-record-integrity-test.sh section 5 drives this block)
+  # THE SAME GUARD-SILENCING RULE AS THE BUILD'S FIX ROUND (BH-641). A round
+  # that answered the park by editing the guard's own rule module, allow-list or
+  # fixture changed nothing the findings were about, so it is not pushed at all
+  # and the ticket takes the rebuild path this rung already has for a round that
+  # produced nothing usable.
+  #
+  # THE ROUND'S OWN COMMITS, NEVER "$lease"..HEAD. origin/main is merged into
+  # this worktree ABOVE, before the agent runs, so a lease..HEAD diff carries
+  # every file main changed since the branch diverged: on any park where main
+  # had moved — an mq conflict is that by definition — it answered CODE_CHANGED
+  # and this gate could never fire. `log HEAD --not $lease origin/main` is the
+  # set of commits reachable from HEAD and from neither side, which is exactly
+  # what this round wrote. --no-merges drops the merge commit itself, so a
+  # conflict resolution inside it is not counted as the round's own work: the
+  # safe direction, since silencing a guard is not how anyone resolves a merge.
+  if command -v gs_classify >/dev/null 2>&1; then
+    gsnot="$lease"
+    git -C "$wt" rev-parse --verify -q origin/main >/dev/null 2>&1 && gsnot="$gsnot origin/main"
+    [ "${mref:-main}" != main ] && gsnot="$gsnot origin/$mref"
+    # shellcheck disable=SC2086
+    gsv=$(git -C "$wt" log --no-merges --name-only --format= HEAD --not $gsnot 2>/dev/null \
+          | sort -u | gs_classify); gsrc=$?
+    if [ "$gsrc" = 1 ] && [ "$gsv" = GUARD_SILENCED ]; then
+      say "$p/$rkey [$reason]: fix round is GUARD_SILENCED (edited only guard rules/allow-lists/fixtures) — not pushed"
+      # ${cfail:-}, not $cfail: section 5 sources this block alone under set -u.
+      br_record "$p" "$ck" fix-round "$reason" "guard-silenced — not pushed${cfail:-}" fixrounds "$url" "${head:--}"
+      br_wt_drop "the round was guard-silenced"
+      git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+      mc_git_auth_clear 2>/dev/null
+      br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+    fi
+  fi
+  # <<< br guard-silenced gate
+  # >>> br lead noop gate (tests/fixround-lead-reviews.bh-2200-test.sh F2-F4)
+  # A LEAD-BLOCKED ROUND THAT ANSWERED NOTHING IS NOT PUSHED (BH-2200). On #2045,
+  # #2051 and #2065 the "fix" was origin/main merged in and nothing else. The
+  # round's OWN commits (the guard gate's set: reachable from HEAD, from neither
+  # the PR head nor origin/main, merges dropped) must touch a file the findings
+  # name — the exact path or a path ending in it — or, when they name no file,
+  # anything at all. A round that could not may instead list what it could not
+  # address in its final report's UNADDRESSED: section (copied to $unaddr): that
+  # list is posted on the PR and the round is pushed.
+  # Anything else is fix-round-noop: nothing pushed, one record, one event, one
+  # alert, and the head remembered so the next tick does not buy it again.
+  if [ "$lead_blocked" = 1 ]; then
+    gsnot="$lease"
+    git -C "$wt" rev-parse --verify -q origin/main >/dev/null 2>&1 && gsnot="$gsnot origin/main"
+    [ "${mref:-main}" != main ] && gsnot="$gsnot origin/$mref"
+    # shellcheck disable=SC2086
+    noop_own=$(git -C "$wt" log --no-merges --name-only --format= HEAD --not $gsnot 2>/dev/null | sed '/^$/d' | sort -u)
+    # A NAME COUNTS ONLY IF THE REPO HAS IT (review of #2271). The candidates are
+    # every path-looking token in the brief, and "e.g", "Node.js" or a PR URL
+    # look like paths too — read as files they would turn off the "names no
+    # file" fallback and freeze a correct round. So a token is kept only when a
+    # tracked file IS it, ends in it, or sits under it as a directory.
+    noop_named=$(printf '%s\n' "$findings" | grep -oE '[A-Za-z0-9_.@-]*[A-Za-z0-9_@-]/[A-Za-z0-9_./@-]*[A-Za-z0-9_@-]|[A-Za-z0-9_@-]+\.[A-Za-z][A-Za-z0-9]{0,5}' | sort -u \
+      | awk 'NR == FNR { t[$0] = 1; next }
+             { n = $0; keep = 0
+               for (f in t) if (f == n || substr(f, length(f) - length(n)) == "/" n || index(f, n "/") == 1 || index(f, "/" n "/") > 0) { keep = 1; break }
+               if (keep) print n }' <(git -C "$wt" ls-files 2>/dev/null) -)
+    noop_hit=0
+    if [ -z "$noop_named" ]; then
+      [ -n "$noop_own" ] && noop_hit=1
+    else
+      # A file is answered by a change to it (exact or as a path suffix); a
+      # directory by a change anywhere under it.
+      while IFS= read -r noop_f; do
+        [ -n "$noop_f" ] || continue
+        while IFS= read -r noop_n; do
+          [ -n "$noop_n" ] || continue
+          case "$noop_f" in "$noop_n"|*/"$noop_n"|"$noop_n"/*|*/"$noop_n"/*) noop_hit=1; break 2 ;; esac
+        done <<<"$noop_named"
+      done <<<"$noop_own"
+    fi
+    # The list is the final report's LAST `UNADDRESSED:` section: its `- ` items,
+    # up to the first line that is neither blank nor an item. `UNADDRESSED: none`,
+    # a bare header or prose is an empty list (BH-2276). A file the agent wrote
+    # itself is used as it is.
+    if [ "$noop_hit" = 0 ] && [ ! -s "$unaddr" ]; then
+      awk '/^[[:space:]]*UNADDRESSED:[[:space:]]*$/ { on = 1; buf = ""; next }
+           on && /^[[:space:]]*- [^[:space:]]/ { buf = buf $0 "\n"; next }
+           on && /^[[:space:]]*$/ { next }
+           on { on = 0 }
+           END { printf "%s", buf }' "$ST/$p/$ck.fix-run.txt" > "$unaddr" 2>/dev/null
+    fi
+    if [ "$noop_hit" = 0 ] && [ -s "$unaddr" ]; then
+      br_pr_comment "$url" "Fix round by \`bin/blocked-resolver.sh\` ($reason): these LEAD findings were NOT addressed in code, and why:
+
+$(head -c 4000 "$unaddr")" >/dev/null 2>&1 || true
+      say "$p/$rkey [$reason]: the round changed no file the lead's findings name, but listed what it could not address — posted on the PR, pushing"
+      noop_hit=1
+    fi
+    if [ "$noop_hit" = 0 ]; then
+      say "$p/$rkey [$reason]: fix-round-noop — the round changed none of the files the lead's findings name ($(printf '%s' "$noop_named" | tr '\n' ' ' | head -c 200)) and listed nothing it could not address — NOT pushed"
+      br_record "$p" "$ck" fix-round-noop "$reason" "changed no file the lead's findings name and listed nothing unaddressed — not pushed (own files: $(printf '%s' "$noop_own" | tr '\n' ' ' | head -c 200))$cfail" fixrounds "$url" "${head:--}"
+      br_push_field "$p" "$ck" noop_heads "${head:-$lease}" \
+        || say "$p/$rkey [$reason]: could NOT record ${head:0:8} in noop_heads — the next tick may run this head again"
+      br_event resolver_fix_noop "$p" "$ck" "$reason" "fix round on ${head:0:8} answered none of the lead's findings — not pushed"
+      br_wt_drop "the round answered none of the lead's findings"
+      git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+      mc_git_auth_clear 2>/dev/null
+      # NO PAGE (BH-4149). This used to lane-alert a person to act or push
+      # and leave the head frozen for ever. The head's round is spent, so the
+      # park goes to its terminal in this same tick.
+      say "$p/$rkey [$reason]: fix-round-noop on ${head:0:8} — $(br_fix_terminal_word "$reason")"
+      br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+      return 0
+    fi
+  fi
+  # <<< br lead noop gate
+  # WHO JUDGES THE NEW HEAD depends on the park (#891 round 1, Nit 10). A
+  # conductor park (a queued pipeline PR) is re-judged by the conductor's
+  # head-bound re-review. A `review-changes-requested` park comes from
+  # bin/review-prs.sh on a PR the conductor never queued, and it is that lane —
+  # the project box's review tick — that reviews the pushed head. Naming the
+  # wrong one sends a reader to a log that says nothing about their PR.
+  case "$reason" in
+    review-changes-requested) br_next_judge="the project box's review lane re-reviews it on its next tick" ;;
+    *)                        br_next_judge="the conductor's head-bound re-review judges it next" ;;
+  esac
+  [ "${BR_XPR_ACTIVE-}" = 1 ] && br_next_judge="the project box's review lane re-reviews it on its next tick"
+  # THE HOLD IS READ AGAIN HERE, AT THE PUSH (BH-2504). The dispatch read it
+  # minutes ago; a lead who typed HOLD while this round ran is the #2481 shape
+  # (the push landed 29 s after the HOLD). The ticket is the issue this lane
+  # already names for its hold gate; a board ticket has none, and the lease is
+  # the whole guard there.
+  local hticket href hrc=0 prc=0
+  href=$(br_hold_issue "$p" "$tkey" "$rec") || hrc=$?
+  case "$hrc" in
+    0) hticket="${href% *}#${href##* }" ;;
+    1) hticket=none ;;
+    *) hticket=- ;;
+  esac
+  command -v brnc_queued_guard >/dev/null 2>&1 && ! brnc_queued_guard "$p" "$ck" "$rkey" "$reason" "$url" "$lease" "${head:-}" && return 0   # BH-8592: never push while Mergify holds the PR (a push dequeues it and kills its batch)
+  HOLD_PUSH_LOG="$LOG" hold_push "$p" "$hticket" "$wt" origin HEAD "$br" "$lease" >>"$LOG" 2>&1 || prc=$?
+  if [ "$prc" = 3 ] || [ "$prc" = 4 ]; then
+    # NOT PUSHED, NOTHING SPENT: no fixrounds counter, no PR comment, and the
+    # local round is thrown away. br_hold_gate does the HELD bookkeeping (the
+    # one respected line, the HELD row the next tick re-reads) or, on a read
+    # that failed, the one-per-episode hold-unreadable record.
+    say "$p/$rkey [$reason]: fix round NOT pushed — the ticket is $( [ "$prc" = 3 ] && echo held || echo unreadable) at the push; the round is discarded"
+    br_record "$p" "$ck" fix-round-held "$reason" "not pushed: the hold was re-read at the push (rc $prc)"
+    br_wt_drop "the ticket was held at the push"
+    git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+    mc_git_auth_clear 2>/dev/null
+    br_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" >/dev/null 2>&1 || true
+    return 0
+  fi
+  if [ "$prc" = 0 ]; then
+    command -v brvb_forget >/dev/null 2>&1 && brvb_forget "$p" "$ck"   # BH-9906: the agent's commit is pushed, its record and ref go
+    say "$p/$rkey [$reason]: FIX ROUND pushed $(git -C "$wt" rev-parse --short HEAD) to $br — $br_next_judge"
+    br_record "$p" "$ck" fix-round "$reason" "pushed $(git -C "$wt" rev-parse --short HEAD) to $br, typecheck+unit green$cok" fixrounds "$url" "${head:--}"
+    # THE PUSH IS REMEMBERED FOR THE SUPERSEDE GUARD (BH-1642): the rebuild rung may not close this PR
+    # inside the settle window after it, nor while a lead verdict stands on the head it pushed over (#1448).
+    br_fix_push_note "$p" "$ck" "$url" "$(git -C "$wt" rev-parse HEAD)" "${head:-}"
+    command -v brlad_rereview_ask >/dev/null 2>&1 && brlad_rereview_ask "$p" "$ck" "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$reason"   # BH-9437: ask for a re-review of the pushed head
+    # The body's live-CI block now names the pushed head (BH-1794).
+    command -v br_preflight_after_push >/dev/null 2>&1 \
+      && br_preflight_after_push "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$p" "$ck"
+    command -v br_sg_after_push >/dev/null 2>&1 && br_sg_after_push "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$ST/$p/$ck.selection-gate"   # BH-8062
+    # An external PR's comment is extfix.sh's template (BH-4668); a box without
+    # that module posts the generic one.
+    if [ "${BR_XPR_ACTIVE-}" = 1 ] && command -v br_xpr_round_comment >/dev/null 2>&1; then
+      br_xpr_round_comment "$url" "${head:-$lease}" "$(git -C "$wt" rev-parse HEAD)" "$findings" "$wt" "$lease" >/dev/null 2>&1 || true
+    else
+      br_pr_comment "$url" "Fix round by \`bin/blocked-resolver.sh\` ($reason): merged \`origin/main\`, worked the brief the harness had for this park (posted findings, the conflict, and the failing job's log, whichever existed), and verified with the repo's own typecheck + unit suite before pushing. Next: $br_next_judge; no person is holding this PR." >/dev/null 2>&1 || true
+    fi
+  else
+    br_record "$p" "$ck" fix-round "$reason" "push rejected under the lease$cfail" fixrounds "$url" "${head:--}"
+    # Same split as the no-verified-commit exit above: a review park's head is
+    # already marked spent, so it goes to its terminal rather than waiting for a
+    # round that would never be offered.
+    st=$(br_load "$p" "$ck"); cap=$(br_fix_cap "$st" "$reason" "$p")
+    if [ "$reason" != review-changes-requested ] && [ "$((n+1))" -lt "$cap" ]; then
+      # Somebody just moved this head. With a round still owed the right answer
+      # is the next round on the head they pushed, not a rebuild of a branch
+      # that is being worked on.
+      say "$p/$rkey [$reason]: fix round $((n+1)) of $cap did not land — fix round $((n+2)) next tick (push REJECTED: the head moved under the lease)"
+      br_wt_drop "the push was rejected and another round is owed"
+      mc_git_auth_clear 2>/dev/null
+      return 0
+    fi
+    say "$p/$rkey [$reason]: fix round push REJECTED (the head moved under the lease) — $(br_fix_terminal_word "$reason")"
+    br_xpr_wait_line "$p" "$rkey" "$reason" "$n" "$cap"
+    br_wt_drop "the push was rejected under the lease"
+    git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+    mc_git_auth_clear 2>/dev/null
+    br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0
+  fi
+  br_wt_drop "the round pushed its fix"
+  git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
+  mc_git_auth_clear 2>/dev/null
+}
+

@@ -1182,6 +1182,10 @@ for MF in "$POOL"/*.json; do
     # is bin/pr-url-reconcile.sh's window to prove the PR did open after all.
     case "$(head -1 "$LOCAL/RESULT")" in
       PR_CREATE_FAILED*|"RESULT_MALFORMED PR_CREATED"*) QROW failed "$KEY" "$(head -c 200 "$LOCAL/RESULT")" ;;
+      # BH-9027: a closed issue is "never", not "not now". The reason drops the
+      # REFUSED word, so neither the worker's reason_deferred filter nor
+      # bin/jobs-watchdog.sh's deferral sweep returns the row for a requeue.
+      "BUILD_REFUSED SKIP_CLOSED "*) QROW done "$KEY" "$(printf 'skipped:issue-closed %s' "$(head -1 "$LOCAL/RESULT" | sed 's/^BUILD_REFUSED SKIP_CLOSED //')" | head -c 200)" ;;
       *)                                                QROW done   "$KEY" "$(head -c 200 "$LOCAL/RESULT")" ;;
     esac
     # <<< reap row close

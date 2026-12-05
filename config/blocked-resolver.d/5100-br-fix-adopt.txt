@@ -1,0 +1,278 @@
+# br_fix_adopt <project> <rkey> <reason> <url> <record> <tkey> <cap-key> <row-json>
+#   THE HUB TAKES A FINISHED ROUND'S RESULT, EXACTLY ONCE (BH-2674). br_one's
+#   in-flight gate calls it for this park's row once the row is `done`. The
+#   order is the point:
+#     1. the record: record_out is saved only when it parses as a record for
+#        this project AND holds more attempts than the hub's, so a second pass
+#        over the same row saves nothing;
+#     2. the CAS: fix_round_adopt moves the row done -> adopted, and only the
+#        tick that wins it goes on. rc 9 is another tick's adopt; rc 1 is an
+#        adopt not recorded, the row stays done and the next tick tries again;
+#     3. the rung the box answered.
+#   So a paid round takes its rung once. A crash before the CAS leaves a done
+#   row the next tick re-adopts; a crash after it leaves a record that already
+#   counts the attempt, and br_fix_round's cap takes the terminal from there.
+br_fix_adopt() {
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6" ck="$7" row="$8"
+  local id box res ro rjson="" n0 n1="" what arc=0
+  command -v bpr_adopt_other >/dev/null 2>&1 && bpr_adopt_other "$p" "$rkey" "$reason" "$url" "$row" && return 0
+  FRT_WRONG=0; command -v frt_adopt_gate >/dev/null 2>&1 && ! frt_adopt_gate "$p" "$rkey" "$reason" "$ck" "$row" && return 0   # BH-8896: the pool row first
+  id=$(printf '%s' "$row" | jq -r '.id // empty' 2>/dev/null)
+  box=$(printf '%s' "$row" | jq -r '.claimed_by // .box // "the owning box"' 2>/dev/null)
+  res=$(printf '%s' "$row" | jq -r '.result // empty | strings' 2>/dev/null)
+  ro=$(printf '%s' "$row" | jq -r '.record_out // empty | strings' 2>/dev/null)
+  n0=$(br_load "$p" "$ck" | jq '(.attempts // []) | length' 2>/dev/null)
+  if [ -n "$ro" ]; then
+    rjson=$(printf '%s' "$ro" | jq -c --arg p "$p" 'select(.project == $p) | del(.hop_rung)' 2>/dev/null)
+    [ -n "$rjson" ] || say "$p/$rkey [$reason]: the record $box sent back is not a record for $p — the hub's record is kept"
+  fi
+  [ -n "$rjson" ] && n1=$(printf '%s' "$rjson" | jq '(.attempts // []) | length' 2>/dev/null)
+  if [ -n "$n1" ] && [ "$n1" -gt "${n0:-0}" ] 2>/dev/null; then
+    br_save "$p" "$ck" "$rjson"
+  fi
+  fix_round_adopt "$id" >/dev/null 2>>"$LOG" || arc=$?
+  case "$arc" in
+    0) ;;
+    9) say "$p/$rkey [$reason]: fix-round row $id was already adopted by another tick — nothing taken again"
+       return 0 ;;
+    *) say "$p/$rkey [$reason]: fix-round row $id: the adopt was not recorded — retried next tick, no rung taken"
+       return 0 ;;
+  esac
+  [ "${FRT_WRONG:-0}" = 1 ] && command -v frt_refund >/dev/null 2>&1 && { frt_refund "$p" "$ck" "$rkey" "$reason" "$url" "$id" "$res"; return 0; }   # BH-8896: a wrong-tree round takes no rung
+  command -v br_wt_streak >/dev/null 2>&1 && br_wt_streak "$p" "$box" "$res"   # BH-8458: N worktree-add failures in a row, one alert
+  case "$res" in
+    "box-paused "*)
+      what=$(printf '%s' "${res#box-paused }" | base64 -d 2>/dev/null)
+      say "$p/$rkey [$reason]: $box is paused (${what:-no detail}) — the fix round did not run there, nothing spent, re-offered next tick" ;;
+    done)
+      if [ -z "$rjson" ]; then
+        say "$p/$rkey [$reason]: fix round on $box answered done but sent no usable record — what it did is in $box's logs/blocked-resolver.log, and this record is unchanged"
+      elif [ "${n1:-0}" -gt "${n0:-0}" ] 2>/dev/null; then
+        rm -f "$ST/$p/$ck.setup-alerted" 2>/dev/null
+        { command -v brct_adopt_note >/dev/null 2>&1 && brct_adopt_note "$p" "$ck" "$rkey" "$reason" "$url" "$box"; } || say "$p/$rkey [$reason]: fix round ran on $box: $(br_load "$p" "$ck" | jq -r '.attempts[-1].detail // "-"' 2>/dev/null)"
+      else
+        say "$p/$rkey [$reason]: fix round on $box recorded nothing new (its logs/blocked-resolver.log says why) — re-offered next tick"
+        command -v brnn_note >/dev/null 2>&1 && brnn_note "$p" "$ck" "$rkey" "$reason" "$url" "$box" "$rjson"   # a nothing-new streak on one head parks the park (bh-10248-nothing-new-park)
+      fi
+      command -v brnc_settle_pending >/dev/null 2>&1 && brnc_settle_pending "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey" >/dev/null ;;   # BH-8592: a no-change round's head goes back in the queue here, on the hub
+    "setup-blocked "*)
+      what=$(printf '%s' "${res#setup-blocked }" | base64 -d 2>/dev/null)
+      br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "on $box: ${what:-no detail}" fix-round "whatever the owning box $box names above, on $box" ;;
+    verify-timeout|"verify-timeout "*)
+      # BH-9906: the agent is done and its commit is kept; no rung is spent.
+      # The box already re-offered the row FIX_ROUND_TIMEOUT_RETRIES - 1 times,
+      # so a later tick buys at most a verify-only round.
+      what=$(printf '%s' "${res#verify-timeout}" | sed 's/^ //' | base64 -d 2>/dev/null)
+      br_event resolver_fix_verify_timeout "$p" "$ck" "$reason" "on $box: the agent is done, verification owed: ${what:-no detail}"
+      br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "on $box: the agent is done, verification owed: ${what:-no detail}" fix-round "a box with room for the verification (BR_FIX_VERIFY_TIMEOUT, FIX_ROUND_RUN_MAX on $box)" ;;
+    terminal)
+      rm -f "$ST/$p/$ck.setup-alerted" 2>/dev/null
+      say "$p/$rkey [$reason]: the fix round on $box ended without a verified push — $(br_fix_terminal_word "$reason")"
+      br_fix_terminal "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    rebuild-fresh)
+      rm -f "$ST/$p/$ck.setup-alerted" 2>/dev/null
+      say "$p/$rkey [$reason]: the fix round on $box asked for REBUILD FRESH"
+      br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    *)
+      say "$p/$rkey [$reason]: fix-round row $id on $box finished with a result this lane does not know ('$res') — adopted, no rung taken" ;;
+  esac
+  return 0
+}
+
+# >>> br fixround preflight (tests/fixround-preflight.bh-1794-test.sh drives this block)
+# THE PR AS IT IS NOW, BEFORE ANY FIX ROUND SPENDS (BH-1794). project-3 #378 bought a
+# second fix round and a second re-review only to refresh a PR-body Evidence
+# block that still said head-red over a head whose CI was green: the round was
+# briefed from the review record it was queued from, and the reviewer's token
+# could not read check-runs. So br_fix_round asks this first, after it has read
+# the head and the findings and before it touches git:
+#   rereview  the findings were posted on an older sha, the head has moved and
+#             its CI is green — the head is re-judged, no fix round;
+#   wait      the head moved and its CI is not finished — nothing spent, the
+#             park is offered again next tick;
+#   skip      a red-CI park whose current head is green — nothing to fix;
+#   evidence  every blocking finding is about the PR body's evidence and CI is
+#             green — the live-CI block is written into the body (bash, no
+#             model) and the head re-reviewed, no fix round;
+#   fix       the round runs, and its prompt carries BR_PREFLIGHT_BRIEF: the
+#             live head sha and the live check states with their run URLs.
+# A re-review route is taken ONCE per (PR, head) — `preflight_heads` on the
+# record — so a reviewer who still blocks the same head gets the fix round next
+# tick instead of another re-review. Where the re-review comes from depends on
+# the park: a review-lane verdict (review-changes-requested) is re-read by the
+# project box's bin/review-prs.sh, which honours the `rereview-requested` marker
+# in the refreshed body once per head; every other park is a conductor row and
+# br_rereview buys the head-bound re-review directly.
+# Every non-fix route writes one tick line and one resolver_preflight event row
+# (br_event: the log line plus a fleet_event beat). A CI read that fails is
+# `unreadable` in the brief, and a PR that cannot be read at all never reaches
+# this function (br_fix_round retries it next tick).
+# Knob: BR_FIXROUND_PREFLIGHT (default 1; 0 = every fix round runs exactly as
+# before this existed).
+#
+# NOTHING WAITS FOR EVER (BH-1992). `wait` and `skip` are counted per head on
+# the record (`preflight_wait_head/_n/_first`): after BR_PREFLIGHT_WAIT_MAX of
+# them on one head (default 6; 0 = no cap) the round runs, and a head that has
+# had no CI at all for BR_PREFLIGHT_NOCI_S (default 1800; 0 = off) since its
+# first wait reads as `unreadable`, which is a round. A head that moves starts
+# a new count, and a wait that cannot be recorded runs the round: an unrecorded
+# wait is the same wait every tick.
+# THE REVIEW LANE GETS ITS CADENCE (BH-1992). After a review-lane park's
+# evidence/rereview route, the next ticks defer the round (nothing spent) until
+# a verdict author has reviewed the head since the request, or
+# BR_PREFLIGHT_DEFER_S (default 1800, one :07/:37 review-prs cadence; 0 = off)
+# has passed since it (`preflight_route_at`).
+# THE REQUEST IS A COMMENT (BH-1992). bin/review-prs.sh honours the re-review
+# request only from a verdict author's PR comment; the body marker is for
+# people. So the review-lane route posts one (br_pr_comment, the hub identity).
+# A BODY WITH A BROKEN MARKER IS LEFT ALONE (BH-1992): frp_body_refresh rc 4
+# sends nothing, and br_preflight_marker_alert pages once per PR.
+BR_PREFLIGHT_BRIEF=""
+
+# br_preflight_marker_alert <p> <ck> <url> — ONE alert per PR for a body whose
+# live-CI begin marker has no end. Recorded first (`marker_alerted`), sent only
+# when the record took it: a record that will not write sends nothing and the
+# next tick tries again, never an alert every tick.
+br_preflight_marker_alert() {
+  local p="${1:-}" ck="${2:-}" url="${3:--}"
+  if [ -z "$p" ] || [ -z "$ck" ]; then
+    say "${url}: the PR body's live-CI begin marker has no end — the block was not written and the body was left alone (no park record to alert against)"
+    return 0
+  fi
+  if br_has_field_value "$(br_load "$p" "$ck")" marker_alerted "$url"; then
+    say "$p/$ck: the PR body's live-CI begin marker still has no end on $url — body left alone, already alerted"
+    return 0
+  fi
+  if ! br_push_field "$p" "$ck" marker_alerted "$url"; then
+    say "$p/$ck: the PR body's live-CI begin marker has no end on $url, and the alert could not be recorded on $(br_file "$p" "$ck") — not sent this tick"
+    return 0
+  fi
+  say "$p/$ck: the PR body's live-CI begin marker has no end on $url — body left alone, alerted once"
+  "$H/bin/lane-alert.sh" blocked-resolver "$p/$ck: PR $url body has a harness:live-ci begin marker with no end; the live-CI block was NOT written and the body was left alone. Fix the body by hand." >/dev/null 2>&1 || true
+}
+
+# br_review_after <slug> <num> <head> <epoch> — has a verdict author (or a PAT post with footer/marker, BH-8466) reviewed
+# <head> since <epoch>? rc 0 yes, 1 no, 2 the list or the trust set could not
+# be read (the caller does not defer on that: when in doubt the round runs).
+br_review_after() {
+  local slug="$1" num="$2" head="$3" since="$4" out login cid at b64
+  command -v harness_verdict_author_match >/dev/null 2>&1 || return 2
+  out=$(gh api "repos/$slug/pulls/$num/reviews" --paginate \
+        --jq '.[] | [(.user.login // ""), (.commit_id // ""), ((.submitted_at // "") | (try fromdateiso8601 catch 0) | tostring), ((.body // "") | @base64)] | @tsv' 2>/dev/null) || return 2
+  while IFS=$'\t' read -r login cid at b64; do
+    [ "${cid:-}" = "$head" ] || continue
+    case "${at:-}" in ''|*[!0-9]*) continue ;; esac
+    [ "$at" -gt "$since" ] || continue
+    { harness_verdict_author_match "$login" || harness_own_review_row "$login" "$(printf '%s' "${b64:-}" | base64 -d 2>/dev/null)" 2>/dev/null; } && return 0
+  done <<<"$out"
+  return 1
+}
+br_preflight() { # br_preflight <p> <ck> <rkey> <reason> <url> <rec> <tkey> <slug> <head> <findings>
+  local p="$1" ck="$2" rkey="$3" reason="$4" url="$5" rec="$6" tkey="$7" slug="$8" head="$9" findings="${10:-}"
+  local num ci state fh dec act why rr brc st now wn wf wmax noci dfr ra age noci_note=""
+  BR_PREFLIGHT_BRIEF=""
+  case "${BR_FIXROUND_PREFLIGHT:-1}" in 0|off|false|no) return 0 ;; esac
+  command -v frp_ci >/dev/null 2>&1 || return 0
+  [ -n "$slug" ] && [ -n "$head" ] && [ "$head" != - ] || return 0
+  num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 0
+  ci=$(frp_ci "$slug" "$head")
+  state=$(jq -r '.state // "unreadable"' <<<"$ci" 2>/dev/null); [ -n "$state" ] || state=unreadable
+  fh=$(frp_findings_head "$findings")
+  now=$(date -u +%s)
+  st=$(br_load "$p" "$ck")
+  # The per-head wait count. Another head's count is not this one's.
+  if [ "$(jq -r '.preflight_wait_head // ""' <<<"$st" 2>/dev/null)" = "$head" ]; then
+    wn=$(br_num "$st" preflight_wait_n); wf=$(br_num "$st" preflight_wait_first)
+    [ "$wf" -gt 0 ] || wf=$now
+  else
+    wn=0; wf=$now
+  fi
+  wmax="${BR_PREFLIGHT_WAIT_MAX:-6}"; case "$wmax" in ''|*[!0-9]*) wmax=6 ;; esac
+  noci="${BR_PREFLIGHT_NOCI_S:-1800}"; case "$noci" in ''|*[!0-9]*) noci=1800 ;; esac
+  if [ "$state" = none ] && [ "$noci" -gt 0 ] && [ $(( now - wf )) -ge "$noci" ]; then
+    noci_note="no CI on ${head:0:8} after $(( (now - wf) / 60 )) minutes, read as unreadable"
+    say "$p/$rkey [$reason]: preflight: $noci_note"
+    state=unreadable
+    ci=$(jq -c '.state = "unreadable"' <<<"$ci" 2>/dev/null) || ci='{"state":"unreadable"}'
+  fi
+  dec=$(frp_decide "$reason" "$head" "$fh" "$state" "$findings")
+  act="${dec%%$'\t'*}"; why="${dec#*$'\t'}"
+  case "$act" in
+    rereview|evidence)
+      if br_has_field_value "$st" preflight_heads "$head"; then
+        # The review lane re-reads on its own cadence. Until it has answered on
+        # this head, or one cadence has passed, a round here would be paid for
+        # before the review it was routed to has even run.
+        dfr="${BR_PREFLIGHT_DEFER_S:-1800}"; case "$dfr" in ''|*[!0-9]*) dfr=1800 ;; esac
+        ra=$(br_num "$st" preflight_route_at); age=$(( now - ra ))
+        if [ "$reason" = review-changes-requested ] && [ "$dfr" -gt 0 ] && [ "$ra" -gt 0 ] \
+           && [ "$age" -ge 0 ] && [ "$age" -lt "$dfr" ]; then
+          br_review_after "$slug" "$num" "$head" "$ra"
+          if [ $? = 1 ]; then
+            say "$p/$rkey [$reason]: deferring the fix round on ${head:0:8}: re-review requested $(( age / 60 )) min ago, review cadence not yet elapsed"
+            br_event resolver_preflight "$p" "$ck" "$reason" "defer on ${head:0:8}: re-review requested $(( age / 60 )) min ago, no verdict-author review on it since"
+            return 1
+          fi
+        fi
+        say "$p/$rkey [$reason]: preflight already routed ${head:0:8} away from a fix round once ($act) and the park is still here — the fix round runs this time, from the live state"
+        why="a $act route on this head already ran once"; act=fix
+      elif ! br_push_field "$p" "$ck" preflight_heads "$head"; then
+        say "$p/$rkey [$reason]: preflight could not record ${head:0:8} on $(br_file "$p" "$ck") — an unrecorded route repeats every tick, so the fix round runs instead"
+        act=fix; why="the route could not be recorded"
+      fi ;;
+    wait|skip)
+      if [ "$wmax" -gt 0 ] && [ $(( wn + 1 )) -gt "$wmax" ]; then
+        say "$p/$rkey [$reason]: preflight answered $act on ${head:0:8} $wn times — the cap (BR_PREFLIGHT_WAIT_MAX=$wmax) is spent, so the fix round runs"
+        why="waited $wn ticks on ${head:0:8}"; act=fix
+      elif ! { br_set_field "$p" "$ck" preflight_wait_head "$head" \
+               && br_set_num "$p" "$ck" preflight_wait_n $(( wn + 1 )) \
+               && br_set_num "$p" "$ck" preflight_wait_first "$wf"; }; then
+        say "$p/$rkey [$reason]: preflight could not record the $act on ${head:0:8} on $(br_file "$p" "$ck") — an unrecorded wait repeats every tick, so the fix round runs instead"
+        why="the $act could not be recorded"; act=fix
+      fi ;;
+  esac
+  case "$act" in
+    wait|skip)
+      say "$p/$rkey [$reason]: preflight: no fix round on ${head:0:8} — $why"
+      br_event resolver_preflight "$p" "$ck" "$reason" "$act on ${head:0:8}: $why"
+      return 1 ;;
+    rereview|evidence)
+      rr=""; [ "$reason" = review-changes-requested ] && rr="$head"
+      frp_body_refresh "$slug" "$num" "$ci" "$rr"; brc=$?
+      [ "$brc" = 4 ] && br_preflight_marker_alert "$p" "$ck" "$url"
+      if [ "$reason" = review-changes-requested ]; then
+        # The review lane lives on the project box and honours a request only
+        # from a verdict author's PR comment. A body that would not take the
+        # block, or a comment that would not post, leaves the verdict standing
+        # with nobody asked, so the round runs instead.
+        if [ "$brc" = 0 ] || [ "$brc" = 3 ]; then
+          if br_pr_comment "$url" "The harness fix-round preflight asks for one more review of ${head:0:12}: $why. The live CI for this head is in the PR body.
+
+<!-- $FRP_RR_TAG $head -->"; then
+            br_set_num "$p" "$ck" preflight_route_at "$now" \
+              || say "$p/$rkey [$reason]: the re-review request time could not be recorded — the next tick will not defer for it"
+            say "$p/$rkey [$reason]: preflight: no fix round on ${head:0:8} — $why; live-CI block written and re-review requested in a PR comment"
+            br_event resolver_preflight "$p" "$ck" "$reason" "$act on ${head:0:8}: $why"
+            return 1
+          fi
+          say "$p/$rkey [$reason]: preflight wanted a re-review of ${head:0:8} ($act) but the request comment would not post — the fix round runs instead"
+        else
+          say "$p/$rkey [$reason]: preflight wanted a re-review of ${head:0:8} ($act) but the PR body would not take the live-CI block (rc $brc) — the fix round runs instead"
+        fi
+        why="the re-review request could not be written"
+      else
+        say "$p/$rkey [$reason]: preflight: no fix round on ${head:0:8} — $why; buying the head-bound re-review (body refresh rc $brc)"
+        br_event resolver_preflight "$p" "$ck" "$reason" "$act on ${head:0:8}: $why"
+        br_rereview "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" preflight
+        return 1
+      fi ;;
+  esac
+  # THE ROUND RUNS, and the brief carries the live state. br_preflight_after_push
+  # writes the body after a push that landed (BH-8339), never here.
+  BR_PREFLIGHT_BRIEF=$(frp_brief "$ci" "$head" "$fh")
+  [ -n "$noci_note" ] && BR_PREFLIGHT_BRIEF="$BR_PREFLIGHT_BRIEF
+- $noci_note: no workflow run or check-run has appeared on this head since the harness first waited on it"
+  br_event resolver_preflight "$p" "$ck" "$reason" "fix on ${head:0:8}: $why"
+  return 0
+}
+

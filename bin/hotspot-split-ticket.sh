@@ -24,21 +24,26 @@
 #   6. GET /api/hotspot-tickets: a path with a row already has its ticket
 #      (`recorded`). Then one contents read on main per candidate: 404 =
 #      `gone` (it already left git), not filed; any other failure counts
-#      `failed` and that path is not filed this run. One open-issue list: an
-#      open issue whose body holds the marker
-#      `<!-- harness-hotspot-split: <path> -->` is reused (`reused`).
-#   7. Else ONE ai-build issue "Split <path>: <k> conflicts in <days> days",
+#      `failed` and that path is not filed this run.
+#   7. Per candidate, the filer seam trk_file_once (bin/lib/trk-file.sh,
+#      BH-7923) on this repo's tracker: one title search for `Split <path>:`,
+#      the open matches read for the marker
+#      `<!-- harness-hotspot-split: <path> -->`. A match is reused (`reused`).
+#      Else ONE ai-build ticket "Split <path>: <k> conflicts in <days> days",
 #      body from prompts/hotspot-split-ticket.md, then PUT the row (`written`).
-#      A failed create writes no row; a failed row write leaves the issue open,
-#      and its marker stops a second issue next run. Both count `failed`.
+#      A failed search, read or create (or a full search page) writes no row
+#      and counts `failed`; a failed row write leaves the ticket open, and its
+#      marker stops a second ticket next run. A ticket whose key is not a
+#      GitHub `#N` writes no row (the row holds a number): `row skipped`, and
+#      the marker search still stops a refile.
 #
 # STOP (file nothing, one summary line with stopped=<why>, ONE warn alert,
 # exit 0): threshold or max age unreadable or bad, measurement unreadable,
 # never measured, repo mismatch, stale, bad output, no list catalog, ticket
-# rows unreadable or truncated, issue list unknown or at its 1000 cap.
+# rows unreadable or truncated.
 # A run with failed>0 sends the warn alert naming the paths; a clean run
 # resolves it. --dry-run logs `would: file …` and writes nothing (no issue,
-# row or alert).
+# row or alert). A dry run still searches (reads) and logs `reusing` for a match.
 #
 # Summary line (logs/hotspot-split-ticket.log):
 #   <ts> hotspot-split-ticket repo=<slug> ref=<sha12> threshold=<t> rows=<n>
@@ -52,7 +57,6 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 LANE=hotspot-split-ticket
 TOP=10
-ISSUE_CAP=1000
 DRY=0; HOTSPOTS=""
 usage() { echo "usage: hotspot-split-ticket.sh [--dry-run] [--hotspots <json>]" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -76,8 +80,8 @@ lane_env_apply hotspot-split-ticket
 . "$H/bin/lib/deployment.sh" || exit 0
 # shellcheck source=bin/lib/gh-rest.sh
 . "$H/bin/lib/gh-rest.sh" || exit 0
-# shellcheck source=bin/lib/gh-rest-list.sh
-. "$H/bin/lib/gh-rest-list.sh" || exit 0
+# shellcheck source=bin/lib/trk-file.sh
+. "$H/bin/lib/trk-file.sh" || exit 0
 # shellcheck source=bin/lib/gh-repo-token.sh
 [ -r "$H/bin/lib/gh-repo-token.sh" ] && . "$H/bin/lib/gh-repo-token.sh"
 # shellcheck source=bin/lib/gh-app-auth.sh
@@ -195,16 +199,12 @@ if [ "${#C_PATH[@]}" = 0 ]; then
   summary; alert --resolve --id "$LANE" "$LANE" "Hotspot split tickets run again."; exit 0
 fi
 
-# ── 6. rows, then one open-issue list ────────────────────────────────────────
+# ── 6. rows ───────────────────────────────────────────────────────────────────
 rc=0; _jobs_req GET "/api/hotspot-tickets?repo=$SLUG" > "$W/tickets.json" || rc=$?
 [ "$rc" = 0 ] && jq -e '(.tickets | type) == "array"' "$W/tickets.json" >/dev/null 2>&1 \
   || stop rows-unreadable "GET /api/hotspot-tickets failed (http=${JOBS_HTTP:-none})"
 jq -e '.truncated == false' "$W/tickets.json" >/dev/null 2>&1 || stop rows-truncated "GET /api/hotspot-tickets is truncated"
 command -v gh_default_auth_for_slug >/dev/null 2>&1 && { gh_default_auth_for_slug "$SLUG" >/dev/null 2>&1 || true; }
-ISS="$W/issues.json"; rc=0
-gh_rest_issue_list "$SLUG" open "" "$ISSUE_CAP" > "$ISS" || rc=$?
-[ "$rc" = 0 ] || stop issue-search "the open-issue list failed (HTTP $GH_REST_STATUS)"
-[ "$(jq length "$ISS" 2>/dev/null)" -lt "$ISSUE_CAP" ] 2>/dev/null || stop issue-search "the open-issue list is at its $ISSUE_CAP cap or unreadable"
 
 # ── body ─────────────────────────────────────────────────────────────────────
 TPL="$H/prompts/hotspot-split-ticket.md"
@@ -260,30 +260,33 @@ for idx in "${!C_PATH[@]}"; do
     *) NFAIL=$((NFAIL + 1)); FAILED_PATHS="$FAILED_PATHS $p"
        log "contents read failed (HTTP $GH_REST_STATUS): $p; not filed this run"; continue ;;
   esac
-  N=$(jq -r --arg m "$mark" '[.[] | select((.body // "") | contains($m)) | .number][0] // empty' "$ISS")
   title="Split $p: $k conflicts in $DAYS days"
-  if [ -n "$N" ]; then
-    REUSED=$((REUSED + 1)); log "reusing #$N for $p (open issue with its marker)"
-  else
-    B="$W/body.$idx"
-    HS_MARKER=$mark HS_PATH=$p HS_CONFLICTS=$k HS_DAYS=$DAYS HS_REF=$REF HS_THRESHOLD=$THR \
-      HS_PR_LIST=$(pr_list "${C_PRS[$idx]}") HS_FRAGMENT_EXAMPLE=$(frag_example "$p") HS_LIST_EXAMPLES=$LIST_EXAMPLES \
-      render "$B"
-    if [ "$DRY" = 1 ]; then log "would: file '$title' (ai-build)"; continue; fi
-    OUT="$W/created.$idx"; rc=0
-    gh_rest POST "repos/$SLUG/issues" -f "title=$title" -F "body=@$B" -f 'labels[]=ai-build' > "$OUT" || rc=$?
-    N=$(jq -r '.number // empty' "$OUT" 2>/dev/null)
-    if [ "$rc" != 0 ] || ! [[ "$N" =~ ^[1-9][0-9]*$ ]]; then
-      NFAIL=$((NFAIL + 1)); FAILED_PATHS="$FAILED_PATHS $p"
-      log "create failed (HTTP $GH_REST_STATUS): $p; no row without an issue"; continue
-    fi
-    FILED=$((FILED + 1)); log "filed #$N: $title"
-    if ! jq -e '[.labels[]?.name] | index("ai-build")' "$OUT" >/dev/null 2>&1; then
-      if ! gh_rest POST "repos/$SLUG/issues/$N/labels" -f 'labels[]=ai-build' > /dev/null; then
+  B="$W/body.$idx"; TF="$W/title.$idx"
+  HS_MARKER=$mark HS_PATH=$p HS_CONFLICTS=$k HS_DAYS=$DAYS HS_REF=$REF HS_THRESHOLD=$THR \
+    HS_PR_LIST=$(pr_list "${C_PRS[$idx]}") HS_FRAGMENT_EXAMPLE=$(frag_example "$p") HS_LIST_EXAMPLES=$LIST_EXAMPLES \
+    render "$B"
+  printf '%s\n' "$title" > "$TF"
+  rc=0; OUT=$(TRK_DRY=$DRY trk_file_once "$SLUG" "Split $p:" "$TF" "$B" --marker "$mark" --label ai-build 2>"$W/file.err") || rc=$?
+  ACT=$(jq -r '.action // empty' <<<"$OUT" 2>/dev/null)
+  KEY=$(jq -r '.key // empty' <<<"$OUT" 2>/dev/null)
+  if [ "$rc" != 0 ] || { [ "$ACT" != would-create ] && [ -z "$KEY" ]; }; then
+    NFAIL=$((NFAIL + 1)); FAILED_PATHS="$FAILED_PATHS $p"
+    log "create failed (rc $rc: $(grep -m1 '^trk-file:' "$W/file.err" 2>/dev/null | cut -c1-200)): $p; no row without an issue"; continue
+  fi
+  case "$ACT" in
+    existing) REUSED=$((REUSED + 1)); log "reusing $KEY for $p (open issue with its marker)" ;;
+    would-create) log "would: file '$title' (ai-build)"; continue ;;
+    created)
+      FILED=$((FILED + 1)); log "filed $KEY: $title"
+      if [ "$(jq -r '.labelsMissing // [] | length' <<<"$OUT" 2>/dev/null)" != 0 ]; then
         NFAIL=$((NFAIL + 1)); FAILED_PATHS="$FAILED_PATHS $p"
-        log "label failed (HTTP $GH_REST_STATUS): #$N has no ai-build label"
-      fi
-    fi
+        log "label failed: $KEY has no ai-build label"
+      fi ;;
+    *) NFAIL=$((NFAIL + 1)); FAILED_PATHS="$FAILED_PATHS $p"; log "create failed (no ticket answer): $p; no row without an issue"; continue ;;
+  esac
+  N="${KEY#\#}"
+  if [ "$N" = "$KEY" ] || ! [[ "$N" =~ ^[1-9][0-9]*$ ]]; then
+    log "row skipped: $KEY is not a GitHub issue number"; continue
   fi
   [ "$DRY" = 1 ] && { log "would: write the row $p #$N"; continue; }
   body=$(jq -nc --arg r "$SLUG" --arg p "$p" --argjson n "$N" '{repo: $r, path: $p, issue: $n, actor: "hotspot-split-ticket"}')

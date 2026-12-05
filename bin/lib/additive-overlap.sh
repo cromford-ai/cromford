@@ -50,6 +50,15 @@
 # lib.plan-hotspot.plan_overlap_additive_files (lib_env_apply), then env, then
 # env/global.env, then AO_DEFAULT below. `off` = an empty list (the rule off).
 # An entry that ends `/` is a directory: the bare dir or any path under it.
+#
+# FOLDER SCHEMA (BH-11261). A project that splits its schema into a folder
+# (Prisma's convention: prisma/schema.prisma -> prisma/schema/*.prisma) leaves
+# the `.prisma` entry. ao_paths and ao_entry skip an entry `<dir>/<name>.prisma`
+# when the main checkout "$AO_REPO_DIR" has no file at that path AND the folder
+# `<dir>/<name>/` holds a *.prisma file (ao_folder_schema). Two plans on one
+# area file are then an ordinary collision. While the single file still exists
+# (mid-split), or with no checkout, the entry is kept. The find depth (3) is a
+# bound on the directory walk, not a business limit: area folders nest 1-2 levels.
 
 # The documented fallback of the knob PLAN_OVERLAP_ADDITIVE_FILES
 # (catalog/lanes.d/_lib.plan-hotspot.knobs.d/PLAN_OVERLAP_ADDITIVE_FILES.json).
@@ -85,13 +94,29 @@ ao_paths() {
     done
     _AO_LIST_SET=1
   fi
-  printf '%s' "$_AO_LIST"
+  # The cache is the unfiltered list: the callers set AO_REPO_DIR after it.
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    ao_folder_schema "$e" || printf '%s\n' "$e"
+  done <<<"$_AO_LIST"
+}
+
+# ao_folder_schema <entry> — rc 0 when <entry> is a `.prisma` entry whose schema
+# is a folder in the main checkout "$AO_REPO_DIR" (see FOLDER SCHEMA above).
+ao_folder_schema() {
+  local e="${1:-}" r="${AO_REPO_DIR:-}" d
+  case "$e" in *.prisma) ;; *) return 1 ;; esac
+  [ -n "$r" ] && [ -d "$r" ] || return 1
+  [ -e "$r/$e" ] && return 1
+  d="$r/${e%.prisma}"
+  [ -n "$(find "$d" -maxdepth 3 -type f -name '*.prisma' -print -quit 2>/dev/null)" ]
 }
 
 ao_entry() {
   local path="${1:-}" e d
   path="${path%/}"
   [ -n "$path" ] || return 1
+  # Fill the cache in this shell: the loop below reads ao_paths in a subshell.
   [ -n "${_AO_LIST_SET:-}" ] || ao_paths "${AO_PROJECT:-}" >/dev/null
   while IFS= read -r e; do
     [ -n "$e" ] || continue
@@ -100,7 +125,7 @@ ao_entry() {
           if [ "$path" = "$d" ] || [ "${path#"$d"/}" != "$path" ]; then printf '%s\n' "$e"; return 0; fi ;;
       *)  [ "$path" = "$e" ] && { printf '%s\n' "$e"; return 0; } ;;
     esac
-  done <<<"$_AO_LIST"
+  done < <(ao_paths "${AO_PROJECT:-}")
   return 1
 }
 

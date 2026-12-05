@@ -1,8 +1,9 @@
 #!/bin/bash
 # tests/blocked-resolver-split.bh-10227-test.sh — config/blocked-resolver.d/
 # holds the HEAD of bin/blocked-resolver.sh as verbatim fragments (BH-10227 C0,
-# target #4 of BH-9704). C1 adds the tail and the registry row; this suite then
-# runs the renderer's full golden (S6) with no edit.
+# target #4 of BH-9704). C1 (BH-10255) added the tail and the registry row; on
+# the real checkout this suite now runs the renderer's full golden (S6). The
+# mutants build a head-only scratch (mk), so S3 and M1-M6 stay live.
 #   S1  names: NNNN-<slug>.txt or README.md, no dotfile/subdir/symlink, >= 2 fragments
 #   S2  each fragment: non-empty, final newline, no CR, no merge marker, bash -n alone
 #   S3  prefix golden: the LC_ALL=C concatenation is a byte prefix of the script
@@ -206,23 +207,31 @@ fi
 s4 "$DIR" && ok || bad "S4: $MSG"
 
 # ============================== mutants ==============================
-# mk <root>: a scratch git repo with the folder and a clean script (the
-# fragment concatenation, then the pinned script's bytes after the head), an
-# empty init commit and then the base commit. The base has a parent, so S3 in
-# the scratch repo takes the real-pin path even when $DIR is a snapshot.
+# mk <root>: a scratch git repo with the HEAD fragments only (numbers below
+# 5000: since BH-10255 C1 the real folder is the whole script, so the C0
+# prefix check runs on the head the C0 cut made) and a clean script (the head
+# concatenation, then the pinned script's bytes after the head), an empty init
+# commit and then the base commit. The scratch README's `Cut digest:` line is
+# set to the head's digest, the line the C0 README carried. The base has a
+# parent, so S3 in the scratch repo takes the real-pin path even when $DIR is
+# a snapshot.
 mk() {
-  local R="$1" n
+  local R="$1" n h
   scratch_rm "$R"; mkdir -p "$R/bin" "$R/config"
   cp -r "$DIR/$FDIR" "$R/config/"
+  rm -f -- "$R/$FDIR"/[5-9][0-9][0-9][0-9]-*.txt
   pinned "$DIR" "$R/$SCRIPT.pin"
   frags "$R" | tr '\n' '\0' | xargs -0 cat -- > "$R/$SCRIPT"
   n=$(wc -c < "$R/$SCRIPT")
+  h=$(sha256sum < "$R/$SCRIPT"); h=${h%% *}
+  sed -i -E "s/^Cut digest: .*/Cut digest: sha256 ${h:0:16} ${h:16:16} ${h:32:16} ${h:48:16} $n bytes/" "$R/$FDIR/README.md"
   tail -c +"$((n + 1))" "$R/$SCRIPT.pin" >> "$R/$SCRIPT"
   rm -f -- "$R/$SCRIPT.pin"
   G -C "$R" init -q && G -C "$R" commit -q --allow-empty -m init \
     && G -C "$R" add -A && G -C "$R" commit -q -m base
 }
-LAST=$(frags "$DIR" | tail -1); LAST=${LAST##*/}
+# the last HEAD fragment: the mutants flip a byte in the head the scratch holds
+LAST=$(frags "$DIR" | sed 's#.*/##' | LC_ALL=C grep -E '^[0-4]' | tail -1)
 
 # M1 one byte changed in the last fragment -> S3 red
 R="$T/m1"; mk "$R"

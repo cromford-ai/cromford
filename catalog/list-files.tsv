@@ -22,6 +22,7 @@ bin/lib/rb/plan.sh	rendered config/rb-plan.d/	committed render of bin/render-spl
 bin/merge-conductor.sh	bin/merge-conductor.d/	new optional lib since BH-7453; one lib per fragment file, sourced in LC_ALL=C order
 docs/MERGE-CONDUCTOR.md	docs/notes/	what changed goes in a dated note (D37)
 bin/blocked-resolver.sh	bin/blocked-resolver.d/	new optional resolver code since BH-7450; one fragment per file, sourced in LC_ALL=C order
+bin/blocked-resolver.sh	rendered config/blocked-resolver.d/	committed render of bin/render-split.sh (BH-10255); a new block is a new fragment
 docs/PR-OWNERSHIP.md	rendered docs/PR-OWNERSHIP.d/	committed render of bin/render-doc-sections.sh
 worker/jobs/schema.sql	ignored worker/jobs/schema.d/	rendered by bin/schema-build.sh
 bin/lead-review.sh	bin/lib/lead-review/	an optional lib is a new file in bin/lib/lead-review/libs.d/ (BH-7455); new code is a module in bin/lib/lead-review/ (BH-6293)

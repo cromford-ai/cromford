@@ -1,0 +1,10 @@
+{
+  "env": "MC_QUEUE_RETURN_MAX",
+  "read_in": "bin/merge-conductor.d/bh-10201-queue-return.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 50,
+  "zero_means": "off",
+  "note": "BH-10382: how many times one PR head may leave the merge queue with an owed cause (head-moved, conflict, unknown; not a red batch, not a person's removal) before the queue_return row goes gave-up and ONE critical alert names every recorded reason. The 4th leave of one head is the alert at the default. 0 = no head rule. Settings row: lane.merge-conductor.mc_queue_return_max."
+}

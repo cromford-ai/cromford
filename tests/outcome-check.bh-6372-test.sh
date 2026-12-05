@@ -49,6 +49,20 @@ case "$A" in
       case "$a" in body=@*) { cat "${a#body=@}"; echo "=====END"; } >> "$GHFX/post-bodies.txt" ;; esac
     done ;;
 esac
+# BH-7923: the filer seam POSTs `--input <json>`: keep its body and payload, and
+# store the issue it would create so the read-back answers. A GET of an issue
+# number in $GHFX/issues.d (the search hits, the created issue) answers it.
+case "$A" in
+  "api -i -X POST "*"/issues --input "*)
+    jq -r .body "$7" >> "$GHFX/post-bodies.txt"; echo "=====END" >> "$GHFX/post-bodies.txt"
+    cp "$7" "$GHFX/post-input.json"; mkdir -p "$GHFX/issues.d"
+    jq -c '{number: 7001, html_url: "https://github.com/example-org/cromford/issues/7001", state: "open", title, body, labels: []}' "$7" > "$GHFX/issues.d/7001.json" ;;
+  "api -i -X GET "*/issues/*/comments*)
+    printf 'HTTP/1.1 200 OK\r\nServer: x\r\n\r\n[]'; exit 0 ;;
+  "api -i -X GET "*/issues/[0-9]*)
+    _n="${5##*/}"
+    if [ -r "$GHFX/issues.d/$_n.json" ]; then printf 'HTTP/1.1 200 OK\r\nServer: x\r\n\r\n'; cat "$GHFX/issues.d/$_n.json"; exit 0; fi ;;
+esac
 SH
 mkdir -p "$T/tmp"
 
@@ -116,7 +130,12 @@ SH
 }
 
 routes_default() { # routes_default [post-status] [search-body]
-  local none='{"total_count":0,"items":[]}'
+  local none='{"total_count":0,"items":[]}' it
+  # BH-7923: every search hit is also an issue the filer seam can read.
+  mkdir -p "$T/issues.d"
+  while IFS= read -r it; do
+    [ -n "$it" ] && printf '%s\n' "$it" > "$T/issues.d/$(jq -r .number <<<"$it").json"
+  done < <(jq -c '.items[]?' <<<"${2:-$none}")
   ghfx_route GET "repos/$R/issues/5354" 200 "$(cat "$FX/issue-5354.json")"
   ghfx_route GET "repos/$R/issues/6049" 200 "$(cat "$FX/issue-6049.json")"
   ghfx_route GET "search/issues" 200 "${2:-$none}"
@@ -137,7 +156,8 @@ pr_route() { # pr_route <n> <merged-age-s|-> <body> [ledger-age-s] [title] — t
       merged_at: (if $m == "-" then null else $m end), html_url: ("https://github.com/example-org/cromford/pull/" + ($n|tostring))}')"
 }
 reset() {
-  rm -f "$HH/merge.tsv" "$HH/oc-store.json" "$HH/seq" "$HH/logs/"* "$T/post-bodies.txt" "$HH/ci-batches.json"
+  rm -f "$HH/merge.tsv" "$HH/oc-store.json" "$HH/seq" "$HH/logs/"* "$T/post-bodies.txt" "$HH/ci-batches.json" "$T/post-input.json"
+  rm -rf "$T/issues.d"
   ghfx_routes_reset; rm -f "$T/rest-bodies/"*; rm -f "$T/rest-bodies/.n"
 }
 ARGS=()
@@ -186,8 +206,9 @@ for s in "<!-- outcome-check: $R#102 -->" "PR: $(U 102)" "Metric: mq-full-share"
   grep -qF -- "$s" <<<"$PB" && ok || bad "O2: the issue body has '$s': $PB"
 done
 PL=$(grep "^api -i -X POST repos/$R/issues " "$T/gh-argv.log" 2>/dev/null)
-grep -qF -- "title=outcome-check: $R#102 did not move mq-full-share toward its target" <<<"$PL" && ok || bad "O2: the issue title: $PL"
+[ "$(jq -r .title "$T/post-input.json" 2>/dev/null)" = "outcome-check: $R#102 did not move mq-full-share toward its target" ] && ok || bad "O2: the issue title: $(cat "$T/post-input.json" 2>/dev/null)"
 grep -q 'labels' <<<"$PL" && bad "O2: the POST sends no labels field (no ai-build): $PL" || ok
+[ "$(jq -c .labels "$T/post-input.json" 2>/dev/null)" = "[]" ] && ok || bad "O2: the POST payload carries no label: $(cat "$T/post-input.json" 2>/dev/null)"
 [ "$(st 102)" = filed ] && grep -q 'issue=7001$' <<<"$(det 102)" && ok || bad "O2: ledger row filed with issue=7001: $(st 102) / $(det 102)"
 [ "$(det 102)" = "mq-full-share from 0.92 to 0.30 measured 0.92 n=10 issue=7001" ] && ok || bad "O2: the row detail: $(det 102)"
 logq "outcome-check: $R#102 mq-full-share from 0.92 to 0.30 measured 0.92 (n=10) -> filed" && ok \
@@ -327,18 +348,26 @@ ghfx_routes_reset; routes_default; pr_route 124 $(( 7 * HR )) "$PERF"
 drive
 [ "$(posts)" = 1 ] && [ "$(st 124)" = filed ] && ok || bad "S1: the next tick POSTs once and stamps filed (posts=$(posts) st=$(st 124))"
 
-# ── M5: an issue with the marker already exists (closed) -> filed, no POST
+# ── M5: an OPEN issue with the marker already exists -> filed, no POST
+#    (BH-7923: the filer seam reuses open tickets only; a closed one is below)
 reset
-routes_default 201 "{\"total_count\":2,\"items\":[{\"number\":6990,\"state\":\"open\",\"body\":\"outcome-check: $R#125 is a title echo\"},{\"number\":6999,\"state\":\"closed\",\"body\":\"<!-- outcome-check: $R#125 -->\\nPR: x\"}]}"
+routes_default 201 "{\"total_count\":2,\"items\":[{\"number\":6990,\"state\":\"open\",\"title\":\"outcome-check: $R#125 did not move x\",\"body\":\"outcome-check: $R#125 is a title echo\"},{\"number\":6999,\"state\":\"open\",\"title\":\"outcome-check: $R#125 did not move x\",\"body\":\"<!-- outcome-check: $R#125 -->\\nPR: x\"}]}"
 add_pr 125 $(( 7 * HR )) "$PERF"
 drive
 [ "$(posts)" = 0 ] && [ "$(st 125)" = filed ] && grep -q 'issue=6999$' <<<"$(det 125)" && ok \
   || bad "M5: marker hit -> filed issue=6999, 0 POSTs (posts=$(posts) det=$(det 125))"
 grep -q 'search/issues' "$T/gh-argv.log" && grep -qF "in:title \"outcome-check: $R#125\"" "$T/gh-argv.log" && ok \
   || bad "M5: the search asks for the deterministic title: $(grep search "$T/gh-argv.log")"
+# BH-7923: a CLOSED issue with the marker is not reused: one new ticket
+reset
+routes_default 201 "{\"total_count\":1,\"items\":[{\"number\":6998,\"state\":\"closed\",\"title\":\"outcome-check: $R#130 did not move x\",\"body\":\"<!-- outcome-check: $R#130 -->\"}]}"
+add_pr 130 $(( 7 * HR )) "$PERF"
+drive
+[ "$(posts)" = 1 ] && [ "$(st 130)" = filed ] && grep -q 'issue=7001$' <<<"$(det 130)" && ok \
+  || bad "M5: a closed marker issue -> one POST, filed issue=7001 (posts=$(posts) det=$(det 130))"
 # a title hit without the marker is not a match
 reset
-routes_default 201 "{\"total_count\":1,\"items\":[{\"number\":6990,\"state\":\"open\",\"body\":\"outcome-check: $R#126\"}]}"
+routes_default 201 "{\"total_count\":1,\"items\":[{\"number\":6990,\"state\":\"open\",\"title\":\"outcome-check: $R#126 did not move x\",\"body\":\"outcome-check: $R#126\"}]}"
 add_pr 126 $(( 7 * HR )) "$PERF"
 drive
 [ "$(posts)" = 1 ] && grep -q 'issue=7001$' <<<"$(det 126)" && ok || bad "M5: a hit without the marker -> POST (posts=$(posts))"
@@ -356,7 +385,7 @@ drive FAKE_PUT_FAIL=filed
 logq '-> filed' && bad "F1: no '-> filed' line when the put failed" || ok
 logq 'ledger write failed' && ok || bad "F1: the failed put is logged: $(cat "$(LOGF)")"
 ghfx_routes_reset
-routes_default 201 "{\"total_count\":1,\"items\":[{\"number\":7001,\"state\":\"open\",\"body\":\"<!-- outcome-check: $R#128 -->\"}]}"
+routes_default 201 "{\"total_count\":1,\"items\":[{\"number\":7001,\"state\":\"open\",\"title\":\"outcome-check: $R#128 did not move mq-full-share toward its target\",\"body\":\"<!-- outcome-check: $R#128 -->\"}]}"
 pr_route 128 $(( 7 * HR )) "$PERF"
 drive
 [ "$(posts)" = 0 ] && [ "$(st 128)" = filed ] && grep -q 'issue=7001$' <<<"$(det 128)" && ok \

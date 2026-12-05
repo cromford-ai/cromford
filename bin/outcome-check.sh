@@ -35,12 +35,14 @@
 #      g. n < MIN_SAMPLES: `wait` (put once), or at merge + MAX_WAIT_H
 #         `insufficient` + one ALERTS line.
 #      h. moved = |measured - to| < |from - to|: `moved`. Else file:
-#         put `filing` -> search issues (open and closed) for the marker
-#         `<!-- outcome-check: <repo>#<pr> -->` -> found: `filed` with its number
-#         -> else POST the issue (no labels) -> `filed issue=<n>`. A failed put
-#         before the POST = no POST. A failed or unverifiable search or POST =
-#         `file-failed`. A failed put after the POST leaves `filing`, and the
-#         next tick's search finds the issue.
+#         put `filing` -> trk_file_once (bin/lib/trk-file.sh, BH-7923) on the
+#         PR repo's tracker: a title search for `outcome-check: <repo>#<pr>`,
+#         the OPEN matches read for the marker `<!-- outcome-check: <repo>#<pr> -->`
+#         -> found: `filed` with its number (or key) -> else ONE create (no
+#         labels) -> `filed issue=<n>`. A failed put before the create = no
+#         create. A failed, rate-limited or full search, or a failed create =
+#         `file-failed`. A failed put after the create leaves `filing`, and the
+#         next tick's search finds the ticket.
 #   7. one summary line.
 # Every status is a `ledgers` row: kind outcome-check, key = the PR url, detail
 # `<id> from <a> to <b> measured <m> n=<k>[ issue=<i>]`. The log line
@@ -85,6 +87,8 @@ done
 . "$BIN/lib/gh-rest.sh" || { log "bin/lib/gh-rest.sh did not load — nothing read"; exit 1; }
 # shellcheck source=bin/lib/perf-ticket.sh
 . "$BIN/lib/perf-ticket.sh" || { log "bin/lib/perf-ticket.sh did not load — nothing read"; exit 1; }
+# shellcheck source=bin/lib/trk-file.sh
+. "$BIN/lib/trk-file.sh" || { log "bin/lib/trk-file.sh did not load — nothing read"; exit 1; }
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$BIN/lib/deployment.sh}" || exit 1  # BH-4080: HARNESS_REPO
 JC="$BIN/jobs-client.sh"; [ -r "$JC" ] || JC="$H/bin/jobs-client.sh"
@@ -174,18 +178,10 @@ decided() { # decided <status> [issue] [alert text] — a terminal row, then its
   return 0
 }
 
-file_issue() { # the filing order: filing -> marker search -> POST -> filed
-  local mark="<!-- outcome-check: $REPO#$PRN -->" title="outcome-check: $REPO#$PRN did not move $MID toward its target" hit num
+file_issue() { # the filing order: filing -> trk_file_once (search, marker, create) -> filed
+  local mark="<!-- outcome-check: $REPO#$PRN -->" title="outcome-check: $REPO#$PRN did not move $MID toward its target" out rc act num why
   if [ -n "$DRY" ]; then decided filed; return; fi
   record filing || { SKIP=$(( SKIP + 1 )); return; }
-  if ! gh_rest GET search/issues -f "q=repo:$REPO is:issue in:title \"outcome-check: $REPO#$PRN\"" -f per_page=100 > "$TMP/search" \
-     || ! hit=$(jq -er --arg m "$mark" '[.items[]? | select((.body // "") | contains($m)) | .number] | first // ""' "$TMP/search" 2>/dev/null); then
-    log "$REPO#$PRN: issue search unverifiable (HTTP $GH_REST_STATUS $GH_REST_REASON) — no POST"
-    record file-failed; SKIP=$(( SKIP + 1 )); return
-  fi
-  if [ -n "$hit" ]; then
-    decided filed "$hit" && FILED=$(( FILED + 1 )); return
-  fi
   {
     echo "$mark"
     echo "PR: $URL"
@@ -196,16 +192,19 @@ file_issue() { # the filing order: filing -> marker search -> POST -> filed
     echo "The metric did not move toward the target."
     echo "Check the PR's change, or correct its target."
   } > "$TMP/issue.md"
-  num=""
-  if gh_rest POST "repos/$REPO/issues" -f "title=$title" -F "body=@$TMP/issue.md" > "$TMP/post"; then
-    num=$(jq -r '.number // empty' "$TMP/post" 2>/dev/null)
-  fi
-  if ! [[ "$num" =~ ^[0-9]+$ ]]; then
-    log "$REPO#$PRN: issue POST failed (HTTP $GH_REST_STATUS $GH_REST_REASON) — retried next tick"
+  printf '%s\n' "$title" > "$TMP/issue.title"
+  # BH-7923: the filer seam. One title search on the project's tracker, the
+  # open matches read for the marker, ONE create only when none carries it.
+  rc=0; out=$(trk_file_once "$REPO" "outcome-check: $REPO#$PRN" "$TMP/issue.title" "$TMP/issue.md" --marker "$mark" 2>"$TMP/file.err") || rc=$?
+  why=$(grep -m1 '^trk-file:' "$TMP/file.err" 2>/dev/null)
+  act=$(jq -r '.action // empty' <<<"$out" 2>/dev/null)
+  num=$(jq -r '.key // empty | ltrimstr("#")' <<<"$out" 2>/dev/null)
+  if [ "$rc" != 0 ] || [ -z "$num" ] || { [ "$act" != existing ] && [ "$act" != created ]; }; then
+    log "$REPO#$PRN: ticket not filed (rc $rc${why:+: ${why#trk-file: }}) — retried next tick"
     record file-failed; SKIP=$(( SKIP + 1 )); return
   fi
   if decided filed "$num"; then FILED=$(( FILED + 1 ))
-  else log "$REPO#$PRN: issue #$num is open but its row stays filing — the next tick's marker search finds it"; fi
+  elif [ "$act" = created ]; then log "$REPO#$PRN: ticket $num is open but its row stays filing — the next tick's marker search finds it"; fi
 }
 
 check_one() {

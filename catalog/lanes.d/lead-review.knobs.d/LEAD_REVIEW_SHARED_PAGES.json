@@ -1,0 +1,10 @@
+{
+  "env": "LEAD_REVIEW_SHARED_PAGES",
+  "read_in": "bin/lib/lead-review/libs.d/202612050938-bh-11156-shared-append.sh",
+  "type": "string",
+  "default": "docs/API.md=docs/api/ docs/DATABASE.md=docs/database/ docs/verification-map/README.md=docs/verification-map/entries/ docs/recent-changes.md=docs/recent-changes.d/ CHANGELOG.md=changelog.d/",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11156 (item 4 of BH-10004): settings row lane.lead-review.lead_review_shared_pages. The known shared pages and their folders, space-separated <page>=<folder>/ pairs. A PR that appends lines at the end of one of these pages while its folder exists on the merge base gets one `[NOTE] shared-append` line at the end of the review prompt's `## Conflict hotspots` section. off = no check. Empty = the code fallback LRSA_PAIRS_DEFAULT in the read_in file, which equals this default."
+}

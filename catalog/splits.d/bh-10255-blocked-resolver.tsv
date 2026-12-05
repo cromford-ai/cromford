@@ -1,0 +1,9 @@
+# catalog/splits.d/bh-10255-blocked-resolver.tsv — the blocked resolver bin/blocked-resolver.sh
+# is a committed render of config/blocked-resolver.d/ (bin/render-split.sh, BH-10255, C1 of #10227).
+# Mode 755: the lane is executed. Extension txt (the default, so 3 fields): the fragments are
+# slices of one script cut at top-level boundaries, not scripts that run on their own.
+# EDIT the fragments, never the render. Then run bin/render-split.sh --write and commit both.
+# cut: one-off, see config/blocked-resolver.d/README.md "The cut rule" (the renderer's --cut
+# cannot make this set: it numbers from 0100 and splits inside functions).
+# <render path> TAB <fragment dir>/ TAB <octal mode>
+bin/blocked-resolver.sh	config/blocked-resolver.d/	755

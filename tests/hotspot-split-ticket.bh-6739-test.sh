@@ -25,12 +25,14 @@
 #       reads a saved copy of the GET answer
 #   H7  threshold `abc` and `0`: no create, stopped=threshold, one warn alert
 #   H8  create fails then works next run; the row PUT fails, then the next run
-#       finds the marker in the open list and records it with no new create
+#       finds the marker on the open issue the title search answers (the
+#       filer seam, BH-7923) and records it with no new create
 #   H9  the registry entry: id, scope hub, weekly cadence, switch flag, one
 #       knob: the HOTSPOT_SPLIT_NOW test seam, not settable
 #   H10 flags/lane-off-hotspot-split-ticket: exit 0, no gh call, no worker call
-#   H11 the conflict-hotspots GET or the hotspot-tickets GET answers 500, or
-#       the issue list fails: stopped, nothing filed
+#   H11 the conflict-hotspots GET or the hotspot-tickets GET answers 500:
+#       stopped, nothing filed. The title search fails, or answers a full page
+#       (trk_search.max_rows) with no marker: that path failed, nothing filed
 #   H12 last_ok_at 15 days old at max age 14: stopped=stale; 13 days: runs;
 #       run null: stopped=never-measured; run.repo another slug:
 #       stopped=repo-mismatch; max age `abc`: stopped=max-age; last_ok_at not
@@ -80,30 +82,45 @@ printf '%s\n' "\$*" >> "$T/alerts.log"
 EOF
 chmod +x "$H/bin/"*.sh
 
-# The stub gh: GET issues answers $FX/issues.json (or $FX/issues.status);
+# The stub gh: GET search/issues answers $FX/issues.json as its items (or
+# $FX/issues.status); GET issues/<n> answers that issue, and its comments [];
 # GET contents answers 404 for a path listed in $FX/gone, 500 for one in
 # $FX/contents.fail, else 200;
 # POST issues answers 500 once when $FX/create.fail exists, else a new number,
-# and the new issue joins the open list (it IS open on GitHub).
+# and the new issue joins the open list (it IS open on GitHub). BH-7923: the
+# filer seam POSTs `--input <json>`; the stub logs its title and labels as the
+# same `title=… labels[]=…` words, so the call log keeps one shape.
 cat > "$T/stubbin/gh" <<EOF
 #!/bin/bash
 shift; M=; P=
 while [ \$# -gt 0 ]; do case "\$1" in -i) shift ;; -X) M="\$2"; shift 2 ;; *) P="\$1"; shift; break ;; esac; done
-printf 'GH %s %s | %s\n' "\$M" "\$P" "\$*" >> "$CALLS"
+case " \$* " in *" --input "*) ;; *) printf 'GH %s %s | %s\n' "\$M" "\$P" "\$*" >> "$CALLS" ;; esac
 reply() { printf 'HTTP/2 %s X\r\n\r\n%s\n' "\$1" "\${2:-}"; }
-title=; body=
-for a in "\$@"; do case "\$a" in title=*) title="\${a#title=}" ;; body=@*) body="\${a#body=@}" ;; esac; done
+title=; body=; input=; prev=
+for a in "\$@"; do
+  case "\$a" in title=*) title="\${a#title=}" ;; body=@*) body="\${a#body=@}" ;; esac
+  [ "\$prev" = --input ] && input="\$a"; prev="\$a"
+done
+if [ -n "\$input" ]; then
+  title=\$(jq -r .title "\$input"); jq -r .body "\$input" > "$FX/input.body"; body="$FX/input.body"
+  printf 'GH %s %s | title=%s%s\n' "\$M" "\$P" "\$title" "\$(jq -r '.labels[] | " labels[]=" + .' "\$input" | tr -d '\n')" >> "$CALLS"
+fi
 case "\$M \$P" in
-  "GET repos/$SLUG/issues")
+  "GET search/issues")
     st=\$(cat "$FX/issues.status" 2>/dev/null || echo 200)
-    reply "\$st" "\$(cat "$FX/issues.json" 2>/dev/null || echo '[]')" ;;
+    reply "\$st" "\$(jq -c '{total_count: length, items: [.[] | .state = (.state // "open")]}' "$FX/issues.json" 2>/dev/null || echo '{"items":[]}')" ;;
+  "GET repos/$SLUG/issues/"*/comments) reply 200 '[]' ;;
+  "GET repos/$SLUG/issues/"*)
+    n=\${P##*/}
+    i=\$(jq -c --argjson n "\$n" 'first(.[] | select(.number == \$n)) | .state = (.state // "open")' "$FX/issues.json" 2>/dev/null)
+    if [ -n "\$i" ]; then reply 200 "\$i"; else reply 404 '{"message":"Not Found"}'; fi ;;
   "POST repos/$SLUG/issues")
     if [ -f "$FX/create.fail" ]; then rm -f "$FX/create.fail"; reply 500 '{"message":"fixture failure"}'; exit 0; fi
     n=\$(( \$(cat "$FX/next" 2>/dev/null || echo 700) + 1 )); echo "\$n" > "$FX/next"
     cp "\$body" "$FX/body.\$n"; printf '%s\n' "\$title" > "$FX/title.\$n"
     jq -c --argjson n "\$n" --arg t "\$title" --rawfile b "\$body" '. + [{number: \$n, title: \$t, body: \$b, labels: [{name: "ai-build"}]}]' \
       "$FX/issues.json" > "$FX/issues.tmp" && mv "$FX/issues.tmp" "$FX/issues.json"
-    reply 201 "{\"number\":\$n,\"labels\":[{\"name\":\"ai-build\"}]}" ;;
+    reply 201 "{\"number\":\$n,\"state\":\"open\",\"labels\":[{\"name\":\"ai-build\"}]}" ;;
   "POST repos/$SLUG/issues/"*/labels) reply 200 '[{"name":"ai-build"}]' ;;
   "GET repos/$SLUG/contents/"*)
     c=\${P#repos/$SLUG/contents/}; c=\${c%%\?ref=main}
@@ -266,7 +283,7 @@ grep -q 'row write failed' "$H/logs/hotspot-split-ticket.log" && ok "H8 logs the
   && ok "H8 the next run reuses the marker issue #701 with no create" || bad "H8d creates=$(creates) rows=$(rows) summary=$(summary)"
 # A marker that is only a prefix of another path's marker is not a match.
 fresh; seed "$H8_ROW"
-jq -n '[{number: 9, title: "x", body: "<!-- harness-hotspot-split: bin/a.sh.bak -->", labels: []}]' > "$FX/issues.json"
+jq -n '[{number: 9, title: "Split bin/a.sh: 3 conflicts in 30 days", body: "<!-- harness-hotspot-split: bin/a.sh.bak -->", labels: []}]' > "$FX/issues.json"
 run
 [ "$(creates)" = 1 ] && has "reused=0" && ok "H8 bin/a.sh.bak's marker does not match bin/a.sh" || bad "H8e creates=$(creates) summary=$(summary)"
 
@@ -281,15 +298,21 @@ fresh; seed "$H8_ROW"; : > "$FX/get-fail"
 run
 [ "$(creates)" = 0 ] && has "stopped=rows-unreadable" && ok "H11 GET 500: stopped=rows-unreadable, no create" \
   || bad "H11a creates=$(creates) summary=$(summary)"
+# BH-7923: the open-issue list is gone; each path asks one title search. A
+# search that fails, or a full page with no marker, files nothing for that
+# path and counts it failed (the warn alert names it).
 fresh; seed "$H8_ROW"; echo 403 > "$FX/issues.status"
 run
-[ "$(creates)" = 0 ] && has "stopped=issue-search" && [ -z "$(rows)" ] && ok "H11 issue list 403: stopped=issue-search, no create" \
+[ "$(creates)" = 0 ] && has "failed=1" && has "filed=0" && [ -z "$(rows)" ] && ok "H11 title search 403: failed=1, no create, no row" \
   || bad "H11b creates=$(creates) summary=$(summary)"
+grep -q -- '--severity warn --id hotspot-split-ticket' "$T/alerts.log" && ok "H11 a failed search sends the warn alert" || bad "H11b alerts: $(cat "$T/alerts.log")"
 fresh; seed "$H8_ROW"
-jq -n '[range(1001) | {number: (. + 1), title: "x", body: "", labels: []}]' > "$FX/issues.json"
+sql "INSERT OR REPLACE INTO settings (key,value,note,actor,updated_at) VALUES ('trk_search.max_rows','3','fixture','fixture','2026-10-15T00:00:00Z')"
+jq -n '[range(3) | {number: (. + 1), title: ("Split bin/a.sh: old " + (. | tostring)), body: "", labels: []}]' > "$FX/issues.json"
 run
-[ "$(creates)" = 0 ] && has "stopped=issue-search" && ok "H11 1000 open issues (the cap): stopped, no create" \
+[ "$(creates)" = 0 ] && has "failed=1" && [ -z "$(rows)" ] && ok "H11 a full search page (trk_search.max_rows=3) with no marker: failed=1, no create" \
   || bad "H11c creates=$(creates) summary=$(summary)"
+grep -q 'search full at 3 rows' "$H/logs/hotspot-split-ticket.log" && ok "H11 the log names the full search" || bad "H11c log: $(cat "$H/logs/hotspot-split-ticket.log")"
 
 # ── H10 ──────────────────────────────────────────────────────────────────────
 fresh; seed "${H1_ROWS[@]}"; : > "$H/flags/lane-off-hotspot-split-ticket"

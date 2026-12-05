@@ -1,0 +1,292 @@
+# br_findings <url> [reason] [head] — the findings the reviewer already posted,
+# which are what a fix round is FOR. The head-bound re-review signs its comment,
+# so the newest one carrying that signature is the brief; anything else and we
+# say so rather than sending an agent off to fix findings it was never given.
+#
+# A REVIEW-LANE PARK READS THE REVIEW, NOT THE COMMENTS (BH-872). That verdict
+# is posted as a REVIEW (a comment-state review since BH-872's workstream A), so
+# the head-bound comment grep below would never find it. Same read as
+# br_from_reviews, and the head is passed in by the caller that already has it
+# rather than bought a second time.
+#
+# A LEAD'S REVIEW LEADS EVERY BRIEF (BH-2200). A standing lead/human
+# CHANGES_REQUESTED on this head (br_lead_pick) is prepended, framed with
+# BR_LEAD_HDR, whatever the reason; the lane's own findings follow it.
+#
+#   rc 0   the comments were read: the newest signed body, or empty when there
+#          genuinely is none. An empty LIST is a real "no findings".
+#   rc 75  the comments could not be read, or (BH-1992) the verdict-trust set
+#          that decides whose comment is a brief is missing. THE CALLER MUST NOT TREAT THAT AS AN
+#          EMPTY BRIEF (#783): with no findings, no conflict and no job log the
+#          fix round drops straight to REBUILD FRESH, which closes the PR — so an
+#          unreadable comments list would close a PR for being unreadable.
+#          The review-verdict branch keeps BH-872's rc 0 because its terminal is
+#          br_fix_terminal's ESCALATE, never a rebuild-fresh that closes the PR.
+br_findings() {
+  local url="${1:--}" reason="${2:-}" head="${3:-}" slug num f rc b64 authors rows lrc lead="" rest="" use_lead=0
+  slug=$(br_slug_of_url "$url") || return 0
+  num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 0
+  # A copy of this function lifted WITHOUT its BH-2200 helpers (a fixture that
+  # extracts br_findings by name) answers exactly as it did before them. In the
+  # lane itself they are defined in this same file, so the lead is always read.
+  command -v br_review_rows >/dev/null 2>&1 && command -v br_lead_pick >/dev/null 2>&1 \
+    && command -v br_findings_join >/dev/null 2>&1 && use_lead=1
+  if [ "$use_lead" = 1 ] || [ "$reason" = review-changes-requested ]; then
+    if [ -z "$head" ]; then
+      head=$(gh api "repos/$slug/pulls/$num" --jq '.head.sha' 2>/dev/null) || head=""
+    fi
+    [ "$head" = null ] && head=""
+  fi
+  if [ "$use_lead" = 0 ]; then
+    if [ "$reason" = review-changes-requested ]; then
+      [ -n "$head" ] || return 0
+      b64=$(br_review_newest "$slug" "$num" "$head") || return 0
+      printf '%s' "$b64" | base64 -d 2>/dev/null
+      return 0
+    fi
+  # THE LEAD'S FINDINGS, FOR EVERY REASON (BH-2200). A lead/human
+  # CHANGES_REQUESTED standing on this head leads the brief, framed with
+  # BR_LEAD_HDR. One reviews read, shared with the review-verdict branch below.
+  # A read that failed is rc 75 on a park that is not the review lane's (the
+  # caller retries, nothing spent); the review branch keeps its BH-872 rc 0.
+  elif [ -n "$head" ]; then
+    rc=0; rows=$(br_review_rows "$slug" "$num") || rc=$?
+    if [ "$rc" != 0 ]; then
+      [ "$reason" = review-changes-requested ] && return 0
+      say "$url: the posted reviews are UNVERIFIABLE (the reviews list would not read) — no brief read this tick"
+      return 75
+    fi
+    lrc=0; b64=$(br_lead_pick "$slug" "$head" "$rows") || lrc=$?
+    case "$lrc" in
+      0) lead=$(printf '%s' "$b64" | base64 -d 2>/dev/null) ;;
+      2) say "$url: the lead review's standing is UNVERIFIABLE (a permission or compare read failed) — no brief read this tick"
+         return 75 ;;
+    esac
+    if [ "$reason" = review-changes-requested ]; then
+      b64=$(br_review_harness_pick "$head" "$rows") && rest=$(printf '%s' "$b64" | base64 -d 2>/dev/null)
+      br_findings_join "$lead" "$rest"
+      return 0
+    fi
+  elif [ "$reason" = review-changes-requested ]; then
+    return 0
+  else
+    say "$url: the PR head would not read — the lead's findings cannot be checked, no brief read this tick"
+    return 75
+  fi
+  # ONLY A VERDICT AUTHOR'S COMMENT IS A BRIEF (BH-1992). Anybody who can
+  # comment on the PR can write "Head-bound", and the newest such comment used
+  # to become the fix round's instructions. The trust set is bin/lib/gh-pr-list.sh's
+  # HARNESS_VERDICT_AUTHORS; a box without it cannot tell a finding from an
+  # injection, so it reads as unreadable (rc 75, nothing spent), never unfiltered.
+  if ! command -v harness_verdict_authors_json >/dev/null 2>&1 \
+     || ! authors=$(harness_verdict_authors_json 2>/dev/null) \
+     || ! jq -e 'type == "array" and length > 0' >/dev/null 2>&1 <<<"$authors"; then
+    say "$url: the posted findings are UNVERIFIABLE — the verdict-trust set (bin/lib/gh-pr-list.sh) is unavailable on this box, so no comment can be trusted as a brief this tick"
+    return 75
+  fi
+  # A REVIEW-BLOCK PARK READS ITS OWN BLOCK FIRST (BH-9260): the conductor
+  # parked the row on one machine review comment, by id, and that comment is
+  # the brief (bin/lib/mc/review-block-park.sh). 75 spends no rung; 1 (not that
+  # park, gone, untrusted) reads the usual head-bound comment below.
+  if command -v mc_rbp_brief >/dev/null 2>&1; then
+    rc=0; rest=$(mc_rbp_brief "$slug" "$num" "$head") || rc=$?
+    case "$rc" in
+      0)  if [ "$use_lead" = 1 ]; then br_findings_join "$lead" "$rest"; else printf '%s\n' "$rest"; fi
+          return 0 ;;
+      75) say "$url: the review BLOCK this park names is UNVERIFIABLE (its comment would not read) — no brief read this tick"
+          return 75 ;;
+    esac
+    rest=""
+  fi
+  f=$(mktemp) || return 75
+  gh_rest GET "repos/$slug/issues/$num/comments" -F per_page=100 > "$f" 2>/dev/null; rc=$?
+  case "$rc" in
+    0)  rest=$(jq -r --argjson a "$authors" '[.[]? | select((.user.login // "") as $u | any($a[]; . == $u))
+          | select((.body // "") | test("[Hh]ead-bound"))] | last | .body // empty' "$f" 2>/dev/null) ;;
+    44) rc=0 ;;   # no such PR: absent, which is genuinely no findings
+    *)  rc=75
+        say "$url: the posted findings are UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — no brief read this tick" ;;
+  esac
+  rm -f "$f"
+  if [ "$rc" = 0 ]; then
+    if [ "$use_lead" = 1 ]; then br_findings_join "$lead" "$rest"
+    elif [ -n "$rest" ]; then printf '%s\n' "$rest"; fi
+  fi
+  return "$rc"
+}
+
+# br_findings_join <lead> <rest> — the lead block first, the lane's findings
+# after it, one blank line between; either may be empty.
+br_findings_join() {
+  if [ -n "${1:-}" ] && [ -n "${2:-}" ]; then printf '%s\n\n%s\n' "$1" "$2"
+  elif [ -n "${1:-}" ]; then printf '%s\n' "$1"
+  elif [ -n "${2:-}" ]; then printf '%s\n' "$2"
+  fi
+}
+
+# br_fix_terminal <project> <rkey> <reason> <pr-url> <record> <ticket-key>
+#   WHAT HAPPENS WHEN THE FIX ROUND IS NOT THE ANSWER (BH-872). Every exit
+#   inside br_fix_round that used to call br_rebuild_fresh calls this instead,
+#   and for every reason except the review verdict it IS br_rebuild_fresh —
+#   byte for byte, same arguments, same rung.
+#
+#   A review verdict is the exception because rung 3 is the wrong shape for it:
+#   closing the PR and rebuilding the TICKET answers "this branch cannot land"
+#   and not "the reviewer wants three lines changed", and a hand-made harness PR
+#   may have no ticket to rebuild at all. So its terminal is br_abandon
+#   (BH-4149): the PR is closed with what was tried, one ABANDONED outcome is
+#   recorded on the cap key, and the ticket is re-filed through the board. It
+#   used to be an ESCALATED park that waited for a person to push, and nothing
+#   in this harness waits on a person. A refused close returns 75 with nothing
+#   recorded, and the next tick comes back here through the cap check or the
+#   frozen-head gate in br_fix_round. A lead/human clearance standing on the
+#   PR's head is asked first (br_review_cleared): that PR is the conductor's to
+#   merge on the lead's verdict, so it is not closed.
+br_fix_terminal() {
+  if br_is_external "$1" "$(br_cap_key "$1" "$2" "${6:--}")" "${3:-}"; then
+    command -v br_xpr_terminal >/dev/null 2>&1 && { br_xpr_terminal "$@"; return $?; }
+    br_xpr_parked "$1/$2 [${3:-}]: external PR — never closed or rebuilt; left for the author"; return 3
+  fi
+  case "${3:-}" in
+    review-changes-requested)
+      br_review_cleared "$1" "$2" "$3" "$4" && return 0
+      # BH-7123 wave B: at the cap, findings none of which is on the
+      # ALWAYS-BLOCK floor merge with notes (br_cap_notes, rc 0 = handled this
+      # tick); a standing floor line keeps today's abandon.
+      br_cap_notes "$1" "$2" "$3" "$4" "$5" "${6:--}" && return 0
+      command -v brlad_review_replan >/dev/null 2>&1 && brlad_review_replan "$1" "$2" "$3" "$4" "$5" "${6:--}" && return 0   # BH-9437: one re-plan before the abandon
+      br_abandon "$1" "$(br_cap_key "$1" "$2" "${6:--}")" "$3" "$4" "$5" \
+        "the review findings outlasted the harness fix round(s) on this branch" "${6:--}" || true ;;
+    *) br_rebuild_fresh "$@" ;;
+  esac
+}
+
+
+
+# br_review_cleared <project> <rkey> <reason> <pr-url>
+#   rc 0 the review terminal must NOT close this PR this tick (one line says
+#   why): a lead/human MERGE or MERGE-WITH-NOTES stands on its current head, so
+#   the conductor merges it on that verdict, or the head or the verdicts table
+#   could not be read and nothing is closed on what nobody saw (retried next
+#   tick). rc 1 nothing clears it, or this box has no verdict reader: close.
+br_review_cleared() {
+  local p="$1" rkey="$2" reason="$3" url="$4" slug num cur line rc
+  command -v vd_standing >/dev/null 2>&1 || return 1
+  [ -n "$url" ] && [ "$url" != "-" ] || return 1
+  slug=$(br_slug_of_url "$url") || return 1
+  num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 1
+  cur=$(br_pr_field "$url" '.head.sha' "pr head"); rc=$?
+  if [ "$rc" != 0 ]; then
+    say "$p/$rkey [$reason]: the PR's head could not be read (rc $rc) — nothing closed on a head nobody saw, retried next tick"
+    return 0
+  fi
+  cur=$(printf '%s' "$cur" | tr 'A-F' 'a-f')
+  line=$(vd_standing "$slug" "$num" "$cur"); rc=$?
+  case "$rc" in
+    0) case "$(cut -f1 <<<"$line")" in
+         MERGE|MERGE-WITH-NOTES)
+           say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") $(cut -f1 <<<"$line") stands on ${cur:0:12} — the lead cleared this head, so nothing is closed; the conductor merges on that verdict"
+           return 0 ;;
+       esac
+       return 1 ;;
+    1) return 1 ;;
+    *) say "$p/$rkey [$reason]: the verdicts table could not be read for ${cur:0:12} — nothing closed while a lead clearance may stand there, retried next tick"
+       return 0 ;;
+  esac
+}
+
+# br_is_external <project> <cap-key> <reason> — rc 0 when this row is an
+#   outsider's PR (BH-4664): an external-* reason, a gate that passed in this
+#   process, or a record the external module stamped. br_set_field stores the
+#   stamp as the string "true", so both spellings are read.
+br_is_external() {
+  case "${3:-}" in external-*) return 0 ;; esac
+  [ "${BR_XPR_ACTIVE-}" = 1 ] && return 0
+  br_load "$1" "$2" | jq -e '(.external // "" | tostring) == "true"' >/dev/null 2>&1
+}
+
+# br_xpr_parked <log line> — an outsider's PR was left for its author: nothing
+#   closed, recorded or bought. Logs the line and sets BR_XPR_PARKED, so br_one
+#   answers rc 3 (no PER_TICK slot) whatever rc the terminal's caller returns.
+br_xpr_parked() { BR_XPR_PARKED=1; say "$1"; }
+
+# br_fix_terminal_word <reason> — what the log line above each terminal exit
+# must SAY is about to happen. D13: the sentence "REBUILD FRESH instead" is a
+# lie on a park that abandons instead.
+br_fix_terminal_word() {
+  [ "${BR_XPR_ACTIVE-}" = 1 ] && { printf 'PARKED for the author instead'; return 0; }
+  case "${1:-}" in
+    external-*)               printf 'PARKED for the author instead' ;;
+    # BH-7123 wave B: the review terminal decides between the two inside
+    # br_fix_terminal (br_cap_notes), so the line names both, never one.
+    review-changes-requested) printf 'merged with notes (no ALWAYS-BLOCK finding) or ABANDONED instead' ;;
+    *)                        printf 'REBUILD FRESH instead' ;;
+  esac
+}
+
+# br_xpr_wait_line <p> <rkey> <reason> <n> <cap> — on an external round that
+#   ended without a push (BH-4668), while rounds remain, say what happens next:
+#   nothing is closed and the next round is for the author's next head. At the
+#   cap the terminal word above ("PARKED for the author") says it alone (D13).
+br_xpr_wait_line() {
+  [ "${BR_XPR_ACTIVE-}" = 1 ] && [ "$(($4 + 1))" -lt "$5" ] || return 0
+  say "$1/$2 [$3]: external PR — nothing closed; the next round waits for the next head"
+}
+
+# br_fix_remote <project> <rkey> <reason> <url> <record> <tkey> <cap-key> <hotfix>
+#   THE HUB'S FIX ROUND, QUEUED FOR THE BOX THAT OWNS THE PROJECT (BH-594,
+#   BH-2674). The hub runs no agent build work (docs/HUB-THINNING-PLAN.md), and
+#   since BH-393 its agent-call refuses the execute stage outright — so a fix
+#   round the hub ran itself was a refusal. It writes ONE fix_round_jobs row
+#   (bin/lib/fix-round-queue.sh) addressed to the owning box, carrying the six
+#   --fix-here args and the hub's record. That box's bin/fix-round-claim.sh
+#   claims the row, runs `blocked-resolver.sh --fix-here` there and finishes
+#   the row with the round's FIX_RESULT and FIX_RECORD. A later tick's in-flight
+#   gate in br_one reads the row and, once it is done, hands it to br_fix_adopt.
+#   The hub keeps no pid row, temp file or lock for the round, so a hub restart
+#   loses nothing that describes it.
+#
+#   THE HUB STAYS THE ONE WRITER OF THE RECORD: the box works on the copy in the
+#   row, and only br_fix_adopt writes what comes back.
+#
+#   fix_round_enqueue's answer decides the one line this writes. None spends:
+#     rc 0            queued: one resolver_rung event naming the box
+#     rc 0 duplicate  a round for this park is already open: said, no event
+#     rc 1            an outage, a 404, a 413 or no client: NOT queued, and the
+#                     park is re-offered next tick (D9: never read as queued)
+br_fix_remote() {
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6" ck="$7" hot="${8:-0}"
+  local box out rc=0 id st what rung; br_hop_labels
+  command -v brnn_gate >/dev/null 2>&1 && brnn_gate "$p" "$ck" "$rkey" "$reason" "$url" && return 0 || command -v brnb_gate >/dev/null 2>&1 && brnb_gate "$p" "$ck" "$rkey" "$reason" "$url" && return 0   # parked after nothing-new rounds (bh-10248-nothing-new-park), or no round on a nothing-to-brief or green-eject head (bh-11380-nobrief-bound)
+  box=$("$H/bin/box-for.sh" "$p" 2>/dev/null)
+  if [ -z "$box" ] || is_hub_box "$box"; then
+    br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "no non-hub box owns $p in fleet.conf (box-for.sh answered '${box:--}') — the hub runs no agent build work" fix-round "$p owned by a non-hub box in fleet.conf that runs bin/fix-round-claim.sh and a bin/ with blocked-resolver.sh --fix-here"
+    return 0
+  fi
+  if ! command -v fix_round_enqueue >/dev/null 2>&1; then
+    say "$p/$rkey [$reason]: fix round NOT queued — bin/lib/fix-round-queue.sh is not on this box, nothing spent, re-offered next tick"
+    # Harmless (nothing spent) but, with the ssh hop gone, it is the ONLY fix
+    # round path: without a page every fix round of the project waits unseen.
+    # One id per project, so alert-state sends it once.
+    "$H/bin/lane-alert.sh" --id "fix-round-queue-missing-$p" blocked-resolver \
+      "$p: fix rounds are not being queued — bin/lib/fix-round-queue.sh is not on the hub; every fix round for $p waits until it is synced" \
+      >/dev/null 2>&1 || true
+    return 0
+  fi
+  [ "$hot" = 1 ] || hot=0
+  out=$(fix_round_enqueue "$p" "$ck" "$box" "$hot" "$(br_hop_record "$p" "$ck")" "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" 2>>"$LOG") || rc=$?
+  if [ "$rc" != 0 ]; then
+    say "$p/$rkey [$reason]: fix round NOT queued — jobs DB unreachable, re-offered next tick"
+    return 0
+  fi
+  id=$(printf '%s' "$out" | jq -r '.id // "?"' 2>/dev/null)
+  if [ "$(printf '%s' "$out" | jq -r '.duplicate // false' 2>/dev/null)" = true ]; then
+    st=$(printf '%s' "$out" | jq -r '.status // "open"' 2>/dev/null)
+    say "$p/$rkey [$reason]: a fix round is already in flight on $box (row $id, $st) — not queued again"
+    return 0
+  fi
+  br_event resolver_rung "$p" "$ck" "$reason" "$rung queued for $box" && command -v brnb_note >/dev/null 2>&1 && brnb_note "$p" "$ck" "$rkey" "$reason" "$url" "$rung"   # one alert at N queues with no new attempt (bh-11380-nobrief-bound)
+  say "$p/$rkey [$reason]: $what queued for $box as row $id — its bin/fix-round-claim.sh runs it, and a later tick adopts the result"
+  return 0
+}
+

@@ -25,6 +25,7 @@ br_rebuild_retry() {
   fi
   br_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
   br_board_done_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
+  command -v bopg_open_pr_gate >/dev/null 2>&1 && ! bopg_open_pr_gate "$p" "$rkey" "$reason" "$url" "$tkey" && return 0   # BH-10730: an open PR for the key, from any harness
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" rebuilds); k=$(br_num "$st" enqueue_failures)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" rebuild rebuilds)
   cap=$(br_jobs_count "$st")

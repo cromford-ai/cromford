@@ -1,0 +1,10 @@
+{
+  "env": "MC_QUEUE_RETURN_WINDOW_H",
+  "read_in": "bin/merge-conductor.d/bh-10201-queue-return.sh",
+  "type": "int",
+  "default": 24,
+  "min": 1,
+  "max": 168,
+  "unit": "hours",
+  "note": "BH-10382: the rolling window for MC_QUEUE_RETURN_DAY_MAX. A leave older than this is pruned from the queue_return row's leaves list on the next write, and a gave-up-day alert older than this no longer stops a new one. Settings row: lane.merge-conductor.mc_queue_return_window_h."
+}

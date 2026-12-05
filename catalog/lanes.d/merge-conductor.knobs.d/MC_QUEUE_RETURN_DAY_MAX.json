@@ -1,0 +1,10 @@
+{
+  "env": "MC_QUEUE_RETURN_DAY_MAX",
+  "read_in": "bin/merge-conductor.d/bh-10201-queue-return.sh",
+  "type": "int",
+  "default": 9,
+  "min": 0,
+  "max": 200,
+  "zero_means": "off",
+  "note": "BH-10382: how many owed leaves of the merge queue one PR may have across all its heads inside MC_QUEUE_RETURN_WINDOW_H hours before the queue_return row goes gave-up and ONE critical alert lists every leave in the window. 0 = no window rule. Settings row: lane.merge-conductor.mc_queue_return_day_max."
+}

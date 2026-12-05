@@ -29,7 +29,6 @@ bin/gh-ledger-report.sh
 bin/hotfix-after-deploy.sh
 bin/hotfix-migrate.sh
 bin/hotfix-seen.sh
-bin/hotspot-split-ticket.sh
 bin/hub-probe.sh
 bin/issue-state-ledger.sh
 bin/launch-fastpath.sh
@@ -87,7 +86,6 @@ bin/lib/perf-ticket.sh
 bin/lib/plan-blocked.sh
 bin/lib/plan-thread.sh
 bin/lib/pool-push-rejected.sh
-bin/lib/post-merge-verify.sh
 bin/lib/pr-dep-gate.sh
 bin/lib/pr-owner/stale.sh
 bin/lib/pr-owner/superseded.sh
@@ -150,7 +148,6 @@ bin/collaborator-5-watch.sh
 bin/needs-human-hold.sh
 bin/nightly-ticket.sh
 bin/orphan-reconcile.sh
-bin/outcome-check.sh
 bin/pipeline-health.sh
 bin/plan-sibling.sh
 bin/planned-files-cheap.sh

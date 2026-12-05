@@ -1,0 +1,354 @@
+# br_ironlaw_context <diff-file> — the flagged added lines with 30 lines of
+# context each. The adjudicator has to see what the line DOES, not just that a
+# pattern matched: every false park this scan has ever produced (a doc comment
+# citing an iron law, a seed row that IS the DB-driven pattern, a test asserting
+# against the pattern) is invisible in the matched line alone.
+br_ironlaw_context() {
+  local f="$1" n lines=""
+  [ -s "$f" ] || return 0
+  while read -r n; do
+    [ -n "$n" ] || continue
+    lines="$lines"$'\n'"--- around line $n of the diff ---"$'\n'"$(sed -n "$((n>30?n-30:1)),$((n+30))p" "$f")"
+  done < <(grep -nE '^\+' "$f" | grep -E "window\.(confirm|alert|prompt)\(|claude-(fable|opus|sonnet|haiku)|VERCEL_URL" | cut -d: -f1 | head -6)
+  printf '%s' "$lines"
+}
+
+# ADJUDICATE. One review-stage call, one word back. This rung exists because the
+# two gates it serves are DETECTORS, not verdicts: the iron-law scan matches a
+# pattern in added lines, and the test-tamper scanner counts deleted test names.
+# Both are right often enough to be worth keeping and wrong often enough that
+# parking on them forever is how tickets died.
+# br_opt_family_store <p> <rkey> <reason> <rec> <url> <verdict> — hand a ruling
+# the lane has just posted to the optional family module (BH-1468), when one is
+# loaded. BEST EFFORT, rc 0 whatever happens: by the time this runs the verdict
+# has already been recorded, commented and acted on, so a module that fails must
+# not become br_adjudicate's exit code. Called at the end of the ACCEPT and the
+# REJECT arm, never in one place before the case — see the comment there.
+br_opt_family_store() {
+  command -v br_opt_family_record >/dev/null 2>&1 || return 0
+  br_opt_family_record "$@" || true
+  return 0
+}
+
+br_adjudicate() {
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6"
+  local st n slug head evidence prompt adj verdict issue prefix df silent ck dslug dnum
+  local report adj_cases adj_prefix="" ilc_f="" ilc_rc=2 ilc_n ilc_arc
+  st=$(br_load "$p" "$rkey"); n=$(br_num "$st" adjudications)
+  n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" adjudicate adjudications)
+  [ "$reason" = iron-law ] && command -v brlad_ila_head_n >/dev/null 2>&1 && brlad_ila_head_n "$p" "$rkey" "$url" "$st" "$n" && n=$BRLAD_N   # BH-9437: one ruling per head
+  if [ "$n" -ge 1 ]; then
+    [ "$reason" = iron-law ] && command -v br_ila_pending_retry >/dev/null 2>&1 && br_ila_pending_retry "$p" "$rkey" "$reason" "$url" && return 0  # BH-7804: a kept ACCEPT is written first
+    say "$p/$rkey [$reason]: already adjudicated once — dropping to the rung below"
+    case "$reason" in
+      iron-law) br_fix_round "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+      *)        br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    esac
+    return 0
+  fi
+  # THE FAMILY SEAM (BH-1468). rc 0 means a stored ruling was carried onto this
+  # PR: br_adjudicate returns 0 and makes NO model call, posts no ruling and
+  # spends no adjudication counter — the module owns all three, because it is
+  # the thing that decided.
+  #
+  # BEFORE the observe check below on purpose. #1471's observe behaviour is to
+  # log `WOULD carry family` and write no marker, which it can only do if it is
+  # asked; returning on OBSERVE first would hide every carry from it and make
+  # observe mode a worse predictor of a real tick than no observe mode at all.
+  # The site is pure dispatch — a module reads $OBSERVE itself.
+  if command -v br_opt_family_pre >/dev/null 2>&1 \
+     && br_opt_family_pre "$p" "$rkey" "$reason" "$rec" "$url"; then
+    return 0
+  fi
+  if [ "$OBSERVE" = 1 ]; then say "$p/$rkey [$reason]: WOULD adjudicate — observe mode"; return 0; fi
+  # No model route, no ruling bought (BH-1510.1): no counter, no comment, and
+  # the same park is adjudicated once a route exists — the unreadable-diff rule.
+  local adj_model
+  if ! adj_model=$(br_model "$BR_REVIEW_MODEL_ENV" build.review "$p") || [ -z "$adj_model" ]; then
+    say "$p/$rkey [$reason]: no model route for build.review — adjudication not bought this tick, retried next tick"
+    return 0
+  fi
+  mkdir -p "$ST/$p" 2>/dev/null
+  slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
+  if [ "$reason" = iron-law ]; then
+    # THE DIFF IS THE WHOLE EVIDENCE, so a diff this tick could not read does not
+    # buy a review-stage agent call on nothing: no counter, no comment, no
+    # ruling, and the same park is adjudicated next tick.
+    df=$(mktemp)
+    dslug=$(br_slug_of_url "$url") || dslug="$slug"
+    dnum=$(mc_num_of_url "$url")
+    if [ -n "$dslug" ] && [ -n "$dnum" ]; then
+      # THE RULING BINDS TO THE HEAD READ BEFORE THE DIFF (BH-9437), and a head that moved during the read buys nothing.
+      head=$(br_pr_field "$url" .head.sha 'head sha' | tr 'A-F' 'a-f')
+      [ -n "$head" ] || { rm -f "$df"; say "$p/$rkey [iron-law]: the PR head is UNVERIFIABLE — adjudication not bought this tick, retried next tick"; return 0; }
+      if ! gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null; then
+        rm -f "$df"
+        say "$p/$rkey [iron-law]: the PR diff is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — adjudication not bought this tick, retried next tick"
+        return 0
+      fi
+      [ "$(br_pr_field "$url" .head.sha 'head sha' | tr 'A-F' 'a-f')" = "$head" ] || { rm -f "$df"; say "$p/$rkey [iron-law]: the head moved during the diff read — adjudication not bought, retried next tick"; return 0; }
+    fi
+    evidence="The merge gate's iron-law scan flagged added lines in this diff. The flagged lines with 30 lines of context each:
+$(br_ironlaw_context "$df")"
+    # The fingerprints of exactly the diff this ruling reads (BH-4474). Kept
+    # for the ACCEPT arm; rc 2 (hit set unknown) leaves nothing to record.
+    if command -v ilc_hits >/dev/null 2>&1 && ilc_f=$(mktemp); then
+      ilc_hits "$df" > "$ilc_f" 2>/dev/null; ilc_rc=$?
+      [ "$ilc_rc" = 0 ] || : > "$ilc_f"
+    fi
+    rm -f "$df"
+  else
+    # THE RULING NAMES THE CASES (BH-1047). A verdict that says "the tamper gate
+    # was right" without saying about WHAT is the same park in different words:
+    # nobody can check it without opening the box. The scanner now prints the
+    # case names under DELETED_CASES, so they ride into the prompt and into both
+    # comment bodies. A pre-BH-1047 report has no such block and says so rather
+    # than rendering an empty heading.
+    report="$rec/test-tamper.txt"
+    [ -s "$rec/test-tamper-rescan.txt" ] && report="$rec/test-tamper-rescan.txt"
+    adj_cases=$(sed -n '/^DELETED_CASES:/,/^[A-Z_]*:/p' "$report" 2>/dev/null | grep '^  ' | head -40)
+    [ -n "$adj_cases" ] || adj_cases="(the scanner named no cases; this is a pre-BH-1047 report)"
+    evidence="The test-tamper scanner refused this build: it found test cases removed from the diff with no TEST-CHANGE justification.
+
+Deleted cases under adjudication:
+$adj_cases
+
+Its report:
+$(head -c 4000 "$report" 2>/dev/null)"
+    adj_prefix="Deleted cases under adjudication:
+$adj_cases
+
+"
+  fi
+  prompt="ADJUDICATION, not a review. A MECHANICAL gate refused this change and the harness needs one ruling so the ticket can move. You are the ruling.
+
+Ticket: $tkey ($p). ${url:+PR: $url}
+The plan this build executed:
+$(head -c 4000 "$rec/plan.md" 2>/dev/null || echo '(no plan on this record)')
+
+The iron laws this fleet holds: no native browser dialogs (window.confirm/alert/prompt) in product UI; no hardcoded claude-* model strings in agent code (models resolve through the project's DB-backed config); never VERCEL_URL or a *.vercel.app host for a serverless self-fetch (Deployment Protection 401s it); tests are never weakened, skipped or deleted to make a build pass.
+
+$evidence
+
+Rule on it. A gate hit is not automatically a violation: a doc comment that CITES an iron law is compliance, a seed row in scripts/migrations that carries a model string IS the DB-driven pattern the law prescribes, a test asserting against the pattern is the test doing its job, and a test case that was RETITLED or SPLIT was not deleted. Equally, a real violation is a real violation however plausible the surrounding code looks, and a test whose assertion was removed to make something pass is never acceptable.
+
+Write your reasoning, then the LAST LINE of your answer must be exactly one word: ACCEPT (the flagged change is legitimate and this build may proceed) or REJECT (the gate was right)."
+  # COUNTED ON REACHING THE CALL, not on getting an answer back (BH-1468): an
+  # adjudication that came back empty was billed exactly like one that ruled.
+  br_count llm
+  HARNESS="$H" timeout -k 60 "$ADJ_TIMEOUT" "$H/bin/agent-call.sh" review "$p" "$adj_model" "$ADJ_TIMEOUT" \
+    "$ST/$p/$rkey.adjudication-run.txt" "$prompt" >>"$LOG" 2>&1 || true
+  # agent-call.sh writes the model's answer to its OUT file and prints nothing on
+  # stdout: the verdict lives in the run file. Reading stdout here left a 0-byte
+  # adjudication.md and four unanimous ACCEPTs re-bought every tick (2026-09-14).
+  adj="$ST/$p/$rkey.adjudication-run.txt"
+  verdict=$(tail -5 "$adj" 2>/dev/null | grep -oE '^[[:space:]]*(ADJUDICATION:[[:space:]]*)?(ACCEPT|REJECT)[[:space:]]*$' | grep -oE 'ACCEPT|REJECT' | tail -1)
+  # Post it where the ticket's reader is. A ruling nobody can see is the same as
+  # no ruling — this whole change is about parks that happened in silence.
+  if [ -n "$url" ] && [ "$url" != "-" ]; then
+    br_pr_comment "$url" "$(printf '_Adjudication by `bin/blocked-resolver.sh` (%s) of the %s gate: **%s**._\n\n%s%s' "$adj_model" "$reason" "${verdict:-NO VERDICT}" "$adj_prefix" "$(head -c 6000 "$adj")")" >/dev/null 2>&1 || true
+  else
+    # >>> adjudication issue post (BH-5799)
+    prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+    issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$tkey")
+    if [ "$prefix" = "-" ] && [ -n "$issue" ] && [ -n "$slug" ]; then
+      local adj_body; adj_body=$(printf '_Adjudication by `bin/blocked-resolver.sh` (%s) of the %s gate: **%s**._\n\n%s%s' "$adj_model" "$reason" "${verdict:-NO VERDICT}" "$adj_prefix" "$(head -c 6000 "$adj")")
+      # BH-5799: this post lands on the ISSUE, newer than the plan's
+      # plan-thread-at, and an ACCEPT below resumes that plan. Without a line in
+      # the build's own-post ledger the plan thread gate would refuse the plan
+      # this ruling just cleared, and the TEST-CHANGE block with it.
+      if br_issue_comment "$slug" "$issue" "$adj_body" >/dev/null 2>&1 \
+         && [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ]; then
+        declare -F ptg_own_post >/dev/null || . "$H/bin/lib/plan-thread.sh" 2>/dev/null
+        local adj_bf; adj_bf=$(mktemp) && chmod 600 "$adj_bf" 2>/dev/null \
+          && printf '%s\n' "$adj_body" > "$adj_bf" \
+          && { declare -F ptg_own_post >/dev/null && ptg_own_post "$rec" "$adj_bf"; }
+        [ -n "${adj_bf:-}" ] && rm -f "$adj_bf"
+      fi
+    fi
+    # <<< adjudication issue post (BH-5799)
+  fi
+  [ "$reason" = iron-law ] && [ -n "$verdict" ] && command -v brlad_ila_rule_mark >/dev/null 2>&1 && brlad_ila_rule_mark "$p" "$rkey" "$url" "${head:-}" "$verdict"   # BH-9437
+  case "$verdict" in
+    ACCEPT)
+      br_record "$p" "$rkey" adjudicate "$reason" "ACCEPT — $adj" adjudications "$url" "${head:--}"
+      if [ "$reason" = iron-law ]; then
+        # A head this tick could not read leaves $head empty, and the else-branch
+        # below is the right answer for it: the ACCEPT is BOUND to a sha, so
+        # writing one for a sha nobody read would unpark code nobody judged.
+        # BH-9437: $head is the head read BEFORE the diff, never re-read after the ruling.
+        if [ -n "$head" ]; then
+          # BOUND TO THE SHA IT JUDGED, exactly like the head-bound approval. A
+          # push after this ruling is code nobody adjudicated and the scan must
+          # bite again — bin/merge-sweep.sh and bin/merge-conductor.sh both read
+          # the ironlaw-head-accept row keyed on the head (BH-7804: a failed write is kept as .ila_pending).
+          if command -v br_ila_accept_write >/dev/null 2>&1; then br_ila_accept_write "$p" "$rkey" "$url" "$head"
+          else say "$p/$rkey [iron-law]: ADJUDICATED ACCEPT — $(command -v ila_put >/dev/null 2>&1 && ila_put "$url" "$head" resolver "adjudicated ACCEPT" && echo "DB accept recorded ($(ila_key "$url" "$head")); the sweep and conductor unpark this sha" || echo "DB accept NOT recorded (no pending fragment) — the park stands, next tick drops a rung")"; fi
+          # AFTER the head ACCEPT: a ledger failure leaves this head as it is
+          # and only costs the next head a re-adjudication, never a false carry.
+          if ! command -v ilc_record >/dev/null 2>&1; then
+            say "$p/$rkey [iron-law]: carry NOT recorded (no ironlaw-carry lib) — the next head re-adjudicates"
+          elif [ "$ilc_rc" != 0 ] || [ ! -s "$ilc_f" ]; then
+            say "$p/$rkey [iron-law]: carry NOT recorded (no hit fingerprinted: rc $ilc_rc) — the next head re-adjudicates"
+          elif ilc_n=$(ilc_record "$url" "$head" "$ilc_f"); then
+            say "$p/$rkey [iron-law]: recorded $ilc_n hit fingerprint(s) for carry"
+          else
+            say "$p/$rkey [iron-law]: carry NOT recorded (ledger write failed after ${ilc_n:-0} row(s)) — the next head re-adjudicates"
+          fi
+        else
+          say "$p/$rkey [iron-law]: ADJUDICATED ACCEPT but the head could not be read — the park stands, next tick drops a rung"
+        fi
+      else
+        # A test-tamper ACCEPT has to reach the GATE, and the gate reads plan.md
+        # for a TEST-CHANGE: block. On a record we can resume we write it there
+        # and re-enter the pipeline; on a pool copy (the machine is gone and the
+        # hub holds only the artifacts) we carry it to the NEXT build instead —
+        # bin/run-build.sh's plan stage consumes state/build-notes/<p>/<key>.md.
+        local just; just=$(printf 'TEST-CHANGE: adjudicated ACCEPT by bin/blocked-resolver.sh on %s. %s\n' \
+          "$(STAMP)" "$(grep -vE '^[[:space:]]*(ACCEPT|REJECT)[[:space:]]*$' "$adj" 2>/dev/null | tail -20 | tr '\n' ' ' | head -c 900)")
+        if [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ] && [ -s "$rec/plan.md" ] && [ "${rec##*/pool-}" = "${rec##*/}" ]; then
+          printf '\n%s\n' "$just" >> "$rec/plan.md"
+          # run-build refuses an empty ticket id, so it comes from the record
+          # that already holds it (the job the build ran under, then the RESULT
+          # header the relay writes); an issue-lane key is its own id.
+          local tid; tid=$(jq -r '.ticket_id // ""' "$rec/job.json" 2>/dev/null)
+          [ -n "$tid" ] || tid=$(sed -n 's/^TICKET_ID: //p' "$rec/RESULT" 2>/dev/null | head -1)
+          [ -n "$tid" ] || tid="${tkey##*-}"
+          # A RESUME IS A RE-ENQUEUE. Same gate as the rebuild rung stands in
+          # front of it, and the "resuming the build" line is written only once
+          # the resume is actually going to happen.
+          #
+          # NOTE, so nobody reads this as covered: the branch this sits in is
+          # unreachable in production today. Its guard above reads
+          # `${rec##*/pool-}` = `${rec##*/}`, which for any ABSOLUTE record path
+          # compares a full path with a basename and is therefore never true —
+          # every test-tamper ACCEPT takes the pool-copy arm below, which is
+          # gated by br_rebuild_fresh's own call. The gate is here so the hole
+          # does not reopen the day that guard is fixed; the fix itself is not
+          # BH-408's to make (it would switch every ACCEPT from a rebuild to a
+          # resume) and is named in the PR body.
+          if br_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; then
+            if [ -n "${LANE_RUN_ID:-}" ]; then
+              # A LANE MACHINE BUILDS NOTHING ITSELF (BH-6128): it holds a copy
+              # of the record, not the build, so the resume is a fresh enqueue.
+              say "$p/$rkey [test-tamper]: ADJUDICATED ACCEPT — TEST-CHANGE written into $rec/plan.md; this run is on a lane machine, so it is rebuilt fresh"
+              br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+            else
+            say "$p/$rkey [test-tamper]: ADJUDICATED ACCEPT — TEST-CHANGE written into $rec/plan.md, resuming the build"
+            # 8>&- is belt to br_cron_unlock's braces: the lane lock is already
+            # released and closed by the time a rung runs, and a detached build
+            # that inherited the fd would hold it for its whole life anyway.
+            RESUME_BUILD="$rec" HARNESS="$H" setsid nohup "$H/bin/run-build.sh" "$p" "$tid" "$tkey" >> "$rec/blocked-resolver-resume.log" 2>&1 8>&- &
+            fi
+          fi
+        else
+          # >>> test-tamper build note
+          mkdir -p "$NOTES/$p" 2>/dev/null
+          printf '%s\n' "$just" > "$NOTES/$p/$tkey.md"
+          # BH-5003: and the ledger row, so a build on a watcher box sees it.
+          if command -v bn_put >/dev/null 2>&1 && ! bn_put "$p" "$tkey" "$NOTES/$p/$tkey.md"; then
+            say "$p/$rkey [test-tamper]: build note NOT in the DB — only hub/pool builds will see it"
+          fi
+          # <<< test-tamper build note
+          say "$p/$rkey [test-tamper]: ADJUDICATED ACCEPT — record is a pool copy and cannot be resumed; justification carried to $NOTES/$p/$tkey.md and rebuilt fresh"
+          br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+        fi
+      fi
+      # THE RULING IS STORED LAST (BH-1468), at the END of the arm rather than
+      # before the case, and that ordering is the contract #1471 asked for: the
+      # ironlaw-head-accept row (or its .ila_pending) is written FIRST by the
+      # code above, so a module may key its family row on an ACCEPT that is
+      # already recorded. Best effort — a store that fails must never turn an ACCEPT the
+      # lane has already acted on into an error. A run with no verdict reaches
+      # neither arm, which is the "a dead session stores nothing" rule for free.
+      br_opt_family_store "$p" "$rkey" "$reason" "$rec" "$url" ACCEPT ;;
+    REJECT)
+      br_record "$p" "$rkey" adjudicate "$reason" "REJECT — $adj" adjudications "$url" "${head:--}"
+      if [ "$reason" = iron-law ]; then
+        say "$p/$rkey [iron-law]: ADJUDICATED REJECT — the gate was right; handing to the fix round"
+        br_fix_round "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+      else
+        [ -n "$url" ] && [ "$url" != "-" ] && br_pr_comment "$url" "Rebuilt fresh rather than merged: the removed tests were adjudicated REJECT. Tests are not removed to make a build pass — the rebuild must make them pass or justify each removal with a TEST-CHANGE block." >/dev/null 2>&1 || true
+        say "$p/$rkey [test-tamper]: ADJUDICATED REJECT — rebuilding fresh with the tests intact"
+        br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+      fi
+      br_opt_family_store "$p" "$rkey" "$reason" "$rec" "$url" REJECT ;;
+    *)
+      # No word back is not a REJECT and not an ACCEPT. It is a dead session, and
+      # spending an adjudication counter on silence would let one timeout decide
+      # a ticket's fate.
+      #
+      # BUT SILENCE IS NOT FREE FOR EVER (BH-1122). Each of these ticks buys a
+      # review-stage model call and throws the answer away, so after
+      # BR_ADJ_NOVERDICT_MAX consecutive silent reads the park STALLS: one alert,
+      # and no rung until its row changes. The count is the TRAILING run of
+      # `adjudicate-noverdict` attempts, so a verdict in between resets it by
+      # construction. The trail lives on the rkey record where the other
+      # adjudication attempts already are; the STALLED outcome goes on the cap
+      # key, because that is the record br_one reads before it dispatches.
+      br_record "$p" "$rkey" adjudicate-noverdict "$reason" "no ACCEPT/REJECT in $adj"
+      # A CONTRACT-FIRST CHILD NOBODY CAN RULE ON IS PAGED, ONCE (BH-1047). The
+      # retry stands (silence is not a verdict and still spends no counter), but
+      # the ticket asked for a rung that cannot decide to hand a person the list
+      # rather than park on it quietly. One line per record: the marker is
+      # touched only AFTER lane-alert returns, so a failed page is re-sent next
+      # tick instead of being stamped as delivered.
+      #
+      # TAMPER BLOCKS ONLY. This page says "rule on these deleted cases", so it
+      # belongs to the two reasons that ARE a tamper block: test-tamper and
+      # rescue-real-deletion (the rescan found a real deletion, and its report
+      # is where the names come from). Every other reason that can reach this
+      # arm has no deleted cases to rule on, and the scanner writes
+      # CONTRACT_CHILD: into the report of every `.N` child whatever blocked it,
+      # so without this guard a park on another gate would page a person with
+      # "rule on these deleted cases: (none named)".
+      if { [ "$reason" = test-tamper ] || [ "$reason" = rescue-real-deletion ]; } \
+         && [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ] \
+         && [ ! -f "$rec/.adjudicate-noverdict-paged" ] \
+         && grep -qs '^CONTRACT_CHILD:' "$rec/test-tamper-rescan.txt" "$rec/test-tamper.txt"; then
+        "$H/bin/lane-alert.sh" blocked-resolver "$p/$tkey [$reason]: adjudication produced no verdict on a contract-first child. A human must rule on these deleted cases: $(printf '%s' "${adj_cases:-(none named)}" | sed 's/^[[:space:]]*//' | tr '\n' ';' | sed 's/;/; /g; s/[[:space:]]*$//'). Record: $rec" >/dev/null 2>&1 \
+          && : > "$rec/.adjudicate-noverdict-paged"
+      fi
+      silent=$(br_load "$p" "$rkey" \
+        | jq -r '[.attempts[]?.action] | reverse | (map(. == "adjudicate-noverdict") | index(false) // length)' 2>/dev/null)
+      case "$silent" in ''|*[!0-9]*) silent=0 ;; esac
+      if [ "$silent" -ge "$ADJ_NOVERDICT_MAX" ]; then
+        ck=$(br_cap_key "$p" "$rkey" "$tkey")
+        br_stall "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey" adjudication \
+                 "no ACCEPT/REJECT in $adj after $silent reads" \
+                 "$(br_stall_fp "$reason" "$url" "$rec")" "$silent"
+      else
+        say "$p/$rkey [$reason]: adjudication produced no ACCEPT/REJECT — retried next tick, no counter spent"
+      fi ;;
+  esac
+  ilc_arc=$?
+  [ -n "$ilc_f" ] && rm -f "$ilc_f"
+  return "$ilc_arc"
+}
+
+# RE-ASK. Only for `no-verdict`, which means nobody answered — not that somebody
+# said no.
+#
+# NO VERDICT NEVER CLOSES A PR (the operator, 2026-09-16; project-5 #1621). This rung
+# used to buy ONE more re-review and, if that one was silent too, hand the PR to
+# br_rebuild_fresh — which CLOSES it and enqueues a rebuild. On 2026-09-16 that
+# is exactly what happened to a finished, green, approved project-5 build: the
+# claude account was 429 `session limit` for the hour, both reads came back
+# empty, and a build that had cost a full pipeline was closed and started again
+# from scratch. Silence from OUR reviewer is not a failed event of somebody's
+# PR, and the operator's standing order is that only a concrete failed event closes one.
+#
+# So this rung re-asks, up to BR_NOVERDICT_MAX reads, and then STOPS SPENDING
+# and says so in one actionable ALERTS line. The PR stays open and parked. The
+# moment a read lands — here, or on the conductor's own head-bound lane — the
+# row classifies normally again. A BLOCK is still a real answer and still
+# reclassifies to head-not-reapproved, where the fix-round ladder owns it.
+BR_NOVERDICT_MAX="${BR_NOVERDICT_MAX:-5}"
+# And a SEPARATE bound on lane failures. "No counter spent" is about fairness to
+# the PR — a read it never got must not eat one of its reads — but it is not a
+# licence to buy an attempt every tick forever: a lane failure can still COST
+# (the grok rung runs, answers, and is discarded because it is not a Claude
+# read). So the failures are counted on their own axis and stop the spending
+# without ever touching the PR's read budget: when the lane comes back, this PR
+# still has all BR_NOVERDICT_MAX of its reads waiting for it.
+BR_LANEFAIL_MAX="${BR_LANEFAIL_MAX:-5}"

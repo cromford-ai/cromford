@@ -107,8 +107,11 @@ the same `bin/render-split.sh --write`. The builder rules
 `bin/render-split.sh --write`. The merge-conductor classifier lib
 `bin/lib/mc/classify.sh` (BH-10648) is the tenth: it is rendered from
 `config/mc-classify.d/` (`.txt` fragments cut at comment-block starts, mode 644
-because the lib is sourced) by the same `bin/render-split.sh --write`, so the
-one command renders all seven render-split rows.
+because the lib is sourced) by the same `bin/render-split.sh --write`. The
+blocked resolver `bin/blocked-resolver.sh` (BH-10227/BH-10255) is rendered from
+`config/blocked-resolver.d/` (`.txt` fragments cut at top-level boundaries, mode
+755) by the same `bin/render-split.sh --write`, so the one command renders all
+eight render-split rows.
 
 **`worker/jobs/schema.sql` is NOT in git** (BH-6005). It is composed from
 `worker/jobs/schema.d/NNNN-<name>.sql` by `bin/schema-build.sh` and is
@@ -156,6 +159,7 @@ column.
 | `catalog/state-paths.json` | `bin/state-paths-build.sh --compose` |  |
 | `.github/workflows/harness-ci.yml` | `bin/render-ci-workflow.sh --write` | committed |
 | `bin/lib/rb/plan.sh` | `bin/render-split.sh --write` | committed |
+| `bin/blocked-resolver.sh` | `bin/render-split.sh --write` | committed |
 | `bin/fly-pool.sh` | `bin/render-split.sh --write` | committed |
 | `bin/merge-conductor.sh` | `bin/render-split.sh --write` | committed |
 | `bin/pipeline-health.sh` | `bin/render-split.sh --write` | committed |

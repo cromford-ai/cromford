@@ -274,8 +274,8 @@ br_supersede_guard() {
     # BLOCK has been acted on and is the reason to rebuild, not to keep the PR.
     # Declining there parked the PR for ever behind a "decide it" page.
     line=$(vd_standing "$slug" "$num" "$cur"); rc=$?
-    if [ "$rc" = 0 ] && [ "$(cut -f1 <<<"$line")" = BLOCK ] && br_has_field_value "$st" noop_heads "$cur"; then
-      say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") BLOCK (row $(cut -f3 <<<"$line")) stands on ${cur:0:12}, and the fix round on that head answered none of its findings (fix-round-noop) — the BLOCK does not keep this PR"
+    if [ "$rc" = 0 ] && [ "$(cut -f1 <<<"$line")" = BLOCK ] && { br_has_field_value "$st" noop_heads "$cur" || { command -v brct_cap_spent_on >/dev/null 2>&1 && brct_cap_spent_on "$p" "$st" "$reason" "$cur"; }; }; then
+      say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") BLOCK (row $(cut -f3 <<<"$line")) stands on ${cur:0:12}, and this lane's fix rounds on that head already answered it (fix-round-noop, or the review fix cap is spent, BH-11149) — the BLOCK does not keep this PR"
       rc=1
     fi
     case "$rc" in

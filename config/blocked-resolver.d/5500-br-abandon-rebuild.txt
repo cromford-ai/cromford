@@ -1,0 +1,717 @@
+# ABANDON A REBUILD THAT ENDED ON A TICKET-LEVEL STOP (2026-09-16).
+#
+# DECOMPOSE_FAILED, PLAN_BLOCKED and a REVIEW_BLOCKED nobody rescued are not
+# facts about a branch or a machine — they are facts about the TICKET, and a
+# second rebuild of the same ticket against the same main ends the same way. So
+# this is the terminal, and it carries the one thing the old silence never did:
+# the ticket is told, once.
+br_abandon_rebuild() {
+  local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6"
+  local ck res oc art why
+  ck=$(br_cap_key "$p" "$rkey" "$tkey")
+  res=$(br_load "$p" "$ck" | jq -r '.rebuild_result // ""' 2>/dev/null)
+  case "$res" in
+    ''|-|null) res=$(head -1 "$rec/RESULT" 2>/dev/null) ;;
+  esac
+  oc="${res%% *}"; [ -n "$oc" ] || oc=UNKNOWN
+  art=$(br_rebuild_artifact "$res" "$oc")
+  if [ "$OBSERVE" = 1 ]; then
+    say "$p/$rkey [$reason]: WOULD abandon — the fresh rebuild ended $oc (${art:-no artifact named}) — observe mode"
+    return 0
+  fi
+  why="the fresh rebuild ended $oc (${art:-no artifact named}) — that is a ticket-level stop, another rebuild would end the same way"
+  # An abandon that did not happen must not tell the ticket it did: the comment
+  # is written once, ever, so sending it over a deferred terminal would leave the
+  # client told about a stop the harness then keeps retrying.
+  br_abandon "$p" "$ck" "$reason" "$url" "$rec" "$why" "$tkey" || return 0
+  # THE STATE IS WRITTEN BEFORE THE SEND, always. A comment that goes out over a
+  # record this lane never closed is a client told about a stop that then keeps
+  # being retried.
+  # BH-3971: a PLAN_BLOCKED stop is a QUESTION for the client, so the comment
+  # quotes it. No other outcome reads the plan.
+  local ex=""
+  [ "$oc" = PLAN_BLOCKED ] && ex=$(br_blocked_excerpt "$p" "$rec" "$art")
+  br_ticket_comment "$p" "$ck" "$tkey" "$oc" "$art" "$url" "$ex"
+}
+
+br_html_esc() { printf '%s' "${1:-}" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
+
+# br_blocked_excerpt <project> <rec> <art> — the top of a blocked plan, ready to
+# quote on a client ticket (BH-3971), or NOTHING.
+#   The plan is read from the first of: <rec>/plan.md, <art> when it is a path
+#   readable here, and the jobs ledger's copy (BH-531, job_transcripts source
+#   plan_md), which outlives the box that wrote it. A first line that is only
+#   the parked marker (BLOCKED, BLOCKED-NEEDS-CLARIFICATION, # **BLOCKED** …)
+#   is dropped; a line that merely contains the word is content. At most 40
+#   lines and 3000 bytes, cut on a line end.
+#   FAIL CLOSED: the text goes through bin/transcript-scrub.sh first, and a
+#   missing or failing scrub prints nothing, so an unscrubbed plan never
+#   reaches a client.
+br_blocked_excerpt() {
+  local p="$1" rec="$2" art="$3" src="" name job out
+  [ -x "$H/bin/transcript-scrub.sh" ] || return 0
+  if [ -n "$rec" ] && [ -s "$rec/plan.md" ]; then src=$(cat "$rec/plan.md" 2>/dev/null)
+  elif [ "${art#/}" != "$art" ] && [ -f "$art" ] && [ -s "$art" ]; then src=$(cat "$art" 2>/dev/null)
+  fi
+  if [ -z "$src" ] && command -v job_for_record >/dev/null 2>&1 \
+     && command -v job_transcript_get_source >/dev/null 2>&1; then
+    case "$art" in */*/plan.md) name=$(basename "$(dirname "$art")") ;; *) name=$(basename "${rec:-}") ;; esac
+    if [ -n "$name" ] && [ "$name" != . ] && [ "$name" != / ]; then
+      job=$(job_for_record "$p" "$name" 2>/dev/null) || job=""
+      [ -n "$job" ] && src=$(job_transcript_get_source "$job" plan_md 2>/dev/null)
+    fi
+  fi
+  [ -n "$src" ] || return 0
+  out=$(printf '%s\n' "$src" | "$H/bin/transcript-scrub.sh" 2>/dev/null) || return 0
+  out=$(printf '%s\n' "$out" \
+    | awk 'NR == 1 && /^[[:space:]]*([#*]+[[:space:]]*)*(PLAN[_ -])?BLOCKED([^_[:alnum:]][-A-Z_*:.[:space:]]*)?$/ { next }
+           !seen && /^[[:space:]]*$/ { next }
+           { seen = 1; print }' | head -40)
+  if [ "$(printf '%s' "$out" | LC_ALL=C wc -c)" -gt 3000 ]; then
+    out=$(printf '%s' "$out" | LC_ALL=C head -c 3000 | sed '$d')
+  fi
+  printf '%s' "$out"
+}
+
+# br_comment_refused <project> <cap-key> <ticket-key> <artifact> <what>
+#   THE POST DID NOT HAPPEN, AND IT IS NOT RETRIED. The marker is written before
+#   the send (a client ticket commented twice is the worse failure — the same
+#   rule bin/board-closeout.sh holds), so a refusal is said out loud instead: one
+#   log line and one lane alert naming the ticket and the artifact, so the fact
+#   survives in the two places somebody reads.
+br_comment_refused() {
+  local p="$1" ck="$2" tkey="$3" art="$4" what="$5"
+  say "$p/$ck: the rebuild close-out comment was REFUSED ($what) — not retried; the ABANDONED line in ALERTS.log carries the outcome"
+  "$H/bin/lane-alert.sh" blocked-resolver "$p/$tkey: the fresh rebuild was abandoned and the TICKET COULD NOT BE TOLD ($what). The outcome and the evidence are in logs/ALERTS.log and ${art:-the build record}; the ticket's own thread still shows the first build's comment." >/dev/null 2>&1 || true
+}
+
+# br_ticket_comment <project> <cap-key> <ticket-key> <OUTCOME> <artifact> <parked-url> [excerpt]
+#   ONE comment per ticket, ever, guarded by a marker written BEFORE the post.
+#   Routed exactly as the adjudication comment is: a GitHub-Issues lane (board
+#   prefix "-") gets an issue comment, a product board gets the same POST
+#   bin/board-closeout.sh makes.
+#   A PLAN_BLOCKED body never names the artifact path (a file on a build box the
+#   client cannot open, BH-3971): it quotes [excerpt] when there is one, and says
+#   plainly that the plan could not be read back when there is not.
+br_ticket_comment() {
+  local p="$1" ck="$2" tkey="$3" oc="$4" art="$5" url="$6" ex="${7:-}"
+  local marker prefix slug issue tid base token body sentence resp quote html
+  marker="$ST/$p/$ck.rebuild-commented"
+  mkdir -p "$(dirname "$marker")" 2>/dev/null
+  # The marker is a D1 `commented` row too (BH-2317): a wiped hub still knows.
+  # A bin/ without bin/lib/comment-mark.sh (127) answers from the file alone.
+  local mrc=0
+  cm_has "rebuild $p $ck" - "$marker" 2>/dev/null || mrc=$?
+  [ "$mrc" = 127 ] && { [ -e "$marker" ] && mrc=0; }
+  if [ "$mrc" = 0 ]; then
+    say "$p/$ck: this ticket has already been told about its rebuild — not posting a second comment"
+    return 0
+  fi
+  cm_put "rebuild $p $ck" - "$marker" 2>/dev/null || : > "$marker"
+  case "$oc" in
+    DECOMPOSE_FAILED) sentence="the planner could not break the work into pieces it could build" ;;
+    PLAN_BLOCKED)     sentence="the plan stopped on a question about what to build that the ticket does not answer" ;;
+    REVIEW_BLOCKED)   sentence="the review read the diff and refused it" ;;
+    *)                sentence="the build stopped there" ;;
+  esac
+  body="We rebuilt this ticket fresh after the first PR could not be landed, and the rebuild stopped at $oc: $sentence. The detail is in ${art:-the build record}. The parked PR ${url:--none} is closed and this ticket has no build in flight now."
+  if [ "$oc" = PLAN_BLOCKED ]; then
+    if [ -n "$ex" ]; then
+      body="We rebuilt this ticket fresh after the first PR could not be landed, and the rebuild stopped at $oc: $sentence. The parked PR ${url:--none} is closed and this ticket has no build in flight now."
+    else
+      body="We rebuilt this ticket fresh after the first PR could not be landed, and the rebuild stopped at $oc: $sentence. We could not read the plan back from the machine that wrote it, so the question is not quoted here. The parked PR ${url:--none} is closed and this ticket has no build in flight now."
+    fi
+  fi
+  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
+  if [ "$prefix" = "-" ]; then
+    issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$tkey")
+    if [ -z "$issue" ] || [ -z "$slug" ]; then
+      br_comment_refused "$p" "$ck" "$tkey" "$art" "no repo/issue number for the issues lane (repo='${slug:--}', key='$tkey')"
+      return 0
+    fi
+    if [ -n "$ex" ]; then
+      quote=$(printf '%s\n' "$ex" | sed -E 's/^/> /; s/^> $/>/')
+      body="$body
+
+The question the plan stopped on:
+
+$quote"
+    fi
+    if br_issue_comment "$slug" "$issue" "$body"; then
+      say "$p/$ck: told $slug#$issue that the rebuild ended $oc"
+    else
+      br_comment_refused "$p" "$ck" "$tkey" "$art" "the REST comment on $slug#$issue answered HTTP $GH_REST_STATUS"
+    fi
+    return 0
+  fi
+  base=$("$H/bin/fleet-conf.sh" "$p" prod 2>/dev/null); [ "$base" = "-" ] && base=""
+  token=$("$H/bin/internal-token-for.sh" "$p" 2>/dev/null) || token=""
+  tid=$(br_ticket_id "$p" "$tkey" "-") || tid=""
+  if [ -z "$base" ] || [ -z "$prefix" ] || [ -z "$token" ] || [ -z "$tid" ]; then
+    br_comment_refused "$p" "$ck" "$tkey" "$art" "the board is not configured for this post (prod='${base:--}', prefix='${prefix:--}', token=$([ -n "$token" ] && echo yes || echo no), ticket id='${tid:--}')"
+    return 0
+  fi
+  html="<p>$(br_html_esc "$body")</p>"
+  if [ -n "$ex" ]; then
+    html="$html<p>The question the plan stopped on:</p><blockquote><p>$(br_html_esc "$ex" | awk 'NR > 1 { printf "<br>" } { printf "%s", $0 }')</p></blockquote>"
+  fi
+  resp=$(curl -s -m 25 -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+              -H "User-Agent: curl/8" -X POST \
+              -d "$(jq -nc --arg b "$html" '{body:$b}')" \
+              "$base$prefix/tickets/$tid/comments" 2>/dev/null)
+  # A BOARD THAT ANSWERED WITH ANYTHING ELSE HAS NOT TAKEN THE COMMENT. Same
+  # check bin/board-closeout.sh makes, for the same reason: a 200 with an error
+  # body recorded as a delivered comment is how a client ends up never told.
+  if printf '%s' "$resp" | jq -e '(.comment // .id // .data) != null' >/dev/null 2>&1; then
+    say "$p/$ck: told the board (ticket $tid) that the rebuild ended $oc"
+  else
+    br_comment_refused "$p" "$ck" "$tkey" "$art" "the board refused the comment: $(printf '%.160s' "$resp")"
+  fi
+}
+
+# contested hold (BH-579): bin/lib/br/contested.sh
+
+# ---------------------------------------------------------------------------
+# The drain. ONE action per key per tick, under a PER-KEY lock.
+# ---------------------------------------------------------------------------
+br_one() {
+  local src="$1" p="$2" rkey="$3" reason="$4" url="$5" rec="$6" tkey="$7"
+  local action st slug ck ladder_action=""
+  local class="" held paths="" rowhead="" num="" pslug="" sizef rec_paths bought=0
+  # Set by br_hold_gate when it REFUSED a (re)start — held, or a read this box
+  # could not make. Read at the hand-off release below.
+  BR_HOLD_PARKED=0
+  # Set when a rebuild rung found a build of this ticket already running and
+  # held instead of starting another. Read after the dispatch, below.
+  BR_REBUILD_WAITING=0
+  BR_REBUILD_BOUGHT=0
+  BR_XPR_PARKED=0
+  action=$(br_action "$reason")
+  slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
+  [ -n "$slug" ] && br_use_token "$slug"
+  # THE KEY IS DERIVED HERE, NOT AT DISCOVERY. br_conductor_emit asks gh for the
+  # head branch before this line installs the repo's installation token, so on a
+  # repo the default token cannot see it reads an empty branch and the candidate
+  # arrives keyless. Every rung below wants the key — the cap counts on it, the
+  # merged-guard asks the board with it, the rebuild enqueues it — so it is
+  # asked for once, here, where gh can actually answer.
+  # Called with stdout thrown away rather than in `$( )`: the derivation sets
+  # BR_TICKET_KEY and BR_KEY_SOURCE, and a global set inside a command
+  # substitution dies with the subshell (br_pr_ref's lesson). The source word is
+  # the point — "derived TK-9 from the PR/record" named two places to look.
+  # AN EXTERNAL PR HAS NO TICKET KEY (BH-4664): an outsider's branch name
+  # (`agent/TK-245`) is not one of ours, and a key derived from it would share a
+  # cap, a record and a rebuild with a ticket this PR is not.
+  case "$reason|$tkey" in
+    external-*) tkey="-" ;;
+    *'|'|*'|-') if br_derive_ticket_key "$p" "$url" "$rec" >/dev/null; then
+            tkey="$BR_TICKET_KEY"
+            say "$p/$rkey: discovery carried no ticket key — derived $tkey from $(br_key_source_phrase "$BR_KEY_SOURCE")"
+            br_tkey_put "$p" "$rkey" "$tkey"
+          else tkey="-"; fi ;;
+  esac
+  # UNCHANGED SINCE THE LAST QUIET LOOK (BH-5946, bin/lib/br/opt/unchanged.sh).
+  # rc 0 means the row ended on a quiet exit less than BR_UNCHANGED_RECHECK_S
+  # ago and none of its local inputs moved since, so it takes no rung and makes
+  # no further call. rc 3, like every quiet exit below. Asked AFTER the key
+  # derivation (lead review of a102133f3): br_quiet marks the look under the
+  # DERIVED key, so a row that arrived keyless fingerprinted with `-` here and
+  # never matched. A keyless row pays the derivation's reads (memoised per run
+  # by readmemo) before the skip; every other row still skips before any rung.
+  if command -v br_opt_unchanged_skip >/dev/null 2>&1 \
+     && br_opt_unchanged_skip "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$src"; then
+    br_reset_token; return 3
+  fi
+  if command -v prh_gate >/dev/null 2>&1 && ! prh_gate "$p" "$rkey" "$reason" "$url" "$tkey" || (declare -F br_dar_skip >/dev/null && br_dar_skip "$p" "$rkey" "$reason" "$url"); then br_reset_token; return 3; fi
+  # THE RECORD LIVES ON THE TICKET (br_cap_key): a rebuild makes a new PR, so a
+  # cap read off the number restarts on every rung. Read AFTER the derivation
+  # above. THE TERMINAL AND THE LADDER ARE THE PR'S (BH-8339): bpr_scope gives
+  # another OPEN PR of the ticket a fresh ladder before the check below.
+  ck=$(br_cap_key "$p" "$rkey" "$tkey")
+  st=$(br_load "$p" "$ck")
+  # The row br_quiet marks at a quiet exit (BH-5946).
+  BR_ROW=("$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$src" "$ck")
+  # A TERMINAL TAKES NO RUNG (BH-1122). rc 3, not 0: PER_TICK counts rungs that
+  # RAN, and an ABANDONED row at the top of a project's list used to be that
+  # project's whole tick — a budget spent on reading a record and returning.
+  command -v bpr_scope >/dev/null 2>&1 && bpr_scope "$p" "$rkey" "$ck" "$reason" "$url" "$st" && st=$(br_load "$p" "$ck")
+  [ "$(printf '%s' "$st" | jq -r '.outcome // ""')" = ABANDONED ] && { br_reset_token; return 3; }
+  # A FIX ROUND THE HUB (OR A LANE MACHINE, BH-7630) QUEUED IS THIS PARK'S ONE
+  # ACTION UNTIL IT IS ADOPTED (BH-2674). The row is the whole state of a remote round, so this read is
+  # what makes it survive a hub restart: queued or claimed holds the park (rc 3,
+  # not a rung), done is adopted here, and no row falls through to the ladder.
+  # A queue this box cannot read holds the park too: an outage must never let a
+  # second paid round be queued behind one that may still be running.
+  if br_fix_hops && command -v fix_round_get >/dev/null 2>&1; then
+    local frow frc=0 fst rf; rf=$(mktemp 2>/dev/null) || rf=""
+    frow=$(fix_round_get "$p" "$ck" "$rf" 2>>"$LOG") || frc=$?; [ "$frc" = 2 ] || rm -f "$rf"
+    case "$frc" in
+      0) fst=$(printf '%s' "$frow" | jq -r '.status // ""' 2>/dev/null)
+         case "$fst" in
+           queued|claimed)
+             say "$p/$rkey [$reason]: fix round in flight on $(printf '%s' "$frow" | jq -r '.claimed_by // .box // "?"' 2>/dev/null) ($fst since $(printf '%s' "$frow" | jq -r '.updated_at // "?"' 2>/dev/null))"
+             [ "$fst" = queued ] && br_fix_unclaimed "$p" "$rkey" "$ck" "$frow"
+             [ "$fst" = claimed ] && br_fix_stale_claim "$p" "$rkey" "$ck" "$frow"
+             br_reset_token; return 3 ;;
+           done)
+             BR_READMEMO_LIVE=0 br_fix_adopt "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$frow"
+             br_reset_token; return 0 ;;
+         esac ;;
+      2) br_fix_heal "$p" "$rkey" "$reason" "$ck" "$rf" || { br_reset_token; return 3; }; st=$(br_load "$p" "$ck") ;;
+      *) say "$p/$rkey [$reason]: fix-round queue unreadable, park held this tick"
+         br_reset_token; return 3 ;;
+    esac
+  fi
+  # A STANDING VERDICT DECLINE IS NOT RETRIED (BH-9029, the bh-9029-decline-mark
+  # fragment): rc 3, no rung, while the same verdict row stands on the same head
+  # and the ladder has not moved.
+  if command -v bdm_skip >/dev/null 2>&1 && bdm_skip "$src" "$p" "$rkey" "$ck" "$reason" "$url" "$st"; then br_reset_token; return 3; fi
+  [ -n "${BR_DECLINE_NEXT_URL:-}" ] && st=$(br_load "$p" "$ck")   # BH-9282: bdn_next may have reset the per-head counters
+  # AN EXTERNAL PR (BH-4664) takes the external module's gates and hooks, never
+  # this ladder: nothing below may close, rebuild or abandon an outsider's PR.
+  case "$reason" in
+    external-*)
+      local xrc=3
+      if command -v br_opt_external_rung >/dev/null 2>&1; then
+        xrc=0; BR_READMEMO_LIVE=0 br_opt_external_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || xrc=$?
+      else
+        say "$p/$rkey [$reason]: external PR — the external module is not installed, nothing done"
+      fi
+      br_reset_token; return "$xrc" ;;
+  esac
+  # A RECORD WRITTEN BEFORE BH-4149 MAY SAY ESCALATED, and that stays terminal
+  # for the review verdict, the way ABANDONED is for the ladder (#891 review,
+  # item 3). Nothing stamps ESCALATED any more (the review terminal is
+  # br_abandon), and old records are not backfilled. br_from_reviews
+  # already skips the PR; this is the backstop for a candidate that arrives with
+  # the same reason from another source. rc 3 for BH-1122's reason above — it is
+  # a terminal that reads a record and returns, so it is not a rung either.
+  # Scoped to the ESCALATED PR, not the ticket key, for br_from_reviews' reason
+  # (#891 round 1, Important 5); a record with no stamp stays terminal.
+  if [ "$reason" = review-changes-requested ] \
+     && [ "$(printf '%s' "$st" | jq -r '.outcome // ""')" = ESCALATED ]; then
+    case "$(printf '%s' "$st" | jq -r '.escalated_rkey // ""')" in
+      ''|-|"$rkey") br_quiet escalated; br_reset_token; return 3 ;;
+    esac
+  fi
+  # HELD IS TERMINAL FOR THE LADDER AND RE-READ ON EVERY TICK. A human's HOLD
+  # parks the row; the issue itself is what un-parks it, so nothing here waits
+  # for somebody to clear state by hand. Still held (or unreadable) answers rc 3,
+  # which the drain does NOT count against PER_TICK — that budget counts RUNGS,
+  # and this row took none.
+  if [ "$(printf '%s' "$st" | jq -r '.outcome // ""')" = HELD ]; then
+    # The PR url rides in as the 8th argument so an ABANDON on an already-held
+    # row has something to close (BH-1460); every other path ignores it.
+    if br_hold_recheck "$p" "$rkey" "$reason" "$ck" "$tkey" "$rec" "$st" "$url"; then
+      st=$(br_load "$p" "$ck")
+    else
+      br_reset_token; return 3
+    fi
+  fi
+  # STALLED IS A PAUSE ON THE SPENDING, RE-READ ON EVERY TICK (BH-1122). The
+  # park answered the same way N times running and one alert said so; until its
+  # row changes the next tick would buy the same answer again, so it costs no
+  # rung and writes no line — the record and the alert already said everything.
+  # The moment the row DOES change (a new head, a rebuild's new PR, a
+  # re-classified reason, a different record) the ladder resumes with its
+  # counters intact, and a re-hand-off from the conductor on the SAME head is
+  # deliberately not a change: that is the loop this stall exists to break.
+  if [ "$(printf '%s' "$st" | jq -r '.outcome // ""')" = STALLED ]; then
+    local fp oldfp
+    fp=$(br_stall_fp "$reason" "$url" "$rec")
+    oldfp=$(printf '%s' "$st" | jq -r '.stalled_fp // ""')
+    if [ "$fp" = "$oldfp" ]; then br_quiet stalled; br_reset_token; return 3; fi
+    br_set_outcome "$p" "$ck" ""
+    br_record "$p" "$ck" stall-cleared "$reason" "row changed: ${oldfp:--} -> $fp"
+    say "$p/$rkey [$reason]: the stalled park's row changed (${oldfp:--} -> $fp) — the ladder resumes with its counters intact"
+    st=$(br_load "$p" "$ck")
+  fi
+  # AN OPERATOR ABANDONED THIS TICKET (BH-2406). The ticket's newest build row is
+  # `abandoned`, which is final: no fix round, no rebuild, no merged-guard read.
+  # rc 3 for BH-1122's reason (a terminal takes no rung, so no PER_TICK slot).
+  # Nothing is written to the record, so a later attempt (a newer job row) is
+  # offered again with its counters intact. Asked once per ticket per tick; a
+  # worker that does not answer (rc 2) leaves the ladder exactly as before.
+  if [ "$tkey" != - ] && command -v job_ticket_abandoned >/dev/null 2>&1; then
+    declare -gA BR_ABANDONED_MEMO 2>/dev/null || true
+    local ab_k="$p/$tkey" ab_jid
+    if [ -z "${BR_ABANDONED_MEMO[$ab_k]+x}" ]; then
+      if ab_jid=$(job_ticket_abandoned "$p" "$tkey" 2>/dev/null); then
+        BR_ABANDONED_MEMO[$ab_k]="$ab_jid"
+      else
+        BR_ABANDONED_MEMO[$ab_k]=""
+      fi
+    fi
+    ab_jid="${BR_ABANDONED_MEMO[$ab_k]}"
+    if [ -n "$ab_jid" ]; then
+      say "$p/$rkey [$reason]: job $ab_jid for $tkey was abandoned by an operator — final, no rung"
+      br_quiet job-abandoned; br_reset_token; return 3
+    fi
+  fi
+  # IS SOMEBODY ELSE HOLDING THE PATH THIS PR CONFLICTS ON? (BH-579.) A live
+  # contested hold that names this PR means another ticket won the file and is
+  # landing it; a rung spent here buys the same conflict at full price and
+  # races the winner. So the loser gets ONE log line and nothing else — no
+  # rung, no counter, no record, and no hand-off release, because the row goes
+  # back to the conductor when the hold is released, not when this tick ends.
+  # Asked BEFORE the merged guard, so a loser costs zero GitHub calls.
+  case "$url" in
+    https://github.com/*/*/pull/*)
+      if held=$(mc_contested_loser "$p" "$(mc_slug_of_url "$url")" "$(mc_num_of_url "$url")") && [ -n "$held" ]; then
+        held=$(head -1 <<<"$held")
+        say "$p/$rkey: held: contested $(cut -f1 <<<"$held") (winner $(cut -f2 <<<"$held"))"
+        # rc 0, NOT the BH-1122 rc 3, on purpose: a held PR eats a PER_TICK slot
+        # while spending nothing. PER_TICK counts rungs, so rc 3 would be the
+        # tidier answer — but a hold can name up to CONTESTED_PR_SCAN_MAX (40)
+        # PRs, and 40 free skips would let one hold pull the whole fleet's parks
+        # into a single tick's list. The slot is the back-pressure.
+        br_reset_token; return 0
+      fi ;;
+  esac
+  # IS THIS TICKET ALREADY MERGED? Asked FIRST, before the ladder reads its
+  # reason at all — including for a reason with no ladder entry, because a stale
+  # park is worth closing whether or not this lane would have acted on it.
+  br_already_merged "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$slug"
+  case "$?" in
+    0) br_reset_token; return 0 ;;
+    # GITHUB DID NOT ANSWER, so nobody knows whether this ticket landed. No rung
+    # is taken on that silence; the same park is offered again next tick.
+    2) say "$p/$rkey [$reason]: merged-state UNVERIFIABLE this tick — no rung taken, retried next tick"
+       br_reset_token; return 0 ;;
+  esac
+  # A DATA-LANE PARK (BH-4926), asked after the merged guard (a parked PR that
+  # merged still resolves) and before the carry seam, the CI cap and the
+  # needs-human park, so nothing pushes onto a parked head. rc 3 is HELD's
+  # answer (no rung, no slot); rc 5 is the release, the one rung it runs.
+  case "$reason" in
+    rescue-giving-up|rebuild-review-blocked|review-changes-requested)
+      if command -v dl_candidate >/dev/null 2>&1; then
+        br_data_lane_route "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck"
+        case "$?" in
+          3) br_reset_token; return 3 ;;
+          5) action=data-lane-release ;;
+        esac
+      fi ;;
+  esac
+  # A HUMAN ALREADY CLEARED THIS HEAD (BH-3814). A lead/human MERGE row on the
+  # parked head, newer than the re-review BLOCK, is the answer the fix round
+  # would be trying to earn, and the round could push code no human asked for.
+  # Asked before the carry seam so no rung of the ladder runs. rc 3: no rung.
+  # rc 2 (verdicts unreadable, or lead authority undecidable) keeps today's
+  # ladder; the conductor still holds. The head is the PR's LIVE head, re-read
+  # here (br_pr_field, the merged guard's own reader): the hand-off file names
+  # the head that was parked, and a verdict on it says nothing about a push
+  # since. An unreadable head keeps the ladder too.
+  if [ "$(br_ladder_class "$reason")" = review-blocked ] && command -v mc_hv_override >/dev/null 2>&1; then
+    case "$url" in https://github.com/*/*/pull/*)
+      local hvkey hvhead
+      hvkey="$(mc_slug_of_url "$url")#$(mc_num_of_url "$url")"
+      if hvhead=$(br_pr_field "$url" .head.sha 'head sha') && [ -n "$hvhead" ]; then
+        mc_hv_override "$hvkey" "$hvhead"
+        case "$?" in
+          0) say "$p/$rkey [$reason]: human verdict #$MC_HV_ID ($MC_HV_VERDICT, $MC_HV_SOURCE) stands on ${hvhead:0:8} and is newer than the re-review BLOCK — no fix round; the conductor rebinds the approval"
+             br_quiet hv-stands; br_reset_token; return 3 ;;
+          2) say "$p/$rkey [$reason]: the verdicts table (or lead authority) could not be read for ${hvhead:0:8} — the ladder runs as it did before BH-3814" ;;
+        esac
+      else
+        say "$p/$rkey [$reason]: the live head could not be read — no verdict override asked; the ladder runs as it did before BH-3814"
+      fi ;;
+    esac
+  fi
+  # THE CARRY SEAM (BH-1468), asked AFTER the merged guard and BEFORE the ladder
+  # reads its rung. rc 0 means the module HANDLED this row, and what that costs
+  # is fixed here so the two siblings cannot disagree about it:
+  #   - br_one returns 0, so the row SPENDS its PER_TICK slot and its share of
+  #     NP[] — it ran under the per-key lock and it did work;
+  #   - it is NOT an llm rung unless the module wrote the token itself;
+  #   - the return happens BEFORE TICK_DONE is stamped, before the rebuild-cap
+  #     gate and before mc_handoff_release, so the module owns its own conductor
+  #     transition and its own hand-off (#1470 does mc_transition … WAIT_REVIEW).
+  # These run under the lane-wide scan lock, which br_cron_unlock releases a few
+  # lines further down. That call is idempotent (flock -u then exec 8>&-), so a
+  # module about to do long git work may call it first and the lane's own later
+  # call is a no-op. Any rc but 0 is today's path, byte for byte.
+  # A data-lane release (rc 5 above) skips the four seams below: the carry
+  # seam could push onto the very head the release re-reviews (lead NOTE on
+  # dbed6c45), and the conflict seam, CI cap and stale rung are not its rung.
+  # Each rung hook reads live (BR_READMEMO_LIVE=0, BH-5946): what it reads is
+  # what it acts on, so it never takes an answer from the read memo.
+  if [ "$action" != data-lane-release ] && command -v br_opt_carry_rung >/dev/null 2>&1 \
+     && BR_READMEMO_LIVE=0 br_opt_carry_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; then
+    br_reset_token; return 0
+  fi
+  if [ "$action" != data-lane-release ] && command -v br_opt_conflict_rung >/dev/null 2>&1 \
+     && BR_READMEMO_LIVE=0 br_opt_conflict_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; then
+    br_reset_token; return 0
+  fi
+  # THE CI REPAIR CAP (Lane D, bin/lib/br/opt/cirepair.sh): rc 0 parked this
+  # tick, rc 3 already parked (a terminal: no rung, no slot), else the ladder.
+  if [ "$action" != data-lane-release ] && command -v br_opt_ci_cap_rung >/dev/null 2>&1; then
+    BR_READMEMO_LIVE=0 br_opt_ci_cap_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+    case "$?" in 0) br_reset_token; return 0 ;; 3) br_quiet ci-parked; br_reset_token; return 3 ;; esac
+  fi
+  # THE AGE LADDER'S RE-PLAN (BH-3935, bin/lib/br/opt/stale.sh): rc 0 acted
+  # this tick, rc 3 a terminal (no rung, no slot). A stale park NEVER reaches
+  # the ladder below, whose fix round is a model call: with the module off
+  # (BR_OPT_OFF=stale) or unloadable it is left where it is.
+  if [ "$action" != data-lane-release ] && command -v br_opt_stale_rung >/dev/null 2>&1; then
+    BR_READMEMO_LIVE=0 br_opt_stale_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
+    case "$?" in 0) br_reset_token; return 0 ;; 3) br_reset_token; return 3 ;; esac
+  fi
+  if [ "$(br_ladder_class "$reason")" = stale-replan ]; then
+    say "$p/$rkey [$reason]: no stale module loaded (BR_OPT_OFF or a module that failed to source) — left where it is, no rung"
+    br_reset_token; return 3
+  fi
+  [ "$action" = none ] && { say "$p/$rkey: reason '$reason' has no ladder entry — left where it is"; br_reset_token; return 0; }
+  # WHAT THIS PARK CONFLICTS ON, AND HOW BIG IT IS (BH-579). The paths come from
+  # the conductor row's RAW reason, which is where the conflicting paths were
+  # written; the size comes from the sidecar mc_rebase left for this PR. Both
+  # are recorded before the rung is chosen, because the rung is chosen from them.
+  class=$(br_ladder_class "$reason")
+  if [ "$src" = conductor ] && [ "$class" = rebase-conflict ]; then
+    case "$url" in
+      https://github.com/*/*/pull/*)
+        pslug=$(mc_slug_of_url "$url"); num=$(mc_num_of_url "$url")
+        rowhead=$(mc_row_field "$pslug#$num" 4)
+        paths=$(br_paths_of_reason "$(mc_row_field "$pslug#$num" 7)")
+        br_conflict_note "$p" "$ck" "$num" "$rowhead" "$paths"
+        sizef=$(mc_conflict_size_file "$pslug" "$num")
+        [ -r "$sizef" ] && br_note_conflict_lines "$p" "$ck" "$(cut -f1 "$sizef")"
+        st=$(br_load "$p" "$ck") ;;
+    esac
+  fi
+  # THE LADDER RESOLVES TO A RUNG HERE, before anything is logged, so the one
+  # line a reader greps says what is about to RUN rather than the name of the
+  # table it was looked up in. The rung is a pure function of the class and this
+  # TICKET's counters (br_ladder_rung), and every word it answers is one the
+  # dispatch below already had.
+  if [ "$action" = ladder ]; then
+    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st" "$reason" "$p")")
+    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$(br_num "$st" fixrounds)/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
+    # RUNG 1b SITS IN FRONT OF THE LADDER'S ANSWER, never instead of it: the
+    # displaced action rides into br_regen_rung and is dispatched by it in this
+    # same tick whenever the free merge landed nothing (br_regen_ladder). It
+    # answers only for ci-red, so it never displaces the rebase-conflict rung
+    # the contested hold below reads.
+    ladder_action=$action; action=$(br_regen_ladder "$class" "$action")
+    # >>> ejected twice: fix round first (BH-6000)
+    # A PR the merge queue ejected twice failed its BATCH build (this PR merged
+    # onto current main with the PRs queued ahead of it) both times. Merging
+    # main and re-running the PR's own CI (rung 1, and the regenerate rung)
+    # answer nothing about that build. When the conductor handed over the two
+    # failing batch runs (mc_eject_runs_file, for the PR's head now), the ladder starts
+    # at the fix round, whose brief carries those runs. Without the file the
+    # ladder runs as before.
+    if [ "$reason" = queue-ejected-twice ] && { [ "$action" = mechanical ] || [ "$action" = regen ]; } \
+       && [ "$(br_num "$st" fixrounds)" -lt "$(br_fix_cap "$st")" ]; then
+      if br_eject_runs "$url" "${rowhead:-}" >/dev/null; then
+        say "$p/$rkey [$reason]: the conductor handed over the failing batch runs — straight to the fix round (rung 1 cannot answer a batch build red against current main)"
+        ladder_action=fix-round; action=fix-round
+      elif command -v brec_checks >/dev/null 2>&1 && brec_names=$(brec_checks "$url" "${rowhead:-}"); then
+        # BH-9229: the eject-cause record names the failing checks for this head.
+        say "$p/$rkey [$reason]: the eject cause names failing checks ($brec_names) — straight to the fix round"
+        ladder_action=fix-round; action=fix-round
+      fi
+    fi
+    # <<< ejected twice: fix round first
+    # BH-9282: a declined supersede on a red reviewed head runs its fix round (bh-9282-decline-next).
+    if command -v bdn_ladder >/dev/null 2>&1 && bdn_ladder "$url" "$action"; then ladder_action=fix-round; action=fix-round; fi
+  fi
+  # THE SAME PATH, AGAIN, AND THE NEXT RUNG WOULD BE THE REBUILD (BH-579). That
+  # is the TK-1529 shape: three rebuilds, one conflict, siblings still moving
+  # the file. So the path is held for this ticket and the competitors are parked
+  # behind it, and the ticket gets one bonus round to land instead. Once per
+  # ticket — `.contested` is the mark that says the bonus was already bought.
+  if [ "$action" = rebuild-fresh ] && [ "$reason" = conflict-unresolvable ] \
+     && [ "$class" = rebase-conflict ] && [ -n "$paths" ] \
+     && [ "$(printf '%s' "$st" | jq -r '.contested // "null"' 2>/dev/null)" = null ]; then
+    rec_paths=$(br_recurring_paths "$st" "$num" "$rowhead" "$paths")
+    if [ -n "$rec_paths" ]; then
+      if [ -z "$tkey" ] || [ "$tkey" = "-" ]; then
+        say "$p/$rkey [$reason]: $(tr '\n' ' ' <<<"$rec_paths")recurs but this park carries no ticket key — cannot name a winner, rebuilding as before"
+      elif [ "$OBSERVE" = 1 ]; then
+        say "$p/$rkey [$reason]: WOULD write a contested hold on $(tr '\n' ' ' <<<"$rec_paths")(winner $tkey) and grant one fix round — observe mode"
+      elif br_contested_hold "$p" "$ck" "$pslug" "$url" "$tkey" "$rowhead" "$rec_paths"; then
+        action=fix-round
+        st=$(br_load "$p" "$ck")
+        say "$p/$rkey [$reason]: contested $(tr '\n' ' ' <<<"$rec_paths")— rung 2 fix-round (bonus round, hold written)"
+      fi
+    fi
+  fi
+  # EVERY RUNG THAT WRITES OR RESTARTS READS THE TICKET FIRST (BH-2504).
+  # br_hold_gate used to stand in front of the two rebuild rungs only, so a fix
+  # round, a mechanical merge, a regenerate, a re-review or an abandon on a held
+  # ticket never asked: on 2026-09-25 the lead's own REQUEST_CHANGES on #2476
+  # (`review-changes-requested` -> fix-round) bought a round and a push 18
+  # minutes after the lead's HOLD on #2353. Asked here, once the rung is known
+  # and before the line that names it, so a held row spends nothing and never
+  # logs a rung it did not run. Three rungs keep their own answer: the rebuilds
+  # call the gate themselves (after checks this one does not make), and an
+  # adjudication is a RULING, not a restart — every restart it can lead to
+  # (the resume, the rebuild, the fix round's push) is gated where it happens.
+  # The optional carry/conflict rungs above push only through hold_push, which
+  # re-reads the hold at the push.
+  # >>> needs-human park (BH-3443)
+  # A review block whose only open finding is a human step waits on the person,
+  # not on a rebuild (br_needs_human_park). rc 4 is that step done: the ticket
+  # re-enters as a fresh build, never the abandon a second REVIEW_BLOCKED earns.
+  case "$action:$reason" in
+    data-lane-release:*) ;;
+    *:rescue-giving-up|*:rebuild-review-blocked)
+      # BH-6467: its draft PR owns the ticket; bin/review-rescue.sh re-reviews
+      # that head after the apply. No rung, no rebuild. Only when a draft exists
+      # (the data-lane-pending marker) or shape D serves the record (a GitHub
+      # issues board, board_prefix "-"): an in-app board record has neither, and
+      # holding it would strand it with no draft, no rescue and no rebuild.
+      if command -v dlp_pending >/dev/null 2>&1 && [ -d "$rec" ] \
+         && { [ -f "$rec/data-lane-pending" ] || [ "$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)" = "-" ]; } \
+         && dlp_pending "$rec" "$p"; then
+        [ -e "$rec/.dlp-hold-said" ] || { say "$p/$rkey [$reason]: data-lane-pending: waits on the migration apply; bin/review-rescue.sh re-reviews the draft of ${rec##*/}, no rebuild"; : > "$rec/.dlp-hold-said"; }
+        br_quiet data-lane-pending; br_reset_token; return 3
+      fi
+      br_needs_human_park "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$st"
+      case "$?" in
+        3) br_quiet needs-human; br_reset_token; return 3 ;;
+        4) # BH-6536: a human-step-only BLOCK whose step is done is re-reviewed
+           # on its built branch by bin/review-rescue.sh (shape D), not rebuilt.
+           if command -v nh_sd_pending >/dev/null 2>&1 && [ -d "$rec" ] && nh_sd_pending "$rec" "$p"; then
+             [ -e "$rec/.human-step-said" ] || { say "$p/$rkey [$reason]: human step done — bin/review-rescue.sh re-reviews the built branch of ${rec##*/}; no rebuild"; : > "$rec/.human-step-said"; }
+             br_quiet needs-human; br_reset_token; return 3
+           fi
+           action=rebuild-fresh ;;
+      esac ;;
+  esac
+  command -v brnc_one_gate >/dev/null 2>&1 && brnc_one_gate "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey" && { br_reset_token; return 3; }   # BH-8592: a pending no-change head is requeued before any rung
+  # <<< needs-human park
+  case "$action" in
+    rebuild-fresh|rebuild-retry|adjudicate) ;;
+    *) if ! br_rung_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; then
+         br_quiet rung-hold; br_reset_token; return 3
+       fi ;;
+  esac
+  say "$p/$rkey [$src/$reason] -> $action (mechanical=$(br_num "$st" mechanicals) rebuilds=$(br_num "$st" rebuilds) fix=$(br_num "$st" fixrounds) adj=$(br_num "$st" adjudications) rereview=$(br_num "$st" rereviews))"
+  # THE SCAN IS OVER; the lane-wide lock is released here, before any rung runs.
+  # Everything above this line is reading — below it a rung can hold a machine
+  # for 90 minutes, and no other tick may be waiting on that.
+  br_cron_unlock
+  # ONE ACTION PER TICKET PER TICK, not per rkey (BH-488). The drain below
+  # dedupes on the rkey, and the same ticket can arrive under two of them: a
+  # retry row keys on the CAP key (tproj-TK-9) while a conductor row for the
+  # same PR keys on the number (o-tproj-9). On a tick where the conductor has
+  # not yet re-classified the closed PR, both rows would act — two queue rows
+  # for one ticket, and a PR closed twice. The cap key is what "the same ticket"
+  # means everywhere else in this lane, so it is what the tick dedupes on.
+  #
+  # ASKED HERE, AFTER THE CANDIDATE LINE, AND ANSWERED ONLY BY A RUNG THAT RAN.
+  # The first cut recorded the key the moment it was known — ahead of the
+  # terminal reads, ahead of the merged guard, ahead of the line above, and in
+  # observe mode too — so sibling rows were logged as "already took a rung"
+  # when no rung had run anywhere and their candidate line never printed at all.
+  # The record below therefore sits AFTER the dispatch and skips observe mode,
+  # which takes no rung by definition.
+  # rc 3: no rung ran, so it costs no PER_TICK slot either.
+  if [ -n "${TICK_DONE:-}" ] && grep -qxF "$p/$ck" "$TICK_DONE" 2>/dev/null; then
+    say "$p/$rkey: $ck already took a rung this tick under another row — no second enqueue, no slot"
+    br_reset_token; return 3
+  fi
+  # THE POOL-BUILD CAP (BH-1457). PER_TICK counts RUNGS; this counts the rung
+  # that costs a whole pool machine. Asked HERE, after the ladder has resolved,
+  # because only now is it known that this park's rung IS a rebuild.
+  #
+  # rc 3, exactly like a HELD row: no LADDER record, no slot, no project share,
+  # no PR closed, and NO hand-off release — the release below is past this
+  # return, so the conductor keeps the park and re-offers it on the next tick.
+  # "Untouched" is nearly true and not quite (review M1/M7): br_tkey_put may have
+  # cached a derived key, br_conflict_note may have recorded conflict_lines, and
+  # br_cron_unlock has already dropped the lane-wide scan lock — all of which
+  # happen above this line for every row and none of which is a ladder attempt,
+  # a counter or a spend.
+  #
+  # abandon-rebuild is NOT counted: it closes out a ticket, it starts no build.
+  case "$action" in
+    rebuild-fresh|rebuild-retry)
+      # `grep -c` PRINTS 0 AND EXITS 1 on an empty file, so a `|| echo 0`
+      # fallback here would make the count the two-line string "0 0" and the
+      # comparison below an error that reads as "not capped" — which is exactly
+      # how BR_REBUILDS_PER_TICK=0 bought a pool build in the first cut.
+      bought=0
+      [ -n "${TICK_REBUILDS:-}" ] && bought=$(grep -c . "$TICK_REBUILDS" 2>/dev/null)
+      case "$bought" in ''|*[!0-9]*) bought=0 ;; esac
+      if [ -n "${TICK_REBUILDS:-}" ] && [ "$bought" -ge "$REBUILD_CAP" ]; then
+        # ONE LINE PER TICK, not one per refused park (review M6). A fleet at
+        # BR_PER_TICK=50 with a rebuild-heavy list would otherwise print this
+        # fifty times, saying the same thing about the same spent budget — the
+        # shape the per-project share line already solved with CAPSAID.
+        if [ -n "${TICK_CAPSAID:-}" ] && [ ! -s "$TICK_CAPSAID" ]; then
+          printf 'said\n' > "$TICK_CAPSAID"
+          say "$p/$rkey [$reason]: this tick has already bought $REBUILD_CAP pool build(s) (BR_REBUILDS_PER_TICK) — no rebuild started here or for any other park this tick; they are re-offered next tick"
+        elif [ -z "${TICK_CAPSAID:-}" ]; then
+          say "$p/$rkey [$reason]: this tick has already bought $REBUILD_CAP pool build(s) (BR_REBUILDS_PER_TICK) — no rebuild started, the park is re-offered next tick"
+        fi
+        br_reset_token; return 3
+      fi ;;
+  esac
+  # TODO (#1477): a park this cap refuses does not yet age `oldest_untouched`.
+  # BH-1122's walk covers rows past the break and share-capped rows, and an rc 3
+  # from inside br_one is invisible to it — so a 100-minute rebuild park held
+  # back by the cap reads as `-`, which means "nothing is waiting" (D11). #1477
+  # carries a BR_TICK_REFUSED scratch file the parent reads to call
+  # br_note_untouched; it is not on main yet, and copying its file shape here
+  # would collide with it. Fixed when that seam lands.
+  # A RUNG READS LIVE (BH-5946). The read memo forgets this PR and every search,
+  # and nothing past this line reads from it or stores into it; the row loses
+  # its quiet-look ledger line, so the next run looks at it again.
+  command -v br_opt_readmemo_drop >/dev/null 2>&1 && br_opt_readmemo_drop "$url"
+  BR_READMEMO_LIVE=0
+  command -v br_opt_unchanged_forget >/dev/null 2>&1 && br_opt_unchanged_forget "$p" "$rkey"
+  case "$action" in
+    mechanical)    br_mechanical    "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    regen)         br_regen_rung    "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ladder_action" ;;
+    rebuild-fresh) br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    rebuild-retry) br_rebuild_retry "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    abandon-rebuild) br_abandon_rebuild "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    fix-round)     br_fix_round     "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    adjudicate)    br_adjudicate    "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    re-review)     br_rereview      "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ;;
+    data-lane-release) br_data_lane_release "$p" "$ck" "$reason" "$url" "$rec" "$tkey" ;;
+  esac
+  # A WAIT IS NOT A RUNG. A build of this ticket is already running, so nothing
+  # was bought: the conductor's park stays (no hand-off release below), the row
+  # is not this tick's ticket (no TICK_DONE line), and rc 3 keeps it out of the
+  # PER_TICK budget — exactly what the HELD path does.
+  if [ "$BR_REBUILD_WAITING" = 1 ]; then br_reset_token; return 3; fi
+  # NOR IS A PARKED OUTSIDER PR (BH-4667): a belt that refused to close bought
+  # nothing, so it costs no slot and releases no conductor park.
+  if [ "${BR_XPR_PARKED:-0}" = 1 ]; then br_reset_token; return 3; fi
+  # THE RUNG HAS RUN — now the ticket is this tick's, and a second row carrying
+  # the same cap key is the duplicate the check above turns away. Observe mode
+  # records nothing: it bought nothing, so there is nothing for a sibling row to
+  # be a second of.
+  if [ -n "${TICK_DONE:-}" ] && [ "$OBSERVE" = 0 ]; then
+    printf '%s\n' "$p/$ck" >> "$TICK_DONE"
+  fi
+  # AND THE POOL BUILD IS COUNTED WHERE IT WAS BOUGHT (BH-1457) — here, past the
+  # WAIT return above and skipped in observe mode, for the same two reasons the
+  # line above is: a rebuild that HELD because one was already running bought
+  # nothing, and observe mode buys nothing by definition.
+  if [ -n "${TICK_REBUILDS:-}" ] && [ "$OBSERVE" = 0 ] && [ "$BR_REBUILD_BOUGHT" = 1 ]; then
+    printf '%s\n' "$p/$ck" >> "$TICK_REBUILDS"
+  fi
+  # THE CONDUCTOR'S STICKY PARK IS RELEASED HERE. While a hand-off is open the
+  # conductor leaves the row in BLOCKED_HUMAN and takes no action on that PR at
+  # all; a rung has now run, so the PR is this lane's and the conductor may
+  # classify it again on its next tick. Observe mode writes nothing: it took no
+  # rung, so releasing would put the PR back in the loop this fixed for nothing.
+  # A REFUSED RUNG KEEPS ITS PARK. The rung did not run — it was refused on the
+  # ticket's own instruction, or on a read this box could not make — so releasing
+  # the hand-off would hand that PR back to the conductor to classify and re-park
+  # every tick, over a question the resolver never got to ask.
+  if [ "$src" = conductor ] && [ "$OBSERVE" = 0 ] && [ -n "$url" ] && [ "$url" != "-" ] \
+     && [ "$BR_HOLD_PARKED" = 0 ] \
+     && [ "$(br_load "$p" "$ck" | jq -r '.outcome // ""')" != HELD ]; then
+    mc_handoff_release "$(mc_slug_of_url "$url")#$(mc_num_of_url "$url")" "blocked-resolver/$action"
+  fi
+  br_reset_token
+}
+

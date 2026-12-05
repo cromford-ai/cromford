@@ -1,0 +1,480 @@
+# >>> one-PR run (BH-6000). BR_ONLY_PR=<owner/repo>#<n>: the merge conductor started this run for ONE
+# park (a queue-ejected-twice PR whose fix round must start now, mc_eject_fix_now). Every other candidate is left to the normal ticks; this
+# run works only the rows whose URL is that PR. Unset: every candidate, as before.
+if [ -n "${BR_ONLY_PR-}" ]; then
+  _bro_url="https://github.com/${BR_ONLY_PR%#*}/pull/${BR_ONLY_PR##*#}"
+  _bro=()
+  for LINE in ${CANDS[@]+"${CANDS[@]}"}; do
+    IFS=$'\t' read -r _ _ _ _ XURL _ <<<"$LINE"
+    [ "$XURL" = "$_bro_url" ] && _bro+=("$LINE")
+  done
+  say "one-PR run for $BR_ONLY_PR: ${#_bro[@]} of ${#CANDS[@]} candidate(s) are its rows"
+  CANDS=(${_bro[@]+"${_bro[@]}"})
+  # The filter is this run's own: no fix-round child or nested resolver call
+  # inherits it (lead review lr-6024). br_only_pr_run, unexported, tells
+  # br_untouched_alert that this run saw one PR only, so it ends no episode.
+  br_only_pr_run="$BR_ONLY_PR"; unset BR_ONLY_PR
+fi
+# <<< one-PR run
+if command -v bhw_tick_begin >/dev/null 2>&1 && bhw_tick_begin; then
+  BHW_ON=1
+  for LINE in ${CANDS[@]+"${CANDS[@]}"}; do
+    IFS=$'\t' read -r XSRC XP _ XREASON XURL _ XTKEY _ <<<"$LINE"
+    [ -n "${XP:-}" ] || continue
+    bhw_claim "$XP" "${XTKEY:--}" "${XURL:--}" "resolver:${XSRC:--}" 0 "${XREASON:--}"
+    bhw_seen "$XP" "${XTKEY:--}" "${XURL:--}"
+  done
+fi
+# Every project the stream holds, in the order it is offered: the denominator of
+# the tick line, and the list the starvation check walks. The empty-project
+# bucket is "-" here exactly as it is in NP below.
+ALLSEEN=" "; ALLORDER=""; NPROJ=0
+for LINE in ${CANDS[@]+"${CANDS[@]}"}; do
+  IFS=$'\t' read -r _ XP _ <<<"$LINE"
+  XPB="${XP:--}"
+  case "$ALLSEEN" in
+    *" $XPB "*) ;;
+    *) ALLSEEN="$ALLSEEN$XPB "; ALLORDER="${ALLORDER:+$ALLORDER }$XPB"; NPROJ=$((NPROJ+1)) ;;
+  esac
+done
+command -v brpf_init >/dev/null 2>&1 && brpf_init  # BH-9253 project floor: the rows each project still has ahead
+# VISITED is the same substring-set shape DONE_KEYS and CAPSAID use; VISITLIST is
+# the same thing in visit order, for the line. STOPREASON is decided by the
+# loop's own exit and never inferred afterwards (D9/D13): `budget` only when the
+# break below actually ran.
+VISITED=" "; VISITLIST=""; STOPREASON=drained; BR_EXIT=0
+NOW_TICK=$(date -u +%s)
+# HOW OLD IS THE OLDEST THING THIS TICK DID NOT TOUCH (BH-1122). `rungs=4/4
+# reason=budget` reads the same whether the lane is one rung behind or seven
+# hours behind, which is how hub #679 sat 434 minutes past its TTL with a tick
+# line on it every ten minutes. Only candidates the loop never DISPATCHED count:
+# a row that answered rc 3 (held, stalled, a tick dedupe) was looked at.
+OLDEST_MIN=""; BREAKAT=""; LIDX=-1
+br_note_untouched() {
+  local e="${1:--}"
+  case "$e" in ''|-|*[!0-9]*) return 0 ;; esac
+  if [ -z "$OLDEST_MIN" ] || [ "$e" -lt "$OLDEST_MIN" ]; then OLDEST_MIN="$e"; fi
+  if command -v br_untouched_note >/dev/null 2>&1; then br_untouched_note "${2:--}" "$e"; fi
+  return 0
+}
+command -v br_opt_prof_stage >/dev/null 2>&1 && br_opt_prof_stage loop
+for LINE in ${CANDS[@]+"${CANDS[@]}"}; do
+  LIDX=$((LIDX+1))
+  IFS=$'\t' read -r SRC P RKEY REASON URL REC TKEY PARKED <<<"$LINE"
+  [ -n "${RKEY:-}" ] || continue
+  command -v brpf_take >/dev/null 2>&1 && brpf_take "${P:--}"  # BH-9253 project floor
+  # THIS PROJECT'S LANE ROWS (BH-7123 wave B): applied as the row's project
+  # changes, memoised, the tick budgets kept fleet-wide (br_env_for_project).
+  br_env_for_project "$P"
+  [ -z "$BR_HOME_SLUG" ] || br_home_token
+  # >>> project hold
+  # IS THIS PROJECT HELD (BH-1465)? Asked here — above the budget break, above
+  # the DONE_KEYS mark, and a long way above br_one — because a held candidate
+  # was never looked at: it buys no agent round, takes no lock, spends no rung
+  # and stamps no visit, so the rungs it would have used go to the projects that
+  # are running. A second copy of the same park is skipped by the same branch.
+  # The check is one memoised lookup per project per tick, and a box mid-sync
+  # that carries this script without the gate library runs exactly as today.
+  if [ -n "${P:-}" ] && [ "$P" != "-" ] \
+     && command -v lane_project_held >/dev/null 2>&1 \
+     && lane_project_held blocked-resolver "$P"; then
+    case "$HELD_PROJECTS" in
+      *" $P "*) ;;
+      *) HELD_PROJECTS="$HELD_PROJECTS$P "
+         HELDN=0
+         for HELDLINE in ${CANDS[@]+"${CANDS[@]}"}; do
+           IFS=$'\t' read -r _ HELDP _ <<<"$HELDLINE"
+           if [ "${HELDP:--}" = "$P" ]; then HELDN=$((HELDN+1)); fi
+         done
+         say "$P: held — flags/$LANE_HELD_FLAG is set, so its $HELDN candidate(s) wait; no rung is spent on it and no visit is stamped for it" ;;
+    esac
+    [ "$BHW_ON" = 1 ] && bhw_ack "$P" "${TKEY:--}" "${URL:--}" held
+    br_note_untouched "${PARKED:--}"
+    continue
+  fi
+  # <<< project hold
+  command -v brge_row_empty >/dev/null 2>&1 && brge_row_empty "${URL:--}" && { STOPREASON=gh-budget-empty; BREAKAT="$LIDX"; break; }  # BH-10196
+  # THE TICK'S WALL BUDGET (BH-1457). Asked BEFORE the rung budget, because a
+  # tick that is out of time is out of time whatever its rungs say.
+  #
+  # IT IS GATED ON `LOOKED`, NOT ON `N` (review I2). The guarantee this gate
+  # buys is that a tick ALWAYS DOES SOMETHING — discovery is inside the budget
+  # (TICK_START is taken when the tick takes its lock), so on a fleet with 785
+  # candidates a small cap can be spent before the loop starts, and a lane that
+  # then looked at nothing would do nothing, for ever, logging exactly like a
+  # quiet tick. The first cut gated on N, the RUNG counter, which only moves on
+  # a non-rc-3 return — and every terminal, held, stalled, deduped and
+  # cap-refused row returns rc 3. A tick whose rows are all held therefore kept
+  # N at 0 and walked all 785 of them unbounded, and those rows are not free:
+  # br_hold_gate and br_hold_recheck read GitHub. LOOKED counts every row this
+  # loop dispatched, whatever it answered, so the bound now holds on the tick
+  # shape it was written for while the "at least one row" floor still stands.
+  #
+  # RUNGS ARE SERIAL AND STAY SERIAL. A bounded pool was the other half of the
+  # ask and this lane cannot hold one safely today, for ONE sufficient reason:
+  # br_cron_unlock releases the LANE-WIDE scan lock from inside the first rung's
+  # dispatch — flock lives on the open file description, so the unlock in one
+  # subshell releases the parent's, and the first rung to reach the dispatch
+  # would drop the tick's single-flight guard while others are still scanning.
+  # A second reason is real but not a blocker: NP, CAPSAID and VISITED are
+  # parent-shell ledgers a background subshell cannot write, so a pool's parent
+  # would have to update them after `wait`, the way mc_count_inc already does
+  # for the conductor's concurrent workers. Two reasons the first cut gave here
+  # were WRONG and are struck: an exported GH_TOKEN is per process, so two rungs
+  # in two subshells each hold their own and cannot clobber one another; and
+  # mc_row_put does take a flock — what is unlocked is the get/put PAIR inside
+  # mc_transition, a lost-update window only for two rungs on the same key,
+  # which the per-key lock already prevents.
+  if [ "$BR_HAVE_EPOCH" = 1 ]; then TICK_NOW=$EPOCHSECONDS; else TICK_NOW=$(date -u +%s); fi
+  if [ "$TICK_MAX" -gt 0 ] && [ "$LOOKED" -gt 0 ] \
+     && [ "$(( TICK_NOW - TICK_START ))" -ge "$TICK_MAX" ]; then
+    STOPREASON=tick-budget; BREAKAT="$LIDX"; break
+  fi
+  if [ "$N" -ge "$EFF_PER_TICK" ]; then STOPREASON=budget; BREAKAT="$LIDX"; break; fi
+  # ONE ACTION PER KEY PER TICK, even when two sources report the same park (a
+  # conductor row and a build record for the same ticket is the normal case).
+  case "$DONE_KEYS" in *" $P/$RKEY "*) continue ;; esac
+  DONE_KEYS="$DONE_KEYS$P/$RKEY "
+  [ -z "${br_only_pr_run:-}" ] && command -v bop_sweep_skip >/dev/null 2>&1 && bop_sweep_skip && continue  # BH-9369 fix 6: a one-PR run holds this PR
+  # Bash refuses an EMPTY associative subscript ("bad array subscript"), and
+  # br_round_robin deliberately keeps a candidate whose project field is empty
+  # rather than dropping it, so that line gets the "-" bucket here.
+  PB="${P:--}"
+  PCAP=$(br_per_tick_for "$P")
+  if [ "${NP[$PB]:-0}" -ge "$PCAP" ]; then
+    case "$CAPSAID" in
+      *" $PB "*) ;;
+      *) CAPSAID="$CAPSAID$PB "
+         say "$P: its share of this tick is spent ($PCAP rungs, BR_PER_TICK=$PER_TICK) — its remaining candidates wait for the next tick" ;;
+    esac
+    br_note_untouched "${PARKED:--}" "$PB"
+    continue
+  fi
+  # BH-9253: a project at its floor leaves the last rungs to a project with rows ahead that holds fewer (BR_PROJECT_FLOOR).
+  if command -v brpf_skip >/dev/null 2>&1 && brpf_skip "$PB"; then br_note_untouched "${PARKED:--}" "$PB"; continue; fi
+  # THIS TICK IS NOW LOOKING AT THIS PROJECT (BH-980). Stamped BEFORE the rung
+  # runs, not after: a fix round holds the subshell for up to 90 minutes and a
+  # tick killed inside one must still have moved its project to the back of the
+  # order, or the same project is first again on the next tick and the one behind
+  # it waits another ten minutes for nothing.
+  case "$VISITED" in
+    *" $PB "*) ;;
+    *) VISITED="$VISITED$PB "; VISITLIST="${VISITLIST:+$VISITLIST }$PB"
+       if [ "$PB" != "-" ]; then
+         read -r VLV VFS VLA <<<"$(br_visited_row "$PB")"
+         [ "$VFS" != 0 ] || VFS="$NOW_TICK"
+         br_visited_put "$PB" "$NOW_TICK" "$VFS" "$VLA"
+       fi ;;
+  esac
+  # EVERY ROW THIS LOOP DISPATCHES, whatever it answers (review I2). N is the
+  # RUNG budget and counts only rungs that ran; LOOKED is what the wall bound is
+  # measured against, so a tick made entirely of held rows is bounded too.
+  LOOKED=$((LOOKED+1))
+  hb_tick blocked-resolver "$P/$RKEY"
+  mkdir -p "$ST/$P" 2>/dev/null
+  # PER-KEY, NEVER GLOBAL. A fix round holds this for up to 90 minutes; one
+  # global lock would put the whole fleet's drain behind one slow build, which
+  # is the same "nothing is moving and nothing says so" this lane exists to end.
+  RC=0
+  # The row br_event acks against (bhw_event_ack), inside the subshell below.
+  BHW_P="$P"; BHW_TKEY="${TKEY:--}"; BHW_URL="${URL:--}"
+  [ "$BHW_ON" = 1 ] || BHW_P=""
+  command -v brrc_row_begin >/dev/null 2>&1 && brrc_row_begin "$P" "$RKEY"  # BH-9468: cap the row's read phase (BR_ROW_MAX_SECS)
+  command -v br_opt_prof_row_begin >/dev/null 2>&1 && br_opt_prof_row_begin
+  command -v brrb_begin >/dev/null 2>&1 && brrb_begin  # BH-9952: the rung time bound (BR_RUNG_MAX_SECS)
+  (
+    command -v brrc_row_pid >/dev/null 2>&1 && brrc_row_pid
+    exec 9>"$H/locks/blocked-resolver-$P-$RKEY.lock"
+    # A HELD KEY LOCK IS A ROUND ALREADY RUNNING, and it says so (BH-5125): this
+    # exit used to be silent. rc stays 0 on purpose, so the rung accounting
+    # below counts it exactly as it always has.
+    flock -n 9 || {
+      say "$P/$RKEY: key lock held — a round for it is already running (locks/blocked-resolver-$P-$RKEY.lock); not dispatched this tick"
+      [ -n "$BHW_P" ] && bhw_ack "$P" "${TKEY:--}" "${URL:--}" lock-held
+      exit 0
+    }
+    # EVERY exit path drops the ledger row, a kill included: a slot a dead round
+    # holds is never given back. Since BH-1363 the round's WORKTREE goes first, so
+    # a slot is never handed back while its scratch tree is still on the disk.
+    trap 'br_wt_drop "the round ended"; br_round_end' EXIT
+    # A SIGNAL CLEANS UP AFTER THE AGENT, NOT UNDER IT. On a signal bash runs the
+    # EXIT trap AT ONCE and abandons the wait on the agent, which `timeout` put in
+    # its own process group, so it would write into the worktree being deleted.
+    # This trap waits for the agent, then cleans up. 143 = 128 + SIGTERM.
+    trap 'br_wt_drop "the round was signalled"; mc_git_auth_clear 2>/dev/null; br_round_end; exit 143' TERM INT HUP
+    command -v brrb_arm >/dev/null 2>&1 && brrb_arm
+    br_one "$SRC" "$P" "$RKEY" "$REASON" "${URL:--}" "${REC:--}" "${TKEY:--}"
+  ) </dev/null || RC=$?
+  command -v brrb_end >/dev/null 2>&1 && brrb_end "$P" "$RKEY" "$SRC" "$REASON" && RC=124
+  command -v br_opt_prof_row_end >/dev/null 2>&1 && br_opt_prof_row_end "$P" "$RKEY" "$SRC" "$REASON" "$RC"
+  command -v brrc_row_end >/dev/null 2>&1 && brrc_row_end "$P" "$RKEY" "$RC" && { RC=3; br_note_untouched "${PARKED:--}" "$PB"; }  # BH-9468: a stopped row is carried, no rung
+  [ -n "$BHW_P" ] && bhw_ack "$P" "${TKEY:--}" "${URL:--}" dispatched
+  BHW_P=""
+  # rc 3 = the row is HELD and took no rung. PER_TICK counts RUNGS, so a held
+  # candidate must not eat a slot: one held ticket at the top of the list would
+  # otherwise starve the whole drain, at zero cost and in silence. The project
+  # share counts the same thing for the same reason — a held ticket at the top
+  # of a capped project would otherwise be that project's entire tick.
+  [ "$RC" = 3 ] || { N=$((N+1)); NP[$PB]=$(( ${NP[$PB]:-0} + 1 )); }
+  # OFF THE HUB, EVERY CANDIDATE'S WRITES REACH THE HUB BEFORE THE NEXT ONE
+  # (BH-6128). A write-back that fails stops the run: no later rung runs on
+  # state the hub has not received, and the run exits 75.
+  if [ -n "${LANE_RUN_ID:-}" ] && command -v lri_checkpoint >/dev/null 2>&1 \
+     && ! BR_CKPT=$(lri_checkpoint blocked-resolver "$PB" 2>&1); then
+    say "$PB/$RKEY: the write-back to the hub failed ($(printf '%s' "$BR_CKPT" | tail -n 1)) — this run stops before its next candidate"
+    STOPREASON=writeback-failed; BR_EXIT=75; break
+  fi
+done
+command -v brrc_tick_end >/dev/null 2>&1 && brrc_tick_end  # BH-9468: the row-cap carry ledger
+
+# ONE LINE PER TICK (BH-980), and only when there was something to do. An idle
+# tick stays quiet — CLAUDE.md's "if a run finds nothing new, exit quietly", and
+# tests/rebuild-ledger.bh-946-test.sh reads an empty log as proof a refused run
+# took no tick at all. What the line has to answer is the question the hub could
+# not answer for seven hours: did this tick look at project-5, and if not, why.
+#
+# A TICK WHOSE WHOLE LIST WAS RETIRED IS NOT AN IDLE TICK (BH-1457), so the
+# guard asks what DISCOVERY found rather than what survived the pre-pass: 270
+# finished rows coming off the list is the fact this ticket is about, and a lane
+# that dropped them in silence would be indistinguishable from one that found
+# nothing. A genuinely idle tick has RAWCOUNT=0 and stays quiet exactly as it
+# does today.
+SKIPLIST=""; OLDEST_UNTOUCHED="-"
+# THE RUNG BUDGET THIS TICK HANDS ON (BH-1457). Only a tick that ran out of WALL
+# clock is owed anything: a drained tick had nothing left to do, and a tick that
+# spent every rung it was allowed was not cut short. Clamped to BR_PER_TICK so
+# the next tick's budget can at most double.
+BUDGET_CARRY=0
+if [ "$STOPREASON" = tick-budget ]; then
+  BUDGET_CARRY=$(( EFF_PER_TICK - N ))
+  [ "$BUDGET_CARRY" -ge 0 ] || BUDGET_CARRY=0
+  [ "$BUDGET_CARRY" -le "$PER_TICK" ] || BUDGET_CARRY="$PER_TICK"
+fi
+BUDGET_TMP="$BUDGET_FILE.tmp.$$"
+# A WRITE THAT FAILED SAYS SO (review M3). Without the line, an unwritable $ST
+# leaves the PREVIOUS carry on disk and the next tick re-spends it, for ever, on
+# a lane whose tick lines all look correct. A one-PR run (BH-9369) writes no carry.
+if [ -n "${br_only_pr_run:-}" ] || { printf '%s\n' "$BUDGET_CARRY" > "$BUDGET_TMP" 2>/dev/null && mv -f "$BUDGET_TMP" "$BUDGET_FILE" 2>/dev/null; }; then :
+else say "the carried rung budget could not be written to $BUDGET_FILE — the next tick will re-read the previous value"; fi
+rm -f "$BUDGET_TMP" 2>/dev/null
+REBUILDS_BOUGHT=0
+[ -n "${TICK_REBUILDS:-}" ] && REBUILDS_BOUGHT=$(grep -c . "$TICK_REBUILDS" 2>/dev/null)
+case "$REBUILDS_BOUGHT" in ''|*[!0-9]*) REBUILDS_BOUGHT=0 ;; esac
+# WHAT THE OPTIONAL SEAM AND THE MODEL CALLS SPENT (BH-1468). Read with the same
+# guard REBUILDS_BOUGHT uses: `grep -c` prints 0 and exits 1 on an empty file,
+# so the count is taken and then range-checked rather than papered over with an
+# `|| echo 0` that would also swallow an unreadable file. Three of the four are
+# written by optional modules that do not exist yet and read 0 until they land.
+N_CARRIED=0; N_MECHANICAL=0; N_FAMILIES=0; N_LLM=0
+if [ -n "${TICK_COUNTS:-}" ]; then
+  N_CARRIED=$(grep -cx carried "$TICK_COUNTS" 2>/dev/null)
+  N_MECHANICAL=$(grep -cx mechanical "$TICK_COUNTS" 2>/dev/null)
+  N_FAMILIES=$(grep -cx family "$TICK_COUNTS" 2>/dev/null)
+  N_LLM=$(grep -cx llm "$TICK_COUNTS" 2>/dev/null)
+fi
+case "$N_CARRIED"    in ''|*[!0-9]*) N_CARRIED=0 ;; esac
+case "$N_MECHANICAL" in ''|*[!0-9]*) N_MECHANICAL=0 ;; esac
+case "$N_FAMILIES"   in ''|*[!0-9]*) N_FAMILIES=0 ;; esac
+case "$N_LLM"        in ''|*[!0-9]*) N_LLM=0 ;; esac
+if [ "$RAWCOUNT" -gt 0 ]; then
+  for PJ in $ALLORDER; do
+    # A PROJECT AN OPERATOR HELD IS NOT SKIPPED, it is stopped (BH-1465). It is
+    # out of the skiplist for the same reason it gets no visit stamp: the
+    # STARVED walk and br_saturated_alert both read this list, and paging that a
+    # deliberately held project has waited an hour is the pager crying about the
+    # thing somebody just turned off. Its own held line already said so.
+    case "$HELD_PROJECTS" in *" $PJ "*) continue ;; esac
+    case "$VISITED" in *" $PJ "*) ;; *) SKIPLIST="${SKIPLIST:+$SKIPLIST }$PJ" ;; esac
+  done
+  # Everything from the break to the end of the list was never looked at —
+  # except a SECOND copy of a ticket this tick already acted on. Two sources
+  # reporting one park is the normal case (the loop above skips the duplicate on
+  # DONE_KEYS), and a copy that happens to sit past the break is the same ticket:
+  # reading its park age as "waiting" would age the lane by a park it just
+  # worked. This can only overstate, never understate, which is why it is a
+  # filter here rather than a second ledger.
+  if [ -n "$BREAKAT" ]; then
+    for ((BI = BREAKAT; BI < ${#CANDS[@]}; BI++)); do
+      IFS=$'\t' read -r _ XP XRKEY _ _ _ _ XPARKED <<<"${CANDS[$BI]}"
+      case "$DONE_KEYS" in *" $XP/$XRKEY "*) continue ;; esac
+      br_note_untouched "${XPARKED:--}" "${XP:--}"
+    done
+  fi
+  # `-` when nothing was left untouched OR when none of the untouched rows
+  # carried a park age. Never 0m: "nothing is waiting" and "we cannot tell how
+  # long it has waited" are different facts (D11).
+  if [ -n "$OLDEST_MIN" ]; then
+    OLDEST_AGE=$(( NOW_TICK - OLDEST_MIN )); [ "$OLDEST_AGE" -ge 0 ] || OLDEST_AGE=0
+    OLDEST_UNTOUCHED="$((OLDEST_AGE / 60))m"
+  fi
+  TICKREASON="$STOPREASON"
+  [ "$ORDER_RC" = 2 ] && TICKREASON="$TICKREASON+ordering-fallback"
+  # A PRE-PASS THAT DID NOT FINISH gets the same treatment as an ordering that
+  # fell back (review I5): the tick otherwise looks entirely normal — same
+  # count, same reason word — while nothing was retired and nothing was costed.
+  [ "$PRE_RC" = 2 ] && TICKREASON="$TICKREASON+prepass-fallback"
+  # A RECORD THE INDEX COULD NOT PARSE is a park that is neither retired nor
+  # costed. The log line naming the count comes from br_prepass; this is the
+  # grep-able mark on the tick itself, the shape +ordering-fallback already has.
+  [ "$IDX_BAD" = 0 ] || TICKREASON="$TICKREASON+index-short"
+  # HOW LONG THE TICK ACTUALLY TOOK. The whole of ask 7 was a 53-MINUTE number,
+  # and `reason=tick-budget` alone does not say whether the tick ran 31 minutes
+  # or three hours — a fix round can hold it 90 minutes past the cap, and
+  # discovery alone can eat the budget before the first rung. It is also the
+  # field to read when `rungs=` looks small: on a permanently wall-bound lane the
+  # carry sits at its clamp, so the DENOMINATOR is 2x BR_PER_TICK for ever and
+  # `rungs=3/100` means "time-bound", not "idle" (review M13).
+  TICKSECS=$(( $(br_now) - TICK_START ))
+  [ "$TICKSECS" -ge 0 ] || TICKSECS=0
+  # `candidates` is what DISCOVERY found and `retired` is what the pre-pass
+  # dropped, so candidates minus retired is what the loop could reach. `rungs`
+  # is over the EFFECTIVE budget, which is BR_PER_TICK on every tick that
+  # carried nothing — i.e. every tick at defaults.
+  # `carried`, `mechanical` and `families` are the optional seam's (BH-1468) and
+  # read 0 until #1470 and #1471 land; `llm_rungs` is every dispatch that
+  # REACHED a model call, which is the number to read `rungs` against.
+  say "tick: candidates=$RAWCOUNT retired=$RETIRED carried=$N_CARRIED mechanical=$N_MECHANICAL families=$N_FAMILIES llm_rungs=$N_LLM projects=$NPROJ visited=[$VISITLIST] skipped=[$SKIPLIST] rungs=$N/$EFF_PER_TICK reason=$TICKREASON secs=$TICKSECS rebuilds=$REBUILDS_BOUGHT/$REBUILD_CAP budget_carry=$BUDGET_CARRY oldest_untouched=$OLDEST_UNTOUCHED${IDX_NEW:+ bad_records=[$IDX_NEW]}"
+  # Where this tick's time and calls went (BH-5946, bin/lib/br/opt/profile.sh).
+  command -v br_opt_prof_tick_end >/dev/null 2>&1 && br_opt_prof_tick_end
+  # THE STARVATION CLOCK. A project is starved when it HAD candidates this tick
+  # and got no look at all; a project with nothing parked is not starved however
+  # old its row, so only SKIPLIST is walked. One line per episode: last_alerted
+  # is compared with the newer of last_visited and first_seen, so a later visit
+  # re-arms it and an unchanged situation stays silent.
+  for PJ in $SKIPLIST; do
+    [ "$PJ" != "-" ] || continue
+    read -r VLV VFS VLA <<<"$(br_visited_row "$PJ")"
+    # FIRST SIGHT IS NOT STARVATION. A project this lane has never had a row for
+    # gets its clock started and nothing else — alerting on it would page for
+    # every new park in the fleet, ten minutes after it was parked.
+    if [ "$VLV" = 0 ] && [ "$VFS" = 0 ]; then
+      br_visited_put "$PJ" 0 "$NOW_TICK" 0
+      continue
+    fi
+    ANCHOR="$VLV"; [ "$VFS" -le "$ANCHOR" ] || ANCHOR="$VFS"
+    AGE=$((NOW_TICK - ANCHOR)); [ "$AGE" -ge 0 ] || AGE=0
+    [ "$AGE" -gt "$STARVE_SECS" ] || continue
+    [ "$VLA" -le "$ANCHOR" ] || continue
+    KCNT=0
+    for LINE in ${CANDS[@]+"${CANDS[@]}"}; do
+      IFS=$'\t' read -r _ XP _ <<<"$LINE"
+      if [ "${XP:--}" = "$PJ" ]; then KCNT=$((KCNT+1)); fi
+    done
+    if [ "$VLV" != 0 ]; then
+      SINCE=$(date -u -d "@$VLV" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || SINCE="epoch $VLV"
+    else
+      SINCE="it first appeared at $(date -u -d "@$VFS" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo "epoch $VFS")"
+    fi
+    br_starved_alert "$PJ" "$KCNT" "$AGE" "$SINCE" "$VISITLIST"
+    # THE ALERT IS SENT BEFORE THE STAMP, and the stamp is written whatever the
+    # send answered: lane-alert.sh carries its own durable ALERTS.log half, and
+    # re-paging every ten minutes because a beat hiccuped is precisely the noise
+    # the "ONE line" ask forbids.
+    br_visited_put "$PJ" "$VLV" "$VFS" "$NOW_TICK"
+  done
+fi
+# ONE PAGE PER PROJECT EPISODE when its oldest untouched park passes
+# BR_UNTOUCHED_ALERT_MIN (BH-5913, bin/lib/br/opt/untouched.sh). Outside the
+# block above on purpose: a tick with no candidates ends every episode.
+if command -v br_untouched_alert >/dev/null 2>&1; then br_untouched_alert "$NOW_TICK"; fi
+# THE PARENT WAIT CLOCK (BH-5741): one ALERTS line per BLOCKed parent whose
+# approved children have waited BR_PARENT_WAIT_ALERT_MIN with no fix round.
+# Not observe-gated, like STARVED: a page about state is not a rung.
+if [ -n "${BR_PARENT_TICK:-}" ] && command -v br_opt_parent_wait >/dev/null 2>&1; then
+  br_opt_parent_wait "$BR_PARENT_TICK"
+fi
+[ -z "${BR_PARENT_TICK:-}" ] || rm -f "$BR_PARENT_TICK"
+
+# ---------------------------------------------------------------------------
+# SATURATION (BH-1122). A tick that ends on its budget is ordinary; K of them in
+# a row is a lane that will never reach the back of its own list, and before
+# this the two were the same line in the log. On the hub, 40 consecutive ticks
+# ended `rungs=4/4 reason=budget` and nothing anywhere said the drain was
+# falling behind — the STARVED alert next door only fires for a project with no
+# look at all, which is a different question.
+#
+# The streak lives in $ST/.saturation.tsv — a dotfile for the same reason the
+# visit ledger is one (br_from_rebuilds globs "$ST"/*/*.json) — and is rewritten
+# whole with tmp+mv. No lock: two overlapping ticks can at worst double-count
+# one tick, which moves the page one tick earlier, and a lock held across a tick
+# end would be a queue (D33). The `alerted` flag is what makes it ONE line per
+# episode, and the first tick that ends any other way resets both it and the
+# marker bin/merge-conductor.sh reads.
+# A PROJECT RUN KEEPS ITS OWN STREAK (BH-5913): runs of different projects
+# overlap, and a shared streak would count one project's budget endings against
+# another. Its marker is named for the project's REPO, the key
+# bin/lib/mc/classify.sh holds (mc_resolver_saturated). A whole-fleet scan keeps
+# the fleet-wide files.
+SAT_FILE="$ST/.saturation.tsv"
+SAT_MARK="$ST/.saturated"
+if [ -n "$ONLY" ]; then
+  SAT_FILE="$ST/.saturation-$ONLY.tsv"
+  SAT_SLUG=$("$H/bin/fleet-conf.sh" "$ONLY" repo 2>/dev/null) || SAT_SLUG=""
+  case "$SAT_SLUG" in
+    */*) SAT_MARK="$ST/.saturated-${SAT_SLUG//\//_}" ;;
+    *)   SAT_MARK="$ST/.saturated-project-$ONLY" ;;
+  esac
+fi
+SAT_STREAK=0; SAT_ALERTED=0
+declare -A SAT_RUNGS=()
+if [ -r "$SAT_FILE" ]; then
+  while IFS=$'\t' read -r SKEY SA SB SC; do
+    case "$SKEY" in
+      streak) case "$SA" in ''|*[!0-9]*) ;; *) SAT_STREAK="$SA" ;; esac
+              [ "${SC:-0}" = 1 ] && SAT_ALERTED=1 ;;
+      rungs)  [ -n "${SA:-}" ] || continue
+              case "${SB:-}" in ''|*[!0-9]*) ;; *) SAT_RUNGS["$SA"]="$SB" ;; esac ;;
+    esac
+  done < "$SAT_FILE"
+fi
+
+SAT_TMP="$SAT_FILE.tmp.$$"
+# A WALL-BUDGET TICK IS A SATURATED TICK TOO (BH-1457). `budget` and
+# `tick-budget` are one condition wearing two words — this lane cannot reach the
+# back of its own list — so letting the new ending reset the streak would
+# silence the SATURATED alert on exactly the fleet that needs it.
+case "$STOPREASON" in budget|tick-budget) SAT_ENDED=1 ;; *) SAT_ENDED=0 ;; esac
+if [ "$SAT_ENDED" = 1 ] && [ -z "${br_only_pr_run:-}" ]; then  # BH-9369: a one-PR run leaves the streak, marker and alert to the sweep
+  SAT_STREAK=$((SAT_STREAK + 1))
+  if [ "${#NP[@]}" -gt 0 ]; then
+    for PJ in "${!NP[@]}"; do
+      SAT_RUNGS["$PJ"]=$(( ${SAT_RUNGS[$PJ]:-0} + ${NP[$PJ]:-0} ))
+    done
+  fi
+  if [ "$SAT_STREAK" -ge "$SATURATED_TICKS" ] && [ "$SAT_ALERTED" = 0 ]; then
+    br_saturated_alert "$SAT_STREAK" "$RAWCOUNT" "$OLDEST_UNTOUCHED" "$SKIPLIST" \
+                       "$STOPREASON" "$RETIRED" "${TICKSECS:-0}"
+    # The flag is written whatever the send answered — lane-alert.sh carries its
+    # own durable ALERTS.log half, and re-paging because a beat hiccuped is
+    # exactly the noise "one line" forbids (the STARVED precedent).
+    SAT_ALERTED=1
+    : > "$SAT_MARK"
+  fi
+  { printf 'streak\t%s\talerted\t%s\n' "$SAT_STREAK" "$SAT_ALERTED"
+    if [ "${#SAT_RUNGS[@]}" -gt 0 ]; then
+      for PJ in "${!SAT_RUNGS[@]}"; do printf 'rungs\t%s\t%s\n' "$PJ" "${SAT_RUNGS[$PJ]}"; done
+    fi
+    if command -v brps_wait_line >/dev/null 2>&1; then brps_wait_line; fi  # BH-11290: the count of PRs left waiting (rc 0 without it: the mv below runs)
+  } > "$SAT_TMP" 2>/dev/null && mv -f "$SAT_TMP" "$SAT_FILE"
+  rm -f "$SAT_TMP" 2>/dev/null
+elif [ -z "${br_only_pr_run:-}" ] && [ "$STOPREASON" != gh-budget-empty ]; then
+  # An empty-budget stop (BH-10196) is neither: the streak is left as it is.
+  # Drained, or an idle tick with no candidates at all. Either way this lane is
+  # keeping up with its list and the episode is over.
+  printf 'streak\t0\talerted\t0\n' > "$SAT_TMP" 2>/dev/null && mv -f "$SAT_TMP" "$SAT_FILE"
+  rm -f "$SAT_TMP" "$SAT_MARK" 2>/dev/null
+fi
+
+# The lane lock is already released by br_cron_unlock inside the first
+# dispatched rung; this closes the fd on every other path out (an idle
+# tick, a tick whose every row was held) so nothing leaves it open.
+# The push-rejected pool terminals, listed and told once (BH-6821).
+command -v br_pool_terminal_pass >/dev/null 2>&1 && br_pool_terminal_pass "$ONLY"
+exec 8>&-
+# THE HAND-OFF SWEEP (BH-5125), after everything above has had its say.
+# Not after an empty-budget stop (BH-10196): a tick that could not read GitHub
+# gives no HANDOFF-WAIT verdict and pages nothing.
+[ "$BHW_ON" = 1 ] && [ "$STOPREASON" != gh-budget-empty ] && bhw_sweep "$STOPREASON"
+command -v brpf_zero_alert >/dev/null 2>&1 && brpf_zero_alert  # BH-9253: 0 rungs while own hand-offs got no ack = one alert
+hb_done blocked-resolver
+exit "$BR_EXIT"

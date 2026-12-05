@@ -19,10 +19,11 @@
 #               the dedup fallback when the ledger is unreachable.
 # The root is HARNESS, then H (BH-2613). No root is no answer: pmv_act returns 1.
 
-# BH-8962: the ticket is filed over REST, never `gh issue create` (GraphQL).
+# BH-7923: the ticket is filed through the filer seam trk_file_once (one title
+# search on the harness repo's tracker, then ONE create), never GraphQL.
 # Without the helper no ticket is filed and the next run retries.
-# shellcheck source=bin/lib/tracker/gh-issue-create.sh
-[ -r "$(dirname "${BASH_SOURCE[0]}")/tracker/gh-issue-create.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/tracker/gh-issue-create.sh"
+# shellcheck source=bin/lib/trk-file.sh
+[ -r "$(dirname "${BASH_SOURCE[0]}")/trk-file.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/trk-file.sh"
 
 pmv_norm() { printf '%s' "${1:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]'; }
 
@@ -123,14 +124,15 @@ pmv_act() {
     return 0
   fi
   command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$slug" >/dev/null 2>&1 || true; }
-  # REST search, not `gh issue list` (the BH-1585 GraphQL ratchet). A failed
-  # search is no answer, so we still file: the ledger and marker above are the
-  # dedup guard, and search indexing lags a fresh issue anyway.
-  num=$(timeout 30 gh api -X GET search/issues -f q="repo:$slug in:title \"$key\"" -q '.items[0].number // empty' 2>/dev/null)
-  if ! [[ "$num" =~ ^[0-9]+$ ]]; then
-    num=""
-    body=$(mktemp 2>/dev/null) || { _pmv_log "MISMATCH: $key ticket not filed: no temp file; status stays paged"; return 0; }
-    cat > "$body" <<EOF
+  # BH-7923: one title search for `post-merge verify: <key>`, then ONE create
+  # (label infra) only when no open ticket answers it. A search that fails
+  # files nothing: the status stays paged and the next run retries. The
+  # ledger and the marker above stay the first dedup guard.
+  local tf out frc=0 why=""
+  num=""
+  body=$(mktemp 2>/dev/null) && tf=$(mktemp 2>/dev/null) || { rm -f "${body:-}"; _pmv_log "MISMATCH: $key ticket not filed: no temp file; status stays paged"; return 0; }
+  printf 'post-merge verify: %s not served\n' "$key" > "$tf"
+  cat > "$body" <<EOF
 Post-merge verify (BH-3690) found prod not serving a merged commit.
 
 - key: \`$key\`
@@ -141,18 +143,20 @@ Post-merge verify (BH-3690) found prod not serving a merged commit.
 
 The alert already went out once through alert-line.sh. This ticket carries no ai-build label on purpose: a person or the precision lane decides the fix.
 EOF
-    if command -v gh_issue_create >/dev/null 2>&1 \
-      && GH_ISSUE_CREATE_TIMEOUT_S=60 gh_issue_create "$slug" "post-merge verify: $key not served" "$body" infra > /dev/null 2>&1; then
-      num="$GH_ISSUE_NUMBER"
-    fi
-    rm -f "$body"
+  if command -v trk_file_once >/dev/null 2>&1; then
+    out=$(trk_file_once "$slug" "post-merge verify: $key" "$tf" "$body" --label infra 2>"$tf.err") || frc=$?
+    why=$(grep -m1 '^trk-file:' "$tf.err" 2>/dev/null)
+    [ "$frc" = 0 ] && num=$(printf '%s' "$out" | jq -r 'select(.action == "existing" or .action == "created") | .key // empty' 2>/dev/null)
   fi
+  rm -f "$body" "$tf" "$tf.err"
+  num="${num#\#}"
   if [ -z "$num" ]; then
-    _pmv_log "MISMATCH: $key ticket not filed on $slug (gh issue create gave no issue number); status stays paged, the next run retries"
+    _pmv_log "MISMATCH: $key ticket not filed on $slug (the tracker create gave no ticket${why:+: ${why#trk-file: }}); status stays paged, the next run retries"
     return 0
   fi
-  _pmv_ledger put "$key" ticketed "$(jq -nc --arg s "$served" --arg i "$num" '{served:$s,issue:($i|tonumber)}' 2>/dev/null)" || true
+  # The issue stays a number for a GitHub `#N`; another tracker's key is kept as its string.
+  _pmv_ledger put "$key" ticketed "$(jq -nc --arg s "$served" --arg i "$num" '{served:$s,issue:(if ($i | test("^[0-9]+$")) then ($i|tonumber) else $i end)}' 2>/dev/null)" || true
   mkdir -p "$(dirname "$marker")" 2>/dev/null && printf 'ticketed %s\n' "$num" > "$marker" 2>/dev/null
-  _pmv_log "MISMATCH: $key ticketed $slug#$num"
+  if [[ "$num" =~ ^[0-9]+$ ]]; then _pmv_log "MISMATCH: $key ticketed $slug#$num"; else _pmv_log "MISMATCH: $key ticketed $num"; fi
   return 0
 }

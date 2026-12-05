@@ -30,7 +30,7 @@ cp "$DIR/bin/deploy-verify.sh" "$DIR/bin/prod-url.sh" "$DIR/bin/fleet-conf.sh" "
 cp "$DIR/bin/lib/deploy-kind.sh" "$H/bin/lib/"
 [ -f "$DIR/bin/post-merge-verify.sh" ] && cp "$DIR/bin/post-merge-verify.sh" "$H/bin/"
 [ -f "$DIR/bin/lib/post-merge-verify.sh" ] && cp "$DIR/bin/lib/post-merge-verify.sh" "$H/bin/lib/"
-# BH-8962: the lib files its ticket through bin/lib/tracker/gh-issue-create.sh.
+# BH-7923: the lib files its ticket through bin/lib/trk-file.sh (the filer seam).
 scratch_install_closure bin/lib/post-merge-verify.sh "$H" >/dev/null || exit 1
 printf '#!/bin/bash\nexit 0\n' > "$H/bin/deploy-kind-resolve.sh"
 chmod +x "$H/bin/"*.sh
@@ -68,11 +68,34 @@ EOF
 #   $T/create   ok (prints an issue URL) | fail (rc 1)
 # The REST create (BH-8962) is answered from the `issue create` arm, through
 # the adapter, so that arm still logs one `issue create` line per create.
+# BH-7923: the lib files through the filer seam (bin/lib/trk-file.sh), whose
+# GitHub arm is gh_rest: `api -i -X GET search/issues` (one open hit titled
+# for KEY when \$T/search holds a number), `api -i -X POST repos/S/issues
+# --input F` (logged as the same `issue create -R S --title T --label L` line,
+# answered #4242 or, on `fail`, HTTP 502) and the read-back of #4242.
 cat > "$T/fakebin/gh" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$T/gh.txt"
 . "$DIR/tests/lib/gh-cli-rest-adapter.sh" || exit 1
 gh_cli_rest_create "\$0" "\$@" && exit 0
+case "\$*" in
+  "api -i -X GET search/issues"*)
+    n=\$(cat "$T/search" 2>/dev/null)
+    printf 'HTTP/1.1 200 OK\r\n\r\n'
+    if [ -n "\$n" ]; then jq -nc --argjson n "\$n" '{items: [{number: \$n, state: "open", title: "post-merge verify: $KEY not served", html_url: ("https://github.com/o/harness/issues/" + (\$n|tostring))}]}'
+    else echo '{"items":[]}'; fi
+    exit 0 ;;
+  "api -i -X POST repos/"*"/issues --input "*)
+    s=\${5#repos/}; s=\${s%/issues}
+    printf 'issue create -R %s --title %s%s\n' "\$s" "\$(jq -r .title "\$7")" "\$(jq -r '.labels[] | " --label " + .' "\$7" | tr -d '\n')" >> "$T/gh.txt"
+    [ "\$(cat "$T/create" 2>/dev/null)" = fail ] && { printf 'HTTP/1.1 502 Bad Gateway\r\n\r\n{}'; exit 0; }
+    jq -c '{number: 4242, html_url: "https://github.com/o/harness/issues/4242", state: "open", title, body, labels: [.labels[] | {name: .}]}' "\$7" > "$T/issue-4242.json"
+    printf 'HTTP/1.1 201 Created\r\n\r\n'; cat "$T/issue-4242.json"; exit 0 ;;
+  "api -i -X GET repos/"*"/issues/4242/comments"*)
+    printf 'HTTP/1.1 200 OK\r\n\r\n[]'; exit 0 ;;
+  "api -i -X GET repos/"*"/issues/4242"*)
+    printf 'HTTP/1.1 200 OK\r\n\r\n'; cat "$T/issue-4242.json"; exit 0 ;;
+esac
 case "\$*" in
   *deployments/*statuses*) echo success ;;
   *deployments/77*) cat "$T/served" 2>/dev/null ;;

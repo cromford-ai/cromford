@@ -19,9 +19,13 @@
 #      function is callable after the block (main shell)
 #   M1 placement: after the optional loop, before the dispatcher; the only text
 #      naming blocked-resolver.d; BR_OPT_MODULES unchanged; nothing generated
-#   M2 two sibling branches each add a fragment (+1 call site) and merge clean;
-#      the merged block loads both; the old BR_OPT_MODULES append conflicts
-#   C1 the shipped catalog has one row for bin/blocked-resolver.sh
+#   M2 two sibling branches each add a fragment (+1 call site, made in the
+#      config/blocked-resolver.d/ fragment and re-rendered: BH-10255 registered
+#      the driver as a render) and merge clean; the merged block loads both; the
+#      old BR_OPT_MODULES append conflicts
+#   C1 the shipped catalog has two rows for bin/blocked-resolver.sh: the
+#      BH-7450 module row (bin/blocked-resolver.d/) and the BH-10255 render row
+#      (rendered config/blocked-resolver.d/)
 #   C2 a source line appended to the driver with no fragment -> lint rc 1
 #   C3 a fragment-only PR, and a +1/-1 value edit of the driver -> rc 0
 #   C4 growth of bin/lib/br/ladder.sh and bin/lib/br/opt/stale.sh -> rc 0
@@ -172,6 +176,7 @@ mk() {
   mkdir -p catalog bin/lib/br/opt bin/blocked-resolver.d
   cp "$CAT" catalog/list-files.tsv
   cp "$DRIVER" bin/blocked-resolver.sh
+  mkdir -p config && cp -r "$REPO/config/blocked-resolver.d" config/
   echo 'fragments' > bin/blocked-resolver.d/README.md
   printf 'echo ladder\n' > bin/lib/br/ladder.sh
   printf 'echo stale\n' > bin/lib/br/opt/stale.sh
@@ -181,6 +186,17 @@ pr() { git add -A && git commit -q -m "${1:-pr}"; }
 lint() { OUT=$("$LINT" "$@" 2>&1); RC=$?; }
 # insert_after <line no> <text> <file>
 insert_after() { awk -v n="$1" -v t="$2" '{print} NR==n{print t}' "$3" > "$3.tmp" && mv "$3.tmp" "$3"; }
+# frag_insert_after <function line> <text>: the registered way to grow the
+# driver (BH-10255): insert <text> after <function line> in the
+# config/blocked-resolver.d/ fragment that holds it, then re-render the driver
+# (the LC_ALL=C concatenation, what bin/render-split.sh writes).
+frag_insert_after() {
+  local f n
+  f=$(LC_ALL=C grep -lx -- "$1" config/blocked-resolver.d/[0-9]*.txt | head -1)
+  n=$(grep -nx -- "$1" "$f" | head -1 | cut -d: -f1)
+  insert_after "$n" "$2" "$f"
+  ( shopt -s nullglob; LC_ALL=C; cat config/blocked-resolver.d/[0-9]*.txt ) > bin/blocked-resolver.sh
+}
 # The old shape: one more BR_OPT_MODULES word and a comment pair above it.
 append_module_word() {
   local ln; ln=$(grep -n '^BR_OPT_MODULES="' bin/blocked-resolver.sh | cut -d: -f1)
@@ -189,21 +205,21 @@ append_module_word() {
 }
 
 # M2
-fa=$(grep -n '^br_queue_enq() {' "$DRIVER" | cut -d: -f1)
-fb=$(grep -n '^br_rebuild_wait() {' "$DRIVER" | cut -d: -f1)
 mk m2
 git checkout -q -b a base
 echo 'bh101_a_gate() { echo A; }' > bin/blocked-resolver.d/bh-101-a.sh
-insert_after "$fa" '  command -v bh101_a_gate >/dev/null 2>&1 && bh101_a_gate' bin/blocked-resolver.sh
+frag_insert_after 'br_queue_enq() {' '  command -v bh101_a_gate >/dev/null 2>&1 && bh101_a_gate'
 pr a; lint --base base; rc_a=$RC
 git checkout -q -b b base
 echo 'bh102_b_gate() { echo B; }' > bin/blocked-resolver.d/bh-102-b.sh
-insert_after "$fb" '  command -v bh102_b_gate >/dev/null 2>&1 && bh102_b_gate' bin/blocked-resolver.sh
+frag_insert_after 'br_rebuild_wait() {' '  command -v bh102_b_gate >/dev/null 2>&1 && bh102_b_gate'
 pr b; lint --base base; rc_b=$RC
 git checkout -q -b merged base
 git merge -q --no-edit a >/dev/null 2>&1; rc_ma=$?
 git merge -q --no-edit b >/dev/null 2>&1; rc_mb=$?
 bash -n bin/blocked-resolver.sh; rc_n=$?
+# the merged driver is still the render of the merged fragments
+( shopt -s nullglob; LC_ALL=C; cat config/blocked-resolver.d/[0-9]*.txt ) | cmp -s - bin/blocked-resolver.sh; rc_rend=$?
 block_of bin/blocked-resolver.sh > "$T/m2-block.sh"
 run_block "$T/m2-block.sh" "$T/m2" '' 'bh101_a_gate; bh102_b_gate'
 m2_out=$OUT; m2_rc=$RC
@@ -216,16 +232,16 @@ git merge -q --no-edit cb >/dev/null 2>&1; rc_ctl=$?
 git merge --abort >/dev/null 2>&1
 cd "$T" || exit 1
 if [ -s "$T/m2-block.sh" ] && [ "$rc_a" = 0 ] && [ "$rc_b" = 0 ] && [ "$rc_ma" = 0 ] && [ "$rc_mb" = 0 ] \
-   && [ "$rc_n" = 0 ] && [ "$m2_rc" = 0 ] && grep -qx A <<<"$m2_out" && grep -qx B <<<"$m2_out" && [ "$rc_ctl" != 0 ]; then
-  ok "M2 two sibling fragments merge clean and both load; two BR_OPT_MODULES appends conflict"
-else bad "M2 lint a=$rc_a b=$rc_b merge a=$rc_ma b=$rc_mb bash-n=$rc_n block=$m2_rc control=$rc_ctl out: $m2_out"; fi
+   && [ "$rc_n" = 0 ] && [ "$rc_rend" = 0 ] && [ "$m2_rc" = 0 ] && grep -qx A <<<"$m2_out" && grep -qx B <<<"$m2_out" && [ "$rc_ctl" != 0 ]; then
+  ok "M2 two sibling fragments merge clean, the merge is still the render, both load; two BR_OPT_MODULES appends conflict"
+else bad "M2 lint a=$rc_a b=$rc_b merge a=$rc_ma b=$rc_mb bash-n=$rc_n render=$rc_rend block=$m2_rc control=$rc_ctl out: $m2_out"; fi
 
 # C1
 c1=$(grep -vE '^(#|[[:space:]]*$)' "$CAT" | awk -F'\t' '$1=="bin/blocked-resolver.sh"')
 c1n=$(grep -cvE '^(#|[[:space:]]*$)' <<<"$c1")
 cd "$REPO" && lint --base HEAD --catalog "$CAT"; c1_rc=$RC; cd "$T" || exit 1
-[ "$c1n" = 1 ] && [ "$(cut -f2 <<<"$c1")" = "bin/blocked-resolver.d/" ] && [ "$c1_rc" = 0 ] \
-  && ok "C1 one catalog row: bin/blocked-resolver.sh -> bin/blocked-resolver.d/; the lint loads it clean" \
+[ "$c1n" = 2 ] && [ "$(cut -f2 <<<"$c1" | LC_ALL=C sort | tr '\n' '|')" = "bin/blocked-resolver.d/|rendered config/blocked-resolver.d/|" ] && [ "$c1_rc" = 0 ] \
+  && ok "C1 two catalog rows: bin/blocked-resolver.sh -> bin/blocked-resolver.d/ (BH-7450) and rendered config/blocked-resolver.d/ (BH-10255); the lint loads them clean" \
   || bad "C1 rows: [$c1] lint rc=$c1_rc"
 
 # C2

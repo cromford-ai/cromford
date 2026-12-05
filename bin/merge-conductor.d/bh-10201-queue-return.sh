@@ -26,11 +26,13 @@
 #   released  a person took it out (their own `unlabeled merge-queue`, a
 #             standing changes-requested review, a hold, a human dequeue)
 #   done      it is back in the queue, merged or closed
+#   gave-up   it left the queue past the bound (BH-10382, below)
 # A row stays `owed` after a person was told: a LATER head of the same PR that
 # the lead fence holds gets its own alert (the #10134 class, one more time).
 # Detail (JSON): left_head, cause, left_at (epoch s), queued_by, told[] (the
 # heads a person was told about; they survive a second leave of the same PR),
-# stale (1 after the stale alert of this leave: one per leave).
+# stale (1 after the stale alert of this leave: one per leave), and since
+# BH-10382 heads, leaves, gave_up, gave_up_at (see mc_qr_owe_detail).
 #
 # THE PASS. mc_qr_pass runs once per project tick, after the settle pass. It
 # reads what the conductor's own arms left on the earlier ticks (the row and
@@ -48,12 +50,25 @@
 # The told head is written to the row BEFORE the alert: a crash costs the alert, never
 # a second one. A ledger that does not take the write sends nothing this tick.
 #
+# THE BOUND (BH-10382). mc_qr_owe counts each leave with status owed, per head
+# (detail.heads) and per PR in a rolling window (detail.leaves, pruned to the
+# window on each write). Past the bound the row is `gave-up` and ONE critical
+# alert QUEUE_RETURN_GAVE_UP names every recorded reason. A gave-up row leaves
+# the pass's view. This still queues nothing: the arms above own the requeue,
+# the rebase (eject_rebase_arm) and the re-review of a moved head.
+#
 # KNOBS (catalog/lanes.d/merge-conductor.knobs.d/, read through lane_knob):
 #   MC_QUEUE_RETURN=1            0 = no row and no pass
 #   MC_QUEUE_RETURN_ALERT_MIN=30 minutes out of the queue before the stale
 #                                alert; 0 = no stale alert
+#   MC_QUEUE_RETURN_MAX=3        owed leaves of one head before gave-up;
+#                                0 = no head rule
+#   MC_QUEUE_RETURN_DAY_MAX=9    owed leaves of one PR in the window before
+#                                gave-up; 0 = no window rule
+#   MC_QUEUE_RETURN_WINDOW_H=24  the window, in hours
 # Log lines: QUEUE_RETURN_OWED <key> <h8> <status>, QUEUE_RETURN_CLOSED <key>
-# <word>, QUEUE_RETURN_TOLD <key> <h8> <word>.
+# <word>, QUEUE_RETURN_TOLD <key> <h8> <word>, QUEUE_RETURN_GAVE_UP <key> <h8>
+# <gave-up-head|gave-up-day>.
 
 # _mc_qr_knob <ENV> <fallback> — the settings row lane.merge-conductor.<env
 #   lower> through lane_knob, else the env var, else <fallback>. A value that
@@ -163,11 +178,113 @@ _mc_qr_events() {
   mc_qr_events_read "${MC_MERGIFY_LABEL:-merge-queue}" 300 <<<"$raw"
 }
 
+# mc_qr_bound <head-n> <window-n> <max> <day-max> <head-told 0|1>
+#   <window-told 0|1> — PURE (BH-10382). One word:
+#   gave-up-head  the leaves of this head pass <max>, and nobody was told
+#   gave-up-day   the leaves of the PR in the window pass <day-max>, and
+#                 nobody was told inside the window
+#   ok            anything else. <max> 0 or <day-max> 0 switches its rule off.
+#   A value that is not a non-negative integer reads as 0 (ok).
+mc_qr_bound() {
+  local hn="${1:-}" wn="${2:-}" mx="${3:-}" dm="${4:-}" ht="${5:-0}" wt="${6:-0}" v
+  for v in hn wn mx dm; do case "${!v}" in ''|*[!0-9]*) printf -v "$v" 0 ;; esac; done
+  if [ "$mx" -gt 0 ] && [ "$hn" -gt "$mx" ] && [ "$ht" != 1 ]; then printf 'gave-up-head'; return 0; fi
+  if [ "$dm" -gt 0 ] && [ "$wn" -gt "$dm" ] && [ "$wt" != 1 ]; then printf 'gave-up-day'; return 0; fi
+  printf 'ok'
+}
+
+# mc_qr_owe_detail <left> <cause> <by> <now> <counted 0|1> <window-s>
+#   <reason-cap> <leave-cap> — PURE (BH-10382). stdin: the previous ledger row
+#   (JSON, its .detail a JSON string) or anything else (read as no row). Prints
+#   the next detail: the BH-10201 fields (left_head, cause, left_at, queued_by,
+#   told; stale is dropped: a new leave resets it), plus
+#     heads       {<sha>: {n, reasons[]}}: the counted leaves per head; reasons
+#                 are `<cause>@<left_at>`, the newest <reason-cap> kept
+#     leaves      [{h (12 chars), cause, at}]: the counted leaves of the PR
+#     older       [at]: older counted leaves in the window that mc_qr_fit_detail
+#                 kept as their epoch only, so the row fits (D21)
+#                 inside the last <window-s> seconds, the newest <leave-cap>
+#     gave_up     the heads a gave-up alert named (carried over)
+#     gave_up_at  epoch s of the last gave-up-day alert (carried over)
+#   A leave adds to heads and leaves only when <counted> is 1.
+mc_qr_owe_detail() {
+  local now="${4:-0}" cnt="${5:-0}" win="${6:-0}" rc="${7:-0}" lc="${8:-0}" v
+  for v in now cnt win rc lc; do case "${!v}" in ''|*[!0-9]*) printf -v "$v" 0 ;; esac; done
+  jq -Rsc --arg lh "${1:-}" --arg c "${2:-unknown}" --arg by "${3:-unknown}" \
+    --argjson now "$now" --argjson cnt "$cnt" --argjson win "$win" --argjson rc "$rc" --argjson lc "$lc" '
+    def obj: if type == "object" then . else {} end;
+    def arr: if type == "array" then . else [] end;
+    def num: if type == "number" then . else 0 end;
+    def newest($k): if $k > 0 and length > $k then .[length - $k:] else . end;
+    (fromjson? // {}) | obj | (.detail // {}) | (if type == "string" then (fromjson? // {}) else . end) | obj
+    | . as $d
+    | {left_head: $lh, cause: $c, left_at: $now, queued_by: $by, told: ($d.told | arr),
+       heads: (($d.heads | obj) | if $cnt == 1 then
+                 .[$lh] = ((.[$lh] | obj) as $o | {n: (($o.n | num) + 1), reasons: ((($o.reasons | arr) + ["\($c)@\($now)"]) | newest($rc))})
+               else . end),
+       leaves: ((($d.leaves | arr) + (if $cnt == 1 then [{h: $lh[0:12], cause: $c, at: $now}] else [] end))
+                | map(select(type == "object" and ((.at | num) >= ($now - $win)))) | newest($lc)),
+       older: ($d.older | arr | map(select(type == "number" and . >= ($now - $win)))),
+       gave_up: ($d.gave_up | arr), gave_up_at: ($d.gave_up_at | num)}
+    # The window holds at most <leave-cap> leaves, detailed or older.
+    | (.leaves | length) as $nl
+    | .older |= (if $lc > 0 then (($lc - $nl) as $room | if $room <= 0 then [] elif length > $room then .[length - $room:] else . end) else . end)
+    # Bounded heads (BH-10382 D21): keep a head only while a leave in the
+    # window, a gave-up mark or this leave names it.
+    | . as $r
+    | .heads |= with_entries(select(.key as $k | $k == $lh
+        or any($r.leaves[]; .h == $k[0:12]) or any($r.gave_up[]; . == $k)))' 2>/dev/null
+}
+
+# mc_qr_detail_cap — the jobs worker keeps the first 4000 characters of a
+#   ledger detail (PUT /api/ledger, worker/jobs/src/routes/ledger.js) and still
+#   answers 200. A cut row is not JSON, and the next read takes it as empty:
+#   told[], gave_up and every count would be lost. This is the worker's limit,
+#   not a knob: change both together. A function, not a variable: a
+#   fragment of bin/merge-conductor.d/ sets no variable (frags F1, BH-7453).
+mc_qr_detail_cap() { printf '4000\n'; }
+
+# mc_qr_fit_detail <cap> — PURE (BH-10382 D21). stdin: a detail (JSON). Prints
+#   it unchanged when it has at most <cap> characters. Else it keeps only the
+#   newest reason per head, then moves the oldest detailed leaves, one at a
+#   time, to `older` (their epoch only: they still count in the window), and
+#   drops a moved leave's head unless a kept leave, gave_up or left_head names
+#   it. Last, it drops the oldest `older` epochs (the count is then short).
+#   rc 1 (nothing printed) when it still does not fit or stdin is not JSON:
+#   the caller writes no row, so the stored row stays valid JSON.
+mc_qr_fit_detail() {
+  local cap="${1:-}" out
+  case "$cap" in ''|*[!0-9]*) return 1 ;; esac
+  out=$(jq -c --argjson cap "$cap" '
+    def len: tojson | length;
+    if len <= $cap then . else
+      (.heads |= map_values(if type == "object" and (.reasons | type) == "array" then .reasons |= .[-1:] else . end))
+      | until(len <= $cap or ((.leaves // []) | length) == 0;
+          .leaves[0] as $o | .leaves |= .[1:] | .older = ((.older // []) + [($o.at // 0)])
+          | . as $r | .heads |= with_entries(select(.key as $k | $k[0:12] != ($o.h // "")
+              or $k == ($r.left_head // "") or any($r.leaves[]; .h == $k[0:12]) or any(($r.gave_up // [])[]; . == $k))))
+      | until(len <= $cap or ((.older // []) | length) == 0; .older |= .[1:])
+    end' 2>/dev/null) || return 1
+  [ -n "$out" ] && [ "${#out}" -le "$cap" ] || return 1
+  printf '%s' "$out"
+}
+
 # mc_qr_owe <slug> <key> <left-head> <cause> — the settle arm calls it in merge
 #   mode, after it removed the label and named the cause. One events read, one
-#   ledger row read (the told heads), one ledger write. Always rc 0.
+#   ledger row read (the told heads and the counts), one ledger write. Always
+#   rc 0.
+#   THE BOUND (BH-10382). A leave with status owed is counted per head and per
+#   PR inside MC_QUEUE_RETURN_WINDOW_H hours. A ladder or released leave is not
+#   counted: the ejection ladder has its own caps, and a person's act is theirs.
+#   Past MC_QUEUE_RETURN_MAX leaves on one head, or MC_QUEUE_RETURN_DAY_MAX
+#   leaves of the PR in the window, the row is written `gave-up` FIRST, then
+#   ONE critical alert QUEUE_RETURN_GAVE_UP names every recorded reason. A head
+#   (or a window) already told stays `gave-up` with no second alert. A write
+#   that fails sends no alert. The pass reads `owed` rows only, so a gave-up
+#   row gets no lead or stale alert: the critical alert covers it.
 mc_qr_owe() {
-  local slug="${1:-}" key="${2:-}" left="${3:-}" cause="${4:-}" rm=0 by=unknown st prev told detail
+  local slug="${1:-}" key="${2:-}" left="${3:-}" cause="${4:-}" rm=0 by=unknown st prev detail now
+  local mx dm wh win cnt=0 hn wn ht wt rule over=0 url text store
   [ "$(_mc_qr_knob MC_QUEUE_RETURN 1)" != 0 ] || return 0
   [ -n "$slug" ] && [ -n "$key" ] && [ -n "$left" ] || return 0
   command -v job_ledger_put >/dev/null 2>&1 || return 0
@@ -176,15 +293,56 @@ mc_qr_owe() {
   st=$(mc_qr_owe_status "$cause" "${rm:-0}")
   prev=$(job_ledger_row queue_return "$key" 2>/dev/null) || prev=""
   [ -n "$prev" ] || prev='{}'
-  told=$(jq -c '((.detail // "") | fromjson? // {}) | (.told // []) | if type == "array" then . else [] end' <<<"$prev" 2>/dev/null) || told=""
-  [ -n "$told" ] || told='[]'
-  detail=$(jq -nc --arg lh "$left" --arg c "$cause" --arg by "${by:-unknown}" --arg at "$(mc_now)" --argjson told "$told" \
-    '{left_head: $lh, cause: $c, left_at: ($at | tonumber? // 0), queued_by: $by, told: $told}' 2>/dev/null) || return 0
-  if job_ledger_put queue_return "$key" "$st" "$detail"; then
-    mc_log "QUEUE_RETURN_OWED $key ${left:0:8} $st — left the merge queue, cause $cause, queued by ${by:-unknown} (BH-10201)"
-  else
-    mc_log "QUEUE_RETURN_OWED $key ${left:0:8} NOT recorded — the jobs ledger did not take the row; nothing watches this leave (BH-10201)"
+  now=$(mc_now)
+  # Rows: lane.merge-conductor.mc_queue_return_max (fallback 3),
+  # lane.merge-conductor.mc_queue_return_day_max (fallback 9),
+  # lane.merge-conductor.mc_queue_return_window_h (fallback 24).
+  mx=$(_mc_qr_knob MC_QUEUE_RETURN_MAX 3)
+  dm=$(_mc_qr_knob MC_QUEUE_RETURN_DAY_MAX 9)
+  wh=$(_mc_qr_knob MC_QUEUE_RETURN_WINDOW_H 24)
+  win=$((wh * 3600))
+  [ "$st" != owed ] || cnt=1
+  detail=$(mc_qr_owe_detail "$left" "$cause" "${by:-unknown}" "$now" "$cnt" "$win" "$((mx + 1))" "$((dm + 1))" <<<"$prev")
+  [ -n "$detail" ] || return 0
+  rule=ok
+  if [ "$cnt" = 1 ]; then
+    IFS=$'\t' read -r hn wn ht wt <<<"$(jq -r --arg h "$left" --argjson now "${now:-0}" --argjson win "$win" '
+      [((.heads[$h].n // 0) | tostring), ((.leaves | length) + ((.older // []) | length) | tostring),
+       (if (.gave_up | index($h)) != null then "1" else "0" end),
+       (if .gave_up_at > 0 and .gave_up_at >= ($now - $win) then "1" else "0" end)] | @tsv' <<<"$detail" 2>/dev/null)"
+    rule=$(mc_qr_bound "$hn" "$wn" "$mx" "$dm" "$ht" "$wt")
+    { [ "$mx" -gt 0 ] && [ "${hn:-0}" -gt "$mx" ]; } || { [ "$dm" -gt 0 ] && [ "${wn:-0}" -gt "$dm" ]; } && over=1
   fi
+  case "$rule" in
+    # The head rule wins; a window that is over too is marked told with it, so
+    # one leave never pages twice.
+    gave-up-head) detail=$(jq -c --arg h "$left" --argjson now "${now:-0}" --argjson over "$([ "$dm" -gt 0 ] && [ "${wn:-0}" -gt "$dm" ] && echo 1 || echo 0)" \
+                    '.gave_up = ((.gave_up + [$h]) | unique) | if $over == 1 then .gave_up_at = $now else . end' <<<"$detail" 2>/dev/null) || return 0 ;;
+    gave-up-day)  detail=$(jq -c --argjson now "${now:-0}" '.gave_up_at = $now' <<<"$detail" 2>/dev/null) || return 0 ;;
+  esac
+  [ "$rule" = ok ] && [ "$over" != 1 ] || st=gave-up
+  # The rule above read the whole detail; the row stores what fits (D21).
+  if ! store=$(mc_qr_fit_detail "$(mc_qr_detail_cap)" <<<"$detail"); then
+    mc_log "QUEUE_RETURN_OWED $key ${left:0:8} NOT recorded — the row detail does not fit in $(mc_qr_detail_cap) characters; the stored row is kept as it was (BH-10382)"
+    [ "$rule" = ok ] || mc_log "QUEUE_RETURN_GAVE_UP $key NOT recorded — no alert this leave (BH-10382)"
+    return 0
+  fi
+  if ! job_ledger_put queue_return "$key" "$st" "$store"; then
+    mc_log "QUEUE_RETURN_OWED $key ${left:0:8} NOT recorded — the jobs ledger did not take the row; nothing watches this leave (BH-10201)"
+    [ "$rule" = ok ] || mc_log "QUEUE_RETURN_GAVE_UP $key NOT recorded — no alert this leave (BH-10382)"
+    return 0
+  fi
+  mc_log "QUEUE_RETURN_OWED $key ${left:0:8} $st — left the merge queue, cause $cause, queued by ${by:-unknown} (BH-10201)"
+  [ "$rule" != ok ] || return 0
+  url="https://github.com/$slug/pull/${key##*#}"
+  if [ "$rule" = gave-up-head ]; then
+    text="$url left the merge queue $hn times on head $left, limit $mx. Reasons: $(jq -r --arg h "$left" '.heads[$h].reasons | join("; ")' <<<"$detail" 2>/dev/null)."
+  else
+    text="$url left the merge queue $wn times in $wh h, limit $dm. Reasons: $(jq -r '(.leaves | map("\(.h) \(.cause)@\(.at)") | join("; ")) + (if ((.older // []) | length) > 0 then "; \(.older | length) older leaves (epochs only)" else "" end)' <<<"$detail" 2>/dev/null)."
+  fi
+  text="$text What to do: a lead reads the reasons; the conductor arms keep their own gates; set the hold label on the PR to stop it. (BH-10382, one alert per head and per window.)"
+  mc_alert "$key" QUEUE_RETURN_GAVE_UP "$text" 1
+  mc_log "QUEUE_RETURN_GAVE_UP $key ${left:0:8} $rule — $text"
   return 0
 }
 

@@ -84,20 +84,16 @@ br_pr_ref() {
 #   rc 0   there is nothing to close (no url, a PR GitHub says is absent, one
 #          that is already closed or merged), or the PR was closed AND a fresh
 #          read confirmed it.
-#   rc 3   REFUSED (BH-4664): a positive read says an outsider wrote this PR
-#          (harness_pr_author_match says it is not ours). Nothing is commented
-#          or closed; the caller parks the row for the author and records
-#          nothing. An author read that answered with no login is NOT an
-#          outsider and keeps the path below; one that FAILED is rc 75.
+#   rc 3   REFUSED: an outsider's PR (BH-4664) or a person's PR (BH-9052,
+#          brpp_close_belt). Nothing is commented or closed; the caller parks
+#          the row and records nothing. A read with no login keeps the path below.
 #   rc 75  GitHub did not answer — the state read, the author read, the comment
 #          or the PATCH. The PR is left EXACTLY as it is, the caller defers its
 #          whole rung and the park is re-offered next tick.
 #
-# THE EMPTY ANSWER WAS THE BUG (#768/#783). This used to ask `gh pr view --json
-# state` and compare the answer to OPEN: under a GraphQL rate limit that read
-# came back EMPTY, "not OPEN" meant "nothing to close", and rc 0 told
-# br_rebuild_fresh and br_abandon to carry on — enqueueing a duplicate build and
-# stamping ABANDONED over PRs that were open the whole time.
+# THE EMPTY ANSWER WAS THE BUG (#768/#783): a rate-limited state read came back
+# EMPTY, read as "nothing to close", and rc 0 let the callers enqueue a duplicate
+# build and stamp ABANDONED over PRs that were open the whole time.
 br_close_pr() {
   local url="${1:--}" why="${2:-}" slug num st rc login
   [ -n "$url" ] && [ "$url" != "-" ] || return 0
@@ -120,6 +116,7 @@ br_close_pr() {
       say "refused: $url is an external author's PR — never closed by this lane"
       return 3
     fi
+    command -v brpp_close_belt >/dev/null 2>&1 && { brpp_close_belt "$url" "$login" || return $?; }  # BH-9052
   fi
   # THE COMMENT FIRST. A PR closed with no reason on it is the worse failure; a
   # comment that lands before a PATCH that does not is repeated next tick.

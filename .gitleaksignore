@@ -36,8 +36,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -100,6 +100,7 @@ tests/execute-ticket-key.bh-11155-test.sh:generic-api-key:135
 tests/fanin.bh-186-test.sh:generic-api-key:323
 tests/fc-board.bh-983-test.sh:generic-api-key:36
 tests/fc-siblings-parallel.bh-5520-test.sh:generic-api-key:377
+tests/filers-dedupe-create-test.sh:generic-api-key:33
 tests/fix-round-wrong-tree.bh-8896-test.sh:generic-api-key:175
 tests/fixtures/onboarding-worker.bh-7975.mjs:generic-api-key:34
 tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:97
@@ -129,8 +130,8 @@ tests/gh-page-reads.bh-10467-test.sh:generic-api-key:50
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:43
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:464
 tests/gh-token-live-test.sh:generic-api-key:26
-tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:158
-tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:327
+tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:175
+tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:350
 tests/hub-move.bh-7715-test.sh:generic-api-key:134
 tests/hub-probe-tracker-envelope.bh-7968-test.sh:generic-api-key:85
 tests/hub-probe-tracker-envelope.bh-7968-test.sh:generic-api-key:203
@@ -260,6 +261,7 @@ tests/triage-gh-box-login.bh-9020-test.sh:generic-api-key:210
 tests/triage-intake-linear.bh-7920-test.sh:generic-api-key:35
 tests/trk-cli.bh-8450-test.sh:generic-api-key:35
 tests/trk-cli.bh-8450-test.sh:generic-api-key:64
+tests/trk-file.bh-7923-test.sh:generic-api-key:30
 tests/trk-prompt-render.bh-8450-test.sh:generic-api-key:67
 tests/unblock-card.bh-7725-test.sh:generic-api-key:141
 tests/unblock-change-gate-alert.bh-11153-test.sh:generic-api-key:73

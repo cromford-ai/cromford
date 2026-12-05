@@ -20,8 +20,7 @@ br_enqueue_fresh() {
     br_nokey_alert "$p" "$rkey" "$url" "$rec"
     return 2
   fi
-  meta=$(jq -nc --argjson d 0 --argjson x 0 --arg s "-r$((n+1))" --arg w "$note" \
-    '{deferrals:$d,deaths:$x,branch_suffix:$s,blocked_resolver:$w}' 2>/dev/null)
+  meta=$(jq -nc --argjson d 0 --argjson x 0 --arg s "-r$((n+1))" --arg w "$note" --arg u "$url" '{deferrals:$d,deaths:$x,branch_suffix:$s,blocked_resolver:$w} + ([$u | capture("^https://github\\.com/[^/]+/[^/]+/pull/(?<n>[0-9]+)$")? | {supersedes_pr:(.n|tonumber)}] | first // {})' 2>/dev/null)   # BH-10730: supersedes_pr = the PR this rebuild replaces; the pool's wide open-PR gate skips that one PR
   if br_pool_routed "$p"; then
     if ! command -v queue_put >/dev/null 2>&1; then
       BR_ENQUEUE_WHY="no jobs client on this box"
@@ -124,13 +123,13 @@ br_failed_runs() {
 #         same rung is tried again next tick.
 br_rerun_ci() {
   local slug="$1" head="$2" id n=0 u=0
+  BR_RERUN_WHY=""
   for id in $(br_failed_runs "$slug" "$head"); do
-    if gh_rest POST "repos/$slug/actions/runs/$id/rerun-failed-jobs" >/dev/null 2>&1; then
-      n=$((n+1))
-    else
-      u=1
-      say "$slug: could not re-run the failed jobs of run $id (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON})"
-    fi
+    br_rerun_one "$slug" "$id" "$head"
+    case $? in
+      0) n=$((n+1)) ;;
+      2) u=1 ;;
+    esac
   done
   [ "$n" -gt 0 ] && return 0
   [ "$u" = 1 ] && return 2
@@ -177,13 +176,13 @@ br_queue_red_batch() {
 br_ci_log() {
   local slug="$1" head="$2" num="${3:-}" id out="" qb
   for id in $(br_failed_runs "$slug" "$head"); do
-    out="$out"$'\n'"--- failing run $id of $slug @ ${head:0:8} ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only — the REST equivalent is a zip download
+    out="$out"$'\n'"--- failing run $id of $slug @ ${head:0:8} ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | { if command -v cilh_tap >/dev/null 2>&1; then cilh_tap "$id"; else cat; fi; } | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only — the REST equivalent is a zip download
   done
   if [ -z "$out" ] && [ -n "$num" ]; then
     qb=$(br_queue_red_batch "$slug" "$num")
     case "$qb" in failure\ *|timed_out\ *)
       id=${qb#* }
-      out=$'\n'"--- failing MERGE-QUEUE batch run $id of $slug carrying #$num (the PR's own head runs only the fast checks; its tests ran here) ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only
+      out=$'\n'"--- failing MERGE-QUEUE batch run $id of $slug carrying #$num (the PR's own head runs only the fast checks; its tests ran here) ---"$'\n'"$(gh run view "$id" -R "$slug" --log-failed 2>/dev/null | { if command -v cilh_tap >/dev/null 2>&1; then cilh_tap "$id"; else cat; fi; } | tail -c "${CI_LOG_BYTES:-6000}")"  # gh-guard-allow: non-decision read, feeds the agent brief only
     esac
   fi
   printf '%s' "$out"
@@ -283,11 +282,11 @@ br_mechanical() {
         # There WERE failing runs and GitHub refused every dispatch. A rung that
         # never ran is not a rung that failed: nothing is recorded, nothing is
         # spent and the ladder does not walk toward the rebuild on it.
-        say "$p/$rkey [$reason]: the CI re-run is UNVERIFIABLE (GitHub refused the dispatch) — nothing spent, retried next tick"
+        say "$p/$rkey [$reason]: the CI re-run is UNVERIFIABLE (GitHub refused the dispatch, or the re-run is not yet due${BR_RERUN_WHY:+: $BR_RERUN_WHY}) — nothing spent, retried next tick"
         return 0
       fi
-      br_record "$p" "$ck" mechanical-failed "$reason" "nothing to merge from main and no failing run could be re-run" mechanicals
-      say "$p/$rkey [$reason]: mechanical rung had nothing to do (branch carries main, no failing run to re-run) — FIX ROUND"
+      br_record "$p" "$ck" mechanical-failed "$reason" "nothing to merge from main and no failing run could be re-run${BR_RERUN_WHY:+ ($BR_RERUN_WHY)}" mechanicals
+      say "$p/$rkey [$reason]: mechanical rung had nothing to do (branch carries main, no failing run to re-run${BR_RERUN_WHY:+: $BR_RERUN_WHY}) — FIX ROUND"
       br_fix_round "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"; return 0 ;;
     1)
       # The conflicting paths are on stdout. They are kept for rung 2's prompt:

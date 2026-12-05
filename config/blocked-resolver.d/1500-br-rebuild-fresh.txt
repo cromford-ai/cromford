@@ -23,12 +23,14 @@ br_rebuild_fresh() {
       return 0
     fi
   fi
+  command -v brpp_stop >/dev/null 2>&1 && brpp_stop "$p" "$ck" "$reason" "$url" "$rec" "$tkey" "the ladder reached its rebuild-fresh rung" && return 3  # BH-9052
   # DID A HUMAN SAY NO? Asked BEFORE the cap check on purpose: a held ticket
   # gets neither a close nor an ABANDONED alert on the tick its ladder happens
   # to run out.
   br_hold_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
   # IS THE TICKET ALREADY DONE ON THE BOARD (BH-4438)? Same place, same reason.
   br_board_done_gate "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || return 0
+  command -v bopg_open_pr_gate >/dev/null 2>&1 && ! bopg_open_pr_gate "$p" "$rkey" "$reason" "$url" "$tkey" && return 0   # BH-10730: an open PR for the key, from any harness
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" rebuilds)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" rebuild rebuilds)
   # HOW MANY REBUILDS THIS TICKET IS WORTH is the shape's answer (BH-579): three
@@ -102,7 +104,7 @@ br_rebuild_fresh() {
   # THE CLOSE COMES FIRST, AND IT HAS TO LAND (#783). A rebuild enqueued behind a PR that is still open
   # is two builds of one ticket, so a close GitHub refused defers the whole rung: no event, no
   # superseded marker, no enqueue, no counter. The park is re-offered next tick and tries the same close again.
-  crc=0
+  crc=0; command -v br_phase_rebuilding >/dev/null 2>&1 && br_phase_rebuilding "$p" "$tkey" "$url"   # BH-8732: before the close
   br_close_pr "$url" "Superseded by a fresh build against current main (blocked-resolver: $reason, rebuild $((n+1)) of $lim). This branch is left in place; the rebuild takes the next free name.$(br_close_facts "$p" "$ck" "$url")" || crc=$?
   if [ "$crc" = 3 ]; then
     br_xpr_parked "$p/$rkey [$reason]: $url is an external author's PR — parked for the author, nothing recorded"

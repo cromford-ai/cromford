@@ -1,0 +1,321 @@
+# >>> br fix-here entry
+# THE OWNING BOX'S HALF OF A HOPPED FIX ROUND (BH-594; the hub's half is
+# br_fix_remote). The UNCHANGED br_fix_round runs here — worktree, merge, brief,
+# agent-call execute, verify, guard-silence gate, push, PR comment — and what
+# belongs to the hub is turned into protocol lines instead: the setup alert and
+# its episode marker, the terminal rungs (a close or a rebuild is the hub's
+# call, taken on its own record), the slot ledger, and the ladder's events. The
+# record comes in on stdin, so caps and marks are read from the hub's truth,
+# and goes back as FIX_RECORD. Nothing after this block — the sweep, the scan,
+# the drain — runs in this mode.
+if [ "$BR_FIX_HERE" = 1 ]; then
+  BR_FIX_SAID=0
+  br_setup_blocked() { BR_FIX_SAID=1; echo "FIX_RESULT setup-blocked $(printf '%s' "$6" | base64 -w0)"; }
+  br_fix_terminal()  { BR_FIX_SAID=1; echo "FIX_RESULT terminal"; }
+  br_rebuild_fresh() { BR_FIX_SAID=1; echo "FIX_RESULT rebuild-fresh"; }
+  br_fix_verify_timeout() { BR_FIX_SAID=1; echo "FIX_RESULT verify-timeout $(printf '%s' "$6" | base64 -w0)"; }
+  br_round_begin() { :; }
+  br_yield_take() { return 1; }
+  br_rounds_running() { echo 0; }
+  br_event() { say "EVENT $1 $2/$3 [$4] $5 (on the owning box; the hub beats it)"; }
+  if [ "${#BR_FIX_ARGS[@]}" -lt 6 ]; then
+    echo "blocked-resolver: --fix-here needs <project> <rkey> <reason> <url> <record> <tkey>" >&2
+    exit 2
+  fi
+  _fh_p="${BR_FIX_ARGS[0]}"; _fh_ck=$(br_cap_key "$_fh_p" "${BR_FIX_ARGS[1]}" "${BR_FIX_ARGS[5]}")
+  # The project's own lane rows (BH-7123 wave B): the hub's tick applied them
+  # for its project; the hopped round reads the same rows on this box.
+  br_env_for_project "$_fh_p"
+  # The round reads GitHub as its project from the first call (BH-5913 audit:
+  # its first PR read ran on the box's default PAT).
+  BR_HOME_SLUG=$("$H/bin/fleet-conf.sh" "$_fh_p" repo 2>/dev/null) || BR_HOME_SLUG=""
+  case "$BR_HOME_SLUG" in */*) br_home_token ;; *) BR_HOME_SLUG="" ;; esac
+  _fh_in=$(cat)
+  if printf '%s' "$_fh_in" | jq -e --arg p "$_fh_p" '.project == $p' >/dev/null 2>&1; then
+    mkdir -p "$ST/$_fh_p" 2>/dev/null
+    br_save "$_fh_p" "$_fh_ck" "$(printf '%s' "$_fh_in" | jq -c 'del(.hop_rung)')"
+  else
+    say "$_fh_p/${BR_FIX_ARGS[1]}: --fix-here got no usable record on stdin — working from this box's own copy"
+  fi
+  say "$_fh_p/${BR_FIX_ARGS[1]} [${BR_FIX_ARGS[2]}]: fix round hopped here from the hub"
+  # THE HUB'S RECORD SAYS WHETHER THIS IS AN OUTSIDER'S PR (BH-4668): read off
+  # the record now on disk, so the round runs with external.sh's prompt line,
+  # comment and terminal word, exactly as it would have on the hub.
+  if br_is_external "$_fh_p" "$_fh_ck" "${BR_FIX_ARGS[2]}"; then
+    BR_XPR_ACTIVE=1
+    say "$_fh_p/${BR_FIX_ARGS[1]} [${BR_FIX_ARGS[2]}]: external PR: this round runs as an outside contributor's fix round"
+  fi
+  if [ "$OBSERVE" = 1 ]; then
+    br_setup_blocked - - - - - "blocked-resolver is in observe mode on $(hostname 2>/dev/null || echo the owning box) (flags/blocked-resolver-observe or automerge-disabled)"
+  else
+    trap 'br_wt_drop "the round ended"' EXIT
+    # FRC_WT_OWNER=1 (BH-9906): bin/fix-round-claim.sh removes the worktree once
+    # no process of the round's session is left; removing it here, under
+    # verify steps that still run in their own process groups, is the
+    # ERR_MODULE_NOT_FOUND of project-3 2026-11-23. The EXIT trap is cleared first:
+    # `exit` inside this trap would run it.
+    if [ "${FRC_WT_OWNER:-0}" = 1 ]; then
+      trap 'trap - EXIT; mc_git_auth_clear 2>/dev/null; exit 143' TERM INT HUP
+    else
+      trap 'br_wt_drop "the round was signalled"; mc_git_auth_clear 2>/dev/null; exit 143' TERM INT HUP
+    fi
+    br_fix_here_run "$_fh_in" "${BR_FIX_ARGS[@]}"
+  fi
+  echo "FIX_RECORD $(br_load "$_fh_p" "$_fh_ck" | base64 -w0)"
+  [ "$BR_FIX_SAID" = 1 ] || echo "FIX_RESULT done"
+  exit 0
+fi
+# <<< br fix-here entry
+
+# THE HOLDS ARE SWEPT BEFORE THE DRAIN, every tick: a hold whose winner has
+# merged, been abandoned or run out its window is holding PRs for nothing, and
+# the drain below may offer one of those losers a rung in this very tick. It
+# takes no lock and is bounded by the number of holds, so it is outside
+# PER_TICK — nothing waits for it and it waits for nothing.
+if [ -n "$ONLY" ]; then
+  BR_HOME_SLUG=$("$H/bin/fleet-conf.sh" "$ONLY" repo 2>/dev/null) || BR_HOME_SLUG=""
+  case "$BR_HOME_SLUG" in
+    */*) br_home_token ;;
+    *)   say "$ONLY: fleet.conf names no repo for this project — this run reads GitHub on the default credential"
+         BR_HOME_SLUG="" ;;
+  esac
+fi
+br_contested_sweep
+
+DONE_KEYS=" "
+# THE PROJECTS AN OPERATOR HAS HELD THIS LANE ON (BH-1465), in DONE_KEYS' own
+# substring shape. Per tick and in memory only: the hold itself is the
+# `lane-off-blocked-resolver-<project>` row, read through bin/lib/lane-gate.sh.
+# The skiplist below reads it, so a project an operator stopped on purpose never
+# reaches the starvation clock.
+HELD_PROJECTS=" "
+# THE TICKETS THIS TICK HAS ALREADY ACTED ON, one `<project>/<cap-key>` per
+# line. A file rather than a variable because each row runs in its own subshell
+# under the per-key lock; it is removed on exit, and a tick that cannot make one
+# simply keeps the old rkey-only dedupe (br_one skips the check when it is
+# unset).
+TICK_DONE=$(mktemp "${TMPDIR:-/tmp}/br-tick-done.XXXXXX" 2>/dev/null) || TICK_DONE=""
+# THE POOL BUILDS THIS TICK HAS BOUGHT (BH-1457), one `<project>/<cap-key>` per
+# line, and a file for exactly the reason TICK_DONE is one. PER PROCESS, so two
+# overlapping ticks each hold their own cap — see the .tick-budget comment for
+# why that window is accepted rather than locked away. A tick that cannot
+# make one takes no rebuild cap at all rather than refusing every rebuild: a
+# missing scratch file is a fact about the box, never an event about a PR.
+TICK_REBUILDS=$(mktemp "${TMPDIR:-/tmp}/br-tick-rebuilds.XXXXXX" 2>/dev/null) \
+  || { TICK_REBUILDS=""; say "no scratch file for the rebuild ledger on $(hostname 2>/dev/null || echo this box) — BR_REBUILDS_PER_TICK cannot be counted this tick and is NOT enforced"; }
+# The "already said it" mark for the rebuild cap's line, the same shape CAPSAID
+# gives the per-project share (review M6). A tick that cannot make one prints the
+# line per refused park, which is noisy and not wrong.
+TICK_CAPSAID=$(mktemp "${TMPDIR:-/tmp}/br-tick-capsaid.XXXXXX" 2>/dev/null) || TICK_CAPSAID=""
+# WHAT THIS TICK COUNTED (BH-1468), one token per line, appended by br_count at
+# the site that did the thing. Same shape and same tolerance as the two ledgers
+# above: a tick that cannot make one counts 0 on every field and says so once
+# here, rather than once per rung.
+TICK_COUNTS=$(mktemp "${TMPDIR:-/tmp}/br-tick-counts.XXXXXX" 2>/dev/null) \
+  || { TICK_COUNTS=""; say "no scratch file for the tick counters on $(hostname 2>/dev/null || echo this box) — carried/mechanical/families/llm_rungs read 0 on this tick's line whatever ran"; }
+# The tick's scratch goes with it: TICK_DONE, TICK_REBUILDS, TICK_COUNTS, and
+# br_open_prs' one open-PR list per repo (BH-872 ∩ BH-579).
+# br_load's per-tick memory of keys with no br_record row (BH-2317): one read
+# per key per tick. A file, because br_load runs inside $(...).
+BR_ROW_MISS="${TMPDIR:-/tmp}/br-row-miss.$$"
+# The parent wait pass's tick file (BH-5741), made in the ordering block below.
+BR_PARENT_TICK=""
+BCR_RETIRED_OUT=""; trap 'rm -rf "${TMPDIR:-/tmp}/br-open-prs.$$" "${TMPDIR:-/tmp}/br-read-memo.$$" "$BR_ROW_MISS"; [ -n "${BR_PARENT_TICK:-}" ] && rm -f "$BR_PARENT_TICK"; [ -n "${TICK_DONE:-}" ] && rm -f "$TICK_DONE"; [ -n "${TICK_REBUILDS:-}" ] && rm -f "$TICK_REBUILDS"; [ -n "${TICK_CAPSAID:-}" ] && rm -f "$TICK_CAPSAID"; [ -n "${TICK_COUNTS:-}" ] && rm -f "$TICK_COUNTS"; [ -n "${BCR_RETIRED_OUT:-}" ] && rm -f "$BCR_RETIRED_OUT"' EXIT
+N=0
+# How many rows this loop DISPATCHED, rc whatever — the wall bound's counter.
+LOOKED=0
+# THE PER-PROJECT SHARE (BH-870). N is the FLEET budget and still is; NP is how
+# much of it each project has taken this tick, and CAPSAID is the "already said
+# it" set, the same shape DONE_KEYS uses. Both are per tick: a project that hit
+# its share keeps every candidate it did not reach, and they come back out of
+# their own source on the next tick.
+declare -A NP=()
+CAPSAID=" "
+# THE CANDIDATE LIST IS READ ONCE, INTO AN ARRAY (BH-980). It used to arrive
+# through a process substitution, and the `break` below closed the reader while
+# br_round_robin was still writing into it: awk took a SIGPIPE, so the
+# `&& return 0` never fired, and the fail-open printf wrote into the same closed
+# pipe — `bin/blocked-resolver.sh: line 946: printf: Broken pipe`, on every tick
+# that hit its budget. An array has no writer left to break. It also gives the
+# tick line below the one thing the pipe never could: the WHOLE list, so "which
+# projects did this tick not reach" is a fact rather than an inference.
+# THE RUNG BUDGET A PREVIOUS TICK DID NOT SPEND (BH-1457). A tick that ended on
+# its WALL budget leaves rungs it was allowed and never bought; losing them
+# would make BR_TICK_MAX_SECS a throughput cut rather than a latency bound. So
+# the remainder is carried, once, and clamped to BR_PER_TICK — the budget may at
+# most double, and a long outage can never produce one enormous tick.
+#
+# A dotfile in $ST for the same reason .saturation.tsv is one: br_from_rebuilds globs "$ST"/*/*.json. Written whole with tmp+mv.
+#
+# NO LOCK, AND THE WINDOW IS ACCEPTED (review I3). The cron lock is NOT the
+# guard the first cut claimed: br_cron_unlock releases it at the top of the
+# FIRST dispatch, so once a tick reaches a rung a second tick can scan, read
+# this same carry and later clobber it — and TICK_REBUILDS is a per-process
+# mktemp, so each overlapping tick carries its own rebuild cap. Two ticks live
+# at once can therefore buy up to 2x BR_REBUILDS_PER_TICK between them. That is
+# bounded, it is the same shape .saturation.tsv already accepts (D33: a lock
+# held across a tick end would be a queue), and the per-TICKET rebuild ledger
+# (br_jobs_count) is what actually stops a ticket being rebuilt twice. Making
+# both a windowed on-disk ledger under flock is a real change with its own failure modes and belongs to whoever builds the concurrent-rung lane.
+# A project run carries its own budget (BH-5913): runs of different projects
+# overlap, and one shared file would hand one project's carry to another. A one-PR run (BH-9369) neither spends nor writes it.
+BUDGET_FILE="$ST/.tick-budget${ONLY:+-$ONLY}"
+CARRY_IN=$([ -n "${BR_ONLY_PR:-}" ] || head -1 "$BUDGET_FILE" 2>/dev/null)
+case "$CARRY_IN" in ''|*[!0-9]*) CARRY_IN=0 ;; esac
+[ "$CARRY_IN" -le "$PER_TICK" ] || CARRY_IN="$PER_TICK"
+EFF_PER_TICK=$(( PER_TICK + CARRY_IN ))
+command -v brps_scale >/dev/null 2>&1 && brps_scale  # BH-11290: + rungs for the parks the last budget tick left waiting
+br_remote_open_prime
+# The per-project share (br_per_tick_for) and the saturation alert keep reading
+# BR_PER_TICK: the carry raises what the FLEET may spend this tick, never what
+# one project may take of it, and the alert's arithmetic is about the knob.
+# READ ABOVE THE DISCOVERY (review M12), because br_from_rebuilds bounds its own
+# output by the budget: on a carried tick the fleet may spend up to twice
+# BR_PER_TICK while that source would otherwise still offer only BR_PER_TICK
+# candidates, and the carry would buy rungs with nothing to spend them on.
+command -v br_opt_prof_stage >/dev/null 2>&1 && br_opt_prof_stage discovery
+# BH-9029: the retired-row index, and two per-tick files (a count from inside $(...) must travel in a file).
+BDI_SKIPS=$(mktemp "${TMPDIR:-/tmp}/br-bdi-skips.XXXXXX" 2>/dev/null) || BDI_SKIPS=""
+BDI_SRC_SECS=$(mktemp "${TMPDIR:-/tmp}/br-bdi-src.XXXXXX" 2>/dev/null) || BDI_SRC_SECS=""
+command -v bdi_load >/dev/null 2>&1 && bdi_load
+command -v bcr_load >/dev/null 2>&1 && bcr_load  # BH-9369: the closed-PR set, one batched read per project
+RAW=$(br_candidates)
+BDI_SKIPPED=0
+if [ -n "$BDI_SKIPS" ]; then BDI_SKIPPED=$(grep -c . "$BDI_SKIPS" 2>/dev/null); rm -f "$BDI_SKIPS"
+else say "no scratch file for the retired-skip count — this tick's retired_skipped= is reported as 0"; fi
+case "$BDI_SKIPPED" in ''|*[!0-9]*) BDI_SKIPPED=0 ;; esac
+BDI_SRC=""
+if [ -n "$BDI_SRC_SECS" ]; then BDI_SRC=$(paste -sd, "$BDI_SRC_SECS" 2>/dev/null); rm -f "$BDI_SRC_SECS"; fi
+# A PROJECT RUN SEES ONLY ITS PROJECT (BH-5913). Each source filters on ONLY,
+# and this line holds it for any source that does not: runs of other projects
+# are live at the same time, and a row of theirs is theirs to move. A one-PR run (BH-9369) keeps only its PR's rows (u), so its pre-pass writes no record of a row the sweep owns; the one-PR filter below stays as the backstop.
+if [ -n "$ONLY" ] && [ -n "$RAW" ]; then
+  RAW=$(printf '%s\n' "$RAW" | awk -F'\t' -v p="$ONLY" -v u="${BR_ONLY_PR:+https://github.com/${BR_ONLY_PR%#*}/pull/${BR_ONLY_PR##*#}}" '$2 == p && (u == "" || $5 == u)')
+fi
+ORDERED=""; ORDER_RC=0
+# HOW MANY THE SOURCES FOUND, and how many the pre-pass dropped. `candidates`
+# stays the DISCOVERED number — it is the 785 the hub reports and the one an
+# operator compares across ticks — and `retired` says what came off it, so
+# candidates minus retired is what the loop below could reach.
+RAWCOUNT=0; RETIRED=0; PRE_RC=0; IDX_BAD=0; IDX_NEW=""
+if [ -n "$RAW" ]; then
+  RAWCOUNT=$(printf '%s\n' "$RAW" | grep -c . 2>/dev/null)
+  case "$RAWCOUNT" in ''|*[!0-9]*) RAWCOUNT=0 ;; esac
+  # THE DETERMINISTIC PRE-PASS (BH-1457), before the interleave and before any
+  # rung: finished rows leave the list, and every survivor gains a cost column.
+  # FAIL OPEN like every other stage here — a pre-pass that produced nothing out
+  # of a non-empty list is a pre-pass that broke, and a broken one must never be
+  # the reason a parked ticket is not looked at.
+  # THE COUNT TRAVELS IN A FILE because br_prepass runs inside a command
+  # substitution. With no scratch file the pre-pass still works — rows are still
+  # retired — but the COUNT cannot come back, and a tick line that says
+  # `retired=0` while rows are leaving the list is the silent half of this
+  # change. So it says so, once, instead of under-reporting quietly.
+  command -v br_opt_prof_stage >/dev/null 2>&1 && br_opt_prof_stage prepass
+  PREF=$(mktemp "${TMPDIR:-/tmp}/br-prepass.XXXXXX" 2>/dev/null) \
+    || { PREF="/dev/null"; say "no scratch file for the pre-pass count on $(hostname 2>/dev/null || echo this box) — rows are still retired, but this tick's retired= is reported as 0"; }
+  PRE=$(printf '%s\n' "$RAW" | br_prepass "$PREF")
+  # A MISSING COUNT FILE MEANS THE PRE-PASS DID NOT FINISH (review M5). It is
+  # written as the function's LAST act, so its absence on a run that produced
+  # rows says the loop died part way: the surviving rows are a PREFIX of the
+  # list and the rest were silently dropped. That is not a result to order and
+  # spend rungs against, so it falls open to the whole list, like every other
+  # stage here. `/dev/null` is the one case where absence proves nothing — the
+  # box could not make the file at all, which the line above already said.
+  if [ -n "$PRE" ] && { [ "$PREF" = /dev/null ] || [ -s "$PREF" ]; }; then
+    [ -s "$PREF" ] && RETIRED=$(sed -n 1p "$PREF" 2>/dev/null)
+    [ -s "$PREF" ] && IDX_BAD=$(sed -n 2p "$PREF" 2>/dev/null)
+    [ -s "$PREF" ] && IDX_NEW=$(sed -n 3p "$PREF" 2>/dev/null)
+  elif [ -z "$PRE" ] && [ -s "$PREF" ] && [ "$(sed -n 1p "$PREF" 2>/dev/null)" = "$RAWCOUNT" ]; then
+    # Every row was retired. An empty list is the honest answer, not a failure.
+    RETIRED="$RAWCOUNT"
+    IDX_BAD=$(sed -n 2p "$PREF" 2>/dev/null)
+    IDX_NEW=$(sed -n 3p "$PREF" 2>/dev/null)
+  else
+    # rc 2 puts `+prepass-fallback` on the tick line for the reason ORDER_RC=2
+    # puts `+ordering-fallback` there: a stage nobody can see fail is a stage
+    # nobody fixes, and this one leaves the list uncosted AND unretired.
+    say "the pre-pass did not finish over $RAWCOUNT candidates — every candidate is still offered, uncosted and unretired"
+    PRE="$RAW"; PRE_RC=2; RETIRED=0
+  fi
+  case "$RETIRED" in ''|*[!0-9]*) RETIRED=0 ;; esac
+  case "$IDX_BAD" in ''|*[!0-9]*) IDX_BAD=0 ;; esac
+  [ "$PREF" = /dev/null ] || rm -f "$PREF"
+  command -v bcr_commit >/dev/null 2>&1 && bcr_commit
+  # THE CHEAPEST RUNG FIRST, WITHIN EACH PROJECT (BH-1457, review finding 2).
+  # The first cut sorted by cost GLOBALLY, after br_round_robin — which undoes
+  # BH-980 outright: a project whose parks are all rebuilds sits behind every
+  # cheaper rung in every other project, tick after tick, and the visit ledger
+  # can never rotate it in. Measured: p1 with three adjudications and p2 with one
+  # rebuild at BR_PER_TICK=1 went p2,p1,p2 on main and p1,p1,p1 with a global
+  # sort — and p2 then earns a STARVED page for a starvation the ordering itself
+  # created.
+  #
+  # So cost is a WITHIN-PROJECT key, applied BEFORE the interleave. Round 1 of
+  # the rotation is then every project's cheapest rung, round 2 its next, and the
+  # hotfix rank still decides everything above both. The project's own ordinal
+  # (first appearance) is the primary key, so the order br_round_robin sees its
+  # projects in — which is its tie-break for two never-visited projects — is
+  # byte-for-byte what the sources produced.
+  # THE SORT ALSO DROPS THE COST COLUMN, so nothing downstream of this line ever
+  # sees a ninth field — not br_round_robin, not br_rank_rows, not the loop's
+  # own `read`. Three rungs, each one narrower than the last, and the floor is
+  # $RAW, which every source now emits exactly eight fields wide.
+  # AN EMPTY LIST IS NOT ONE EMPTY ROW (review r2/S1). `printf '%s\n' ""` writes
+  # a newline, the awk below re-emits it as eight empty fields, br_round_robin
+  # keeps it (it keeps an empty-project row on purpose) and the tick then reports
+  # `projects=1 visited=[] skipped=[-]` for a phantom. Harmless downstream — the
+  # loop `continue`s on an empty RKEY — and wrong on the one line this ticket is
+  # about, which is a tick that retired its whole list.
+  command -v br_opt_prof_stage >/dev/null 2>&1 && br_opt_prof_stage order
+  if [ -z "$PRE" ]; then
+    PRESORT=""
+  else
+  PRESORT=$(printf '%s\n' "$PRE" \
+    | awk -F'\t' '{ if (!($2 in o)) o[$2] = ++k
+                    c = $9; if (c !~ /^[0-9]+$/) c = 2
+                    printf "%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+                           o[$2], c, $1, $2, $3, $4, $5, $6, $7, $8 }' 2>/dev/null \
+    | sort -s -t$'\t' -k1,1n -k2,2n 2>/dev/null | cut -f3- 2>/dev/null)
+  if [ -n "$PRESORT" ]; then
+    PRE="$PRESORT"
+  else
+    say "the cost ordering fell back to source order (the within-project sort produced nothing) — every candidate is still offered, dearest rungs no longer last"
+    PRESORT=$(printf '%s\n' "$PRE" | cut -f1-8 2>/dev/null)
+    if [ -n "$PRESORT" ]; then PRE="$PRESORT"; else PRE="$RAW"; fi
+  fi
+  fi
+  ORDERED=$(printf '%s\n' "$PRE" | br_round_robin) || ORDER_RC=$?
+  # A HOTFIX PARK CAN NEVER FALL PAST BR_PER_TICK (#643 fix 1, BH-646). The rank
+  # is a SORT KEY, not a separate queue: every candidate the sources found is
+  # still here, behind the ranked ones. It is applied LAST, after the
+  # per-project interleave above — br_round_robin rotates rows across projects,
+  # so a rank-0 park sitting fifth in its project's rows would otherwise land
+  # fifth in the tick. priority_sort_tsv's `-s` is what keeps the interleave
+  # byte-for-byte inside one rank band, and the rank column is stripped again
+  # before the PER_TICK loop ever sees a row.
+  #
+  # Fail-open twice over: no hotfix-lib on the box (or flags/hotfix-lane-off,
+  # which ranks every ticket 2) and ORDERED stays exactly what br_round_robin
+  # wrote — today's behaviour, byte for byte.
+  if [ -n "$ORDERED" ] \
+     && command -v priority_rank_meta >/dev/null 2>&1 \
+     && command -v priority_sort_tsv >/dev/null 2>&1; then
+    # BH-5741: br_rank_rows writes each BLOCKed parent it saw here, for the
+    # parent wait pass after the loop. No file = ranking still runs, no alert.
+    if command -v br_opt_parent_wait >/dev/null 2>&1; then
+      BR_PARENT_TICK=$(mktemp "${TMPDIR:-/tmp}/br-parent.XXXXXX" 2>/dev/null) \
+        || { BR_PARENT_TICK=""; say "no scratch file for the parent wait pass — parents are still ranked, no parent alert this tick"; }
+    fi
+    RANKED=$(printf '%s\n' "$ORDERED" | br_rank_rows | priority_sort_tsv 1 | cut -f2-)
+    [ -n "$RANKED" ] && ORDERED="$RANKED"
+  fi
+fi
+CANDS=()
+[ -n "$ORDERED" ] && mapfile -t CANDS < <(printf '%s\n' "$ORDERED" | if command -v br_overdue_first >/dev/null 2>&1; then br_overdue_first "$(date -u +%s)"; else cat; fi)
+# EVERY CANDIDATE IS A HAND-OFF THIS LANE OWNS (BH-5125). A row on this list is
+# the resolver's own statement that the park is its to move, so it is claimed
+# here and the sweep at the end of the tick holds the tick to it: acted, or a
+# HANDOFF-WAIT line saying why not, or one page once it has sat silent for
+# BR_HANDOFF_SILENT_PAGE_S.
+BHW_ON=0

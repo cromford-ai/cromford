@@ -213,6 +213,7 @@ if command -v mc_regen_table >/dev/null 2>&1; then
     "$(printf 'catalog/state-paths.json\tbin/state-paths-build.sh --compose')" \
     "$(printf '.github/workflows/harness-ci.yml\tbin/render-ci-workflow.sh --write')" \
     "$(printf 'bin/lib/rb/plan.sh\tbin/render-split.sh --write')" \
+    "$(printf 'bin/blocked-resolver.sh\tbin/render-split.sh --write')" \
     "$(printf 'bin/fly-pool.sh\tbin/render-split.sh --write')" \
     "$(printf 'bin/merge-conductor.sh\tbin/render-split.sh --write')" \
     "$(printf 'bin/pipeline-health.sh\tbin/render-split.sh --write')" \
@@ -223,7 +224,8 @@ if command -v mc_regen_table >/dev/null 2>&1; then
   # a render five box scripts copy verbatim, and docs/PR-OWNERSHIP.md
   # (BH-5235.2), linked by path, .github/workflows/harness-ci.yml (BH-10228),
   # the render of config/harness-ci/, and bin/lib/rb/plan.sh (BH-9704), the render
-  # of config/rb-plan.d/, and bin/fly-pool.sh (BH-9704 C1), the render of
+  # of config/rb-plan.d/, and bin/blocked-resolver.sh (BH-10255), the render
+  # of config/blocked-resolver.d/, and bin/fly-pool.sh (BH-9704 C1), the render of
   # config/fly-pool.d/, and bin/merge-conductor.sh (BH-10226), the render of
   # config/merge-conductor.d/, and bin/pipeline-health.sh (BH-10648), the
   # render of config/pipeline-health.d/, and prompts/build-discipline.md and
