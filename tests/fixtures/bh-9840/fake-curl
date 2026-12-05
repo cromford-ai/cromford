@@ -1,0 +1,70 @@
+#!/bin/bash
+# tests/fixtures/bh-9840/fake-curl — the fake curl of the BH-9840 suites
+# (tests/*.bh-9840-test.sh). A suite copies it first on PATH. 0 network calls.
+#
+# It reads the curl config (-K/--config, a process-substitution path) for the
+# url and the headers, the -H headers, -X, -o, -w, and the body
+# (--data-binary @- from stdin, @file, or a literal). It logs one block per
+# call to $FX/curl.log:
+#   CALL <route> <method> <url>
+#   HDR <name>: <value>          (one per header, config or -H)
+#   BODY <body>
+#   ARGV <every argument>        (a newline inside an argument is logged as \n)
+# Routes: hub-read, read, set, list (the signal-keys routes), sentry, posthog.
+# Answer: $FX/<route>[.<kind>].answer (default {}), code $FX/<route>[.<kind>].code
+# (default 200), exit $FX/<route>.rc (default 0). <kind> is the body's .kind.
+cfg=""; out=""; prev=""; m=GET; data=""; url=""; w=""
+declare -a hdr=()
+for a in "$@"; do
+  case "$prev" in
+    -K|--config) cfg="$a" ;;
+    -o) out="$a" ;;
+    -X) m="$a" ;;
+    -w) w="$a" ;;
+    -H) hdr+=("$a") ;;
+    --data-binary) data="$a" ;;
+  esac
+  case "$a" in http://*|https://*) url="$a" ;; esac
+  prev="$a"
+done
+if [ -n "$cfg" ]; then
+  c=$(cat "$cfg")
+  u=$(sed -n 's/^url = "\(.*\)"$/\1/p' <<<"$c")
+  [ -n "$u" ] && url=$u
+  while IFS= read -r h; do [ -n "$h" ] && hdr+=("$h"); done < <(sed -n 's/^header = "\(.*\)"$/\1/p' <<<"$c")
+fi
+body=""
+case "$data" in
+  @-) body=$(cat) ;;
+  @*) body=$(cat "${data#@}") ;;
+  *) body="$data" ;;
+esac
+[ "$m" = GET ] && [ -n "$data" ] && m=POST
+case "$url" in
+  */api/signal-keys/hub-read) r=hub-read ;;
+  */api/signal-keys/read) r=read ;;
+  */api/signal-keys/set) r=set ;;
+  */api/signal-keys|*/api/signal-keys\?*) r=list ;;
+  https://sentry.io/*) r=sentry ;;
+  */query/) r=posthog ;;
+  *) r=other ;;
+esac
+{
+  printf 'CALL %s %s %s\n' "$r" "$m" "$url"
+  for h in "${hdr[@]}"; do printf 'HDR %s\n' "$h"; done
+  printf 'BODY %s\n' "$body"
+  a="$*"; printf 'ARGV %s\n' "${a//$'\n'/\\n}"
+} >> "$FX/curl.log"
+k=$(jq -r '.kind // empty' <<<"$body" 2>/dev/null)
+base="$FX/$r"
+[ -n "$k" ] && [ -f "$FX/$r.$k.answer" ] && base="$FX/$r.$k"
+rc=$(cat "$FX/$r.rc" 2>/dev/null || echo 0)
+[ "$rc" = 0 ] || exit "$rc"
+ans=$(cat "$base.answer" 2>/dev/null || echo '{}')
+code=$(cat "$base.code" 2>/dev/null || echo 200)
+if [ -n "$out" ]; then printf '%s' "$ans" > "$out"; else printf '%s' "$ans"; fi
+if [ -n "$w" ]; then
+  w=${w//\\n/$'\n'}
+  printf '%s' "${w//%\{http_code\}/$code}"
+fi
+exit 0

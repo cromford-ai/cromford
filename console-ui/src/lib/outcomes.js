@@ -48,10 +48,13 @@ export function prNumber(url) {
 // A timestamp we cannot read is NOT "recent". Every window test here excludes
 // the unreadable row, because including it would inflate the denominator the
 // revert rate is divided by with a merge nobody can place in time.
+// days null (BH-9306): the server already ranged the rows to the screen's
+// period, so every readable row is in the window.
 export function withinDays(iso, days, now = Date.now()) {
   if (!iso || typeof iso !== 'string') return false;
   const t = Date.parse(iso);
   if (Number.isNaN(t)) return false;
+  if (days === null || days === undefined) return true;
   return t >= now - days * 86400000 && t <= now + 86400000;
 }
 
@@ -72,6 +75,93 @@ const num = (v) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+const DAY_MS = 86400000;
+const isoSec = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+// ── the period (BH-9306, BH-9120.2) ──────────────────────────────────────────
+// With a period, /api/outcomes/summary answers the four time-stamped tables
+// already ranged to [from, to), plus per table `totals`, `previous` (compare),
+// `series` and `oldest` (functions/api/outcomes/[[path]].js). The helpers
+// below turn that into the PERIOD block's tiles. Every number is the server's.
+
+// An old ?days=N link (the 7/14/30 day chips this period replaced): the last
+// N UTC days, today included, open until now. The same shape as the rolling
+// presets of src/lib/period.js, so the URL period is stable all day. Null for
+// anything that is not a whole number of days from 1 to 400 (the old burn cap).
+export function daysPeriod(days, nowMs) {
+  const n = Number(days);
+  if (!Number.isInteger(n) || n < 1 || n > 400) return null;
+  const d0 = Math.floor(nowMs / DAY_MS) * DAY_MS;
+  return { from: isoSec(d0 - (n - 1) * DAY_MS), to: null, bucket: 'auto', compare: false };
+}
+
+// The four ranged tables, by their key in the summary answer, and the table
+// each PERIOD · OUTCOMES tile reads.
+export const PERIOD_TABLES = Object.freeze(['outcomes', 'merges', 'pr_costs', 'burn_days']);
+export const TILE_TABLE = Object.freeze({
+  merged: 'merges', findings: 'outcomes', did_not_hold: 'outcomes', main_red: 'outcomes',
+  landing_usd: 'pr_costs', burn_usd: 'burn_days'
+});
+
+// pageShort(data, key) -> null, or {shown, total} when the server held more
+// rows of that table in the period than the page it sent (the page cap).
+export function pageShort(data, key) {
+  const t = data && data.totals && data.totals[key];
+  const rows = data && Array.isArray(data[key]) ? data[key].length : 0;
+  return t && Number(t.total) > rows ? { shown: rows, total: Number(t.total) } : null;
+}
+
+// flatTotals(byTable) -> one row of tile values. `total` is the number of rows
+// the four tables hold in the period: 0 means the period has no data at all.
+export function flatTotals(byTable) {
+  const g = (table, k) => Number(((byTable || {})[table] || {})[k]) || 0;
+  return {
+    total: g('outcomes', 'total') + g('merges', 'total') + g('pr_costs', 'total') + g('burn_days', 'total'),
+    merged: g('merges', 'merged'),
+    findings: g('outcomes', 'total'),
+    did_not_hold: g('outcomes', 'bad_prs'),
+    main_red: g('outcomes', 'merged_then_red'),
+    landing_usd: g('pr_costs', 'cost_usd'),
+    burn_usd: g('burn_days', 'usd_equiv')
+  };
+}
+
+// periodState(out) -> the {data, error, reload} the PERIOD block renders:
+// data = {totals, previous, series} with flat tile values. A period with no
+// row and a read that failed is an error, never "no data": the empty answer
+// is then not a fact about the period.
+export function periodState(out) {
+  const st = out || {};
+  if (!st.data) return { data: null, error: st.error || null, reload: st.reload };
+  const d = st.data;
+  if (!d.totals) return { data: {}, error: null, reload: st.reload };
+  const totals = flatTotals(d.totals);
+  const degraded = (d.degraded || []).filter((x) => !String(x).startsWith('gates:'));
+  if (degraded.length && !totals.total) {
+    return { data: null, error: `part of the period could not be read: ${degraded.join(' · ')}`, reload: st.reload };
+  }
+  const prev = d.previous && Object.values(d.previous).some(Boolean) ? flatTotals(d.previous) : null;
+  // A table whose read failed has no totals: its tiles are left out, so a
+  // failed read never shows as a measured 0.
+  const missing = PERIOD_TABLES.filter((t) => !d.totals[t]);
+  return {
+    data: {
+      totals, previous: prev, missing,
+      series: (d.series && d.series.outcomes) || [], burnSeries: (d.series && d.series.burn_days) || []
+    },
+    error: null,
+    reload: st.reload
+  };
+}
+
+// The oldest row any of the four tables still holds (what retention left), as
+// the stored text, or null.
+export function periodOldest(data) {
+  const vals = Object.values((data && data.oldest) || {}).filter((v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)));
+  if (!vals.length) return null;
+  return vals.reduce((a, b) => (Date.parse(b) < Date.parse(a) ? b : a));
+}
 
 // ── merged PRs, per repo, inside the view window ─────────────────────────────
 // Only `merged` counts. parked / flagged / failed-alerted rows never reached

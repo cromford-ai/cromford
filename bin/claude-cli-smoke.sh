@@ -30,17 +30,29 @@
 # Pass rule of a model step: rc 0, the answer's first line is not an
 # AGENT_CALL_REFUSED marker, and the last non-empty line is OK (tool_call: the
 # answer holds the digest).
+# VOID STEP (BH-9977): a failed step that never reached the CLI or that the
+# vendor failed is not a red step. step_void calls it `refused` for rc 74..79
+# or a first answer line AGENT_CALL_REFUSED*, and `vendor` for an agent-call
+# <out>.class of transient(vendor), transient(rate_limited) or
+# account-exhausted(*), or the text "API Error: 5NN". A void step writes no
+# row, sends no alert and ends the run (no later step, no fail_classes); the
+# rows of earlier steps are still sent. A run with no rows writes no pending
+# file and POSTs nothing. Near misses stay red: rc 124/137, rc 73/80,
+# class=transient(timeout), class=real-failure(*), the 2.1.317 stdin error.
+# FORCED RUN: --force gives the run_id the suffix -force. The red check uses
+# ccp_red_step (bin/lib/claude-cli-pin.sh): a complete forced run clears the
+# red rows before it, so after a green forced run the hourly smoke runs again.
 #
 # DEDUP BEFORE SPEND, in order: (1) pending rows from an earlier run are sent
 # first, and while any stay unsent nothing runs; (2) the rows of (box, C) are
 # read (claude_cli.smoke_list_limit), and a failed read runs nothing; (3) a red
-# model step row for C means C is red, and red is terminal (--force runs it
-# again); (4) a run younger than claude_cli.smoke_interval_h runs nothing, and
+# model step row for C (ccp_red_step) means C is red, and red is terminal
+# (--force runs it again); (4) a run younger than claude_cli.smoke_interval_h runs nothing, and
 # a dead-<run_id>.json of C younger than that counts as a run (its rows never
 # reached D1, so without it a refused POST would spend again every hour).
 # LLM_USD_CAP_DAY (lane claude-cli-smoke) caps the day's spend in agent-call.
 #
-# OUTPUT: six rows {box, version, run_id, step, ok, rc, ms, detail, at} written
+# OUTPUT: up to six rows (fewer when a step is void) {box, version, run_id, step, ok, rc, ms, detail, at} written
 # first to state/claude-cli-smoke/pending-<run_id>.json, then POSTed to
 # /api/claude-cli/smoke (table claude_cli_smoke); the file goes after the POST.
 # A detail is cut to claude_cli.smoke_detail_max (the row the worker checks),
@@ -126,7 +138,8 @@ CB=$(ccp_canary_box)
 ccp_is_canary "$BOX" "$CB" || exit 0
 C=$(ccp_canary_version 2>>"$LOG")
 [ -n "$C" ] || { log "no canary version set — no smoke"; exit 0; }
-P=$(ccp_pinned_version 2>>"$LOG")
+# BH-9977 item 4: a failed pinned read stops the run before any spend.
+P=$(ccp_pinned_version 2>>"$LOG") || { log "pinned version not readable (claude_cli.pinned_version read failed) — no smoke"; exit 0; }
 cli_version_gt "$C" "$P" || { log "canary $C is not newer than the pin $P — no smoke"; exit 0; }
 REAL=$(command -v claude 2>/dev/null || true)
 HAVE=$(cli_version_of "${REAL:-/nonexistent}")
@@ -135,7 +148,7 @@ HAVE=$(cli_version_of "${REAL:-/nonexistent}")
 # --- 3. dedup before spend -----------------------------------------------------
 LIM=$(ccp_knob_int claude_cli.smoke_list_limit "$CCP_SMOKE_LIST_LIMIT_FALLBACK" 2>>"$LOG")
 ROWS=$(ccp_smoke_list "$BOX" "$C" "$LIM") || { log "smoke rows for $C not readable (http=${JOBS_HTTP:-none}) — no smoke"; exit 0; }
-RED=$(jq -r --arg s "$CCP_MODEL_STEPS" '[.[] | select((.step as $x | ($s | split(" ") | index($x))) and .ok != 1)] | .[0] | select(. != null) | .step' <<<"$ROWS")
+RED=$(ccp_red_step "$ROWS") || RED="rows not readable"
 if [ -n "$RED" ] && [ "$FORCE" = 0 ]; then log "$C is red ($RED failed) — no smoke (--force runs it again)"; exit 0; fi
 INTERVAL_H=$(ccp_knob_int claude_cli.smoke_interval_h "$CCP_SMOKE_INTERVAL_H_FALLBACK" 2>>"$LOG")
 LAST=$(jq -r 'map(.at) | max // empty' <<<"$ROWS")
@@ -165,6 +178,7 @@ KILL_S=$(ccp_knob_int claude_cli.smoke_step_kill_after_s "$CCP_STEP_KILL_AFTER_S
 DETAIL_MAX=$(ccp_knob_int claude_cli.smoke_detail_max "$CCP_SMOKE_DETAIL_MAX_FALLBACK" 2>>"$LOG")
 EXC=$(ccp_knob_int claude_cli.smoke_excerpt_max "$CCP_SMOKE_EXCERPT_MAX_FALLBACK" 2>>"$LOG")
 RUN_ID="$(iso_of "$NOW" | tr -d ':-')-$$"
+[ "$FORCE" = 1 ] && RUN_ID="$RUN_ID-force"
 WD=$(mktemp -d "${TMPDIR:-/tmp}/claude-cli-smoke.XXXXXX") || { log "mktemp failed — no smoke"; exit 0; }
 trap 'rm -rf "$WD"' EXIT
 ROWS_OUT="$WD/rows.jsonl"; : > "$ROWS_OUT"
@@ -194,17 +208,36 @@ answer_ok() {
     grep -qF -- "$want" "$f"
   fi
 }
-FAILED=""
+# step_void <out> <err> <rc> -> `refused`, `vendor` or nothing. Call it only
+# for a failed step: an ok step is never void.
+step_void() {
+  local out="$1" err="$2" rc="$3"
+  case "$rc" in 74|75|76|77|78|79) echo refused; return 0 ;; esac
+  case "$(head -1 "$out" 2>/dev/null)" in AGENT_CALL_REFUSED*) echo refused; return 0 ;; esac
+  if grep -qE '(^| )class=(transient\((vendor|rate_limited)\)|account-exhausted(\([a-z_]*\))?)( |$)' "$out.class" 2>/dev/null; then
+    echo vendor; return 0
+  fi
+  if cat "$out" "$err" 2>/dev/null | grep -qE 'API Error: 5[0-9][0-9]'; then echo vendor; return 0; fi
+  return 0
+}
+FAILED=""; VOID=""
+# void_step <step> <reason> -> ends the run at this step: no row, no alert.
+void_step() { VOID="$1"; log "run void at $1 ($2) — no row for it, no later step"; }
 # model_step <step> <want> <prompt> [VAR=value ...] — one agent-call.
 model_step() {
-  local step="$1" want="$2" prompt="$3" out rc t0 ms ok=0 detail
+  local step="$1" want="$2" prompt="$3" out rc t0 ms ok=0 detail why
   shift 3
+  [ -z "$VOID" ] || return 0
   out="$WD/$step.out"; t0=$(date +%s%N)
   env "$@" AGENT_CALL_RUNNERS=claude AGENT_CALL_LANE=claude-cli-smoke \
     timeout --kill-after="$KILL_S" $((STEP_TO + GRACE_S)) "$AC" claude-cli-smoke fleet "$M" "$STEP_TO" "$out" "$prompt" </dev/null >/dev/null 2>"$WD/$step.err"
   rc=$?
   ms=$(( ($(date +%s%N) - t0) / 1000000 ))
   answer_ok "$out" "$want" && [ "$rc" = 0 ] && ok=1
+  if [ "$ok" = 0 ]; then
+    why=$(step_void "$out" "$WD/$step.err" "$rc")
+    if [ -n "$why" ]; then log "step $step: rc=$rc ${ms}ms void"; void_step "$step" "$why"; return 0; fi
+  fi
   detail=$(head -c "$EXC" "$out" 2>/dev/null)
   [ -n "$detail" ] || detail=$(tail -c "$EXC" "$WD/$step.err" 2>/dev/null)
   add_row "$step" "$ok" "$rc" "$ms" "$detail"
@@ -219,42 +252,60 @@ model_step late_stdin OK "Reply exactly: OK" PATH="$WD/late-bin:$PATH"
 model_step tool_call "$DIGEST" "Use the Bash tool to run \`echo -n $NONCE | sha256sum\` and reply with its output only." AGENT_CALL_TOOLS=Bash
 model_step haiku OK "Reply exactly: OK" AGENT_CALL_NO_TOOLS=1
 
-# lane_tick: one real lane script.
-t0=$(date +%s%N)
-LT=$(timeout --kill-after="$KILL_S" $((STEP_TO + GRACE_S)) "$LP" claude 2>"$WD/lane_tick.err"); rc=$?
-ms=$(( ($(date +%s%N) - t0) / 1000000 )); ok=0
-[ "$rc" = 0 ] && grep -q '[^[:space:]]' <<<"$LT" && ! grep -q '^AGENT_CALL_REFUSED' <<<"$LT" && ok=1
-add_row lane_tick "$ok" "$rc" "$ms" "${LT:0:EXC}"
-[ "$ok" = 1 ] || { [ -n "$FAILED" ] || FAILED="lane_tick|$rc|${LT:0:EXC}"; }
-log "step lane_tick: ok=$ok rc=$rc ${ms}ms"
+# lane_tick: one real lane script. The same void rule as a model step.
+if [ -z "$VOID" ]; then
+  t0=$(date +%s%N)
+  LT=$(LANE_PROBE_LANE=claude-cli-smoke timeout --kill-after="$KILL_S" $((STEP_TO + GRACE_S)) "$LP" claude 2>"$WD/lane_tick.err"); rc=$?
+  ms=$(( ($(date +%s%N) - t0) / 1000000 )); ok=0
+  [ "$rc" = 0 ] && grep -q '[^[:space:]]' <<<"$LT" && ! grep -q '^AGENT_CALL_REFUSED' <<<"$LT" && ok=1
+  printf '%s\n' "$LT" > "$WD/lane_tick.out"
+  WHY=""; [ "$ok" = 1 ] || WHY=$(step_void "$WD/lane_tick.out" "$WD/lane_tick.err" "$rc")
+  if [ -n "$WHY" ]; then
+    log "step lane_tick: rc=$rc ${ms}ms void"; void_step lane_tick "$WHY"
+  else
+    add_row lane_tick "$ok" "$rc" "$ms" "${LT:0:EXC}"
+    [ "$ok" = 1 ] || { [ -n "$FAILED" ] || FAILED="lane_tick|$rc|${LT:0:EXC}"; }
+    log "step lane_tick: ok=$ok rc=$rc ${ms}ms"
+  fi
+fi
 
-# fail_classes: no spend. T0 = when C was installed: the cli-update CSV row
-# that moved claude to C, else the mtime of the binary PATH runs.
-T0=$(awk -F, -v v="$C" '$3 == "claude" && $5 == v && $4 != v { a = $1 } END { print a }' "$H/logs/cli-versions.csv" 2>/dev/null)
-T0E=""; [ -n "$T0" ] && T0E=$(date -u -d "$T0" +%s 2>/dev/null)
-[ -n "$T0E" ] || T0E=$(stat -c %Y "$(readlink -f "$REAL")" 2>/dev/null)
-[ -n "$T0E" ] || T0E="$NOW"
-WIN_H=$(ccp_knob_int claude_cli.fail_class_window_h "$CCP_FAIL_CLASS_WINDOW_H_FALLBACK" 2>>"$LOG")
-W=$((NOW - T0E)); [ "$W" -gt $((WIN_H * 3600)) ] && W=$((WIN_H * 3600)); [ "$W" -lt 0 ] && W=0
-stamp_of() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%SZ'; }
-classes_between() { # classes_between <from-stamp> <to-stamp> -> sorted unique RUNNER_* failure tokens
-  awk -v a="$1" -v b="$2" '{ s = substr($0, 1, 20) } s >= a && s < b' "$H/logs/failovers.log" 2>/dev/null \
-    | grep -oE '\bRUNNER_[A-Z_]+\b' | grep -vE '^RUNNER_OK$|_FALLBACK$' | sort -u
-}
-BEFORE=$(classes_between "$(stamp_of $((T0E - W)))" "$(stamp_of "$T0E")")
-AFTER=$(classes_between "$(stamp_of "$T0E")" "$(stamp_of $((NOW + 1)))")
-NEW=$(comm -13 <(printf '%s\n' "$BEFORE" | grep .) <(printf '%s\n' "$AFTER" | grep .) | tr '\n' ' ' | sed 's/ $//')
-if [ -n "$NEW" ]; then add_row fail_classes 0 0 0 "new failure class(es) since $C was installed: $NEW"
-else add_row fail_classes 1 0 0 "no new failure class since $C was installed"; fi
-log "step fail_classes: new=[${NEW}]"
+# A void run stops before fail_classes too (BH-9977).
+if [ -z "$VOID" ]; then
+  # fail_classes: no spend. T0 = when C was installed: the cli-update CSV row
+  # that moved claude to C, else the mtime of the binary PATH runs.
+  T0=$(awk -F, -v v="$C" '$3 == "claude" && $5 == v && $4 != v { a = $1 } END { print a }' "$H/logs/cli-versions.csv" 2>/dev/null)
+  T0E=""; [ -n "$T0" ] && T0E=$(date -u -d "$T0" +%s 2>/dev/null)
+  [ -n "$T0E" ] || T0E=$(stat -c %Y "$(readlink -f "$REAL")" 2>/dev/null)
+  [ -n "$T0E" ] || T0E="$NOW"
+  WIN_H=$(ccp_knob_int claude_cli.fail_class_window_h "$CCP_FAIL_CLASS_WINDOW_H_FALLBACK" 2>>"$LOG")
+  W=$((NOW - T0E)); [ "$W" -gt $((WIN_H * 3600)) ] && W=$((WIN_H * 3600)); [ "$W" -lt 0 ] && W=0
+  stamp_of() { date -u -d "@$1" '+%Y-%m-%d %H:%M:%SZ'; }
+  classes_between() { # classes_between <from-stamp> <to-stamp> -> sorted unique RUNNER_* failure tokens
+    awk -v a="$1" -v b="$2" '{ s = substr($0, 1, 20) } s >= a && s < b' "$H/logs/failovers.log" 2>/dev/null \
+      | grep -oE '\bRUNNER_[A-Z_]+\b' | grep -vE '^RUNNER_OK$|_FALLBACK$' | sort -u
+  }
+  BEFORE=$(classes_between "$(stamp_of $((T0E - W)))" "$(stamp_of "$T0E")")
+  AFTER=$(classes_between "$(stamp_of "$T0E")" "$(stamp_of $((NOW + 1)))")
+  NEW=$(comm -13 <(printf '%s\n' "$BEFORE" | grep .) <(printf '%s\n' "$AFTER" | grep .) | tr '\n' ' ' | sed 's/ $//')
+  if [ -n "$NEW" ]; then add_row fail_classes 0 0 0 "new failure class(es) since $C was installed: $NEW"
+  else add_row fail_classes 1 0 0 "no new failure class since $C was installed"; fi
+  log "step fail_classes: new=[${NEW}]"
+fi
 
 # --- 5. write, then send -----------------------------------------------------------
+# An empty run (step 1 void) writes no file and POSTs nothing: the worker
+# refuses {rows:[]} and the file would only go to the dead letters.
 PF="$PEND/pending-$RUN_ID.json"
-jq -sc '{rows: .}' "$ROWS_OUT" > "$PF.tmp" && mv -f "$PF.tmp" "$PF" || { log "could not write $PF"; }
-if [ -f "$PF" ]; then
+NR=$(grep -c . "$ROWS_OUT" 2>/dev/null); NR=${NR:-0}
+if [ "$NR" = 0 ]; then
+  log "run $RUN_ID: no rows (void at ${VOID:-?}) — nothing sent"
+else
+  jq -sc '{rows: .}' "$ROWS_OUT" > "$PF.tmp" && mv -f "$PF.tmp" "$PF" || { log "could not write $PF"; }
+fi
+if [ "$NR" != 0 ] && [ -f "$PF" ]; then
   send_pending "$PF"
   case $? in
-    0) log "run $RUN_ID: 6 rows sent" ;;
+    0) log "run $RUN_ID: $NR rows sent" ;;
     2) ;;
     *) log "run $RUN_ID: POST failed (http=${JOBS_HTTP:-none}) — rows kept in $PF, sent next run" ;;
   esac

@@ -38,7 +38,10 @@ const ROWS_MAX = { key: KNOB("HOT_FILES_PUT_ROWS_MAX"), def: 500 };
 const LIMIT_DEFAULT = { key: KNOB("HOT_FILES_LIST_DEFAULT"), def: 50 };
 const LIMIT_MAX = { key: KNOB("HOT_FILES_LIST_MAX"), def: 500 };
 const CAP_CEIL = 500;
-const cap = (byKey, k) => intSetting(byKey, k.key, k.def, 1, CAP_CEIL);
+// cap, LIMIT_MAX, daysOnList, runOut and ticketOut are also read by
+// GET /api/hot-files/digest (./hot-files-digest.js, BH-11258).
+export const cap = (byKey, k) => intSetting(byKey, k.key, k.def, 1, CAP_CEIL);
+export { LIMIT_MAX };
 // Field caps are input validation of one request cell, not a limit on work.
 const NAME_MAX = 1024;
 const TEXT_MAX = 500;
@@ -58,13 +61,13 @@ const ensureAll = async (env) => {
 // A count is a non-negative whole number or it is absent; never 0 for absent.
 const count = (v) => { const n = strictInt(v); return n !== null && n >= 0 ? n : null; };
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
-const daysOnList = (first, last) => {
+export const daysOnList = (first, last) => {
   const a = Date.parse(`${first}T00:00:00Z`);
   const b = Date.parse(`${last}T00:00:00Z`);
   return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round((b - a) / DAY_MS) + 1 : null;
 };
 
-function runOut(r) {
+export function runOut(r) {
   if (!r) return null;
   return {
     project: r.project, repo: r.repo ?? null, box: r.box ?? null, status: r.status, detail: r.detail ?? null,
@@ -75,12 +78,38 @@ function runOut(r) {
   };
 }
 
+// BH-11258 (C1): the split ticket a file row links to. bin/hot-files-split-ticket.sh
+// writes one row of the shared once-ledger per file it ticketed: kind
+// hot_file_ticket, key "<project> <path>", status open|closed, detail JSON
+// {id, key, url, ...}. A detail that is not JSON, or has no id and no key, is
+// no ticket (null, never a throw); a url that is not https:// is dropped, never linked.
+export function ticketOut(detail) {
+  let d;
+  try { d = JSON.parse(detail); } catch { return null; }
+  if (!d || typeof d !== "object") return null;
+  const s = (v) => (typeof v === "string" && v !== "" ? v : (typeof v === "number" ? String(v) : null));
+  const id = s(d.id);
+  const key = s(d.key);
+  if (id === null && key === null) return null;
+  const url = typeof d.url === "string" && d.url.startsWith("https://") ? d.url : null;
+  return { id, key, url };
+}
+
+// BH-11258 (T2): the linked tickets of one project, a key range on the ledgers
+// PK (kind, key). Keys are "<project> <path>"; a project name has no space and
+// "!" is the next byte after " ", so [?1, ?2) holds exactly this project's rows
+// ("alpha2 …" sorts after "alpha!"). ?3 = the list-max row (LIMIT_MAX).
+export const TICKET_SQL = "SELECT key, status, detail FROM ledgers WHERE kind = 'hot_file_ticket' AND key >= ?1 AND key < ?2 LIMIT ?3";
+
 const readRun = (env, project) => env.DB.prepare("SELECT * FROM hot_file_runs WHERE project = ?1").bind(project).first();
 
 export const routes = [
   // A project's list, changed_prs desc, kind asc, name asc. An unknown project
-  // is "never measured" (run null), not a 404. Three independent reads, in
-  // parallel: the runs row by its key, the page and the count on idx_hot_files_rank.
+  // is "never measured" (run null), not a 404. Four independent reads, in
+  // parallel: the runs row by its key, the page and the count on idx_hot_files_rank,
+  // and the linked tickets on the ledgers PK (TICKET_SQL, BH-11258). A file row
+  // gets ticket {id, key, url, status} from its ledger row, else null; a
+  // function row is always null.
   [
     "GET", "/api/hot-files",
     async ({ env, url, t }) => {
@@ -91,7 +120,7 @@ export const routes = [
       const limitMax = cap(byKey, LIMIT_MAX);
       const limit = Math.min(lim === null || lim < 1 ? cap(byKey, LIMIT_DEFAULT) : lim, limitMax);
       await ensureAll(env);
-      const [run, rows, c] = await Promise.all([
+      const [run, rows, c, led] = await Promise.all([
         readRun(env, project),
         env.DB.prepare(
           "SELECT kind, name, changed_prs, pr_merges, share_pct, window_days, since, until, ref_sha, "
@@ -99,8 +128,14 @@ export const routes = [
           + "WHERE project = ?1 ORDER BY changed_prs DESC, kind ASC, name ASC LIMIT ?2"
         ).bind(project, limit).all(),
         env.DB.prepare("SELECT COUNT(*) AS n FROM hot_files WHERE project = ?1").bind(project).first(),
+        env.DB.prepare(TICKET_SQL).bind(`${project} `, `${project}!`, limitMax).all(),
       ]);
       const total = Number((c && c.n) || 0);
+      const tickets = new Map();
+      for (const l of led.results || []) {
+        const tk = ticketOut(l.detail);
+        if (tk) tickets.set(l.key, { ...tk, status: l.status });
+      }
       return json(200, {
         project,
         run: runOut(run),
@@ -109,6 +144,7 @@ export const routes = [
           share_pct: Number(r.share_pct), window_days: Number(r.window_days), since: r.since, until: r.until,
           ref_sha: r.ref_sha ?? null, first_seen_day: r.first_seen_day, last_seen_day: r.last_seen_day,
           days_on_list: daysOnList(r.first_seen_day, r.last_seen_day), run_at: r.run_at,
+          ticket: r.kind === "file" ? tickets.get(`${project} ${r.name}`) ?? null : null,
         })),
         total,
         limit,

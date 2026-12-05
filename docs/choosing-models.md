@@ -93,7 +93,8 @@ Most stages can run on any of the five runners. These still need Claude:
 - **The installer.** `bin/selfhost-install.sh` accepts only
   `SELFHOST_MODEL_AUTH=oauth` (a Claude Code token) or `api-key` (an
   Anthropic key). There is no option for another vendor yet, so plan on a
-  Claude credential being on the box.
+  Claude credential being on the box. How an API key project is billed,
+  routed and locked: [API key projects](ACCOUNT-ROUTING.md#api-key-projects).
 - **The strongest safety guard.** The guard that stops a build from merging a
   PR, pushing `main`, deploying or writing to a production database is a
   Claude Code hook. Other runners get a shell-level guard instead, set up in

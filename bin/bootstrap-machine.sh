@@ -232,6 +232,21 @@ if [ "$_ccp_rc" = 0 ]; then
     || { echo "FATAL: claude CLI not on the pin (bin/cli-update.sh rc $?) — see logs/cli-update.log"; exit 1; }
 fi
 # <<< claude cli pin
+# Claude Code auto-updater off while the pin is on (BH-9977): the managed-settings
+# drop-in from bin/lib/claude-cli-pin.sh ccp_autoupdater_apply. Pin off: the file
+# is removed. A failure prints one WARN line and the bootstrap goes on.
+# tests/claude-autoupdater.bh-9977-test.sh A5 runs this block as shipped.
+CLAUDE_MANAGED_DIR="${CLAUDE_MANAGED_DIR:-/etc/claude-code/managed-settings.d}"
+# >>> claude autoupdater (BH-9977)
+_cau_rc=0
+_cau_out=$( set +eu; . "$HERE/jobs-client.sh" >/dev/null 2>&1; . "$HERE/lib/claude-cli-pin.sh" >/dev/null 2>&1 || exit 3
+            ccp_autoupdater_apply "$(ccp_autoupdater_state)" "$CLAUDE_MANAGED_DIR" ) || _cau_rc=$?
+case "$_cau_rc:$_cau_out" in
+  0:added|0:removed) echo "== claude autoupdater: $_cau_out $CLAUDE_MANAGED_DIR/50-harness-cli-pin.json ==" ;;
+  0:*) ;;
+  *) echo "WARN: claude autoupdater drop-in not applied (rc $_cau_rc) — it keeps its old state" ;;
+esac
+# <<< claude autoupdater
 # Security tooling (2026-07-27): semgrep feeds the review stage and fails open
 # in run-build.sh.
 # Debian pip is externally-managed — semgrep goes in its own venv (whisper pattern).

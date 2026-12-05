@@ -507,6 +507,21 @@ RUN set -eux; \
     claude --version; \
     codex --version
 # <<< cli-pin-verify
+# --- Claude Code auto-updater off while the claude pin is on (BH-9977) -------
+# bin/fly-image-build.sh passes 1 when claude_cli.pin.enabled=1, else 0. With 1
+# the RUN writes the managed-settings drop-in that bin/lib/claude-cli-pin.sh
+# ccp_autoupdater_apply writes on a box (the same bytes). With 0 it writes
+# nothing. tests/claude-autoupdater.bh-9977-test.sh A7 runs this RUN.
+# >>> claude-autoupdater
+ARG CLAUDE_DISABLE_AUTOUPDATER=0
+RUN set -eu; \
+    if [ "${CLAUDE_DISABLE_AUTOUPDATER:-0}" = 1 ]; then \
+      D="${CLAUDE_MANAGED_DIR:-/etc/claude-code/managed-settings.d}"; \
+      mkdir -p "$D"; \
+      printf '%s\n' '{"env":{"DISABLE_AUTOUPDATER":"1"}}' > "$D/50-harness-cli-pin.json"; \
+      chmod 644 "$D/50-harness-cli-pin.json"; \
+    fi
+# <<< claude-autoupdater
 
 # --- the warm bake, from its own stage ----------------------------------------
 # /opt/warm is the runner's contract (/opt/warm/repo). /root carries what the

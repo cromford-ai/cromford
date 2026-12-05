@@ -1,0 +1,11 @@
+{
+  "env": "DAILY_DIGEST_HOT_FILES_TOP",
+  "read_in": "bin/lib/daily-digest-hot-files.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 10,
+  "zero_means": "off",
+  "note": "BH-11258: the hot rows each project shows in the 'Hot files' section of the daily digest (sent to GET /api/hot-files/digest as top); '+<k> more' names the rest, and the console HOT FILES list has them all. 0 is off: no section and no request. Read by bin/lib/daily-digest-hot-files.sh through lane_knob daily-digest; outside 0..10 is one note line and the default 3.",
+  "settable": true
+}

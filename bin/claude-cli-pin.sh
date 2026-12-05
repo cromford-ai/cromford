@@ -7,15 +7,20 @@
 # broke every orchestrator turn (BH-9019); this lane is how a release reaches
 # the fleet now.
 #
-#   watch    daily 04:37. Reads the newest npm release L. When L is newer than
-#            the pin and newer than the canary version, it sets
-#            claude_cli.canary_version = L. It never writes the pin.
-#   promote  daily 04:47. Sets claude_cli.pinned_version = C (the canary
-#            version) only when ALL hold: C is newer than the pin; the canary's
-#            smoke rows for C were read; no model step row of C is red; one
-#            complete green run is at least claude_cli.canary_soak_h old; the
-#            newest complete run is green; the newest fail_classes row is ok.
+#   promote  daily 04:37 (before watch, BH-9977). Sets
+#            claude_cli.pinned_version = C (the canary version) only when ALL
+#            hold: C is newer than the pin; the canary's smoke rows for C were
+#            read; no model step row of C is red; one complete green run is
+#            at least claude_cli.canary_soak_h old; the newest complete run is
+#            green; the newest fail_classes row is ok. The rows judged are
+#            ccp_effective_rows: from the newest complete forced run on.
 #            Else one log line names the first condition that failed.
+#   watch    daily 04:47. Reads the newest npm release L. When L is newer than
+#            the pin and newer than the canary version, it sets
+#            claude_cli.canary_version = L, but only when there is no canary
+#            in test: no canary, a canary not newer than the pin, or a canary
+#            whose smoke rows are red (ccp_red_step). A green canary, or one in
+#            its soak, keeps its place (BH-9977). It never writes the pin.
 #   drift    daily 05:52 (after the 05:17 updates push box_status). One warn
 #            per box whose cli_version is not its target, and one per pool
 #            image (state/fly/<project>.cli) whose claude= is not the pin.
@@ -58,11 +63,12 @@ case "$EN" in
   1) log "pin off (claude_cli.pin.enabled is not 1, or unreadable with no on state cached) — nothing to do"; exit 0 ;;
   *) log "pin state unknown (claude_cli.pin.enabled unreadable, last known on) — nothing done"; exit 0 ;;
 esac
-P=$(ccp_pinned_version 2>>"$LOG")
+# BH-9977 item 4: a failed pinned read is not the fallback. Do nothing.
+P=$(ccp_pinned_version 2>>"$LOG") || { log "pinned version not readable (claude_cli.pinned_version read failed) — nothing done"; exit 0; }
 
 # ---------------------------------------------------------------------------
 do_watch() {
-  local raw L C to ka
+  local raw L C to ka CBID LIM rows red
   C=$(ccp_canary_version 2>>"$LOG")
   if [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ -n "${CCP_NPM_VIEW+set}" ]; then
     raw="$CCP_NPM_VIEW"
@@ -79,6 +85,17 @@ do_watch() {
   L="$raw"
   if ! cli_version_gt "$L" "$P"; then log "latest $L is not newer than the pin $P — no change"; return 0; fi
   if [ -n "$C" ] && ! cli_version_gt "$L" "$C"; then log "latest $L is not newer than the canary $C — no change"; return 0; fi
+  # BH-9977 item 1: a canary in test (newer than the pin) is replaced only
+  # when it is red. A green canary or one still in its soak keeps its place,
+  # else a daily release would restart the soak every day.
+  if [ -n "$C" ] && cli_version_gt "$C" "$P"; then
+    CBID=$(ccp_box_id "$(ccp_canary_box)")
+    LIM=$(ccp_knob_int claude_cli.smoke_list_limit "$CCP_SMOKE_LIST_LIMIT_FALLBACK" 2>>"$LOG")
+    rows=$(ccp_smoke_list "$CBID" "$C" "$LIM") && red=$(ccp_red_step "$rows") \
+      || { log "smoke rows for $C on $CBID not readable (http=${JOBS_HTTP:-none}) — no change"; return 0; }
+    if [ -z "$red" ]; then log "canary $C is not red (soak or green) — no change (latest $L)"; return 0; fi
+    log "canary $C is red ($red) — replaced by $L"
+  fi
   if setting_set claude_cli.canary_version "$L" "new release found by claude-cli-pin watch (pin $P)"; then
     log "NEW CANARY $L (pin $P, previous canary ${C:-none})"
   else
@@ -98,7 +115,10 @@ do_promote() {
   rows=$(ccp_smoke_list "$CBID" "$C" "$LIM") || { log "smoke rows for $C on $CBID not readable (http=${JOBS_HTTP:-none}) — no promotion"; return 0; }
   # Only the canary box's rows count, and ok counts only as the number 1.
   rows=$(jq -c --arg b "$CBID" --arg v "$C" '[.[] | select(.box == $b and .version == $v)]' <<<"$rows")
-  red=$(jq -r --arg s "$CCP_MODEL_STEPS" '[.[] | select((.step as $x | ($s | split(" ") | index($x))) and .ok != 1)] | .[0] | select(. != null) | "\(.step) in run \(.run_id)"' <<<"$rows")
+  # BH-9977: only the rows from the newest complete forced run on count, and
+  # the red check is the shared rule (ccp_red_step).
+  rows=$(ccp_effective_rows "$rows") || { log "smoke rows for $C on $CBID are not a JSON array — no promotion"; return 0; }
+  red=$(ccp_red_step "$rows") || { log "smoke rows for $C on $CBID are not a JSON array — no promotion"; return 0; }
   [ -z "$red" ] || { log "canary $C has a red smoke step ($red) — no promotion"; return 0; }
   # runs: one object per run_id with its first at, and whether it holds all
   # five model steps (complete) and all five ok (green).
@@ -140,7 +160,7 @@ drift_warn() {
 }
 
 do_drift() {
-  local resp C CB MAXH now_cut boxes m=0 n=0 j=0 k=0 box ver at exp akey f got proj keep="" new=0
+  local resp C CB CRED MAXH now_cut boxes m=0 n=0 j=0 k=0 box ver at exp akey f got proj keep="" new=0
   resp=$(_jobs_req GET /api/boxes) || { log "not measured (GET /api/boxes failed, http=${JOBS_HTTP:-none})"; return 0; }
   # No boxes array is not "0 boxes": it is not measured, never a 0 drift.
   jq -e '.boxes | type == "array"' >/dev/null 2>&1 <<<"$resp" \
@@ -148,6 +168,13 @@ do_drift() {
   boxes=$(jq -r '.boxes[]? | [.box, (.cli_version // ""), (.cli_checked_at // "")] | @tsv' <<<"$resp" 2>/dev/null) \
     || { log "not measured (GET /api/boxes answer is not JSON)"; return 0; }
   C=$(ccp_canary_version 2>>"$LOG"); CB=$(ccp_canary_box)
+  # BH-9977 item 5: a red canary box runs the pin, so drift expects the pin
+  # there. One read for (canary box, C); a failed read keeps the canary target.
+  CRED=0
+  if [ -n "$C" ]; then
+    CRED=$(ccp_canary_red "$CB" "$C" 2>>"$LOG") \
+      || { CRED=0; log "smoke rows for $C on $(ccp_box_id "$CB") not readable (http=${JOBS_HTTP:-none}) — the canary box target stays $C"; }
+  fi
   MAXH=$(ccp_knob_int claude_cli.drift_max_age_h "$CCP_DRIFT_MAX_AGE_H_FALLBACK" 2>>"$LOG")
   now_cut=$(iso_of $((NOW - MAXH * 3600)))
   touch "$SENT" 2>/dev/null
@@ -155,7 +182,7 @@ do_drift() {
     [ -n "$box" ] && [ -n "$ver" ] && [ -n "$at" ] || continue
     [[ $at < $now_cut ]] && continue
     m=$((m + 1))
-    exp=$(ccp_target_for "$box" "$P" "$C" "$CB")
+    exp=$(ccp_target_for "$box" "$P" "$C" "$CB" "$CRED")
     [ "$ver" = "$exp" ] && continue
     n=$((n + 1))
     akey="claude-cli-drift:$box:$ver:$exp"; keep="$keep$akey"$'\n'

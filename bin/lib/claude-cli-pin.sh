@@ -10,16 +10,22 @@
 # _jobs_req_file). Without it every knob read is "unknown" (rc 1 inside).
 #
 #   ccp_enabled              rc 0 pin on, rc 1 pin off, rc 2 pin state unknown
-#   ccp_pinned_version       the pinned version (row, else the fallback + WARN)
+#   ccp_pinned_version       the pinned version (row, else the fallback + WARN);
+#                            rc 1 and nothing when the read failed (outage)
 #   ccp_canary_box           the canary box name (row, else the fallback)
 #   ccp_canary_version       the canary version, or empty (no row / unparseable)
 #   ccp_knob_int <key> <fb>  a positive integer knob, else the fallback
 #   ccp_box_id <name>        the name with one leading $HARNESS_BOX_PREFIX removed
 #   ccp_is_canary <box> [canary-box]   rc 0 when <box> is the canary box
-#   ccp_target_version <box> the version <box> must run under the pin
-#   ccp_target_for <box> <pinned> <canary-version> <canary-box>  (no reads)
+#   ccp_target_version <box> the version <box> must run under the pin (rc 1, nothing: outage)
+#   ccp_target_for <box> <pinned> <canary-version> <canary-box> [canary-red]  (no reads)
+#   ccp_canary_red <box> <version>  "1"/"0" from the smoke rows; rc 1 on a failed read
 #   ccp_smoke_post <file>    POST /api/claude-cli/smoke with {rows:[...]}
 #   ccp_smoke_list <box> <version> <limit>  GET /api/claude-cli/smoke rows
+#   ccp_effective_rows <rows> the rows from the newest complete forced run on
+#   ccp_red_step <rows>      "<step> in run <id>" of the first red model step
+#   ccp_autoupdater_state    "on" (pin on, or unknown with a cached on) or "off"
+#   ccp_autoupdater_apply <on|off> <dir>  the DISABLE_AUTOUPDATER drop-in file
 #
 # KNOB OUTAGE (A9). "Unknown" is not "off": a worker outage on the day the pin
 # is on must not send a box to `latest` (the 2.1.317 path). But a box that has
@@ -102,14 +108,23 @@ _ccp_strict() {
   printf '%s' "$v"
 }
 
+# ccp_pinned_version (BH-9977 item 4): rc 0 and the version, or rc 1 and
+# nothing when the row read failed (a worker outage or no jobs client): with
+# the pin on, a box must hold its install, not take the fallback. No row (rc 2)
+# and a row that is not a version keep the documented fallback + WARN.
 ccp_pinned_version() {
-  local raw v
-  raw=$(_ccp_get claude_cli.pinned_version) || raw=""
+  local raw v rc
+  raw=$(_ccp_get claude_cli.pinned_version); rc=$?
+  if [ "$rc" = 1 ]; then
+    echo "WARN: claude_cli.pinned_version not readable (worker outage or no jobs client); no pinned version" >&2
+    return 1
+  fi
+  [ "$rc" = 0 ] || raw=""
   if [ -n "$raw" ] && v=$(_ccp_strict "$raw"); then printf '%s\n' "$v"; return 0; fi
   if [ -n "$raw" ]; then
     echo "WARN: claude_cli.pinned_version row \"$raw\" is not a version; using the fallback $CCP_PINNED_FALLBACK" >&2
   else
-    echo "WARN: claude_cli.pinned_version not readable (no row or no worker); using the fallback $CCP_PINNED_FALLBACK" >&2
+    echo "WARN: claude_cli.pinned_version has no row; using the fallback $CCP_PINNED_FALLBACK" >&2
   fi
   printf '%s\n' "$CCP_PINNED_FALLBACK"
 }
@@ -157,16 +172,68 @@ ccp_is_canary() {
   [ "$b" = "$c" ]
 }
 
-ccp_target_for() { # ccp_target_for <box> <pinned> <canary-version> <canary-box>
-  if [ -n "${3:-}" ] && ccp_is_canary "$1" "$4"; then printf '%s\n' "$3"; else printf '%s\n' "$2"; fi
+# ccp_target_for <box> <pinned> <canary-version> <canary-box> [canary-red]
+# No reads. canary-red 1 (BH-9977 item 5): the canary version has a red row,
+# so the canary box goes back to the pin. A missing 5th argument is 0, so the
+# 4-argument call gives the same answer as before.
+ccp_target_for() {
+  if [ -n "${3:-}" ] && [ "${5:-0}" != 1 ] && ccp_is_canary "$1" "$4"; then printf '%s\n' "$3"; else printf '%s\n' "$2"; fi
 }
 
+# ccp_canary_red <box> <version> -> "1" when the smoke rows of <version> on
+# <box> have a red model step (ccp_red_step), else "0". rc 1 and nothing when
+# the rows are not readable: the caller decides what a failed read means.
+ccp_canary_red() {
+  local lim rows red
+  lim=$(ccp_knob_int claude_cli.smoke_list_limit "$CCP_SMOKE_LIST_LIMIT_FALLBACK")
+  rows=$(ccp_smoke_list "$(ccp_box_id "${1:-}")" "${2:-}" "$lim") || return 1
+  red=$(ccp_red_step "$rows") || return 1
+  if [ -n "$red" ]; then printf '1\n'; else printf '0\n'; fi
+}
+
+# ccp_target_version <box>: nothing and rc 1 when the pinned read failed
+# (BH-9977 item 4). Only on the canary box with a canary version set, it reads
+# the canary's smoke rows: red -> the pin (item 5). A failed row read keeps
+# the canary (today's target).
 ccp_target_version() {
-  local p c cb
-  p=$(ccp_pinned_version 2>/dev/null)
+  local p c cb red=0
+  p=$(ccp_pinned_version 2>/dev/null) || return 1
   c=$(ccp_canary_version 2>/dev/null)
   cb=$(ccp_canary_box)
-  ccp_target_for "${1:-}" "$p" "$c" "$cb"
+  if [ -n "$c" ] && ccp_is_canary "${1:-}" "$cb"; then
+    red=$(ccp_canary_red "${1:-}" "$c" 2>/dev/null) \
+      || { red=0; echo "WARN: smoke rows for $c on $(ccp_box_id "${1:-}") not readable; the canary target stays $c" >&2; }
+  fi
+  ccp_target_for "${1:-}" "$p" "$c" "$cb" "$red"
+}
+
+# ccp_effective_rows <rows-json> -> the rows that still count (BH-9977).
+# A forced run is a run_id that ends in "-force" (bin/claude-cli-smoke.sh
+# --force). It is complete when it holds all five CCP_MODEL_STEPS. The newest
+# complete forced run (by its first row's .at) cuts the history: only rows
+# with .at at or after its first row are kept. No complete forced run -> all
+# rows. An incomplete forced run (a void step ended it) never cuts, so it can
+# not clear a red. rc 1 on rows that are not a JSON array.
+ccp_effective_rows() {
+  jq -ce --arg s "$CCP_MODEL_STEPS" '
+    select(type == "array")
+    | ($s | split(" ")) as $need
+    | ([.[] | select((.run_id // "" | tostring | test("-force$")) and (.at | type == "string"))]
+       | group_by(.run_id)
+       | map(select([.[].step] | unique | contains($need)) | (map(.at) | min))
+       | max) as $cut
+    | if $cut == null then . else [.[] | select((.at | type == "string") and .at >= $cut)] end' <<<"${1:-}" 2>/dev/null
+}
+
+# ccp_red_step <rows-json> -> "<step> in run <run_id>" for the first model
+# step with ok != 1 among ccp_effective_rows, in input order; nothing when no
+# step is red. ok counts only as the number 1. rc 1 on unparseable rows: a
+# caller never reads "not red" from bad input. Used by promote, watch, the
+# canary target, drift and the smoke.
+ccp_red_step() {
+  local eff
+  eff=$(ccp_effective_rows "${1:-}") || return 1
+  jq -r --arg s "$CCP_MODEL_STEPS" '[.[] | select((.step as $x | ($s | split(" ") | index($x))) and .ok != 1)] | .[0] | select(. != null) | "\(.step) in run \(.run_id)"' <<<"$eff"
 }
 
 # ccp_smoke_post <file> -> rc 0 when the worker took the rows.
@@ -185,4 +252,46 @@ ccp_smoke_list() {
   rows=$(printf '%s' "$resp" | jq -c '.rows | select(type == "array")' 2>/dev/null) || return 1
   [ -n "$rows" ] || return 1
   printf '%s\n' "$rows"
+}
+
+# --- the auto-updater while the pin is on (BH-9977 item 2) --------------------
+# A Claude Code managed-settings drop-in file turns the background auto-updater
+# off (DISABLE_AUTOUPDATER=1 in its env block). It is not ~/.claude/settings.json,
+# so that file stays byte-equal to rules/settings.json (bin/rules-drift-check.sh).
+# `claude install <v>` checks only DISABLE_UPDATES, so cli-update still moves a
+# box to its pin. Writers: bin/update-runners.sh, bin/bootstrap-machine.sh and
+# the fly/Dockerfile `claude-autoupdater` block (the same bytes).
+CCP_AUTOUPDATER_FILE=50-harness-cli-pin.json
+CCP_AUTOUPDATER_BODY='{"env":{"DISABLE_AUTOUPDATER":"1"}}'
+
+# ccp_autoupdater_state -> "on" when the pin is on or unknown with a cached on
+# (ccp_enabled rc 0 or 2: keep the box frozen), else "off".
+ccp_autoupdater_state() {
+  local rc=0
+  ccp_enabled 2>/dev/null || rc=$?
+  case "$rc" in 0|2) echo on ;; *) echo off ;; esac
+}
+
+# ccp_autoupdater_apply <on|off> <dir> -> prints added, removed or unchanged.
+# on writes <dir>/50-harness-cli-pin.json (temp file + mv, mode 0644) only when
+# its bytes differ; off removes it. rc 1 on a failure, and the old state stays.
+ccp_autoupdater_apply() {
+  local mode="${1:-}" dir="${2:-}" f tmp
+  [ -n "$dir" ] || return 1
+  f="$dir/$CCP_AUTOUPDATER_FILE"
+  case "$mode" in
+    on)
+      if printf '%s\n' "$CCP_AUTOUPDATER_BODY" | cmp -s - "$f" 2>/dev/null; then echo unchanged; return 0; fi
+      mkdir -p "$dir" 2>/dev/null || return 1
+      tmp=$(mktemp "$dir/.$CCP_AUTOUPDATER_FILE.XXXXXX" 2>/dev/null) || return 1
+      if printf '%s\n' "$CCP_AUTOUPDATER_BODY" > "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$f"; then
+        echo added; return 0
+      fi
+      rm -f "$tmp"; return 1 ;;
+    off)
+      [ -e "$f" ] || { echo unchanged; return 0; }
+      rm -f "$f" 2>/dev/null && [ ! -e "$f" ] || return 1
+      echo removed ;;
+    *) return 1 ;;
+  esac
 }

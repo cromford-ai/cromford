@@ -13,6 +13,7 @@
 # where it appears or what line it lands on.
 checks/secret-literals/fixtures/violation.diff:aws-access-token:7
 checks/secret-literals/fixtures/violation.diff:github-app-token:10
+console-ui/tests/coord-writes-settings-boxops.bh-9473.test.js:generic-api-key:19
 console-ui/tests/middleware.bh-9263.test.js:generic-api-key:135
 console-ui/tests/middleware.bh-9263.test.js:generic-api-key:145
 console-ui/tests/needs-sweep-count.bh-9420.test.js:generic-api-key:15
@@ -35,8 +36,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -57,13 +58,19 @@ tests/builds-retention-settled.bh-7931-test.sh:generic-api-key:290
 tests/call-guard-pending.bh-10452-test.sh:generic-api-key:53
 tests/ci-durations-missing-row.bh-5653-test.sh:curl-auth-header:68
 tests/ci-local.bh-6897-test.sh:generic-api-key:156
+tests/claude-autoupdater.bh-9977-test.sh:generic-api-key:80
+tests/claude-autoupdater.bh-9977-test.sh:generic-api-key:179
 tests/claude-cli-pin.bh-9911-test.sh:generic-api-key:49
+tests/claude-cli-pin.bh-9977-test.sh:generic-api-key:161
 tests/claude-cli-smoke.bh-9911-test.sh:generic-api-key:82
 tests/claude-cli-smoke.bh-9911-test.sh:generic-api-key:110
 tests/claude-cli-smoke.bh-9911-test.sh:generic-api-key:146
+tests/claude-cli-smoke.bh-9977-test.sh:generic-api-key:99
+tests/claude-cli-smoke.bh-9977-test.sh:generic-api-key:106
 tests/claude-cost-stdin-fp.bh-9064-test.sh:generic-api-key:66
 tests/claude-cost-stdin-fp.bh-9064-test.sh:generic-api-key:66
 tests/cli-update-pin.bh-9911-test.sh:generic-api-key:43
+tests/cli-update-pin.bh-9977-test.sh:generic-api-key:40
 tests/client-questions.bh-9028-test.sh:generic-api-key:37
 tests/component-watch.bh-6972-test.sh:generic-api-key:186
 tests/conductor-enqueue-only.bh-6495-test.sh:curl-auth-header:141
@@ -104,6 +111,7 @@ tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:217
 tests/flaky-e2e-ledger.bh-10652-test.sh:generic-api-key:67
 tests/flaky-e2e-ledger.bh-10652-test.sh:generic-api-key:68
 tests/fly-image-cli-pin.bh-9911-test.sh:generic-api-key:54
+tests/fly-image-cli-pin.bh-9977-test.sh:generic-api-key:54
 tests/fly-pool-machine-pull.bh-7430-test.sh:generic-api-key:440
 tests/fly-sha-flags.bh-7191-test.sh:curl-auth-header:382
 tests/gate-trk-selfwrite.bh-8449-test.sh:generic-api-key:40
@@ -198,6 +206,8 @@ tests/pool-tick-gate-counts.bh-9258-test.sh:generic-api-key:60
 tests/pool-tick-summary.bh-7709-test.sh:generic-api-key:71
 tests/pool-tick-summary.bh-7709-test.sh:generic-api-key:76
 tests/post-merge-sweeps.bh-10702-test.sh:generic-api-key:72
+tests/posthog-lookup-store.bh-9840-test.sh:generic-api-key:38
+tests/posthog-lookup-store.bh-9840-test.sh:generic-api-key:59
 tests/prebuild-repro-self-comment.bh-2133-test.sh:generic-api-key:43
 tests/prebuild-repro-skip.bh-2040-test.sh:generic-api-key:31
 tests/prebuild-repro-stop.bh-2043-test.sh:generic-api-key:32
@@ -223,6 +233,11 @@ tests/run-decompose.bh-1340-test.sh:generic-api-key:72
 tests/scale-fakes.bh-7906-test.sh:generic-api-key:102
 tests/scope-trk-route.bh-8449-test.sh:generic-api-key:47
 tests/secret-literals-token-length.bh-1124-test.sh:github-app-token:59
+tests/sentry-lookup-store.bh-9840-test.sh:generic-api-key:56
+tests/sentry-triage-store.bh-9840-test.sh:generic-api-key:44
+tests/signal-keys-migrate.bh-9840-test.sh:generic-api-key:45
+tests/signal-keys-migrate.bh-9840-test.sh:generic-api-key:174
+tests/signal-keys-read.bh-9840-test.sh:generic-api-key:131
 tests/slice-board-remainder.bh-10080-test.sh:generic-api-key:38
 tests/slice-board.bh-8333-test.sh:generic-api-key:36
 tests/spend-lane-push.bh-6174-test.sh:curl-auth-header:214
@@ -263,6 +278,7 @@ worker/jobs/test/br-attempts-indexes.bh-7801.test.js:generic-api-key:12
 worker/jobs/test/br-attempts.bh-7801.test.js:generic-api-key:17
 worker/jobs/test/break-it-daily.bh-10593.test.js:generic-api-key:23
 worker/jobs/test/cg-pending.bh-10452.test.js:generic-api-key:20
+worker/jobs/test/claude-auth-owner-proof.bh-9473.test.js:generic-api-key:14
 worker/jobs/test/claude-cli-smoke.bh-9911.test.js:generic-api-key:23
 worker/jobs/test/conductor-state.bh-4156.test.js:generic-api-key:16
 worker/jobs/test/cost-breakdown-per-run-explain.bh-10694.test.js:generic-api-key:18

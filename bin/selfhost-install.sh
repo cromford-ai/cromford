@@ -4,7 +4,9 @@
 # hub and build pool on Fly or a VM, GitHub App or PAT, model auth, optional
 # Telegram/Slack). This build ships the dry-run only: it reads the settings,
 # validates them, and prints the plan. It makes no network call and writes
-# nothing. --apply is refused (rc 2); it is not built yet.
+# nothing. --apply is refused (rc 2); it is not built yet. Until it is, the
+# SETTING rows are written by bin/load-project.sh --claude-auth/--runner-lock
+# and by the console screen Settings > hub > PROJECT ACCOUNTS.
 #
 # Usage:
 #   bin/selfhost-install.sh --config <file> [--dry-run] [--state <dir>]
@@ -13,7 +15,8 @@
 #     --state    the install's state dir; a resource already in its ledger.tsv
 #                (provider<TAB>kind<TAB>name<TAB>id<TAB>created_at) is planned
 #                as `recorded` instead of `create`. Read, never written.
-#     --apply    refused with rc 2
+#     --apply    refused with rc 2; its second stderr line names the
+#                current writers of the SETTING rows
 #
 # The resource list is catalog/selfhost/resources.tsv (SELFHOST_CATALOG
 # overrides the path). The settings file is read as data, never sourced: an
@@ -44,7 +47,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CATALOG="${SELFHOST_CATALOG:-$ROOT/catalog/selfhost/resources.tsv}"
 CONFIG=""; STATE=""
 
-usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; }
 die_usage() { echo "selfhost-install: $1" >&2; exit 2; }
 
 while [ $# -gt 0 ]; do
@@ -52,7 +55,9 @@ while [ $# -gt 0 ]; do
     --config)  [ $# -ge 2 ] || die_usage "--config needs a file"; CONFIG="$2"; shift 2 ;;
     --state)   [ $# -ge 2 ] || die_usage "--state needs a dir"; STATE="$2"; shift 2 ;;
     --dry-run) shift ;;
-    --apply)   echo "selfhost-install: --apply is not built yet (BH-4081 slice C0 ships the dry-run); nothing was created" >&2; exit 2 ;;
+    --apply)   echo "selfhost-install: --apply is not built yet (BH-4081 slice C0 ships the dry-run); nothing was created" >&2
+               echo "selfhost-install: until --apply exists, write each SETTING row with bin/load-project.sh --claude-auth <mode> [--runner-lock claude] [--fly-app <app>], or on the console Settings > hub > PROJECT ACCOUNTS (cost_ceiling.<project>)" >&2
+               exit 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die_usage "unknown arg $1" ;;
   esac

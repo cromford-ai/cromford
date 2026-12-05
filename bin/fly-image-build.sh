@@ -224,10 +224,17 @@ _resolve_cli_version() { # _resolve_cli_version <setting-key> <binary>
 # (claude_cli.pinned_version, its documented fallback included), never the
 # hub's own version: the pool is not the canary. Pin state unknown (the knob
 # is unreadable and its last read was on): no image change tonight.
+# BH-9977 item 2: the pool image turns the Claude Code auto-updater off while
+# the pin is on (the fly/Dockerfile claude-autoupdater block reads the arg).
+CLAUDE_DISABLE_AUTOUPDATER=0
 _ccp_rc=1
 if declare -F ccp_enabled >/dev/null 2>&1; then ccp_enabled; _ccp_rc=$?; fi
 case "$_ccp_rc" in
-  0) CLAUDE_CODE_VERSION=$(ccp_pinned_version)
+  0) # BH-9977 item 4: a failed pinned read refuses the bake before any
+     # deploy. The fallback is for "no row" only.
+     CLAUDE_CODE_VERSION=$(ccp_pinned_version) || {
+       echo "FATAL: claude CLI pin on but claude_cli.pinned_version is not readable — refusing to bake an unpinned CLI"; exit 1; }
+     CLAUDE_DISABLE_AUTOUPDATER=1
      echo "== claude: pin on — baking claude_cli.pinned_version $CLAUDE_CODE_VERSION ==" ;;
   2) echo "FATAL: claude CLI pin state unknown (claude_cli.pin.enabled unreadable, last known on) — refusing to bake an unpinned CLI"; exit 1 ;;
   *) CLAUDE_CODE_VERSION=$(_resolve_cli_version cli.claude_code.version claude) ;;
@@ -327,6 +334,7 @@ OUT=$(mktemp /tmp/flybuild-XXXX.out)
   --build-only --push --remote-only \
   --build-arg "CLAUDE_CODE_VERSION=$CLAUDE_CODE_VERSION" \
   --build-arg "CODEX_VERSION=$CODEX_VERSION" \
+  --build-arg "CLAUDE_DISABLE_AUTOUPDATER=$CLAUDE_DISABLE_AUTOUPDATER" \
   "${BAKE_ARGS[@]}" \
   ${WARM_ARGS[@]+"${WARM_ARGS[@]}"} \
   "$FLYDIR" 2>&1 | tee "$OUT"

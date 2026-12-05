@@ -15,6 +15,8 @@ import {
 } from "../lib/core.js";
 import { ledgerArchiveLookup } from "../lib/ledger-archive.js";
 import { claimArchiveGuard } from "../lib/ledger-archive-claim.js";
+import { readRangeRequest } from "../lib/ci-util-range.js";
+import { rangedRead, LEDGER_SPEC } from "../lib/outcomes-period.js";
 
 export const routes = [
   // ── Ledgers (phase 2) ──────────────────────────────────────────────────
@@ -50,6 +52,16 @@ export const routes = [
       const beforeKey = url.searchParams.get("before_key") || "";
       if (beforeKey && !before) return json(400, { error: "before_key requires before" });
       if (beforeKey.length > 512) return json(400, { error: "before_key longer than a key" });
+      // BH-9306: with ?from= (or ?to=) the rows of this kind updated in
+      // [from, to), optional exact status, with totals, oldest, compare,
+      // series and format=csv (lib/outcomes-period.js). `before` is a second
+      // cursor over the same order, so the two together are a 400.
+      const rr = await readRangeRequest(env, url, t);
+      if (rr.err) return json(400, { error: rr.err });
+      if (rr.range) {
+        if (before || beforeKey) return json(400, { error: "before and from/to exclude each other" });
+        return rangedRead(env, t, rr, LEDGER_SPEC, { kind, status: str(url.searchParams.get("status"), 64) }, lim);
+      }
       const where = ["kind=?1"];
       const binds = [kind];
       // BH-8735: an optional exact status (the infra collector's BLOCKED_HUMAN

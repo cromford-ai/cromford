@@ -128,6 +128,8 @@ prints the names of the ones your settings need, from this list:
 With `SELFHOST_MODEL_AUTH=api-key` the dry-run also names one
 `ANTHROPIC_API_KEY_<PROJECT>` per project (the project name in upper case, `-`
 as `_`). It is a Fly secret on that project's app. It never goes in this file.
+How an API key project is billed, routed and locked:
+[API key projects](ACCOUNT-ROUTING.md#api-key-projects).
 
 Least privilege for each credential:
 
@@ -153,7 +155,9 @@ prints, in this order:
 - `SETTING <key>=<value>`. The per-project settings rows `claude_auth.<project>`,
   `runner_lock.<project>` and `cost_ceiling.<project>` (`SELFHOST_CAP_USD_DAY`,
   or `skip(caps off)`). They print only with `SELFHOST_MODEL_AUTH=api-key` or
-  `SELFHOST_RUNNER_LOCK=claude`.
+  `SELFHOST_RUNNER_LOCK=claude`. `--apply` is not built yet, so write these rows
+  with `bin/load-project.sh --claude-auth <mode> [--runner-lock claude]`, or on
+  the console screen Settings > hub > PROJECT ACCOUNTS.
 - `SECRET <NAME> needed-by=<row ids>`. Each secret your settings need, and which rows need it.
 - `SUMMARY resources=<n> create=<n> recorded=<n> skipped=<n> live_calls=0 writes=0`.
   `live_calls=0 writes=0` is the promise that nothing was touched.

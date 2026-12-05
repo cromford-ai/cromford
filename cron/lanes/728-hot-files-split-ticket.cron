@@ -1,0 +1,1 @@
+11 5 * * * /root/harness/bin/hot-files-split-ticket.sh >> /root/harness/logs/hot-files-split-ticket.log 2>&1 # daily 05:11Z, 30 minutes after the hot-files measure: a file on the stored hot-files list 3 days in a row gets one 'Split or generate <path>' ticket on its project's tracker, at most one per file while it is open (BH-11258)

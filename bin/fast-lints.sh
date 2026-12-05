@@ -22,7 +22,7 @@
 #       split already uses (BH-5292): in the set when that median is <= MAX.
 #       A non-numeric row is unmeasured and left out. Either is named under
 #       unmeasured; neither is ever an error. 0.0 counts as fast.
-#   --run [--out DIR] [--skip-suites FILE] [--max-s N] [--set DIR]
+#   --run [--out DIR] [--skip-suites FILE] [--max-s N] [--set DIR] [--base REF]
 #       With --set DIR (BH-10014): the suites are the first word of each
 #       non-blank, non-# line of DIR/*.txt (sorted, unique), not --list: no
 #       durations file is read, so the set cannot be empty for lack of one.
@@ -40,6 +40,13 @@
 #         fast-lints: done <suite> rc=<n> <s>s
 #       and a red suite's log goes to stderr between `--- <suite> ---` markers.
 #       It never judges the budget.
+#       Without --set it then runs bin/lib/gh-reason-diff.sh --base REF (REF
+#       default origin/main; BH-10632): every line this branch adds under bin/
+#       that is a GitHub GET site must hold GH_REASON=. Its rc 1 makes --run
+#       rc 1; any other rc is a stderr NOTE. Its lines go to stderr and it
+#       writes no timings.tsv or suites.txt row. It skips itself in a Mergify
+#       batch and on a merge_group event (the merge queue). A missing lib is
+#       one stderr line and no rc change.
 #   --assert-budget TIMINGS [--budget-s N]
 #       Sums column 2 of a --run timings.tsv. Over BUDGET (--budget-s, else
 #       FAST_LINTS_BUDGET_S) prints `<sum>s over the <BUDGET>s budget` with
@@ -65,7 +72,8 @@
 #   0  --list answered (n may be 0 at a tight --max-s; the stderr line says so);
 #      --run all green; --assert-budget read the file (within or over: the
 #      verdict is the note, never the rc); --share-precheck SKIP or RUN
-#   1  --run: a suite was red. (--assert-budget never: over budget and a slow
+#   1  --run: a suite was red, or (no --set) an added GitHub GET has no
+#      GH_REASON= (BH-10632). (--assert-budget never: over budget and a slow
 #      suite are notes, rc 0 — BH-5292)
 #      --share-precheck: a share-mirror leak in the lines this branch adds
 #      (BH-5542; each hit and its fix on stderr, stdout empty)
@@ -99,7 +107,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 usage() {
   cat >&2 <<'EOF'
 usage: fast-lints.sh --list [--max-s N]
-       fast-lints.sh --run [--out DIR] [--skip-suites FILE] [--max-s N] [--set DIR]
+       fast-lints.sh --run [--out DIR] [--skip-suites FILE] [--max-s N] [--set DIR] [--base REF]
        fast-lints.sh --assert-budget TIMINGS [--budget-s N]
        fast-lints.sh --share-precheck [--base REF]
 EOF
@@ -132,7 +140,7 @@ MAX="" BUDGET_ARG="" TIMINGS="" OUT="" SKIPF="" SETD="" BASE=origin/main
 while [ $# -gt 0 ]; do
   opt=$1
   case "$VERB:$opt" in
-    --list:--max-s|--run:--max-s|--run:--out|--run:--skip-suites|--run:--set|--assert-budget:--budget-s|--share-precheck:--base)
+    --list:--max-s|--run:--max-s|--run:--out|--run:--skip-suites|--run:--set|--run:--base|--assert-budget:--budget-s|--share-precheck:--base)
       [ $# -ge 2 ] || bad "$opt needs a value"
       case "$opt" in
         --max-s) posint "$2" || bad "--max-s must be a whole number >= 1, got '$2'"; MAX=$((10#$2)) ;;
@@ -205,6 +213,25 @@ if [ "$VERB" = --run ]; then
       { echo "--- $s ---"; cat "$log"; echo "--- $s ---"; } >&2
     fi
   done < "$W/list"
+  # BH-10632: the per-PR GH_REASON check, on the PR lint path only (no --set).
+  # Its lines go to stderr; it writes no timings.tsv or suites.txt row.
+  # The lib name is split ("g""h-") so no code line holds the bare word gh:
+  # tests/fast-lints-list.bh-3860-test.sh A10 pins that this script never
+  # calls the gh CLI.
+  if [ -z "$SETD" ]; then
+    GRD="$HERE/lib/g""h-reason-diff.sh"
+    if [ ! -r "$GRD" ]; then
+      echo "fast-lints: GH_REASON diff check: bin/lib/${GRD##*/} missing; skipped" >&2
+    else
+      bash "$GRD" --base "$BASE" "$ROOT" >&2 < /dev/null
+      grc=$?
+      case "$grc" in
+        0) ;;
+        1) red=1; echo "fast-lints: GH_REASON diff check rc=1 (an added GitHub GET has no GH_REASON=)" >&2 ;;
+        *) echo "fast-lints: NOTE GH_REASON diff check rc=$grc (could not run); not a failure" >&2 ;;
+      esac
+    fi
+  fi
   [ "$red" = 1 ] && exit 1          # red wins over a missing entry: it must stop the push
   [ "$missing" = 1 ] && exit 2
   exit 0

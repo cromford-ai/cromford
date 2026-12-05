@@ -226,6 +226,25 @@ for B in /usr/local/bin/rtk /usr/local/bin/codegraph /root/harness/bin/secret-re
     echo "$(STAMP) [$(hostname)] settings.json references $(basename "$B") but the binary is missing — its hook is dead on this box; install it (see rules/settings.json provenance)" >> /root/harness/logs/ALERTS.log
 done
 
+# --- Claude Code auto-updater off while the claude pin is on (BH-9977) -------
+# A managed-settings drop-in (bin/lib/claude-cli-pin.sh ccp_autoupdater_apply),
+# not settings.json: that file must stay byte-equal to rules/settings.json.
+# Pin on (or unknown with a cached on): the file is there. Pin off: it is gone.
+# A failure keeps the old state and writes one log line; this job goes on.
+# tests/claude-autoupdater.bh-9977-test.sh A4 runs this block as shipped.
+CLAUDE_MANAGED_DIR="${CLAUDE_MANAGED_DIR:-/etc/claude-code/managed-settings.d}"
+# >>> claude autoupdater (BH-9977)
+CAU_BIN="$H/bin"; [ -r "$CAU_BIN/lib/claude-cli-pin.sh" ] || CAU_BIN="$CHECKOUT/bin"
+CAU_RC=0
+CAU_OUT=$( set +eu; . "$CAU_BIN/jobs-client.sh" >/dev/null 2>&1; . "$CAU_BIN/lib/claude-cli-pin.sh" >/dev/null 2>&1 || exit 3
+           ccp_autoupdater_apply "$(ccp_autoupdater_state)" "$CLAUDE_MANAGED_DIR" ) || CAU_RC=$?
+case "$CAU_RC:$CAU_OUT" in
+  0:added|0:removed) echo "$(STAMP) claude autoupdater: $CAU_OUT $CLAUDE_MANAGED_DIR/50-harness-cli-pin.json" >> "$LOG" ;;
+  0:*) ;;
+  *) echo "$(STAMP) claude autoupdater: apply failed (rc $CAU_RC) — the drop-in file keeps its old state" >> "$LOG" ;;
+esac
+# <<< claude autoupdater
+
 # --- Crontabs are RENDERED FROM fleet.conf (2026-08-30) -----------------------
 # Was: apply the hand-maintained cron/<box-id>.cron verbatim. That made the
 # crontab a plane with TWO writers and no reconciliation — bootstrap-machine.sh

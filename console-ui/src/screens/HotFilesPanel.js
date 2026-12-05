@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { useApi } from '../lib/hooks.js';
 import { SortableTable } from '../ui/SortableTable.js';
 import { Skeleton, Empty, ErrorBox } from '../ui/primitives.js';
-import { hotFileCells, hotFilesNote, shareValue } from '../lib/hot-files-panel.js';
+import { hotFileCells, hotFileTicket, hotFilesNote, shareValue } from '../lib/hot-files-panel.js';
 import { fmtNum } from '../lib/format.js';
 
 const num = (v) => (v === null || v === undefined || v === '' ? '—' : v);
@@ -36,7 +36,7 @@ export default function HotFilesPanel({ project }) {
       : html`<${Empty} title="NOT MEASURED YET" note=${note}/>`;
   }
 
-  const rows = list.map((r) => ({ ...r, cells: hotFileCells(r, project, run) }));
+  const rows = list.map((r) => ({ ...r, cells: hotFileCells(r, project, run), tk: hotFileTicket(r) }));
   const columns = [
     { key: 'kind', label: 'KIND', sort: (r) => r.cells.kind, cell: (r) => html`<span class="mono">${r.cells.kind}</span>` },
     { key: 'name', label: 'NAME', flex: true, cell: (r) => (r.cells.href
@@ -44,7 +44,11 @@ export default function HotFilesPanel({ project }) {
       : html`<span class="mono cell-wrap">${r.name}</span>`) },
     { key: 'share', label: 'SHARE OF PRS', align: 'right', sort: shareValue, cell: (r) => r.cells.share },
     { key: 'changed_prs', label: 'PRS', align: 'right', cell: (r) => num(r.changed_prs) },
-    { key: 'days_on_list', label: 'DAYS ON LIST', align: 'right', cell: (r) => num(r.days_on_list) }
+    { key: 'days_on_list', label: 'DAYS ON LIST', align: 'right', cell: (r) => num(r.days_on_list) },
+    // BH-11258: the split ticket bin/hot-files-split-ticket.sh filed for this file.
+    { key: 'ticket', label: 'TICKET', sort: (r) => r.tk.sort, cell: (r) => (r.tk.href
+      ? html`<a class="mono" href=${r.tk.href} target="_blank" rel="noopener noreferrer">${r.tk.text}</a>`
+      : html`<span class="mono">${r.tk.text}</span>`) }
   ];
   const total = Number(read.data.total);
   return html`

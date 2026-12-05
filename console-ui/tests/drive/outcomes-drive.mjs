@@ -128,7 +128,10 @@ async function run() {
     // that five browser polls can land in five different seconds.
     const reads = await page.evaluate(() => performance.getEntriesByType('resource')
       .map((e) => new URL(e.name).pathname).filter((p) => p.startsWith('/api/')));
-    const extra = [...new Set(reads)].filter((p) => p !== '/api/outcomes/summary' && p !== '/api/dash/fleet');
+    // BH-9306: /api/coord/period/knobs is the period contract's one memoized
+    // knob read (the default period when the URL has none), not a table poll.
+    const extra = [...new Set(reads)].filter((p) => p !== '/api/outcomes/summary' && p !== '/api/dash/fleet'
+      && p !== '/api/coord/period/knobs');
     check(extra.length === 0, `${name}: reads only its own summary${extra.length ? ` — also called ${extra.join(', ')}` : ''}`);
     check(writes.length === 0, `${name}: writes nothing${writes.length ? ` — ${writes.join(', ')}` : ''}`);
 

@@ -65,3 +65,21 @@ export function hotFilesNote(run, now = Date.now()) {
     ? `${head} — showing the list from ${when(run.last_ok_at, now)}`
     : `${head} — no successful run yet`;
 }
+
+// BH-11258: the TICKET cell. GET /api/hot-files puts ticket {id, key, url,
+// status} | null on each row (the split ticket bin/hot-files-split-ticket.sh
+// filed). text = the key, with " (closed)" when the ticket is closed; href =
+// the url only when it is https (anything else never links); sort = the key.
+// No ticket, or a ticket with no key, is '—' with an empty sort value, which
+// the shared sort sinks to the bottom in both directions.
+export function hotFileTicket(row) {
+  const t = row && row.ticket;
+  const key = text(t && t.key);
+  if (!key) return { text: '—', href: null, sort: '' };
+  const url = text(t.url);
+  return {
+    text: t.status === 'closed' ? `${key} (closed)` : key,
+    href: /^https:\/\//i.test(url) ? url : null,
+    sort: key
+  };
+}

@@ -1,0 +1,123 @@
+{
+  "ok": true,
+  "as_of": "FIXED",
+  "top": 3,
+  "projects": [
+    {
+      "project": "alpha",
+      "run": {
+        "project": "alpha",
+        "repo": "example-org/project-3",
+        "box": "project-3",
+        "status": "ok",
+        "detail": null,
+        "window_days": 14,
+        "share_pct": 20,
+        "since": "2024-10-27T04:41:00Z",
+        "until": "2024-11-10T04:41:00Z",
+        "ref_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "pr_merges": 103,
+        "other_commits": 4,
+        "files_total": 5,
+        "functions_total": 1,
+        "excluded": 2,
+        "rows_stored": 5,
+        "run_at": "2024-11-10T04:41:00Z",
+        "last_ok_at": "2024-11-10T04:41:00Z"
+      },
+      "total": 5,
+      "rows": [
+        {
+          "kind": "file",
+          "name": "prisma/schema.prisma",
+          "changed_prs": 32,
+          "pr_merges": 103,
+          "share_pct": 20,
+          "window_days": 14,
+          "days_on_list": 3,
+          "first_seen_day": "2024-11-08",
+          "last_seen_day": "2024-11-10",
+          "ticket": {
+            "id": "12000",
+            "key": "BH-12000",
+            "url": "https://github.com/o/r/issues/12000"
+          }
+        },
+        {
+          "kind": "file",
+          "name": "bin/x.sh",
+          "changed_prs": 25,
+          "pr_merges": 103,
+          "share_pct": 20,
+          "window_days": 14,
+          "days_on_list": 3,
+          "first_seen_day": "2024-11-08",
+          "last_seen_day": "2024-11-10",
+          "ticket": null
+        },
+        {
+          "kind": "function",
+          "name": "public.erase_company",
+          "changed_prs": 22,
+          "pr_merges": 103,
+          "share_pct": 20,
+          "window_days": 14,
+          "days_on_list": 3,
+          "first_seen_day": "2024-11-08",
+          "last_seen_day": "2024-11-10",
+          "ticket": null
+        }
+      ]
+    },
+    {
+      "project": "beta",
+      "run": {
+        "project": "beta",
+        "repo": "example-org/project-3",
+        "box": "project-3",
+        "status": "ok",
+        "detail": null,
+        "window_days": 14,
+        "share_pct": 20,
+        "since": "2024-10-27T04:41:00Z",
+        "until": "2024-11-10T04:41:00Z",
+        "ref_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "pr_merges": 103,
+        "other_commits": 4,
+        "files_total": 0,
+        "functions_total": 0,
+        "excluded": 2,
+        "rows_stored": 0,
+        "run_at": "2024-11-10T04:41:00Z",
+        "last_ok_at": "2024-11-10T04:41:00Z"
+      },
+      "total": 0,
+      "rows": []
+    },
+    {
+      "project": "gamma",
+      "run": {
+        "project": "gamma",
+        "repo": null,
+        "box": "project-3",
+        "status": "fetch-failed",
+        "detail": "fetch timed out",
+        "window_days": null,
+        "share_pct": null,
+        "since": null,
+        "until": null,
+        "ref_sha": null,
+        "pr_merges": null,
+        "other_commits": null,
+        "files_total": null,
+        "functions_total": null,
+        "excluded": null,
+        "rows_stored": null,
+        "run_at": "2024-11-10T04:41:00Z",
+        "last_ok_at": null
+      },
+      "total": 0,
+      "rows": []
+    }
+  ]
+}

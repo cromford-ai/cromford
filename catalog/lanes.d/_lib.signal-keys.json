@@ -1,0 +1,22 @@
+{
+  "libs": [
+    {
+      "id": "signal-keys",
+      "file": "bin/lib/signal-keys.sh",
+      "note": "BH-9840. sk_read <project> <kind> reads one Sentry or PostHog key from the D1 signal-key store (POST /api/signal-keys/read on a lane-run machine, /api/signal-keys/hub-read on the hub). bin/lib/signal-source.sh calls it first and falls back to the env file. Applied by bin/sentry-lookup.sh, bin/posthog-lookup.sh, bin/sentry-triage.sh and bin/signal-keys-migrate.sh with lib_env_apply signal-keys.",
+      "knobs": [
+        {
+          "env": "SIGNAL_KEYS_TIMEOUT_S",
+          "type": "int",
+          "default": 8,
+          "min": 1,
+          "max": 60,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "note": "curl -m of one store read (and of each bin/signal-keys-migrate.sh call). Below the 25 s PostHog lookup timeout, so a slow worker falls back to the env key inside the lookup's own budget. Out of range = 8. Read as ${SIGNAL_KEYS_TIMEOUT_S:-8}."
+        }
+      ]
+    }
+  ]
+}

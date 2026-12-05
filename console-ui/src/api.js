@@ -43,7 +43,10 @@ async function request(path, init) {
   // a lost session, so it is the one 403 that is not an AuthError.
   // BH-9262: 403 {error:"human_proof_required"} is the owner-proof gate's
   // refusal (worker/jobs/src/lib/owner-proof.js), a refusal to show the same way.
-  if ((res.status === 403 && !(body && (body.error === 'owner_only' || body.error === 'human_proof_required')))
+  // BH-9473: the settings PUT of a claude_auth./runner_lock. row says it in
+  // `code` and keeps its readable text in `error`.
+  if ((res.status === 403 && !(body && (body.error === 'owner_only' || body.error === 'human_proof_required'
+    || body.code === 'human_proof_required')))
     || (res.status === 404 && body && body.error === 'unauthorized')) {
     throw new AuthError();
   }
@@ -580,13 +583,19 @@ export const api = {
     }),
   // Every settings row (BH-1657's PROJECT ACCOUNTS reads the account.* rows).
   settings: () => get('/api/coord/settings'),
+  // BH-9473: the Fly secret NAMES a project holds (BH-8317), never a value.
+  // PROJECT ACCOUNTS reads it for api-key projects only, to show whether
+  // ANTHROPIC_API_KEY_<PROJECT> is set.
+  projectSecretNames: (project) => get(coordPath(`/api/project-secrets/names?project=${encodeURIComponent(project)}`)),
   // BH-7924: the tracker connections (/connections) and their EDIT write.
   connections: () => get(coordPath('/api/connections')),
   connectionPut: (body) => request(coordPath('/api/connections'), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   // A knob row on the settings table. The key is built in lib/settings.js and
   // is lowercase there for a reason the worker enforces — see settingKey().
+  // BH-9473: a claude_auth.<p> or runner_lock.<p> row goes to settings/owner,
+  // the one settings path on which the proxy sends the owner proof.
   setCoordSetting: (body) =>
-    request('/api/coord/settings', {
+    request(/^(claude_auth|runner_lock)\./.test(String(body && body.key)) ? '/api/coord/settings/owner' : '/api/coord/settings', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body)

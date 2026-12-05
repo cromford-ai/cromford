@@ -16,6 +16,8 @@ import {
   meterAccounts, anchorSpanCandidates, computeAnchored,
 } from "../lib/core.js";
 import { readHistory, mergeAggregate, mergeGroups, mergeRows, worstState } from "../lib/archive-read.js";
+import { readRangeRequest } from "../lib/ci-util-range.js";
+import { rangedRead, PR_COSTS_SPEC, BURN_SPEC } from "../lib/outcomes-period.js";
 
 // ── Price versions (BH-5652) ────────────────────────────────────────────
 // Every statement below is a constant string with bound parameters only. Each
@@ -158,6 +160,17 @@ export const routes = [
   [
     "GET", "/api/metrics/burn",
     async ({ env, url, t }) => {
+      // BH-9306: with ?from= (or ?to=) the UTC days in [from, to), with
+      // totals, oldest, compare, series and format=csv
+      // (lib/outcomes-period.js). `days` is the other window, so the two
+      // together are a 400. The range bounds the page; its LIMIT is
+      // mc.period.max_range_days + 1, the most days a valid range holds.
+      const rr = await readRangeRequest(env, url, t);
+      if (rr.err) return json(400, { error: rr.err });
+      if (rr.range) {
+        if (url.searchParams.has("days")) return json(400, { error: "days and from/to exclude each other" });
+        return rangedRead(env, t, rr, BURN_SPEC, {}, rr.knobs.max_range_days + 1);
+      }
       const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 30, 1), 400);
       // sql-ident-ok: days is a Number clamped to 1..400
       const rows = await env.DB.prepare(
@@ -279,6 +292,13 @@ export const routes = [
     "GET", "/api/metrics/pr-costs",
     async ({ env, url, t }) => {
       const lim = Math.min(Math.max(Number(url.searchParams.get("limit")) || 200, 1), 1000);
+      // BH-9306: with ?from= (or ?to=) the priced PRs MERGED in [from, to)
+      // (ledgers kind=merge), each with its merged_at, plus totals, oldest,
+      // compare, series and format=csv (lib/outcomes-period.js says why it
+      // is the merge time and not pr_costs.updated_at).
+      const rr = await readRangeRequest(env, url, t);
+      if (rr.err) return json(400, { error: rr.err });
+      if (rr.range) return rangedRead(env, t, rr, PR_COSTS_SPEC, {}, lim);
       // sql-ident-ok: lim is a Number clamped to 1..1000
       const rows = await env.DB.prepare(
         `SELECT * FROM pr_costs ORDER BY cost_usd DESC LIMIT ${lim}`

@@ -17,7 +17,11 @@
 # (bin/lib/signal-source.sh), the lookup uses that row's org, Sentry project
 # slug and token (the env name the row gives, from the environment or parsed
 # from env/<project>.env). A slug with no row keeps SENTRY_ORG and
-# SENTRY_API_TOKEN. Its own notices, each one line and exit 0:
+# SENTRY_API_TOKEN. Store first (BH-9840): for a project with a row, the D1
+# signal-key store (bin/lib/signal-keys.sh, the hub token on the hub, the run
+# token in a lane run) is read before the env value; a store answer gives the
+# org, slug and token together, and a missing or refused one falls back to the
+# env value. Its own notices, each one line and exit 0:
 #   (sentry lookup unavailable — <TOKEN_ENV> unset for <project>)
 #   (sentry lookup unavailable — bad signal source row for <project>)
 # Every output line goes through token_redact (bin/lib/token-redact.sh).
@@ -34,6 +38,9 @@ SELF="$(cd "$(dirname "$0")" && pwd)"
 . "$SELF/lib/token-redact.sh" || { echo "(sentry lookup unavailable — bin/lib/token-redact.sh missing)"; exit 0; }
 # shellcheck source=bin/lib/signal-source.sh
 . "$SELF/lib/signal-source.sh" || { echo "(sentry lookup unavailable — bin/lib/signal-source.sh missing)"; exit 0; }
+# shellcheck disable=SC1091
+. "${HARNESS:-/root/harness}/bin/lib/lane-gate.sh" 2>/dev/null || . "$SELF/lib/lane-gate.sh" 2>/dev/null || true
+{ command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply signal-keys; } >/dev/null 2>&1 || true
 
 if [ -n "$PROJ" ]; then
   src=0; ss_sentry "$PROJ" || src=$?

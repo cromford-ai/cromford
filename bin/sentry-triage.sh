@@ -10,8 +10,10 @@
 #     HARNESS_REPO. Ledger keys, day row, alert ids and summary line as before.
 #   - each fleet project p with a `sentry` block in
 #     catalog/signal-sources.d/<p>.json (bin/lib/signal-source.sh): that org,
-#     slug and token (the row's env name, from the environment or parsed from
-#     env/<p>.env), tickets in p's fleet.conf repo (column 2, FLEET_CONF or
+#     slug and token. Store first (BH-9840): the D1 signal-key store, read with
+#     the hub token (bin/lib/signal-keys.sh); no store answer falls back to the
+#     row's env name, from the environment or parsed from env/<p>.env. Tickets
+#     in p's fleet.conf repo (column 2, FLEET_CONF or
 #     $H/fleet.conf). Ledger keys <p>:<id> and <p>:<id>:regressed, day row
 #     <p>:<YYYY-MM-DD>, list alert id sentry-triage-list-<p>, summary line
 #     `<ISO> sentry-triage project=<p> issues=...`. No token or no fleet.conf
@@ -69,6 +71,7 @@ fi
 
 command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit sentry-triage
 command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply sentry-triage
+command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply signal-keys
 export AGENT_CALL_LANE=sentry-triage
 for fn in st_issue st_list_issues job_ledger_row job_ledger_put lane_role_model ui_wrap gh_rest_issue_list ss_sentry ss_projects; do
   command -v "$fn" >/dev/null 2>&1 || { echo "sentry-triage: $fn missing (bin/lib/sentry-triage.sh and its libs)" >&2; exit 1; }

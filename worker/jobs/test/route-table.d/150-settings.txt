@@ -13,5 +13,8 @@ GET prefix:/api/settings/
 # settings reads and the settings write.
 POST /api/settings/seed-registry
 PUT /api/settings
+# BH-9473: the console's owner-proof write of claude_auth.<p> / runner_lock.<p>,
+# right after the exact PUT /api/settings, as the handler array puts it.
+PUT /api/settings/owner
 # BH-4846: the one settings DELETE, for console custom themes only.
 DELETE prefix:/api/settings/

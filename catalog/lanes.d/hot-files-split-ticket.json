@@ -1,0 +1,75 @@
+{
+  "id": "hot-files-split-ticket",
+  "name": "Hot-file split tickets",
+  "scope": "box",
+  "script": "bin/hot-files-split-ticket.sh",
+  "cadence": "11 5 * * *",
+  "boxes": [
+    "project-4",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-hot-files-split-ticket"
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "HOT_FILES_SPLIT_STREAK_DAYS",
+      "type": "int",
+      "default": 3,
+      "min": 1,
+      "max": 30,
+      "unit": "days",
+      "zero_means": null,
+      "note": "BH-11258: a `file` row on the stored hot-files list (GET /api/hot-files) for at least this many days in a row gets one 'Split or generate <path>' ticket on its project's tracker. Code fallback 3 in bin/hot-files-split-ticket.sh; outside 1..30 the project is `error` naming the knob, never clamped."
+    },
+    {
+      "env": "HOT_FILES_SPLIT_MAX_PER_RUN",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 20,
+      "unit": "tickets",
+      "zero_means": "off",
+      "note": "BH-11258: the most split tickets bin/hot-files-split-ticket.sh creates for one project in one daily run; the rest are `deferred` to the next run. 0 = report only (no ticket is created; links and reuses still run). Code fallback 1; outside 0..20 the project is `error` naming the knob, never clamped."
+    },
+    {
+      "env": "HARNESS_TEST_SANDBOX",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "settable": false,
+      "note": "Test seam gate: bin/hot-files-split-ticket.sh honours HOT_FILES_SPLIT_NOW and HOT_FILES_SPLIT_TRACKER_LIB only when this is 1. NOT settable from the page; a box never sets it."
+    },
+    {
+      "env": "HOT_FILES_SPLIT_NOW",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "settable": false,
+      "note": "Test seam: epoch seconds bin/hot-files-split-ticket.sh uses as now (today and yesterday, UTC), only when HARNESS_TEST_SANDBOX=1. NOT settable."
+    },
+    {
+      "env": "HOT_FILES_SPLIT_TRACKER_LIB",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "settable": false,
+      "note": "Test seam: a fake tracker lib bin/hot-files-split-ticket.sh sources instead of bin/lib/tracker.sh, only when HARNESS_TEST_SANDBOX=1, so tests/ never reach a real tracker. NOT settable."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/hot-files-split-ticket.log"
+  }
+}

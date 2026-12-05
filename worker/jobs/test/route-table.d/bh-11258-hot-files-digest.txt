@@ -1,0 +1,3 @@
+# HOT FILES DIGEST (BH-11258, BH-9925 slice C1): every project's hot-files run and top
+# rows in one read, for the daily digest section. Gated by the bearer; read-only.
+GET /api/hot-files/digest

@@ -10,6 +10,7 @@
 #   GET /api/metrics/approve-then-block (worker/jobs/src/routes/approve-then-block.js, BH-9501)
 #   GET /api/metrics/break-it       (worker/jobs/src/routes/break-it-daily.js, BH-10593)
 #   GET /api/metrics/human-verdict-auth (worker/jobs/src/routes/human-verdict-auth-daily.js, BH-10595)
+#   GET /api/hot-files/digest (worker/jobs/src/routes/hot-files-digest.js, BH-11258)
 #   GET /api/metrics/cost-breakdown?per=run_id (worker/jobs/src/routes/cost-breakdown.js,
 #                                   BH-10694, through bin/lib/cost-rows-read.sh cost_rows_per_run)
 #   dd_summary / dd_render          (bin/lib/daily-digest-{summary,render}.sh)
@@ -403,6 +404,13 @@ if . "$SELF/lib/daily-digest-table-report.sh" 2>/dev/null; then
   [ -n "$trs" ] && text="$text"$'\n\n'"$trs"
 fi
 # <<< table report (BH-11259)
+# >>> hot files (BH-11258): rides the one send, before the cut.
+# shellcheck source=bin/lib/daily-digest-hot-files.sh
+if . "$SELF/lib/daily-digest-hot-files.sh" 2>/dev/null; then
+  hfs=$(dg_hot_files_section)
+  [ -n "$hfs" ] && text="$text"$'\n\n'"$hfs"
+fi
+# <<< hot files (BH-11258)
 if ! { printf '%s\n' "$text" > "$SD/.$D.txt.tmp" && mv -f "$SD/.$D.txt.tmp" "$SD/$D.txt"; }; then
   alert_once render "daily-digest: could not write state/daily-digest/$D.txt. Nothing sent."
   summary render-failed; exit 0

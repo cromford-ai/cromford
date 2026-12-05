@@ -60,6 +60,11 @@ AC="$H/bin/agent-call.sh"
 # only: the day fp canary:<lane>:<account fp>:<UTC day>, so a second probe of
 # the day is a ledger replay (BH-9125). Default mode (bin/lane-reprobe.sh) never
 # sets it: a reprobe needs fresh evidence, not the stored answer of the day.
+# The billed lane is claude-auth-check unless the caller sets LANE_PROBE_LANE
+# (BH-9977: the canary smoke sets claude-cli-smoke). An inherited
+# AGENT_CALL_LANE never moves it.
+AGENT_CALL_LANE=claude-auth-check
+[ -z "${LANE_PROBE_LANE:-}" ] || AGENT_CALL_LANE="$LANE_PROBE_LANE"
 CANARY_FP=""
 infer() {
   local OUTF rc
@@ -72,7 +77,7 @@ infer() {
   fi
   OUTF=$(mktemp)
   # llm-site: lane-probe
-  AGENT_CALL_FP="$CANARY_FP" AGENT_CALL_RUNNERS="$LANE" AGENT_CALL_LANE=claude-auth-check ACCOUNT_ROUTING=0 "$AC" canary fleet "$PROBE_MODEL" 120 "$OUTF" "Reply with exactly: ok" </dev/null >/dev/null 2>&1
+  AGENT_CALL_FP="$CANARY_FP" AGENT_CALL_RUNNERS="$LANE" AGENT_CALL_LANE="$AGENT_CALL_LANE" ACCOUNT_ROUTING=0 "$AC" canary fleet "$PROBE_MODEL" 120 "$OUTF" "Reply with exactly: ok" </dev/null >/dev/null 2>&1
   rc=$?
   tail -5 "$OUTF"
   rm -f "$OUTF" "$OUTF".*

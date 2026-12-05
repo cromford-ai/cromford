@@ -78,7 +78,7 @@ test('the table renders: sortable headers, linked project cells, shared pool, a 
   const html = view();
   assert.match(html, /<table/);
   assert.match(html, /class="tablewrap/, 'the table scrolls in its own box, never the page');
-  assert.equal((html.match(/aria-sort=/g) || []).length, 4, 'four sortable headers');
+  assert.equal((html.match(/aria-sort=/g) || []).length, 7, 'seven sortable headers (BH-9473 added AUTH, RUNNER LOCK, DAILY CEILING)');
   assert.ok(html.includes('href="/settings?project=project-3"'), 'no dead rows: the project links');
   assert.ok(html.includes('own:project-3'));
   assert.ok(html.includes('shared pool'), 'an unpinned project says so');

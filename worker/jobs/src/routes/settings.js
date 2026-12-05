@@ -17,6 +17,7 @@ import { invalidateSettings, settingsRows } from "../lib/settings-cache.js";
 import { applySeedMoves, SEED_MOVE_ACTOR } from "../lib/seed-moves.js";
 import { CONFIG_KINDS, configChangeStmts, listConfigChanges } from "../lib/config-changes.js";
 import { retiredModeRefusal } from "../lib/retired-mode-values.js";
+import { ownerProof } from "../lib/owner-proof.js";
 import {
   BILLING_PREFIXES, PROTECTED_HUMAN_KEYS, PROTECTED_PREFIXES, SERVICE_MANAGED_KEYS, humanTokenOk, isProtectedSetting, protectedMode, settingProof,
   settingSigMessage, settingSigMessageV2, sigKeyOf,
@@ -163,7 +164,11 @@ const BILLING_ROWS = {
 };
 const BILLING_PROJECT_RE = /^[a-z0-9_-]+$/;
 
-// null when the PUT may go on, else { status, error }.
+// null when the PUT may go on, else { status, error[, code] }. `human` is
+// true when the caller proved a person: the human verdict token, or (BH-9473)
+// the BH-9262 owner proof the console sends. The 403 carries
+// code `human_proof_required`, so the console shows it as a refusal and not as
+// a lost session.
 function billingRefusal(key, value, human) {
   const pre = BILLING_PREFIXES.find((p) => key.startsWith(p));
   if (!pre) return null;
@@ -172,7 +177,10 @@ function billingRefusal(key, value, human) {
     return { status: 400, error: rule.error };
   }
   if (!human) {
-    return { status: 403, error: `${key} changes billing and vendor routing and needs the human verdict token (x-human-verdict-token); use bin/protected-setting.sh` };
+    return {
+      status: 403, code: "human_proof_required",
+      error: `${key} changes billing and vendor routing and needs the human verdict token (x-human-verdict-token); use bin/protected-setting.sh, or the owner proof (sign in to the console through Cloudflare Access as an owner)`,
+    };
   }
   return null;
 }
@@ -468,15 +476,24 @@ export const routes = [
         }
       }
       // BH-9334: claude_auth.<project> / runner_lock.<project>. A value outside
-      // the list is 400 with or without the token, and the error never echoes
+      // the list is 400 with or without a proof, and the error never echoes
       // the value (a pasted API key must not come back). A valid value without
-      // the human token is 403, either direction. Both before any DB touch.
-      const billing = billingRefusal(key, value, humanTokenOk(req, env));
-      if (billing) return json(billing.status, { error: billing.error, key });
+      // a person's proof is 403, either direction. Both before any DB touch.
+      // BH-9473: the proof is the human token OR the BH-9262 owner proof (the
+      // console's Access-verified owner), for these two prefixes only and
+      // strictly: owner_proof_mode=shadow lets no unproven write through.
+      const isBilling = BILLING_PREFIXES.some((p) => key.startsWith(p));
+      const personProven = isBilling ? (await ownerProof(req, env)).ok : humanTokenOk(req, env);
+      const billing = billingRefusal(key, value, personProven);
+      if (billing) {
+        return json(billing.status, { error: billing.error, ...(billing.code ? { code: billing.code } : {}), key });
+      }
       // BH-4090: a bearer write that LOOSENS a lead_* row needs the human token,
       // judged against the effective current value, so a raw D1 write cannot be
       // laundered by a "tightening" on top of it. Not mode-gated. Before every write.
-      if (isLeadKey(key) && !humanTokenOk(req, env)) {
+      // A billing key got here only with a person's proof (personProven), so
+      // that proof also passes this check, as the human token did before.
+      if (isLeadKey(key) && !personProven) {
         const cur = await env.DB.prepare("SELECT * FROM settings WHERE key=?1").bind(key).first();
         const eff = await effectiveLead(env, key, cur);
         const from = eff.kind === "human" ? "human" : eff.kind === "conflict" ? undefined : cur ? String(cur.value) : null;
@@ -603,6 +620,24 @@ export const routes = [
       const out = warning ? { setting: row, warning } : { setting: row };
       return json(200, isSigned ? { ...out, signed: Boolean(sk), ...(sk ? { sig_seq: seq } : {}) } : out);
       });
+    },
+  ],
+
+  // BH-9473: the console PROJECT ACCOUNTS write of claude_auth.<p> and
+  // runner_lock.<p>. The console proxy sends the BH-9262 owner proof on this
+  // path only (coord-writes.d/9473-settings-owner.js), so the proof never
+  // rides an ordinary knob write. Any other key is 400 before any DB touch.
+  // The write itself is PUT /api/settings, unchanged: its billingRefusal still
+  // needs the proof, and it audits the row the same way.
+  [
+    "PUT", "/api/settings/owner",
+    async (ctx) => {
+      const key = String((ctx.body && ctx.body.key) || "").trim();
+      if (!BILLING_PREFIXES.some((p) => key.startsWith(p))) {
+        return json(400, { error: `PUT /api/settings/owner takes only ${BILLING_PREFIXES.join(" or ")} rows; use PUT /api/settings` });
+      }
+      const put = routes.find(([m, p]) => m === "PUT" && p === "/api/settings")[2];
+      return put(ctx);
     },
   ],
 

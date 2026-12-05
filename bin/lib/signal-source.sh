@@ -22,11 +22,25 @@
 #                             else empty. Always rc 0. The ONE place a token is
 #                             resolved.
 #   ss_sentry <project>       rc 0: SS_ORG, SS_SLUG, SS_TOKEN_ENV, SS_TOKEN set
-#                             (SS_TOKEN may be empty). rc 3: no row, or no sentry
-#                             block. rc 1: the row fails validation (one stderr
-#                             line that names the field, never a value).
-#   ss_posthog <project>      the same rc rules; SS_HOST, SS_PID, SS_KEY_ENV,
-#                             SS_KEY, SS_FILTER (may be empty).
+#                             (SS_TOKEN may be empty), and SS_SOURCE: store, env,
+#                             or empty when SS_TOKEN is empty. rc 3: no row, or no
+#                             sentry block. rc 1: the row fails validation (one
+#                             stderr line that names the field, never a value).
+#                             STORE FIRST (BH-9840): with a registry block, it
+#                             asks the D1 signal-key store (sk_read <project>
+#                             sentry, bin/lib/signal-keys.sh). A store answer
+#                             whose org and project pass the regexes below and
+#                             whose value is not empty wins as a whole (org,
+#                             slug and token: a token belongs to its org). Any
+#                             other answer falls back to the env value. A bad
+#                             store field is one stderr line that names it. No
+#                             registry block: no store call.
+#   ss_posthog <project>      the same rc and store rules; SS_HOST, SS_PID,
+#                             SS_KEY_ENV, SS_KEY, SS_FILTER (may be empty),
+#                             SS_SOURCE. The store gives host, project_id and the
+#                             key; the filter is always the registry's.
+#   ss_sentry_env <project>   ss_sentry without the store: the registry and the
+#   ss_posthog_env <project>  env value only. bin/signal-keys-migrate.sh uses them.
 #   ss_projects <kind>        sentry|posthog: the project of each valid row with
 #                             that block, in file-name order, one per line.
 #
@@ -36,6 +50,7 @@
 # project_id ^[0-9]+$; filter empty or ^properties\.[A-Za-z0-9_$]+ = '[A-Za-z0-9._-]+'$.
 
 [ "$(type -t harness_env_dir)" = function ] || . "${BASH_SOURCE[0]%/*}/env-path.sh" 2>/dev/null
+[ "$(type -t sk_read)" = function ] || . "${BASH_SOURCE[0]%/*}/signal-keys.sh" 2>/dev/null
 
 ss_dir() {
   local r="${HARNESS:-${H:-}}"
@@ -107,21 +122,70 @@ _ss_load() {
   return 0
 }
 
-ss_sentry() {
+ss_sentry_env() {
   local rc=0
-  SS_ORG=""; SS_SLUG=""; SS_TOKEN_ENV=""; SS_TOKEN=""
+  SS_ORG=""; SS_SLUG=""; SS_TOKEN_ENV=""; SS_TOKEN=""; SS_SOURCE=""
   _ss_load "${1:-}" sentry || rc=$?
   [ "$rc" = 0 ] || return "$rc"
   SS_TOKEN=$(ss_token "$1" "$SS_TOKEN_ENV")
+  [ -z "$SS_TOKEN" ] || SS_SOURCE=env
+  return 0
+}
+
+ss_posthog_env() {
+  local rc=0
+  SS_HOST=""; SS_PID=""; SS_KEY_ENV=""; SS_KEY=""; SS_FILTER=""; SS_SOURCE=""
+  _ss_load "${1:-}" posthog || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  SS_KEY=$(ss_token "$1" "$SS_KEY_ENV")
+  [ -z "$SS_KEY" ] || SS_SOURCE=env
+  return 0
+}
+
+# _ss_store <project> <kind> <field:regex>...: sk_read, then every named field
+# must pass its regex and the value must not be empty. rc 0: SK_VALUE and
+# SK_FIELDS hold the store answer. rc 1: use the env value.
+_ss_store() {
+  local p=$1 k=$2 spec f re v rc=0
+  shift 2
+  command -v sk_read >/dev/null 2>&1 || return 1
+  sk_read "$p" "$k" || rc=$?
+  [ "$rc" = 0 ] || return 1
+  for spec in "$@"; do
+    f=${spec%%:*}; re=${spec#*:}
+    v=$(printf '%s' "$SK_FIELDS" | jq -r --arg f "$f" '.[$f] // "" | tostring' 2>/dev/null)
+    if ! [[ $v =~ $re ]]; then
+      printf 'signal-source: %s store row has a bad %s; env used\n' "$p" "$f" >&2
+      SK_VALUE=""; SK_FIELDS=""; return 1
+    fi
+  done
+  if [ -z "$SK_VALUE" ]; then SK_FIELDS=""; return 1; fi
+  return 0
+}
+
+ss_sentry() {
+  local rc=0
+  ss_sentry_env "${1:-}" || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  if _ss_store "$1" sentry 'org:^[a-z0-9_-]+$' 'project:^[a-z0-9_-]+$'; then
+    SS_ORG=$(printf '%s' "$SK_FIELDS" | jq -r '.org')
+    SS_SLUG=$(printf '%s' "$SK_FIELDS" | jq -r '.project')
+    SS_TOKEN=$SK_VALUE; SS_SOURCE=store
+    SK_VALUE=""; SK_FIELDS=""
+  fi
   return 0
 }
 
 ss_posthog() {
   local rc=0
-  SS_HOST=""; SS_PID=""; SS_KEY_ENV=""; SS_KEY=""; SS_FILTER=""
-  _ss_load "${1:-}" posthog || rc=$?
+  ss_posthog_env "${1:-}" || rc=$?
   [ "$rc" = 0 ] || return "$rc"
-  SS_KEY=$(ss_token "$1" "$SS_KEY_ENV")
+  if _ss_store "$1" posthog 'host:^https://[a-z0-9.-]+$' 'project_id:^[0-9]+$'; then
+    SS_HOST=$(printf '%s' "$SK_FIELDS" | jq -r '.host')
+    SS_PID=$(printf '%s' "$SK_FIELDS" | jq -r '.project_id')
+    SS_KEY=$SK_VALUE; SS_SOURCE=store
+    SK_VALUE=""; SK_FIELDS=""
+  fi
   return 0
 }
 

@@ -18,6 +18,7 @@
 #   M1  mutant: a guard that always says yes drops the hand edit (F6 is real)
 #   F7  tests/split-overlap.bh-9704-test.sh with the fly-pool SO_* values:
 #       two plans that each add one fly-pool fragment are not deferred
+#       (SO_OLD=0100-header: the first fly-pool fragment since BH-7545)
 # No network, no gh, no LLM.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
@@ -169,7 +170,7 @@ grep -qxF 'echo HAND' "$R6/$FP" && bad "M1: a guard that always says yes must dr
 
 # ============================== F7 not deferred ==============================
 RC=0
-F7OUT=$(env SO_REG="$FREG" SO_FDIR="$FD" SO_RENDER="$FP" SO_MODE=755 SO_EXT=sh \
+F7OUT=$(env SO_REG="$FREG" SO_FDIR="$FD" SO_RENDER="$FP" SO_MODE=755 SO_EXT=sh SO_OLD=0100-header \
           bash "$DIR/tests/split-overlap.bh-9704-test.sh" 2>&1) || RC=$?
 [ "$RC" = 0 ] && ok || bad "F7: split-overlap for fly-pool must pass, rc=$RC out=[$F7OUT]"
 

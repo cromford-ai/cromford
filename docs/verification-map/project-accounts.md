@@ -32,3 +32,42 @@ refusal and SET is disabled; the worker also answers 400 for it.
 builds bill on every box within the 60 s settings cache. Do not drive SET on
 production except to set the intended pin; read-only checks (sort, links,
 refusal text) are safe.
+
+## AUTH, RUNNER LOCK, DAILY CEILING (BH-9473)
+
+**What they are:** three more columns, in this order: PROJECT, AUTH, ACCOUNT,
+RUNNER LOCK, DAILY CEILING, SET BY, UPDATED. AUTH is `claude_auth.<project>`
+(`oauth` when no row, or `api-key`). RUNNER LOCK is `runner_lock.<project>`
+(`claude`, or none). DAILY CEILING is `cost_ceiling.<project>` (dollars, `0`,
+or `off`; the lower of it and the project budget wins).
+
+**Selectors:**
+- `role=combobox[name="auth for <project>"]` (options `oauth`, `api-key`) + `SET`
+- `role=combobox[name="runner lock for <project>"]` (options `none`, `claude`) + `SET`;
+  a locked row shows `claude` and "clear it with bin/protected-setting.sh"
+- `role=textbox[name="daily ceiling for <project>"]` + `SET`
+- an api-key row shows a chip `secret set` / `secret missing` / `secret unknown`
+  (from `GET /api/project-secrets/names?project=<p>`, the NAME
+  `ANTHROPIC_API_KEY_<PROJECT>` only), and its account input, SET and
+  CHOOSE… are disabled with "API key project: it pays with its own key, so no
+  account or pool applies".
+
+**Preconditions:** an AUTH or RUNNER LOCK write needs the owner proof: an
+Access-verified owner (`BOX_OPS_OWNERS`), with `BOX_OPS_TOKEN` set on the
+worker and on Pages. The console sends these two rows to `PUT settings/owner`,
+the coord fragment row flagged `boxOps`
+(`console-ui/functions/_lib/coord-writes.d/9473-settings-owner.js`); the
+worker route `PUT /api/settings/owner` admits only those two prefixes. Without the
+proof the worker answers 403 `code: human_proof_required` and the screen shows
+"needs the owner proof: sign in through Cloudflare Access as an owner, or use
+bin/protected-setting.sh". A project name outside `[a-z0-9_-]` cannot hold an
+auth row: both selects are disabled.
+
+**Verify it works:** type `sk-ant-api03-x` in DAILY CEILING → an inline
+refusal that does not repeat the input, and SET is disabled. Type `0` → SET →
+the confirm says it "refuses every call". These checks are read-only until you
+confirm.
+
+**Manual-only:** an AUTH or RUNNER LOCK write changes billing and vendor
+routing on every box within the 60 s settings cache. Do not drive it on
+production except for the intended change.

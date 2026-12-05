@@ -1,4 +1,4 @@
-import { html, Link, useSearchParam, navigate } from '../router.js';
+import { html, Link, useSearchParam, navigate, currentSearch } from '../router.js';
 import { PageHeadline } from '../ui/line.js';
 import { api } from '../api.js';
 import { useApi } from '../lib/hooks.js';
@@ -8,8 +8,14 @@ import { UsdCell } from '../ui/UsdCell.js';
 import { fmtUsd, fmtNum, minutesSince, safeHttpsUrl } from '../lib/format.js';
 import {
   perRepo, weeklyBurn, findingRows, costRows, summarise,
-  outcomeLabel, outcomeTone, pct
+  outcomeLabel, outcomeTone, pct, daysPeriod, periodState, periodOldest, pageShort, TILE_TABLE
 } from '../lib/outcomes.js';
+import { csvHref, parsePeriodQuery } from '../lib/period.js';
+import { useLogPeriod, logPollMs, logHref, seriesBucket, LogReportPanel } from '../lib/log-period.js';
+import { PeriodBlock } from '../lib/ci-util-period.js';
+import { PeriodPicker } from '../ui/PeriodPicker.js';
+import { PeriodChart } from '../ui/PeriodChart.js';
+import { report as outcomesReport } from './period-report.d/outcomes.js';
 
 // OUTCOMES is the screen for the only question the rest of Mission Control does
 // not ask: did the work HOLD? Everything else here counts activity — builds
@@ -23,10 +29,27 @@ import {
 // wrote. This screen NEVER recomputes the decision — the rule lives in one
 // script and the payload here is read-only (the Pages Function is GET-only, so
 // a dashboard cannot flip its own gate).
+//
+// BH-9306 (BH-9120.2): the screen follows one period, the URL's ?from=&to=
+// (else an old ?days=N link, else the mc.period.default_preset knob). The
+// four time-stamped tables arrive already ranged by the server; review_gate
+// is current state and is not ranged. The PERIOD block shows the server's
+// totals (with deltas when compare is on), a findings chart and a burn chart,
+// and the in-place Period report. Each ranged table has its own CSV link.
 
 const REFRESH_MS = 60000;
 const WINDOWS = [7, 14, 30];
 const DEFAULT_DAYS = 14;
+
+// The PERIOD · OUTCOMES tiles (lib/outcomes.js flatTotals names the keys).
+const PERIOD_TILES = [
+  { key: 'merged', label: 'MERGED' },
+  { key: 'findings', label: 'FINDINGS' },
+  { key: 'did_not_hold', label: 'DID NOT HOLD', unit: 'PRs' },
+  { key: 'main_red', label: 'MAIN WENT RED' },
+  { key: 'landing_usd', label: 'LANDING COST', format: fmtUsd },
+  { key: 'burn_usd', label: 'BURN', format: fmtUsd }
+];
 
 const TONE_CLASS = { warn: 'tag tag--warn', dead: 'tag tag--dead', muted: 'tag' };
 
@@ -70,35 +93,66 @@ const prCell = (row) => {
 
 export function OutcomesScreen() {
   const repo = useSearchParam('repo');
-  const daysParam = Number(useSearchParam('days'));
-  const days = WINDOWS.includes(daysParam) ? daysParam : DEFAULT_DAYS;
-  const out = useApi(() => api.outcomes(), [], { intervalMs: REFRESH_MS });
+  const daysParam = useSearchParam('days');
+  // useLogPeriod re-renders on from, to and bucket; compare and report need these.
+  useSearchParam('compare');
+  const reportOpen = useSearchParam('report') === '1';
+  const logPeriod = useLogPeriod();
+  const knobs = logPeriod.knobs;
+  const search = currentSearch();
+  // An old ?days=N link with no from: the last N days.
+  const period = (!parsePeriodQuery(search) && daysPeriod(daysParam, Date.now())) || logPeriod.period;
+  const pkey = period ? [period.from, period.to, period.bucket, period.compare] : [null];
+  const out = useApi(
+    () => (period
+      ? api.periodGet('/api/outcomes/summary', { ...period, keep: { series: seriesBucket(period, Date.now()) } })
+      : Promise.resolve(null)),
+    pkey,
+    { intervalMs: period ? logPollMs(period, Date.now(), REFRESH_MS) : 0 }
+  );
 
-  const setFilter = (key, value) => {
-    const next = { repo, days: days === DEFAULT_DAYS ? null : String(days), [key]: value };
-    const q = new URLSearchParams();
-    if (next.repo) q.set('repo', next.repo);
-    if (next.days) q.set('days', next.days);
-    const qs = q.toString();
-    navigate(`/outcomes${qs ? `?${qs}` : ''}`);
-  };
-  return html`<${OutcomesView} out=${out} repo=${repo} days=${days} setFilter=${setFilter}/>`;
+  const setFilter = (key, value) => navigate(logHref('/outcomes', currentSearch(), { [key]: value }));
+  const oldest = periodOldest(out.data);
+  const top = html`<${PeriodPicker} period=${period} knobs=${knobs} oldest=${oldest} compare=${true}/>`;
+  return html`
+    <${OutcomesView} out=${period ? out : { loading: true, data: null }} repo=${repo} days=${null}
+      period=${period} search=${search} top=${top} setFilter=${setFilter}/>
+    ${reportOpen && period ? html`<div class="page"><${LogReportPanel} report=${outcomesReport} period=${period} knobs=${knobs}/></div>` : null}`;
 }
 
 // Prop-driven so a test can render it with a fixed clock (BH-3570).
-export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() }) {
+// With `period` (BH-9306) the rows are already ranged by the server: `days` is
+// not applied, `top` (the period picker) replaces the day chips, links keep
+// the period of `search`, and each ranged table gets its CSV link.
+export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now(), period = null, search = '', top = null }) {
   const data = out.data || {};
+  const win = period ? null : days;
+  const pstate = period ? periodState(out) : null;
+  const emptyPeriod = Boolean(pstate && pstate.data && pstate.data.totals && !pstate.data.totals.total);
+  const missing = (pstate && pstate.data && pstate.data.missing) || [];
+  const tiles = PERIOD_TILES.filter((t) => !missing.includes(TILE_TABLE[t.key]));
+  // The page cap: the tables below hold the newest rows the server sent; the
+  // tiles count every row of the period.
+  const short = period ? ['merges', 'outcomes', 'pr_costs'].map((k) => [k, pageShort(data, k)]).filter(([, v]) => v) : [];
+  const repoHref = (r) => (period
+    ? logHref('/outcomes', search, { repo: r })
+    : `/outcomes?repo=${encodeURIComponent(r)}${days === DEFAULT_DAYS ? '' : `&days=${days}`}`);
+  const plainRepoHref = (r) => (period ? logHref('/outcomes', search, { repo: r }) : `/outcomes?repo=${encodeURIComponent(r)}`);
+  const csvLink = (table) => (period
+    ? html`<a class="btn btn--sm" href=${csvHref('/api/outcomes/summary', { ...period, keep: { table } })} download>Download CSV</a>`
+    : null);
+  const windowText = period ? 'in this period' : `in the last ${days} days`;
   const gates = data.gates || [];
   const allRepoRows = perRepo(
     { merges: data.merges, outcomes: data.outcomes, prCosts: data.pr_costs, gates },
-    days, nowMs
+    win, nowMs
   );
   const repoRows = allRepoRows.filter((r) => !repo || r.repo === repo);
   const s = summarise(repoRows, repo ? gates.filter((g) => g.repo === repo) : gates);
   const weeks = weeklyBurn(data.burn_days);
   const findings = findingRows({ outcomes: data.outcomes, prCosts: data.pr_costs, merges: data.merges })
     .filter((f) => !repo || f.repo === repo);
-  const costs = costRows({ prCosts: data.pr_costs, merges: data.merges, outcomes: data.outcomes }, days, nowMs)
+  const costs = costRows({ prCosts: data.pr_costs, merges: data.merges, outcomes: data.outcomes }, win, nowMs)
     .filter((c) => !repo || c.repo === repo);
   const gateRows = (repo ? gates.filter((g) => g.repo === repo) : gates);
   const chip = (label, active, onClick) => html`
@@ -107,12 +161,12 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
   const repoColumns = [
     {
       key: 'repo', label: 'REPO', sort: (r) => r.repo,
-      cell: (r) => html`<${Link} to=${`/outcomes?repo=${encodeURIComponent(r.repo)}${days === DEFAULT_DAYS ? '' : `&days=${days}`}`} class="cell-name">${r.repo}<//>`
+      cell: (r) => html`<${Link} to=${repoHref(r.repo)} class="cell-name">${r.repo}<//>`
     },
     { key: 'merged', label: 'MERGED', sort: (r) => r.merged, align: 'right', cell: (r) => numCell(r.merged) },
     { key: 'reverted', label: 'REVERTED', sort: (r) => r.reverted, align: 'right', cell: (r) => numCell(r.reverted, 'var(--red-lt)') },
     { key: 'reopened', label: 'REOPENED', sort: (r) => r.reopened, align: 'right', cell: (r) => numCell(r.reopened, 'var(--red-lt)') },
-    { key: 'mainRed', label: 'MAIN RED', unit: `${days}d`, sort: (r) => r.mainRed, align: 'right', cell: (r) => numCell(r.mainRed, 'var(--amber)') },
+    { key: 'mainRed', label: 'MAIN RED', unit: period ? 'period' : `${days}d`, sort: (r) => r.mainRed, align: 'right', cell: (r) => numCell(r.mainRed, 'var(--amber)') },
     {
       key: 'rate', label: 'DID NOT HOLD', unit: '%', raw: 'RATE', sort: (r) => r.rate, align: 'right',
       cell: (r) => rateCell(r.rate)
@@ -140,7 +194,7 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
   const gateColumns = [
     {
       key: 'repo', label: 'REPO', sort: (r) => r.repo,
-      cell: (r) => html`<${Link} to=${`/outcomes?repo=${encodeURIComponent(r.repo)}`} class="cell-name">${r.repo}<//>`
+      cell: (r) => html`<${Link} to=${plainRepoHref(r.repo)} class="cell-name">${r.repo}<//>`
     },
     {
       key: 'tightened', label: 'GATE', sort: (r) => Number(r.tightened) === 1 ? 0 : 1,
@@ -233,7 +287,7 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
     {
       key: 'repo', label: 'REPO', sort: (r) => r.repo,
       cell: (r) => (r.repo
-        ? html`<${Link} to=${`/outcomes?repo=${encodeURIComponent(r.repo)}`} class="cell-name">${r.repo}<//>`
+        ? html`<${Link} to=${plainRepoHref(r.repo)} class="cell-name">${r.repo}<//>`
         : html`<span class="na">—</span>`)
     },
     {
@@ -263,7 +317,7 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
     {
       key: 'repo', label: 'REPO', sort: (r) => r.repo,
       cell: (r) => (r.repo
-        ? html`<${Link} to=${`/outcomes?repo=${encodeURIComponent(r.repo)}`} class="cell-name">${r.repo}<//>`
+        ? html`<${Link} to=${plainRepoHref(r.repo)} class="cell-name">${r.repo}<//>`
         : html`<span class="na">—</span>`)
     },
     {
@@ -300,8 +354,9 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
   return html`
     <div class="page">
       <${PageHeadline} chip="Outcomes"
-        line1=${out.data ? `${s.merged} merged in ${days} days. ${s.bad} did not hold.` : failed ? 'The outcomes read failed.' : 'Reading the outcomes.'}
-        line2=${out.data ? `Main went red ${fmtNum(s.mainRed)} ${s.mainRed === 1 ? 'time' : 'times'}.` : ''}/>
+        line1=${emptyPeriod ? 'No data for this period.'
+          : out.data ? `${s.merged} merged ${period ? 'in this period' : `in ${days} days`}. ${s.bad} did not hold.` : failed ? 'The outcomes read failed.' : 'Reading the outcomes.'}
+        line2=${out.data && !emptyPeriod ? `Main went red ${fmtNum(s.mainRed)} ${s.mainRed === 1 ? 'time' : 'times'}.` : ''}/>
       <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
         <span style="font-size:11px;color:var(--faint)">
           did the work hold? Merges that were reverted or reopened, what they cost,
@@ -310,14 +365,25 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
         </span>
       </div>
 
-      <div class="stats stats--6">
-        <${Stat} label=${`MERGED · ${days}D`} value=${out.data ? s.merged : '…'}/>
+      ${period ? top : null}
+      ${short.length ? html`
+        <div class="banner banner--warn">
+          <span>The tables below show the newest rows only: ${short.map(([k, v]) => `${k} ${fmtNum(v.shown)} of ${fmtNum(v.total)}`).join(' · ')}.
+            The PERIOD tiles count every row; a shorter period or a CSV holds the rest.</span>
+        </div>` : null}
+      ${period ? html`<${PeriodBlock} title="OUTCOMES" state=${pstate} tiles=${tiles} path="/outcomes" period=${period}
+        chart="findings recorded per bucket (reverted, reopened, main went red)"
+        body=${(d) => html`<div class="section__note" style="margin:8px 0 4px">API-equivalent burn per bucket</div>
+          <${PeriodChart} series=${d.burnSeries || []} bucket=${seriesBucket(period, nowMs)} format=${fmtUsd}/>`}/>` : null}
+
+      ${emptyPeriod ? null : html`<div class="stats stats--6">
+        <${Stat} label=${period ? 'MERGED · PERIOD' : `MERGED · ${days}D`} value=${out.data ? s.merged : '…'}/>
         <${Stat} label="DID NOT HOLD" value=${out.data ? s.bad : '…'} tone=${s.bad ? 'warn' : null}/>
         <${Stat} label="REVERT/REOPEN RATE" value=${out.data ? pct(s.rate) : '…'} tone=${s.rate !== null && s.rate >= RATE_WARN ? 'warn' : null}/>
         <${Stat} label="MAIN WENT RED" value=${out.data ? s.mainRed : '…'}/>
         <${Stat} label="COST PER PR" value=${out.data ? html`<${UsdCell} value=${s.costPerPr} basis="api"/>` : '…'}/>
         <${Stat} label="REPOS PARKED" value=${out.data ? s.tightened : '…'} tone=${s.tightened ? 'warn' : null}/>
-      </div>
+      </div>`}
       <${Legend} items=${OUTCOMES_LEGEND}/>
 
       ${out.data && out.data.degraded && out.data.degraded.length ? html`
@@ -326,10 +392,10 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
             The tables below are missing whatever that read carries — they are not empty because nothing happened.</span>
         </div>` : null}
 
-      <${Section} title="WINDOW" note="the view window, in the URL, so a filtered view is a link you can send">
-        <div class="tabs" style="margin-bottom:8px">
+      <${Section} title=${period ? 'REPO' : 'WINDOW'} note="the view window, in the URL, so a filtered view is a link you can send">
+        ${period ? null : html`<div class="tabs" style="margin-bottom:8px">
           ${WINDOWS.map((d) => chip(`LAST ${d}D`, days === d, () => setFilter('days', d === DEFAULT_DAYS ? null : String(d))))}
-        </div>
+        </div>`}
         <div class="tabs">
           ${chip('ALL REPOS', !repo, () => setFilter('repo', null))}
           ${allRepoRows.map((r) => chip(r.repo, repo === r.repo, () => setFilter('repo', r.repo)))}
@@ -350,8 +416,8 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
                 note="bin/review-tighten.sh writes a row per repo every run (hub, daily 05:45Z). Nothing here means it has not run since this shipped, or it found no merged-PR ledger to measure against — it never guesses a rate."/>`}/>`}
       <//>
 
-      <${Section} title="PER REPO"
-        note=${out.data ? `${fmtNum(repoRows.length)} repo${repoRows.length === 1 ? '' : 's'} landed something in the last ${days} days` : 'loading'}>
+      <${Section} title="PER REPO" right=${csvLink('merges')}
+        note=${out.data ? `${fmtNum(repoRows.length)} repo${repoRows.length === 1 ? '' : 's'} landed something ${windowText}` : 'loading'}>
         ${loading
           ? html`<${Skeleton} rows=${5} height=${20}/>`
           : failed
@@ -361,10 +427,10 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
                 rowClass=${(r) => (r.tightened ? 'row--warn' : '')}
                 defaultSort="rate" defaultDir="desc"
                 empty=${html`<${Empty} title="NOTHING MERGED IN THIS WINDOW"
-                  note=${`No PR in the harness-jobs merge ledger landed in the last ${days} days${repo ? ` for ${repo}` : ''}. A wider window may show more.`}/>`}/>`}
+                  note=${`No PR in the harness-jobs merge ledger landed ${windowText}${repo ? ` for ${repo}` : ''}. A wider window may show more.`}/>`}/>`}
       <//>
 
-      <${Section} title="WEEKLY BURN"
+      <${Section} title="WEEKLY BURN" right=${csvLink('burn_days')}
         note="the orchestrator's API-equivalent burn, bucketed by UTC week — a partial week says so rather than reading as a cheap one">
         ${loading
           ? html`<${Skeleton} rows=${4} height=${20}/>`
@@ -375,7 +441,7 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
                 note="bin/orchestrator-burn.sh pushes one row per UTC day to the metrics ledger. An empty table means none have landed."/>`}/>`}
       <//>
 
-      <${Section} title="WHAT CAME BACK"
+      <${Section} title="WHAT CAME BACK" right=${csvLink('outcomes')}
         note=${out.data ? `${fmtNum(findings.length)} finding${findings.length === 1 ? '' : 's'} on record · every row opens its PR` : 'loading'}>
         ${loading
           ? html`<${Skeleton} rows=${4} height=${20}/>`
@@ -387,8 +453,8 @@ export function OutcomesView({ out, repo, days, setFilter, nowMs = Date.now() })
                 note="bin/outcome-metrics.sh has recorded no revert, reopen or red main for these merges. It runs Mondays 05:20Z and rechecks recent merges for a week, so the newest landings may simply not have been asked about yet."/>`}/>`}
       <//>
 
-      <${Section} title="WHAT THE LANDINGS COST"
-        note=${out.data ? `priced merges in the last ${days} days, dearest first` : 'loading'}>
+      <${Section} title="WHAT THE LANDINGS COST" right=${csvLink('pr_costs')}
+        note=${out.data ? `priced merges ${windowText}, dearest first` : 'loading'}>
         ${loading
           ? html`<${Skeleton} rows=${5} height=${20}/>`
           : html`<${SortableTable} columns=${costColumns} rows=${costs}

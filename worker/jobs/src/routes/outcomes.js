@@ -10,6 +10,8 @@ import { json } from "../lib/http.js";
 import {
   intOrNull, str, ensureColumns,
 } from "../lib/core.js";
+import { readRangeRequest } from "../lib/ci-util-range.js";
+import { rangedRead, OUTCOMES_SPEC } from "../lib/outcomes-period.js";
 
 export const routes = [
   [
@@ -50,6 +52,12 @@ export const routes = [
     "GET", "/api/metrics/outcomes",
     async ({ env, url, t }) => {
       const lim = Math.min(Math.max(Number(url.searchParams.get("limit")) || 200, 1), 1000);
+      // BH-9306: with ?from= (or ?to=) the findings created in [from, to),
+      // with totals, oldest, compare, series and format=csv
+      // (lib/outcomes-period.js). Without them, the old statement below.
+      const rr = await readRangeRequest(env, url, t);
+      if (rr.err) return json(400, { error: rr.err });
+      if (rr.range) return rangedRead(env, t, rr, OUTCOMES_SPEC, {}, lim);
       // sql-ident-ok: lim is a Number clamped to 1..1000
       const rows = await env.DB.prepare(
         `SELECT * FROM outcome_metrics ORDER BY created_at DESC LIMIT ${lim}`

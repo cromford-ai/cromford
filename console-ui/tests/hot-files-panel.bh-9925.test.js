@@ -149,7 +149,7 @@ test('P1: rows show the name and "32 of 103 (31%)"; the function row is plain te
 test('P2: every header sorts; SHARE OF PRS is desc by default, a click ascends, a second descends', async () => {
   const { root } = await mountPanel(() => ({ body: body({ hot_files: THREE, total: 3 }) }));
   const heads = () => byTag(root, 'th');
-  assert.deepEqual(heads().map((t) => t.textContent.replace(/[↑↓]/g, '').trim()), ['KIND', 'NAME', 'SHARE OF PRS', 'PRS', 'DAYS ON LIST']);
+  assert.deepEqual(heads().map((t) => t.textContent.replace(/[↑↓]/g, '').trim()), ['KIND', 'NAME', 'SHARE OF PRS', 'PRS', 'DAYS ON LIST', 'TICKET']);
   assert.ok(heads().every((t) => byTag(t, 'button').length === 1), 'every header sorts');
   assert.ok(all(root).some((n) => n.attrs && /\btablewrap\b/.test(n.attrs.class || '')), 'the table scrolls inside its own wrapper');
   assert.equal(heads()[2].attrs['aria-sort'], 'descending');

@@ -8,8 +8,11 @@
 #
 # Source: the `posthog` block of catalog/signal-sources.d/<project>.json
 # (bin/lib/signal-source.sh): host, project id, the env NAME of the key, and an
-# optional filter added to the canned reports. The key comes from the
-# environment, else it is parsed from env/<project>.env.
+# optional filter added to the canned reports. Store first (BH-9840): the D1
+# signal-key store (bin/lib/signal-keys.sh) is read before the env value; a
+# store answer gives the host, project id and key together, and the filter
+# stays the registry's. A missing or refused store answer falls back to the
+# key from the environment, else parsed from env/<project>.env.
 #
 # Same contract as sentry-lookup.sh: a missing source, a missing key, a refused
 # query and any API failure print ONE line and exit 0. Bad usage exits 2.
@@ -41,7 +44,9 @@
 #                 p75 LCP, CLS and INP by route ($pathname)
 #
 # Knobs: catalog/lanes.d/_lib.posthog-lookup.json (settings rows
-# lib.posthog-lookup.<env lowercased>), applied with lib_env_apply posthog-lookup.
+# lib.posthog-lookup.<env lowercased>), applied with lib_env_apply posthog-lookup;
+# the store read timeout in catalog/lanes.d/_lib.signal-keys.json, applied with
+# lib_env_apply signal-keys.
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 SELF="$(cd "$(dirname "$0")" && pwd)"
@@ -66,7 +71,7 @@ fi
 . "$SELF/lib/watchdog-url.sh" || { echo "(posthog lookup unavailable — bin/lib/watchdog-url.sh missing)"; exit 0; }
 # shellcheck disable=SC1091
 . "$H/bin/lib/lane-gate.sh" 2>/dev/null || . "$SELF/lib/lane-gate.sh" 2>/dev/null || true
-{ command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply posthog-lookup; } >/dev/null 2>&1 || true
+{ command -v lib_env_apply >/dev/null 2>&1 && { lib_env_apply posthog-lookup; lib_env_apply signal-keys; }; } >/dev/null 2>&1 || true
 
 # _pl_int <value> <default> <min> <max>: out of range is the default, never a clamp.
 _pl_int() {
