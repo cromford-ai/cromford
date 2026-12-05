@@ -1,0 +1,20 @@
+[
+    {
+        "id": "stage-rules-ab",
+        "script": "bin/stage-rules-ab.sh",
+        "marker": "\"$HARNESS/bin/agent-call.sh\" review \"$lab\" \"$m\"",
+        "kind": "agent-call",
+        "lane": "stage-rules-ab",
+        "stage": "plan|review",
+        "project": "cromford-ab-full|cromford-ab-stage",
+        "runners": [
+            "the agent-call ladder for stages plan and review (AGENT_CALL_TOOLS=Read,Grep,Glob)"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "state/stage-rules-ab/<fp>.json is read before each call, fp = sha256(arm|stage|model|sanitized prompt sha|checkout sha): ok, empty and arm-mismatch are terminal (no new call), failed is retried up to STAGE_RULES_AB_MAX_ATTEMPTS; the row is written running with attempts+1 BEFORE the call; the call guard gets AGENT_CALL_FP=<fp> under the agent-call stage (plan, review), so its per-fp ceiling binds; an rc 74-79 with a billed row in the call's own cost.csv is failed (attempt kept, cost summed), only an rc 74-79 with no billed row is refused; the ledger cost sum is checked against STAGE_RULES_AB_MAX_USD before each call; report-posted stops every call after the one post",
+        "deterministic_candidate": null,
+        "note": "BH-10909 (slice C2 of BH-9048): 4 calls per replayed build (plan and review, full and stage arms), 20 builds by default, one time. The two project labels exist only for this replay: the stage label has the seed row rules.stage_render.cromford-ab-stage.enabled = 1. Cost is read from each call's own builds/<fp>/cost.csv."
+    }
+]

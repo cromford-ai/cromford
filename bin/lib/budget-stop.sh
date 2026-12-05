@@ -33,6 +33,19 @@
 # Rows are read from the settings cache (state/settings-cache.json, filled by
 # lane-gate's _lg_settings_refresh), exactly as wave 1 reads them.
 #
+# SPLIT FLOOR (BH-11381). A split execute (bin/lib/execute-steps.sh) makes one
+# `execute` call per session, up to lib.execute-steps.execute_step_max_sessions.
+# So for stage `execute`, when the build dir holds execute-steps-all.txt and
+# max_calls resolved to a cap above 0, the cap is row + N: N sessions of the
+# split plus the row itself as the retry allowance. N is read from the newest
+# `=== execute steps attempt: sessions A..N` header; an unreadable header
+# reads as ${EXECUTE_STEP_MAX_SESSIONS:-8}, the documented fallback of that
+# row, and never trips a stop of its own. `off` stays unarmed, `0` stays a
+# refusal, and max_usd / max_tokens do not change. The verdict line then ends
+# ` max_calls_row=<row>`, and ` sessions_done=<d>/<N>` while the split has
+# sessions left. bin/budget-session-lint.sh reports a settings pair where the
+# row is under the session limit.
+#
 # COST CEILING (BH-9719). cost_ceiling.<p> is a second source for the
 # project-day cap: the spend brake of a project that pays with its own API key
 # (docs/COST.md "API key projects"). The effective cap is the LOWER of it and
@@ -293,11 +306,44 @@ bs_tokens() {
     END { printf "%.0f\n", n }' "$csv" 2>/dev/null || return 2
 }
 
+# _bs_split <dir> — the split of an execute stage in this build dir (BH-11381).
+# rc 1 = no execute-steps-all.txt (a whole build). rc 0 sets _BB_SPLIT_N (the
+# session count of the newest `=== execute steps attempt: sessions A..N`
+# header of bin/lib/execute-steps.sh es_run) and _BB_SPLIT_DONE (the highest
+# session of that N whose execute-steps.txt row is rc 0 and committed or
+# marker; else A-1). An unreadable header: N = ${EXECUTE_STEP_MAX_SESSIONS:-8}
+# (fallback of the row lib.execute-steps.execute_step_max_sessions), DONE = 0.
+_bs_split() {
+  local d="${1%/}" h a n done
+  _BB_SPLIT_N=""; _BB_SPLIT_DONE=""
+  [ -f "$d/execute-steps-all.txt" ] || return 1
+  h=$(grep -E '^=== execute steps attempt: sessions [0-9]+\.\.[0-9]+ of plan ' "$d/execute-steps-all.txt" 2>/dev/null | tail -1)
+  a=$(sed -nE 's/^=== execute steps attempt: sessions ([0-9]+)\.\.([0-9]+) .*/\1/p' <<<"$h")
+  n=$(sed -nE 's/^=== execute steps attempt: sessions ([0-9]+)\.\.([0-9]+) .*/\2/p' <<<"$h")
+  if [ -z "$n" ] || [ -z "$a" ] || [ "$n" -lt 1 ] 2>/dev/null; then
+    n="${EXECUTE_STEP_MAX_SESSIONS:-8}"
+    case "$n" in ''|*[!0-9]*) n=8 ;; esac
+    _BB_SPLIT_N=$((10#$n)); _BB_SPLIT_DONE=0
+    return 0
+  fi
+  n=$((10#$n)); a=$((10#$a))
+  done=$(awk -F'\t' -v N="$n" '
+    $2 == N && $5 == "0" && ($6 == "committed" || $6 == "marker") && $1 ~ /^[0-9]+$/ && $1 + 0 > m { m = $1 + 0 }
+    END { print m + 0 }' "$d/execute-steps.txt" 2>/dev/null) || done=0
+  case "$done" in ''|*[!0-9]*) done=0 ;; esac
+  [ "$done" -lt $((a - 1)) ] && done=$((a - 1))
+  _BB_SPLIT_N=$n; _BB_SPLIT_DONE=$done
+  return 0
+}
+
 # _bs_build_eval <stage> <dir> — the build-stage caps and totals into _BB_*.
 # rc 0 = something armed | 1 nothing armed | 2 unreadable (BS_REASON).
+# A split execute raises an armed max_calls above 0 to row + N (_BB_MC_ROW =
+# the row): the SPLIT FLOOR in the header.
 _bs_build_eval() {
   local stage="$1" b="$2" f rc tot
   _BB_MC=""; _BB_MU=""; _BB_MT=""; _BB_CALLS=0; _BB_USD=0.00; _BB_UNP=0; _BB_TOK=0
+  _BB_MC_ROW=""; _BB_SPLIT_N=""; _BB_SPLIT_DONE=""
   for f in max_calls max_usd max_tokens; do
     rc=0; bs_cap "$stage" "$f" >/dev/null || rc=$?
     case "$rc" in
@@ -307,6 +353,12 @@ _bs_build_eval() {
     esac
   done
   [ -z "$_BB_MC$_BB_MU$_BB_MT" ] && return 1
+  if [ "$stage" = execute ] && _bs_split "$b"; then
+    if [ -n "$_BB_MC" ] && [ "$_BB_MC" -gt 0 ] 2>/dev/null; then
+      _BB_MC_ROW="$_BB_MC"
+      _BB_MC=$((10#$_BB_MC_ROW + _BB_SPLIT_N))
+    fi
+  fi
   if tot=$(bs_total "$b/cost.csv" "$stage") && [ -n "$tot" ]; then
     read -r _BB_CALLS _BB_USD _BB_UNP <<<"$tot"
   else
@@ -319,10 +371,15 @@ _bs_build_eval() {
 }
 
 # _bs_line <stage> <reason> — the wave-1 verdict line, plus the token pair when
-# that axis is armed.
+# that axis is armed, then the split fields (BH-11381) at the END so field 2
+# (bs_trip's stage read) and every key=value reader keep working.
 _bs_line() {
   local l="budget_stop $1 $2 calls=$_BB_CALLS max_calls=${_BB_MC:--} usd=$_BB_USD max_usd=${_BB_MU:--} unpriced=$_BB_UNP"
   [ -n "${_BB_MT:-}" ] && l="$l tokens=$_BB_TOK max_tokens=$_BB_MT"
+  [ -n "${_BB_MC_ROW:-}" ] && [ -n "${_BB_MC:-}" ] && l="$l max_calls_row=$_BB_MC_ROW"
+  if [ -n "${_BB_SPLIT_N:-}" ] && [ "${_BB_SPLIT_DONE:-0}" -lt "$_BB_SPLIT_N" ] 2>/dev/null; then
+    l="$l sessions_done=$_BB_SPLIT_DONE/$_BB_SPLIT_N"
+  fi
   printf '%s' "$l"
 }
 

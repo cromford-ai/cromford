@@ -1,0 +1,6 @@
+{
+  "project": "project-5",
+  "path": "prisma/schema/misc.prisma",
+  "models": 173,
+  "note": "The schema is already 23 files with 173 models, but misc.prisma holds 86 of them. A split schema has no misc file: move those 86 models into the area files they belong to, and delete misc.prisma."
+}

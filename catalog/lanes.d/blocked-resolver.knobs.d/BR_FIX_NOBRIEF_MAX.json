@@ -1,0 +1,11 @@
+{
+  "env": "BR_FIX_NOBRIEF_MAX",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 5,
+  "unit": "rounds",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11380-nobrief-bound.sh",
+  "note": "Fix rounds per PR head once a round on that head found nothing to brief (the box's fix-round-blocked attempt). At this many br_fix_remote queues no round on the head: the park is PARKED with one NEEDS_HUMAN alert and one event, and a push re-opens it. 0 = off: a nothing-to-brief park is re-queued every tick, as before."
+}

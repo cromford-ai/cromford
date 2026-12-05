@@ -22,6 +22,7 @@ lesson-propose	schedule	daily; a backstop ring equals the cron, so a gate saves 
 prompt-eval	schedule	weekly; a backstop ring equals the cron, so a gate saves nothing
 lesson-classify	schedule	hourly; a backstop ring equals the cron, so a gate saves nothing
 review-autopilot	schedule	hourly; a backstop ring equals the cron, so a gate saves nothing
+stage-rules-ab	schedule	a one-time A/B replay on small (BH-10909): it posts its report on #9048 one time, and after that every tick exits with 0 calls; the ledger dedups every call, so a wake has nothing to add
 lead-review	box	box-scoped on many boxes; one fleet ring is taken by one box, so a ring cannot wake every box
 preplan-tick	box	box-scoped on many boxes; one fleet ring is taken by one box, so a ring cannot wake every box
 box-chat	on-demand	no cron line

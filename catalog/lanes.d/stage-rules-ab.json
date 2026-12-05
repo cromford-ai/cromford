@@ -1,0 +1,130 @@
+{
+  "id": "stage-rules-ab",
+  "name": "Stage-rules A/B replay (BH-10909)",
+  "scope": "box",
+  "script": "bin/stage-rules-ab.sh",
+  "cadence": "17 * * * *",
+  "boxes": [
+    "small"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-stage-rules-ab",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "STAGE_RULES_AB_N",
+      "type": "int",
+      "default": 20,
+      "min": 1,
+      "max": 100,
+      "unit": "builds",
+      "zero_means": null,
+      "note": "Recorded cromford builds the A/B replays (plan + review, two arms each: 4 calls a build). BH-9048 asks for 20. Fewer usable builds on the box = INCOMPLETE, no call, one ALERTS line."
+    },
+    {
+      "env": "STAGE_RULES_AB_MAX_USD",
+      "type": "float",
+      "default": 60,
+      "min": 0,
+      "max": 1000,
+      "unit": "usd",
+      "zero_means": "off",
+      "note": "Dollars the whole replay may spend, summed from its own ledger (each call's own cost.csv). At or over it no call is made, the decision is INCOMPLETE and one ALERTS line names this row. 0 makes no call at all."
+    },
+    {
+      "env": "STAGE_RULES_AB_MIN_AGREE",
+      "type": "int",
+      "default": 90,
+      "min": 0,
+      "max": 100,
+      "unit": "percent",
+      "zero_means": null,
+      "note": "KEEP needs review verdict agreement at or over this percent (BH-9048: 90) and no always-BLOCK class that the full arm found and the stage arm missed."
+    },
+    {
+      "env": "STAGE_RULES_AB_MAX_ATTEMPTS",
+      "type": "int",
+      "default": 2,
+      "min": 1,
+      "max": 5,
+      "unit": "attempts",
+      "zero_means": null,
+      "note": "Billed attempts per call fingerprint. A failed call (rc not 0 and not 74-79) is retried until this count; a refused call (rc 74-79 with no billed row in its own cost.csv) does not count. An rc 74-79 after a rung that billed is a failed attempt."
+    },
+    {
+      "env": "STAGE_RULES_AB_CALL_TIMEOUT_S",
+      "type": "int",
+      "default": 1800,
+      "min": 60,
+      "max": 7200,
+      "unit": "seconds",
+      "zero_means": null,
+      "note": "The timeout handed to bin/agent-call.sh for each replayed plan or review call."
+    },
+    {
+      "env": "STAGE_RULES_AB_FETCH_TIMEOUT_S",
+      "type": "int",
+      "default": 120,
+      "min": 5,
+      "max": 1800,
+      "unit": "seconds",
+      "zero_means": null,
+      "note": "Bound on the one git fetch of the cromford checkout before the sample is chosen, so a hung fetch cannot hold the lane lock."
+    },
+    {
+      "env": "STAGE_RULES_AB_REPORT_ISSUE",
+      "type": "int",
+      "default": 9048,
+      "min": 1,
+      "max": 10000000,
+      "unit": null,
+      "zero_means": null,
+      "note": "The example-org/cromford issue that gets the report, one time, on KEEP or DROP (BH-10909: #9048)."
+    },
+    {
+      "env": "LLM_LANE_ENABLED",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": null,
+      "zero_means": "off",
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "0 makes this lane call no model at all. bin/lib/llm-gate.sh refuses BEFORE the vendor call (rc 74), and the replay records the row as refused (nothing billed)."
+    },
+    {
+      "env": "LLM_RUNNER_ALLOWED",
+      "type": "string",
+      "default": "",
+      "min": null,
+      "max": null,
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "Comma/space list of the ONLY ladder rungs this lane may reach. Empty is every rung."
+    },
+    {
+      "env": "LLM_USD_CAP_DAY",
+      "type": "float",
+      "default": 0,
+      "min": 0,
+      "max": 10000,
+      "unit": "usd",
+      "zero_means": "unlimited",
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "Dollars this lane may spend in the current UTC day, summed from D1 cost_rows. The registry default is 0 like every agent-call lane (the bh-2533 ratchet); the live cap is the seeded settings row lane.stage-rules-ab.llm_usd_cap_day = 60, the same as STAGE_RULES_AB_MAX_USD: a second cap that the llm-gate checks before each call, apart from the replay's own ledger sum."
+    }
+  ],
+  "stats": {
+    "cost_stage": [
+      "plan",
+      "review"
+    ],
+    "cost_project_filter": "cromford-ab-stage",
+    "lanes_row": false,
+    "log": "logs/stage-rules-ab.log"
+  }
+}

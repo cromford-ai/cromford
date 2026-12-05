@@ -1,0 +1,6 @@
+{
+  "project": "project-1",
+  "path": "prisma/schema.prisma",
+  "models": 254,
+  "note": "All 254 models are in one schema file today."
+}

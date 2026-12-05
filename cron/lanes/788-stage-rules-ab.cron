@@ -1,0 +1,11 @@
+# ── STAGE-RULES A/B REPLAY (BH-10909, slice C2 of BH-9048) ──────────────────
+# Hourly at :17 on small only. bin/stage-rules-ab.sh replays the 20 newest
+# recorded cromford builds (plan + review) with the full rules and with
+# the stage rules, on the same model per stage, decides KEEP or DROP and posts
+# the numbers on #9048 ONE time. After the post every tick exits with 0 calls.
+# A held lock (locks/stage-rules-ab.lock) exits 0 at once. Budget: the knob row
+# lane.stage-rules-ab.stage_rules_ab_max_usd (60). docs/STAGE-RULES-AB.md.
+# Wake map: exempt through its row in catalog/lane-wakes.d/_exempt.tsv (class
+# schedule): a one-time replay that stops itself after the one post.
+# Off: flags/lane-off-stage-rules-ab (bin/harness-ctl.sh off stage-rules-ab).
+17 * * * * /root/harness/bin/stage-rules-ab.sh >> /root/harness/logs/stage-rules-ab.log 2>&1

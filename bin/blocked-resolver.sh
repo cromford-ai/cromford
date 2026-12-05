@@ -5024,7 +5024,7 @@ br_xpr_wait_line() {
 br_fix_remote() {
   local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6" ck="$7" hot="${8:-0}"
   local box out rc=0 id st what rung; br_hop_labels
-  command -v brnn_gate >/dev/null 2>&1 && brnn_gate "$p" "$ck" "$rkey" "$reason" "$url" && return 0   # parked after nothing-new rounds on this head (bh-10248-nothing-new-park)
+  command -v brnn_gate >/dev/null 2>&1 && brnn_gate "$p" "$ck" "$rkey" "$reason" "$url" && return 0 || command -v brnb_gate >/dev/null 2>&1 && brnb_gate "$p" "$ck" "$rkey" "$reason" "$url" && return 0   # parked after nothing-new rounds (bh-10248-nothing-new-park), or no round on a nothing-to-brief or green-eject head (bh-11380-nobrief-bound)
   box=$("$H/bin/box-for.sh" "$p" 2>/dev/null)
   if [ -z "$box" ] || is_hub_box "$box"; then
     br_setup_blocked "$p" "$ck" "$rkey" "$reason" "$url" "no non-hub box owns $p in fleet.conf (box-for.sh answered '${box:--}') — the hub runs no agent build work" fix-round "$p owned by a non-hub box in fleet.conf that runs bin/fix-round-claim.sh and a bin/ with blocked-resolver.sh --fix-here"
@@ -5052,7 +5052,7 @@ br_fix_remote() {
     say "$p/$rkey [$reason]: a fix round is already in flight on $box (row $id, $st) — not queued again"
     return 0
   fi
-  br_event resolver_rung "$p" "$ck" "$reason" "$rung queued for $box"
+  br_event resolver_rung "$p" "$ck" "$reason" "$rung queued for $box" && command -v brnb_note >/dev/null 2>&1 && brnb_note "$p" "$ck" "$rkey" "$reason" "$url" "$rung"   # one alert at N queues with no new attempt (bh-11380-nobrief-bound)
   say "$p/$rkey [$reason]: $what queued for $box as row $id — its bin/fix-round-claim.sh runs it, and a later tick adopts the result"
   return 0
 }

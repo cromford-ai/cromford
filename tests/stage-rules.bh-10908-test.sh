@@ -7,7 +7,8 @@
 #   R15     cache dir cannot be made -> full cache-write-failed, no .tmp left
 #   R16     cache hit runs no renderer; a topic edit renders again, 1 file left
 #   K1      fresh schema.sql seeds rules.stage_render.stages = `plan review`,
-#           no .enabled row; the code fallback equals the seed
+#           no project .enabled row (the one .enabled row is the A/B replay's
+#           stage-arm label, BH-10909); the code fallback equals the seed
 #   A1      driven, knob off: the append is the iron laws only, no exclude,
 #           no $OUT.rules
 #   A2      driven, knob on, plan: the stage text first on the ONE append, then
@@ -150,8 +151,15 @@ db = sqlite3.connect(":memory:"); db.executescript(open(sys.argv[1]).read())
 r = db.execute(sys.argv[2]).fetchone(); print("" if r is None else r[0])' "$DIR/worker/jobs/schema.sql" "$1" 2>/dev/null; }
 seed=$(q "SELECT value FROM settings WHERE key='rules.stage_render.stages'")
 eq "K1 seed of rules.stage_render.stages" "$seed" "plan review"
-n=$(q "SELECT count(*) FROM settings WHERE key LIKE 'rules.stage_render.%.enabled'")
-eq "K1 no enabled row is seeded" "$n" 0
+# BH-10909: the one seeded .enabled row is the stage arm of the A/B replay
+# (bin/stage-rules-ab.sh), a project label no fleet.conf project uses. No real
+# project gets a seeded row: every other .enabled row is still refused.
+n=$(q "SELECT count(*) FROM settings WHERE key LIKE 'rules.stage_render.%.enabled' AND key <> 'rules.stage_render.cromford-ab-stage.enabled'")
+eq "K1 no project enabled row is seeded" "$n" 0
+ab=$(q "SELECT value FROM settings WHERE key='rules.stage_render.cromford-ab-stage.enabled'")
+eq "K1 the A/B stage-arm row (BH-10909) is exactly 1" "$ab" 1
+grep -qx 'cromford-ab-stage' <<<"$(awk '!/^[[:space:]]*#/ && NF {print $1}' "$DIR/fleet.conf")" \
+  && bad "K1 cromford-ab-stage is a fleet.conf project, so its seeded row turns a real project on"
 fb=$( . "$DIR/bin/lib/stage-rules.sh" && printf '%s' "$SR_STAGES_FALLBACK" )
 eq "K1 the code fallback equals the seed" "$fb" "$seed"
 

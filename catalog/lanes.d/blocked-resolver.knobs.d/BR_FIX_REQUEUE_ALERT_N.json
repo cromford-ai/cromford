@@ -1,0 +1,11 @@
+{
+  "env": "BR_FIX_REQUEUE_ALERT_N",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 20,
+  "unit": "queues",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11380-nobrief-bound.sh",
+  "note": "Queues of the same rung on one PR head with no new attempt on the hub record before one warn alert per park and head (.requeue on the record). 0 = off: no requeue alert."
+}
