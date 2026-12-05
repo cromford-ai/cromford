@@ -421,7 +421,8 @@ test('SR1-SR4 each seam reads its path through api.periodGet and returns {totals
     assert.ok(Array.isArray(out.columns) && out.columns.length > 2, name);
     for (const c of out.columns) assert.ok(c in out.topRows[0], `${name}: column ${c} is on the row`);
   }
-  for (const other of ['costs', 'outcomes', 'dora', 'ci', 'utilization']) assert.equal(REPORTS[other], null, other);
+  // ci and utilization are BH-9120.3's seams (BH-9307), pinned in console-ui/tests/ci-util-period.bh-9120-3.test.js S1.
+  for (const other of ['costs', 'outcomes', 'dora']) assert.equal(REPORTS[other], null, other);
 });
 
 // ------------------------------------------------------------------ DOM bits

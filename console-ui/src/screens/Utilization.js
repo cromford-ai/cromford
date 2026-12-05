@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { html, Link } from '../router.js';
+import { html, Link, useSearchParam } from '../router.js';
 import { PageHeadline } from '../ui/line.js';
 import { api } from '../api.js';
 import { useApi } from '../lib/hooks.js';
@@ -9,6 +9,11 @@ import { Section, Skeleton, Empty, ErrorBox } from '../ui/primitives.js';
 import { agoFromMinutes, fmtNum } from '../lib/format.js';
 import { fleetProjects } from '../lib/kanban.js';
 import { utilizationRows, cellText, pauseAge, verdictRank } from '../lib/utilization.js';
+import { csvHref } from '../lib/period.js';
+import { useLogPeriod, logPollMs, LogReportPanel } from '../lib/log-period.js';
+import { PeriodBlock, UTIL_TILES, rangedKeep, retentionNote, utilPeriodTable } from '../lib/ci-util-period.js';
+import { PeriodPicker } from '../ui/PeriodPicker.js';
+import { report as utilReport } from './period-report.d/utilization.js';
 
 // BH-4011 (BH-3988.3): is each project idle because nothing is ready, or
 // paused, or blocked? One row per fleet.conf project from the newest hourly
@@ -20,7 +25,32 @@ export function UtilizationScreen() {
   const projects = fleet && fleet.data ? fleetProjects(fleet.data.projects) : null;
   const [open, setOpen] = useState(null);
   return html`<${UtilizationView} util=${util} projects=${projects} open=${open}
-    onOpen=${(p) => setOpen(open === p ? null : p)}/>`;
+    onOpen=${(p) => setOpen(open === p ? null : p)}/>
+    <${UtilPeriodSection}/>`;
+}
+
+// BH-9307 (BH-9120.3): the PERIOD section under the live table. One ranged
+// read of GET /api/utilization (per-project hours by verdict, totals, the
+// previous period, idle hours per bucket, oldest). The table above stays the
+// newest snapshot, which is state "now", not a period.
+function UtilPeriodSection() {
+  const reportOpen = useSearchParam('report') === '1';
+  // useLogPeriod re-renders on from, to and bucket; the compare box needs this.
+  useSearchParam('compare');
+  const { period, knobs } = useLogPeriod();
+  const state = useApi(
+    () => (period ? api.periodGet('/api/coord/utilization', { ...period, keep: rangedKeep(period, Date.now()) }) : Promise.resolve(null)),
+    period ? [period.from, period.to, period.bucket, period.compare] : [null],
+    { intervalMs: period ? logPollMs(period, Date.now(), 60000) : 0 });
+  const oldest = state.data && state.data.oldest;
+  const keepNote = retentionNote(period, oldest, 'older hours were pruned by the UTIL retention window (UTIL_RETENTION_DAYS)');
+  return html`
+    <${PeriodPicker} period=${period} knobs=${knobs} oldest=${oldest} compare=${true}/>
+    ${keepNote ? note(keepNote) : null}
+    <${PeriodBlock} title="UTIL" state=${state} tiles=${UTIL_TILES} path="/utilization" period=${period}
+      chart="idle project-hours (starved, paused, blocked) per bucket"
+      csv=${period ? csvHref('/api/coord/utilization', { ...period, keep: {} }) : null} body=${utilPeriodTable}/>
+    ${reportOpen && period ? html`<${LogReportPanel} report=${utilReport} period=${period} knobs=${knobs}/>` : null}`;
 }
 
 const WARN = new Set(['starved', 'blocked', 'paused']);

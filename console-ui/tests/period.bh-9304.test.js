@@ -169,7 +169,8 @@ const SEAM_OWNER = {
 // BH-9308 (BH-9120.4) filled its four seams (jobs, lanes, history, commands):
 // each is now a {title, load} object whose file names its owner. The other
 // five stay null until their own tickets fill them.
-const FILLED = new Set(['jobs', 'lanes', 'history', 'commands']);
+// BH-9307 (BH-9120.3) filled ci and utilization the same way.
+const FILLED = new Set(['jobs', 'lanes', 'history', 'commands', 'ci', 'utilization']);
 
 test('SE1 REPORTS has exactly the 9 seams; the unfilled ones are null; each file names its owner', () => {
   assert.deepEqual(Object.keys(REPORTS).sort(), Object.keys(SEAM_OWNER).sort());

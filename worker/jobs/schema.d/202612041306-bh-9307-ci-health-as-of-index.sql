@@ -1,0 +1,14 @@
+-- BH-9307 (BH-9120.3): GET /api/ci-health with ?from=&to= reads
+-- `WHERE as_of >= ? AND as_of < ?` (page, totals, series) and
+-- `SELECT MIN(as_of)` (the picker's oldest). ci_health had no index with
+-- as_of as its leading column, so this one serves both. Additive only.
+-- Every other CI and UTIL range already has its time-column index:
+--   ci_batches(completed_at) idx_ci_batches_completed_at and
+--   (repo, completed_at) idx_ci_batches_repo_completed,
+--   queue_batch_minutes(closed_at) idx_queue_batch_minutes_closed_at,
+--   utilization_snapshots(hour) idx_util_hour and its primary key (project, hour).
+-- EXPLAIN QUERY PLAN at seeded volume (worker/jobs/test/ci-util-period.bh-9120-3.test.js E1,
+-- 2,000 ci_health rows, 30-day range):
+--   page:   SEARCH ci_health USING INDEX idx_ci_health_as_of (as_of>? AND as_of<?)
+--   oldest: SEARCH ci_health USING COVERING INDEX idx_ci_health_as_of
+CREATE INDEX IF NOT EXISTS idx_ci_health_as_of ON ci_health(as_of);

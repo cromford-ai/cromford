@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_MAIN_RED_WAIT_MAX",
+  "read_in": "bin/merge-conductor.d/bh-9694-prequeue-main-red.sh",
+  "type": "int",
+  "default": 12,
+  "min": 0,
+  "max": 1000,
+  "unit": "main tips",
+  "zero_means": "unlimited",
+  "note": "BH-9694: the cap of the pre-queue main-red wait (MC_PREQUEUE_MAIN_RED_WAIT), in distinct main tips one (PR, head) waited on (pqmrwait attempts marks). At the cap a new main tip moves the row to BLOCKED_HUMAN with the reason 'main-red wait cap <n> main tips reached', and one PREQUEUE_MAIN_RED_CAP line per (PR, head). 0 = unlimited (no cap). Not a whole number reads as 12. Per-project row: lane.merge-conductor.<project>.mc_prequeue_main_red_wait_max."
+}

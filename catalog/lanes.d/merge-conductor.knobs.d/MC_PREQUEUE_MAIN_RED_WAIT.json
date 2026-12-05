@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_MAIN_RED_WAIT",
+  "read_in": "bin/merge-conductor.d/bh-9694-prequeue-main-red.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-9694: 1 = a READY cromford PR whose pre-queue verdict is red only on suites that are red on the main tip too (BH-9919's evidence: state/selection-gate/baseline/<sha>/, prime.tsv) is not moved to BLOCKED_HUMAN. The row stays READY in a main-red wait (ready-why kind main-red), with no evidence comment, and each suite goes once per (repo, suite, main) to the main-red lane (bin/jobs-client.sh suite-quarantine-put, BH-9697). A new main tip asks the gate again: green enqueues, a red main does not share blocks as before. One PREQUEUE_MAIN_RED_WAIT line per (PR, head, main). 0 = off (every pre-queue red goes to BLOCKED_HUMAN). Not a whole number reads as 1. Rollback: the row to 0. Per-project row: lane.merge-conductor.<project>.mc_prequeue_main_red_wait."
+}

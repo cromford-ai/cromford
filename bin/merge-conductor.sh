@@ -2369,6 +2369,8 @@ pr_worker() {
           red)  PQ_WHY=""; [ -n "$PQ_PATH" ] && [ -r "$PQ_PATH.why" ] && PQ_WHY=$(head -n1 "$PQ_PATH.why")
                 PQ_RSN="the head merged onto current main fails them"
                 case "$PQ_WHY" in invariant:*) PQ_RSN="$PQ_WHY: $PQ_RSN" ;; esac
+                MC_PQMR_CAP=""; command -v mc_pq_main_red_wait >/dev/null 2>&1 && mc_pq_main_red_wait && { mc_ready_why "$KEY" "$HEAD" main-red "$MC_PQMR_WHY"; return 0; }
+                [ -n "${MC_PQMR_CAP:-}" ] && PQ_RSN="$PQ_RSN; $MC_PQMR_CAP"
                 mc_attempt_has "pqred $KEY $HEAD $PQ_MAIN" 2>/dev/null \
                   || { mc_attempt_put "pqred $KEY $HEAD $PQ_MAIN"
                        mc_log "$KEY PREQUEUE_RED on ${HEAD:0:8}: $PQ_SUITES fail merged onto main ${PQ_MAIN:0:12} — not enqueued, handed to bin/blocked-resolver.sh: $URL"

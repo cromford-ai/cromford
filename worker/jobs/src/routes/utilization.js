@@ -18,6 +18,9 @@
 
 import { json, d1Guarded } from "../lib/http.js";
 import { str } from "../lib/core.js";
+import { bucketExpr, csvResponse } from "../lib/period.js";
+import { fillSeries } from "../lib/log-query.js";
+import { readRangeRequest, previousRange, numbers } from "../lib/ci-util-range.js";
 
 const VERDICTS = ["starved", "paused", "blocked", "saturated", "busy", "unknown"];
 const HOUR_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/;
@@ -41,6 +44,64 @@ function rowOut(r) {
 // The hour pattern for the cutoff: rows whose hour sorts before it are pruned.
 function cutoffHour(t, days) {
   return new Date(Date.parse(t) - days * DAY_MS).toISOString().replace(/:\d\d:\d\d\.\d{3}Z$/, ":00:00Z");
+}
+
+// ── GET /api/utilization with a range (BH-9307, BH-9120.3) ───────────────
+// One row per project over the snapshots whose hour is in [from, to): hours
+// counted and hours per verdict, optional project. Next to the old forms: the
+// no-param newest-per-project form and the BH-4012 project+since history form
+// do not change, and `since` with from/to is a 400. Every statement is fixed
+// text joined with `+`; values are `?` binds. Indexes: idx_util_hour, and the
+// primary key (project, hour) with a project filter. `oldest` is MIN(hour):
+// what the per-PUT prune (retention_days) left.
+const UT_SUMS = "COALESCE(SUM(verdict='starved'),0) AS starved, COALESCE(SUM(verdict='paused'),0) AS paused, " +
+  "COALESCE(SUM(verdict='blocked'),0) AS blocked, COALESCE(SUM(verdict='saturated'),0) AS saturated, " +
+  "COALESCE(SUM(verdict='busy'),0) AS busy, COALESCE(SUM(verdict='unknown'),0) AS unknown FROM utilization_snapshots";
+const UT_ROWS = "SELECT project, COUNT(*) AS hours, " + UT_SUMS;
+const UT_TOTALS = "SELECT COUNT(*) AS total, " + UT_SUMS;
+const UT_RANGE = " WHERE hour >= ? AND hour < ?";
+const UT_PROJECT = " AND project = ?";
+const UT_GROUP = " GROUP BY project ORDER BY project";
+const UT_OLDEST = "SELECT MIN(hour) AS oldest FROM utilization_snapshots";
+const UT_IDLE = "COALESCE(SUM(verdict IN ('starved','paused','blocked')),0)";
+const UT_ROW_COLUMNS = ["project", "hours", ...VERDICTS];
+const UT_TOTAL_KEYS = ["total", ...VERDICTS];
+
+async function utilizationRange(env, t, rr, project) {
+  const { range, knobs } = rr;
+  const where = UT_RANGE + (project ? UT_PROJECT : "");
+  const binds = (r) => (project ? [r.from, r.to, project] : [r.from, r.to]);
+  const rowsOut = (res) => (res.results || []).map((r) => ({ project: r.project, ...numbers(r, UT_ROW_COLUMNS.slice(1)) }));
+  if (rr.format === "csv") {
+    // sql-ident-ok: UT_ROWS, where and UT_GROUP are module-const SQL fragments with ? binds
+    const res = await env.DB.prepare(UT_ROWS + where + UT_GROUP).bind(...binds(range)).all();
+    return csvResponse(UT_ROW_COLUMNS, rowsOut(res), { cap: knobs.csv_row_cap, filename: "utilization-" + range.from + ".csv" });
+  }
+  // sql-ident-ok: UT_ROWS, where and UT_GROUP are module-const SQL fragments with ? binds
+  const reads = [env.DB.prepare(UT_ROWS + where + UT_GROUP).bind(...binds(range)).all()];
+  // sql-ident-ok: UT_TOTALS and where are module-const SQL fragments with ? binds
+  reads.push(env.DB.prepare(UT_TOTALS + where).bind(...binds(range)).first());
+  reads.push(env.DB.prepare(UT_OLDEST).first());
+  if (rr.compare) {
+    // sql-ident-ok: UT_TOTALS and where are module-const SQL fragments with ? binds
+    reads.push(env.DB.prepare(UT_TOTALS + where).bind(...binds(previousRange(range))).first());
+  }
+  if (rr.series) {
+    // sql-ident-ok: bucketExpr is one of 3 fixed fragments over the literal column hour; the rest are module-const
+    reads.push(env.DB.prepare("SELECT " + bucketExpr(rr.series.series, "hour") + " AS bucket, " + UT_IDLE + " AS n FROM utilization_snapshots" + where + " GROUP BY bucket")
+      .bind(...binds(range)).all());
+  }
+  const res = await Promise.all(reads);
+  let i = 3;
+  return json(200, {
+    rows: rowsOut(res[0]),
+    as_of: t,
+    range,
+    totals: numbers(res[1], UT_TOTAL_KEYS),
+    oldest: (res[2] && res[2].oldest) || null,
+    previous: rr.compare ? numbers(res[i++], UT_TOTAL_KEYS) : null,
+    series: rr.series ? fillSeries(rr.series.buckets, res[i++].results) : null,
+  });
 }
 
 export const routes = [
@@ -93,6 +154,13 @@ export const routes = [
     "GET", "/api/utilization",
     async ({ env, url, t }) => {
       const qs = url.searchParams;
+      const rr = await readRangeRequest(env, url, t);
+      if (rr.err) return json(400, { error: rr.err });
+      if (rr.range) {
+        if (qs.has("since")) return json(400, { error: "since and from/to exclude each other" });
+        const project = (str(qs.get("project"), 128) || "").trim();
+        return d1Guarded("utilization_snapshots", () => utilizationRange(env, t, rr, project));
+      }
       if (qs.has("project") || qs.has("since")) {
         const project = (str(qs.get("project"), 128) || "").trim();
         const sinceRaw = qs.get("since") || "";

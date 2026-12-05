@@ -18,21 +18,40 @@ import {
   batchRows, cutoverIso, medianBatchMinutes, medianLine, BATCH_WINDOW_DAYS, BATCHES_LIMIT
 } from '../lib/ci-batches.js';
 import { queueWasteRows, queueWasteTiles, draftLinks, QUEUE_WASTE_DAYS, QUEUE_WASTE_ROW_CAP } from '../lib/queue-waste.js';
+import { csvHref } from '../lib/period.js';
+import { useLogPeriod, logPollMs, LogReportPanel } from '../lib/log-period.js';
+import { PeriodBlock, CI_TILES, rangedKeep, retentionNote } from '../lib/ci-util-period.js';
+import { PeriodPicker } from '../ui/PeriodPicker.js';
+import { report as ciReport } from './period-report.d/ci.js';
 
 // BH-2634: CI minutes, runners and flakes per repo, and the audited flaky-test
 // quarantine. The screen owns the reads and the toggle; the view is a pure
 // function of props so the tests render it server-side (the CostBreaker split).
+//
+// BH-9307 (BH-9120.3): CI HEALTH, QUEUE WASTE and MERGE-QUEUE BATCHES read one
+// period (the URL's, else the mc.period.default_preset knob) through
+// api.periodGet; the PERIOD block shows its totals, deltas, chart, CSV and the
+// Period report. A range that ended does not poll. Flakes, quarantine,
+// main-red reverts and suite reuse keep their own reads and windows.
 export function CiHealthScreen() {
   const repo = useSearchParam('repo');
+  const reportOpen = useSearchParam('report') === '1';
   const since = () => sinceDay(Date.now(), FLAKE_WINDOW_DAYS);
   const poll = { intervalMs: 60000 };
-  const health = useApi(() => api.ciHealth(), [], poll);
+  // useLogPeriod re-renders on from, to and bucket; the compare box needs this.
+  useSearchParam('compare');
+  const { period, knobs } = useLogPeriod();
+  const pkey = period ? [period.from, period.to, period.bucket, period.compare] : [null];
+  const rangedPoll = { intervalMs: period ? logPollMs(period, Date.now(), poll.intervalMs) : 0 };
+  // No period yet (the knob read is in flight): no read, the sections show their skeleton.
+  const ranged = (path, keep) => (period ? api.periodGet(path, { ...period, keep }) : Promise.resolve(null));
+  const health = useApi(() => ranged('/api/coord/ci-health', {}), pkey, rangedPoll);
   const flakes = useApi(() => api.flakes(null, since()), [], poll);
   const quarantine = useApi(() => api.flakeQuarantine(), [], poll);
   const repoFlakes = useApi(() => (repo ? api.flakes(repo, since()) : Promise.resolve(null)), [repo], poll);
   const repoQuarantine = useApi(() => (repo ? api.flakeQuarantine(repo) : Promise.resolve(null)), [repo], poll);
-  const batchesSince = sinceDay(Date.now(), BATCH_WINDOW_DAYS);
-  const batches = useApi(() => api.ciBatches(repo, sinceDay(Date.now(), BATCH_WINDOW_DAYS)), [repo], poll);
+  const batchKeep = { ...(repo ? { repo } : {}), limit: BATCHES_LIMIT };
+  const batches = useApi(() => ranged('/api/coord/ci-batches', rangedKeep(period, Date.now(), batchKeep)), [repo, ...pkey], rangedPoll);
   const reverts = useApi(() => api.mainRedAttrib(), [], poll);
   // The open test belongs to the repo it was opened on.
   const [opened, setOpened] = useState(null);
@@ -47,7 +66,7 @@ export function CiHealthScreen() {
   const reuseRuns = useApi(
     () => (reuseDay ? api.suiteReuseRuns(reuseDay.day, reuseDay.repo, reuseDay.class) : Promise.resolve(null)), [reuseDayKey], poll);
   const [dialog, confirm] = useConfirm();
-  const queueWaste = useApi(() => api.queueBatchMinutesDaily(QUEUE_WASTE_DAYS), [], poll);
+  const queueWaste = useApi(() => ranged('/api/coord/queue-batch-minutes/daily', {}), pkey, rangedPoll);
   const [openDay, setOpenDay] = useState(null);
   const [pending, setPending] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -62,8 +81,13 @@ export function CiHealthScreen() {
       html`<${QuarantineForm} repo=${r} row=${row} next=${next} value=${form} onBlocked=${setBlocked}/>`
   }), [confirm, quarantine.reload, repoQuarantine.reload, history.reload]);
 
+  const oldest = batches.data && batches.data.oldest;
+  const keepNote = retentionNote(period, oldest, 'older batches are past the ci_batches retention window');
+  const top = html`
+    <${PeriodPicker} period=${period} knobs=${knobs} oldest=${oldest} compare=${true}/>
+    ${keepNote ? note(keepNote) : null}`;
   return html`
-    <${CiHealthView} health=${health} flakes=${flakes} quarantine=${quarantine}
+    <${CiHealthView} health=${health} flakes=${flakes} quarantine=${quarantine} period=${period} top=${top}
       repo=${repo} repoFlakes=${repoFlakes} repoQuarantine=${repoQuarantine}
       open=${open} onOpen=${(test) => setOpened(open === test ? null : { repo, test })} history=${history}
       onToggle=${onToggle} pending=${pending} msg=${msg} reverts=${reverts}
@@ -71,7 +95,11 @@ export function CiHealthScreen() {
       onReuseDay=${(r) => { setReuseRun(null); setReuseDay(reuseDayKey === r.key ? null : { day: r.day, repo: r.repo, class: r.class }); }}
       onReuseRun=${(k) => setReuseRun(reuseRun === k ? null : k)}
       queueWaste=${queueWaste} openDay=${openDay} onOpenDay=${(d) => setOpenDay(openDay === d ? null : d)}/>
-    <${CiBatchesView} batches=${batches} sinceIso=${batchesSince}/>
+    <${PeriodBlock} title="CI" state=${batches} tiles=${CI_TILES} path="/ci" period=${period}
+      chart="billed CI minutes of merge-queue batches per bucket"
+      csv=${period ? csvHref('/api/coord/ci-batches', { ...period, keep: repo ? { repo } : {} }) : null}/>
+    ${reportOpen && period ? html`<${LogReportPanel} report=${ciReport} period=${period} knobs=${knobs}/>` : null}
+    <${CiBatchesView} batches=${batches} sinceIso=${period ? period.from : null} period=${period}/>
     ${dialog}`;
 }
 
@@ -135,7 +163,8 @@ export const historyColumns = [
 
 export function CiHealthView({
   health, flakes, quarantine, repo, repoFlakes, repoQuarantine, open, onOpen, history, onToggle, pending, msg, reverts,
-  reuse, reuseRuns, reuseDay, onReuseDay, reuseRun, onReuseRun, queueWaste, openDay, onOpenDay, nowMs
+  reuse, reuseRuns, reuseDay, onReuseDay, reuseRun, onReuseRun, queueWaste, openDay, onOpenDay, nowMs,
+  period = null, top = null
 }) {
   const reposBody = () => {
     if (!settled(health, flakes, quarantine)) return html`<${Skeleton} rows=${3} height=${20}/>`;
@@ -148,7 +177,9 @@ export function CiHealthView({
       ${!ok(quarantine) ? note(`quarantine unreadable: ${errText(quarantine)}`) : null}
       ${capped ? note(`first ${FLAKES_LIMIT} flake rows only, counts may be low`) : null}
       <${SortableTable} wide columns=${repoColumns} rows=${rows} rowKey=${(r) => r.repo}
-        empty=${html`<${Empty} title="no CI health pushed yet"
+        empty=${period ? html`<${Empty} title="no data for this period"
+          note="No box pushed minutes or runners in this range, and no flake is recorded."/>`
+          : html`<${Empty} title="no CI health pushed yet"
           note="Rows appear once a box pushes minutes or runners, or a flake is recorded."/>`}/>`;
   };
 
@@ -197,17 +228,20 @@ export function CiHealthView({
     <${PageHeadline} chip="CI health"
       line1=${ciAll ? `${fmtNum(ciAll.rows.length)} ${ciAll.rows.length === 1 ? 'repo' : 'repos'} with CI on record.` : 'Reading CI health.'}
       line2=${`Minutes, runners and flakes per repo, last ${FLAKE_WINDOW_DAYS} days.`}/>
+    ${top}
     ${msg ? html`<div class=${msg.ok ? 'banner banner--warn' : 'banner'} role="status"
       style=${msg.ok ? 'margin-bottom:10px;border-color:var(--line-active);background:var(--panel-active);color:var(--green-lt)' : 'margin-bottom:10px'}>
       <span>${msg.text}</span></div>` : null}
-    <${Section} title="CI HEALTH" note=${`minutes, runners and flakes per repo, last ${FLAKE_WINDOW_DAYS} days`}>
+    <${Section} title="CI HEALTH" note=${period
+      ? `minutes and runners reported ${periodWords(period)}; flakes and quarantine keep their last ${FLAKE_WINDOW_DAYS} days`
+      : `minutes, runners and flakes per repo, last ${FLAKE_WINDOW_DAYS} days`}>
       ${reposBody()}
     <//>
     ${reuse ? html`<${SuiteReuseView} reuse=${reuse} runs=${reuseRuns} openDay=${reuseDay} onOpenDay=${onReuseDay}
       openRun=${reuseRun} onOpenRun=${onReuseRun}/>` : null}
     ${queueWaste ? html`<${Section} title="QUEUE WASTE"
-      note=${`CI minutes spent on merge-queue batches that did not merge, last ${QUEUE_WASTE_DAYS} days`}>
-      ${queueWasteBody(queueWaste, openDay, onOpenDay, nowMs)}
+      note=${`CI minutes spent on merge-queue batches that did not merge, ${period ? periodWords(period) : `last ${QUEUE_WASTE_DAYS} days`}`}>
+      ${queueWasteBody(queueWaste, openDay, onOpenDay, nowMs, period)}
     <//>` : null}
     ${repo ? html`<${Section} title=${`FLAKES · ${repo}`} note="click a test for its quarantine history">
       ${flakesBody()}
@@ -247,7 +281,10 @@ export const queueDraftColumns = [
   { key: 'source', label: 'SOURCE', sort: (d) => d.source, cell: (d) => d.source },
 ];
 
-function queueWasteBody(queueWaste, openDay, onOpenDay, nowMs) {
+// The period in words, for a section note.
+const periodWords = (p) => `${p.from} to ${p.to || 'now'} (UTC)`;
+
+function queueWasteBody(queueWaste, openDay, onOpenDay, nowMs, period = null) {
   if (!settled(queueWaste)) return html`<${Skeleton} rows=${3} height=${20}/>`;
   if (!ok(queueWaste)) return html`<${ErrorBox} error=${errText(queueWaste)} onRetry=${queueWaste.reload}/>`;
   const rows = queueWasteRows(queueWaste.data);
@@ -256,12 +293,17 @@ function queueWasteBody(queueWaste, openDay, onOpenDay, nowMs) {
   const open = openDay ? rows.find((r) => r.day === openDay) : null;
   return html`
     ${queueWaste.data.truncated ? note(`first ${QUEUE_WASTE_ROW_CAP} rows only, totals may be low`) : null}
-    <div class="stats" style="margin-bottom:10px">
-      <${Stat} label="WASTED TODAY" value=${tiles.today} unit="min"/>
-      <${Stat} label=${`WASTED ${QUEUE_WASTE_DAYS}D`} value=${tiles.week} unit="min"/>
-    </div>
+    ${period && !rows.length ? null : period
+      ? html`<div class="stats" style="margin-bottom:10px">
+          <${Stat} label="WASTED IN PERIOD" value=${tiles.week} unit="min"/>
+        </div>`
+      : html`<div class="stats" style="margin-bottom:10px">
+          <${Stat} label="WASTED TODAY" value=${tiles.today} unit="min"/>
+          <${Stat} label=${`WASTED ${QUEUE_WASTE_DAYS}D`} value=${tiles.week} unit="min"/>
+        </div>`}
     <${SortableTable} wide columns=${queueDayColumns(openDay, onOpenDay)} rows=${rows} rowKey=${(r) => r.day}
-      defaultSort="day" defaultDir="desc" empty=${html`<${Empty} title="no queue waste recorded yet"/>`}/>
+      defaultSort="day" defaultDir="desc"
+      empty=${html`<${Empty} title=${period ? 'no data for this period' : 'no queue waste recorded yet'}/>`}/>
     ${open ? html`<div class="section__note" style="margin:14px 0 6px">DRAFTS · ${open.day}</div>
       <${SortableTable} columns=${queueDraftColumns} rows=${open.drafts} rowKey=${(d) => `${d.repo}#${d.draft_pr}#${d.run_id}`}
         defaultSort="minutes" defaultDir="desc"/>` : null}`;
@@ -293,12 +335,12 @@ export const batchColumns = [
   { key: 'conclusion', label: 'CONCLUSION', sort: (r) => r.conclusion, cell: (r) => orNa(r.conclusion, 'not recorded') },
 ];
 
-export function CiBatchesView({ batches, sinceIso }) {
+export function CiBatchesView({ batches, sinceIso, period = null }) {
   const body = () => {
     if (!settled(batches)) return html`<${Skeleton} rows=${3} height=${20}/>`;
     const b = batchRows(ok(batches));
     if (!b) return html`<${ErrorBox} error=${errText(batches)} onRetry=${batches.reload}/>`;
-    if (!b.rows.length) return html`<${Empty} title="no merge-queue batches recorded yet"/>`;
+    if (!b.rows.length) return html`<${Empty} title=${period ? 'no data for this period' : 'no merge-queue batches recorded yet'}/>`;
     const cutover = cutoverIso(b.rows);
     const line = medianLine(medianBatchMinutes(b.rows, cutover), { cutover, sinceIso, truncated: b.truncated });
     return html`
@@ -308,7 +350,8 @@ export function CiBatchesView({ batches, sinceIso }) {
         defaultSort="when" defaultDir="desc"/>`;
   };
   return html`
-    <${Section} title="MERGE-QUEUE BATCHES" note=${`one row per merge-queue CI run, last ${BATCH_WINDOW_DAYS} days`}>
+    <${Section} title="MERGE-QUEUE BATCHES"
+      note=${`one row per merge-queue CI run, ${period ? periodWords(period) : `last ${BATCH_WINDOW_DAYS} days`}`}>
       ${body()}
     <//>`;
 }
