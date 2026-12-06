@@ -1064,7 +1064,15 @@ fi
 echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE mode=$_PPG_MODE" >> "$BUILD/pipeline.log"
 if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
   _PPG="$BUILD/prepush-gate"
-  _ppg_run() { bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1; }
+  # BH-11442: the gate run is timed off the soft-cap clock (ps_gate_run,
+  # bin/lib/pool-stage.sh); no lib, the old command.
+  _ppg_run() {
+    if command -v ps_gate_run >/dev/null 2>&1; then
+      ps_gate_run prepush bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
+    else
+      bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
+    fi
+  }
   _ppg_ids() { awk -F'\t' -v s="$1" '$2 == s { printf "%s%s%s", (n++ ? ", " : ""), $1, ($5 != $1 && s == "red" ? " [" $5 "]" : "") }' "$_PPG/summary.tsv" 2>/dev/null; }
   # BH-7210: catalog/ci-suite-durations.tsv is git-ignored (BH-5518), so a fresh
   # checkout has none, fast-lints finds an empty fast set and is could-not-run.
@@ -1136,6 +1144,11 @@ if [ -r "$HARNESS/bin/lib/selection-gate.sh" ] && . "$HARNESS/bin/lib/selection-
 else
   echo "$(STAMP) [$PROJECT/$KEY] SELECTION-GATE skipped (no bin/lib/selection-gate.sh in the harness)" >> "$BUILD/pipeline.log"
 fi
+# BH-11442: the last gate is green (a red one exited 6 above). From here to the
+# PR create the soft cap is off (bin/lib/pool-stage.sh reads this like
+# RB_PR_OPEN): a CAPPED at the pre-open PR-body fix threw a green round away.
+RB_CAP_GATES_GREEN=1
+[ -z "${POOL_SOFT_CAP_S:-}" ] || echo "$(STAMP) [$PROJECT/$KEY] SOFT CAP off: the last gate is green, the cap does not apply before the PR (BH-11442)" >> "$BUILD/pipeline.log"
 # <<< selection gate
 # >>> pr push
 # The rejected line names the head this build made: the pool reap compares it

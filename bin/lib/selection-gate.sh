@@ -286,6 +286,12 @@ sg_unattributed() {
   SG_MARKER+=$'\n'"Selection gate: $n suite(s) failed on the head and the base run could not run ($bs), so the gate could not attribute them (unattributed): $(tr ',' '\n' <<<"$red" | sed 's/^/`/; s/$/`/' | paste -sd, - | sed 's/,/, /g'). The merge queue is the gate of record."
 }
 
+# _sg_timed <timeout> <par> — _sg_run, timed off the soft-cap clock through
+# ps_gate_run (bin/lib/pool-stage.sh, BH-11442) when that lib is loaded.
+_sg_timed() {
+  if command -v ps_gate_run >/dev/null 2>&1; then ps_gate_run selection _sg_run "$@"; else _sg_run "$@"; fi
+}
+
 # sg_block — see the header. rc 0 go on, 6 red (RESULT written).
 sg_block() {
   local to par fr rc red n why hn br bn bs line qn rg note=""
@@ -307,11 +313,11 @@ sg_block() {
   to=$(_sg_knob SELECTION_GATE_TIMEOUT_S 2400)       # lane.fly-pool.selection_gate_timeout_s
   par=$(_sg_knob SELECTION_GATE_P 12)                # lane.fly-pool.selection_gate_p
   fr=$(_sg_knob SELECTION_GATE_FIX_ROUNDS 0)         # lane.fly-pool.selection_gate_fix_rounds
-  _sg_run "$to" "$par"; rc=$?
+  _sg_timed "$to" "$par"; rc=$?
   if [ "$rc" = 1 ] && [ "$fr" -ge 1 ] && command -v CC >/dev/null 2>&1; then
     _sg_log "SELECTION-GATE red=[$(_sg_field "$BUILD/gate.txt" red)] -> one fix round"
     CC fix "${FIX_MODEL:-}" "$(_sg_knob SELECTION_GATE_FIX_TIMEOUT_S 1800)" "$BUILD/selection-gate-fix-run.txt" "The merge-queue test selection for branch ${BRANCH:-HEAD} is red on the test host in: $(_sg_field "$BUILD/gate.txt" red). The run output is in $BUILD/selection-gate/run.txt. Fix the code so those suites pass. Never weaken, skip or delete a test to get green. Commit your work. Do NOT push." || true
-    _sg_run "$to" "$par"; rc=$?
+    _sg_timed "$to" "$par"; rc=$?
   fi
   red=$(_sg_field "$BUILD/gate.txt" red); n=$(_sg_field "$BUILD/gate.txt" suites)
   why=$(_sg_field "$BUILD/gate.txt" why); case "$why" in ''|-) why="" ;; *) why=" why=$why" ;; esac

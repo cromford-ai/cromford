@@ -31,10 +31,19 @@
 #     full session timeouts, and the next boundary tries again.
 #     Once the PR is open (RB_PR_OPEN, set by bin/lib/rb/pr.sh) the cap is off:
 #     a CAPPED there would hide PR_CREATED and re-offer a key that has a PR.
+#     BH-11442: the cap is also off once the last gate is green
+#     (RB_CAP_GATES_GREEN, set by bin/lib/rb/pr.sh after the selection gate
+#     block). The work is done there; a cap before the PR create (the pre-open
+#     PR-body fix turn) only threw a green round away (BH-11255).
 #
 # The clock is the machine's own uptime (/proc/uptime): a Fly machine boots at
 # spawn, and a reused machine keeps counting, which is the point of a
 # per-machine cap. PS_UPTIME_S overrides it for the suites.
+# BH-11442: the cap bounds model work, so the wall time of the deterministic
+# gate runs (the pre-push gate and the selection gate, timed by ps_gate_run into
+# $BUILD/cap-gate-seconds.tsv) is taken off that clock: ps_work_s. Knob
+# POOL_CAP_EXCLUDE_GATES (row lane.fly-pool.<p>.pool_cap_exclude_gates, 1 = on)
+# puts the gate time back on the clock at 0. RESULT keeps the real uptime.
 #
 # Reads the caller's BUILD, WT, BRANCH, BASE, PROJECT, KEY, HARNESS, and its
 # RESULT/STAMP functions. Every function returns 0/1 and never exits.
@@ -45,6 +54,83 @@ ps_uptime() {
   [ -n "$u" ] || u=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
   u="${u%%.*}"
   [[ "$u" =~ ^[0-9]+$ ]] && printf '%s\n' "$u"
+}
+
+# ps_knob <ENV> <fallback> -> the fly-pool lane knob, else the env of that
+# name, a whole number, else the fallback (the _sg_knob shape of
+# bin/lib/selection-gate.sh). Resolved in a subshell so lane-gate.sh's globals
+# stay out.
+ps_knob() {
+  local root="${HARNESS:-${H:-}}" v=""
+  if [ -n "$root" ] && [ -r "$root/bin/lib/lane-gate.sh" ]; then
+    v=$( . "$root/bin/lib/lane-gate.sh" 2>/dev/null && lane_knob fly-pool "$1" "${PROJECT:-}" 2>/dev/null )
+  fi
+  [ -n "$v" ] || v="${!1:-}"
+  case "$v" in ''|*[!0-9]*) v=$2 ;; esac
+  printf '%s\n' "$v"
+}
+
+# _ps_now -> epoch seconds (PS_NOW is the suites' clock seam, not a knob).
+_ps_now() {
+  local n="${PS_NOW:-}"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=$(date +%s)
+  printf '%s\n' "$n"
+}
+
+# ps_gate_run <name> <cmd...> -> runs the command in this shell and returns its
+# rc. Appends `<name>\t<seconds>` to $BUILD/cap-gate-seconds.tsv (BH-11442).
+ps_gate_run() {
+  local name="${1:-gate}" t0 t1 rc=0
+  shift
+  t0=$(_ps_now)
+  "$@" || rc=$?
+  t1=$(_ps_now)
+  if [ -n "${BUILD:-}" ] && [ -d "$BUILD" ] && [ "$t1" -ge "$t0" ] 2>/dev/null; then
+    printf '%s\t%s\n' "$name" "$(( t1 - t0 ))" >> "$BUILD/cap-gate-seconds.tsv"
+  fi
+  return "$rc"
+}
+
+# ps_gate_s -> the gate seconds recorded in this build dir, or 0. A malformed
+# line is ignored.
+ps_gate_s() {
+  local f="${BUILD:-}/cap-gate-seconds.tsv"
+  { [ -n "${BUILD:-}" ] && [ -s "$f" ]; } || { echo 0; return 0; }
+  awk -F'\t' 'NF == 2 && $2 ~ /^[0-9]+$/ { s += $2 } END { print s + 0 }' "$f" 2>/dev/null || echo 0
+}
+
+# _ps_xg -> sets _PS_XG once per build shell: 1 when gate time is off the clock.
+# POOL_CAP_EXCLUDE_GATES, row lane.fly-pool.<p>.pool_cap_exclude_gates; the 1
+# is the documented fallback of that row.
+_ps_xg() { [ -n "${_PS_XG:-}" ] || _PS_XG=$(ps_knob POOL_CAP_EXCLUDE_GATES 1); }
+
+# ps_work_s -> the seconds on the cap clock: uptime minus the gate seconds
+# (never below 0), or the uptime when the knob is 0. Nothing when no uptime.
+ps_work_s() {
+  local u g
+  u=$(ps_uptime) || return 1
+  _ps_xg
+  if [ "$_PS_XG" = 1 ]; then
+    g=$(ps_gate_s); u=$(( u - g )); [ "$u" -ge 0 ] || u=0
+  fi
+  printf '%s\n' "$u"
+}
+
+# ps_cap_keep_plan <brief-file> -> rc 0 when this build is the re-offer of a
+# capped round whose plan was done and published (BH-11442): the brief is
+# there, it says `- plan published for the next machine: yes`, the cap was not
+# at the plan stage, and POOL_CAP_KEEP_PLAN (row
+# lane.fly-pool.<p>.pool_cap_keep_plan; 1 is its documented fallback) is 1.
+# The preplan adopt block (config/rb-plan.d/1000-preplan-adopt.txt) then keeps
+# that plan when main only moved in its planned files, so the split execute
+# resumes at the next session of the same plan hash.
+ps_cap_keep_plan() {
+  local f="${1:-}" st
+  { [ -n "$f" ] && [ -s "$f" ]; } || return 1
+  grep -qx -- '- plan published for the next machine: yes' "$f" 2>/dev/null || return 1
+  st=$(sed -n 's/^- capped at stage: \([^,]*\),.*/\1/p' "$f" 2>/dev/null | head -1)
+  { [ -n "$st" ] && [ "$st" != plan ]; } || return 1
+  [ "$(ps_knob POOL_CAP_KEEP_PLAN 1)" = 1 ]
 }
 
 # ps_cap_s -> the cap in seconds, or nothing when off (absent, 0, not a number).
@@ -60,21 +146,25 @@ ps_cap_s() {
 ps_cap_due() {
   local c u
   [ -z "${RB_PR_OPEN:-}" ] || return 1
+  [ -z "${RB_CAP_GATES_GREEN:-}" ] || return 1
   [ "${BASHPID:-$$}" = "${PS_MAIN_PID:-$$}" ] || return 1
   c=$(ps_cap_s) || return 1
-  u=$(ps_uptime) || return 1
+  _ps_xg
+  u=$(ps_work_s) || return 1
   [ "$u" -ge "$c" ]
 }
 
 # ps_cap_clamp <timeout-s> -> the timeout, cut to the time left before the cap.
-# Unchanged when the cap is off, when the PR is open, and when the cap is
+# Unchanged when the cap is off, when the PR is open or the last gate is green
+# (RB_CAP_GATES_GREEN), and when the cap is
 # already reached: CC() gets here past the cap only when ps_cap_fire could not
 # land the checkpoint, and that build goes on with its full timeout.
 ps_cap_clamp() {
   local to="${1:-}" c u left
   [[ "$to" =~ ^[0-9]+$ ]] || { printf '%s\n' "$to"; return 0; }
   [ -z "${RB_PR_OPEN:-}" ] || { printf '%s\n' "$to"; return 0; }
-  c=$(ps_cap_s) && u=$(ps_uptime) || { printf '%s\n' "$to"; return 0; }
+  [ -z "${RB_CAP_GATES_GREEN:-}" ] || { printf '%s\n' "$to"; return 0; }
+  c=$(ps_cap_s) && u=$(ps_work_s) || { printf '%s\n' "$to"; return 0; }
   left=$(( c - u )); [ "$left" -ge 1 ] || { printf '%s\n' "$to"; return 0; }
   [ "$left" -lt "$to" ] && to="$left"
   printf '%s\n' "$to"
@@ -153,6 +243,7 @@ ps_cap_fire() {
     echo "- plan published for the next machine: $pub"
     echo "- build dir on this machine: $(basename "$BUILD")"
     [ -z "$sig" ] || echo "$sig"
+    _ps_xg; echo "- gate seconds off the cap clock: $([ "$_PS_XG" = 1 ] && ps_gate_s || echo 0)"
     echo
     command -v chn_note >/dev/null 2>&1 && { chn_note "$BUILD"; echo; }
     echo "Last pipeline lines:"

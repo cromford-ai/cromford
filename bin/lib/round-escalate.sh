@@ -92,9 +92,12 @@ _re_jobs() {
 # bin/builds-retention.sh and bin/orphan-reconcile.sh skip; PLAN_BLOCKED,
 # PLAN_STALE, PLAN_MALFORMED and BUILD_REFUSED stop before EXECUTE; PLANNED is
 # the pool plan-stage hand-off (BH-9065): its execute job has its own row, and
-# that row is the round. A protocol list (RESULT words), not a limit. One list
+# that row is the round. CAPPED (BH-11442) is the pool soft cap (BH-9065): the
+# machine ran out of time, not the build out of ideas; its re-offer is the same
+# round, so a cap never escalates the PLAN prompt.
+# A protocol list (RESULT words), not a limit. One list
 # for _re_is_park and the jq filter of _re_job_builds, so the two cannot drift.
-RE_PARK_WORDS="BUILD_DEFERRED QUEUED_FLY PLAN_BLOCKED PLAN_STALE PLAN_MALFORMED BUILD_REFUSED PLANNED"
+RE_PARK_WORDS="BUILD_DEFERRED QUEUED_FLY PLAN_BLOCKED PLAN_STALE PLAN_MALFORMED BUILD_REFUSED PLANNED CAPPED"
 
 # _re_is_park <result line 1> — rc 0 when the line starts with a park word as a
 # whole word (`PLANNED stage=plan` and `PLANNED` match; `PLANNEDX` and

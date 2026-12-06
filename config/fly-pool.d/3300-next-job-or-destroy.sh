@@ -522,6 +522,8 @@ pool_stage_reoffer() {
     # directive leads cap_brief, outside the byte cut.
     command -v pool_cap_forward >/dev/null 2>&1 && pool_cap_forward "$RLINE" "$LOCAL/brief.md"
     [ -z "$PCF_DIRECTIVE" ] || brief="$PCF_DIRECTIVE"$'\n'"$brief"
+    # BH-11442: one alert line at the Nth capped round of this key (fragment 3365).
+    command -v pool_cap_rounds_alert >/dev/null 2>&1 && pool_cap_rounds_alert
   else
     command -v pool_spawn_cap_unrecord >/dev/null 2>&1 && pool_spawn_cap_unrecord "$KEY" "${SPAWNCAPTS:-}"
     why="stage hand-off: plan done on $MID, re-offered as execute"

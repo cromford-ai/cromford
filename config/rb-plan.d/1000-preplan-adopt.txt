@@ -102,6 +102,15 @@ else
     PP_OUTCOME="STALE thread moved since the pre-plan was written ($PP_FP -> $FP_BEFORE)"
   else
     PP_WHY=$(preplan_check "$PP_DIR" "$WT" "$BASE"); PP_RC=$?
+    # BH-11442: the re-offer of a capped round keeps the plan that round
+    # published (bin/lib/pool-stage.sh ps_cap_keep_plan reads its brief) when
+    # main only moved in planned files (rc 1, never rc 2 "cannot judge"). The
+    # branch it resumes was built on that plan; a fresh plan has a new step hash
+    # and the split execute restarted at session 1 (BH-11379). The thread check
+    # below still runs. Knob POOL_CAP_KEEP_PLAN=0 discards as before.
+    if [ "$PP_RC" = 1 ] && command -v ps_cap_keep_plan >/dev/null 2>&1 && ps_cap_keep_plan "${RB_CAP_BRIEF_FILE:-}"; then
+      PP_WHY="cap re-offer: the capped round's plan is kept ($PP_WHY)"; PP_RC=0
+    fi
     if [ "$PP_RC" = 0 ] && command -v psr_adopt_check >/dev/null 2>&1 && ! psr_adopt_check "$PP_DIR" "$BUILD"; then
       : # BH-9672: PP_OUTCOME is the thread STALE, the DB row is retired.
     elif [ "$PP_RC" = 0 ]; then

@@ -203,7 +203,7 @@ G() { git -C "$T/work" "$@" >/dev/null 2>&1; }
 world() {
   local v="${1:-clean}" p
   for p in origin.git repos work db.json reqlog gh.log ghrest.log order.log suites.log suite.rc alerts.log net.log projects \
-           held hold.unreadable settings.down route.absent parent.down move.child patch.refuse patch.refuse.second suite.sleep suite.env suite.pwd \
+           held hold.unreadable settings.down route.absent parent.down move.child patch.refuse patch.refuse.second suite.sleep suite.woke suite.env suite.pwd \
            fakebin2 out rc; do
     scratch_rm "$T/$p" || exit 1
   done
@@ -218,6 +218,8 @@ env > "$FXT/suite.env"; pwd > "$FXT/suite.pwd"
 # a hung suite: it holds until the case removes suite.sleep, at most 30 s
 if [ -f "$FXT/suite.sleep" ]; then
   for _ in $(seq 300); do [ -f "$FXT/suite.sleep" ] || break; sleep 0.1; done
+  # BH-11436: AT9 reads this marker. A tick that waited for the hung suite returns after it.
+  echo woke >> "$FXT/suite.woke"
   exit 1
 fi
 if [ -f "$FXT/move.child" ]; then
@@ -460,14 +462,15 @@ printf '1\thttps://github.com/acme/fixt/pull/1\tticket/bh-9001\t%s\tmain\t0\t%s\
 tick
 check "AT5 a conductor stack-follow record: no row" 'nothing_written && grep -q "owes this child a stack-follow" "$H/logs/archie-fm.log"'
 world clean; mkdir -p "$H/locks"
-flock "$H/locks/merge-conductor-fixt-2.lock" "$WF_HOLD" 30 >/dev/null 2>&1 & LKP=$!
+# BH-11436: hold the lock far longer than any tick. A tick that waited for it returns
+# only after the holder exits, so the lock is free again when the tick returns.
+flock "$H/locks/merge-conductor-fixt-2.lock" "$WF_HOLD" 300 >/dev/null 2>&1 & LKP=$!
 for _ in $(seq 1 50); do flock -n "$H/locks/merge-conductor-fixt-2.lock" true || break; sleep 0.1; done
-T0=$SECONDS
 tick
-TOOK=$((SECONDS - T0))
+STILL=0; flock -n "$H/locks/merge-conductor-fixt-2.lock" true || STILL=1
 kill $(pgrep -P "$LKP" 2>/dev/null) "$LKP" 2>/dev/null; wait "$LKP" 2>/dev/null
 check "AT5 the conductor's PR lock held: no row, no write ($(rows) $(patches) $(tail -2 "$H/logs/archie-fm.log" 2>/dev/null))" 'nothing_written && grep -q "holds its PR lock" "$H/logs/archie-fm.log"'
-check "AT5 ...and the tick does not wait (${TOOK}s)" '[ "$TOOK" -lt 20 ]'
+check "AT5 ...and the tick does not wait: it returned while the conductor still held its PR lock" '[ "$STILL" = 1 ]'
 world clean; setting archie.cap.stacked-parent-merged 1
 jq --arg d "$DAY" '.actions += [{id: 1, dedupe_key: "stacked-parent-merged:acme/other#7:a:b:on", day: $d, project: "fixt", repo: "acme/other",
    pr: 7, playbook: "stacked-parent-merged", mode: "on", action: "restack", outcome: "done", why: "x", evidence: {}, attempts: 1,
@@ -587,10 +590,11 @@ tick ARCHIE_FM_DEADLINE=$(( $(date +%s) + 100 ))
 check "AT9 too little time left for a suite bound: no row, no write, logged" \
   'nothing_written && grep -q "left in this tick, under a suite bound" "$H/logs/archie-fm.log"'
 world clean; : > "$T/suite.sleep"
-S0=$(date +%s)
 tick ARCHIE_FM_TICK_CEILING_S=3
-TOOK=$(( $(date +%s) - S0 ))
-check "AT9 a suite outliving the tick: the trap runs at once (${TOOK}s)" '[ "$TOOK" -lt 20 ]'
+# BH-11436: order of events, not wall time. The hung suite writes suite.woke only when
+# it ends, and it ends only after suite.sleep goes (below) or after its 30 s bound.
+WOKE=0; [ -e "$T/suite.woke" ] && WOKE=1
+check "AT9 a suite outliving the tick: the trap runs before the hung suite ends" '[ "$WOKE" = 0 ]'
 check "AT9 ...the row closes deferred, not left started ($(row outcome): $(row why))" \
   '[ "$(row outcome)" = deferred ] && [[ "$(row why)" == "the tick was stopped mid-action"* ]]'
 check "AT9 ...no PATCH, no push, the base unchanged" \

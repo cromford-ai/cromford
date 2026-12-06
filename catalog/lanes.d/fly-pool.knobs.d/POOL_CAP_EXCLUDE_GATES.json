@@ -1,0 +1,11 @@
+{
+  "env": "POOL_CAP_EXCLUDE_GATES",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/pool-stage.sh",
+  "note": "BH-11442. 1: the wall time of the deterministic gate runs (the pre-push gate and the selection gate, timed into $BUILD/cap-gate-seconds.tsv) does not count against the machine soft cap (POOL_MACHINE_SOFT_CAP_S); the cap bounds model work. 0 = off: the cap clock is the machine uptime, as before BH-11442. Per-project row `lane.fly-pool.<project>.pool_cap_exclude_gates`."
+}

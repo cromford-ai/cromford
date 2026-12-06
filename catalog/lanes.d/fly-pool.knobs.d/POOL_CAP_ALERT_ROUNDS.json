@@ -1,0 +1,12 @@
+{
+  "env": "POOL_CAP_ALERT_ROUNDS",
+  "type": "int",
+  "default": 4,
+  "min": 0,
+  "max": 50,
+  "unit": "rounds",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-11442. When a key's capped rounds (hub build dirs pool-<p>-<KEY>-* whose RESULT is CAPPED) reach exactly this count, the reap writes one alert line with the summed cost of those rounds. The alert stops nothing. 0 = off. Per-project row `lane.fly-pool.<project>.pool_cap_alert_rounds`."
+}

@@ -464,14 +464,12 @@ rounds_of() { _re_job_builds "$1" < "$STUB_JOBS" | grep -c .; }
 reset_logs
 c=0
 for m in '"GATE_RED 6 red: tests/a.sh,tests/b.sh; see evidence"' \
-         '"CAPPED stage=fix after=7356s"' \
          '"REVIEW_BLOCKED rules-pack: 1 finding(s)"' \
          '"EXECUTE_EMPTY no diff"' \
          '{"cost_usd":3.1,"pr_url":"https://example.invalid/pr/1","result":"PR_CREATED https://example.invalid/pr/1","sha":"abc","tier":2,"verdict":"APPROVE"}' \
          '{"build":"cromford-BH-90120-202611281613"}' \
          '"PLANNEDX"' \
-         '"PLAN_BLOCKED_X something"' \
-         '"CAPPED stage=plan after=10s PLANNED"'; do
+         '"PLAN_BLOCKED_X something"'; do
   c=$((c + 1)); K="BH-9012$c"; mkrows "$K" "$m"
   n=$(rounds_of "$K")
   [ "$n" = 1 ] && ok || bad "C12 counted meta $m gave $n rounds (want 1)"
@@ -482,12 +480,14 @@ for m in '"PLANNED stage=plan BH-10646"' '"PLANNED"' \
          '"PLAN_BLOCKED question for the client"' '"PLAN_STALE base moved"' \
          '"PLAN_MALFORMED no Acceptance tests"' '"BUILD_REFUSED kind gate"' \
          '"{\"result\":\"BUILD_DEFERRED slots\"}"' \
-         '{"result":"PLANNED stage=plan"}' '{"result":"PLAN_BLOCKED x","build":"cromford-BH-90139-202611280001"}'; do
+         '{"result":"PLANNED stage=plan"}' '{"result":"PLAN_BLOCKED x","build":"cromford-BH-90139-202611280001"}' \
+         '"CAPPED stage=fix after=7356s"' '"CAPPED stage=plan after=10s PLANNED"'; do
   c=$((c + 1)); K="BH-9013$c"; mkrows "$K" "$m"
   n=$(rounds_of "$K")
   [ "$n" = 0 ] && ok || bad "C12 park meta $m gave $n rounds (want 0)"
 done
-# The BH-10646 shape: running + CAPPED + CAPPED + PLANNED hand-off -> round 3.
+# The BH-10646 shape: running + CAPPED + CAPPED + PLANNED hand-off -> round 1.
+# BH-11442: a CAPPED row is the soft cap, a park, not a round.
 reset_logs
 K=BH-90140
 mkrows "$K" "\"$(jq -nc --arg b "$PROJECT-$K-202611281613" '{build:$b}' | sed 's/"/\\"/g')\"" \
@@ -495,9 +495,9 @@ mkrows "$K" "\"$(jq -nc --arg b "$PROJECT-$K-202611281613" '{build:$b}' | sed 's
 B=$(newbuild "$PROJECT-$K-202611281613")
 d=$(re_decide "$PROJECT" "$K" "$B"); rc=$?
 [ "$rc" = 0 ] && [ "$d" = 0 ] && ok || bad "C12 BH-10646 shape: re_decide rc=$rc out='$d' (want 0)"
-[ "$(kv "$B" round)" = 3 ] && ok || bad "C12 BH-10646 shape: round=$(kv "$B" round) (want 3)"
-grep -q 'round-escalate: round 3, escalation at 4 — not escalated' "$B/pipeline.log" && ok \
-  || bad "C12 BH-10646 shape: no 'round 3 … not escalated' log line"
+[ "$(kv "$B" round)" = 1 ] && ok || bad "C12 BH-10646 shape: round=$(kv "$B" round) (want 1)"
+grep -q 'round-escalate: round 1, escalation at 4 — not escalated' "$B/pipeline.log" && ok \
+  || bad "C12 BH-10646 shape: no 'round 1 … not escalated' log line"
 # The BH-7975 shape: 55 rows, 31 of them stand-downs -> 24 rounds.
 K=BH-90141; set --
 for ((i = 0; i < 14; i++)); do set -- "$@" '"BUILD_DEFERRED slots 4/4"'; done
@@ -521,18 +521,21 @@ d=$(re_decide "$PROJECT" "$K" "$B")
 reset_logs
 K=BH-90150
 mkrows "$K" "\"$(jq -nc --arg b "$PROJECT-$K-202611281613" '{build:$b}' | sed 's/"/\\"/g')\"" \
-  '"GATE_RED 2 red: tests/a.sh,tests/b.sh; see evidence"' \
   '"CAPPED stage=review after=7494s"' \
+  '"GATE_RED 2 red: tests/a.sh,tests/b.sh; see evidence"' \
+  '"EXECUTE_EMPTY no diff after review"' \
   '"REVIEW_BLOCKED rules-pack: 1 finding(s) index-on-create-table"'
 B=$(newbuild "$PROJECT-$K-202611281613")
 notes=$(re_notes "$PROJECT" "$K" "$B" 4000); rc=$?
 [ "$rc" = 0 ] && ok || bad "C13 re_notes rc=$rc"
 for want in 'result: GATE_RED 2 red: tests/a.sh,tests/b.sh; see evidence' \
-            'result: CAPPED stage=review after=7494s' \
+            'result: EXECUTE_EMPTY no diff after review' \
             'result: REVIEW_BLOCKED rules-pack: 1 finding(s) index-on-create-table'; do
   case "$notes" in *"$want"*) ok ;; *) bad "C13 notes miss '$want': $notes" ;; esac
 done
 case "$notes" in *"not recorded"*) bad "C13 notes say 'not recorded': $notes" ;; *) ok ;; esac
+# BH-11442: a CAPPED row is a park, not a round, so it is not in the notes.
+case "$notes" in *"CAPPED"*) bad "C13 notes carry a CAPPED row: $notes" ;; *) ok ;; esac
 case "$notes" in *"202611281613"*) bad "C13 notes carry the current build: $notes" ;; *) ok ;; esac
 n=$(grep -c '/artifacts' "$T/req.log" 2>/dev/null); n=${n:-0}
 [ "$n" -le 3 ] && ok || bad "C13 $n artifact reads (want <= 3)"

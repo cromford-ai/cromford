@@ -1,0 +1,11 @@
+{
+  "env": "POOL_CAP_KEEP_PLAN",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/pool-stage.sh",
+  "note": "BH-11442. 1: the re-offer of a soft-capped round (not a plan-stage cap) keeps the plan that round published when main only moved in its planned files, so the split execute resumes at the next session of the same plan hash. A moved thread or a base sha the checkout cannot judge still discards. 0 = off: such a pre-plan is STALE and the build plans fresh, as before BH-11442. Per-project row `lane.fly-pool.<project>.pool_cap_keep_plan`."
+}

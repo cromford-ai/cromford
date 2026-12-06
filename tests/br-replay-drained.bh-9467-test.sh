@@ -158,12 +158,12 @@ CPR() {
       merged_at:$m, closed_at:$c, updated_at:$c}'
 }
 DIRS() { # DIRS <from> <to> <age secs> — only the RESULTs this call writes are aged
-  local n d
-  touch "$T/mark"
+  local n d f=()
   for n in $(seq "$1" "$2"); do
     d="$H/builds/p1-TK-$n-202610010000"; mkdir -p "$d"; printf 'BUILD_DEAD no heartbeat\n' > "$d/RESULT"
+    f+=("$d/RESULT")
   done
-  find "$H/builds" -mindepth 2 -maxdepth 2 -name RESULT -newer "$T/mark" -exec touch -d "@$((NOW - $3))" {} +
+  touch -d "@$((NOW - $3))" "${f[@]}"
 }
 RRECS() { # RRECS <from> <to> <age secs> — rebuild-enqueue-failed records
   local n s; mkdir -p "$ST/p1"; s=$(STAMPAT $((NOW - $3)))
