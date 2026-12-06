@@ -31,8 +31,13 @@
 #                 Same rules as one sizing name: `unset` (no call), `refused`,
 #                 `same`, `set`, `failed`. A refused or failed value is one warn
 #                 alert ci-plan-settings-prepush:<slug>; same/set resolves it.
+#   4c fullcap    BH-11491. CI_FULL_MAX_SHARDS (1..64), which bin/ci-plan.sh
+#                 reads as the shard cap of a mode=full plan (unset = 48).
+#                 Same rules as one sizing name: `unset` (no call), `refused`,
+#                 `same`, `set`, `failed`. A refused or failed value is one warn
+#                 alert ci-plan-settings-fullcap:<slug>; same/set resolves it.
 #   5 one tick line in logs/ci-plan-settings.log, ending in
-#                 ` prepush=<r> sizing=CI_MAX_SHARDS:<r>,CI_SHARD_BUDGET_S:<r>`.
+#                 ` fullcap=<r> prepush=<r> sizing=CI_MAX_SHARDS:<r>,CI_SHARD_BUDGET_S:<r>`.
 #
 # --dry-run: prints `would: <POST|PATCH> <NAME>=<value>` and writes
 # nothing (no variable, alert or log line other than the tick line). Exit 0 on
@@ -41,7 +46,7 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
 
-case "${1:-}" in -h|--help) sed -n '2,39p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,44p' "$0"; exit 0 ;; esac
 # >>> lane gate (BH-1165): flags/lane-off-ci-plan-settings or all-off exits 0;
 # the settings rows land in the env the knob read below uses. Both fail OPEN.
 # shellcheck disable=SC1091
@@ -70,7 +75,7 @@ flock -n 9 || exit 0
 
 LOG="$H/logs/ci-plan-settings.log"
 ID="ci-plan-settings-projection:$SLUG"
-RAW="${CI_FULL_TRIGGERS:-}"; WANT="?"; PROJ=failed; why=""; note=""; SIZ=""; PPR=""
+RAW="${CI_FULL_TRIGGERS:-}"; WANT="?"; PROJ=failed; why=""; note=""; SIZ=""; PPR=""; FCR=""
 
 _cps_alert() {   # _cps_alert <lane-alert opts…> <text>
   if [ "$DRY" = 1 ]; then echo "would: alert ${*:1:$#-1}: ${!#}"; return 0; fi
@@ -79,7 +84,7 @@ _cps_alert() {   # _cps_alert <lane-alert opts…> <text>
 _cps_tick() {
   printf '%s ci-plan-settings %s: value=%s projection=%s%s%s\n' \
     "$(date -u '+%Y-%m-%d %H:%M:%SZ')" "$SLUG" "$WANT" "$PROJ" "${why:+ ($why)}${note:+ [$note]}" \
-    "$([ "$DRY" = 1 ] && echo ' [dry-run]')${PPR:+ prepush=$PPR}${SIZ:+ sizing=$SIZ}" | tee -a "$LOG"
+    "$([ "$DRY" = 1 ] && echo ' [dry-run]')${FCR:+ fullcap=$FCR}${PPR:+ prepush=$PPR}${SIZ:+ sizing=$SIZ}" | tee -a "$LOG"
 }
 trap _cps_tick EXIT
 
@@ -167,6 +172,22 @@ if [ -n "$SWHY" ]; then
 else
   case "$PPR" in same|set|would-*)
     _cps_alert --resolve --id "$PID" "ci-plan-settings $SLUG: CI_ALWAYS_PREPUSH_SKIP projected again" ;; esac
+fi
+
+# ── 2d. the full-mode shard cap (BH-11491) ─────────────────────────────────
+FID="ci-plan-settings-fullcap:$SLUG"; SWHY=""; v="${CI_FULL_MAX_SHARDS:-}"
+if [ -z "$v" ]; then FCR=unset
+elif ! [[ $v =~ ^[0-9]{1,6}$ ]] || [ "$((10#$v))" -lt 1 ] || [ "$((10#$v))" -gt 64 ]; then
+  FCR=refused; SWHY="CI_FULL_MAX_SHARDS='${v:0:40}' is not a whole number in 1..64"
+else
+  _cps_size CI_FULL_MAX_SHARDS "$((10#$v))"; FCR="$R"
+fi
+if [ -n "$SWHY" ]; then
+  _cps_alert --id "$FID" --severity warn \
+    "ci-plan-settings $SLUG: CI_FULL_MAX_SHARDS not projected ($SWHY); CI keeps the old variable, retry next tick"
+else
+  case "$FCR" in same|set|would-*)
+    _cps_alert --resolve --id "$FID" "ci-plan-settings $SLUG: CI_FULL_MAX_SHARDS projected again" ;; esac
 fi
 
 # ── 3. the alert ─────────────────────────────────────────────────────────────

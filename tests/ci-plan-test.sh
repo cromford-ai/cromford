@@ -117,7 +117,8 @@ PUSHENV=(CI_PLAN_GH="$T/fake-gh" CI_REPO=o/r CI_SHA=s0 CI_PLAN_SETTLE_S=0 CI_PLA
 : > "$T/gh-sink"
 plan push "${PUSHENV[@]}" CI_ACTOR=operator
 [ "$RC" -eq 0 ] && ok || bad "P1a: a human push must plan cleanly (rc=$RC) [$OUT]"
-{ [ "$(out corpus)" = 1 ] && [ "$(out mode)" = full ] && [ "$(out n)" = 8 ]; } && ok \
+# n=9: ceil(980/120); a full plan's cap is max(CI_MAX_SHARDS, CI_FULL_MAX_SHARDS 48) (BH-11491).
+{ [ "$(out corpus)" = 1 ] && [ "$(out mode)" = full ] && [ "$(out n)" = 9 ]; } && ok \
   || bad "P1a: a push that bypassed the queue runs the FULL corpus once (corpus=$(out corpus) mode=$(out mode) n=$(out n))"
 has "operator" "$(out summary)" && ok || bad "P1a: the summary must name who bypassed the queue: '$(out summary)'"
 # P1b. mergify[bot] and the tree IS a green batch head: no corpus.
@@ -177,7 +178,9 @@ grep -q 'TI_EVENT=pull_request' "$T/sink" && bad "P2: the queue must not be judg
 plan pull_request TI_PR_HEAD_REF=mergify/merge-queue/0a1b2c3d TI_BASE= CI_PLAN_ESCALATION=-
 [ "$(out mode)" = full ] && ok || bad "P2: a merge-queue batch with no base must be mode=full, got '$(out mode)' [$OUT]"
 [ "$(grep -c . "$T/list")" = $((980 + REGN)) ] && ok || bad "P2: the escalated batch must list every suite (980 + $REGN regression *), got $(grep -c . "$T/list")"
-[ "$(out n)" = 8 ] && ok || bad "P2: 980 suites at 120 a shard is 9, capped at 8 — got '$(out n)'"
+[ "$(out n)" = 9 ] && ok || bad "P2: 980 suites at 120 a shard is 9, under the full cap 48 (BH-11491) — got '$(out n)'"
+plan pull_request TI_PR_HEAD_REF=mergify/merge-queue/0a1b2c3d TI_BASE= CI_PLAN_ESCALATION=- CI_FULL_MAX_SHARDS=8
+[ "$(out n)" = 8 ] && ok || bad "P2: with CI_FULL_MAX_SHARDS=8 the escalated batch is 9, capped at 8 — got '$(out n)'"
 [ "$(out escalation)" = "no batch base" ] && ok || bad "P2: the escalation must say why, got '$(out escalation)'"
 plan pull_request TI_PR_HEAD_REF=ticket/mergify/merge-queue-lookalike
 [ "$(out mode)" = selected ] && ok || bad "P2: only a head ref STARTING mergify/merge-queue/ is the queue, got '$(out mode)'"

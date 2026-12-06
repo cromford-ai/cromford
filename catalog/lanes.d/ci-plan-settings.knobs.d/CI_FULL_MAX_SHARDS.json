@@ -1,0 +1,12 @@
+{
+  "env": "CI_FULL_MAX_SHARDS",
+  "read_in": "bin/ci-plan-settings.sh",
+  "type": "int",
+  "default": 48,
+  "min": 1,
+  "max": 64,
+  "unit": "shards",
+  "zero_means": null,
+  "required": true,
+  "note": "BH-11491: the shard cap of a mode=full Harness CI plan (the whole corpus: a workflow_dispatch, a push to main the queue did not test, a `full` label, an escalated batch). bin/ci-plan-settings.sh projects it into the repo variable CI_FULL_MAX_SHARDS, which bin/ci-plan.sh reads; a full plan uses the larger of CI_MAX_SHARDS and this cap, and every other mode keeps CI_MAX_SHARDS. A whole number in 1..64; anything else is refused (warn alert ci-plan-settings-fullcap:<slug>, the old variable stays). The code fallback with no variable is 48. Why 48: run 47580495351 (workflow_dispatch on main c8ceb548d, 2026-12-05) planned 24 shards with the slowest at 2829 s against a 1200 s budget, and every traced shard ran out of its 2400 s trace budget with 0 failed suites. The corpus is about 77,800 s of suite time; 77,800 / 48 is about 1,620 s a shard. Cost: each extra shard is one more job setup (about 1-2 min), on full runs only."
+}

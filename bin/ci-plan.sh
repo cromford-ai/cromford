@@ -224,12 +224,15 @@
 # the budget cannot be split: the line then says `over budget`, and a cap that
 # stops it says `cap reached`. Without the file (the nightly, a caller that
 # passes none), the old rule: n = ceil(suites / CI_SUITES_PER_SHARD), clamped
-# to 1..CI_MAX_SHARDS. Either way one `ci-plan: sizing: time (<source>), ...` or
+# to 1..CI_MAX_SHARDS. A mode=full plan (the whole corpus) uses the larger of
+# CI_MAX_SHARDS and CI_FULL_MAX_SHARDS (default 48) as its cap: the corpus does
+# not fit the base cap under the budget. Either way one `ci-plan: sizing: time (<source>), ...` or
 # `ci-plan: sizing: count, ...` line says which rule ran and why; a batch also
 # sends it as `::notice title=ci-plan sizing::sizing: <...>` (BH-6491, read by
 # bin/ci-shard-replay.sh). The knobs are
 # repo variables, projected from the ci-plan-settings rows by
-# bin/ci-plan-settings.sh (CI_MAX_SHARDS, CI_SHARD_BUDGET_S); a value that is
+# bin/ci-plan-settings.sh (CI_MAX_SHARDS, CI_FULL_MAX_SHARDS,
+# CI_SHARD_BUDGET_S); a value that is
 # not a positive integer falls back to the default and says so, never to zero
 # shards.
 #
@@ -274,8 +277,9 @@
 # none, BH-6838), prepush (a batch only: the dropped count or off, BH-7289;
 # absent on a shard with no CI_PLAN_PREPUSH_FILE), sizing (the sizing line
 # without `ci-plan: sizing: `),
-# shard_budget_s and max_shards (the knob values this plan used, which every
-# shard re-plans with, BH-6876), spa and
+# shard_budget_s, max_shards and full_max_shards (the knob values this plan
+# used, which every shard re-plans with, BH-6876; max_shards is the base cap
+# even on a full plan), spa and
 # worker (BH-4969: 0 only on a batch-selected batch none of whose paths
 # cbe_affects that job, so the console-ui / worker-jobs job runs just its
 # "not affected by this batch" step; 1 on every other path), reused (suites
@@ -327,7 +331,7 @@ while [ $# -gt 0 ]; do
     --expect-n) [ $# -ge 2 ] || { echo "ci-plan: --expect-n needs a number" >&2; exit 2; }; EXPECT="$2"; shift ;;
     --tier)     case "${2:-}" in nightly|nightly-full) TIER="$2" ;;
                   *) echo "ci-plan: --tier takes 'nightly' or 'nightly-full'" >&2; exit 2 ;; esac; shift ;;
-    -h|--help)  sed -n '2,313p' "$0"; exit 0 ;;
+    -h|--help)  sed -n '2,320p' "$0"; exit 0 ;;
     *) echo "ci-plan: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -343,6 +347,10 @@ knob() { # knob <name> <default> — a positive integer, or the default, said ou
 }
 PER=$(knob CI_SUITES_PER_SHARD 120)
 MAX=$(knob CI_MAX_SHARDS 8)
+# The cap of a MODE=full plan (the whole corpus). Settings row:
+# catalog/lanes.d/ci-plan-settings.knobs.d/CI_FULL_MAX_SHARDS.json; 48 is the
+# documented fallback. The larger of the two caps applies (see below).
+FULL_MAX=$(knob CI_FULL_MAX_SHARDS 48)
 BUDGET=$(knob CI_SHARD_BUDGET_S 480)
 
 EV="${CI_EVENT:-}"
@@ -1088,6 +1096,12 @@ TOTAL=$(sed -n 's/^impact: [0-9]* of \([0-9]*\) suites.*/\1/p' "$WHY" | tail -1)
 # ci-select's own full answer (infra path, train, `full` label, unknown reach)
 # is a full run whatever the event called it.
 [ "$MODE" = selected ] && [ "$COUNT" -ge "$TOTAL" ] && MODE=full
+# A full plan sizes the whole corpus, which does not fit the base cap under
+# the per-shard budget: it gets the larger of CI_MAX_SHARDS and
+# CI_FULL_MAX_SHARDS. max_shards stays the base cap, so a shard re-plan with
+# the plan job's two outputs applies this same rule.
+BASE_MAX=$MAX
+if [ "$MODE" = full ] && [ "$FULL_MAX" -gt "$MAX" ]; then MAX=$FULL_MAX; fi
 
 # size_by_time — rc 0 with N and SIZING from the measured durations (see
 # SIZING in the header); rc 1 with SZ_WHY when the count rule must answer.
@@ -1176,7 +1190,7 @@ if [ -n "${GITHUB_OUTPUT:-}" ]; then
     echo "push_class=$PUSH_CLASS"
     [ "$BATCH" = 0 ] || echo "full_triggers=$FTRIG"
     [ "$BATCH" = 0 ] || [ -z "$PP_OUT" ] || echo "prepush=$PP_OUT"
-    echo "sizing=$SIZING"; echo "shard_budget_s=$BUDGET"; echo "max_shards=$MAX"
+    echo "sizing=$SIZING"; echo "shard_budget_s=$BUDGET"; echo "max_shards=$BASE_MAX"; echo "full_max_shards=$FULL_MAX"
     [ "$REUSE_KEYS" = 0 ] || { echo "reused=$REUSED_N"; echo "saved_s=$SAVED"; echo "reuse=$REUSE"; }
   } >> "$GITHUB_OUTPUT"
 fi
