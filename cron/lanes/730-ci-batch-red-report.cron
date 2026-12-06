@@ -4,6 +4,9 @@
 # Why merge-queue batches go red: one local record per batch run of Harness CI
 # (the failing suites, the suites each member's pre-queue gate ran), then
 # state/ci-batch-red/latest.tsv and one log line with red_rate= and case=.
-# Once a day at 06:37, off the :11/:23/:41/:53 batch-ledger and learned lanes;
+# Hourly at :37 (BH-11255; daily before, so one budget stop lost a whole day),
+# off the :11/:23/:41/:53 batch-ledger and learned lanes. Each tick also reads
+# the ci_batches ledger once, so every red batch it holds gets a record, red
+# first, and writes one line to logs/ci-batch-red-coverage.log.
 # gh_budget_low is asked before each run read. Kill: bin/harness-ctl.sh off ci-batch-red-report.
-37 6 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/ci-batch-red-report.sh >/dev/null 2>&1
+37 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/ci-batch-red-report.sh >/dev/null 2>&1

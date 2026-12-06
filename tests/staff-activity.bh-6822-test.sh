@@ -143,6 +143,7 @@ _jobs_req_file() {
   return 1
 }
 gh_rest() {
+  staff_gh_route "$FXT/open-issues.json" https://github.com/example/fixture/issues/7 "$@" && return "$STAFF_GH_RC"
   [ "${3:-}" = --input ] && cp "$4" "$FXT/gh-payload.json"
   GH_REST_STATUS=201
   printf '{"number":7,"html_url":"https://github.com/example/fixture/issues/7"}\n'
@@ -151,6 +152,10 @@ gh_rest() {
 gh_rest_issue_list() { GH_REST_STATUS=200; echo '[]'; return 0; }
 lane_role_model() { printf 'stub-model\n'; }
 SH
+# TEST-CHANGE (BH-11450): staff files through the filer seam (search/issues,
+# the marker read, the POST, the read-back): tests/lib/staff-gh-search.bh-11450.sh
+# answers the reads; the POST answer above is unchanged.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/fx.sh"
 reset() {
   local d
   for d in "$H/state" "$H/logs" "$H/flags" "$H/locks" "$FXT"; do scratch_rm "$d" || exit 1; done

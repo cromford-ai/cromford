@@ -1676,7 +1676,23 @@ ti_select_from() {
   ti_why_rows "$map" "$work" | LC_ALL=C sort -u > "$TI_TMP/why"
   # BH-7288: a bin/lib/ .sh change keeps only the sourcers that reach a changed
   # function (the lib's header has the rules); a failure leaves the rows as is.
+  # BH-11458: keep the file-wide rows, to count what the narrowing left out.
+  # Skipped when TI_FN_NARROW or TI_FN_REACH is off (no suffix then).
+  local wide=""
+  case "${TI_FN_NARROW-}:${TI_FN_REACH:-1}" in
+    :1|1:1) wide="$TI_TMP/why.wide"; cp "$TI_TMP/why" "$wide" || wide="" ;;
+  esac
   { . "$SELF_DIR/lib/test-impact-fn-reach.sh" && fnr_apply "$map" "$changed" "$TI_TMP/why"; } || echo "fn-reach: fallback (lib failed)" >&2
+  # fnr.narrowed holds the count of narrowed paths; fnr_apply writes it only
+  # on success under the knob. The suffix stays inside the reason parentheses.
+  local left_sfx="" nar=0 left
+  if [ -n "$wide" ] && [ -s "$TI_TMP/fnr.narrowed" ]; then
+    read -r nar < "$TI_TMP/fnr.narrowed" || nar=0
+    if [ "${nar:-0}" -gt 0 ] 2>/dev/null; then
+      left=$(LC_ALL=C comm -23 <(cut -f1 "$wide" | LC_ALL=C sort -u) <(cut -f1 "$TI_TMP/why" | LC_ALL=C sort -u) | grep -c .)
+      left_sfx="; fn-reach left out $left"
+    fi
+  fi
   # BH-8099: a comment-only path keeps only its self, reads, learned,
   # regression and always rows (and its directory scanners).
   if [ -s "$TI_TMP/comment-only" ]; then
@@ -1692,7 +1708,7 @@ ti_select_from() {
   if [ "$WHY" = 1 ]; then cat "$TI_TMP/why"
   else cut -f1 "$TI_TMP/why" | LC_ALL=C sort -u; fi
   printf 'impact: %d of %d suites (%s)\n' "$n" "$total" \
-    "${reason:-selected: $(grep -c . <"$changed") changed path(s)}" >&3
+    "${reason:-selected: $(grep -c . <"$changed") changed path(s)}$left_sfx" >&3
 }
 
 # ti_map_path — the map to select against: --map if given, else a fresh build.

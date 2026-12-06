@@ -149,6 +149,7 @@ _jobs_req_file() {
 gh_rest() {
   printf 'gh_rest %s %s\n' "$1" "$2" >> "$FXT/gh.log"
   [ "${3:-}" = --input ] && jq -c . "$4" >> "$FXT/gh-payloads.jsonl"
+  staff_gh_route "$FXT/open-issues.json" https://github.com/fx-org/fx-repo/issues/7 "$@" && return "$STAFF_GH_RC"
   GH_REST_STATUS=201
   printf '{"number":7,"html_url":"https://github.com/fx-org/fx-repo/issues/7"}\n'
   return 0
@@ -156,6 +157,10 @@ gh_rest() {
 gh_rest_issue_list() { printf 'LIST %s\n' "$*" >> "$FXT/gh.log"; GH_REST_STATUS=200; echo '[]'; return 0; }
 lane_role_model() { printf 'stub-model\n'; }
 SH
+# TEST-CHANGE (BH-11450): staff files through the filer seam (search/issues,
+# the marker read, the POST, the read-back): tests/lib/staff-gh-search.bh-11450.sh
+# answers the reads; the POST answer below is unchanged.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/stafffx.sh"
 # WM_FIXTURE (the collector): the staff findings read answers $FXT/findings.json,
 # else the records as findings; the outcomes POST and gh_rest PATCH are logged.
 cat > "$T/wmfx.sh" <<'SH'
@@ -422,7 +427,8 @@ if [ "$M1OK" = 1 ]; then
   eq "M2 agent-calls" "$(cat "$FXT/ac.log")" "staff-tick|watchman"
   eq "M2 refuse digest lines" "$(grep -c 'agent=watchman level=automation verdict=refuse ' "$S/logs/staff-digest.log" 2>/dev/null)" 2
   eq "M2 issue creates" "$(grep -c '^gh_rest POST' "$FXT/gh.log")" 0
-  eq "M2 issue list calls" "$(grep -c '^LIST' "$FXT/gh.log")" 0
+  # TEST-CHANGE (BH-11450): the dedupe read is the filer seam's search now.
+  eq "M2 issue list calls" "$(grep -c '^LIST\|^gh_rest GET search/issues' "$FXT/gh.log")" 0
   eq "M2 digested records" "$(jq -r 'select(.outcome == "digested") | .fingerprint' "$FXT/records.jsonl" 2>/dev/null | grep -c .)" 2
   eq "M2 other records" "$(jq -r 'select(.outcome != "digested") | .outcome' "$FXT/records.jsonl" 2>/dev/null | grep -c .)" 0
   eq "M2 beats" "$(lines "$FXT/beats.log")" 1

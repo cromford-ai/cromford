@@ -286,13 +286,14 @@ slice; the C2 lane's sandbox run is that proof.
 
 ## The filer seam (BH-7923)
 
-**`trk_file_once <slug> <query> <titlefile> <bodyfile> [--marker <text>] [--label <l>]...`**
+**`trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--label <l>]...`**
 in `bin/lib/trk-file.sh` is the one path a filer uses to file a ticket. A
 filer never calls `tracker_create` without it. It maps the slug to a fleet
 project (`bin/project-of.sh --repo`) and takes that project's tracker context;
 a resolved project with no context is rc 1 and never falls back to GitHub, and
 a slug outside fleet.conf is GitHub (`TRK_SLUG=<slug>`). Then one
-`tracker_search <query>`, the open rows whose title holds the query, each read
+`tracker_search <query>`, the open rows whose title holds the query (with
+`--exact`: whose title EQUALS the trimmed query, case-sensitive), each read
 for the marker when `--marker` is given, and ONE `tracker_create` only when no
 open row matches. rc 0 prints one JSON line: `{"action":"existing",id,key,url}`,
 or `{"action":"created",id,key,url,relationErrors,labelsMissing}` (a non-empty
@@ -302,12 +303,17 @@ the read-back lacks gets one `tracker_label_add`), or under `TRK_DRY=1`
 rc 1: no ticket (search, read or create failed, or the search answered a full
 `trk_search.max_rows` page with no match). rc 75: rate-limited. Filers on the
 seam: `bin/outcome-check.sh`, `bin/lib/post-merge-verify.sh`,
-`bin/hotspot-split-ticket.sh`. The other filers move in later slices.
+`bin/hotspot-split-ticket.sh`, `bin/up10-lane.sh` (`up10: <slug>`, `--exact`,
+label `ai-build`; a key `#<n>` launches `run-build.sh cromford <n> BH-<n>`,
+any other key `<id> <key>`) and `bin/staff.sh` `file_issue` (the finding's
+title, `--marker "<!-- staff-fp:<fp> -->"`, label `staff:<agent>`; rc 75 stops
+filing for the rest of the tick). The other filers move in later slices.
 
 | what | how |
 |---|---|
 | the decision table, exit paths, the Linear stub through the contract | `HARNESS_TEST_SANDBOX=1 bash tests/trk-file.bh-7923-test.sh` |
 | each filer searches first and creates once on Linear; a second run creates nothing | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create-test.sh` |
+| `--exact` and its near misses; up10 and staff search first and create once on Linear | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11450-test.sh` |
 
 **What usually lies:** the stateful Linear stub (`tests/lib/linear-stub.bh-7923.sh`)
 is written to Linear's documented schema, not recorded.

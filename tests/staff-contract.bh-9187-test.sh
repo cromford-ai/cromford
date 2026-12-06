@@ -196,6 +196,7 @@ flag_set() { printf 'FLAGSET %s\n' "$*" >> "$FXT/flags.log"; mkdir -p "$HARNESS/
 gh_rest() {
   local m=$1 p=$2; shift 2
   printf '%s %s\n' "$m" "$p" >> "$FXT/gh.log"
+  staff_gh_route "$FXT/open-issues.json" https://github.com/example-org/cromford/issues/7 "$m" "$p" "$@" && return "$STAFF_GH_RC"
   GH_REST_STATUS=$(cat "$FXT/create.status" 2>/dev/null || echo 201)
   case "$GH_REST_STATUS" in 2*) ;; *) return 75 ;; esac
   printf '{"number":7,"html_url":"https://github.com/example-org/cromford/issues/7"}\n'
@@ -203,6 +204,10 @@ gh_rest() {
 gh_rest_issue_list() { printf 'LIST %s %s %s\n' "$1" "$2" "${3:-}" >> "$FXT/gh.log"; GH_REST_STATUS=200; echo '[]'; }
 lane_role_model() { printf 'stub-model\n'; }
 SH
+# TEST-CHANGE (BH-11450): staff files through the filer seam (search/issues,
+# the marker read, the POST, the read-back): tests/lib/staff-gh-search.bh-11450.sh
+# answers the reads; the POST answer below is unchanged.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/fx.sh"
 
 item() { jq -cn --arg id "$1" '{item: {id: $id}, title: ("Fixture finding " + $id),
   source: {kind: "fixture", url: ("https://example.com/fx/" + $id), labels: []}, observedAt: "2026-11-06T00:00:00Z"}'; }

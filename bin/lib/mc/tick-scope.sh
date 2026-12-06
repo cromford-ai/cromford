@@ -65,7 +65,9 @@
 #   it) to 1, or to 0 on a keyed (MC_ONLY_KEYS) or one-project (MC_ONLY_PROJECT)
 #   tick. On a fleet-sweep tick with MC_MAIN_RED_DETECT not 0 it runs
 #   bin/main-red-detector.sh once under locks/main-red-detect-tick.lock
-#   (MC_LOCK_DIR). Runs after mc_keyed_tick_parse and before the driver's parent
+#   (MC_LOCK_DIR). On a fleet-sweep tick it then runs mc_orphan_lock_sweep
+#   (bin/lib/mc/orphan-lock-sweep.sh, BH-11456: alert only, kills nothing).
+#   Runs after mc_keyed_tick_parse and before the driver's parent
 #   GH_ETAG_COUNT_FILE export. Needs mc_log.
 #
 # mc_tick_sweeps (BH-7879)
@@ -429,6 +431,11 @@ if [ "$MC_FLEET_SWEEPS" = 1 ] && [ "${MC_MAIN_RED_DETECT:-1}" != 0 ] && [ -x "$H
     # The full pass waits up to MAIN_RED_FULL_PASS_LOCK_WAIT_S; the recheck never does.
     "$H/bin/main-red-detector.sh" --wait-lock >> "$H/logs/main-red-detector.log" 2>&1 || true
   ) 9>"$MC_LOCK_DIR/main-red-detect-tick.lock" || true
+fi
+# BH-11456: a per-PR lock held only by orphaned prequeue fast-run processes is
+# logged and alerted, never killed (bin/lib/mc/orphan-lock-sweep.sh).
+if [ "$MC_FLEET_SWEEPS" = 1 ] && [ -r "${BASH_SOURCE[0]%/*}/orphan-lock-sweep.sh" ] && . "${BASH_SOURCE[0]%/*}/orphan-lock-sweep.sh"; then
+  mc_orphan_lock_sweep || true
 fi
 }
 

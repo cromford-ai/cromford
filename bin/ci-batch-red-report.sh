@@ -25,10 +25,14 @@
 #              the ci-batch-ledger lane) through bin/jobs-client.sh, at most
 #              CI_BATCH_RED_LEDGER_LIMIT rows (a truncated answer is unreadable):
 #                ci-batch-red-causes: repo=<r> days=<d> red=<n> minutes=<read|unreadable|not-configured> minutes_missing=<k>
+#                ci-batch-red-causes-inputs: ledger_red=<n|-> eject_files=<n> gate_files=<n> baseline_shas=<n> prime_red=<n>
 #                run_id created culprit cause suites minutes   (TSV, oldest first)
 #                cause batches runner_minutes                  (TSV, all 7 causes)
 #              minutes_missing counts red batches with no billed_min row, so a
 #              partial sum is never read as complete. rc 0 on every path.
+#              Line 2 (BH-11255, cbr_inputs) counts the inputs the rule read;
+#              ledger_red is the red merge-queue rows of the same GET (`-` when
+#              it was not read), so `red=` and `ledger_red=` can be compared.
 #              The seeded-random cause reads the known random-dependent tests
 #              in catalog/ci-batch-red-random.d/*.tsv (next to this script,
 #              else $HARNESS/catalog); a bad row is one stderr line.
@@ -47,9 +51,19 @@
 #      Also the prequeue-group-gate.yml workflow_dispatch runs (BH-9439; the
 #      gate since BH-8327), titled `prequeue group=g<hex> main=<sha>`.
 #      Unreadable = only the per-PR runs are used (not a stop).
-#   4. each run with no record at its current run_attempt, oldest first, at
-#      most CI_BATCH_RED_MAX (the rest are `deferred`), gh_budget_low before
-#      each (low = the rest are deferred):
+#   3b. (BH-11255) one GET /api/ci-batches through bin/jobs-client.sh, at most
+#      CI_BATCH_RED_LEDGER_LIMIT rows. Each merge-queue `failure` row whose run
+#      the step 2 list does not hold and that has no current record joins the
+#      todo; step 4 first reads actions/runs/<id> for its created time,
+#      attempt, conclusion, tree and members (a failed read is a strike; a
+#      conclusion that is not failure or success: one log line, no record).
+#      Unreadable or truncated = `unreadable`, no JOBS_URL = `not-configured`;
+#      both leave the step 2 list alone.
+#   4. each run with no current record (none at its run_attempt, or a readable
+#      red record with no `members` line, BH-11255): red first, then green,
+#      each oldest first, at most CI_BATCH_RED_MAX (the rest are `deferred`),
+#      gh_budget_low before each (low = the rest are deferred, so the next
+#      tick starts at the oldest absent red run):
 #      - its jobs (filter=latest; a list longer than the pages read = a failed
 #        read). The shard jobs are `Tests, traced (shard ...`. A red run: the
 #        log of each FAILED shard. A green run: the log of EVERY shard. A log is
@@ -60,7 +74,10 @@
 #        shard and not a fan-in (`Pure-logic gate fixtures`, `Tests cannot touch
 #        a real harness`), or a failed shard whose log names no failing suite:
 #        `fail job:<name> other`.
-#      - members: each `#<n>` in the first line of head_commit.message.
+#      - members (BH-11255, cbr_members in bin/lib/ci-batch-red-causes.sh):
+#        the `#<n>` of a `merge queue: checking|merged` display_title, else
+#        `Merge of PR <n>` on the head commit's first line, else each `#<n>`
+#        on that line. The rule that gave them is the `members` line.
 #      - red runs, per member: the newest gate created before the batch, of
 #        two candidates: the newest per-PR run for that PR (its `gate` job), and
 #        the newest group run, of the newest CI_BATCH_RED_GROUP_SCAN group runs
@@ -116,6 +133,12 @@
 #      ci-batch-red-gate: repo=<r> days=<d> red=<n> gate_unread=<u> gate_unread_pct=<pct|->
 #      u = red runs in the window recorded unread, or with member PRs and a
 #      `gate <pr> ?` line or no gate line; pct = u*100/red truncated, - at red=0.
+#      After it, one line to logs/ci-batch-red-coverage.log (BH-11255; in
+#      --dry-run on stdout after the gate line):
+#      ci-batch-red-coverage: repo=<r> days=<d> ledger_red=<n|unreadable|not-configured>
+#        recorded_red=<n> absent=<k|-> read=<n> deferred=<n>
+#      absent = ledger red runs with no record after the tick (`-` when the
+#      ledger was not read); recorded_red = the red records of the window.
 #   9. once per ISO week (BH-8062), in logs/ci-batch-red-week.log (not the
 #      tick log, which keeps one line a tick):
 #      the last complete week (Mon 00:00Z to the next Mon 00:00Z, the week
@@ -132,6 +155,7 @@
 #
 # RECORD FORMAT, one file per run, $H/state/ci-batch-red/runs/<run_id>:
 #   run <id> attempt <n> created <epoch> concl red|green tree <tree|-> prs <csv|-> [unread]
+#   members<TAB>title|message|hash|none   (BH-11255; body line 1, not in unread)
 #   ran<TAB><suite>
 #   fail<TAB><suite>|job:<name><TAB><rc>|trace|other
 #   gate<TAB><pr><TAB><verdict>|?<TAB><csv of suites it ran>|-
@@ -150,13 +174,15 @@
 #                              a batch names its culprit PR (BH-9410)
 #   CI_BATCH_RED_MAINRED_WINDOW_S 7200 (600..86400) main red evidence this long
 #                              before a batch makes it main-red (BH-9410)
-#   CI_BATCH_RED_LEDGER_LIMIT 5000 (1..5000) the row cap of the --causes
-#                              ci-batches GET (worker max 5000) (BH-9410)
+#   CI_BATCH_RED_LEDGER_LIMIT 5000 (1..5000) the row cap of the ci-batches GET
+#                              of --causes and of the tick's coverage read
+#                              (step 3b, BH-11255) (worker max 5000) (BH-9410)
 #   CI_BATCH_RED_REPO          the repo read (default HARNESS_REPO); not settable
 # Kill switch: bin/harness-ctl.sh off ci-batch-red-report (flags/lane-off-ci-batch-red-report)
 # The lane id is the script name, as every cron lane's is (tests/lanes-registry-test.sh).
 # Tests: tests/ci-batch-red-report.bh-8048-test.sh, tests/ci-batch-red-week.bh-8062-test.sh,
-#   tests/ci-batch-red-causes.bh-9410-test.sh, tests/ci-batch-red-report.bh-9439-test.sh
+#   tests/ci-batch-red-causes.bh-9410-test.sh, tests/ci-batch-red-report.bh-9439-test.sh,
+#   tests/ci-batch-red-report.bh-11255-test.sh
 set -uo pipefail
 DRY=""; DAYS_ARG=""; CAUSES=""
 usage() { echo "usage: ci-batch-red-report.sh [--days N] [--dry-run | --causes]" >&2; exit 2; }
@@ -165,7 +191,7 @@ while [ $# -gt 0 ]; do
     --days) [ $# -ge 2 ] || usage; DAYS_ARG="$2"; shift ;;
     --dry-run) DRY=1 ;;
     --causes) CAUSES=1 ;;
-    -h|--help) sed -n '2,156p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,181p' "$0"; exit 0 ;;
     *) usage ;;
   esac
   shift
@@ -203,6 +229,9 @@ wlog() { if [ -n "$DRY" ]; then echo "$*"; else echo "$(STAMP) $*" >> "$WLOG" 2>
 # The gate-unread line (step 8, BH-9439) has its own log for the same reason.
 GLOG="$H/logs/ci-batch-red-gate.log"
 glog() { if [ -n "$DRY" ]; then echo "$*"; else echo "$(STAMP) $*" >> "$GLOG" 2>/dev/null; fi; return 0; }
+# The coverage line (step 8, BH-11255) has its own log for the same reason.
+CLOG="$H/logs/ci-batch-red-coverage.log"
+clog() { if [ -n "$DRY" ]; then echo "$*"; else echo "$(STAMP) $*" >> "$CLOG" 2>/dev/null; fi; return 0; }
 
 # knob <ENV> <default> <min> <max> — lane_knob (row, env, registry default)
 #   when the lane gate is loaded, else the env, else the default; a value that
@@ -250,6 +279,28 @@ fi
 SHARD='Tests, traced (shard'
 FANIN='Pure-logic gate fixtures|Tests cannot touch a real harness'
 
+# ledger_get <out> — the one GET /api/ci-batches of a tick, through
+#   bin/jobs-client.sh in a subshell (BH-11255). rc 0 read, 3 not configured,
+#   1 failed.
+ledger_get() {
+  ( # shellcheck source=/dev/null
+    . "$BIN/jobs-client.sh" 2>/dev/null || . "$H/bin/jobs-client.sh" 2>/dev/null || exit 3
+    command -v _jobs_req >/dev/null 2>&1 && command -v jobs_configured >/dev/null 2>&1 && jobs_configured || exit 3
+    enc=$(jq -rn --arg r "$REPO" '$r | @uri' 2>/dev/null) || exit 1
+    _jobs_req GET "/api/ci-batches?repo=$enc&since=$SINCE&limit=$LEDGER_LIMIT" > "$1" 2>/dev/null || exit 1
+  ) </dev/null
+}
+# ledger_red <file> — the merge-queue `failure` rows of a /api/ci-batches
+#   answer, one per run_id: `<run_id> <epoch> <attempt>`. rc 1 when the answer
+#   is not a rows array or is truncated (unreadable).
+ledger_red() {
+  jq -e '(.rows | type) == "array" and (.truncated != true)' "$1" >/dev/null 2>&1 || return 1
+  jq -r '[.rows[] | select(((.head_ref // "") | tostring | startswith("mergify/merge-queue/"))
+            and .conclusion == "failure" and ((.run_id // "") | tostring | test("^[0-9]+$")))]
+         | unique_by(.run_id | tostring | tonumber)[]
+         | "\(.run_id) \((.started_at // .completed_at // "") | tostring | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch 0)) \(.run_attempt // 1)"' "$1" 2>/dev/null
+}
+
 # --causes (BH-9410): local records only, no GitHub read and no write; one
 # GET /api/ci-batches for the minutes. rc 0 on every path.
 if [ -n "$CAUSES" ]; then
@@ -276,11 +327,17 @@ if [ -n "$CAUSES" ]; then
     fi
   fi
   jq -r 'to_entries[] | "\(.key)\t\(.value)"' "$CT/min" > "$CT/min.tsv" 2>/dev/null || : > "$CT/min.tsv"
-  awk -F'\t' -v repo="$REPO" -v days="$DAYS" -v min="$MIN" -v order="$CBR_CAUSES" '
+  # Line 2 (BH-11255): the inputs the rule read, and the ledger's red count.
+  LRED=-
+  if [ "$MIN" = read ] && ledger_red "$CT/ledger" > "$CT/lred"; then LRED=$(grep -c . < "$CT/lred"); fi
+  if command -v cbr_inputs >/dev/null 2>&1; then INPUTS=$(cbr_inputs "$LRED")
+  else INPUTS="ci-batch-red-causes-inputs: ledger_red=$LRED lib=not-loaded"; fi
+  awk -F'\t' -v repo="$REPO" -v days="$DAYS" -v min="$MIN" -v order="$CBR_CAUSES" -v inputs="$INPUTS" '
     FILENAME == ARGV[1] { M[$1] = $2; next }
     { n++; row[n] = $0; m = (($1 in M) ? M[$1] : "-"); MM[n] = m; if (m == "-") miss++; else S[$4] += m; B[$4]++ }
     END {
       printf "ci-batch-red-causes: repo=%s days=%s red=%d minutes=%s minutes_missing=%d\n", repo, days, n, min, miss
+      print inputs
       print "run_id\tcreated\tculprit\tcause\tsuites\tminutes"
       for (i = 1; i <= n; i++) { split(row[i], x, "\t"); printf "%s\t%s\t%s\t%s\t%s\t%s\n", x[1], x[2], x[3], x[4], x[5], MM[i] }
       print "cause\tbatches\trunner_minutes"
@@ -328,11 +385,16 @@ if ! list_runs harness-ci.yml "$SINCE" "$TMP/runs.json"; then
   log "ci-batch-red: repo=$REPO: runs page unreadable — nothing written this tick"
   exit 0
 fi
-# `<id> <created> <attempt> <red|green> <tree|-> <prs|->`, oldest first; `ignored <n>` last.
-if ! jq -r '[unique_by(.id)[] | select((.head_branch // "") | startswith("mergify/merge-queue/"))] as $q
+# `<id> <created> <attempt> <red|green> <tree|-> <prs|-> <source>`, oldest first;
+# `ignored <n>` last. The members and their source come from cbr_members
+# (bin/lib/ci-batch-red-causes.sh, BH-11255); without the lib, the BH-8048 rule.
+if command -v cbr_members_def >/dev/null 2>&1; then MEMDEF=$(cbr_members_def)
+else MEMDEF='def cbr_members: ((.head_commit.message // "") | split("\n")[0] | [scan("#([0-9]+)")[0]] | unique_by(tonumber) | join(",")) as $p | (if $p == "" then ["-", "none"] else [$p, "hash"] end);'
+fi
+if ! jq -r "$MEMDEF"'[unique_by(.id)[] | select((.head_branch // "") | startswith("mergify/merge-queue/"))] as $q
     | ($q | map(select(.conclusion == "failure" or .conclusion == "success"))
        | sort_by(.created_at // "", .id)[]
-       | "\(.id) \((.created_at // "") | (try fromdateiso8601 catch 0)) \(.run_attempt // 1) \(if .conclusion == "failure" then "red" else "green" end) \(.head_commit.tree_id // "-") \(((.head_commit.message // "") | split("\n")[0] | [scan("#([0-9]+)")[0]] | unique_by(tonumber) | join(",")) as $p | if $p == "" then "-" else $p end)"),
+       | "\(.id) \((.created_at // "") | (try fromdateiso8601 catch 0)) \(.run_attempt // 1) \(if .conclusion == "failure" then "red" else "green" end) \(.head_commit.tree_id // "-") \(cbr_members | "\(.[0]) \(.[1])")"),
       "ignored \($q | map(select(.conclusion != "failure" and .conclusion != "success")) | length)"' \
     "$TMP/runs.json" > "$TMP/list" 2>/dev/null; then
   log "ci-batch-red: repo=$REPO: run list did not parse — nothing written this tick"
@@ -340,14 +402,45 @@ if ! jq -r '[unique_by(.id)[] | select((.head_branch // "") | startswith("mergif
 fi
 IGNORED=$(awk '$1 == "ignored" {print $2}' "$TMP/list")
 
-# rec_attempt <id> — the attempt the record holds, 0 when none
-rec_attempt() { awk 'NR == 1 && $1 == "run" && $3 == "attempt" { print $4 + 0; exit }' "$RUNS_DIR/$1" 2>/dev/null || true; }
-: > "$TMP/todo"
-while read -r id created attempt concl tree prs; do
+# rec_attempt <id> — the attempt the record holds, 0 when none. A readable red
+#   record (`concl red`, not `unread`) with no `members` line was written
+#   before BH-11255 (members from the head commit only, so `prs -`): 0, so it
+#   is read once more.
+rec_attempt() {
+  awk 'NR == 1 { if ($1 != "run" || $3 != "attempt") { bad = 1; exit }
+                 a = $4 + 0; rr = ($7 == "concl" && $8 == "red" && $13 != "unread"); next }
+       $1 == "members" { m = 1; exit }
+       END { if (bad || NR == 0) exit; print ((rr && !m) ? 0 : a) }' "$RUNS_DIR/$1" 2>/dev/null || true
+}
+: > "$TMP/todo.u"
+while read -r id created attempt concl tree prs src; do
   case "$id" in ''|*[!0-9]*) continue ;; esac
   a=$(rec_attempt "$id"); [ "${a:-0}" -ge "$attempt" ] && continue
-  echo "$id $created $attempt $concl $tree $prs" >> "$TMP/todo"
+  echo "$id $created $attempt $concl $tree $prs ${src:-hash}" >> "$TMP/todo.u"
 done < "$TMP/list"
+
+# 3b. the ci_batches ledger (BH-11255): every red merge-queue batch the
+# ci-batch-ledger lane recorded in the window. A red run the GitHub list does
+# not hold and that has no current record joins the todo with source `?`
+# (step 4 reads actions/runs/<id> first). Unreadable or not configured: the
+# GitHub list alone, as before.
+LEDGER_RED=not-configured; : > "$TMP/lred"
+ledger_get "$TMP/ledger"; lrc=$?
+if [ "$lrc" = 0 ]; then
+  if ledger_red "$TMP/ledger" > "$TMP/lred"; then LEDGER_RED=$(grep -c . < "$TMP/lred")
+  else LEDGER_RED=unreadable; : > "$TMP/lred"; fi
+elif [ "$lrc" != 3 ]; then
+  LEDGER_RED=unreadable
+fi
+while read -r id created attempt; do
+  case "$id" in ''|*[!0-9]*) continue ;; esac
+  awk -v i="$id" '$1 == i { f = 1; exit } END { exit !f }' "$TMP/list" && continue
+  a=$(rec_attempt "$id"); [ "${a:-0}" -ge "${attempt:-1}" ] && continue
+  echo "$id ${created:-0} ${attempt:-1} red - - ?" >> "$TMP/todo.u"
+done < "$TMP/lred"
+# Red first, then green, each oldest first: a budget stop defers the newest,
+# so the next tick starts at the oldest absent red run.
+sort -k4,4r -k2,2n -k1,1n "$TMP/todo.u" > "$TMP/todo"
 TODO=$(grep -c . < "$TMP/todo")
 
 # 3. the gate run list, only when a red run is to be read: `<pr> <created> <run_id>`
@@ -456,15 +549,27 @@ gate_line() {
     printf 'gate\t%s\t?\t-\n' "$pr"
   fi
 }
-# strike <id> <created> <head line> — a failed read; the third writes the record unread
+# strike <id> <created> <head line> [<source>] — a failed read; the third
+#   writes the record unread. A readable record that is there already (a
+#   re-read of an old red record, BH-11255) is kept: the third strike only adds
+#   its `members` line (the source given, `none` when unknown), with the new
+#   head line when the source is known, so its fail and gate lines stay.
 strike() {
-  local id="$1" created="$2" headl="$3" n
+  local id="$1" created="$2" headl="$3" src="${4:-}" n
   UNREAD=$(( UNREAD + 1 ))
   n=$(awk '{print $2; exit}' "$RUNS_DIR/$id.strikes" 2>/dev/null)
   case "$n" in ''|*[!0-9]*) n=0 ;; esac
   n=$(( n + 1 ))
   if [ "$n" -ge 3 ]; then
-    if echo "$headl unread" > "$RUNS_DIR/.$id.tmp" 2>/dev/null && mv -f "$RUNS_DIR/.$id.tmp" "$RUNS_DIR/$id" 2>/dev/null; then
+    # The record body is built in $TMP first; the one write below puts it in
+    # place, so both branches share a single state/ writer (BH-4159).
+    if awk 'NR == 1 { ok = ($1 == "run" && $13 != "unread"); exit } END { exit !ok }' "$RUNS_DIR/$id" 2>/dev/null; then
+      case "$src" in ''|'?') src=none; headl=$(head -1 "$RUNS_DIR/$id") ;; esac
+      { echo "$headl"; printf 'members\t%s\n' "$src"; awk 'NR > 1 && $1 != "members"' "$RUNS_DIR/$id"; } > "$TMP/strike.rec" 2>/dev/null
+    else
+      echo "$headl unread" > "$TMP/strike.rec" 2>/dev/null
+    fi
+    if cat "$TMP/strike.rec" > "$RUNS_DIR/.$id.tmp" 2>/dev/null && mv -f "$RUNS_DIR/.$id.tmp" "$RUNS_DIR/$id" 2>/dev/null; then
       rm -f "$RUNS_DIR/$id.strikes"
     else
       rm -f "$RUNS_DIR/.$id.tmp"; log "ci-batch-red: run $id: record write failed — it is read again next tick"
@@ -476,17 +581,33 @@ strike() {
 }
 
 # 4. each run to read, up to MAX
-DONE=0; DEFER=0; UNREAD=0
-while read -r id created attempt concl tree prs; do
+DONE=0; DEFER=0; UNREAD=0; READN=0
+while read -r id created attempt concl tree prs src; do
   [ -n "$id" ] || continue
   if [ "$DONE" -ge "$MAX" ]; then DEFER=$(( DEFER + 1 )); continue; fi
   if [ "$DONE" -gt 0 ] && command -v gh_budget_low >/dev/null 2>&1 && gh_budget_low ci-batch-red-report; then
     DEFER=$(( DEFER + 1 )); DONE=$MAX; continue
   fi
-  DONE=$(( DONE + 1 ))
+  DONE=$(( DONE + 1 )); READN=$(( READN + 1 ))
   headl="run $id attempt $attempt created $created concl $concl tree $tree prs $prs"
-  if ! read_jobs "$id" "$TMP/jobs"; then strike "$id" "$created" "$headl"; continue; fi
-  : > "$TMP/body"; ok=1
+  # A ledger run (source `?`): its metadata first. A failed read is a strike.
+  if [ "$src" = "?" ]; then
+    if ! { gh_ci_api "$REPO" "repos/$REPO/actions/runs/$id" > "$TMP/meta" 2>/dev/null </dev/null \
+           && meta=$(jq -r "$MEMDEF"'select(.id != null)
+                | "\((.created_at // "") | (try fromdateiso8601 catch 0)) \(.run_attempt // 1) \(.conclusion // "-") \(.head_commit.tree_id // "-") \(cbr_members | "\(.[0]) \(.[1])")"' "$TMP/meta" 2>/dev/null) \
+           && [ -n "$meta" ]; }; then
+      strike "$id" "$created" "$headl"; continue
+    fi
+    read -r created attempt concl tree prs src <<<"$meta"
+    case "$concl" in
+      failure) concl=red ;;
+      success) concl=green ;;
+      *) log "ci-batch-red: run $id: ledger red, GitHub conclusion $concl — no record"; continue ;;
+    esac
+    headl="run $id attempt $attempt created $created concl $concl tree $tree prs $prs"
+  fi
+  if ! read_jobs "$id" "$TMP/jobs"; then strike "$id" "$created" "$headl" "$src"; continue; fi
+  printf 'members\t%s\n' "${src:-none}" > "$TMP/body"; ok=1
   # Shards to read: every shard of a green run, the failed shards of a red one.
   while IFS=$'\t' read -r jid jconcl jname; do
     [ -n "$jid" ] || continue
@@ -501,7 +622,7 @@ while read -r id created attempt concl tree prs; do
       printf 'fail\tjob:%s\tother\n' "$jname" >> "$TMP/body"
     fi
   done < <(jq -r '.[] | [(.id | tostring), (.conclusion // ""), (.name // "")] | @tsv' "$TMP/jobs")
-  [ "$ok" = 1 ] || { strike "$id" "$created" "$headl"; continue; }
+  [ "$ok" = 1 ] || { strike "$id" "$created" "$headl" "$src"; continue; }
   if [ "$concl" = red ] && [ "$prs" != - ]; then
     for pr in ${prs//,/ }; do gate_line "$pr" "$created" >> "$TMP/body"; done
   fi
@@ -628,6 +749,16 @@ fi
 GUNREAD=${GUNREAD:-0}
 if [ "${NRED:-0}" -gt 0 ]; then GPCT=$(( GUNREAD * 100 / NRED )); else GPCT=-; fi
 glog "ci-batch-red-gate: repo=$REPO days=$DAYS red=$NRED gate_unread=$GUNREAD gate_unread_pct=$GPCT"
+# The coverage line (BH-11255): its own log, after the gate line. absent = the
+# ledger red runs with no record after this tick (`-` when the ledger was not
+# read); recorded_red = the red records of the window (unread included).
+ABSENT=-
+case "$LEDGER_RED" in
+  ''|*[!0-9]*) ;;
+  *) ABSENT=0
+     while read -r id _; do [ -f "$RUNS_DIR/$id" ] || ABSENT=$(( ABSENT + 1 )); done < "$TMP/lred" ;;
+esac
+clog "ci-batch-red-coverage: repo=$REPO days=$DAYS ledger_red=$LEDGER_RED recorded_red=$NRED absent=$ABSENT read=$READN deferred=$DEFER"
 # 9. the weekly line: the last complete ISO week, once (BH-8062), in its own
 # log (logs/ci-batch-red-week.log).
 WEEK_END=$(( NOW - NOW % 86400 - ($(date -u -d "@$NOW" +%u) - 1) * 86400 ))

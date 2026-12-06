@@ -86,7 +86,7 @@ cp "$UP10" "$REM/bin/up10-lane.sh"; chmod +x "$REM/bin/up10-lane.sh"
 mkdir -p "$REM/bin/lib" && cp "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$DIR/bin/lib/gh-rest-list.sh" "$REM/bin/lib/"   # TEST-CHANGE BH-1651
 # scratch-closure-allow: BH-4080 the lane under test runs under env -i or in its own harness root, so HARNESS_DEPLOYMENT_FILE does not reach it and bin/lib/deployment.sh must sit beside its copied libs
 cp "$DIR/bin/lib/deployment.sh" "$REM/bin/lib/"  # BH-4080: up10-lane.sh sources it (the far side runs under env -i)
-scratch_install_closure bin/lib/tracker/gh-issue-create.sh "$REM" >/dev/null || exit 1  # BH-8962: up10 files its ticket over REST
+scratch_install_closure bin/lib/trk-file.sh "$REM" >/dev/null || exit 1  # TEST-CHANGE BH-11450: up10 files through the filer seam
 mkfifo "$T/rb.fifo"
 cat > "$REM/bin/run-build.sh" <<EOF
 #!/bin/bash
@@ -106,7 +106,13 @@ printf '%s\n' "\${PATH:-<unset>}" >> "$T/gh-path.txt"
 . "$DIR/tests/lib/gh-cli-rest-adapter.sh" || exit 1  # BH-8962: the REST create, from the arm below
 gh_cli_rest_create "\$0" "\$@" && exit 0
 case "\${1:-} \${2:-}" in
-  "api -i")       printf 'HTTP/2 200\r\n\r\n[]' ;;   # TEST-CHANGE BH-1651: the dedupe list is REST
+  # TEST-CHANGE BH-11450: the dedupe read is the seam's search/issues (an
+  # {items} answer) and the create is the seam's REST POST --input (#42);
+  # every other REST read answers an empty list (BH-1651).
+  "api -i")       case "\$*" in
+                    "api -i -X POST repos/example-org/cromford/issues --input "*)
+                      printf 'HTTP/2 201\r\n\r\n{"number":42,"html_url":"https://github.com/example-org/cromford/issues/42"}' ;;
+                    *" search/issues"*) printf 'HTTP/2 200\r\n\r\n{"items":[]}' ;; *) printf 'HTTP/2 200\r\n\r\n[]' ;; esac ;;
   "issue create") echo "https://github.com/example-org/cromford/issues/42" ;;
 esac
 EOF
@@ -150,7 +156,7 @@ MINTS=$(grep -c . "$T/mint-argv.txt" 2>/dev/null); MINTS=${MINTS:-0}
 [ "$(head -1 "$T/mint-argv.txt" 2>/dev/null)" = "box-small example-org/cromford" ] \
   && ok || bad "the mint did not happen on the far side for the fleet.conf repo: $(cat "$T/mint-argv.txt" 2>/dev/null)"
 case "$(head -1 "$T/gh-argv.txt" 2>/dev/null)" in
-  "GH_TOKEN=$TOKEN :: api -i -X GET repos/example-org/cromford/issues"*) ok ;;   # TEST-CHANGE BH-1651
+  "GH_TOKEN=$TOKEN :: api -i -X GET search/issues"*) ok ;;   # TEST-CHANGE BH-11450: the seam's search is the first read
   *) bad "the far side's first gh call did not run on the minted token: $(head -1 "$T/gh-argv.txt" 2>/dev/null)" ;;
 esac
 
@@ -184,7 +190,9 @@ grep -q 'LAUNCHED' "$T/up10.out" \
   && bad "a failed far-side read still reported a launch: $(cat "$T/up10.out")" || ok
 [ -s "$T/rb-argv.txt" ] \
   && bad "a failed far-side read still launched a build" || ok
-grep -q 'gh issue list failed' "$REM/logs/ALERTS.log" \
+# TEST-CHANGE BH-11450: the far side's read is the seam's search; a gh with no
+# credential answers nothing (gh_rest rc 75), and the die line says so.
+grep -q 'ticket search or create did not answer (rc 75' "$REM/logs/ALERTS.log" \
   && ok || bad "the far side stopped without saying so in ALERTS.log: $(cat "$REM/logs/ALERTS.log")"
 printf '%s\n' "$TOKEN" > "$T/stub-mint"
 

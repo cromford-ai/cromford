@@ -60,14 +60,10 @@ die() {
 for _hb in "$(dirname "$0")/lib/hub-box.sh" "$HARNESS/bin/lib/hub-box.sh"; do
   [ -r "$_hb" ] && { . "$_hb"; break; }
 done
-# BH-1651: the dedupe read is REST. gh-rest-list.sh sources gh-rest.sh.
-for _gr in "$(dirname "$0")/lib/gh-rest-list.sh" "$HARNESS/bin/lib/gh-rest-list.sh"; do
-  # shellcheck source=bin/lib/gh-rest-list.sh
-  [ -r "$_gr" ] && { . "$_gr"; break; }
-done
-# BH-8962: the ticket is filed over REST, never `gh issue create` (GraphQL).
-for _gr in "$(dirname "$0")/lib/tracker/gh-issue-create.sh" "$HARNESS/bin/lib/tracker/gh-issue-create.sh"; do
-  # shellcheck source=bin/lib/tracker/gh-issue-create.sh
+# The ticket is filed through the filer seam: search the project's tracker
+# first, create once (bin/lib/trk-file.sh, trk_file_once).
+for _gr in "$(dirname "$0")/lib/trk-file.sh" "$HARNESS/bin/lib/trk-file.sh"; do
+  # shellcheck source=bin/lib/trk-file.sh
   [ -r "$_gr" ] && { . "$_gr"; break; }
 done
 command -v local_box_name >/dev/null 2>&1 || local_box_name() {
@@ -91,43 +87,46 @@ LOCAL=$(local_box_name)
 
 # up10_here — the target side: the ordinary pipeline, on this box.
 up10_here() {
-  local repo n= rb lt lrc=0 ue
+  local repo rb tf te out frc=0 key id bk line lm
   repo=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" repo 2>/dev/null || true)
-  [ -n "$repo" ] || die "fleet.conf has no repo for $PROJECT — cannot file the ai-build issue for up10: $SLUG"
-  # DEDUPE BEFORE CREATE (never a second issue for the same slug). The title is
-  # the natural key and it is a real record, not a local flag file.
+  [ -n "$repo" ] || die "fleet.conf has no repo for $PROJECT — cannot file the ai-build ticket for up10: $SLUG"
+  command -v trk_file_once >/dev/null 2>&1 \
+    || die "ticket file failed for up10: $SLUG — bin/lib/trk-file.sh not loaded"
+  # DEDUPE BEFORE CREATE (never a second ticket for the same slug). The title is
+  # the natural key and it is a real record, not a local flag file: the filer
+  # seam searches the tracker for an OPEN ticket whose title is exactly
+  # `up10: <slug>` (--exact) and creates one only when there is none.
   #
-  # A FAILED READ IS NOT "NO ISSUE". If gh cannot answer — rate limit, token,
-  # network — an empty answer looks exactly like "nothing open with that title",
-  # and the next line would file a duplicate every time it was retried. So the
-  # read's exit code is checked and a failure stops here.
-  lt=$(mktemp) || die "no temp file for the up10: $SLUG dedupe read"
-  gh_rest_issue_list "$repo" open ai-build 1000 > "$lt" || lrc=$?
-  if [ "$lrc" -eq 0 ]; then
-    n=$(jq -r --arg t "up10: $SLUG" '.[]|select(.title==$t)|.number' "$lt" | head -1 | tr -dc '0-9') || lrc=$?
-  fi
-  rm -f "$lt"
-  [ "$lrc" -eq 0 ] || die "gh issue list failed (rc $lrc) for up10: $SLUG — refusing to file a duplicate on a read that did not answer"
-  if [ -z "$n" ]; then
-    command -v gh_issue_create >/dev/null 2>&1 \
-      || die "gh issue create failed for up10: $SLUG — bin/lib/tracker/gh-issue-create.sh not loaded"
-    ue=$(mktemp) || die "no temp file for the up10: $SLUG create"
-    if ! gh_issue_create "$repo" "up10: $SLUG" "$BRIEF" ai-build > /dev/null 2> "$ue"; then
-      lt=$(tail -1 "$ue"); rm -f "$ue"
-      die "gh issue create failed for up10: $SLUG — $lt"
-    fi
-    n=$GH_ISSUE_NUMBER
-    [ -n "$n" ] || die "gh issue create printed no issue number for up10: $SLUG — $(tail -1 "$ue")"
-    rm -f "$ue"
-  fi
+  # A FAILED READ IS NOT "NO ISSUE". If the tracker cannot answer — rate limit,
+  # token, network — an empty answer looks exactly like "nothing open with that
+  # title", and a create would file a duplicate every time it was retried. So
+  # the seam's exit code is checked and any failure stops here.
+  tf=$(mktemp) || die "no temp file for the up10: $SLUG title"
+  te=$(mktemp) || { rm -f "$tf"; die "no temp file for the up10: $SLUG ticket file"; }
+  printf 'up10: %s\n' "$SLUG" > "$tf"
+  out=$(trk_file_once "$repo" "up10: $SLUG" "$tf" "$BRIEF" --exact --label ai-build 2> "$te") || frc=$?
+  line=$(grep -m1 '^trk-file:' "$te"); [ -n "$line" ] || line=$(tail -1 "$te")
+  rm -f "$tf" "$te"
+  [ "$frc" = 75 ] && die "ticket search or create did not answer (rc 75: rate-limited or unreachable) for up10: $SLUG — refusing to file a duplicate on a call that did not answer"
+  [ "$frc" = 0 ] || die "ticket file failed (rc $frc) for up10: $SLUG — ${line:-no reason given}"
+  key=$(jq -r '.key // empty' <<<"$out" 2>/dev/null)
+  id=$(jq -r '.id // empty' <<<"$out" 2>/dev/null)
+  [ -n "$key" ] && [ -n "$id" ] || die "ticket file printed no key for up10: $SLUG"
+  lm=$(jq -r '(.labelsMissing // []) | join(",")' <<<"$out" 2>/dev/null)
+  [ -n "$lm" ] && echo "$(STAMP) [up10] $SLUG ticket $key is missing label(s) $lm; launching anyway" >> "$LOG"
+  # A GitHub key `#<n>` launches the way prompts/cromford.md says
+  # (`<n> BH-<n>`); any other tracker's key launches as `<id> <key>`.
+  if [[ "$key" =~ ^#([0-9]+)$ ]]; then id="${BASH_REMATCH[1]}"; bk="BH-$id"
+  elif [[ "$key" = \#* ]]; then die "ticket file printed no key for up10: $SLUG"
+  else bk="$key"; fi
   rb="$HARNESS/bin/run-build.sh"
   [ -x "$rb" ] || die "no $rb on $LOCAL — the box that owns $PROJECT has no harness to build with"
   # The launch command from prompts/cromford.md, verbatim in shape.
-  setsid "$rb" "$PROJECT" "$n" "BH-$n" > "$HARNESS/logs/$PROJECT.bh-$n-build.out" 2>&1 &
-  echo "$(STAMP) [up10] $SLUG launched BH-$n on ${LOCAL:-this box}" >> "$LOG"
+  setsid "$rb" "$PROJECT" "$id" "$bk" > "$HARNESS/logs/$PROJECT.${bk,,}-build.out" 2>&1 &
+  echo "$(STAMP) [up10] $SLUG launched $bk on ${LOCAL:-this box}" >> "$LOG"
   # STARTED, and it says so. The PR is the BUILT proof, and it lands in the
   # build record like every other ticket's does.
-  echo "LAUNCHED BH-$n (up10: $SLUG) on ${LOCAL:-this box} — expected-by +90m; result lands in builds/$PROJECT-BH-$n-*/RESULT"
+  echo "LAUNCHED $bk (up10: $SLUG) on ${LOCAL:-this box} — expected-by +90m; result lands in builds/$PROJECT-$bk-*/RESULT"
 }
 
 # --- the hub never runs the local path, override or no override --------------
@@ -167,7 +166,7 @@ REPO=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" repo 2>/dev/null || true)
 RBRIEF="/root/harness/tmp/up10-$SLUG.brief"
 # THE FAR SIDE MINTS ITS OWN TOKEN AND SETS ITS OWN PATH. A BatchMode ssh
 # carries neither — no GH_TOKEN, and a stripped environment — so the far side's
-# dedupe read (`gh issue list` above) had no credential and fail-closed on
+# dedupe read (the tracker search above) had no credential and fail-closed on
 # every launch (BH-639). The mint is written `\$(` so it is evaluated on the
 # TARGET shell, never here: the token is created on the box that uses it, never
 # crosses the wire, and never appears in either side's process listing.

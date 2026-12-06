@@ -773,6 +773,7 @@ _jobs_req_file() {
 gh_rest() {
   printf 'gh_rest %s %s\n' "$1" "$2" >> "$FXT/gh.log"
   [ "${3:-}" = --input ] && cp "$4" "$FXT/gh-payload.json"
+  staff_gh_route "$FXT/open-issues.json" https://github.com/fx-org/fx-repo/issues/7 "$@" && return "$STAFF_GH_RC"
   GH_REST_STATUS=201
   printf '{"number":7,"html_url":"https://github.com/fx-org/fx-repo/issues/7"}\n'
   return 0
@@ -780,6 +781,10 @@ gh_rest() {
 gh_rest_issue_list() { printf 'LIST %s\n' "$*" >> "$FXT/gh.log"; GH_REST_STATUS=200; echo '[]'; return 0; }
 lane_role_model() { printf 'stub-model\n'; }
 SH
+# TEST-CHANGE (BH-11450): staff files through the filer seam (search/issues,
+# the marker read, the POST, the read-back): tests/lib/staff-gh-search.bh-11450.sh
+# answers the reads; the POST answer below is unchanged.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/stafffx.sh"
 w3() { # w3 <now> — one tick, the shipped entry point
   : > "$FXT/staff-req.log"; : > "$FXT/ac.log"; : > "$FXT/gh.log"; : > "$FXT/wm-req.log"; : > "$FXT/wm-gh.log"; : > "$FXT/beats.log"
   env HARNESS="$S" FXT="$FXT" STAFF_FIXTURE="$T/stafffx.sh" WM_FIXTURE="$T/wmfx.sh" \

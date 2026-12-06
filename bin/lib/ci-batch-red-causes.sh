@@ -269,3 +269,54 @@ cbr_counts() {
     NF >= 4 { n[$4]++ }
     END { k = split(order, o, " "); for (i = 1; i <= k; i++) printf "%s%s:%d", (i > 1 ? "," : ""), o[i], n[o[i]] + 0; print "" }'
 }
+
+# THE MEMBER RULE (BH-11255). The member PRs of a merge-queue batch run, from
+# the run object of actions/runs or a workflow run list. The first rule that
+# gives a PR wins; the list is unique and sorted by number:
+#   title    display_title starts `merge queue: checking ` or `merge queue:
+#            merged `: the `#<n>` tokens before the first of ` on main`,
+#            `, stacked on`, `: ` (a `stacked on #n` PR is not a member).
+#   message  the first line of head_commit.message is exactly `Merge of PR <n>`
+#            (Mergify's shape since 2026-11).
+#   hash     every `#<n>` on that first line (the BH-8048 rule).
+#   none     `-`.
+# cbr_members_def prints the jq def `cbr_members` (run object ->
+# [<csv|->, <source>]); cbr_members_jq prints a whole program that prints
+# `<csv|-> <source>` for one run object.
+cbr_members_def() {
+  cat <<'JQ'
+def cbr_members:
+  ((.display_title // "") | tostring) as $t
+  | ((.head_commit.message // "") | tostring | split("\n")[0]) as $m
+  | (if (($t | startswith("merge queue: checking ")) or ($t | startswith("merge queue: merged ")))
+     then [$t | sub("^merge queue: (checking|merged) "; "") | [splits(" on main|, stacked on|: ")][0] | scan("#([0-9]+)")[0]]
+     else [] end) as $ti
+  | (if ($ti | length) > 0 then [$ti, "title"]
+     elif ($m | test("^Merge of PR [0-9]+$")) then [[$m | capture("(?<n>[0-9]+)$").n], "message"]
+     else ([$m | scan("#([0-9]+)")[0]]) as $h
+       | if ($h | length) > 0 then [$h, "hash"] else [[], "none"] end
+     end)
+  | [(.[0] | unique_by(tonumber) | join(",") | if . == "" then "-" else . end), .[1]];
+JQ
+}
+cbr_members_jq() { cbr_members_def; printf '%s\n' 'cbr_members | "\(.[0]) \(.[1])"'; }
+
+# cbr_inputs <ledger_red> — the --causes inputs line (BH-11255): how much of
+# each input the rule above read. ledger_red is the caller's count of red
+# merge-queue rows in the ci-batches answer, or `-` when it had none. Local
+# files only, no write, rc 0.
+#   ci-batch-red-causes-inputs: ledger_red=<n|-> eject_files=<n> gate_files=<n> baseline_shas=<n> prime_red=<n>
+cbr_inputs() {
+  local lr="${1:--}" h="${HARNESS:-${H:-}}" repo="${CBR_REPO:-}" proj slug f ne=0 ng=0 nb=0 np=0
+  proj="${repo##*/}"; slug="${repo//\//_}"
+  if [ -n "$h" ]; then
+    for f in "$h/state/merge-conductor/eject-cause/${slug}_"*; do [ -f "$f" ] && ne=$((ne + 1)); done
+    for f in "$h/builds/pool-$proj-"*/gate.txt "$h/builds/$proj-"*/gate.txt; do [ -f "$f" ] && ng=$((ng + 1)); done
+    for f in "$h/state/selection-gate/baseline"/*/; do [ -d "$f" ] && nb=$((nb + 1)); done
+    [ -r "$h/state/selection-gate/prime.tsv" ] \
+      && np=$(awk -F'\t' 'NF == 3 && $3 == "red" { n++ } END { print n + 0 }' "$h/state/selection-gate/prime.tsv" 2>/dev/null)
+  fi
+  printf 'ci-batch-red-causes-inputs: ledger_red=%s eject_files=%d gate_files=%d baseline_shas=%d prime_red=%d\n' \
+    "$lr" "$ne" "$ng" "$nb" "${np:-0}"
+  return 0
+}

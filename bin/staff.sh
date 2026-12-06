@@ -77,12 +77,15 @@
 #  11. DECIDE per item with agent-core (bin/staff-core.mjs decide):
 #      NEVER match = refused + ONE warn beat (id staff-never-<agent>-<fp12>);
 #      refuse (automation, or the level above the cap) = one digest line in
-#      logs/staff-digest.log; ask/allow on `file a ticket` = ONE GitHub issue
-#      in STAFF_FILE_REPO, label staff:<agent>, body marker
-#      <!-- staff-fp:<fp> --> (an open issue with the marker is reused, never
-#      duplicated; a list that cannot be read files nothing); ask/allow on any
-#      other action = digest line, verdict=unsupported. A filing GitHub
-#      refuses (list unreadable, create not 201) is HELD: the decision goes to
+#      logs/staff-digest.log; ask/allow on `file a ticket` = ONE ticket for
+#      STAFF_FILE_REPO through the filer seam (bin/lib/trk-file.sh
+#      trk_file_once: search the tracker by title first, create once), label
+#      staff:<agent>, body marker <!-- staff-fp:<fp> --> (an open ticket with
+#      the title and the marker is reused, never duplicated; a search that
+#      does not answer files nothing, and a rate-limited one stops filing for
+#      the rest of the tick); ask/allow on any other action = digest line,
+#      verdict=unsupported. A filing the tracker refuses (search or create
+#      failed) is HELD: the decision goes to
 #      state/staff/<agent>/held/<fp>.json, and later ticks retry the filing
 #      from it with no model call until it files. A GitHub outage never buys a
 #      second model call and never ends as `failed`.
@@ -140,6 +143,7 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/lib/lane-model.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest-list.sh" 2>/dev/null || true
+  . "$SELF/lib/trk-file.sh" 2>/dev/null || true
   . "$SELF/lib/staff-contract.sh" 2>/dev/null || true
 }
 # The suite's seam. Sandbox only, and settable:false in the registry.
@@ -440,36 +444,39 @@ digest() { # digest <verdict> <action> <fp> <title> <url>
     "$1" "$(tr -d '"\n' <<<"$2")" "${3:0:12}" "$(tr -d '"\n' <<<"$4")" "$5" >> "$DIGEST"
 }
 # file_issue <row json> -> ISSUE_URL; rc 1 = nothing filed. Called in this
-# shell, never in a $( ), so the one open-issue list per tick is kept.
+# shell, never in a $( ), so LISTED (the per-tick rate-limit stop) is kept:
+# 0 = file, 2 = the tracker search was rate-limited this tick, file nothing.
 file_issue() {
-  local r=$1 fp url grc=0 num
+  local r=$1 fp title grc=0 out line lm
   ISSUE_URL=""
+  [ "$LISTED" = 2 ] && return 1
   fp=$(jq -r .fingerprint <<<"$r")
-  if [ "$LISTED" = 0 ]; then
-    gh_rest_issue_list "$REPO" open "staff:$AGENT" 1000 > "$TMPD/open.json" 2>/dev/null || grc=$?
-    if [ "$grc" != 0 ] || ! jq -e 'type == "array" and length < 1000' "$TMPD/open.json" >/dev/null 2>&1; then
-      LISTED=2; log "open issue list unreadable (rc=$grc HTTP ${GH_REST_STATUS:-}); nothing filed this tick"
-    else
-      LISTED=1
-    fi
-  fi
-  [ "$LISTED" = 1 ] || return 1
-  url=$(jq -r --arg m "<!-- staff-fp:$fp -->" \
-    '[.[] | select((.body // "") | contains($m))] | sort_by(.number) | .[0].html_url // empty' "$TMPD/open.json")
-  [ -n "$url" ] && { ISSUE_URL=$url; return 0; }
+  command -v trk_file_once >/dev/null 2>&1 \
+    || { log "ticket file for ${fp:0:12} failed: bin/lib/trk-file.sh not loaded; the finding stays claimed"; return 1; }
   { jq -r .body <<<"$r"; printf '\nSource: %s\n\n<!-- staff-fp:%s -->\n' "$(jq -r .url <<<"$r")" "$fp"; } \
     | sed 's/—/-/g' > "$TMPD/issue-body"
-  jq -n --arg t "$(jq -r '.title[0:80]' <<<"$r" | sed 's/—/-/g')" --rawfile b "$TMPD/issue-body" --arg l "staff:$AGENT" \
-    '{title: $t, body: $b, labels: [$l]}' > "$TMPD/issue.json"
-  grc=0
-  gh_rest POST "repos/$REPO/issues" --input "$TMPD/issue.json" > "$TMPD/created" 2>/dev/null || grc=$?
-  num=$(jq -e '.number | numbers' "$TMPD/created" 2>/dev/null) || num=""
-  url=$(jq -r '.html_url // ""' "$TMPD/created" 2>/dev/null)
-  if [ "$grc" != 0 ] || [ "${GH_REST_STATUS:-}" != 201 ] || [ -z "$num" ] || [ -z "$url" ]; then
-    log "issue create for ${fp:0:12} failed (rc=$grc HTTP ${GH_REST_STATUS:-}); the finding stays claimed"
+  title=$(jq -r '.title[0:80]' <<<"$r" | sed 's/—/-/g')
+  printf '%s\n' "$title" > "$TMPD/issue-title"
+  trk_file_once "$REPO" "$title" "$TMPD/issue-title" "$TMPD/issue-body" \
+    --marker "<!-- staff-fp:$fp -->" --label "staff:$AGENT" > "$TMPD/filed.json" 2> "$TMPD/filed.err" || grc=$?
+  line=$(grep -m1 '^trk-file:' "$TMPD/filed.err" 2>/dev/null)
+  if [ "$grc" = 75 ]; then
+    LISTED=2; log "ticket search rate-limited; nothing filed this tick (${fp:0:12} stays claimed)"
     return 1
   fi
-  ISSUE_URL=$url
+  if [ "$grc" != 0 ]; then
+    log "ticket file for ${fp:0:12} failed (rc=$grc${line:+: $line}); the finding stays claimed"
+    return 1
+  fi
+  out=$(cat "$TMPD/filed.json")
+  ISSUE_URL=$(jq -r '.url // .key // empty' <<<"$out" 2>/dev/null)
+  if [ -z "$ISSUE_URL" ]; then
+    log "ticket file for ${fp:0:12} answered no url or key; the finding stays claimed"
+    return 1
+  fi
+  lm=$(jq -r '(.labelsMissing // []) | join(",")' <<<"$out" 2>/dev/null)
+  [ -n "$lm" ] && log "ticket $ISSUE_URL is missing label(s) $lm; filed anyway"
+  return 0
 }
 # hold <fp> <row json> <mode> <class> <title>: GitHub refused a decided
 # filing. The decision is kept, so a later tick files it with no model call.

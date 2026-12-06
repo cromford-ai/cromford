@@ -36,14 +36,27 @@
 #      bin/lib/mc/) and a non-comment line of S names D and is not a pure
 #      run/copy line (matches TI_RUN_RE and not TI_READ_RE). That last one keeps
 #      the linters that grep, find or `for f in` a directory, and drops the
-#      suites that only copy it into a scratch tree.
+#      suites that only copy it into a scratch tree. BH-11458: with the knob
+#      TI_FN_NARROW on, this directory keep is not used. A suite that only
+#      names a directory above L does not run L's changed function. The
+#      nightly full corpus, bin/impact-learn.sh and the left-out count are the
+#      backstop.
 #   4. removes the source/closure rows (S, L) of every S it did not keep, and
 #      every named row L#g with g not in the closed set. Every other row stays
-#      byte-identical.
+#      byte-identical. BH-11458: with TI_FN_NARROW on, it adds one row
+#      `<S>\tfn\t<L>#<f>` per kept suite S and per f in the changed set of L,
+#      so --why names the function. It writes the count of narrowed paths to
+#      $TI_TMP/fnr.narrowed. ti_select_from then appends
+#      `; fn-reach left out <n>` to the impact line reason: n is the count of
+#      suites the file-wide set had and the narrowed set does not.
 #
-# RULE E, ELIGIBLE (fnr_eligible): L matches ^bin/lib/(.+/)?[^/]+\.sh$, L is
-# not this file (the selector's own lib keeps today's reach), the knob is on,
-# and TI_NAMED_BASE is set. Any other path is untouched and logs nothing.
+# RULE E, ELIGIBLE (fnr_eligible): L matches ^bin/lib/(.+/)?[^/]+\.sh$ and is
+# not this file (the selector's own lib keeps today's reach), or, with
+# TI_FN_NARROW on (BH-11458), L matches ^bin/[^/]+\.sh$ and is not
+# bin/test-impact.sh (fnr_path). TI_FN_REACH is on and TI_NAMED_BASE is set.
+# Any other path is untouched and logs nothing. The caller pass parses a
+# narrowed bin/*.sh L by blocks, as a lib: a call of f in a function g of L
+# closes over g, and a call on L's top level is the `top-level call` fallback.
 #
 # FALLBACK: each reason keeps today's every-sourcer rows for THAT path only,
 # and logs `fn-reach: fallback (<why>: <path>)`.
@@ -60,6 +73,12 @@
 #   short name <n>              a changed (or calling) function of L fails the
 #                               name rule: no `_` or under 6 characters
 #   parse: <reason>             an unclosed block, or diff/git failed
+#   function added <n>          (TI_FN_NARROW on) <n> is a block of head only:
+#   function removed <n>        or of base only. A rename is both. The
+#                               file-wide rows stay. A top-level change wins.
+#   dynamic call at line <n>    (TI_FN_NARROW on, bin/*.sh L) line <n> of L has
+#                               eval, or a command word that holds a $ (the
+#                               "cmd_$1" dispatch the closure cannot follow)
 #   call closure did not settle more than FNR_ROUNDS_MAX caller rounds
 #   lib failed                  (the hook line) the source or fnr_apply failed
 #
@@ -88,6 +107,13 @@
 # off too, the safe side. Off logs one `fn-reach: off (TI_FN_REACH=<v>)` line
 # when the diff has a bin/lib/ .sh path.
 #
+# KNOB: env TI_FN_NARROW (BH-11458). Unset, empty or 1 is on: rule E covers
+# bin/*.sh, a function added or removed falls back, the directory keep is not
+# used, and the `fn` rows and the left-out count are written. 0 is the BH-7288
+# rule exactly, and the output is byte-identical to it. Any other value is off
+# too, and logs one `fn-narrow: off (TI_FN_NARROW=<v>)` line when the diff has
+# a bin/lib/ or bin/ .sh path. TI_FN_REACH=0 turns all of fn-reach off.
+#
 # BLIND SPOTS, on purpose. The closure follows calls written as tokens. It does
 # not follow exec / `bash <script>` (the BH-1203 N2 note in bin/test-impact.sh)
 # and it does not follow dynamic dispatch by a built name ("${pfx}_run", a
@@ -109,9 +135,29 @@ fnr_lib_path() {
   [ "$1" != "$FNR_SELF" ]
 }
 
+# fnr_narrow_on — rc 0 when the BH-11458 knob TI_FN_NARROW is on: unset,
+# empty or 1. 0 is the BH-7288 rule exactly; any other value is off too.
+fnr_narrow_on() {
+  case "${TI_FN_NARROW-}" in ''|1) return 0 ;; *) return 1 ;; esac
+}
+
+# fnr_bin_path <p> — rc 0 when <p> is a top-level bin/ .sh script other than
+# the selector itself (BH-11458; it keeps today's reach, as FNR_SELF does).
+fnr_bin_path() {
+  [[ $1 =~ ^bin/[^/]+\.sh$ ]] || return 1
+  [ "$1" != bin/test-impact.sh ]
+}
+
+# fnr_path <p> — rc 0 when <p> is a path fn-reach tries: a lib path, or, with
+# TI_FN_NARROW on, a bin/ script (fnr_bin_path).
+fnr_path() {
+  fnr_lib_path "$1" && return 0
+  fnr_narrow_on && fnr_bin_path "$1"
+}
+
 # fnr_eligible <p> — rule E: rc 0 when <p> is narrowed (or tried).
 fnr_eligible() {
-  fnr_lib_path "$1" || return 1
+  fnr_path "$1" || return 1
   case "${TI_FN_REACH:-1}" in 1) ;; *) return 1 ;; esac
   [ -n "${TI_NAMED_BASE:-}" ]
 }
@@ -213,7 +259,8 @@ fnr_changed_fns() {
   if declare -F tco_classes >/dev/null && tco_on; then
     { tco_classes "$w.base" > "$w.bc" && tco_classes "$ROOT/$p" > "$w.hc"; } || { : > "$w.bc"; : > "$w.hc"; }
   fi
-  LC_ALL=C awk -F'\t' -v bbf="$w.bb" -v hbf="$w.hb" -v bcf="$w.bc" -v hcf="$w.hc" "$FNR_AWK_P"'
+  local narrow=0; fnr_narrow_on && narrow=1
+  LC_ALL=C awk -F'\t' -v bbf="$w.bb" -v hbf="$w.hb" -v bcf="$w.bc" -v hcf="$w.hc" -v narrow="$narrow" "$FNR_AWK_P"'
     FILENAME == bbf { nb++; bs[nb] = $1; be[nb] = $2; bn[nb] = $3; next }
     FILENAME == hbf { nh++; hs[nh] = $1; he[nh] = $2; hn[nh] = $3; next }
     FILENAME == bcf { if ($1 == "I") bi[FNR] = 1; next }
@@ -235,6 +282,17 @@ fnr_changed_fns() {
     END {
       if (fb != "") { print "FB\t" fb; exit 0 }
       if (!mapped && inert) { print "CO"; exit 0 }
+      # BH-11458: a name on one side only (added, removed, a rename) keeps the
+      # file-wide rows. The smallest removed name wins, then the smallest added.
+      if (narrow) {
+        for (i = 1; i <= nb; i++) bset[bn[i]] = 1
+        for (i = 1; i <= nh; i++) hset[hn[i]] = 1
+        rm = ""; ad = ""
+        for (f in bset) if (!(f in hset) && (rm == "" || f < rm)) rm = f
+        for (f in hset) if (!(f in bset) && (ad == "" || f < ad)) ad = f
+        if (rm != "") { print "FB\tfunction removed " rm; exit 0 }
+        if (ad != "") { print "FB\tfunction added " ad; exit 0 }
+      }
       for (f in F) if (!fnr_name_ok(f)) { print "FB\tshort name " f; exit 0 }
       for (f in F) print f
     }
@@ -244,19 +302,61 @@ fnr_changed_fns() {
 # fnr_callers <seeds> — <seeds> is `<L>\t<name>` rows. Prints, per L, the
 # closed name set `<L>\tN\t<name>` and the caller paths `<L>\tP\t<path>`, or
 # one `<L>\tFB\t<why>`. ONE parse of the head tree serves every L.
+# BH-11458: the narrowed paths (the seeds' L column, passed as -v nar) are
+# parsed by blocks as a bin/lib file is, so a bin/*.sh L closes over its own
+# functions and a call on its top level (a main guard) is `top-level call`.
+# A bin/*.sh L with a dynamic call (eval, or a command word that holds a $,
+# such as "cmd_$1"; not an assignment, not a path) is the
+# `dynamic call at line <n>` fallback; a narrowed bin/*.sh
+# file with one is parsed as a whole FILE for the other Ls (the wide answer).
 fnr_callers() {
-  local seeds="$1" files=() f
+  local seeds="$1" files=() f nar
   while IFS= read -r f; do [ -n "$f" ] && files+=("./$f"); done < <(
     cd "$ROOT" && { find bin cron fly checks guardrails -type f \( -name '*.sh' -o -name '*.bash' \) 2>/dev/null
                     find tests -mindepth 2 -type f \( -name '*.sh' -o -name '*.bash' \) 2>/dev/null; } | LC_ALL=C sort)
   [ "${#files[@]}" -gt 0 ] || files=(/dev/null)
-  ( cd "$ROOT" && LC_ALL=C awk -F'\t' -v sf="$seeds" -v maxr="$FNR_ROUNDS_MAX" "$FNR_AWK_P"'
-      BEGIN { SEP = "\034" }
+  nar=$(cut -f1 "$seeds" | LC_ALL=C sort -u | tr '\n' ' ')
+  ( cd "$ROOT" && LC_ALL=C awk -F'\t' -v sf="$seeds" -v maxr="$FNR_ROUNDS_MAX" -v nar="$nar" "$FNR_AWK_P"'
+      BEGIN { SEP = "\034"; nn = split(nar, na, " "); for (i = 1; i <= nn; i++) isnar[na[i]] = 1 }
+      # fnr_dynl <line> — 1 when the line holds a dynamic call: eval, or a
+      # command word that holds a $ ("cmd_$1", "$f", ${pfx}_run). An assignment
+      # (x=$y), a path ("$DIR/bin/x.sh") and a case pattern ("$x")) are not.
+      # The quote (q), continuation (cont) and heredoc (hd) state carries from
+      # line to line of one file: quoted text (an awk or jq program), a
+      # continued argument line, heredoc text and a comment hold no command word.
+      function fnr_dynl(l,   m, i, c, n, k, seg, w, d, r, skip1) {
+        if (hd != "") { d = l; sub(/^\t+/, "", d); if (d == hd) hd = ""; return 0 }
+        skip1 = (cont || q != ""); cont = 0; m = ""; n = length(l)
+        for (i = 1; i <= n; i++) {
+          c = substr(l, i, 1)
+          if (q == "s") { if (c == "\047") q = ""; m = m ((c == "\047") ? c : "x"); continue }
+          if (c == "\\") { if (i == n) { if (q == "") cont = 1; break }; m = m "xx"; i++; continue }
+          if (q == "d") { if (c == "\"") q = ""; m = m ((c ~ /[ \t;|&]/) ? "x" : c); continue }
+          if (c == "\047") { q = "s"; m = m c; continue }
+          if (c == "\"") { q = "d"; m = m c; continue }
+          if (c == "#" && (i == 1 || substr(l, i - 1, 1) ~ /[ \t;]/)) break
+          m = m c
+        }
+        if (match(m, /<<-?[ \t]*/) && substr(m, RSTART + RLENGTH, 1) != "<") {
+          r = substr(l, RSTART + RLENGTH); sub(/^[\047"\\]/, "", r)
+          if (match(r, /^[A-Za-z_][A-Za-z0-9_]*/)) hd = substr(r, 1, RLENGTH)
+        }
+        if (m ~ /(^|[^A-Za-z0-9_])eval([^A-Za-z0-9_]|$)/) return 1
+        gsub(/[;|&]/, "\n", m); k = split(m, seg, "\n")
+        for (i = (skip1 ? 2 : 1); i <= k; i++) {
+          w = seg[i]; sub(/^[ \t]+/, "", w)
+          while (w ~ /^(then|do|else|if|elif|while|until|!|[{(])([ \t]|$)/) sub(/^[^ \t]+[ \t]*/, "", w)
+          sub(/[ \t].*$/, "", w)
+          if (index(w, "$") > 0 && index(w, "/") == 0 && w !~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/ &&
+              !(w ~ /[)]$/ && w !~ /^[$][(]/)) return 1
+        }
+        return 0
+      }
       FILENAME == sf { if (!(($1, $2) in sd)) { sd[$1, $2] = 1; seed[$1] = seed[$1] SEP $2 }; next }
       # One file at a time: a line belongs to the open column-0 block or to the
       # top level. A file the lenient pass cannot close (bad) gives every token
       # to the FILE, the wide answer.
-      FNR == 1 { flush(); cur = FILENAME; sub(/^\.\//, "", cur); open = ""; pend = ""; bad = 0 }
+      FNR == 1 { flush(); cur = FILENAME; sub(/^\.\//, "", cur); open = ""; pend = ""; bad = 0; q = ""; cont = 0; hd = "" }
       {
         u = "top"
         if (pend != "") {
@@ -271,6 +371,7 @@ fnr_callers() {
           nm = fnr_name($0); b = fnr_body($0); u = "fn\t" nm
           if (b == "") pend = nm; else if (b != "1") { open = nm; closer = b }
         }
+        if ((cur in isnar) && cur ~ /^bin\/[^\/]+[.]sh$/ && !(cur in dyn) && fnr_dynl($0)) dyn[cur] = FNR
         if ($0 ~ /^[ \t]*#/) next
         line = $0; gsub(/[^A-Za-z0-9_]/, " ", line); k = split(line, tok, " ")
         for (i = 1; i <= k; i++) if (fnr_name_ok(tok[i])) rec[u, tok[i]] = 1
@@ -278,7 +379,7 @@ fnr_callers() {
       function flush(   key, pr, unit, islib, fn) {
         if (cur == "") return
         if (open != "" || pend != "") bad = 1
-        islib = (cur ~ /^bin\/lib\//)
+        islib = (cur ~ /^bin\/lib\// || ((cur in isnar) && !(cur in dyn)))
         for (key in rec) {
           split(key, pr, SUBSEP)
           if (bad || !islib) unit = "F" SEP cur
@@ -296,6 +397,7 @@ fnr_callers() {
           nf = split(substr(seed[L], 2), s0, SEP)
           for (i = 1; i <= nf; i++) { inset[s0[i]] = 1; front[s0[i]] = 1 }
           rounds = 0
+          if (L in dyn) fb = "dynamic call at line " dyn[L]
           while (fb == "") {
             delete nxt; grew = 0
             for (n in front) {
@@ -346,11 +448,17 @@ fnr_keep() {
     { n = split(cpby[$2], ls, "\t"); for (j = 1; j <= n; j++) if (ls[j] != "" && ((ls[j], $1) in cand)) print ls[j] "\t" $1 }
   ' "$w.cand" "$closed" "$why" "$map" > "$w.rows" || return 1
   # The directory rows: `<L>\t<suite>\t<D>` for a candidate whose map row D is
-  # a directory above L.
-  awk -F'\t' -v cf="$w.cand" '
-    FILENAME == cf { bys[$2] = bys[$2] "\t" $1; next }
-    $2 ~ /\/$/ { n = split(bys[$1], ls, "\t"); for (j = 1; j <= n; j++) if (ls[j] != "" && index(ls[j], $2) == 1) print ls[j] "\t" $1 "\t" $2 }
-  ' "$w.cand" "$map" | LC_ALL=C sort -u > "$w.dirs" || return 1
+  # a directory above L. BH-11458: under the knob TI_FN_NARROW there is no
+  # directory keep: a suite that only names a directory above L (a scan of
+  # bin/lib) does not run L's changed function, so the pass is skipped.
+  if fnr_narrow_on; then
+    : > "$w.dirs"
+  else
+    awk -F'\t' -v cf="$w.cand" '
+      FILENAME == cf { bys[$2] = bys[$2] "\t" $1; next }
+      $2 ~ /\/$/ { n = split(bys[$1], ls, "\t"); for (j = 1; j <= n; j++) if (ls[j] != "" && index(ls[j], $2) == 1) print ls[j] "\t" $1 "\t" $2 }
+    ' "$w.cand" "$map" | LC_ALL=C sort -u > "$w.dirs" || return 1
+  fi
   # ONE token-and-directory pass over the candidate suites' text.
   local suites=()
   while IFS= read -r s; do [ -n "$s" ] && [ -f "$ROOT/$s" ] && suites+=("$s"); done < <(cut -f2 "$w.cand" | LC_ALL=C sort -u)
@@ -390,14 +498,20 @@ fnr_keep() {
 # fnr_apply <map> <changed> <why> — the filter. rc 0 when it narrowed, fell
 # back or was off; any other rc leaves <why> as it was.
 fnr_apply() {
-  local map="$1" changed="$2" why="$3" w="$TI_TMP/fnr" p any=0 v line
+  local map="$1" changed="$2" why="$3" w="$TI_TMP/fnr" p any=0 v line nv nlog=0
   declare -F ti_rootvars >/dev/null || return 1
   : > "$w.seeds"; : > "$w.paths"
+  nv="${TI_FN_NARROW-}"
   while IFS= read -r p; do
-    fnr_lib_path "$p" || continue
+    # BH-11458: an unknown TI_FN_NARROW value is off, and says so once when
+    # the diff has a path the knob would try. 0 is silent (knob-off output is
+    # byte-identical to the BH-7288 rule).
+    case "$nv" in ''|0|1) ;; *) { fnr_lib_path "$p" || fnr_bin_path "$p"; } && nlog=1 ;; esac
+    fnr_path "$p" || continue
     any=1
     printf '%s\n' "$p" >> "$w.paths"
   done < "$changed"
+  [ "$nlog" = 1 ] && echo "fn-narrow: off (TI_FN_NARROW=$nv)" >&2
   [ "$any" = 1 ] || return 0
   v="${TI_FN_REACH-}"
   case "$v" in ''|1) ;; *) echo "fn-reach: off (TI_FN_REACH=$v)" >&2; return 0 ;; esac
@@ -430,6 +544,14 @@ fnr_apply() {
                       if (i > 0) { q = substr($3, 1, i - 1); if ((q in nar) && !((q, substr($3, i + 1)) in nm)) next } }
       { print }
     ' "$w.closed" "$w.kept" "$why" > "$why.fnr" || return 1
+    # BH-11458: under the knob, one `<S>\tfn\t<L>#<f>` row per kept (L, S)
+    # and per f in the changed set of L, so --why names the function.
+    if fnr_narrow_on; then
+      awk -F'\t' -v ff="$w.fset" '
+        FILENAME == ff { fs[$1] = fs[$1] "\t" $2; next }
+        { n = split(fs[$1], f, "\t"); for (j = 1; j <= n; j++) if (f[j] != "") print $2 "\tfn\t" $1 "#" f[j] }
+      ' "$w.fset" "$w.kept" | LC_ALL=C sort -u -o "$why.fnr" - "$why.fnr" || return 1
+    fi
     # The counts for the log, read before the rename.
     awk -F'\t' -v cf="$w.closed" -v ff="$w.fset" -v kf="$w.kept" -v wf="$why" '
       # mawk: no ternary on an element the same statement creates.
@@ -445,6 +567,12 @@ fnr_apply() {
     mv "$why.fnr" "$why" || return 1
   else
     : > "$w.log"
+  fi
+  # BH-11458: the count of narrowed paths, for ti_select_from's left-out
+  # suffix. Written only on this success path and only under the knob, so a
+  # failed or knob-off run leaves no file (and no suffix).
+  if fnr_narrow_on; then
+    { cut -f1 "$w.closed" | LC_ALL=C sort -u | grep -c . || true; } > "$w.narrowed"
   fi
   # One line per eligible path, in the diff order.
   while IFS= read -r p; do

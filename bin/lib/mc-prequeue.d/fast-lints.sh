@@ -33,6 +33,18 @@
 # with a clean environment (rp_snapshot_run): no token reaches an item. <w> is
 # $MC_H/tmp/prequeue-fast/<slug>_<num>.<pid>, or a mktemp dir under /tmp when
 # nobody cannot reach that path. <w> is removed on every path.
+# THE REAP (BH-11456). The PR worker holds the per-PR lock on fd 9 (and the
+# lock fds 7 and 8) while this hook runs. An item that left a fixture server
+# behind kept that fd, and the lock, for days. So the run goes through
+# _pq_fl_session_run: a subshell that first closes every fd above 2, then
+# starts the runner in a NEW SESSION (setsid; GNU timeout puts each item in its
+# own process group, so a group kill would miss a leftover, but not a session
+# kill), and on every exit path (rc 0, rc != 0, a TERM from the call bound or
+# the step watchdog) runs _pq_fl_reap: TERM, then KILL after
+# MC_PREQUEUE_FAST_LINTS_KILL_GRACE_S, to every process of the run uid that is
+# in that session or has its cwd at <w> or under <w>/. Log line when it killed
+# one or more:
+#   <key> PREQUEUE_FAST_LINT_REAP killed=<n> pids=<list> session=<sid|none>
 # THE BASELINE CACHE. $MC_STATE_DIR/prequeue/fastlint-main/<main>.<id> holds
 # the rc of item <id> on main <main>; pq_prune's 7-day find removes it.
 #
@@ -114,6 +126,106 @@ _pq_fl_prep() {
   _PQ_FL_REPO="$repo"; _PQ_FL_MERGED="$merged"; _PQ_FL_PREP=ok
 }
 
+# _pq_fl_run_uid — the uid of the run's processes: nobody when the conductor
+#   is root (rp_snapshot_run switches to nobody), else the caller's own uid.
+#   Only processes of this uid are ever signalled: root never kills a process
+#   that nobody could not kill itself.
+_pq_fl_run_uid() {
+  if [ "$(id -u)" = 0 ]; then id -u nobody 2>/dev/null; else id -u; fi
+}
+
+# _pq_fl_closefds — close every fd above 2 of this shell, so the run gets no
+#   lock fd (7, 8, 9: bin/lib/mc/locks.sh). Without /proc: 7, 8 and 9.
+_pq_fl_closefds() {
+  local f n fds=()
+  if [ -d "/proc/$BASHPID/fd" ]; then
+    for f in "/proc/$BASHPID/fd/"*; do
+      n=${f##*/}; [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 2 ] && fds+=("$n")
+    done
+  else
+    fds=(7 8 9)
+  fi
+  for n in "${fds[@]}"; do eval "exec $n>&-" 2>/dev/null; done
+  return 0
+}
+
+# _pq_fl_alive <pid> — rc 0 while the process exists and is not a zombie.
+_pq_fl_alive() {
+  local st
+  read -r st 2>/dev/null < "/proc/$1/stat" || return 1
+  st=${st##*) }
+  [ "${st%% *}" != Z ]
+}
+
+# _pq_fl_reap <w> <session file> — THE REAP (header). Always rc 0.
+_pq_fl_reap() {
+  local w="${1:-}" sf="${2:-}" uid sid="" g p st f i=0 cand=() rest=() kl=() gone=() paths=()
+  [ -n "$w" ] && [ "$w" != / ] && [ -d /proc ] || return 0
+  w=${w%/}
+  uid=$(_pq_fl_run_uid); [[ "$uid" =~ ^[0-9]+$ ]] || return 0
+  [ -n "$sf" ] && [ -r "$sf" ] && read -r sid 2>/dev/null < "$sf"
+  [[ "$sid" =~ ^[0-9]+$ ]] && [ "$sid" -gt 1 ] || sid=""
+  mapfile -t cand < <(find /proc -mindepth 1 -maxdepth 1 -regex '/proc/[0-9]+' -uid "$uid" -printf '%f\n' 2>/dev/null)
+  for p in "${cand[@]}"; do
+    [ "$p" = "$$" ] || [ "$p" = "$BASHPID" ] && continue
+    read -r st 2>/dev/null < "/proc/$p/stat" || continue
+    read -r -a f <<<"${st##*) }"          # state ppid pgrp session ...
+    if [ -n "$sid" ] && [ "${f[3]:-}" = "$sid" ]; then kl+=("$p"); else rest+=("$p"); fi
+  done
+  # The cwd sweep: a process that left the session (its own setsid) but still
+  # sits in <w>. <w>-other is not under <w>/.
+  for p in "${rest[@]}"; do paths+=("/proc/$p/cwd"); done
+  if [ "${#paths[@]}" -gt 0 ]; then
+    while read -r p; do p=${p#/proc/}; [[ "$p" =~ ^[0-9]+$ ]] && kl+=("$p"); done < <(
+      find "${paths[@]}" -maxdepth 0 \( -lname "$w" -o -lname "$w/*" -o -lname "$w (deleted)" \) -printf '%h\n' 2>/dev/null)
+  fi
+  [ "${#kl[@]}" -gt 0 ] || return 0
+  kill -TERM "${kl[@]}" 2>/dev/null
+  # Grace: lane.merge-conductor[.<project>].mc_prequeue_fast_lints_kill_grace_s,
+  # fallback 2 s (the runner's own `timeout -k 2`).
+  g=""; command -v lane_knob >/dev/null 2>&1 && g=$(lane_knob merge-conductor MC_PREQUEUE_FAST_LINTS_KILL_GRACE_S "${P:-}" 2>/dev/null)
+  [[ "$g" =~ ^[0-9]+$ ]] && [ "$g" -le 30 ] || g=2
+  while [ "$i" -lt $((g * 5)) ]; do
+    rest=(); for p in "${kl[@]}"; do _pq_fl_alive "$p" && rest+=("$p"); done
+    [ "${#rest[@]}" -gt 0 ] || break
+    sleep 0.2; i=$((i + 1))
+  done
+  rest=(); for p in "${kl[@]}"; do _pq_fl_alive "$p" && rest+=("$p"); done
+  if [ "${#rest[@]}" -gt 0 ]; then
+    kill -KILL "${rest[@]}" 2>/dev/null
+    i=0; while [ "$i" -lt 10 ]; do
+      rest=(); for p in "${kl[@]}"; do _pq_fl_alive "$p" && rest+=("$p"); done
+      [ "${#rest[@]}" -gt 0 ] || break
+      sleep 0.1; i=$((i + 1))
+    done
+  fi
+  for p in "${kl[@]}"; do _pq_fl_alive "$p" || gone+=("$p"); done
+  [ "${#gone[@]}" -gt 0 ] || return 0
+  local IFS=,
+  mc_log "${_pq_fl_key:-${KEY:-?}} PREQUEUE_FAST_LINT_REAP killed=${#gone[@]} pids=${gone[*]} session=${sid:-none}" 2>/dev/null
+  return 0
+}
+
+# _pq_fl_session_run <w> <cmd...> — the run (THE REAP, header). Returns <cmd>'s
+#   rc, or 143 when this subshell was TERM'd.
+_pq_fl_session_run() {
+  local w="$1"; shift
+  (
+    _pq_fl_closefds
+    sf="$w/home/.pq-session"; rm -f "$sf" 2>/dev/null
+    trap '_pq_fl_reap "$w" "$sf"' EXIT
+    trap 'exit 143' TERM INT HUP
+    if command -v setsid >/dev/null 2>&1; then
+      # The session leader writes its pid (= the session id) for the reap.
+      rp_snapshot_run "$w/repo" setsid -w bash -c 'echo "$$" > "$0"; exec "$@"' "$sf" "$@" &
+    else
+      rp_snapshot_run "$w/repo" "$@" &
+    fi
+    wait "$!"
+    exit $?
+  )
+}
+
 # _pq_fl_none <reason> — the set did not run: the log line, <w> removed, and
 #   `none <first word of the reason>`.
 _pq_fl_none() {
@@ -179,7 +291,7 @@ pq_fastlint() {
     [ "$b" -ge 1 ] || { _pq_fl_none "could-not-run no time left in the gate's call budget after the prepare"; return 0; }
   fi
 
-  rp_snapshot_run "$w/repo" bash "$w/runner/bin/prequeue-fast-lints.sh" --run --catalog "$w/runner/catalog/prequeue-fast-lints.tsv" \
+  _pq_fl_session_run "$w" bash "$w/runner/bin/prequeue-fast-lints.sh" --run --catalog "$w/runner/catalog/prequeue-fast-lints.tsv" \
     --tree "$w/repo" --base origin/main --base-tree "$w/base" --out "$w/out" --cache-dir "$w/cache" \
     --budget-s "$b" --jobs "$j" ${set:+--set "$set"} > "$w/run.out" 2>&1
   if ! _pq_fl_read "$w/out/results.tsv"; then

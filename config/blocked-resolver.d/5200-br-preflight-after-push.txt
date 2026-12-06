@@ -164,7 +164,7 @@ br_fix_round() {
   local hot=0 slots=0 reserve=0 running=0 directive="" drc=0
   local frcl_w="" frcl_dir="" frtwhy=""
   local mref=main pbase="" nctail=""
-  local cok="" cfail="" clines cbytes cbase cdiff cplan cplan_show cpaths=() BR_CILH_DIR="" cilh_tag=""
+  local brau_head="" cok="" cfail="" clines cbytes cbase cdiff cplan cplan_show cpaths=() BR_CILH_DIR="" cilh_tag=""
   command -v brlad_ila_no_fix >/dev/null 2>&1 && brlad_ila_no_fix "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" && return 0   # BH-9437: iron-law never gets a fix round
   ck=$(br_cap_key "$p" "$rkey" "$tkey")
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds)
@@ -442,7 +442,7 @@ br_fix_round() {
     # absent one is `unknown`, never 0 (a measured 0 stays 0).
     clines=$(br_load "$p" "$ck" | jq -r '.conflict_lines // empty' 2>/dev/null)
     case "$clines" in ''|*[!0-9]*) clines=unknown ;; esac
-    cok=" · fix-round-conflict ok lines=$clines"; cfail=" · fix-round-conflict failed lines=$clines"
+    cok=" · fix-round-conflict ok lines=$clines"; cfail=" · fix-round-conflict failed lines=$clines"; command -v brau_union >/dev/null 2>&1 && brau_head=$( [ "${#gienv[@]}" -gt 0 ] && export "${gienv[@]}"; brau_union "$p" "$rkey" "$reason" "$wt" "$conflicts" ) && [ -n "$brau_head" ] && conflicts=""   # BH-11475: an add-only conflict on the additive list keeps both sides (bh-11475-additive-union)
   fi
   # ---- the brief -----------------------------------------------------------
   brief=""
@@ -551,7 +551,7 @@ br_fix_round() {
   archie=$(br_load "$p" "$ck" | jq -r --arg h "${head:-}" 'if $h != "" and .archie_diagnosis_head == $h then .archie_diagnosis // empty else empty end' 2>/dev/null)
   [ -n "$archie" ] && [ "$archie" != - ] \
     && brief="$brief"$'\n\n'"ARCHIE'S DIAGNOSIS (bin/archie-fm.sh, deterministic, no model):"$'\n'"$archie"
-  if [ -z "$brief" ]; then
+  if [ -z "$brief" ] && [ -z "$brau_head" ]; then
     say "$p/$rkey [$reason]: nothing to brief a fix round with (no posted findings, no conflict, no readable failing job) — $(br_fix_terminal_word "$reason")"
     br_wt_drop "there was nothing to brief a round with"
     git -C "$REPOS/$p" branch -D "brfix/$ck" >/dev/null 2>&1
@@ -641,7 +641,7 @@ $live$brief"
   if br_yield_take "$p" "$rkey" "$ck" "$reason" "$wt" "before the agent call"; then return 0; fi
   rc=0
   # BH-9906: a verification timeout kept the agent's commit for this head — verify only, no second agent call.
-  if command -v brvb_agent_done >/dev/null 2>&1 && brvb_agent_done "$p" "$ck" "$lease" "$wt"; then
+  if command -v brau_skip_agent >/dev/null 2>&1 && brau_skip_agent "$p" "$rkey" "$reason" "$wt" "${brau_head:-}" "$brief"; then :; elif command -v brvb_agent_done >/dev/null 2>&1 && brvb_agent_done "$p" "$ck" "$lease" "$wt"; then
     say "$p/$rkey [$reason]: verify-only retry: the agent's commit $(git -C "$wt" rev-parse --short HEAD) from an earlier round on ${lease:0:8} — no agent call"
   else
   br_count llm

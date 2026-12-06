@@ -23,7 +23,7 @@
 #   H16     tick-all reads the roster and runs each active agent once
 #   H17     a bad agent name is rc 2 with no read
 #   H18     agent_not_active stops the tick; malformed and staff-labelled lines
-#           are skipped; an unreadable issue list or a non-201 create files
+#           are skipped; a search that does not answer or a create that names no issue files
 #           nothing; an unsupported action is a digest line; allow files with
 #           mode auto; a level above its cap refuses
 #   H19     a decided filing that GitHub refused is HELD: the next ticks retry
@@ -151,8 +151,11 @@ gh_rest() {
   local m=$1 p=$2; shift 2
   printf '%s %s\n' "$m" "$p" >> "$FXT/gh.log"
   [ "${1:-}" = --input ] && cp "$2" "$FXT/gh-payload.json"
+  [ "$m $p" = "GET search/issues" ] && [ -f "$FXT/list.fail" ] && { GH_REST_STATUS=502; return 75; }
+  staff_gh_route "$FXT/issues.json" https://github.com/example-org/cromford/issues/7 "$m" "$p" "$@" && return "$STAFF_GH_RC"
   GH_REST_STATUS=$(cat "$FXT/create.status" 2>/dev/null || echo 201)
   case "$GH_REST_STATUS" in 2*) ;; *) return 75 ;; esac   # gh_rest's own rc contract
+  if [ -r "$FXT/create.answer" ]; then cat "$FXT/create.answer"; return 0; fi
   printf '{"number":7,"html_url":"https://github.com/example-org/cromford/issues/7"}\n'
   return 0
 }
@@ -169,6 +172,10 @@ lane_role_model() {
   printf 'stub-model\n'
 }
 SH
+# TEST-CHANGE (BH-11450): staff files through the filer seam (search/issues,
+# the marker read, the POST, the read-back): tests/lib/staff-gh-search.bh-11450.sh
+# answers the reads; the POST answer below is unchanged.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/fx.sh"
 
 item() { # item <id> -> one collector JSONL line
   jq -cn --arg id "$1" '{item: {id: $id}, title: ("Fixture finding " + $id),
@@ -278,7 +285,9 @@ eq "H6 rc" "$rc" 0
 eq "H6 agent-calls" "$(lines "$FXT/ac.log")" 1
 eq "H6 issue creates" "$(posts)" 1
 grep -q '^POST repos/example-org/cromford/issues$' "$FXT/gh.log" && ok || bad "H6 create path: $(cat "$FXT/gh.log")"
-grep -q '^LIST example-org/cromford open staff:watchman$' "$FXT/gh.log" && ok || bad "H6: no marker search before the create"
+# TEST-CHANGE (BH-11450): the marker search is the filer seam's title search.
+awk '/^GET search\/issues$/ {s=1} /^POST repos\/example-org\/cromford\/issues$/ && s {f=1} END {exit !f}' "$FXT/gh.log" \
+  && ok || bad "H6: no search before the create: $(cat "$FXT/gh.log")"
 eq "H6 labels" "$(jq -c .labels "$FXT/gh-payload.json" 2>/dev/null)" '["staff:watchman"]'
 jq -r .body "$FXT/gh-payload.json" 2>/dev/null | grep -qF "<!-- staff-fp:$FP -->" && ok || bad "H6: no fingerprint marker in the body"
 grep -q '—' <<<"$(jq -r .body "$FXT/gh-payload.json" 2>/dev/null)" && bad "H6: an em dash reached the issue body" || ok
@@ -466,7 +475,8 @@ reset; agent augmentation; item a1 > "$FXT/items.jsonl"; touch "$FXT/list.fail"
 tick
 eq "H18 list unreadable: creates" "$(posts)" 0
 eq "H18 list unreadable: records" "$(records | grep -c .)" 0
-grep -q 'open issue list unreadable' "$H/logs/staff.log" && ok || bad "H18: no list-unreadable line"
+# TEST-CHANGE (BH-11450): the read is the filer seam's search; its log line.
+grep -q 'ticket search rate-limited; nothing filed this tick' "$H/logs/staff.log" && ok || bad "H18: no search-unreadable line"
 grep -q 'held=1' "$H/logs/staff.log" && ok || bad "H18 list unreadable: not counted held"
 
 # A create that does not answer 201 is not a filing.
@@ -476,11 +486,15 @@ eq "H18 create 422: creates tried" "$(posts)" 1
 eq "H18 create 422: records" "$(records | grep -c .)" 0
 [ ! -e "$H/state/staff/watchman/acted/$FP.json" ] && ok || bad "H18 create 422: an acted file was written"
 
-# A 2xx that is not 201 is not a filing either: only a 201 counts.
+# A 2xx that names no issue is not a filing either.
+# TEST-CHANGE (BH-11450): the filer seam's contract is "rc 0 = the ticket
+# exists": a 2xx that names an issue number is a filing (refusing it would
+# file a duplicate on the next tick), and a 2xx with NO number is not.
 reset; agent augmentation; item a1 > "$FXT/items.jsonl"; echo 200 > "$FXT/create.status"
+echo '{"message":"fixture: no issue number"}' > "$FXT/create.answer"
 tick
 eq "H18 create 200: records" "$(records | grep -c .)" 0
-grep -q 'issue create for .* failed (rc=0 HTTP 200)' "$H/logs/staff.log" && ok || bad "H18 create 200: no failed-create line"
+grep -q 'ticket file for .* failed (rc=1: trk-file: example-org/cromford create failed' "$H/logs/staff.log" && ok || bad "H18 create 200: no failed-create line: $(cat "$H/logs/staff.log")"
 
 # ask on an action this wave cannot run: a digest line, verdict=unsupported.
 reset; agent augmentation; item a1 > "$FXT/items.jsonl"; echo "claim a finding" > "$FXT/action"

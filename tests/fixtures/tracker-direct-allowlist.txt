@@ -172,7 +172,6 @@ bin/scheduler.sh
 bin/split-watchdog.sh
 bin/stack-launch.sh
 bin/staff-outcomes.sh
-bin/staff.sh
 bin/staff/watchman-collect.sh
 bin/stale-owed-tickets.sh
 bin/tickets-snapshot-push.sh
@@ -181,6 +180,5 @@ bin/triage-map.sh
 bin/triage-shard.sh
 bin/unblocked-children.sh
 bin/untriaged-digest.sh
-bin/up10-lane.sh
 bin/utilization-quiet.sh
 bin/watchdog-responder.sh

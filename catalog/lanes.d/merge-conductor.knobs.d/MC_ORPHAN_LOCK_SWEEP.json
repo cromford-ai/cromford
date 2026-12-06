@@ -1,0 +1,11 @@
+{
+  "env": "MC_ORPHAN_LOCK_SWEEP",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "switch",
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/orphan-lock-sweep.sh",
+  "note": "BH-11456: 1 = on a fleet-sweep tick, the conductor reads /proc for per-PR locks held only by processes whose cwd is a deleted prequeue fast-run work dir. It writes one ORPHAN-LOCK log line per lock and raises one alert (id mc-orphan-pr-locks). It kills nothing. 0 = off. Settings row lane.merge-conductor.mc_orphan_lock_sweep."
+}

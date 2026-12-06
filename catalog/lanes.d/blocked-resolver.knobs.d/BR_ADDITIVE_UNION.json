@@ -1,0 +1,11 @@
+{
+  "env": "BR_ADDITIVE_UNION",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "switch",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11475-additive-union.sh",
+  "note": "BH-11475 (item 5 of BH-10004). 1 = a fix round whose merge of main conflicts ONLY on paths of the additive list (PLAN_OVERLAP_ADDITIVE_FILES, .prisma excluded), where both sides only add lines, keeps both sides with git merge-file --union and commits the merge; with no other brief part the agent is not called. 0 = off: every conflict goes to the agent, as before."
+}

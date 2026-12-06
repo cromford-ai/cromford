@@ -10,7 +10,7 @@
 # first, then $HARNESS/bin/lib) only when their functions are not defined yet,
 # so a test's gh_rest fake that is already defined stays in place.
 #
-#   trk_file_once <slug> <query> <titlefile> <bodyfile> [--marker <text>] [--label <l>]...
+#   trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--label <l>]...
 #
 # 1. KIND. bin/project-of.sh --repo <slug> ($HARNESS/bin first, then beside
 #    this lib) names the fleet project. A project that resolves gets
@@ -22,8 +22,11 @@
 # 2. SEARCH. tracker_search <query>. rc 75 is 75, any other failure is rc 1.
 #    Nothing is filed on either.
 # 3. MATCH. The rows whose state is open and whose title holds <query>
-#    (case-insensitive). With --marker, each such row is read (tracker_read)
-#    and kept only when its body holds the marker. A read that fails is rc 1
+#    (case-insensitive). With --exact, the rows whose state is open and whose
+#    title EQUALS <query> (case-sensitive, the query trimmed of leading and
+#    trailing whitespace the way tracker_search trims it). With --marker,
+#    each such row is read (tracker_read) and kept only when its body holds
+#    the marker. A read that fails is rc 1
 #    (75 when the read was rate-limited), and nothing is filed.
 # 4. CAP. No match, and the search answered exactly trk_search.max_rows rows:
 #    rc 1, `trk-file: search full at <n> rows; a duplicate is not ruled out`.
@@ -45,7 +48,8 @@
 # run), 1 no ticket and the caller retries next tick, 75 rate-limited (retry
 # later; never read as "absent"). stdout is the one JSON line on rc 0 and
 # nothing otherwise. The body and any token never reach stdout, stderr or a log.
-# Tests: tests/trk-file.bh-7923-test.sh, tests/filers-dedupe-create-test.sh.
+# Tests: tests/trk-file.bh-7923-test.sh, tests/filers-dedupe-create-test.sh,
+# tests/filers-dedupe-create.bh-11450-test.sh (--exact, up10, staff).
 
 if ! command -v tracker_search >/dev/null 2>&1; then
   if [ -r "$(dirname "${BASH_SOURCE[0]}")/tracker.sh" ]; then
@@ -90,15 +94,16 @@ _trkf_kind() {
 }
 
 trk_file_once() {
-  local slug="${1:-}" q="${2:-}" tf="${3:-}" bf="${4:-}" marker="" rows rc=0 max n ids id full out rel lm='[]' l dry=0
+  local slug="${1:-}" q="${2:-}" tf="${3:-}" bf="${4:-}" marker="" rows rc=0 max n ids id full out rel lm='[]' l dry=0 exact=0 qt
   local -a labels=() largs=()
-  [ $# -ge 4 ] || { printf 'trk-file: usage: trk_file_once <slug> <query> <titlefile> <bodyfile> [--marker <text>] [--label <l>]...\n' >&2; return 1; }
+  [ $# -ge 4 ] || { printf 'trk-file: usage: trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--label <l>]...\n' >&2; return 1; }
   command -v tracker_search >/dev/null 2>&1 || { printf 'trk-file: bin/lib/tracker.sh is not loaded\n' >&2; return 1; }
   [[ "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { printf 'trk-file: %s is not an owner/repo slug\n' "$(_trk_sq "$slug")" >&2; return 1; }
   [ -f "$tf" ] && [ -r "$tf" ] && [ -f "$bf" ] && [ -r "$bf" ] || { printf 'trk-file: the title or body file is not readable\n' >&2; return 1; }
   shift 4
   while [ $# -gt 0 ]; do
     case "$1" in
+      --exact)  exact=1; shift; continue ;;
       --marker) [ $# -ge 2 ] && [ -n "$2" ] || { printf 'trk-file: --marker needs a value\n' >&2; return 1; }
                 marker="$2" ;;
       --label)  [ $# -ge 2 ] && [ -n "$2" ] || { printf 'trk-file: --label needs a value\n' >&2; return 1; }
@@ -125,9 +130,16 @@ trk_file_once() {
   n=$(printf '%s' "$rows" | jq 'length' 2>/dev/null)
   [[ "$n" =~ ^[0-9]+$ ]] || { printf 'trk-file: %s search answered no list; nothing filed\n' "$slug" >&2; return 1; }
 
-  # 3. match: open, the title holds the query, then the marker in the body.
-  ids=$(printf '%s' "$rows" | jq -r --arg q "$q" \
-    '.[] | select(.state == "open" and ((.title // "") | ascii_downcase | contains($q | ascii_downcase))) | .id' 2>/dev/null)
+  # 3. match: open, the title holds (--exact: equals) the query, then the
+  # marker in the body.
+  if [ "$exact" = 1 ]; then
+    qt="${q#"${q%%[![:space:]]*}"}"; qt="${qt%"${qt##*[![:space:]]}"}"
+    ids=$(printf '%s' "$rows" | jq -r --arg q "$qt" \
+      '.[] | select(.state == "open" and (.title // "") == $q) | .id' 2>/dev/null)
+  else
+    ids=$(printf '%s' "$rows" | jq -r --arg q "$q" \
+      '.[] | select(.state == "open" and ((.title // "") | ascii_downcase | contains($q | ascii_downcase))) | .id' 2>/dev/null)
+  fi
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     if [ -n "$marker" ]; then

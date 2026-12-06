@@ -236,7 +236,14 @@ drive
 red=$(lastlog | sed -n 's/.* red=\([0-9]*\) .*/\1/p'); unread=$(lastlog | sed -n 's/.* unread=\([0-9]*\) .*/\1/p')
 [ "$(lastlog | sed 's/.*causes=//' | tr ',' '\n' | cut -d: -f2 | awk '{s += $1} END {print s + 0}')" = $(( red - unread )) ] && ok \
   || bad "C-line: the 7 counts sum to the readable red count ($red - $unread): $(lastlog)"
-[ ! -e "$HH/jobs-calls.txt" ] && ok || bad "C-line: the tick makes no ci-batches read"
+# BH-11255: the tick makes exactly one ci-batches GET (the coverage read), and
+# causes= still comes from local files only: the same when that GET fails.
+[ "$(grep -c . "$HH/jobs-calls.txt" 2>/dev/null)" = 1 ] && grep -q '^GET /api/ci-batches?repo=example-org%2Fcromford&since=.*&limit=5000$' "$HH/jobs-calls.txt" && ok \
+  || bad "C-line: the tick makes one ci-batches GET: $(cat "$HH/jobs-calls.txt" 2>/dev/null)"
+cl1=$(lastlog | sed 's/.*causes=//')
+drive FAKE_JOBS_RC=1
+cl2=$(lastlog | sed 's/.*causes=//')
+[ "$RC" = 0 ] && [ -n "$cl1" ] && [ "$cl1" = "$cl2" ] && ok || bad "C-line: causes= the same when the ledger GET fails: '$cl1' vs '$cl2'"
 
 # ── C-near, C-cnr, C-newhead: the negatives (each gives a cause other than its near match)
 reset

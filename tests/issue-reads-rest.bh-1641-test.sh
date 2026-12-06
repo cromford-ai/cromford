@@ -26,7 +26,8 @@ command -v jq >/dev/null 2>&1 || { echo "issue-reads-rest: jq is required"; exit
 #   st        HTTP status for every `api -i` read (default 200)
 #   state     the issue's state for GET repos/o/r/issues/<n> (default open)
 #   body      the issue's body for that same read
-#   list.json the raw REST array for GET repos/o/r/issues (the list route)
+#   list.json the raw REST array for GET repos/o/r/issues (the list route);
+#             GET search/issues answers it as {"items": <list.json>}
 mkdir -p "$T/fb" "$T/gh"
 SINK="$T/gh/sink"
 cat > "$T/fb/gh" <<SH
@@ -38,6 +39,10 @@ printf '%s\n' "\$*" >> "$SINK"
 gh_cli_rest_create "\$0" "\$@" && exit 0
 G="$T/gh"
 case "\$*" in
+  "api -i -X GET search/issues"*)
+    st=\$(cat "\$G/st" 2>/dev/null || echo 200)
+    printf 'HTTP/2 %s\r\n\r\n' "\$st"
+    case "\$st" in 2*) jq -c '{items: .}' "\$G/list.json" 2>/dev/null || echo '{"items":[]}' ;; *) echo '{"message":"Forbidden"}' ;; esac ;;
   "api -i -X GET repos/"*"/issues/"[0-9]*)
     st=\$(cat "\$G/st" 2>/dev/null || echo 200)
     printf 'HTTP/2 %s\r\n\r\n' "\$st"
@@ -139,11 +144,15 @@ for M in "vmap-ticket dedup|$VTITLE" "arch-ticket dedup|$ATITLE"; do
 done
 
 # ══ T3.7 up10_here dedupe ════════════════════════════════════════════════════
+# TEST-CHANGE (BH-11450): up10 files through the filer seam (bin/lib/trk-file.sh
+# trk_file_once --exact): its dedupe read is one search/issues read with
+# in:title, not the open ai-build list, and its die text names the ticket file.
 UH=$(fn_of "$DIR/bin/up10-lane.sh" up10_here)
 [ -n "$UH" ] && ok || bad "up10: up10_here() not found"
 U="$T/up"; mkdir -p "$U/bin" "$U/logs"
 printf '#!/bin/bash\necho o/r\n' > "$U/bin/fleet-conf.sh"; printf '#!/bin/bash\nexit 0\n' > "$U/bin/run-build.sh"; chmod +x "$U/bin/"*.sh
-up() { ( unset GH_REST_LIB GH_REST_VAR_LIB GH_REST_LIST_LIB; . "$DIR/bin/lib/gh-rest-list.sh"; . "$DIR/bin/lib/tracker/gh-issue-create.sh"
+: > "$T/empty-fleet.conf"
+up() { ( unset GH_REST_LIB GH_REST_VAR_LIB GH_REST_LIST_LIB; export FLEET_CONF="$T/empty-fleet.conf"; . "$DIR/bin/lib/trk-file.sh"
          HARNESS="$U" PROJECT=cromford SLUG=demo BRIEF="$T/brief" LOG="$U/logs/up10.log" LOCAL=box
          die() { echo "DIE: $*"; exit 2; }; STAMP() { date -u +%FT%TZ; }; setsid() { :; }
          eval "$UH"; up10_here ) 2>&1; }
@@ -153,12 +162,12 @@ OUT=$(up)
 grep -q 'issue create' "$SINK" && bad "up10: an open present title must not create (got: $OUT)" || ok
 grep -q 'launched BH-41' "$U/logs/up10.log" && ok || bad "up10: must reuse #41 (log: $(cat "$U/logs/up10.log"); out: $OUT)"
 grep -q -- '--search' "$SINK" && bad "up10: the Search API must not be used" || ok
-grep -q 'api -i -X GET repos/o/r/issues' "$SINK" && grep -q 'state=open' "$SINK" && grep -q 'labels=ai-build' "$SINK" \
-  && ok || bad "up10: the dedupe must be the REST open ai-build list: $(cat "$SINK")"
+[ "$(grep -c '^api -i -X GET search/issues' "$SINK")" = 1 ] && grep -q 'in:title' "$SINK" \
+  && ok || bad "up10: the dedupe must be one search/issues read with in:title: $(cat "$SINK")"
 no_cli up10
 reset; echo 403 > "$T/gh/st"
 OUT=$(up); RC=$?
-[ "$RC" = 2 ] && grep -q 'DIE: gh issue list failed' <<<"$OUT" && ok || bad "up10: a 403 must die (rc $RC: $OUT)"
+[ "$RC" = 2 ] && grep -q 'DIE: ticket file failed' <<<"$OUT" && ok || bad "up10: a 403 must die (rc $RC: $OUT)"
 grep -q 'issue create' "$SINK" && bad "up10: a 403 must never create" || ok
 
 # ══ T3.8 bootstrap probe ═════════════════════════════════════════════════════

@@ -109,6 +109,25 @@ printf '%s\n' "\$*" >> "$T/gh-argv.txt"
 . "$DIR/tests/lib/gh-cli-rest-adapter.sh" || exit 1  # BH-8962: the REST create, from the issue create arm
 gh_cli_rest_create "\$0" "\$@" && exit 0
 case "\$*" in
+  # TEST-CHANGE (BH-11450): up10 files through the filer seam: one
+  # search/issues read (an {items} answer from the same list file), a REST
+  # POST --input (stored in gh-create.json, #42), and a read-back of #42.
+  "api -i -X GET search/issues "*)
+    if [ "\$(cat "$T/stub-gh-list-rc")" = 0 ]; then
+      printf 'HTTP/2 200\r\n\r\n'; jq -c '{items: .}' "$T/stub-gh-issue-list"
+    else
+      printf 'HTTP/2 403\r\n\r\n{"message":"Forbidden"}\n'
+    fi
+    exit 0 ;;
+  "api -i -X POST repos/"*"/issues --input "*)
+    cp "\$7" "$T/gh-create.json"
+    printf 'HTTP/2 201\r\n\r\n{"number":42,"html_url":"https://github.com/example-org/cromford/issues/42"}\n'
+    exit 0 ;;
+  "api -i -X GET repos/"*"/issues/42/comments "*) printf 'HTTP/2 200\r\n\r\n[]\n'; exit 0 ;;
+  "api -i -X GET repos/"*"/issues/42")
+    printf 'HTTP/2 200\r\n\r\n'
+    jq -c '{number: 42, html_url: "https://github.com/example-org/cromford/issues/42", title, body, state: "open", labels: [.labels[] | {name: .}]}' "$T/gh-create.json"
+    exit 0 ;;
   "api -i -X GET repos/"*"/issues "*)
     if [ "\$(cat "$T/stub-gh-list-rc")" = 0 ]; then
       printf 'HTTP/2 200\r\n\r\n'; cat "$T/stub-gh-issue-list"
@@ -378,10 +397,11 @@ printf '[]\n' > "$T/stub-gh-issue-list"
 RC=$(run_up10 -- --here demo-slug "$T/brief.txt")
 IFS= read -r -t 20 _ <> "$T/rb.fifo" \
   && ok || bad "run-build.sh was never launched on the owning box (rc $RC): $(cat "$T/up10.err")"
-grep -q -- '--label ai-build' "$T/gh-argv.txt" 2>/dev/null \
-  && ok || bad "the up10 issue was not filed with the ai-build label: $(cat "$T/gh-argv.txt" 2>/dev/null)"
-grep -q -- '--title up10: demo-slug' "$T/gh-argv.txt" 2>/dev/null \
-  && ok || bad "the up10 issue title is not 'up10: <slug>': $(cat "$T/gh-argv.txt" 2>/dev/null)"
+# TEST-CHANGE (BH-11450): the create is the seam's REST POST; its payload.
+[ "$(jq -c .labels "$T/gh-create.json" 2>/dev/null)" = '["ai-build"]' ] \
+  && ok || bad "the up10 issue was not filed with the ai-build label: $(cat "$T/gh-create.json" 2>/dev/null)"
+[ "$(jq -r .title "$T/gh-create.json" 2>/dev/null)" = 'up10: demo-slug' ] \
+  && ok || bad "the up10 issue title is not 'up10: <slug>': $(cat "$T/gh-create.json" 2>/dev/null)"
 [ "$(cat "$T/rb-argv.txt" 2>/dev/null)" = "cromford 42 BH-42" ] \
   && ok || bad "run-build.sh was launched with the wrong argv: $(cat "$T/rb-argv.txt" 2>/dev/null)"
 grep -q '^LAUNCHED BH-42' "$T/up10.out" \
@@ -390,10 +410,11 @@ grep -q '^LAUNCHED BH-42' "$T/up10.out" \
 
 # 5d. the issue already exists: dedupe on the title, never a second issue.
 printf '[{"number":42,"title":"up10: demo-slug"}]\n' > "$T/stub-gh-issue-list"
+rm -f "$T/gh-create.json"
 RC=$(run_up10 -- --here demo-slug "$T/brief.txt")
 IFS= read -r -t 20 _ <> "$T/rb.fifo" \
   && ok || bad "the dedupe path did not launch a build for the existing issue (rc $RC): $(cat "$T/up10.err")"
-grep -q 'issue create' "$T/gh-argv.txt" 2>/dev/null \
+grep -qE 'issue create|-X POST repos/[^ ]+/issues( |$)' "$T/gh-argv.txt" 2>/dev/null \
   && bad "a second up10 run filed a duplicate issue: $(cat "$T/gh-argv.txt")" || ok
 [ "$(cat "$T/rb-argv.txt" 2>/dev/null)" = "cromford 42 BH-42" ] \
   && ok || bad "the dedupe path launched the wrong ticket: $(cat "$T/rb-argv.txt" 2>/dev/null)"
@@ -404,7 +425,7 @@ printf '[]\n' > "$T/stub-gh-issue-list"
 printf '1\n' > "$T/stub-gh-list-rc"
 RC=$(run_up10 -- --here demo-slug "$T/brief.txt")
 [ "$RC" = 2 ] && ok || bad "a failed 'gh issue list' exited $RC, not 2 — an unanswered read must not read as 'nothing open'"
-grep -q 'issue create' "$T/gh-argv.txt" 2>/dev/null \
+grep -qE 'issue create|-X POST repos/[^ ]+/issues( |$)' "$T/gh-argv.txt" 2>/dev/null \
   && bad "a failed dedupe read still filed an issue: $(cat "$T/gh-argv.txt")" || ok
 [ -s "$T/rb-argv.txt" ] && bad "a failed dedupe read still launched a build" || ok
 printf '0\n' > "$T/stub-gh-list-rc"

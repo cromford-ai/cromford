@@ -3,7 +3,7 @@
   "name": "CI red-batch report",
   "scope": "hub",
   "script": "bin/ci-batch-red-report.sh",
-  "cadence": "37 6 * * *",
+  "cadence": "37 * * * *",
   "boxes": [
     "hub"
   ],

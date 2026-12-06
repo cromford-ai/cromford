@@ -41,6 +41,11 @@ ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
 command -v git >/dev/null || { echo "test-impact-fn-reach-7288: git is required"; exit 2; }
+# BH-11458: TI_FN_NARROW (default on) drops the directory keep (F1 scan-test),
+# falls back on an added or removed function (F9) and makes bin/*.sh eligible
+# (F16). This suite pins the BH-7288 rule as written, so it runs with the knob
+# at 0. tests/test-impact-fn-narrow.bh-11458-test.sh pins the default.
+export TI_FN_NARROW=0
 
 # ── the scratch repository ──────────────────────────────────────────────────
 R="$T/repo"

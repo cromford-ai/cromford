@@ -164,6 +164,7 @@ gh_rest() {
   local m=$1 p=$2; shift 2
   printf '%s %s\n' "$m" "$p" >> "$FXT/gh.log"
   [ "${1:-}" = --input ] && cp "$2" "$FXT/gh-payload.json"
+  staff_gh_route "$FXT/issues/open-staff:${AGENT:-}.json" https://github.com/example-org/cromford/issues/7 "$m" "$p" "$@" && return "$STAFF_GH_RC"
   GH_REST_STATUS=201
   printf '{"number":7,"html_url":"https://github.com/example-org/cromford/issues/7"}\n'
 }
@@ -177,6 +178,10 @@ gh_rest_issue_list() {
 }
 lane_role_model() { printf 'stub-model\n'; }
 SH
+# TEST-CHANGE (BH-11450): staff files through the filer seam (search/issues,
+# the marker read, the POST, the read-back): tests/lib/staff-gh-search.bh-11450.sh
+# answers the reads; the POST answer below is unchanged.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/fx.sh"
 
 MON=1791799200   # Mon 2026-10-12T10:00:00Z, ISO week 2026-W42
 TUE=$((MON + 86400))
