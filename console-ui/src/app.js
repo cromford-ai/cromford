@@ -27,6 +27,7 @@ import { ChatScreen } from './screens/Chat.js';
 import { AlertsScreen } from './screens/Alerts.js';
 import { ComponentsScreen, AlertDecisionsScreen } from './screens/Components.js';
 import { CostsScreen } from './screens/Costs.js';
+import { PeriodReportScreen } from './screens/PeriodReport.js';
 import { JobsScreen } from './screens/Jobs.js';
 import { JobScreen } from './screens/Job.js';
 import { TicketScreen } from './screens/Ticket.js';
@@ -89,6 +90,7 @@ export const ROUTES = [
   ['/alerts/decisions/:id', AlertDecisionsScreen],
   ['/components', ComponentsScreen],
   ['/costs', CostsScreen],
+  ['/reports/period', PeriodReportScreen],
   ['/outcomes', OutcomesScreen],
   ['/dora', DORAScreen],
   ['/jobs', JobsScreen],
@@ -184,7 +186,8 @@ export const NAV = [
   // The run history and the command log (BH-2514), each its own entry.
   { to: '/history', label: 'HISTORY', icon: IconNow, group: 'logs', match: (p) => p === '/history' },
   { to: '/history/commands', label: 'COMMAND LOG', icon: IconNow, group: 'logs', match: (p) => p === '/history/commands' },
-  { to: '/costs', label: 'COSTS', icon: IconCosts, group: 'reports', match: (p) => p === '/costs' || p === '/llm-sites' || p.startsWith('/llm-sites/') },
+  // /reports/period (BH-9305) lights COSTS: COSTS is its first live seam.
+  { to: '/costs', label: 'COSTS', icon: IconCosts, group: 'reports', match: (p) => p === '/costs' || p === '/llm-sites' || p.startsWith('/llm-sites/') || p === '/reports/period' },
   // OUTCOMES is the only screen that asks whether the work HELD: reverts,
   // reopens, what each landing cost, and which repos the review gate has
   // parked for a judged merge. It is its own tab rather than a panel on COSTS

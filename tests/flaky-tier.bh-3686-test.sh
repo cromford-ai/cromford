@@ -40,6 +40,9 @@ ln -s "$LANE" "$H/bin/flaky-tier.sh"
 for s in a b c d e switch-x; do printf '#!/bin/bash\n' > "$H/tests/$s-test.sh"; done
 printf 'tests/switch-x-test.sh   fixture protected suite\n' > "$H/catalog/test-quarantine-protected.txt"
 printf 'GH_ADMIN_TOKEN=%s\n' "$TOKEN" > "$H/env/github-admin.env"
+# The filer seam resolves the slug through fleet.conf: a fixture line, so the
+# box's own fleet.conf never decides the tracker (github-issues: column 4 `-`).
+printf 'cromford %s - - 0 box-a\n' "$SLUG" > "$T/fleet.conf"
 
 cat > "$H/bin/lane-alert.sh" <<EOF
 #!/bin/bash
@@ -65,6 +68,12 @@ _jobs_req() {
 }
 EOF
 
+# The ticket routes are the filer seam's (BH-11511, bin/lib/trk-file.sh on the
+# tracker's github-issues adapter): GET search/issues answers the rows of
+# issues.json, each titled after the suite its marker names and open, with the
+# status in issues.status; GET issues/<n> answers that row, else the payload a
+# create stored; GET issues/<n>/comments answers []; POST issues takes the
+# payload as --input (its .body is copied to issue-body.<n>).
 cat > "$T/stubbin/gh" <<EOF
 #!/bin/bash
 # gh api -i -X <M> <path> [args...]
@@ -72,17 +81,29 @@ shift; M=; P=
 while [ \$# -gt 0 ]; do case "\$1" in -i) shift ;; -X) M="\$2"; shift 2 ;; *) P="\$1"; shift; break ;; esac; done
 tok=other; [ "\${GH_TOKEN:-}" = "$TOKEN" ] && tok=admin
 echo "GH \$M \$P tok=\$tok | \$*" >> "$CALLS"
-val=; body=
-for a in "\$@"; do case "\$a" in value=*) val="\${a#value=}" ;; body=@*) body="\${a#body=@}" ;; esac; done
+val=; body=; inp=; prev=
+for a in "\$@"; do case "\$a" in value=*) val="\${a#value=}" ;; body=@*) body="\${a#body=@}" ;; esac; [ "\$prev" = --input ] && inp="\$a"; prev="\$a"; done
 reply() { printf 'HTTP/2 %s X\r\n\r\n%s\n' "\$1" "\${2:-}"; }
+titled='. + {title: ("Flaky suite quarantined: " + (((.body // "") | capture("harness-flaky-quarantine: (?<s>[^ ]+) -->").s) // "none")), state: "open"}'
 case "\$M \$P" in
-  "GET repos/$SLUG/issues") reply "\$(cat "$FX/issues.status" 2>/dev/null || echo 200)" "\$(cat "$FX/issues.json" 2>/dev/null || echo '[]')" ;;
+  "GET search/issues")
+    st=\$(cat "$FX/issues.status" 2>/dev/null || echo 200)
+    if [ "\$st" = 200 ]; then reply 200 "\$(jq -c "{items: [.[] | \$titled]}" "$FX/issues.json" 2>/dev/null || echo '{"items":[]}')"
+    else reply "\$st" "\$(cat "$FX/issues.json")"; fi ;;
+  "GET repos/$SLUG/issues/"*/comments) reply 200 '[]' ;;
+  "GET repos/$SLUG/issues/"*)
+    n="\${P##*/}"
+    r=\$(jq -c --argjson n "\$n" "first(.[] | select(.number == \\\$n)) | \$titled" "$FX/issues.json" 2>/dev/null)
+    [ -n "\$r" ] || r=\$(cat "$FX/created.\$n" 2>/dev/null)
+    if [ -n "\$r" ]; then reply 200 "\$r"; else reply 404 '{"message":"Not Found"}'; fi ;;
   "POST repos/$SLUG/issues")
     n=\$(( \$(cat "$FX/next" 2>/dev/null || echo 40) + 1 )); echo "\$n" > "$FX/next"
-    cp "\$body" "$FX/issue-body.\$n"
-    if [ -f "$FX/drop-label" ]; then reply 201 "{\"number\":\$n,\"labels\":[]}"
-    else reply 201 "{\"number\":\$n,\"labels\":[{\"name\":\"ai-build\"}]}"; fi ;;
-  "POST repos/$SLUG/issues/"*/labels) reply 200 '[{"name":"ai-build"}]' ;;
+    cp "\$inp" "$FX/issue-payload.\$n"; jq -r .body "\$inp" > "$FX/issue-body.\$n"
+    if [ -f "$FX/drop-label" ]; then lb='[]'; else lb='[{"name":"ai-build"}]'; fi
+    r=\$(jq -c --argjson n "\$n" --argjson l "\$lb" '{number: \$n, title, body, state: "open", labels: \$l, html_url: ("https://github.com/x/y/issues/" + (\$n | tostring))}' "\$inp")
+    printf '%s' "\$r" > "$FX/created.\$n"
+    reply 201 "\$r" ;;
+  "POST repos/$SLUG/issues/"*/labels) if [ -f "$FX/label-fail" ]; then reply 500 '{}'; else reply 200 '[{"name":"ai-build"}]'; fi ;;
   "GET repos/$SLUG/actions/variables/CI_QUARANTINE")
     if [ -f "$FX/var" ]; then reply 200 "{\"name\":\"CI_QUARANTINE\",\"value\":\"\$(cat "$FX/var")\"}"; else reply 404 '{"message":"Not Found"}'; fi ;;
   "POST repos/$SLUG/actions/variables") printf '%s' "\$val" > "$FX/var"; reply 201 '{}' ;;
@@ -109,7 +130,7 @@ row() { jq -c --arg t "$1" --argjson a "$2" --arg c "$3" --arg u "$4" \
   '.rows += [{test: $t, active: $a, actor: $c, updated_at: $u, reason: "fixture"}]' "$FX/rows.json" > "$FX/r" && mv "$FX/r" "$FX/rows.json"; }
 # run [args] — one tick of the real lane; stdout+stderr to $T/out.
 run() {
-  env HARNESS="$H" PATH="$T/stubbin:$PATH" FLAKY_TIER_NOW="$FAKE_NOW" "$@" > "$T/out" 2>&1
+  env HARNESS="$H" FLEET_CONF="$T/fleet.conf" PATH="$T/stubbin:$PATH" FLAKY_TIER_NOW="$FAKE_NOW" "$@" > "$T/out" 2>&1
 }
 cnt() { grep -c -- "$1" "$CALLS" 2>/dev/null || true; }
 cntx() { grep -cx -- "$1" "$CALLS" 2>/dev/null || true; }
@@ -120,7 +141,9 @@ reset; three tests/a-test.sh aa; fl 2026-09-28 tests/a-test.sh aa3
 run bash "$LANE" cromford; RC=$?
 [ "$RC" = 0 ] && ok || bad "F1 rc=$RC: $(cat "$T/out")"
 [ "$(cntx "GH POST repos/$SLUG/issues tok=other | .*")" = 1 ] && ok || bad "F1: issue POSTs=$(cntx "GH POST repos/$SLUG/issues tok=other | .*")"
-[ "$(cnt 'labels\[\]=ai-build')" = 1 ] && ok || bad "F1: ai-build label not on the create"
+jq -e '.labels | index("ai-build")' "$FX/issue-payload.41" >/dev/null 2>&1 && ok || bad "F1: ai-build label not on the create: $(cat "$FX/issue-payload.41" 2>/dev/null)"
+LS=$(grep -n '^GH GET search/issues ' "$CALLS" | head -1 | cut -d: -f1); LP=$(grep -n "^GH POST repos/$SLUG/issues tok" "$CALLS" | cut -d: -f1)
+[ -n "$LS" ] && [ -n "$LP" ] && [ "$LS" -lt "$LP" ] && ok || bad "F1: the title search (line $LS) is not before the create (line $LP)"
 [ "$(grep -c -- '<!-- harness-flaky-quarantine: tests/a-test.sh -->' "$FX/issue-body.41" 2>/dev/null)" = 1 ] && ok || bad "F1: issue body has no marker"
 PUTS=$(cnt '^JOBS PUT /api/metrics/flakes/quarantine')
 [ "$PUTS" = 1 ] && ok || bad "F1: PUTs=$PUTS"
@@ -144,6 +167,10 @@ grep -c 'candidates=0 quarantined=0 protected=0 released=0 projection=same$' "$H
 reset; three tests/a-test.sh ab; touch "$FX/drop-label"; run bash "$LANE" cromford
 [ "$(cnt "^GH POST repos/$SLUG/issues/41/labels ")" = 1 ] && ok || bad "F1b: /labels POSTs=$(cnt "/labels ")"
 [ "$(cnt '^JOBS PUT')" = 1 ] && ok || bad "F1b: PUTs=$(cnt '^JOBS PUT')"
+# ...and a label add that fails writes no row this tick (BH-11511)
+reset; three tests/a-test.sh ab; touch "$FX/drop-label" "$FX/label-fail"; run bash "$LANE" cromford
+[ "$(cntx "GH POST repos/$SLUG/issues tok=other | .*")" = 1 ] && [ "$(cnt '^JOBS PUT')" = 0 ] \
+  && grep -c 'skip tests/a-test.sh: #41 has no ai-build label; row next tick' "$T/out" >/dev/null && ok || bad "F1b: a failed label add wrote a row: $(cat "$T/out")"
 
 # ── F1c: a variable that differs => PATCH ────────────────────────────────────
 reset; three tests/a-test.sh ac; printf '%s' '-' > "$FX/var"; run bash "$LANE" cromford
@@ -200,7 +227,7 @@ rm -f "$FX/rows.fail"; : > "$CALLS"; run bash "$LANE" cromford
 reset; three tests/a-test.sh rl; echo 403 > "$FX/issues.status"; echo '{"message":"API rate limit exceeded"}' > "$FX/issues.json"
 run bash "$LANE" cromford
 [ "$(cnt "^GH POST repos/$SLUG/issues")" = 0 ] && [ "$(cnt '^JOBS PUT')" = 0 ] && ok || bad "F5b: wrote on an unknown search"
-grep -c 'issue search unknown (HTTP 403)' "$T/out" >/dev/null && ok || bad "F5b: skip not logged: $(cat "$T/out")"
+grep -c 'skip tests/a-test.sh: issue search unknown (rate-limited); no row without a ticket' "$T/out" >/dev/null && ok || bad "F5b: skip not logged: $(cat "$T/out")"
 
 # ── F5c: evidence unreadable => no candidates, projection still runs ────────
 reset; touch "$FX/flakes.fail"; row tests/b-test.sh 1 console 2026-09-29; run bash "$LANE" cromford

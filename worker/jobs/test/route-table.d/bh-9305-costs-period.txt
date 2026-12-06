@@ -1,0 +1,3 @@
+# COSTS PERIOD (BH-9305, BH-9120.1): the COSTS period report over the cost
+# ledger, hot and archived stores. Bearer-gated (a ROUTES row).
+GET /api/costs/period

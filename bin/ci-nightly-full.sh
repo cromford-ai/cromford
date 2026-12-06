@@ -39,10 +39,13 @@
 #     last_green_sha..sha (fallback sha~20..sha, said in the body); for each
 #     suite, the missed files are the changed files whose
 #     `bin/test-impact.sh select --changed <file> --map-only` at the red sha's
-#     own tree does not contain it. One issue with the marker below, labelled
-#     ai-build, or a comment on the open one (never a label). `ticketed` and
-#     `done` are written only after gh returns the URL; a failed filing is one
-#     ALERTS line per date and the next collect retries.
+#     own tree does not contain it. The filing goes through the filer seam
+#     (bin/lib/trk-file.sh, BH-11511): one title search, the marker read of
+#     each open match, then ONE ticket with the marker below, labelled
+#     ai-build, or a comment (tracker_comment) on the open one (never a
+#     label). `ticketed` (the ticket URL) and `done` are written only after
+#     the tracker answered; a failed filing is one ALERTS line per date and
+#     the next collect retries.
 #   not completed -> pending. A run_id never found 6h after dispatch -> lost,
 #     one ALERTS line.
 #
@@ -71,6 +74,10 @@ for _L in gh-budget.sh gh-app-auth.sh; do
 done
 # shellcheck source=bin/lib/deployment.sh
 . "$BIN/lib/deployment.sh" || exit 1
+# The filer seam (BH-11511). It loads tracker.sh and gh-rest.sh itself. Missing,
+# file_red refuses with one reason line and the next collect retries.
+# shellcheck source=bin/lib/trk-file.sh
+. "$BIN/lib/trk-file.sh" 2>/dev/null || . "$H/bin/lib/trk-file.sh" 2>/dev/null || true
 # automerge-disabled is the pause flag, not a lane_switch switch: read it the
 # way merge-sweep and split-watchdog do, through flag_active (the pause_flags
 # row, then the file). With the worker unreachable it answers from the file.
@@ -142,8 +149,11 @@ do_dispatch() {
   paused && { log "dispatch: skip automerge-disabled"; return 0; }
   auth
   budget_low && { log "dispatch: skip gh-budget-low"; return 0; }
-  n=$(gh api "repos/$R/issues?state=open&labels=merge-queue&per_page=100" \
-        --jq '[.[] | select(.pull_request != null)] | length' 2>/dev/null) || n=""
+  # A PR is not a ticket, so this stays a GitHub read on every tracker: every
+  # page of the open pulls, one number line per PR labelled merge-queue.
+  n=$(gh api --paginate "repos/$R/pulls?state=open&per_page=100" \
+        --jq '.[] | select(any(.labels[]?; .name == "merge-queue")) | .number' 2>/dev/null) || n="?"
+  if grep -qvE '^[0-9]*$' <<<"$n"; then n="?"; else n=$(grep -c . <<<"$n"); fi
   case "$n" in
     ''|*[!0-9]*) log "dispatch: skip merge-armed-unknown (the merge-queue read failed)"; return 0 ;;
     0) ;;
@@ -280,33 +290,47 @@ build_body() {
   rm -rf "$tmp"
 }
 
-# file_red <date> <body-file> — prints the URL gh returned; rc 1 on any refusal.
+# file_red <date> <body-file> — through the filer seam (bin/lib/trk-file.sh):
+# a title search, the marker read, then one create labelled ai-build; an open
+# ticket with the marker gets the body as a comment (tracker_comment), never a
+# label. Prints the ticket URL (its key when the tracker gave none); rc 1 and
+# one reason line on any refusal, and nothing is marked.
 file_red() {
-  local d="$1" body="$2" open num resp new lab url
-  open=$(gh api --paginate "repos/$R/issues?state=open&per_page=100" \
-           --jq ".[] | select(.pull_request == null) | select((.body // \"\") | contains(\"$MARK\")) | .number" 2>/dev/null) \
-    || { echo "could not list the open issues of $R"; return 1; }
-  num=$(printf '%s\n' "$open" | grep -E '^[0-9]+$' | head -1)
-  if [ -n "$num" ]; then
-    # A comment never adds or re-adds ai-build: a ticket a person unlabelled stays so.
-    url=$(gh api -X POST "repos/$R/issues/$num/comments" -F "body=@$body" --jq '.html_url // empty' 2>/dev/null) \
-      || { echo "could not comment on #$num"; return 1; }
-    [ -n "$url" ] || { echo "the comment on #$num returned no URL"; return 1; }
-    printf '%s\n' "$url"; return 0
-  fi
-  # GitHub drops labels on create, silently, for a caller without push access,
-  # so the answer is read back and a dropped label is added once.
-  resp=$(gh api -X POST "repos/$R/issues" -f "title=$TITLE" -F "body=@$body" -f 'labels[]=ai-build' \
-           --jq '"\(.number) \([.labels[]?.name] | index("ai-build") != null) \(.html_url // "")"' 2>/dev/null) \
-    || { echo "could not open an issue on $R"; return 1; }
-  read -r new lab url <<<"$resp"
-  case "$new" in ''|*[!0-9]*) echo "the create answered '$resp'"; return 1 ;; esac
-  [ -n "$url" ] || { echo "the create of #$new returned no URL"; return 1; }
-  if [ "$lab" != true ]; then
-    gh api -X POST "repos/$R/issues/$new/labels" -f 'labels[]=ai-build' >/dev/null 2>&1 \
-      || { echo "opened #$new but could not label it ai-build"; return 1; }
-  fi
+  local d="$1" body="$2" tf rc=0 out act id key url lm line
+  command -v trk_file_once >/dev/null 2>&1 || { echo "the filer seam (bin/lib/trk-file.sh) is not loaded"; return 1; }
+  tf=$(mktemp "${TMPDIR:-/tmp}/ci-nightly-full-title.XXXXXX") || { echo "no temp file for the ticket title"; return 1; }
+  printf '%s\n' "$TITLE" > "$tf"
+  # Not in $( ): the tracker context it sets must stay in this shell for the comment.
+  trk_file_once "$R" "$TITLE" "$tf" "$body" --marker "$MARK" --label ai-build > "$tf.out" 2> "$tf.err" || rc=$?
+  out=$(cat "$tf.out" 2>/dev/null); line=$(grep -m1 '^trk-file:' "$tf.err" 2>/dev/null)
+  rm -f "$tf" "$tf.out" "$tf.err"
+  [ "$rc" = 75 ] && { echo "the ticket search or create was rate-limited; nothing filed"; return 1; }
+  [ "$rc" = 0 ] || { echo "ticket file failed (rc $rc)${line:+: $line}"; return 1; }
+  act=$(jq -r '.action // empty' <<<"$out" 2>/dev/null)
+  id=$(jq -r '.id // empty' <<<"$out" 2>/dev/null)
+  key=$(jq -r '.key // empty' <<<"$out" 2>/dev/null)
+  url=$(jq -r '.url // .key // empty' <<<"$out" 2>/dev/null)
+  [ -n "$id" ] && [ -n "$url" ] || { echo "the filer answered no ticket id or URL"; return 1; }
+  case "$act" in
+    existing)
+      tracker_comment "$id" "$body" >/dev/null 2>&1 || { echo "could not comment on ${key:-$id}"; return 1; } ;;
+    created)
+      # A label the tracker dropped and could not add back: not ticketed, so
+      # the next collect finds the ticket by its marker and comments.
+      lm=$(jq -r '(.labelsMissing // []) | join(",")' <<<"$out" 2>/dev/null)
+      [ -z "$lm" ] || { echo "opened ${key:-$id} but could not label it ai-build"; return 1; } ;;
+    *) echo "the filer answered '${act:-nothing}'"; return 1 ;;
+  esac
   printf '%s\n' "$url"
+}
+
+# ticket_key <url> — the key to log: #N for a GitHub issue URL, else the last
+# path segment (a Linear or Jira URL ends in the key).
+ticket_key() {
+  case "$1" in
+    */issues/[0-9]*) printf '#%s\n' "$(sed -E 's#.*/issues/([0-9]+).*#\1#' <<<"$1")" ;;
+    *) printf '%s\n' "${1##*/}" ;;
+  esac
 }
 
 do_collect() {
@@ -354,7 +378,7 @@ do_collect() {
         if out=$(file_red "$d" "$body"); then
           printf '%s\n' "$out" > "$dir/ticketed.tmp" && mv -f "$dir/ticketed.tmp" "$dir/ticketed"
           : > "$dir/done"
-          log "collect $d: red ticketed #$(printf '%s' "$out" | sed -E 's#.*/issues/([0-9]+).*#\1#')"
+          log "collect $d: red ticketed $(ticket_key "$out")"
         else
           alert_once "$d" filing "the full run of $d (${sha:0:12}) is red and could not be filed: $out; the next collect retries"
           log "collect $d: red filing-failed ($out)"

@@ -14,14 +14,12 @@ bin/board-invariants.sh
 bin/bootstrap-machine.sh
 bin/box-chat.sh
 bin/ci-image-rollout.sh
-bin/ci-nightly-full.sh
 bin/cmd-dispatch-issue.sh
 bin/cost-local-brake.sh
 bin/cost-rollup.sh
 bin/data-lane-apply.sh
 bin/decompose-parent-close.sh
 bin/dep-verify.sh
-bin/flaky-tier.sh
 bin/fleet-conf.sh
 bin/fly-pool.sh
 # pre-existing on main (gh_rest search/issues for a merged-PR count, not a tracker read); landed by BH-9455 (#9569) with main red on this ratchet since (#9513)
@@ -30,7 +28,6 @@ bin/hotfix-after-deploy.sh
 bin/hotfix-migrate.sh
 bin/hotfix-seen.sh
 bin/hub-probe.sh
-bin/issue-state-ledger.sh
 bin/launch-fastpath.sh
 bin/lead-review-land.sh
 bin/lead-review.sh

@@ -1,0 +1,15 @@
+/* The printable period report (BH-9305, src/screens/PeriodReport.js).
+   Theme tokens only: no colour literal. On paper the app shell, every button
+   and the back link go away, links print as plain text, and a table row never
+   splits across two pages. */
+
+.period-report__nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+
+@media print {
+  #sidemenu, .topbar, .period-report__nav, button, .btn { display: none !important; }
+  a { text-decoration: none; color: inherit; }
+  .period-report { max-width: none; padding: 0; margin: 0; }
+  .period-report table { width: 100%; }
+  .period-report tr, .period-report .stat { break-inside: avoid; page-break-inside: avoid; }
+  .period-report thead { display: table-header-group; }
+}

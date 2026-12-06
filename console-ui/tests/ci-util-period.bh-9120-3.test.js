@@ -146,11 +146,12 @@ const link = (r, label) => byTag(r, 'a').find((a) => a.textContent.trim() === la
 const params = (u) => Object.fromEntries(new URL(u, 'http://x').searchParams);
 const reqs = (calls, p) => calls.map((c) => c.url).filter((u) => new URL(u, 'http://x').pathname === p);
 
-async function viaMenu(label, start, opts) {
+async function viaMenu(label, start, opts, beforeClick) {
   setUrl(start);
   const calls = appFetch(opts);
   const el = mountInto(h(App));
   await flush();
+  if (beforeClick) beforeClick();
   const nav = all(el).find((n) => n.localName === 'nav' && n.attrs.id === 'sidemenu');
   const a = byTag(nav, 'a').find((x) => x.textContent.trim() === label);
   assert.ok(a, `side menu link ${label}`);
@@ -241,7 +242,9 @@ test('C4 a past range stops the ranged polls; an open range keeps them at 60000 
     let n = 0;
     globalThis.setTimeout = (fn, ms, ...a) => { if (ms === 60000) n++; return real(fn, ms, ...a); };
     try {
-      await viaMenu('CI', start);
+      // Count only what CI arms: the /costs start page has its own open-range
+      // poll since BH-9305 (COSTS · IN PERIOD), which is not a CI read.
+      await viaMenu('CI', start, undefined, () => { n = 0; });
       return n;
     } finally {
       globalThis.setTimeout = real;

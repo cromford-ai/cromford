@@ -36,8 +36,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -102,6 +102,7 @@ tests/fc-board.bh-983-test.sh:generic-api-key:36
 tests/fc-siblings-parallel.bh-5520-test.sh:generic-api-key:377
 tests/filers-dedupe-create-test.sh:generic-api-key:33
 tests/filers-dedupe-create.bh-11450-test.sh:generic-api-key:34
+tests/filers-dedupe-create.bh-11511-test.sh:generic-api-key:34
 tests/fix-round-wrong-tree.bh-8896-test.sh:generic-api-key:175
 tests/fixtures/onboarding-worker.bh-7975.mjs:generic-api-key:34
 tests/fixtures/unblock-act.bh-7726/corpus-20261019.json:generic-api-key:97
@@ -141,6 +142,7 @@ tests/hub-probe-tracker-test.bh-7936-test.sh:generic-api-key:214
 tests/human-gate-format.bh-9559-test.sh:generic-api-key:90
 tests/human-gate-format.bh-9559-test.sh:generic-api-key:131
 tests/human-gate-format.bh-9559-test.sh:generic-api-key:136
+tests/issue-state-ledger-tracker-test.sh:generic-api-key:48
 tests/jobs-client-secret-sources.bh-7188-test.sh:generic-api-key:12
 tests/lane-ports-linear.bh-8451-test.sh:generic-api-key:38
 tests/lane-ports-linear.bh-8451-test.sh:generic-api-key:173

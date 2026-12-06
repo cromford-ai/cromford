@@ -26,7 +26,6 @@ bin/gh-ledger-report.sh	1
 bin/hotfix-seen.sh	1
 bin/hotspot-split-ticket.sh	1
 bin/inbuild-lead-review.sh	2
-bin/issue-state-ledger.sh	1
 bin/launch-fastpath.sh	2
 bin/lead-review-env-sweep.sh	1
 bin/lead-review-land.sh	2

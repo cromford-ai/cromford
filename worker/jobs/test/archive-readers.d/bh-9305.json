@@ -1,0 +1,42 @@
+{
+ "ticket": "BH-9305",
+ "note": "The four cost_rows reads of GET /api/costs/period (src/routes/costs-period.js), the COSTS period report. Every one runs through lib/archive-read.js readHistory with one shared archiveReach for the range and one from the epoch for oldest, so a range older than the hot floor reads the archived store too, and oldest follows the archive retention. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/costs-period.js",
+   "line_hint": 67,
+   "match": "SUM(output_toks) AS output_toks FROM cost_rows \" + where",
+   "table": "cost_rows",
+   "window": "caller from..to (to exclusive), at most mc.period.max_range_days (fallback 366 d); with compare=1 also the previous range of the same length; totals and previous share this text",
+   "class": "wide",
+   "status": "ported"
+  },
+  {
+   "file": "src/routes/costs-period.js",
+   "line_hint": 70,
+   "match": "SUM(cost_usd) AS n FROM cost_rows \" + where + \" GROUP BY bucket",
+   "table": "cost_rows",
+   "window": "caller from..to (to exclusive), at most mc.period.max_range_days (fallback 366 d); with compare=1 also the previous range of the same length",
+   "class": "wide",
+   "status": "ported"
+  },
+  {
+   "file": "src/routes/costs-period.js",
+   "line_hint": 74,
+   "match": "sort.col + \" AS sort_v FROM cost_rows \" + where + \" ORDER BY",
+   "table": "cost_rows",
+   "window": "caller from..to (to exclusive), at most mc.period.max_range_days (fallback 366 d); with compare=1 also the previous range of the same length; LIMIT page rows + 1, or mc.period.csv_row_cap + 1 for format=csv",
+   "class": "wide",
+   "status": "ported"
+  },
+  {
+   "file": "src/routes/costs-period.js",
+   "line_hint": 75,
+   "match": "SELECT MIN(ts) AS m FROM cost_rows\"",
+   "table": "cost_rows",
+   "window": "all rows, MIN only (the `oldest` bound of the period picker)",
+   "class": "wide",
+   "status": "ported"
+  }
+ ]
+}

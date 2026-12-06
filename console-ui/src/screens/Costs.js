@@ -24,6 +24,7 @@ import { CostCapsSection } from './CostCaps.js';
 import { LaneSpendSection } from './LaneSpend.js';
 import { AgentLaneSpendSection } from './AgentSpend.js';
 import { CostCapHistorySection } from './CostCapHistory.js';
+import { CostsPeriodSection } from './CostsPeriod.js';
 
 // The title row, with the LLM SITES link beside it (BH-2556). Its own
 // component so the link renders in the node tests.
@@ -74,6 +75,7 @@ export function CostsScreen() {
         line1=${`${fmtNum(totalRuns)} ${totalRuns === 1 ? 'run' : 'runs'} in ${data.window_days} days. ${fmtNum(totalTickets)} ${totalTickets === 1 ? 'ticket' : 'tickets'} built.`}
         line2=${`${fmtNum(totalFailed)} failed ${totalFailed === 1 ? 'run' : 'runs'}.${gaps.length ? ` ${fmtNum(gaps.length)} ${gaps.length === 1 ? 'caveat' : 'caveats'} from the API.` : ''}`}/>
       <${CostsHeader} windowDays=${data.window_days}/>
+      <${CostsPeriodSection}/>
       ${agent ? html`<${AgentLaneSpendSection} agent=${agent}/>` : null}
 
       <${SpendSection} costs=${data}/>

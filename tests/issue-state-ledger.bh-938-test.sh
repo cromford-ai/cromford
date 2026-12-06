@@ -1,8 +1,9 @@
 #!/bin/bash
 # tests/issue-state-ledger.bh-938-test.sh — BH-938: the hub lane
 # bin/issue-state-ledger.sh, run for real from a scratch harness with the real
-# bin/lib/gh-rest.sh beside it. Only the edges are stubbed: fakebin/gh serves
-# fixture pages (with a status line, as `gh api -i` does) and records every
+# bin/lib/gh-rest.sh and the rest of its lib closure beside it. Only the edges
+# are stubbed: fakebin/gh serves fixture pages (with a status line, as
+# `gh api -i` does) and records every
 # path; bin/jobs-client.sh is a file-backed ledger that records every PUT;
 # bin/fleet-conf.sh knows one GitHub-issues project and one board project.
 #
@@ -55,9 +56,10 @@ chmod +x "$T/fakebin/gh"
 H=""; FIX=""; GHCALLS=""; PUTS=""; LEDGER=""
 setup() {
   H=$T/h$1; scratch_rm "$H"
-  mkdir -p "$H/bin/lib" "$H/env" "$H/logs" "$H/locks" "$H/ledger"
-  cp "$DIR/bin/issue-state-ledger.sh" "$H/bin/" 2>/dev/null
-  cp "$DIR/bin/lib/gh-rest.sh" "$H/bin/lib/"
+  mkdir -p "$H/env" "$H/logs" "$H/locks" "$H/ledger"
+  # The ledger and every lib it sources: gh-rest.sh and, since BH-11451, the
+  # tracker seam that picks each project's adapter.
+  scratch_install_closure bin/issue-state-ledger.sh "$H" > /dev/null || bad "setup $1: closure install failed"
   : > "$H/env/global.env"
   cat > "$H/bin/fleet-conf.sh" <<'EOF'
 #!/bin/bash
@@ -99,7 +101,7 @@ full_page() { # full_page <page> <first n> <day> — 100 open issues
   page "$1" "${out[@]}"
 }
 wm() { cat "$H/ledger/issue_state_wm__project-5" 2>/dev/null; }
-run() { HARNESS=$H GHCALLS=$GHCALLS PUTLOG=$PUTS FIX=$FIX PATH="$T/fakebin:$PATH" bash "$H/bin/issue-state-ledger.sh"; }
+run() { HARNESS=$H HARNESS_ENV_DIR=$H/env GHCALLS=$GHCALLS PUTLOG=$PUTS FIX=$FIX PATH="$T/fakebin:$PATH" bash "$H/bin/issue-state-ledger.sh"; }
 
 # I1 ------------------------------------------------------------------------
 setup 1

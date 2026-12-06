@@ -307,13 +307,21 @@ seam: `bin/outcome-check.sh`, `bin/lib/post-merge-verify.sh`,
 label `ai-build`; a key `#<n>` launches `run-build.sh cromford <n> BH-<n>`,
 any other key `<id> <key>`) and `bin/staff.sh` `file_issue` (the finding's
 title, `--marker "<!-- staff-fp:<fp> -->"`, label `staff:<agent>`; rc 75 stops
-filing for the rest of the tick). The other filers move in later slices.
+filing for the rest of the tick), `bin/ci-nightly-full.sh` `file_red`
+(`Daily full CI run is red on main`, `--marker "<!-- harness-full-red -->"`,
+label `ai-build`; an `existing` ticket gets the red body as a
+`tracker_comment`; `ticketed` holds the ticket URL) and `bin/flaky-tier.sh`
+`ft_file_ticket` (`Flaky suite quarantined: <suite>`,
+`--marker "<!-- harness-flaky-quarantine: <suite> -->"`, label `ai-build`;
+`--dry-run` searches and creates nothing; the row reason is `fix #<n>` on
+GitHub, `fix <KEY>` on another tracker). The other filers move in later slices.
 
 | what | how |
 |---|---|
 | the decision table, exit paths, the Linear stub through the contract | `HARNESS_TEST_SANDBOX=1 bash tests/trk-file.bh-7923-test.sh` |
 | each filer searches first and creates once on Linear; a second run creates nothing | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create-test.sh` |
 | `--exact` and its near misses; up10 and staff search first and create once on Linear | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11450-test.sh` |
+| ci-nightly-full and flaky-tier search first and create once on Linear; the red comments on the open ticket | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11511-test.sh` |
 
 **What usually lies:** the stateful Linear stub (`tests/lib/linear-stub.bh-7923.sh`)
 is written to Linear's documented schema, not recorded.

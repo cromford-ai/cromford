@@ -19,8 +19,12 @@
 #               (bin/lib/test-protected.sh) = a critical flaky-protected:<suite>
 #               page and nothing else; it resolves when the count drops below N.
 #   4 quarantine  the open ticket carrying the suite's marker, or a new one,
-#               THEN the row. No quarantine without its ticket. An issue search
-#               that is not a clean read (rc 44/75, or the 1000-row cap) skips.
+#               THEN the row. No quarantine without its ticket. The filer seam
+#               (bin/lib/trk-file.sh, BH-11511) does the title search, the
+#               marker read and the one create; a search that is not a clean
+#               read (rate-limited, failed, or a full page) skips. On a tracker
+#               other than GitHub the reason reads `fix <KEY>`, and ft_release
+#               posts no release comment there (it reads `fix #<n>` only).
 #   4b suite quarantine (BH-9697, bin/lib/suite-quarantine-hub.sh): the active
 #               suite_quarantine rows bin/selection-gate.sh wrote (a suite red
 #               on a PR merged with main AND on main). ONE `ai-build` repair
@@ -54,7 +58,7 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
 
-case "${1:-}" in -h|--help) sed -n '2,52p' "$0"; exit 0 ;; esac
+case "${1:-}" in -h|--help) sed -n '2,56p' "$0"; exit 0 ;; esac
 # >>> lane gate (BH-1165): flags/lane-off-flaky-tier or all-off exits 0; the
 # settings rows land in the env the knob reads below use. Both fail OPEN.
 # shellcheck disable=SC1091
@@ -79,6 +83,10 @@ for _l in gh-rest-list.sh test-protected.sh gh-ci-read.sh flaky-tier-release.sh;
   # shellcheck source=/dev/null
   . "$H/bin/lib/$_l" || { echo "flaky-tier: cannot load bin/lib/$_l" >&2; exit 1; }
 done
+# BH-11511: the filer seam, sibling first (a test hub runs this file with a
+# partial $H/bin/lib). Without it step 4 files nothing and writes no row.
+# shellcheck source=bin/lib/trk-file.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/trk-file.sh" 2>/dev/null || . "$H/bin/lib/trk-file.sh" 2>/dev/null || true
 # BH-9697: optional. Without it the suite quarantine is skipped with one line
 # and CI_QUARANTINE carries the flaky rows only (more suites run, never fewer).
 # shellcheck source=bin/lib/suite-quarantine-hub.sh
@@ -221,43 +229,56 @@ if [ "$EVIDENCE" = ok ]; then
 fi
 
 # ── 4. the ticket first, then the row ────────────────────────────────────────
+# ft_file_ticket <suite> <bodyfile> — the suite's open ticket (by title search
+# and marker) or one new one, through trk_file_once. Sets FT_T (the number on
+# GitHub, else the key; `new` on a dry run) and FT_WHY. rc 0 a ticket exists
+# (or would), 1 failed, 2 created with no ai-build label (no row this tick; the
+# next tick reuses it), 75 rate-limited. Never a row without rc 0.
+ft_file_ticket() {
+  local s="$1" bf="$2" tt="Flaky suite quarantined: $1" tf rc=0 out line act key lm
+  FT_T=""; FT_WHY=""
+  command -v trk_file_once >/dev/null 2>&1 || { FT_WHY="the filer seam is not loaded"; return 1; }
+  tf=$(mktemp "${TMPDIR:-/tmp}/flaky-tier-title.XXXXXX") || { FT_WHY="no temp file"; return 1; }
+  printf '%s\n' "$tt" > "$tf"
+  TRK_DRY="$DRY" trk_file_once "$SLUG" "$tt" "$tf" "$bf" --marker "<!-- harness-flaky-quarantine: $s -->" \
+    --label ai-build > "$tf.out" 2> "$tf.err" || rc=$?
+  out=$(cat "$tf.out" 2>/dev/null); line=$(grep -m1 '^trk-file:' "$tf.err" 2>/dev/null)
+  rm -f "$tf" "$tf.out" "$tf.err"
+  [ "$rc" = 75 ] && { FT_WHY="issue search unknown (rate-limited)"; return 75; }
+  [ "$rc" = 0 ] || { FT_WHY="${line:-ticket file failed (rc $rc)}"; return 1; }
+  act=$(jq -r '.action // empty' <<<"$out" 2>/dev/null)
+  key=$(jq -r '.key // empty' <<<"$out" 2>/dev/null)
+  case "$act" in
+    would-create) FT_T=new; say "would: issue '$tt' (ai-build)"; return 0 ;;
+    existing|created) [ -n "$key" ] || { FT_WHY="the filer answered no ticket key"; return 1; } ;;
+    *) FT_WHY="the filer answered '${act:-nothing}'"; return 1 ;;
+  esac
+  case "$key" in '#'[0-9]*) FT_T="${key#\#}" ;; *) FT_T="$key" ;; esac
+  if [ "$act" = existing ]; then say "$s: reusing open ticket $key"; return 0; fi
+  lm=$(jq -r '(.labelsMissing // []) | join(",")' <<<"$out" 2>/dev/null)
+  [ -z "$lm" ] || { FT_WHY="$key has no ai-build label; row next tick"; return 2; }
+  say "$s: filed $key"
+  return 0
+}
 if [ "${#TODO[@]}" -gt 0 ]; then
-  ISS="$TMPD/issues"; rc=0
-  gh_rest_issue_list "$SLUG" open "" 1000 > "$ISS" || rc=$?
-  [ "$rc" = 0 ] && [ "$(jq length "$ISS" 2>/dev/null)" = 1000 ] && { rc=75; GH_REST_STATUS="cap"; }
   for s in "${TODO[@]}"; do
-    if [ "$rc" != 0 ]; then say "skip $s: issue search unknown (HTTP $GH_REST_STATUS)"; continue; fi
     n=$(count_of "$s"); mark="<!-- harness-flaky-quarantine: $s -->"
     first=$(awk -F'\t' -v s="$s" '$1 == s && (m == "" || $3 < m) { m = $3 } END { print m }' "$HEADS")
-    T=$(jq -r --arg m "$mark" '[.[] | select((.body // "") | contains($m)) | .number][0] // empty' "$ISS")
-    if [ -n "$T" ]; then
-      say "$s: reusing open ticket #$T"
-    else
-      B="$TMPD/body"; OUT="$TMPD/created"
-      {
-        printf '%s\n\n' "$mark"
-        printf 'We quarantined `%s`. It flaked on %s heads in %s days (threshold %s): same sha, red and green.\n\n' "$s" "$n" "$W" "$MIN"
-        awk -F'\t' -v s="$s" '$1 == s { printf "- %s on %s\n", substr($2, 1, 12), $3 }' "$HEADS"
-        printf '\nWhat that means: CI stops failing on this suite. The nightly tier still runs it, so we keep seeing how it behaves.\n\n'
-        printf 'How it ends: %s clean nightly runs in a row lift it. The automatic release is still being built, so until it lands we lift it by hand once the flake is fixed.\n\n' "$FLAKY_TIER_RELEASE_CLEAN"
-        printf 'To override it, use the toggle on the `/ci` screen. The rules are in `docs/FLAKY-TESTS.md`.\n'
-      } > "$B"
-      if [ "$DRY" = 1 ]; then say "would: issue 'Flaky suite quarantined: $s' (ai-build)"; T=new
-      else
-        rc2=0; gh_rest POST "repos/$SLUG/issues" -f "title=Flaky suite quarantined: $s" -F "body=@$B" -f 'labels[]=ai-build' > "$OUT" || rc2=$?
-        T=$(jq -r '.number // empty' "$OUT" 2>/dev/null)
-        case "$rc2:$T" in 0:[0-9]*) ;; *) say "skip $s: ticket create failed (HTTP $GH_REST_STATUS); no row without a ticket"; continue ;; esac
-        if ! jq -e '[.labels[]?.name] | index("ai-build")' "$OUT" >/dev/null 2>&1; then
-          gh_rest POST "repos/$SLUG/issues/$T/labels" -f 'labels[]=ai-build' > /dev/null \
-            || { say "skip $s: #$T has no ai-build label (HTTP $GH_REST_STATUS); row next tick"; continue; }
-        fi
-        say "$s: filed #$T"
-      fi
-    fi
-    if _ft_do "put $s active=1 (fix #$T)" metric_flake_quarantine_put "$SLUG" "$s" 1 \
-         "auto (flaky-tier): $n flaky heads since $first; fix #$T" flaky-tier; then
-      QUAR=$((QUAR+1)); say "quarantined $s ($n heads, fix #$T)"
-    else say "row write failed for $s; #$T stays open and is reused next tick"; fi
+    B="$TMPD/body"
+    {
+      printf '%s\n\n' "$mark"
+      printf 'We quarantined `%s`. It flaked on %s heads in %s days (threshold %s): same sha, red and green.\n\n' "$s" "$n" "$W" "$MIN"
+      awk -F'\t' -v s="$s" '$1 == s { printf "- %s on %s\n", substr($2, 1, 12), $3 }' "$HEADS"
+      printf '\nWhat that means: CI stops failing on this suite. The nightly tier still runs it, so we keep seeing how it behaves.\n\n'
+      printf 'How it ends: %s clean nightly runs in a row lift it. The automatic release is still being built, so until it lands we lift it by hand once the flake is fixed.\n\n' "$FLAKY_TIER_RELEASE_CLEAN"
+      printf 'To override it, use the toggle on the `/ci` screen. The rules are in `docs/FLAKY-TESTS.md`.\n'
+    } > "$B"
+    if ! ft_file_ticket "$s" "$B"; then say "skip $s: $FT_WHY; no row without a ticket"; continue; fi
+    case "$FT_T" in [0-9]*|new) T="#$FT_T" ;; *) T="$FT_T" ;; esac
+    if _ft_do "put $s active=1 (fix $T)" metric_flake_quarantine_put "$SLUG" "$s" 1 \
+         "auto (flaky-tier): $n flaky heads since $first; fix $T" flaky-tier; then
+      QUAR=$((QUAR+1)); say "quarantined $s ($n heads, fix $T)"
+    else say "row write failed for $s; $T stays open and is reused next tick"; fi
   done
 fi
 

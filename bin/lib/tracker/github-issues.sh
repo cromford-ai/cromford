@@ -141,6 +141,21 @@ trk_gh_open_issue_page() {
   GH_REASON=backstop gh_rest GET "repos/$TRK_SLUG/issues" -f state=open -F per_page=100 -F "page=$1"
 }
 
+# trk_gh_issues_since_page <since-iso> <page> — one raw page (per_page=100) of
+# ALL issues of $TRK_SLUG, every state and every label, pull requests included
+# as GitHub lists them, updated at or after <since>, oldest change first. For a
+# caller that keeps a watermark over every issue (bin/issue-state-ledger.sh,
+# BH-938, BH-11451). The query stays in the path in the order the ledger always
+# sent it, so the request and its ETag cache key do not change. rc as gh_rest
+# (75 = rate limited); 1 and no call on a bad slug, a since that is not
+# `YYYY-MM-DDTHH:MM:SSZ`, or a page outside 1..9999.
+trk_gh_issues_since_page() {
+  [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+    && [[ "${1:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    && [[ "${2:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON=backstop gh_rest GET "repos/$TRK_SLUG/issues?state=all&since=$1&sort=updated&direction=asc&per_page=100&page=$2"
+}
+
 # trk_gh_comments_page <n> <page> — one raw page (per_page=100) of issue <n>'s
 # comments, exactly as gh_rest answers it (html_url included), for a caller
 # that pages the thread itself (bin/web-task.sh's dedup read, BH-7919). rc as
