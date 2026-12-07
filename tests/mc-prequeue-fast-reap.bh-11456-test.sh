@@ -33,6 +33,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-prequeue-fast-reap.bh-11456-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -67,6 +68,10 @@ LOG="$T/log"; CALLS="$T/vendor-calls"; : > "$CALLS"; chmod 666 "$CALLS"
 mkdir -p "$T/locks"; LK="$T/locks/merge-conductor-o_r-fastreap11456.lock"; : > "$LK"
 
 mkdir -p "$T/fakebin"; chmod 755 "$T/fakebin"
+# The items and RUNAS holders run as nobody, which cannot read a /root checkout
+# (mode 700): exec a copy of wf-hold in $T, the same fix as c62ed1a9 (BH-10689).
+WFH="$T/fakebin/wf-hold"
+cp "$WF_HOLD" "$WFH" && chmod 755 "$WFH" || { echo "FAIL: cannot copy wf-hold to $WFH"; exit 1; }
 for v in gh curl mergify; do
   printf '#!/bin/bash\necho "%s $*" >> "%s"\nexit 97\n' "$v" "$CALLS" > "$T/fakebin/$v"; chmod 755 "$T/fakebin/$v"
 done
@@ -77,11 +82,11 @@ scratch_install_closure bin/prequeue-fast-lints.sh "$MC_H" >/dev/null || bad "se
 # One catalog row per case; FL_SET picks one. Items write their pids to $PD.
 {
   printf '%s\t%s\t%s\t%s\n' f1 "for x in /proc/\$\$/fd/*; do readlink \"\$x\"; done > $PD/fds; exit 0" tests/f1-test.sh 'fixture: list the fds'
-  printf '%s\t%s\t%s\t%s\n' r1 "sleep 300 & echo \$! > $PD/r1; exit 0" tests/r1-test.sh 'fixture: green, leaves a sleep'
-  printf '%s\t%s\t%s\t%s\n' r2 "sleep 300 & echo \$! > $PD/r2; exit 1" tests/r2-test.sh 'fixture: red, leaves a sleep'
-  printf '%s\t%s\t%s\t%s\n' r3 "sleep 300 & echo \$! > $PD/r3; sleep 60" tests/r3-test.sh 'fixture: still running at the TERM'
-  printf '%s\t%s\t%s\t%s\n' r4 "setsid sleep 300 & echo \$! > $PD/r4; sleep 60" tests/r4-test.sh 'fixture: killed by the budget, a setsid child'
-  printf '%s\t%s\t%s\t%s\n' r6 "(cd / && exec sleep 300) & echo \$! > $PD/r6; exit 0" tests/r6-test.sh 'fixture: a leftover outside <w>'
+  printf '%s\t%s\t%s\t%s\n' r1 "\"$WFH\" 300 & echo \$! > $PD/r1; exit 0" tests/r1-test.sh 'fixture: green, leaves a sleep'
+  printf '%s\t%s\t%s\t%s\n' r2 "\"$WFH\" 300 & echo \$! > $PD/r2; exit 1" tests/r2-test.sh 'fixture: red, leaves a sleep'
+  printf '%s\t%s\t%s\t%s\n' r3 "\"$WFH\" 300 & echo \$! > $PD/r3; \"$WFH\" 60" tests/r3-test.sh 'fixture: still running at the TERM'
+  printf '%s\t%s\t%s\t%s\n' r4 "setsid \"$WFH\" 300 & echo \$! > $PD/r4; \"$WFH\" 60" tests/r4-test.sh 'fixture: killed by the budget, a setsid child'
+  printf '%s\t%s\t%s\t%s\n' r6 "(cd / && exec \"$WFH\" 300) & echo \$! > $PD/r6; exit 0" tests/r6-test.sh 'fixture: a leftover outside <w>'
   printf '%s\t%s\t%s\t%s\n' sess "read -r st < /proc/\$\$/stat; set -- \${st##*) }; echo \$4 > $PD/sess; exit 0" tests/sess-test.sh 'fixture: the item session id'
 } > "$MC_H/catalog/prequeue-fast-lints.tsv"
 
@@ -154,7 +159,7 @@ grep -qxF "$LK" "$PD/fds" && bad "F1 the item holds an fd on the PR lock $LK: $(
 
 # ── R1 + R5: an rc 0 item leaves a sleep; a near-miss process survives ──
 mkdir -p "$WD-other"; chmod 755 "$WD-other"
-"${RUNAS[@]}" bash -c 'cd "$1" && exec sleep 300' _ "$WD-other" < /dev/null > /dev/null 2>&1 &
+"${RUNAS[@]}" bash -c 'cd "$1" && exec "$2" 300' _ "$WD-other" "$WFH" < /dev/null > /dev/null 2>&1 &
 echo $! > "$PD/r5"
 run_case r1
 P1=$(pidof_case r1)
@@ -216,13 +221,13 @@ lock_free && ok || bad "R4 the PR lock is still held after a budget kill"
 # ── X1-X3: _pq_fl_reap alone ──
 if declare -F _pq_fl_reap >/dev/null; then
   XW="$T/xw"; mkdir -p "$XW/repo" "$XW/home"; chmod -R 755 "$XW"
-  "${RUNAS[@]}" bash -c 'cd "$1" && exec sleep 300' _ "$XW/repo" < /dev/null > /dev/null 2>&1 & echo $! > "$PD/x1"
+  "${RUNAS[@]}" bash -c 'cd "$1" && exec "$2" 300' _ "$XW/repo" "$WFH" < /dev/null > /dev/null 2>&1 & echo $! > "$PD/x1"
   X1P=$!
   echo junk > "$XW/home/.pq-session"; : > "$LOG"
   _pq_fl_reap "$XW" "$XW/home/.pq-session"
   alive "$X1P" && bad "X1 the cwd match ($X1P) survived a junk session file" || ok
   grep -qE "PREQUEUE_FAST_LINT_REAP killed=1 pids=$X1P session=none$" "$LOG" && ok || bad "X1 the junk session must read as none (log: $(cat "$LOG"))"
-  "${RUNAS[@]}" bash -c 'cd "$1" && exec sleep 300' _ "$XW/repo" < /dev/null > /dev/null 2>&1 & echo $! > "$PD/x2"
+  "${RUNAS[@]}" bash -c 'cd "$1" && exec "$2" 300' _ "$XW/repo" "$WFH" < /dev/null > /dev/null 2>&1 & echo $! > "$PD/x2"
   X2P=$!
   echo 1 > "$XW/home/.pq-session"; : > "$LOG"
   _pq_fl_reap "$XW" "$XW/home/.pq-session"

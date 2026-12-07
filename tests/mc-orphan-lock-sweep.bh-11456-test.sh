@@ -21,6 +21,7 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/mc-orphan-lock-sweep.bh-11456-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -53,7 +54,7 @@ declare -F mc_orphan_lock_sweep >/dev/null || { echo "FAIL: mc_orphan_lock_sweep
 hold() {
   local lk="$1" d="$2" rmit="$3" p
   mkdir -p "$d"
-  bash -c 'cd "$1" || exit 1; exec 9>"$2"; exec sleep 300' _ "$d" "$lk" < /dev/null > /dev/null 2>&1 &
+  bash -c 'cd "$1" || exit 1; exec 9>"$2"; exec "$3" 300' _ "$d" "$lk" "$WF_HOLD" < /dev/null > /dev/null 2>&1 &
   p=$!; HOLDERS+=("$p")
   for _ in $(seq 1 50); do [ -e "/proc/$p/fd/9" ] && [ "$(readlink "/proc/$p/cwd")" = "$d" ] && break; sleep 0.1; done
   [ "$rmit" = 1 ] && rmdir -- "$d"
