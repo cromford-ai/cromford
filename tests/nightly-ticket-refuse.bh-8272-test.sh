@@ -4,8 +4,11 @@
 # workflow token was labelled `ai-build` by github-actions[bot], which the
 # trigger-actor gate refuses, so the ticket waited for nobody (#8139).
 #
-# Drives the real bin/nightly-ticket.sh against a stub gh that records the
-# GH_TOKEN of every call (`<token><TAB><argv>`, the BH-6957 stub shape):
+# Drives the real bin/nightly-ticket.sh against the shared fake gh
+# (tests/lib/nightly-gh-fake.bh-11535.sh, BH-11535), which records the
+# GH_TOKEN of every call (`<token><TAB><argv>`): a create is the filer seam's
+# `POST repos/o/r/issues --input`, a comment is tracker_comment's
+# `POST repos/o/r/issues/<n>/comments -F body=@<file>`.
 #   N1  NT_APP_TOKEN empty, one red suite, no open issue: rc != 0, 0 creates,
 #       the exact refusal line on stderr
 #   N2  NT_APP_TOKEN absent from the environment: the same as N1
@@ -29,33 +32,13 @@ WF_TOK=wf-tok-fixture
 APP_TOK=app-tok-fixture
 REFUSE='nightly-ticket: no App token; refusing to file a ticket the trigger-actor gate would ignore'
 
-cat > "$T/gh" <<'GH'
-#!/bin/bash
-printf '%s\t%s\n' "${GH_TOKEN:-}" "$*" >> "$FAKE_SINK"
-JQ=""; POST=0; P=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    api) ;;
-    --jq) JQ="$2"; shift ;;
-    -X) [ "$2" = POST ] && POST=1; shift ;;
-    -F|-f) shift ;;
-    --paginate) ;;
-    *) P="$1" ;;
-  esac
-  shift
-done
-if [ "$POST" = 1 ]; then
-  case "$P" in
-    */labels) printf '[{"name":"ai-build"}]\n' | jq -r "${JQ:-.}"; exit 0 ;;
-    */comments) printf '{"id":1}\n' | jq -r "${JQ:-.}"; exit 0 ;;
-  esac
-  N=$(( $(cat "$FAKE_N" 2>/dev/null || echo 100) + 1 )); echo "$N" > "$FAKE_N"
-  jq -n --argjson n "$N" '{number:$n, labels:[{name:"ai-build"}]}' | jq -r "${JQ:-.}"
-  exit 0
-fi
-jq -r "$JQ" "$FAKE_OPEN"
-GH
-chmod +x "$T/gh"
+# The shared fake gh (tests/lib/nightly-gh-fake.bh-11535.sh, BH-11535): every
+# call is `<GH_TOKEN>\t<argv>` in $T/sink. A `curl` stub and an empty env dir
+# keep the jobs worker out (0 network).
+FAKE="$DIR/tests/lib/nightly-gh-fake.bh-11535.sh"
+mkdir -p "$T/bin" "$T/env-empty"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/curl.log"\nexit 7\n' "$T" > "$T/bin/curl"
+chmod +x "$T/bin/curl"
 
 # every fixture lives in this run's own $T, so parallel runs share nothing
 mkdir -p "$T/v1" "$T/v2"
@@ -64,17 +47,19 @@ printf -- '--- tests/a-test.sh rc=1 1s\n' > "$T/v1/shard-0.log"
 printf 'tests=2\nfailed=2\n' > "$T/v2/shard-0.txt"
 printf -- '--- tests/a-test.sh rc=1 1s\n--- tests/b-test.sh rc=1 1s\n' > "$T/v2/shard-0.log"
 printf '[]\n' > "$T/none.json"
-jq -n --arg m '<!-- harness-nightly-red:tests/a-test.sh -->' '[{number:77,body:("old " + $m)}]' > "$T/open.json"
+jq -n --arg m '<!-- harness-nightly-red:tests/a-test.sh -->' '[{number:77,title:"Nightly: tests/a-test.sh red on main",body:("old " + $m)}]' > "$T/open.json"
 
 run() { # run <verdict-dir> <open.json> [env args ...] — env args may start with -u NAME
   local v="$1" open="$2"; shift 2
-  : > "$T/sink"; rm -f "$T/n"
-  OUT=$(env "$@" GH_TOKEN="$WF_TOK" NT_GH="$T/gh" FAKE_SINK="$T/sink" FAKE_N="$T/n" FAKE_OPEN="$open" \
+  : > "$T/sink"; rm -f "$T/n" "$T/open-run.json"*; cp "$open" "$T/open-run.json"
+  OUT=$(env -u HARNESS -u HARNESS_SECRET "$@" PATH="$T/bin:$PATH" HARNESS_ENV_DIR="$T/env-empty" JOBS_URL= NT_SEARCH_PACE_S=0 \
+          GH_TOKEN="$WF_TOK" NT_GH="$FAKE" FAKE_SINK="$T/sink" FAKE_N="$T/n" FAKE_FIRST=101 FAKE_OPEN="$T/open-run.json" \
           NT_REPO=o/r NT_SHA=abc NT_PLAN_RESULT=success \
           bash "$NT" "$v" 2>"$T/err"); RC=$?
   ERR=$(cat "$T/err")
 }
-creates() { grep -cP '\tapi -X POST repos/o/r/issues -f' "$T/sink"; }
+CREATE='\tapi -i -X POST repos/o/r/issues --input'
+creates() { grep -cP "$CREATE" "$T/sink"; }
 refusals() { grep -cxF "$REFUSE" "$T/err"; }
 
 # ── N1 ──────────────────────────────────────────────────────────────────────
@@ -104,7 +89,7 @@ grep -q 'could not open an issue on o/r$' "$T/err" && ok || bad "N3: the run-lev
 
 # ── N4 ──────────────────────────────────────────────────────────────────────
 run "$T/v1" "$T/open.json" NT_APP_TOKEN= NT_PLAN_N=1
-CMT='api -X POST repos/o/r/issues/77/comments'
+CMT='api -i -X POST repos/o/r/issues/77/comments -F body=@'
 [ "$(grep -cP "\t$CMT" "$T/sink")" = 1 ] && ok || bad "N4: the comment on the open issue still posts: $(cat "$T/sink")"
 [ "$(grep -P "\t$CMT" "$T/sink" | cut -f1)" = "$WF_TOK" ] && ok || bad "N4: the comment is made as the workflow token"
 [ "$(creates)" = 0 ] && ok || bad "N4: no create for an open issue"
@@ -115,10 +100,12 @@ CMT='api -X POST repos/o/r/issues/77/comments'
 run "$T/v2" "$T/none.json" NT_APP_TOKEN="$APP_TOK" NT_PLAN_N=1
 [ "$RC" = 0 ] && ok || bad "N5: rc 0 with the App token (got $RC; err: $ERR)"
 [ "$(creates)" = 2 ] && ok || bad "N5: one create per new suite: $(cat "$T/sink")"
-[ "$(grep -P '\tapi -X POST repos/o/r/issues -f' "$T/sink" | cut -f1 | sort -u)" = "$APP_TOK" ] && ok \
+[ "$(grep -P "$CREATE" "$T/sink" | cut -f1 | sort -u)" = "$APP_TOK" ] && ok \
   || bad "N5: every create carries the App token: $(cat "$T/sink")"
 [ "$(refusals)" = 0 ] && ok || bad "N5: no refusal line with the token: $ERR"
 [ "$(grep -c '	new	' "$T/v2/ticket-requests.tsv")" = 2 ] && ok || bad "N5: two new rows: $(cat "$T/v2/ticket-requests.tsv")"
+
+[ ! -s "$T/curl.log" ] && ok || bad "N8: a run called the jobs worker (curl): $(cat "$T/curl.log")"
 
 echo "nightly-ticket-refuse: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

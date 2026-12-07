@@ -11,13 +11,19 @@
 # bin/test-trace-safety.sh --gate output). A `--- <suite> rc=<n> <s>s` line
 # with n != 0, in the log of a shard that left its verdict (`shard-<i>.txt`),
 # is a failed suite. For each one, sorted:
-#   - the OPEN issues (every page; pull requests skipped) are searched for the
-#     marker `<!-- harness-nightly-red:<suite> -->`. Found: one comment (sha,
-#     run url, range) on the lowest-numbered match. Not found: a new issue
-#     `Nightly: <suite> red on main`, labelled ai-build, whose body has the run
-#     url, the sha, the range NT_LAST_GREEN..NT_SHA with its compare link, at
-#     most 30 commit subjects of that range (local `git log`, NT_GIT_DIR or the
-#     cwd; said when it cannot be read) and the suite's log tail.
+#   - the ticket is found and filed through the filer seam (BH-11535):
+#     `trk_file_once` in bin/lib/trk-file.sh, called by nt_file. It searches
+#     the OPEN issues by title (`Nightly: <suite> red on main`, exact match) and
+#     reads each match's body for the marker `<!-- harness-nightly-red:<suite> -->`.
+#     Found: one comment (sha, run url, range) on that issue. Not found: a new
+#     issue with that title, labelled ai-build, whose body has the run url, the
+#     sha, the range NT_LAST_GREEN..NT_SHA with its compare link, at most 30
+#     commit subjects of that range (local `git log`, NT_GIT_DIR or the cwd;
+#     said when it cannot be read) and the suite's log tail. The create
+#     searches again first (a live trk_file_once), so a ticket that appeared
+#     since the dry search gets the comment, never a second issue.
+#   - NT_SEARCH_PACE_S (default 2) seconds pass between two seam calls (nt_pace),
+#     so a mass-red night stays under GitHub's search limit.
 #   - at most NT_MAX_NEW (default 10) new issues a run. A suite past the cap is
 #     an `over-cap` row, listed on the run-level ticket.
 #   - a search that is not a clean read is a `skipped-unreadable` row: nothing
@@ -31,7 +37,8 @@
 # run-level ticket instead); a trace line that is not `HIT `.
 #
 # THE RUN-LEVEL TICKET keeps the old marker `<!-- harness-nightly-red -->` and
-# title, and is filed (an open one gets a comment) only when the run has a red
+# title, and is filed through the same seam (nt_file: an open one gets a
+# comment) only when the run has a red
 # that is not a suite: a failed plan, a shard with no verdict, a trace HIT, a
 # red strict ratchet pass (strict.md, quoted whole), a red nightly lint pass
 # (lints.md, quoted whole), an over-cap or unsearchable suite, or a red run
@@ -67,8 +74,9 @@
 # no issue is opened (BH-8272): a create as GH_TOKEN would carry a label the
 # gate ignores, so stderr says so once (one ::error:: under Actions), the
 # create is refused, and the script exits 1. Comments on open issues still post.
-# NT_MAX_NEW is a workflow env with this code default: settings rows are not
-# readable inside a GitHub workflow.
+# NT_MAX_NEW and NT_SEARCH_PACE_S (whole seconds; 0 is off; anything else is
+# the default 2 with one stderr line) are workflow envs with these code
+# defaults: settings rows are not readable inside a GitHub workflow.
 # A new issue is opened labelled `ai-build` (BH-3411); a comment on an open one
 # never adds or re-adds the label, so a ticket a person unlabelled stays so.
 # rc 0 when every needed ticket was filed or updated, 1 when GitHub refused a
@@ -89,6 +97,14 @@ case "$MAX_NEW" in
   ''|*[!0-9]*) echo "nightly-ticket: NT_MAX_NEW='$MAX_NEW' is not an integer; using the default 10" >&2; MAX_NEW=10 ;;
 esac
 MAX_NEW=$((10#$MAX_NEW))
+# NT_SEARCH_PACE_S (BH-11535): seconds between two filer-seam calls, so a
+# mass-red night stays under GitHub's search limit (30 requests a minute a
+# token). A workflow env with this code default, like NT_MAX_NEW; 0 is off.
+PACE="${NT_SEARCH_PACE_S:-2}"
+case "$PACE" in
+  *[!0-9]*) echo "nightly-ticket: NT_SEARCH_PACE_S='$PACE' is not a whole number of seconds; using the default 2" >&2; PACE=2 ;;
+esac
+PACE=$((10#$PACE))
 if [ -n "${NT_LAST_GREEN:-}" ]; then FROM="$NT_LAST_GREEN"; FALLBACK=0
 else FROM="$SHA~20"; FALLBACK=1
 fi
@@ -101,6 +117,31 @@ trap 'rm -rf "$WORK"' EXIT
 RC=0
 RED_RUN="${NT_RED:-1}"
 row() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:--}" >> "$REQ"; }
+
+# ── the filer seam (BH-11535, BH-10020) ─────────────────────────────────────
+# bin/lib/trk-file.sh (which loads tracker.sh and gh-rest.sh) for the tickets,
+# bin/lib/tracker/github-issues.sh for the report issue. NT_GH (the test seam)
+# is the gh that gh_rest calls too. The seam's ETag cache and quota ledger live
+# under $HARNESS/state; a runner has no harness, so they go to this run's temp.
+export HARNESS="${HARNESS:-$WORK/harness}"
+NT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+# shellcheck source=bin/lib/trk-file.sh
+[ -r "$NT_LIB/trk-file.sh" ] && . "$NT_LIB/trk-file.sh"
+# shellcheck source=bin/lib/tracker/github-issues.sh
+[ -r "$NT_LIB/tracker/github-issues.sh" ] && . "$NT_LIB/tracker/github-issues.sh"
+if ! command -v trk_file_once >/dev/null 2>&1 || ! command -v tracker_comment >/dev/null 2>&1 \
+   || ! command -v gh_rest >/dev/null 2>&1 || ! command -v trk_gh_create >/dev/null 2>&1; then
+  echo "nightly-ticket: the filer seam ($NT_LIB/trk-file.sh, tracker/github-issues.sh) did not load; nothing filed" >&2
+  exit 1
+fi
+if [ "$GH" != gh ]; then gh() { "$GH" "$@"; }; fi
+
+# nt_pace — before every trk_file_once call after the first in the run.
+NT_SEAM_CALLS=0
+nt_pace() {
+  if [ "$NT_SEAM_CALLS" -gt 0 ] && [ "$PACE" -gt 0 ]; then sleep "$PACE"; fi
+  NT_SEAM_CALLS=$((NT_SEAM_CALLS + 1))
+}
 
 # ── read the shard logs ─────────────────────────────────────────────────────
 # $WORK/lines: <suite> <rc> <shard> <finished 1|0>, one per `--- ` line.
@@ -154,34 +195,6 @@ range_text() {
   [ "$FALLBACK" = 0 ] || printf 'No green nightly is recorded (NT_LAST_GREEN is empty), so the range is the 20 commits before `%s`.\n' "$SHA"
 }
 
-# search <marker> — open issue numbers carrying <marker>, every page. rc 1 on
-# a read that is not clean (gh failed, or an answer that is not numbers).
-search() {
-  local out
-  out=$("$GH" api --paginate "repos/$REPO/issues?state=open&per_page=100" \
-          --jq ".[] | select(.pull_request == null) | select((.body // \"\") | contains(\"$1\")) | .number" 2>/dev/null) || return 1
-  grep -qvE '^([0-9]+)?$' <<<"$out" && return 1
-  printf '%s\n' "$out" | grep -E '^[0-9]+$' | sort -n | head -1
-  return 0
-}
-
-# create <title> <body-file> — open an issue labelled ai-build; prints the
-# number. GitHub drops labels on create, silently, for a caller without push
-# access, so the answer is read back and a dropped label is added once.
-# rc 1 no issue; rc 3 issue opened (number printed) but not labelled.
-create() {
-  local resp num
-  resp=$(wgh api -X POST "repos/$REPO/issues" -f "title=$1" -F "body=@$2" -f 'labels[]=ai-build' \
-           --jq '"\(.number) \([.labels[]?.name] | index("ai-build") != null)"') || return 1
-  num="${resp%% *}"
-  case "$num" in ''|*[!0-9]*) return 1 ;; esac
-  printf '%s\n' "$num"
-  if [ "${resp##* }" != true ]; then
-    wgh api -X POST "repos/$REPO/issues/$num/labels" -f 'labels[]=ai-build' >/dev/null || return 3
-  fi
-  return 0
-}
-
 # wgh <gh args> — the two writes that set the label actor: as the App when
 # NT_APP_TOKEN is set. Without it, no gh call and rc 1 (BH-8272): an issue the
 # workflow token opens is labelled by github-actions[bot], which the
@@ -198,38 +211,64 @@ wgh() {
   return 1
 }
 
+# nt_file <title> <marker> <body-file> <comment-file> <cap 0|1> — one ticket
+# through the filer seam (bin/lib/trk-file.sh, BH-11535). The ticket is the
+# open issue whose title EQUALS <title> and whose body holds <marker>.
+#   Step A: a dry trk_file_once as GH_TOKEN (the workflow token): a title
+#   search and the marker read of each match, no write. A match gets
+#   <comment-file> through tracker_comment, as the workflow token.
+#   No match: with <cap> 1, a run that already opened NT_MAX_NEW is over cap.
+#   No NT_APP_TOKEN: wgh refuses (BH-8272), no create.
+#   Step B: a live trk_file_once as NT_APP_TOKEN: it searches again, then
+#   creates once, labelled ai-build (the label added once when GitHub dropped
+#   it). A ticket that appeared between A and B gets the comment instead.
+# Not in $( ): the tracker context trk_file_once sets stays in this shell for
+# tracker_comment. Sets NT_ACT (comment|comment-failed|new|overcap|refused|
+# unreadable|failed), NT_NUM, NT_URL, NT_LM (labels the seam could not add).
+nt_file() {
+  local title="$1" mk="$2" bf="$3" cf="$4" cap="$5" tf="$WORK/nt-title" o="$WORK/nt-out" rc=0 act id
+  NT_ACT=failed; NT_NUM=""; NT_URL=""; NT_LM=""
+  printf '%s\n' "$title" > "$tf"
+  nt_pace
+  TRK_DRY=1 trk_file_once "$REPO" "$title" "$tf" "$bf" --exact --marker "$mk" --label ai-build \
+    > "$o" 2> "$WORK/nt-err" < /dev/null || rc=$?
+  act=$(jq -r '.action // empty' "$o" 2>/dev/null)
+  if [ "$rc" != 0 ] || { [ "$act" != existing ] && [ "$act" != would-create ]; }; then NT_ACT=unreadable; return 0; fi
+  if [ "$act" = would-create ]; then
+    if [ "$cap" = 1 ] && [ "$NEWN" -ge "$MAX_NEW" ]; then NT_ACT=overcap; return 0; fi
+    if [ -z "${NT_APP_TOKEN:-}" ]; then wgh; NT_ACT=refused; return 0; fi
+    nt_pace
+    rc=0
+    GH_TOKEN="$NT_APP_TOKEN" trk_file_once "$REPO" "$title" "$tf" "$bf" --exact --marker "$mk" --label ai-build \
+      > "$o" 2> "$WORK/nt-err" < /dev/null || rc=$?
+    act=$(jq -r '.action // empty' "$o" 2>/dev/null)
+    [ "$rc" = 0 ] || act=""
+  fi
+  id=$(jq -r '.id // empty' "$o" 2>/dev/null)
+  case "$id" in ''|*[!0-9]*) NT_ACT=failed; return 0 ;; esac
+  NT_NUM="$id"; NT_URL="$SERVER/$REPO/issues/$id"
+  case "$act" in
+    existing)
+      if tracker_comment "$id" "$cf" >/dev/null 2>&1; then NT_ACT=comment; else NT_ACT=comment-failed; fi ;;
+    created)
+      NT_ACT=new
+      NT_LM=$(jq -r '(.labelsMissing // []) | join(",")' "$o" 2>/dev/null) ;;
+    *) NT_ACT=failed ;;
+  esac
+  return 0
+}
+
 # ── one issue per failing suite ─────────────────────────────────────────────
 NEWN=0; COMN=0; OVER=0
 : > "$WORK/overcap"; : > "$WORK/unreadable"; : > "$WORK/done"
 while read -r SUITE SRC SHARD _; do
   [ -n "$SUITE" ] || continue
   SMARK="<!-- harness-nightly-red:$SUITE -->"
-  if ! NUM=$(search "$SMARK"); then
-    echo "nightly-ticket: the open-issue search for $SUITE did not read cleanly; nothing filed for it" >&2
-    row "$SUITE" "$RANGE" skipped-unreadable -
-    printf '%s (rc %s)\n' "$SUITE" "$SRC" >> "$WORK/unreadable"
-    continue
-  fi
-  if [ -n "$NUM" ]; then
-    {
-      printf 'Still red on `%s`: `%s` (rc %s).\n\n' "$SHA" "$SUITE" "$SRC"
-      printf 'Run: %s\n' "${NT_RUN_URL:-(no run url)}"
-      range_text
-    } > "$WORK/comment.md"
-    if "$GH" api -X POST "repos/$REPO/issues/$NUM/comments" -F "body=@$WORK/comment.md" >/dev/null; then
-      row "$SUITE" "$RANGE" comment "$SERVER/$REPO/issues/$NUM"
-      COMN=$((COMN + 1))
-      echo "nightly-ticket: updated #$NUM"
-      printf '%s (rc %s): comment on %s\n' "$SUITE" "$SRC" "$SERVER/$REPO/issues/$NUM" >> "$WORK/done"
-    else
-      echo "nightly-ticket: could not comment on #$NUM for $SUITE" >&2; RC=1
-    fi
-    continue
-  fi
-  if [ "$NEWN" -ge "$MAX_NEW" ]; then
-    printf '%s (rc %s)\n' "$SUITE" "$SRC" >> "$WORK/overcap"
-    continue
-  fi
+  {
+    printf 'Still red on `%s`: `%s` (rc %s).\n\n' "$SHA" "$SUITE" "$SRC"
+    printf 'Run: %s\n' "${NT_RUN_URL:-(no run url)}"
+    range_text
+  } > "$WORK/comment.md"
   {
     printf '%s\n' "$SMARK"
     printf 'The nightly run on main is red for `%s` (rc %s) on `%s`.\n\n' "$SUITE" "$SRC" "$SHA"
@@ -248,18 +287,33 @@ while read -r SUITE SRC SHARD _; do
     log_tail "$SHARD" "$SUITE"
     printf '```\n\nFix the suite or the code. A nightly red never blocks a merge; this issue is the only place it shows up.\n'
   } > "$WORK/suite.md"
-  NUM=$(create "Nightly: $SUITE red on main" "$WORK/suite.md"); CRC=$?
-  if [ "$CRC" = 1 ]; then
-    echo "nightly-ticket: could not open an issue on $REPO for $SUITE" >&2; RC=1; continue
-  fi
-  row "$SUITE" "$RANGE" new "$SERVER/$REPO/issues/$NUM"
-  NEWN=$((NEWN + 1))
-  printf '%s (rc %s): new %s\n' "$SUITE" "$SRC" "$SERVER/$REPO/issues/$NUM" >> "$WORK/done"
-  if [ "$CRC" = 3 ]; then
-    echo "nightly-ticket: opened #$NUM but could not label it ai-build" >&2; RC=1
-  else
-    echo "nightly-ticket: opened #$NUM"
-  fi
+  nt_file "Nightly: $SUITE red on main" "$SMARK" "$WORK/suite.md" "$WORK/comment.md" 1
+  case "$NT_ACT" in
+    unreadable)
+      echo "nightly-ticket: the open-issue search for $SUITE did not read cleanly; nothing filed for it" >&2
+      row "$SUITE" "$RANGE" skipped-unreadable -
+      printf '%s (rc %s)\n' "$SUITE" "$SRC" >> "$WORK/unreadable" ;;
+    comment)
+      row "$SUITE" "$RANGE" comment "$NT_URL"
+      COMN=$((COMN + 1))
+      echo "nightly-ticket: updated #$NT_NUM"
+      printf '%s (rc %s): comment on %s\n' "$SUITE" "$SRC" "$NT_URL" >> "$WORK/done" ;;
+    comment-failed)
+      echo "nightly-ticket: could not comment on #$NT_NUM for $SUITE" >&2; RC=1 ;;
+    overcap)
+      printf '%s (rc %s)\n' "$SUITE" "$SRC" >> "$WORK/overcap" ;;
+    new)
+      row "$SUITE" "$RANGE" new "$NT_URL"
+      NEWN=$((NEWN + 1))
+      printf '%s (rc %s): new %s\n' "$SUITE" "$SRC" "$NT_URL" >> "$WORK/done"
+      if [ -n "$NT_LM" ]; then
+        echo "nightly-ticket: opened #$NT_NUM but could not label it ai-build" >&2; RC=1
+      else
+        echo "nightly-ticket: opened #$NT_NUM"
+      fi ;;
+    *) # refused (no App token; wgh said so once) or a create the tracker refused
+      echo "nightly-ticket: could not open an issue on $REPO for $SUITE" >&2; RC=1 ;;
+  esac
 done < "$WORK/failed"
 OVER=$(grep -c . "$WORK/overcap")
 
@@ -316,33 +370,27 @@ if [ "$NEED" = 1 ]; then
     printf 'A nightly red never blocks a merge, so this ticket is the only place this red shows up. Fix the suite or the code.\n'
   } > "$BODY_FILE"
 
-  # EVERY page of the open items, not the first: issues?state=open lists pull
-  # requests too, and a repo with 100+ newer open items would push the ticket
-  # off page 1 and open a duplicate every night. gh applies --jq to each page.
-  RURL=""
-  if ! OPEN=$("$GH" api --paginate "repos/$REPO/issues?state=open&per_page=100" \
-           --jq ".[] | select(.pull_request == null) | select((.body // \"\") | contains(\"$MARK\")) | .number" 2>/dev/null); then
-    echo "nightly-ticket: could not list the open issues of $REPO" >&2; RC=1
-  else
-    RNUM=$(printf '%s\n' "$OPEN" | grep -E '^[0-9]+$' | head -1)
-    if [ -n "$RNUM" ]; then
-      if "$GH" api -X POST "repos/$REPO/issues/$RNUM/comments" -F "body=@$BODY_FILE" >/dev/null; then
-        RURL="$SERVER/$REPO/issues/$RNUM"; echo "nightly-ticket: updated #$RNUM"
-      else
-        echo "nightly-ticket: could not comment on #$RNUM" >&2; RC=1
-      fi
-    else
-      RNUM=$(create "$TITLE" "$BODY_FILE"); CRC=$?
-      if [ "$CRC" = 1 ]; then
-        echo "nightly-ticket: could not open an issue on $REPO" >&2; RC=1
-      else
-        RURL="$SERVER/$REPO/issues/$RNUM"
-        if [ "$CRC" = 3 ]; then echo "nightly-ticket: opened #$RNUM but could not label it ai-build" >&2; RC=1
-        else echo "nightly-ticket: opened #$RNUM"
-        fi
-      fi
-    fi
-  fi
+  # The run-level ticket goes through the same filer seam as a suite (nt_file,
+  # BH-11535): a title search for TITLE, the marker read of each match, a
+  # comment on the match, else one create as the App. No cap applies to it.
+  RURL=""; RNUM=""
+  nt_file "$TITLE" "$MARK" "$BODY_FILE" "$BODY_FILE" 0
+  RNUM="$NT_NUM"
+  case "$NT_ACT" in
+    unreadable)
+      echo "nightly-ticket: could not list the open issues of $REPO" >&2; RC=1 ;;
+    comment)
+      RURL="$NT_URL"; echo "nightly-ticket: updated #$RNUM" ;;
+    comment-failed)
+      echo "nightly-ticket: could not comment on #$RNUM" >&2; RC=1 ;;
+    new)
+      RURL="$NT_URL"
+      if [ -n "$NT_LM" ]; then echo "nightly-ticket: opened #$RNUM but could not label it ai-build" >&2; RC=1
+      else echo "nightly-ticket: opened #$RNUM"
+      fi ;;
+    *) # refused (no App token; wgh said so once) or a create the tracker refused
+      echo "nightly-ticket: could not open an issue on $REPO" >&2; RC=1 ;;
+  esac
   [ -z "$RURL" ] || row - "$RANGE" run-level "$RURL"
   # Over-cap rows point at the run-level ticket that lists them, written after
   # GitHub answered for it (`-` when it refused).
@@ -351,9 +399,7 @@ fi
 
 # ── the report tracking issue (BH-10020) ────────────────────────────────────
 # Its read, comment and create go through the tracker seam (BH-7919):
-# bin/lib/tracker/github-issues.sh, gh_rest underneath. NT_GH (the test seam) is
-# the gh that gh_rest calls too. The seam's ETag cache and quota ledger live
-# under $HARNESS/state; a runner has no harness, so they go to this run's temp.
+# bin/lib/tracker/github-issues.sh, gh_rest underneath, sourced at the top.
 RPMARK="<!-- harness-nightly-report:payload-pin -->"
 RPTITLE="Nightly: payload-pin findings on main"
 
@@ -399,13 +445,6 @@ pp_create() {
 }
 
 if [ -s "$VDIR/payload-pin.md" ]; then
-  NT_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-  # shellcheck source=bin/lib/tracker.sh
-  . "$NT_LIB/tracker.sh"
-  # shellcheck source=bin/lib/tracker/github-issues.sh
-  . "$NT_LIB/tracker/github-issues.sh"
-  export HARNESS="${HARNESS:-$WORK/harness}"
-  if [ "$GH" != gh ]; then gh() { "$GH" "$@"; }; fi
   head -n 50 "$VDIR/payload-pin.md" | cut -c1-300 | sed 's/```/'"'''"'/g' > "$WORK/pp-findings"
   PPN=$(grep -c . "$VDIR/payload-pin.md")
   if ! pp_find "$WORK/pp-num"; then

@@ -44,6 +44,16 @@ GH_CANDIDATE="${GH_CANDIDATE:-}"; GH_REPO=""
 
 API() { curl -sf --max-time 30 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$@"; }
 PKEY="prop:$PROJECT:$SLUG"
+# pp_seam_class <first trk-file: stderr line> — refused | unknown. A failed or
+# id-less create may have made the ticket (unknown: the row stays posting).
+# Every other seam failure stopped before the create (refused, nothing created).
+pp_seam_class() {
+  case "$1" in
+    *" create failed "*|*" create answered rc 0 with no id"*) echo unknown ;;
+    "trk-file: "*) echo refused ;;
+    *) echo unknown ;;
+  esac
+}
 NOWISO() { date -u '+%Y-%m-%dT%H:%M:%SZ'; }
 
 # Proposal rows (BH-2719). The ledger file dies with the box, so it cannot be
@@ -140,47 +150,64 @@ fi
 # GitHub-Issues board (BH-4065): one issue, the mockup inlined in its body
 # (there is no attachment store), then the same claim, stamp and beat as below.
 if [ -n "$GH_REPO" ]; then
-  for _P in "$HARNESS/bin/lib/gh-rest.sh" "$HARNESS/bin/lib/gh-app-auth.sh"; do
+  for _P in "$HARNESS/bin/lib/gh-rest.sh" "$HARNESS/bin/lib/gh-app-auth.sh" "$HARNESS/bin/lib/trk-file.sh"; do
     # shellcheck source=/dev/null
     [ -r "$_P" ] && . "$_P"
   done
   command -v gh_rest >/dev/null 2>&1 || { HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG not posted, bin/lib/gh-rest.sh is missing on this box"; exit 1; }
+  command -v trk_file_once >/dev/null 2>&1 || { HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG not posted, bin/lib/trk-file.sh is missing on this box"; exit 1; }
   command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$GH_REPO" || true; }
   GHW=$(mktemp -d "${TMPDIR:-/tmp}/post-proposal.XXXXXX") || exit 1
   trap 'rm -rf "$GHW"' EXIT
   awk -v mf="$IDIR/mockup.html" 'BEGIN { while ((getline l < mf) > 0) m = m l "\n" }
     { i = index($0, "{{MOCKUP_BLOCK}}"); if (i) print substr($0, 1, i - 1) m substr($0, i + 16); else print }' \
     "$IDIR/ticket.html" > "$GHW/body"
+  # The marker is this proposal's identity on the tracker: the seam
+  # reuses an open issue whose body holds it, never another slug's issue.
+  PMARK="<!-- proposal: $PKEY -->"
+  printf '\n%s\n' "$PMARK" >> "$GHW/body"
+  printf '[Proposal] %s\n' "$TITLE" > "$GHW/title"
   if [ "$ROW_RC" != 3 ] && ! prow_put "$PROJECT" "$SLUG" "$LEDGER" posting; then
     HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG posting claim did not land in harness-jobs, not posting. Approve again once it answers"; exit 1
   fi
+  # The filer seam (bin/lib/trk-file.sh): search the project's tracker first,
+  # then create once. rc 0 means the ticket exists (created or existing).
   CREATE_RC=0
-  gh_rest POST "repos/$GH_REPO/issues" -f "title=[Proposal] $TITLE" -F "body=@$GHW/body" -f 'labels[]=ai-build' > "$GHW/resp" || CREATE_RC=$?
-  TICKET_ID=""; TICKET_URL=""
+  OUT=$(trk_file_once "$GH_REPO" "[Proposal] $TITLE" "$GHW/title" "$GHW/body" --marker "$PMARK" --label ai-build 2>"$GHW/err") || CREATE_RC=$?
+  TICKET_ID=""; TICKET_KEY=""; TICKET_URL=""; TICKET_ACTION=""
   if [ "$CREATE_RC" = 0 ]; then
-    TICKET_ID=$(jq -r '.number // empty | tostring' "$GHW/resp" 2>/dev/null)
-    TICKET_URL=$(jq -r '.html_url // empty' "$GHW/resp" 2>/dev/null)
+    TICKET_ID=$(jq -r '.id // empty | tostring' <<<"$OUT" 2>/dev/null)
+    TICKET_KEY=$(jq -r '.key // empty' <<<"$OUT" 2>/dev/null)
+    TICKET_URL=$(jq -r '.url // empty' <<<"$OUT" 2>/dev/null)
+    TICKET_ACTION=$(jq -r '.action // empty' <<<"$OUT" 2>/dev/null)
   fi
-  if ! [[ $TICKET_ID =~ ^[0-9]+$ ]]; then
-    # Only a 4xx answer proves nothing was created; a lost answer may sit on an issue.
-    case "$GH_REST_STATUS" in
-      4??) [ "$ROW_RC" != 3 ] && { prow_put "$PROJECT" "$SLUG" "$LEDGER" "$PRE_ST" \
-             || HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG row left at posting after a refused create. PUT its row status $PRE_ST to approve again"; }
-           HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: issue create failed for $SLUG on $GH_REPO (HTTP $GH_REST_STATUS; refused, nothing created)"; exit 1 ;;
-      *)   HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: issue create for $SLUG on $GH_REPO has an unknown outcome (HTTP $GH_REST_STATUS ${GH_REST_REASON:-}) and it may exist: check $GH_REPO for its [Proposal] issue before approving again; the row stays posting (clear it with PUT status $PRE_ST)"; exit 1 ;;
+  if [ -z "$TICKET_ID" ] || [ -z "$TICKET_KEY" ]; then
+    SEAM_LINE=$(grep -m1 '^trk-file:' "$GHW/err" 2>/dev/null)
+    [ -n "$SEAM_LINE" ] || SEAM_LINE="trk-file rc $CREATE_RC"
+    case "$(pp_seam_class "$SEAM_LINE")" in
+      refused)
+        [ "$ROW_RC" != 3 ] && { prow_put "$PROJECT" "$SLUG" "$LEDGER" "$PRE_ST" \
+          || HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG row left at posting after a refused create. PUT its row status $PRE_ST to approve again"; }
+        HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: issue create failed for $SLUG on $GH_REPO ($SEAM_LINE; refused, nothing created)"; exit 1 ;;
+      *)
+        HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: issue create for $SLUG on $GH_REPO has an unknown outcome ($SEAM_LINE) and it may exist: check $GH_REPO for its [Proposal] issue before approving again; the row stays posting (clear it with PUT status $PRE_ST)"; exit 1 ;;
     esac
   fi
-  [ -n "$TICKET_URL" ] || TICKET_URL="https://github.com/$GH_REPO/issues/$TICKET_ID"
-  jq --arg s "$SLUG" --arg now "$(NOWISO)" --arg tid "$TICKET_ID" --arg tkey "#$TICKET_ID" --arg turl "$TICKET_URL" '
+  [ -n "$TICKET_URL" ] || { [[ $TICKET_KEY =~ ^#[0-9]+$ ]] && TICKET_URL="https://github.com/$GH_REPO/issues/${TICKET_KEY#\#}"; }
+  if [ "$(jq -r '(.labelsMissing // []) | length' <<<"$OUT" 2>/dev/null)" != 0 ]; then
+    HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG posted as $TICKET_KEY without its label(s) $(jq -r '.labelsMissing | join(", ")' <<<"$OUT"); add them by hand so triage sees it"
+  fi
+  jq --arg s "$SLUG" --arg now "$(NOWISO)" --arg tid "$TICKET_ID" --arg tkey "$TICKET_KEY" --arg turl "$TICKET_URL" '
     (.[] | select(.slug == $s)) |= (.status = "posted" | .updated_at = $now
       | .ticket_id = $tid | .ticket_key = $tkey | .ticket_url = $turl)' \
     "$LEDGER" > "$LEDGER.tmp" && mv "$LEDGER.tmp" "$LEDGER"
   [ "$ROW_RC" != 3 ] && { prow_put "$PROJECT" "$SLUG" "$LEDGER" \
-    || HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG posted as #$TICKET_ID but its row is still posting. PUT its row status posted"; }
+    || HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] post-proposal: $SLUG posted as $TICKET_KEY but its row is still posting. PUT its row status posted"; }
   "$HARNESS/bin/beat.sh" "$(jq -nc --arg pkey "$PKEY" --arg p "$PROJECT" --arg slug "$SLUG" \
-    --arg tkey "#$TICKET_ID" --arg turl "$TICKET_URL" \
+    --arg tkey "$TICKET_KEY" --arg turl "$TICKET_URL" \
     '{kind:"proposal",pkey:$pkey,project:$p,slug:$slug,status:"posted",ticket_key:$tkey,ticket_url:$turl}')"
-  echo "$(STAMP) [$PROJECT] posted proposal $SLUG as $GH_REPO#$TICKET_ID"
+  _EXIST=""; [ "$TICKET_ACTION" = existing ] && _EXIST=" (existing issue, marker)"
+  echo "$(STAMP) [$PROJECT] posted proposal $SLUG as $GH_REPO$TICKET_KEY$_EXIST"
   exit 0
 fi
 

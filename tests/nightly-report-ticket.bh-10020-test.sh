@@ -4,8 +4,8 @@
 # one tracking issue through bin/nightly-ticket.sh.
 #
 # The lints step and the verdict step of harness-nightly.yml run for real in a
-# scratch tree with stub scripts; bin/nightly-ticket.sh runs for real with a
-# fake gh (the NT_GH seam).
+# scratch tree with stub scripts; bin/nightly-ticket.sh runs for real with the
+# shared fake gh (tests/lib/nightly-gh-fake.bh-11535.sh, through NT_GH).
 #   L1  payload-pin rc 2 (could not run): the lints step exits 1, and lints.md
 #       names payload-pin.
 #   L2  payload-pin rc 1 (findings): the step exits 0, and lints/payload-pin.md
@@ -105,51 +105,16 @@ verdict 1 1; rc=$?
   || bad "V3 a red night must call nightly-ticket once with NT_RED=1 and exit 1 (rc=$rc, calls: $(cat "$T/vt/calls"))"
 
 # ── T. bin/nightly-ticket.sh with a fake gh ─────────────────────────────────
-cat > "$T/gh" <<'GH'
-#!/bin/bash
-# The old helpers call `gh api ... --jq`; the tracker seam's gh_rest calls
-# `gh api -i -X <M> <path> ...` and reads the status line and body.
-printf '%s\t%s\n' "${GH_TOKEN:-}" "$*" >> "$FAKE_SINK"
-printf '%s\n' "${HARNESS:-unset}" >> "$FAKE_SINK.harness"
-JQ=""; POST=0; P=""; BODY=""; INC=0; PAGE=1; INPUT=""; LABEL=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    api|--paginate) ;;
-    -i) INC=1 ;;
-    --jq) JQ="$2"; shift ;;
-    --input) INPUT="$2"; shift ;;
-    -X) [ "$2" = POST ] && POST=1; shift ;;
-    -F) case "$2" in body=@*) BODY="${2#body=@}" ;; page=*) PAGE="${2#page=}" ;; esac; shift ;;
-    -f) case "$2" in labels=*) LABEL="${2#labels=}" ;; esac; shift ;;
-    -H) shift ;;
-    *) P="$1" ;;
-  esac
-  shift
-done
-out() { if [ "$INC" = 1 ]; then printf 'HTTP/2.0 %s OK\r\n\r\n' "$1"; jq -c . ; else jq -r "${JQ:-.}"; fi; }
-if [ "$POST" = 1 ]; then
-  [ -n "$BODY" ] && { printf -- '--- %s\n' "$P"; cat "$BODY"; } >> "$FAKE_BODIES"
-  [ -n "$INPUT" ] && { printf -- '--- %s\n' "$P"; jq -r '.body' "$INPUT"; } >> "$FAKE_BODIES"
-  case "$P" in
-    */labels) printf '[{"name":"ai-build"}]\n' | out 200; exit 0 ;;
-    */comments) printf '{"id":1}\n' | out 201; exit 0 ;;
-  esac
-  N=$(( $(cat "$FAKE_N" 2>/dev/null || echo 100) + 1 )); echo "$N" > "$FAKE_N"
-  jq -n --argjson n "$N" '{number:$n,labels:[{name:"ai-build"}]}' | out 201
-  exit 0
-fi
-if [ "$INC" = 1 ]; then
-  # FAKE_GET_STATUS: the list read answers this status (502, 404) instead.
-  if [ -n "${FAKE_GET_STATUS:-}" ]; then printf 'HTTP/2.0 %s X\r\n\r\n{"message":"fake"}\n' "$FAKE_GET_STATUS"; exit 1; fi
-  # GitHub's labels= filter: an issue without that label is not on the page.
-  if [ "$PAGE" = 1 ]; then
-    jq --arg l "$LABEL" '[.[] | select($l == "" or ([(.labels // [])[].name] | index($l) != null))]' "$FAKE_OPEN" | out 200
-  else printf '[]\n' | out 200; fi
-  exit 0
-fi
-jq -r "$JQ" "$FAKE_OPEN"
-GH
-chmod +x "$T/gh"
+# The shared fake gh (tests/lib/nightly-gh-fake.bh-11535.sh, BH-11535): every
+# call is `<GH_TOKEN>\t<argv>` in $T/sink and HARNESS in $T/sink.harness; each
+# body sent is copied to $T/bodies/<k>.md. The list read (`-i ... issues
+# ... page=<p>`) answers page 1 from the tracker, honouring a labels= filter;
+# FAKE_GET_STATUS answers that status instead. Creates are numbered from 101.
+# A `curl` stub and an empty env dir keep the jobs worker out (0 network).
+FAKE="$DIR/tests/lib/nightly-gh-fake.bh-11535.sh"
+mkdir -p "$T/bin" "$T/env-empty"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/curl.log"\nexit 7\n' "$T" > "$T/bin/curl"
+chmod +x "$T/bin/curl"
 RMARK='<!-- harness-nightly-report:payload-pin -->'
 printf '[]\n' > "$T/none.json"
 jq -n --arg m "$RMARK" '[{number:55,body:("tracking " + $m),labels:[{name:"ai-build"}]}]' > "$T/open.json"
@@ -160,12 +125,15 @@ jq -n --arg m "$RMARK" '[{number:50,body:("child " + $m + "\n\nPart of #40\n"),l
   {number:70,body:("tracking " + $m),labels:[]}]' > "$T/open-child.json"
 nt() {  # nt <verdict dir> <open.json> [VAR=value ...] -> rc
   local v="$1" open="$2"; shift 2
-  : > "$T/sink"; : > "$T/sink.harness"; : > "$T/bodies"; rm -f "$T/n"
+  : > "$T/sink"; : > "$T/sink.harness"; : > "$T/sink.events"; scratch_rm "$T/bodies"; mkdir -p "$T/bodies"; rm -f "$T/n"
+  rm -f "$T/open-run.json"*; cp "$open" "$T/open-run.json"
   local hv=(HARNESS="$T/h"); [ "${NT_NO_HARNESS:-0}" = 1 ] && hv=(-u HARNESS)
-  env "${hv[@]}" GH_TOKEN=wf-tok NT_GH="$T/gh" FAKE_SINK="$T/sink" FAKE_BODIES="$T/bodies" FAKE_N="$T/n" FAKE_OPEN="$open" \
+  env -u HARNESS_SECRET "${hv[@]}" PATH="$T/bin:$PATH" HARNESS_ENV_DIR="$T/env-empty" JOBS_URL= NT_SEARCH_PACE_S=0 \
+      GH_TOKEN=wf-tok NT_GH="$FAKE" FAKE_SINK="$T/sink" FAKE_BODIES="$T/bodies" FAKE_N="$T/n" FAKE_FIRST=101 FAKE_OPEN="$T/open-run.json" \
       NT_REPO=o/r NT_SHA=abc NT_PLAN_RESULT=success NT_PLAN_N=1 NT_APP_TOKEN=app-tok "$@" \
       bash "$NT" "$v" > "$T/nt.out" 2> "$T/nt.err"
 }
+bodies() { cat "$T/bodies"/*.md 2>/dev/null; }
 creates() { grep -cE $'^[^\t]*\tapi (-i )?-X POST repos/o/r/issues (-f|--input)' "$T/sink"; }
 mkdir -p "$T/g" "$T/g0" "$T/r"
 printf 'tests=1\nfailed=0\n' > "$T/g/shard-0.txt"; printf -- '--- tests/a-test.sh rc=0 1s\n' > "$T/g/shard-0.log"
@@ -175,9 +143,9 @@ printf 'console-ui/tests/x.test.js:49: payload-pin: deep-equal-whole\n' > "$T/g/
 nt "$T/g" "$T/none.json" NT_RED=0; rc=$?
 [ "$rc" = 0 ] && ok || bad "T1 rc $rc ($(cat "$T/nt.err"))"
 [ "$(creates)" = 1 ] && ok || bad "T1 a green night with a report must open exactly 1 issue, got $(creates): $(cat "$T/sink")"
-grep -qF "$RMARK" "$T/bodies" && grep -q 'console-ui/tests/x.test.js:49' "$T/bodies" && ok \
-  || bad "T1 the issue body must carry the report marker and the finding: $(cat "$T/bodies")"
-grep -q '<!-- harness-nightly-red -->' "$T/bodies" && bad "T1 a green night must not open the run-level ticket" || ok
+bodies | grep -qF "$RMARK" && bodies | grep -q 'console-ui/tests/x.test.js:49' && ok \
+  || bad "T1 the issue body must carry the report marker and the finding: $(bodies)"
+grep -q '<!-- harness-nightly-red -->' <<<"$(bodies)" && bad "T1 a green night must not open the run-level ticket" || ok
 grep -qE $'^app-tok\tapi -i -X POST repos/o/r/issues --input ' "$T/sink" && ok \
   || bad "T1 the create must run as the App token, through the tracker seam (gh_rest): $(cat "$T/sink")"
 grep -qE $'^[^\t]*\tapi -i -X GET repos/o/r/issues -f state=open -F per_page=100 -F page=1$' "$T/sink" && ok \
@@ -224,6 +192,8 @@ for st in 502 404; do
     && grep -qE $'^payload-pin-report\t.*\tskipped-unreadable\t-$' "$T/g/ticket-requests.tsv" && ok \
     || bad "T8 a list read that answers $st must end skipped-unreadable, rc 1, no create, no comment (rc=$rc): $(cat "$T/g/ticket-requests.tsv") / $(cat "$T/sink")"
 done
+
+[ ! -s "$T/curl.log" ] && ok || bad "N8: a run called the jobs worker (curl): $(cat "$T/curl.log")"
 
 echo "nightly-report-ticket.bh-10020: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

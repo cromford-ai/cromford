@@ -31,9 +31,12 @@
 # non-zero keeps the attempt and is failed at 3. rc 0 with an empty or
 # off-contract answer is failed at once (billed, never re-called). A valid
 # answer is written `diagnosed` first, then acted on: noise is terminal, a
-# comment goes on the named candidate ticket, a ticket is created in
-# HARNESS_REPO (only a 201 with a number counts). A comment carries the body
-# marker and is not posted again when the ticket's first comment page has it.
+# comment goes on the named candidate ticket, a ticket is filed in
+# HARNESS_REPO through the filer seam trk_file_once (bin/lib/trk-file.sh:
+# search first, an open ticket with the body marker is reused,
+# else one create; only a GitHub `#<n>` key counts). A comment carries the body
+# marker and is not posted again when the ticket's first comment page (read
+# through the github-issues adapter's trk_gh_comments_page) has it.
 # A failed post or create leaves `diagnosed` for the next tick, with no new call. After `ticketed`, the ticket
 # link is written back to the Sentry issue once; 401/403 is logged and skipped.
 #
@@ -70,6 +73,7 @@
 # gh-rest: no-graphql
 [ "$(type -t gh_rest)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/gh-rest.sh" 2>/dev/null
 [ "$(type -t gh_rest_issue_list)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/gh-rest-list.sh" 2>/dev/null
+[ "$(type -t trk_file_once)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/trk-file.sh" 2>/dev/null
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$(dirname "${BASH_SOURCE[0]}")/deployment.sh}" || return 1
 # shellcheck source=bin/lib/token-redact.sh
@@ -320,18 +324,42 @@ _st_after_call() {
   _st_log "$key agent-call rc $arc; attempt $((n + 1)) of $max"; ST_OUT=skip; return 0
 }
 
-# _st_create <title> <body-file> <labels-json>: POST repos/$ST_REPO/issues.
-# Only a 201 with a number counts. Sets ST_NUM and ST_URL. rc 1 = not created.
+# _st_create <title> <body-file> <labels-json> [<marker>]: file through the
+# filer seam trk_file_once (bin/lib/trk-file.sh): search ST_REPO's tracker for
+# the title text before the first ": ", reuse an open ticket whose body holds
+# <marker>, else create once. Sets ST_NUM and ST_URL, ST_FILE_ACTION (created |
+# existing) and ST_FILE_ERR (why nothing was recorded). rc 0 = a GitHub ticket
+# #ST_NUM exists; rc 1 = nothing to record (the item stays diagnosed). A
+# ticket filed on a non-GitHub tracker is rc 1 too: this lane records GitHub
+# numbers only, and the next tick finds that ticket as existing.
 _st_create() {
-  local pf="$ST_TMP/payload.json" rc=0 t
-  ST_NUM=""; ST_URL=""
+  local rc=0 t q out k l
+  local -a args=()
+  ST_NUM=""; ST_URL=""; ST_FILE_ACTION=""; ST_FILE_ERR=""
   t=$(printf '%s\n' "$1" | token_redact) || return 1
   token_redact_file "$2" || { _st_log "token scrub of the ticket body failed; not posted"; return 1; }
-  jq -n --arg t "$t" --rawfile b "$2" --argjson l "$3" '{title: $t, body: $b, labels: $l}' > "$pf" || return 1
-  gh_rest POST "repos/$ST_REPO/issues" --input "$pf" > "$ST_TMP/created" || rc=$?
-  ST_NUM=$(jq -e '.number | numbers' "$ST_TMP/created" 2>/dev/null) || ST_NUM=""
-  if [ "$rc" != 0 ] || [ "${GH_REST_STATUS:-}" != 201 ] || [ -z "$ST_NUM" ]; then ST_NUM=""; return 1; fi
-  ST_URL=$(jq -r '.html_url // ""' "$ST_TMP/created")
+  printf '%s\n' "$t" > "$ST_TMP/title" || return 1
+  q="${t%%: *}"
+  while IFS= read -r l; do [ -n "$l" ] && args+=(--label "$l"); done < <(jq -r '.[]' <<<"$3" 2>/dev/null)
+  [ -n "${4:-}" ] && args+=(--marker "$4")
+  out=$(trk_file_once "$ST_REPO" "$q" "$ST_TMP/title" "$2" "${args[@]}" 2>"$ST_TMP/trkf.err") || rc=$?
+  if [ "$rc" != 0 ]; then
+    ST_FILE_ERR=$(grep -m1 '^trk-file:' "$ST_TMP/trkf.err" 2>/dev/null)
+    [ -n "$ST_FILE_ERR" ] || ST_FILE_ERR="trk-file rc $rc"
+    return 1
+  fi
+  ST_URL=$(jq -r '.url // ""' <<<"$out" 2>/dev/null)
+  ST_FILE_ACTION=$(jq -r '.action // ""' <<<"$out" 2>/dev/null)
+  k=$(jq -r '.key // ""' <<<"$out" 2>/dev/null)
+  if ! [[ "$k" =~ ^#[0-9]+$ ]]; then
+    ST_FILE_ERR="filed ${k:-?} on a non-GitHub tracker; this lane records GitHub numbers only"
+    return 1
+  fi
+  ST_NUM="${k#\#}"
+  if [ "$(jq -r '(.labelsMissing // []) | length' <<<"$out" 2>/dev/null)" != 0 ]; then
+    _st_log "#$ST_NUM filed without label(s) $(jq -r '.labelsMissing | join(", ")' <<<"$out")"
+  fi
+  return 0
 }
 
 # _st_comment_once <key> <n> <body-file> <marker>: post the comment on #n
@@ -339,7 +367,8 @@ _st_create() {
 # or already there; rc 1 = the page is unreadable or the post failed (logged).
 _st_comment_once() {
   local key=$1 n=$2 bf=$3 m=$4 rc=0
-  gh_rest GET "repos/$ST_REPO/issues/$n/comments" -F per_page=100 > "$ST_TMP/comments.json" 2>/dev/null || rc=$?
+  command -v trk_gh_comments_page >/dev/null 2>&1 || tracker_load github-issues >/dev/null 2>&1
+  TRK_SLUG="$ST_REPO" trk_gh_comments_page "$n" 1 > "$ST_TMP/comments.json" 2>/dev/null || rc=$?
   if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$ST_TMP/comments.json" >/dev/null 2>&1; then
     _st_log "$key comments of #$n unreadable (HTTP ${GH_REST_STATUS:-000}); stays diagnosed"; return 1
   fi
@@ -416,15 +445,17 @@ _st_act() {
         printf '\n<!-- sentry-issue: %s -->\n' "$key"
       } | _st_dash > "$bf"
       labels='["ai-build"]'; [ "$c24" -gt "$ST_HOTFIX_24H" ] && labels='["ai-build","hotfix"]'
-      if ! _st_create "$tf" "$bf" "$labels"; then
-        _st_log "$key create failed (HTTP ${GH_REST_STATUS:-000}); stays diagnosed"; ST_OUT=skip; return 0
+      if ! _st_create "$tf" "$bf" "$labels" "<!-- sentry-issue: $key -->"; then
+        _st_log "$key create failed (${ST_FILE_ERR:-HTTP ${GH_REST_STATUS:-000}}); stays diagnosed"; ST_OUT=skip; return 0
       fi
       num=$ST_NUM; url=$ST_URL
       det=$(jq -c --argjson n "$num" --arg u "$url" --arg at "$now" '. + {action: "filed", issue: $n, url: $u, filed_at: $at}' <<<"$det")
       _st_save "$key" ticketed "$det" \
         || _st_log "ledger put ticketed for $key failed; the body marker heals it next tick"
       _st_day_filed_add "$id" || true
-      _st_log "$key filed #$num $url"; ST_OUT=filed
+      if [ "$ST_FILE_ACTION" = existing ]; then _st_log "$key found #$num (marker) $url"
+      else _st_log "$key filed #$num $url"; fi
+      ST_OUT=filed
       _st_writeback "$key" "$det" "$url" ;;
     *)
       _st_put "$key" failed "$det" '{"why":"diagnosis-lost"}' \

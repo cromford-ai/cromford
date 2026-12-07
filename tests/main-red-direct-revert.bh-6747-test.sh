@@ -239,6 +239,12 @@ case "\$m \$p" in
   "GET repos/$SLUG/pulls?"*) printf 'HTTP/2 200\n\n[]\n' ;;
   "POST repos/$SLUG/issues/"*/labels) printf 'HTTP/2 200\n\n[{"name":"x"}]\n' ;;
   "GET repos/$SLUG/issues") printf 'HTTP/2 200\n\n[]\n' ;;
+  # TEST-CHANGE (BH-11514): the re-land filing now goes through the filer
+  # seam: GET search/issues (no open issue) before the POST, and the read-back
+  # of issue 601 after it.
+  "GET search/issues") printf 'HTTP/2 200\n\n{"items":[]}\n' ;;
+  "GET repos/$SLUG/issues/601/comments") printf 'HTTP/2 200\n\n[]\n' ;;
+  "GET repos/$SLUG/issues/601") printf 'HTTP/2 200\n\n{"number":601,"html_url":"https://github.com/$SLUG/issues/601","state":"open","title":"t","body":"","labels":[{"name":"ai-build"}]}\n' ;;
   "POST repos/$SLUG/issues") printf 'HTTP/2 201\n\n{"number":601,"html_url":"https://github.com/$SLUG/issues/601"}\n' ;;
   *) printf 'HTTP/2 500\n\n{}\n' ;;
 esac

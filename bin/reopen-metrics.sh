@@ -52,6 +52,15 @@ fi
 # back the admin PAT this lane deliberately switches to, not the one before it.
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "$H/bin/lib/gh-app-auth.sh" ] && . "$H/bin/lib/gh-app-auth.sh"
+# THE BOARD SEAM (BH-11525, BH-7919 ratchet): the board prefix comes from
+# tracker_board_prefix (fleet.conf column 4) and snapshot() reads /boards and
+# every board's tickets through the board adapter's raw helpers
+# (bin/lib/tracker/board.sh). board_conn keeps its own base and token and
+# hands them to the adapter as context. The GitHub issue-events read
+# (gh_events_page) is not on the seam yet: that is why this file stays on
+# tests/fixtures/tracker-direct-allowlist.txt.
+# shellcheck source=bin/lib/tracker.sh
+. "$H/bin/lib/tracker.sh" 2>/dev/null || . "$BIN/lib/tracker.sh" 2>/dev/null || true
 
 # GNU date on the hub; the -v form keeps this runnable on a dev Mac so the
 # window arithmetic can be checked without a Linux box.
@@ -85,7 +94,8 @@ board_conn() {
     # loudly (ALERTS) rather than counted as zero reopens.
     *)
       BASE=$("$BIN/fleet-conf.sh" "$P" prod 2>/dev/null); [ "$BASE" = "-" ] && BASE=""
-      BP=$("$BIN/fleet-conf.sh" "$P" board_prefix 2>/dev/null)
+      BP=""
+      declare -F tracker_board_prefix >/dev/null && BP=$(tracker_board_prefix "$P" 2>/dev/null)
       TOKEN=$(awk -F= '/^(export[[:space:]]+)?[A-Z0-9_]*INTERNAL_API_TOKEN=/{sub(/^export[[:space:]]+/,"");
                v=$0; sub(/^[^=]*=/,"",v); gsub(/^["'"'"']|["'"'"']$/,"",v); print v; exit}' \
                "$HENV/$P.env" 2>/dev/null)
@@ -99,12 +109,18 @@ snapshot() { # snapshot <project> -> prints JSON [{key,id,status,waitingOn}] or 
   local P=$1 BASE TOKEN BP
   board_conn "$P" || return 1
   local ids bid out='[]'
-  ids=$(curl -sf -m 20 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASE$BP/boards" \
+  declare -F tracker_load >/dev/null && tracker_load board || return 1
+  # The timeouts are the ones each call sent before the port: 20 s for
+  # /boards, 30 s for each board's tickets (TRK_BOARD_MAX_TIME is per-call
+  # context). A board id that is not one path segment is refused by the
+  # adapter (rc 1), so the snapshot fails, as a failed curl did.
+  local TRK_BOARD_BASE="$BASE$BP" TRK_BOARD_TOKEN="$TOKEN" TRK_BOARD_TOKEN_VAR=TOKEN TRK_LOG="" TRK_ERR="" TRK_DRY=0
+  ids=$(TRK_BOARD_MAX_TIME=20 trk_board_boards_raw \
     | jq -r '(.boards? // .) | .[]?.id') || return 1
   [ -n "$ids" ] || return 1
   while IFS= read -r bid; do
     local page
-    page=$(curl -sf -m 30 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASE$BP/boards/$bid/tickets" \
+    page=$(TRK_BOARD_MAX_TIME=30 trk_board_tickets_raw "$bid" \
       | jq -c '[(.tickets? // .) | .[]? | {key: (.key // ("#" + ((.number // 0)|tostring))), id: (.id // null), status, waitingOn}]') || return 1
     out=$(jq -c --argjson p "$page" '. + $p' <<<"$out") || return 1
   done <<<"$ids"
@@ -251,6 +267,14 @@ if [ -z "$PROJECTS" ]; then
   PROJECTS="project-1 project-2 project-3 project-4"
   HARNESS="$H" "$H/bin/alert-line.sh" "[reopen-metrics] fleet.conf unreadable — fell back to the four original projects; every project enrolled since is UNMEASURED this run"
 fi
+# The arm decision reads the prefix through the tracker seam. With a readable
+# registry and no seam, "-" would send every board project to the GitHub arm:
+# stop the run loudly instead (BH-11525). With no registry the four never read
+# the prefix, and snapshot() fails on its own ("snapshot failed").
+if [ "$REGISTRY_OK" = 1 ] && ! declare -F tracker_board_prefix >/dev/null; then
+  HARNESS="$H" "$H/bin/alert-line.sh" "[reopen-metrics] tracker seam (bin/lib/tracker.sh) missing — every project is UNMEASURED this run"
+  exit 1
+fi
 
 for P in $PROJECTS; do
   if [ "$RV_ON" = 1 ] && [ -n "$RV_SINCE_ISO" ]; then
@@ -262,7 +286,7 @@ for P in $PROJECTS; do
   if [ "$REGISTRY_OK" = 0 ]; then
     BP="app-board"   # snapshot() carries these four prefixes itself
   else
-    BP=$("$BIN/fleet-conf.sh" "$P" board_prefix 2>/dev/null || echo "-")
+    BP=$(tracker_board_prefix "$P" 2>/dev/null || echo "-")
   fi
   if [ "$BP" = "-" ]; then
     SLUG=$("$BIN/fleet-conf.sh" "$P" repo 2>/dev/null)

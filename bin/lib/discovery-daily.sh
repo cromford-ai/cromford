@@ -194,8 +194,8 @@ dd_act() {
       } | _st_dash > "$bf"
       c24=$(jq -r '.count_24h // 0 | numbers? // 0 | floor' <<<"$det")
       labels='["ai-build"]'; [ "$c24" -ge "$ST_HOTFIX_24H" ] && labels='["ai-build","hotfix"]'
-      if ! _st_create "$tf" "$bf" "$labels"; then
-        _dd_log "$key create failed (HTTP ${GH_REST_STATUS:-000}); stays diagnosed"; ST_OUT=skip; return 0
+      if ! _st_create "$tf" "$bf" "$labels" "$(_dd_marker "$src" "$id")"; then
+        _dd_log "$key create failed (${ST_FILE_ERR:-HTTP ${GH_REST_STATUS:-000}}); stays diagnosed"; ST_OUT=skip; return 0
       fi
       det=$(jq -c --argjson n "$ST_NUM" --arg u "$ST_URL" --arg at "$now" '. + {action: "filed", issue: $n, url: $u, filed_at: $at}' <<<"$det")
       _st_save "$key" ticketed "$det" \

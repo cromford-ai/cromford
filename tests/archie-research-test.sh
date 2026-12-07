@@ -450,11 +450,24 @@ rm -f "$H2/bin/beat.sh"
 printf '#!/bin/bash\nprintf "%%s\\n" "$1" >> "$FXT/beats2.jsonl"\n' > "$H2/bin/beat.sh"; chmod +x "$H2/bin/beat.sh"
 : > "$H2/env/global.env"
 printf 'cromford example-org/cromford - - 3 box-small\n' > "$H2/fleet.conf"
+# TEST-CHANGE (BH-11514): post-proposal files through the filer seam: a GET
+# search/issues read first (no open issue), the create as one JSON --input
+# payload (title, body, labels; kept in gh.input, its body in gh.body), then
+# the read-back of issue 4242 and its comments.
 cat > "$T/ghbin/gh" <<'SH'
 #!/bin/bash
 printf '%s\n' "$*" >> "$FXT/gh.calls"
-for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$FXT/gh.body" ;; esac; done
+prev=""
+for a in "$@"; do
+  case "$a" in body=@*) cp "${a#body=@}" "$FXT/gh.body" ;; esac
+  [ "$prev" = --input ] && { cp "$a" "$FXT/gh.input"; jq -r .body "$a" > "$FXT/gh.body"; }
+  prev="$a"
+done
 case "$*" in
+  *"-X GET search/issues"*) printf 'HTTP/2.0 200 OK\r\n\r\n{"items":[]}\n' ;;
+  *"-X GET repos/example-org/cromford/issues/4242/comments"*) printf 'HTTP/2.0 200 OK\r\n\r\n[]\n' ;;
+  *"-X GET repos/example-org/cromford/issues/4242"*)
+    printf 'HTTP/2.0 200 OK\r\n\r\n{"number":4242,"html_url":"https://github.com/example-org/cromford/issues/4242","state":"open","title":"[Proposal] x","body":"","labels":[{"name":"ai-build"}]}\n' ;;
   *"-X POST repos/example-org/cromford/issues"*)
     printf 'HTTP/2.0 %s X\r\n\r\n' "$(cat "$FXT/gh.code" 2>/dev/null || echo 201)"
     printf '{"number":4242,"html_url":"https://github.com/example-org/cromford/issues/4242"}\n' ;;
@@ -479,8 +492,9 @@ approve "$SLUG"; RC2=$?
 check "A4c Approve on the owning box exits 0 ($(cat "$T/approve.out"); $(cat "$H2/logs/ALERTS.log" 2>/dev/null))" '[ "$RC2" = 0 ]'
 check "A4c no ALERTS line" '[ ! -s "$H2/logs/ALERTS.log" ]'
 eq "A4c exactly one issue create" "$(grep -c -- '-X POST repos/example-org/cromford/issues' "$T/gh.calls" 2>/dev/null)" 1
+# TEST-CHANGE (BH-11514): the title and label are read from the --input JSON.
 check "A4c the issue: [Proposal] title, ai-build label" \
-  'grep -- "-X POST repos/example-org/cromford/issues" "$T/gh.calls" | grep -qF "title=[Proposal] " && grep -qF "labels[]=ai-build" "$T/gh.calls"'
+  'grep -- "-X POST repos/example-org/cromford/issues" "$T/gh.calls" | grep -qF -- "--input" && jq -e "(.title | startswith(\"[Proposal] \")) and .labels == [\"ai-build\"]" "$T/gh.input" >/dev/null'
 check "A4c the issue body carries the source url and the inlined sources sheet" \
   'grep -qF "https://example.com/p" "$T/gh.body" && grep -qF "<h3>Sources</h3>" "$T/gh.body" && ! grep -qF "{{MOCKUP_BLOCK}}" "$T/gh.body"'
 check "A4c the artifacts were written under the owning box's own state" \
@@ -491,7 +505,7 @@ check "A4c one posted beat with the issue url" \
 approve "$SLUG"
 eq "A4c a second Approve posts nothing more" "$(grep -c -- '-X POST repos/example-org/cromford/issues' "$T/gh.calls")" 1
 mv "$T/hub-artifacts-away" "$H/state/archie-research"
-rm -f "$T/gh.calls" "$T/gh.body" "$T/beats2.jsonl"
+rm -f "$T/gh.calls" "$T/gh.body" "$T/gh.input" "$T/beats2.jsonl"
 
 # ═════ A5: a priced cost row from the first call ════════════════════════════
 XROW=$(awk -F, '$4 == "archie-xsearch"' "$H/logs/cost.csv" | head -1)

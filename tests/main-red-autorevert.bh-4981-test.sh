@@ -98,6 +98,14 @@ case "$m $p" in
   "GET repos/o/r/pulls?"*) restpr --raw 200 '[]' ;;
   "POST repos/o/r/issues/"*/labels) restpr --raw 200 '[{"name":"x"}]' ;;
   "GET repos/o/r/issues") restpr --raw 200 '[]' ;;
+  # TEST-CHANGE (BH-11514): the map-gap and re-land filings now go through
+  # the filer seam: GET search/issues (no open issue here), then the read-back
+  # of the created issue, before and after the POST.
+  "GET search/issues") restpr --raw 200 '{"items":[]}' ;;
+  "GET repos/o/r/issues/"*/comments) restpr --raw 200 '[]' ;;
+  "GET repos/o/r/issues/"*)
+    i=${p##*/}
+    restpr --raw 200 "{\"number\":$i,\"html_url\":\"https://github.com/o/r/issues/$i\",\"state\":\"open\",\"title\":\"t\",\"body\":\"\",\"labels\":[{\"name\":\"ai-build\"}]}" ;;
   "POST repos/o/r/issues")
     if [ -f "$MRBT/gap-500" ] && grep -q 'main-red-mapgap' "$in"; then restpr --raw 500 '{"message":"no"}'; exit 1; fi
     c=$(grep -c '^POST repos/o/r/issues$' "$MRBT/calls.gh")

@@ -30,6 +30,9 @@ for f in apply-migrations.sh fleet-conf.sh board-invariants.sh internal-token-fo
   cp "$DIR/bin/$f" "$H/bin/$f"
 done
 cp "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/internal-token.sh" "$H/bin/lib/"
+# TEST-CHANGE: BH-11525 — board reads go through the tracker seam
+# scratch-closure-allow: the suite hand-copies on purpose (comment above: the lane gate and wake backstop stay out of the loop); BH-11525 adds only the tracker seam the board read needs
+mkdir -p "$H/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$H/bin/lib/"; cp "$DIR/bin/lib/tracker/board.sh" "$H/bin/lib/tracker/"
 : > "$H/env/global.env"
 
 cat > "$T/fleet.conf" <<'EOF'

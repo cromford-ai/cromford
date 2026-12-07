@@ -73,6 +73,10 @@ case "$URL" in
     case "$path" in
       /api/settings/*)
         [ -e "$STUB_T/settings-down" ] && ans 500 '{"error":"settings unavailable"}'
+        # TEST-CHANGE (BH-11514): the filer seam now also reads the settings
+        # row tracker_adapter.<project> through this worker; only the approve
+        # allowlist row has a value here, every other key has no row.
+        [ "${path#/api/settings/}" = lane.archie-research.approve_files_issue_repos ] || ans 404 '{"error":"setting not found"}'
         [ -f "$STUB_T/setting" ] || ans 404 '{"error":"setting not found"}'
         ans 200 "$(jq -nc --arg k "${path#/api/settings/}" --rawfile v "$STUB_T/setting" '{setting:{key:$k,value:($v|rtrimstr("\n"))}}')" ;;
       /api/product-proposals) ;;
@@ -100,6 +104,12 @@ exit 7
 CURL
 # GitHub: every call logged; an issue create answers 201 with a number.
 ghfake_install "$T/stub/gh" --log '${STUB_T}/gh.calls'
+# TEST-CHANGE (BH-11514): the [Proposal] filing now goes through the filer
+# seam: a GET search/issues read first (no open issue), the create as one
+# JSON --input payload, then the read-back of issue 77 and its comments.
+ghfake_route "$T/stub/gh" '*"-X GET search/issues"*' --printf 'HTTP/2.0 200 OK\r\n\r\n{"items":[]}\n'
+ghfake_route "$T/stub/gh" '*"-X GET repos/"*"/issues/77/comments"*' --printf 'HTTP/2.0 200 OK\r\n\r\n[]\n'
+ghfake_route "$T/stub/gh" '*"-X GET repos/"*"/issues/77"*' --printf 'HTTP/2.0 200 OK\r\n\r\n{"number":77,"html_url":"https://github.com/x/y/issues/77","state":"open","title":"[Proposal] Try X","body":"","labels":[{"name":"ai-build"}]}\n'
 ghfake_route "$T/stub/gh" '*"-X POST repos/"*"/issues"*' --printf 'HTTP/2.0 201 Created\r\n\r\n{"number":77,"html_url":"https://github.com/x/y/issues/77"}\n'
 ghfake_route "$T/stub/gh" '*' --printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n'
 chmod +x "$T/stub/curl" "$T/stub/gh"

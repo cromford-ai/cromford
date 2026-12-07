@@ -41,6 +41,7 @@
 # gh-rest: no-graphql
 [ "$(type -t gh_rest)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/gh-rest.sh" 2>/dev/null
 [ "$(type -t gh_rest_issue_list)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/gh-rest-list.sh" 2>/dev/null
+[ "$(type -t trk_file_once)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/trk-file.sh" 2>/dev/null
 [ "$(type -t main_red_label_resolve)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/main-red-label.sh" 2>/dev/null
 [ "$(type -t pr_trailers_apply)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/pr-trailers.sh" 2>/dev/null
 [ "$(type -t hotfix_label)" = function ] || . "$(dirname "${BASH_SOURCE[0]}")/hotfix-lib.sh" 2>/dev/null
@@ -73,10 +74,11 @@ _mrb_protected() {
 }
 
 # _mrb_file_ticket <repo> <kind> <key> <marker> <title> <body-file>
-#   One ai-build issue, in the bin/lib/lookback-file.sh order: the ledger row
-#   (filed -> done; unreadable -> 75), the marker in an open issue (a hit
-#   writes the row), then the create (only a 201 with a number counts).
-#   Sets MRB_TICKET_URL in the calling shell. rc 0 | 1 | 75.
+#   One ai-build issue: the ledger row first (filed -> done; unreadable ->
+#   75), then the filer seam trk_file_once (bin/lib/trk-file.sh):
+#   it searches the project's tracker, keeps an open match whose body holds
+#   the marker (a hit writes the row), and creates the ticket only when there
+#   is none. Sets MRB_TICKET_URL in the calling shell. rc 0 | 1 | 75.
 _mrb_file_ticket() {
   local row rc=0 t
   MRB_TICKET_URL=""
@@ -95,24 +97,34 @@ _mrb_file_ticket() {
   return "$rc"
 }
 
-_mrb_file_new() { # <tmp> <repo> <kind> <key> <marker> <title> <body-file>
-  local t="$1" repo="$2" rc=0 len n url
-  gh_rest_issue_list "$repo" open "" 1000 > "$t/list" || rc=$?
-  len=$(jq 'length' "$t/list" 2>/dev/null) || len=""
-  [ "$rc" = 0 ] && [[ "$len" =~ ^[0-9]+$ ]] && [ "$len" -lt 1000 ] || return 1
-  n=$(jq -r --arg m "$5" '[.[] | select((.body // "") | contains($m))] | sort_by(.number) | .[0].number // empty' "$t/list")
-  if [ -n "$n" ]; then
-    url=$(jq -r --argjson n "$n" '[.[] | select(.number == $n)][0].html_url // ""' "$t/list")
-  else
-    { cat "$7"; printf '\n%s\n' "$5"; } > "$t/body"
-    jq -n --arg t "$6" --rawfile b "$t/body" '{title: $t, body: $b, labels: ["ai-build"]}' > "$t/payload"
-    rc=0; gh_rest POST "repos/$repo/issues" --input "$t/payload" > "$t/out" || rc=$?
-    n=$(jq -e '.number | numbers' "$t/out" 2>/dev/null) || n=""
-    [ "$rc" = 0 ] && [ "$GH_REST_STATUS" = 201 ] && [ -n "$n" ] || return 1
-    url=$(jq -r '.html_url // ""' "$t/out")
+# _mrb_file_new <tmp> <repo> <kind> <key> <marker> <title> <body-file>
+#   The search query is a stable whole-word prefix of the title, by kind; the
+#   marker is the identity, the query only narrows the search. The ledger
+#   detail `issue` is the number of a `#<n>` key, else the key string.
+_mrb_file_new() {
+  local t="$1" repo="$2" rc=0 q out url k
+  case "$3" in
+    main_red_reland) q="${6%% (*}" ;;
+    main_red_mapgap) q="${6%% reached *}" ;;
+    main_red_fix)    q="${6%% — *}" ;;
+    *)               q="$6" ;;
+  esac
+  printf '%s\n' "$6" > "$t/title" || return 1
+  { cat "$7"; printf '\n%s\n' "$5"; } > "$t/body" || return 1
+  out=$(trk_file_once "$repo" "$q" "$t/title" "$t/body" --marker "$5" --label ai-build 2>"$t/err") || rc=$?
+  # THE RC CONTRACT: a create that did not land is 1 (a write that did not
+  # answer); a search or read that was rate-limited is 75 (nothing was done).
+  if [ "$rc" = 75 ] && ! grep -q '^trk-file: .* create ' "$t/err" 2>/dev/null; then return 75; fi
+  [ "$rc" = 0 ] || return 1
+  k=$(jq -r '.key // empty' <<<"$out" 2>/dev/null)
+  [ -n "$k" ] || return 1
+  url=$(jq -r '.url // ""' <<<"$out" 2>/dev/null)
+  if [ "$(jq -r '(.labelsMissing // []) | length' <<<"$out" 2>/dev/null)" != 0 ]; then
+    _mrb_alert warn "main-red-label:$repo:$4" "ticket $k on $repo was filed without its ai-build label: $(head -n 1 "$t/err")"
   fi
   # A lost row is healed by the marker on the next call, so this write is not fatal.
-  job_ledger_put "$3" "$4" filed "$(jq -nc --argjson n "$n" --arg u "$url" '{issue: $n, url: $u}')" || true
+  job_ledger_put "$3" "$4" filed "$(jq -nc --arg k "$k" --arg u "$url" \
+    '{issue: (if ($k | test("^#[0-9]+$")) then ($k[1:] | tonumber) else $k end), url: $u}')" || true
   MRB_TICKET_URL=$url
   return 0
 }
@@ -131,7 +143,7 @@ _mrb_file_new() { # <tmp> <repo> <kind> <key> <marker> <title> <body-file>
 mrb_act_culprit() {
   local h="${HARNESS:-${H:-}}" d rc=0
   [ -n "$h" ] && [ -r "${1:-}" ] || return 1
-  _mrb_have job_ledger_row job_ledger_put gh_rest gh_rest_issue_list gh_default_auth_for_slug \
+  _mrb_have job_ledger_row job_ledger_put gh_rest gh_rest_issue_list trk_file_once gh_default_auth_for_slug \
     main_red_label_resolve || return 75
   d=$(mktemp -d "${TMPDIR:-/tmp}/mrb-act.XXXXXX") || return 1
   _mrb_culprit "$d" "$1" || rc=$?
@@ -416,7 +428,7 @@ Fix the impact map (bin/test-impact.sh) so these files reach these suites; the s
 mrb_act_notmerge() {
   local h="${HARNESS:-${H:-}}" d rc=0
   [ -n "$h" ] && [ -r "${1:-}" ] || return 1
-  _mrb_have job_ledger_row job_ledger_put gh_rest gh_rest_issue_list metric_flake_quarantine_put || return 75
+  _mrb_have job_ledger_row job_ledger_put gh_rest gh_rest_issue_list trk_file_once metric_flake_quarantine_put || return 75
   d=$(mktemp -d "${TMPDIR:-/tmp}/mrb-act.XXXXXX") || return 1
   _mrb_notmerge "$d" "$1" || rc=$?
   _mrb_wt_rm "$d"

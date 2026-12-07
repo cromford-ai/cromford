@@ -112,6 +112,9 @@ done
 # Board stubs that WOULD answer: one project with a prod URL, prefix and token.
 mksnap() {
   local h; h=$(mkh "$1" tickets-snapshot-push.sh "${2:-}")
+  # TEST-CHANGE: BH-11525 — board reads go through the tracker seam
+  # scratch-closure-allow: mkh hand-builds each tree on purpose (the nolib case leaves watchdog-url.sh out); BH-11525 adds only the tracker seam the board read needs
+  mkdir -p "$h/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$h/bin/lib/"; cp "$DIR/bin/lib/tracker/board.sh" "$h/bin/lib/tracker/"
   printf '#!/bin/bash\necho %s\n' "$PROJ" > "$h/bin/fleet-projects-or-alert.sh"
   cat > "$h/bin/fleet-conf.sh" <<'EOF'
 #!/bin/bash

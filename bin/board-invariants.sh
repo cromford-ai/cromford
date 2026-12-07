@@ -34,6 +34,13 @@ iso2epoch() { [ -n "${1:-}" ] && date -d "$1" +%s 2>/dev/null || echo 0; }
 # App token per repo (#425): armed where the repo becomes known; an unarmed box runs as today.
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "$H/bin/lib/gh-app-auth.sh" ] && . "$H/bin/lib/gh-app-auth.sh"
+# THE BOARD SEAM (BH-11525, BH-7919 ratchet): /boards and the tickets are read
+# through the board adapter's raw helpers (bin/lib/tracker/board.sh), the
+# prefix through tracker_board_prefix. Base and token stay this script's own
+# (fleet.conf prod, internal-token-for.sh), handed to the adapter as context.
+# No seam = the project is skipped, as with no token.
+# shellcheck source=bin/lib/tracker.sh
+. "$H/bin/lib/tracker.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/tracker.sh" 2>/dev/null || true
 
 alert() { # alert <dedup-key> <line>
   local akey="$1" line="$2" last
@@ -63,20 +70,27 @@ declare -A KEYPFX=( [project-1]=PB [project-2]=PB [project-3]=FR [project-4]=AR 
 for P in $PROJECTS; do
   set -a; . "$HENV/global.env" 2>/dev/null; . "$HENV/$P.env" 2>/dev/null; set +a
   REPO=$("$H/bin/fleet-conf.sh" "$P" repo); BASEURL=$("$H/bin/fleet-conf.sh" "$P" prod)
-  PREFIX=$("$H/bin/fleet-conf.sh" "$P" board_prefix)
+  PREFIX=""
+  declare -F tracker_board_prefix >/dev/null && { PREFIX=$(tracker_board_prefix "$P" 2>/dev/null) || PREFIX=""; }
   # Exactly one *_INTERNAL_API_TOKEN, or the project is skipped LOUDLY. The
   # `head -1` this replaces would authenticate with whichever token happened to
   # be first the day an env file carried two.
   TOKEN=$("$H/bin/internal-token-for.sh" "$P") || TOKEN=""
   [ -n "$TOKEN" ] && [ -n "$BASEURL" ] || { echo "$(STAMP) $P: no token/base — skipped" >> "$LOG"; continue; }
-  BOARDS=$(curl -s -m 20 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASEURL$PREFIX/boards")
+  if [ -z "$PREFIX" ] || ! declare -F tracker_load >/dev/null || ! tracker_load board; then
+    echo "$(STAMP) $P: no board prefix or tracker seam — skipped" >> "$LOG"; continue
+  fi
+  # The timeouts are the ones each call sent before the port: 20 s for
+  # /boards, 30 s for the tickets (TRK_BOARD_MAX_TIME is per-call context).
+  TRK_BOARD_BASE="$BASEURL$PREFIX" TRK_BOARD_TOKEN="$TOKEN" TRK_BOARD_TOKEN_VAR=TOKEN TRK_LOG="" TRK_ERR="" TRK_DRY=0
+  BOARDS=$(TRK_BOARD_MAX_TIME=20 trk_board_boards_raw) || BOARDS=""
   BID=$(echo "$BOARDS" | jq -r 'if type=="array" then .[0].id else (.boards[0].id // empty) end' 2>/dev/null)
   [ -n "$BID" ] || { echo "$(STAMP) $P: board list failed" >> "$LOG"; continue; }
   # A board that serves its keyPrefix (same board [0] BID came from) is the
   # source; the KEYPFX map above is the fallback for boards that do not (BH-1956).
   KP=$(echo "$BOARDS" | jq -r 'if type=="array" then (.[0].keyPrefix // empty) else (.boards[0].keyPrefix // empty) end' 2>/dev/null)
   KP="${KP:-${KEYPFX[$P]:-}}"
-  TICKETS=$(curl -s -m 30 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASEURL$PREFIX/boards/$BID/tickets" \
+  TICKETS=$(TRK_BOARD_MAX_TIME=30 trk_board_tickets_raw "$BID" \
     | jq -c '(if type=="array" then . else (.tickets // []) end)' 2>/dev/null)
   [ -n "$TICKETS" ] && [ "$TICKETS" != "null" ] || { echo "$(STAMP) $P: ticket list failed" >> "$LOG"; continue; }
 

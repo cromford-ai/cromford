@@ -13,6 +13,7 @@
 # docs/DASH-TICKETS-SNAPSHOT.md). Secret resolution mirrors watchdog-ping.sh.
 # Fail-quiet per board (a down app must not kill the other three); one ALERTS
 # line per day if the final POST fails.
+# Board reads: bin/lib/tracker/board.sh raw helpers; prefix: tracker_board_prefix.
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
@@ -59,6 +60,14 @@ for _P in "$(dirname "$0")/lib/gh-pr-list.sh" "$H/bin/lib/gh-pr-list.sh"; do
   # shellcheck source=/dev/null
   [ -r "$_P" ] && { . "$_P"; break; }
 done
+# THE BOARD SEAM (BH-11525, BH-7919 ratchet): the /boards and tickets reads go
+# through the board adapter's raw helpers (bin/lib/tracker/board.sh), and the
+# prefix through tracker_board_prefix (fleet.conf column 4). This script keeps
+# its own base (fleet.conf prod) and token (internal-token-for.sh) and hands
+# them to the adapter as context, as bin/lib/flow-agent/collect.sh does. No
+# seam on the box = every board is skipped, the same as no token.
+# shellcheck source=bin/lib/tracker.sh
+. "$H/bin/lib/tracker.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/tracker.sh" 2>/dev/null || true
 
 OUT=$(mktemp); trap 'rm -f "$OUT"' EXIT
 echo "{\"generated_at\":$(date +%s),\"projects\":{" > "$OUT"
@@ -82,10 +91,15 @@ token_for() { # token_for <project> — exactly one *_INTERNAL_API_TOKEN, or emp
 for P in $BOARD_PROJECTS; do
   ( set -a; . "$HENV/$P.env" 2>/dev/null; set +a
     BASE=$("$H/bin/fleet-conf.sh" "$P" prod); [ "$BASE" = "-" ] && BASE=""
-    PFX=$("$H/bin/fleet-conf.sh" "$P" board_prefix)
     TOK=$(token_for "$P")
     [ -n "$BASE" ] && [ -n "$TOK" ] || exit 0
-    BID=$(curl -sf -m 20 -H "Authorization: Bearer $TOK" -H "User-Agent: curl/8" "$BASE$PFX/boards" \
+    declare -F tracker_board_prefix >/dev/null || exit 0
+    PFX=$(tracker_board_prefix "$P" 2>/dev/null) || exit 0
+    declare -F tracker_load >/dev/null && tracker_load board || exit 0
+    # The timeouts are the ones each call sent before the port: 20 s for
+    # /boards, 30 s for the tickets (TRK_BOARD_MAX_TIME is per-call context).
+    TRK_BOARD_BASE="$BASE$PFX" TRK_BOARD_TOKEN="$TOK" TRK_BOARD_TOKEN_VAR=TOK TRK_LOG="" TRK_ERR="" TRK_DRY=0
+    BID=$(TRK_BOARD_MAX_TIME=20 trk_board_boards_raw \
       | jq -r 'if type=="array" then .[0].id else .boards[0].id end' 2>/dev/null)
     [ -n "$BID" ] && [ "$BID" != null ] || exit 0
     # A ticket nobody has triaged yet reports "untriaged", NOT an empty string.
@@ -101,7 +115,7 @@ for P in $BOARD_PROJECTS; do
     # casings are accepted rather than assuming one.
     # id/url are passed through ONLY if the API returns them — a URL pattern
     # guessed per app would render confident dead links, worse than none.
-    curl -sf -m 30 -H "Authorization: Bearer $TOK" -H "User-Agent: curl/8" "$BASE$PFX/boards/$BID/tickets" \
+    TRK_BOARD_MAX_TIME=30 trk_board_tickets_raw "$BID" \
       | jq -c --arg bid "$BID" \
         '{board_id:$bid, tickets:[(if type=="array" then .[] else .tickets[] end)
           | {key:(.key // ((.number|tostring))), status, title:(.title|tostring|.[0:80]),

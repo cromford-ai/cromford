@@ -103,8 +103,15 @@ gh_rest() {
   [ "${1:-}" = --input ] && f=$2
   if [ -n "$f" ]; then printf '%s %s %s\n' "$m" "$p" "$(jq -c . "$f")" >> "$FXT/gh.log"
   else printf '%s %s\n' "$m" "$p" >> "$FXT/gh.log"; fi
+  # TEST-CHANGE (BH-11514): the per-source create now goes through the filer
+  # seam: GET search/issues (no open issue) and the read-back of the created
+  # issue, around the POST; the comment page path carries ?per_page=100&page=1.
   case "$m $p" in
-    "GET "*/comments) GH_REST_STATUS=200; echo '[]'; return 0 ;;
+    "GET "*/comments|"GET "*/comments\?*) GH_REST_STATUS=200; echo '[]'; return 0 ;;
+    "GET search/issues") GH_REST_STATUS=200; echo '{"items":[]}'; return 0 ;;
+    GET\ repos/*/issues/[0-9]*) GH_REST_STATUS=200
+      jq -nc --arg r "${p#repos/}" '($r | split("/")) as $a | {number: ($a[3] | tonumber), html_url: ("https://github.com/example-org/example-repo/issues/" + $a[3]), state: "open", title: "t", body: "", labels: [{name: "ai-build"}]}'
+      return 0 ;;
   esac
   GH_N=$((GH_N + 1)); GH_REST_STATUS=201
   printf '{"number":%s,"html_url":"https://github.com/example-org/example-repo/issues/%s"}' "$GH_N" "$GH_N"

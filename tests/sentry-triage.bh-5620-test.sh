@@ -117,9 +117,15 @@ gh_rest() {
   [ "${1:-}" = --input ] && f=$2
   if [ -n "$f" ]; then printf '%s %s %s\n' "$m" "$p" "$(jq -c . "$f")" >> "$FXT/gh.log"
   else printf '%s %s\n' "$m" "$p" >> "$FXT/gh.log"; fi
+  # TEST-CHANGE (BH-11514): the create now searches GET search/issues first
+  # and reads each title match and the created issue back (staff_gh_route
+  # answers those reads), and the comment page path ends in
+  # ?per_page=100&page=1 (the adapter's trk_gh_comments_page).
   case "$m $p" in
-    "GET "*/comments) GH_REST_STATUS=200; cat "$FXT/comments.json" 2>/dev/null || echo '[]'; return 0 ;;
+    "GET "*/comments|"GET "*/comments\?*) GH_REST_STATUS=200; cat "$FXT/comments.json" 2>/dev/null || echo '[]'; return 0 ;;
   esac
+  local _sr=0; staff_gh_route "$FXT/open.json" https://github.com/example-org/example-repo/issues/9001 "$m" "$p" "$@" || _sr=$?
+  [ "$_sr" = 0 ] && return "$STAFF_GH_RC"
   if [ -f "$FXT/create.code" ]; then GH_REST_STATUS=$(cat "$FXT/create.code"); printf '{"message":"fixture failure"}'; return 75; fi
   GH_REST_STATUS=201
   printf '{"number":9001,"html_url":"https://github.com/example-org/example-repo/issues/9001"}'
@@ -127,6 +133,8 @@ gh_rest() {
 gh_rest_comment() { printf 'COMMENT %s %s %s\n' "$1" "$2" "$(jq -Rsc . "$3")" >> "$FXT/gh.log"; GH_REST_STATUS=201; }
 gh_rest_issue_list() { printf 'LIST %s %s %s %s\n' "$1" "$2" "${3:-}" "${4:-}" >> "$FXT/gh.log"; GH_REST_STATUS=200; cat "$FXT/open.json"; }
 SH
+# TEST-CHANGE (BH-11514): the seam's reads come from the shared staff route.
+printf '. %q || return 1\n' "$DIR/tests/lib/staff-gh-search.bh-11450.sh" >> "$T/fixture.sh"
 
 NOW=1791676800
 DAY=$(date -u -d "@$NOW" +%F)

@@ -164,7 +164,16 @@ printf 'source=flag\nslug=o/r\nred=%s\ngreen=%s\nrun=4343\nsuites=tests/a.sh\nbi
   job_ledger_put() { return 0; }
   metric_flake_quarantine_put() { return 0; }
   gh_rest_issue_list() { echo '[]'; }
+  # TEST-CHANGE (BH-11514): the fix filing now goes through the filer seam,
+  # which sends a GET search/issues read first ({"items": []} here) and reads
+  # the created issue back after the POST.
   gh_rest() { # gh_rest POST <path> --input <file>
+    case "$1 $2" in
+      "GET search/issues") GH_REST_STATUS=200; echo '{"items":[]}'; return 0 ;;
+      "GET repos/o/r/issues/7/comments") GH_REST_STATUS=200; echo '[]'; return 0 ;;
+      "GET repos/o/r/issues/7") GH_REST_STATUS=200
+        echo '{"number":7,"html_url":"https://github.com/o/r/issues/7","state":"open","title":"t","body":"","labels":[{"name":"ai-build"}]}'; return 0 ;;
+    esac
     [ "$1 $2" = "POST repos/o/r/issues" ] && cp "$4" "$T/n5.payload"
     GH_REST_STATUS=201; echo '{"number":7,"html_url":"https://github.com/o/r/issues/7"}'
   }

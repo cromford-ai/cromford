@@ -105,6 +105,18 @@ case "\$m \$p" in
     printf 'HTTP/2 200\n\n[{"name":"x"}]\n' ;;
   "GET repos/o/r/issues")
     printf 'HTTP/2 200\n\n'; if [ -n "\${STUB_LIST:-}" ]; then cat "\$STUB_LIST"; else printf '[]\n'; fi ;;
+  # TEST-CHANGE (BH-11514): the filing now goes through the filer seam,
+  # which reads GET search/issues, then each title match and its comments,
+  # before the POST; the open list of the suite answers the search.
+  "GET search/issues")
+    printf 'HTTP/2 200\n\n'; { if [ -n "\${STUB_LIST:-}" ]; then cat "\$STUB_LIST"; else printf '[]\n'; fi; } | jq -c '{items: .}' ;;
+  "GET repos/o/r/issues/"*/comments)
+    printf 'HTTP/2 200\n\n[]\n' ;;
+  "GET repos/o/r/issues/"*)
+    i=\${p##*/}
+    r=\$({ if [ -n "\${STUB_LIST:-}" ]; then cat "\$STUB_LIST"; else printf '[]\n'; fi; } | jq -c --argjson n "\$i" 'first(.[] | select(.number == \$n)) // empty')
+    [ -n "\$r" ] || r=\$(jq -nc --argjson n "\$i" '{number: \$n, html_url: ("https://github.com/o/r/issues/" + (\$n | tostring)), state: "open", title: "t", body: "", labels: [{name: "ai-build"}]}')
+    printf 'HTTP/2 200\n\n%s\n' "\$r" ;;
   "POST repos/o/r/issues")
     c=\$(grep -c '^POST repos/o/r/issues\$' "$T/calls.gh")
     printf 'HTTP/2 201\n\n{"number":60%s,"html_url":"https://github.com/o/r/issues/60%s"}\n' "\$c" "\$c" ;;
@@ -366,7 +378,9 @@ eq "A3e PR opened" "$(count "$T/calls.gh" '^POST repos/o/r/pulls$')" 1
 
 # ── A3f: a lost reland row heals from the marker ────────────────────────────
 fresh
-printf '[{"number":41,"html_url":"https://github.com/o/r/issues/41","body":"x\\n<!-- main-red-reland: o/r@%s -->\\n"}]\n' "$M" > "$T/list.json"
+# TEST-CHANGE (BH-11514): the seam searches by title first, so the open
+# issue carries a re-land title that holds the search query.
+printf '[{"number":41,"title":"Re-land #102 (Break x) — reverted: broke tests/x-test.sh","state":"open","html_url":"https://github.com/o/r/issues/41","body":"x\\n<!-- main-red-reland: o/r@%s -->\\n"}]\n' "$M" > "$T/list.json"
 STUB_LIST="$T/list.json" act mrb_act_culprit "$EP"
 eq "A3f rc" "$RC" 0
 eq "A3f no issue POST" "$(count "$T/calls.gh" '^POST repos/o/r/issues$')" 0

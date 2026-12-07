@@ -10,7 +10,6 @@ bin/blocked-resolver.d/bh-9282-decline-next.sh
 bin/blocked-resolver.sh
 bin/board-closeout.sh
 bin/board-conformance.sh
-bin/board-invariants.sh
 bin/bootstrap-machine.sh
 bin/box-chat.sh
 bin/ci-image-rollout.sh
@@ -105,7 +104,6 @@ bin/lib/rt/gate.sh
 bin/lib/rt/scope.sh
 # pre-existing on main (reads board_prefix via fleet-conf.sh); landed after BH-7919 was cut
 bin/lib/selection-gate.sh
-bin/lib/sentry-triage.sh
 bin/lib/silence-scan.sh
 bin/lib/slice-closeout.sh
 # landed by BH-8739 (#8761) with main red on this ratchet: the issues-lane fallback of sr_thread (issue GET) and a DRYRUN print of the comment call; the tracker_read and tracker_comment paths are already the first choice (#9513)
@@ -137,7 +135,6 @@ bin/merged-ticket-advance.sh
 bin/mergify-queue-time.sh
 bin/collaborator-5-watch.sh
 bin/needs-human-hold.sh
-bin/nightly-ticket.sh
 bin/orphan-reconcile.sh
 bin/pipeline-health.sh
 bin/plan-sibling.sh
@@ -152,6 +149,7 @@ bin/readiness-report.sh
 bin/registry-export.sh
 bin/registry-seed.sh
 bin/registry.sh
+# board reads and board_prefix moved to the tracker seam (BH-11525); the GitHub issue-events read (gh_events_page) and its alert text remain
 bin/reopen-metrics.sh
 bin/replan-check.sh
 bin/review-autopilot.sh
@@ -164,8 +162,6 @@ bin/split-watchdog.sh
 bin/stack-launch.sh
 bin/staff-outcomes.sh
 bin/staff/watchman-collect.sh
-bin/stale-owed-tickets.sh
-bin/tickets-snapshot-push.sh
 bin/triage-gate.sh
 bin/triage-map.sh
 bin/triage-shard.sh

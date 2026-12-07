@@ -50,6 +50,13 @@ case "$#" in
 esac
 # shellcheck source=bin/lib/project-lanes.sh
 . "$H/bin/lib/project-lanes.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/project-lanes.sh" 2>/dev/null || true
+# THE BOARD SEAM (BH-11525, BH-7919 ratchet): so_board reads /boards and the
+# tickets through the board adapter's raw helpers (bin/lib/tracker/board.sh)
+# and the prefix through tracker_board_prefix. The base and token stay this
+# script's own (fleet.conf prod, internal-token-for.sh), handed to the adapter
+# as context. No seam = the board is skipped (entry null), as with no token.
+# shellcheck source=bin/lib/tracker.sh
+. "$H/bin/lib/tracker.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/tracker.sh" 2>/dev/null || true
 if [ "$RUN_MODE" != fleet ] && ! command -v pl_lane_lock >/dev/null 2>&1; then
   echo "stale-owed-tickets: bin/lib/project-lanes.sh is missing; only the whole-fleet sweep works" >&2; exit 1
 fi
@@ -171,10 +178,17 @@ so_board() {
   P="$1"
   set -a; . "$HENV/$P.env" 2>/dev/null; set +a
   BASEURL=$("$H/bin/fleet-conf.sh" "$P" prod); [ "$BASEURL" = "-" ] && BASEURL=""
-  PREFIX=$("$H/bin/fleet-conf.sh" "$P" board_prefix)
+  PREFIX=""
+  declare -F tracker_board_prefix >/dev/null && { PREFIX=$(tracker_board_prefix "$P" 2>/dev/null) || PREFIX=""; }
   TOKEN=$("$H/bin/internal-token-for.sh" "$P") || TOKEN=""
   [ -n "$TOKEN" ] && [ -n "$BASEURL" ] || { echo "$(STAMP) $P: no token/base — skipped" >> "$LOG"; so_entry "$P" null; return 0; }
-  BOARDS=$(curl -s -m 20 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASEURL$PREFIX/boards")
+  if [ -z "$PREFIX" ] || ! declare -F tracker_load >/dev/null || ! tracker_load board; then
+    echo "$(STAMP) $P: no board prefix or tracker seam — skipped" >> "$LOG"; so_entry "$P" null; return 0
+  fi
+  # The timeouts are the ones each call sent before the port: 20 s for
+  # /boards, 30 s for the tickets (TRK_BOARD_MAX_TIME is per-call context).
+  local TRK_BOARD_BASE="$BASEURL$PREFIX" TRK_BOARD_TOKEN="$TOKEN" TRK_BOARD_TOKEN_VAR=TOKEN TRK_LOG="" TRK_ERR="" TRK_DRY=0
+  BOARDS=$(TRK_BOARD_MAX_TIME=20 trk_board_boards_raw) || BOARDS=""
   BID=$(echo "$BOARDS" | jq -r 'if type=="array" then .[0].id else (.boards[0].id // empty) end' 2>/dev/null)
   [ -n "$BID" ] || { echo "$(STAMP) $P: board list failed" >> "$LOG"; so_entry "$P" null; return 0; }
   # BH-1007: a row with no .key is keyed `<keyPrefix>-<number>`, and keyPrefix is
@@ -186,7 +200,10 @@ so_board() {
   # that does not expose keyPrefix keeps the old `#<number>` shape: a short
   # honest placeholder beats an invented prefix.
   KP=$(echo "$BOARDS" | jq -r 'if type=="array" then (.[0].keyPrefix // empty) else (.boards[0].keyPrefix // empty) end' 2>/dev/null)
-  TICKETS=$(curl -s -m 30 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASEURL$PREFIX/boards/$BID/tickets")
+  # A failed ticket list (curl -f: an HTTP error is rc 22) is a skip, never a
+  # count of 0: an error body read as an empty list said "nothing is stale".
+  TICKETS=$(TRK_BOARD_MAX_TIME=30 trk_board_tickets_raw "$BID") || TICKETS=""
+  [ -n "$TICKETS" ] || { echo "$(STAMP) $P: ticket list failed — skipped" >> "$LOG"; so_entry "$P" null; return 0; }
   # Owed-by-us + stale: mechanical, shape-tolerant (bare array or {tickets:[]}).
   STALE=$(echo "$TICKETS" | jq -c --argjson now "$NOW" --argjson h "$STALE_H" --arg kp "$KP" '
     [ (if type=="array" then . else (.tickets // []) end)[]

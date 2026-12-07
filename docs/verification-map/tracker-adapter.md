@@ -314,13 +314,30 @@ label `ai-build`; an `existing` ticket gets the red body as a
 `ft_file_ticket` (`Flaky suite quarantined: <suite>`,
 `--marker "<!-- harness-flaky-quarantine: <suite> -->"`, label `ai-build`;
 `--dry-run` searches and creates nothing; the row reason is `fix #<n>` on
-GitHub, `fix <KEY>` on another tracker). The other filers move in later slices.
+GitHub, `fix <KEY>` on another tracker). BH-11514 adds three more:
+`bin/lib/mrb-act.sh` `_mrb_file_new` (the query is a title prefix by kind,
+`--marker "<!-- main-red-<kind>: <key> -->"`, label `ai-build`; the ledger
+detail `issue` is the number of a `#<n>` key, else the key),
+`bin/lib/sentry-triage.sh` `_st_create`, shared with
+`bin/lib/discovery-daily.sh` (the title before the first `: `, `--marker`
+`<!-- sentry-issue: <key> -->` or `<!-- discovery: <src>/<id> -->`; only a
+`#<n>` key is recorded, any other key stays `diagnosed`), and the GitHub arm
+of `bin/post-proposal.sh` (`[Proposal] <title>`,
+`--marker "<!-- proposal: <pkey> -->"`; a failed create is an unknown outcome
+and the row stays `posting`, any earlier seam failure is refused and the row
+goes back). `bin/lib/mrb-act.sh` and `bin/post-proposal.sh` stay on the
+ratchet allowlist: the label POST on the revert PR and the board arm have no
+tracker verb. `bin/lib/sentry-triage.sh` left the allowlist (its comment page
+read is the adapter's `trk_gh_comments_page`). The other filers move in later
+slices.
 
 | what | how |
 |---|---|
 | the decision table, exit paths, the Linear stub through the contract | `HARNESS_TEST_SANDBOX=1 bash tests/trk-file.bh-7923-test.sh` |
 | each filer searches first and creates once on Linear; a second run creates nothing | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create-test.sh` |
 | `--exact` and its near misses; up10 and staff search first and create once on Linear | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11450-test.sh` |
+| mrb-act, sentry-triage, discovery-daily and post-proposal search first and create once on Linear; marker near misses | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11514-test.sh` |
+
 | levers, archie-fm-improve, roadmap-file and file-health-ticket search first and create once | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11513-test.sh` |
 | ci-nightly-full and flaky-tier search first and create once on Linear; the red comments on the open ticket | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11511-test.sh` |
 
