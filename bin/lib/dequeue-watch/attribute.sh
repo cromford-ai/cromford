@@ -15,6 +15,12 @@
 #       ONE Mergify comment body. rc 1 unless its payload state is `dequeued`.
 #       Prints one TSV line `draft run_id left_at_sha checks`; a field the body
 #       does not carry is `-` (D26). checks = the "Failing checks:" names, `,`.
+#       draft = the first `on draft #N` (old form) or `draft [#N` (live form
+#       since 2026-11, `· draft [#10600](…)`). left_at_sha = the LAST backtick
+#       token of 7..40 lower-case hex on the FIRST `Left the queue` line that
+#       has one: the old `at \`<40 hex>\`` and the live `08:39 · \`9f73d20\``
+#       both match (BH-10592). worker/jobs/src/lib/pr-record-fields.js uses
+#       the same two rules, so the PR record and this parse agree.
 #   dqw_batch_members <runs-json-file> <run_id>
 #       The `#N`s in that run's title, sorted, one per line. rc 1 when the file
 #       is unreadable, the run is absent or its title names no PR.
@@ -40,9 +46,12 @@ dqw_parse_payload_md() {
   [ -n "$payload" ] || return 1
   state=$(printf '%s' "$payload" | jq -r '.state // empty' 2>/dev/null) || return 1
   [ "$state" = dequeued ] || return 1
-  draft=$(printf '%s\n' "$body" | grep -oE 'on draft #[0-9]+' | head -1 | grep -oE '[0-9]+$')
+  draft=$(printf '%s\n' "$body" | grep -oE '(on draft #|draft \[#)[0-9]+' | head -1 | grep -oE '[0-9]+$')
   run=$(printf '%s\n' "$body" | grep -oE '/actions/runs/[0-9]+' | head -1 | grep -oE '[0-9]+$')
-  sha=$(printf '%s\n' "$body" | grep -E 'Left the queue' | grep -oE 'at `[0-9a-f]{40}`' | head -1 | tr -d '`' | sed 's/^at //')
+  sha=$(printf '%s\n' "$body" | LC_ALL=C awk '/Left the queue/ {
+      n = split($0, f, "`")
+      for (i = n - 1; i >= 2; i--) if (i % 2 == 0 && f[i] ~ /^[0-9a-f]+$/ && length(f[i]) >= 7 && length(f[i]) <= 40) { print f[i]; exit }
+    }')
   checks=$(printf '%s\n' "$body" | awk '
     /^Failing checks:/ { on = 1; next }
     on && /^[[:space:]]*$/ { exit }

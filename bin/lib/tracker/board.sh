@@ -12,6 +12,10 @@
 #
 # THE TOKEN never reaches a log, a file or a body: it is handed to curl on its
 # command line, and the logged command names its variable instead.
+# TRK_BOARD_TOKEN_STDIN (optional context, BH-11512): 1 hands the token to curl
+# on stdin as a config line (`-K -`), so it is not on curl's argv either. Unset
+# or any other value: the argv form above. The logged line is the same in both.
+# bin/lib/lookback-board.sh sets it; every other caller leaves it unset.
 #
 # What the board contract has no route for answers 3 (UNSUPPORTED) and sends
 # nothing: label_add and label_remove. link_pr is a comment with the link.
@@ -39,6 +43,12 @@ _trk_board_curl() {
   line="$line $(_trk_sq "$url")"
   _trk_logw "$line"
   _trk_dry && return 0
+  if [ "${TRK_BOARD_TOKEN_STDIN:-}" = 1 ]; then
+    local t="${TRK_BOARD_TOKEN:-}"
+    t=${t//\\/\\\\}; t=${t//\"/\\\"}
+    printf 'header = "Authorization: Bearer %s"\n' "$t" | curl "${args[@]}" -K - "$url" 2>>"${TRK_ERR:-/dev/null}"
+    return
+  fi
   curl "${args[@]}" -H "Authorization: Bearer ${TRK_BOARD_TOKEN:-}" "$url" 2>>"${TRK_ERR:-/dev/null}"
 }
 

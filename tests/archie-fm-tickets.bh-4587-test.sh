@@ -76,6 +76,17 @@ chmod +x "$H/bin/alert-line.sh" "$H/bin/archie-tg-send.sh"
 for s in git gh curl; do
   printf '#!/bin/bash\nprintf "%s %%s\\n" "$*" >> "$FXT/forbidden.log"\nexit 1\n' "$s" > "$T/fakebin/$s"
 done
+# The filer seam (bin/lib/trk-file.sh) reads its search cap, the settings row
+# trk_search.max_rows, through its own jobs client: that one GET is a read, not
+# a write. It is logged apart and fails, so the seam takes its fallback (50).
+cat > "$T/fakebin/curl" <<'SH'
+#!/bin/bash
+case " $* " in
+  *" -X GET "*"/api/settings/trk_search.max_rows "*) printf 'curl %s\n' "$*" >> "$FXT/settings-get.log"; exit 7 ;;
+esac
+printf 'curl %s\n' "$*" >> "$FXT/forbidden.log"
+exit 1
+SH
 chmod +x "$T/fakebin/"*
 
 cat > "$T/fx.sh" <<'SH'
@@ -137,9 +148,17 @@ _jobs_req() {
   JOBS_HTTP=$code; JOBS_BODY="$out"; printf '%s' "$out"; return 0
 }
 gh_rest() {
-  local m="$1" p="$2" a title="" body="" labels="[]" sv="" st n c gh="$FXT/gh.json"
+  local m="$1" p="$2" a title="" body="" labels="[]" sv="" st n c q="" input="" ll="" gh="$FXT/gh.json"
   shift 2
-  printf '%s %s %s\n' "$m" "$p" "$*" >> "$FXT/ghrest.log"
+  # The filer seam POSTs `--input <json>` ({title, body, labels}); its labels
+  # are logged in the `labels[]=` shape so the label checks read one form.
+  a=("$@")
+  for ((n = 0; n < ${#a[@]}; n++)); do [ "${a[$n]}" = --input ] && input="${a[$((n + 1))]:-}"; done
+  if [ -n "$input" ] && [ -r "$input" ]; then
+    title=$(jq -r '.title // ""' "$input"); body=$(jq -r '.body // ""' "$input"); labels=$(jq -c '.labels // []' "$input")
+    ll=$(jq -r '.labels // [] | map(" labels[]=" + .) | join("")' "$input")
+  fi
+  printf '%s %s %s%s\n' "$m" "$p" "$*" "$ll" >> "$FXT/ghrest.log"
   printf '%s %s\n' "$m" "$p" >> "$FXT/ghrest-all.log"
   for a in "$@"; do
     case "$a" in
@@ -147,9 +166,18 @@ gh_rest() {
       body=@*) body=$(cat "${a#body=@}") ;;
       labels\[\]=*) labels=$(jq -c --arg l "${a#labels[]=}" '. + [$l]' <<<"$labels") ;;
       state=*) sv=${a#state=} ;;
+      q=*) q=${a#q=} ;;
     esac
   done
   case "$m $p" in
+    "GET search/issues")
+      [ -f "$FXT/issues.down" ] && { GH_REST_STATUS=500; return 75; }
+      q=$(printf '%s' "$q" | sed -n 's/.*in:title "\(.*\)"$/\1/p')
+      GH_REST_STATUS=200
+      jq -c --arg q "$q" '{items: [.issues[] | select((.title // "") | ascii_downcase | contains($q | ascii_downcase))]}' "$gh"
+      return 0 ;;
+    GET\ repos/acme/fixt-harness/issues/*/comments)
+      GH_REST_STATUS=200; echo '[]'; return 0 ;;
     GET\ repos/acme/fixt-harness/issues\?*)
       [ -f "$FXT/issues.down" ] && { GH_REST_STATUS=500; return 75; }
       case "$p" in *labels=archie-fm-improve*) [ -f "$FXT/lbl.down" ] && { GH_REST_STATUS=500; return 75; } ;; esac
@@ -191,6 +219,11 @@ gh_rest() {
       n=${p#repos/acme/fixt-harness/issues/}; n=${n%%/*}
       [ -f "$FXT/timeline.down" ] && { GH_REST_STATUS=502; return 75; }
       GH_REST_STATUS=200; cat "$FXT/timeline.$n" 2>/dev/null || echo '[]'; return 0 ;;
+    GET\ repos/acme/fixt-harness/issues/*)
+      n=${p#repos/acme/fixt-harness/issues/}
+      if [[ $n =~ ^[0-9]+$ ]] && jq -ce --argjson n "$n" '.issues[] | select(.number == $n)' "$gh" 2>/dev/null; then
+        GH_REST_STATUS=200; return 0
+      fi ;;
   esac
   GH_REST_STATUS=404; return 44
 }
@@ -491,7 +524,7 @@ disk3 hub $((NOW0 - 2 * D))
 echo 422 > "$T/issue.status"
 tick "$NOW0"
 eq "T-POSTFAIL POST answers 422: the row is failed" "$(impf file_ticket outcome)" failed
-check "T-POSTFAIL the why names the status" 'impf file_ticket why | grep -q "HTTP 422"'
+check "T-POSTFAIL the why names the seam's rc (a 422 is rc 1)" 'impf file_ticket why | grep -q "failed (rc 1)"'
 rm -f "$T/issue.status"
 tick $((NOW0 + 3600))
 eq "T-POSTFAIL the same day: no second POST" "$(nissues)" 1

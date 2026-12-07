@@ -321,6 +321,7 @@ GitHub, `fix <KEY>` on another tracker). The other filers move in later slices.
 | the decision table, exit paths, the Linear stub through the contract | `HARNESS_TEST_SANDBOX=1 bash tests/trk-file.bh-7923-test.sh` |
 | each filer searches first and creates once on Linear; a second run creates nothing | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create-test.sh` |
 | `--exact` and its near misses; up10 and staff search first and create once on Linear | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11450-test.sh` |
+| levers, archie-fm-improve, roadmap-file and file-health-ticket search first and create once | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11513-test.sh` |
 | ci-nightly-full and flaky-tier search first and create once on Linear; the red comments on the open ticket | `HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11511-test.sh` |
 
 **What usually lies:** the stateful Linear stub (`tests/lib/linear-stub.bh-7923.sh`)

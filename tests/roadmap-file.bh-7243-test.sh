@@ -8,9 +8,11 @@
 # `gh` on PATH: a small fake GitHub that answers `api -i -X <METHOD> <path>`
 # from the files under $FXT/gh (issues/<n>.json; a POST adds one), records every
 # call in $FXT/gh.log and every --input body in $FXT/gh/in.<n>.json. The
-# search/issues arm answers every issue file whose body holds the q phrase.
+# search/issues arm answers every issue file whose title holds the q phrase
+# (the filer seam searches `in:title`, then reads each open match's body).
 # $FXT/gh/issues.post.status holds one status per line for the next creates.
-# $FXT/crash makes the fake gh kill the lane right after it answers a create.
+# $FXT/crash makes the fake gh kill the lane (and the seam's subshells between
+# it and the lane) right after it answers a create.
 # Nothing here reaches GitHub or the real worker. The worker's clock is pinned
 # to $NOW (FXT_NOW, D60).
 #
@@ -181,15 +183,33 @@ next() { local c; c=$(cat "$G/counter" 2>/dev/null || echo 8000); c=$((c + 1)); 
 case "$m $p" in
   "GET search/issues")
     s=$(st search.get 200); [ "$s" = 200 ] || { err "$s"; exit 0; }
-    phrase=$(printf '%s' "$qs" | sed -n 's/.*in:body "\(.*\)"$/\1/p')
+    phrase=$(printf '%s' "$qs" | sed -n 's/.*in:title "\(.*\)"$/\1/p')
     [ -n "$phrase" ] || { restpr --raw 422 '{"message":"fixture: no phrase"}'; exit 0; }
-    items=$(for f in "$G"/issues/*.json; do [ -f "$f" ] || continue; jq -c --arg ph "$phrase" 'select((.body // "") | contains($ph))' "$f"; done | jq -sc '{total_count: length, incomplete_results: false, items: .}')
+    items=$(for f in "$G"/issues/*.json; do [ -f "$f" ] || continue; jq -c --arg ph "$phrase" 'select((.title // "") | ascii_downcase | contains($ph | ascii_downcase))' "$f"; done | jq -sc '{total_count: length, incomplete_results: false, items: .}')
     restpr --raw 200 "$items"; exit 0 ;;
+  GET\ repos/$R/issues/*/comments)
+    restpr --raw 200 '[]'; exit 0 ;;
+  GET\ repos/$R/issues/*)
+    n="${p#repos/$R/issues/}"
+    [ -f "$G/issues/$n.json" ] || { restpr --raw 404 '{"message":"Not Found"}'; exit 0; }
+    restpr --raw 200 "$(cat "$G/issues/$n.json")"; exit 0 ;;
   "POST repos/$R/issues")
     s=$(st issues.post 201); [ "$s" = 201 ] || { err "$s"; exit 0; }
     n=$(next); jq -c --argjson n "$n" '{number:$n, state:"open", state_reason:null, title, body, labels:[.labels[]? | {name:.}], html_url:("https://github.com/example-org/cromford/issues/" + ($n|tostring))}' "$input" > "$G/issues/$n.json"
     restpr --raw 201 "$(cat "$G/issues/$n.json")"
-    if [ -f "$FXT/crash" ]; then rm -f "$FXT/crash"; kill -9 "$PPID"; fi
+    # The create runs in the seam's subshells (forks of the lane, with the
+    # lane's cmdline): kill this one's parent and every ancestor up to the
+    # top-most lane process, so the lane dies here as a crash would.
+    if [ -f "$FXT/crash" ]; then
+      rm -f "$FXT/crash"; pid=$PPID; kl=""
+      while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+        cl=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+        case "$cl" in *bin/roadmap-file.sh*) kl="$kl $pid" ;; *) [ -n "$kl" ] && break ;; esac
+        pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null)
+      done
+      # shellcheck disable=SC2086
+      [ -n "$kl" ] && kill -9 $kl 2>/dev/null
+    fi
     exit 0 ;;
 esac
 printf 'gh %s %s\n' "$m" "$p" >> "$FXT/net.log"; exit 7
@@ -306,7 +326,7 @@ eq "F4 rc 0" "$(cat "$T/rc")" 0
 eq "F4 two creates tried" "$(creates)" 2
 eq "F4 no search for slice 3" "$(cnt '^GET search/issues$' "$T/gh.log")" 2
 eq "F4 wave back to approved" "$(wv w1 status)" approved
-eq "F4 the error names the slice and the status" "$(wv w1 error)" "slice 2: http 422"
+check "F4 the error names the slice and the seam's rc (a 422 is rc 1): $(wv w1 error)" '[[ "$(wv w1 error)" == "slice 2: file failed (rc 1): "* ]]'
 eq "F4 two link rows, both slice 1" "$(q "SELECT COUNT(*) AS n, COUNT(DISTINCT issue) AS d, MIN(issue) AS i FROM roadmap_links WHERE wave_id='w1'" | jq -r '.[0] | "\(.n)/\(.d)/\(.i)"')" "2/1/8001"
 eq "F4 one warn alert" "$(cnt '--id roadmap-file:w1 --severity warn roadmap-file ' "$T/alerts")" 1
 check "F4 summary ($(loglast))" 'loglast | grep -qE " waves=1 filed=0 created=1 reused=0 failed=1$"'
@@ -319,21 +339,22 @@ printf '429\n' > "$T/gh/issues.post.status"
 run
 eq "F4b one claim only" "$(cnt '^POST /api/roadmap/waves/file-claim ' "$T/reqlog")" 1
 eq "F4b one create tried" "$(creates)" 1
-eq "F4b the first wave carries the error" "$(q "SELECT error FROM roadmap_waves WHERE error IS NOT NULL" | jq -r '.[0].error')" "slice 1: http 429"
+eq "F4b the first wave carries the error" "$(q "SELECT error FROM roadmap_waves WHERE error IS NOT NULL" | jq -r '.[0].error')" "slice 1: tracker rate-limited or unavailable (rc 75): trk-file: example-org/cromford create was rate-limited; nothing filed"
 eq "F4b the other wave was never claimed" "$(q "SELECT COUNT(*) AS n FROM roadmap_waves WHERE status='approved' AND error IS NULL AND claimed_by IS NULL" | jq -r '.[0].n')" 1
 
 # ═════ F5: two failing waves -> exactly 2 warn alerts, no flag file ═════════
+# A 422 (rc 1): a 5xx is the seam's rc 75 and ends the tick (F4b).
 reset
 draft w1; approve w1 || bad "F5 approve w1"
 draft w2; approve w2 || bad "F5 approve w2"
-printf '500\n500\n' > "$T/gh/issues.post.status"
+printf '422\n422\n' > "$T/gh/issues.post.status"
 run
 eq "F5 rc 0" "$(cat "$T/rc")" 0
 eq "F5 exactly 2 alert calls" "$(cnt . "$T/alerts")" 2
 eq "F5 both warn" "$(cnt '--severity warn ' "$T/alerts")" 2
 eq "F5 the two ids" "$(grep -oE -- '--id roadmap-file:w[0-9]+' "$T/alerts" | sort | paste -sd'|')" "--id roadmap-file:w1|--id roadmap-file:w2"
 eq "F5 nothing under flags/" "$(find "$H/flags" -mindepth 1 | wc -l | tr -d ' ')" 0
-eq "F5 both waves approved with an error" "$(q "SELECT COUNT(*) AS n FROM roadmap_waves WHERE status='approved' AND error = 'slice 1: http 500'" | jq -r '.[0].n')" 2
+eq "F5 both waves approved with an error" "$(q "SELECT COUNT(*) AS n FROM roadmap_waves WHERE status='approved' AND error LIKE 'slice 1: file failed (rc 1): %'" | jq -r '.[0].n')" 2
 check "F5 summary ($(loglast))" 'loglast | grep -qE " waves=2 filed=0 created=0 reused=0 failed=2$"'
 
 # ═════ F6: an in-app board -> no GitHub call ═════════════════════════════════
@@ -351,14 +372,27 @@ eq "F6 no link row" "$(links w1)" 0
 # ═════ F7: near-miss search hits are never reused ════════════════════════════
 reset
 draft w1; approve w1 || bad "F7 approve"
-printf '%s\n' '{"number":7012,"state":"open","title":"other","body":"x\n<!-- harness-roadmap-slice: w1/12 -->"}' > "$T/gh/issues/7012.json"
-printf '%s\n' '{"number":7013,"state":"open","title":"a pr","body":"x\n<!-- harness-roadmap-slice: w1/1 -->","pull_request":{"url":"https://api.github.com/repos/example-org/cromford/pulls/7013"}}' > "$T/gh/issues/7013.json"
-printf '%s\n' '{"number":7014,"state":"open","title":"other wave","body":"x\n<!-- harness-roadmap-slice: w10/1 -->"}' > "$T/gh/issues/7014.json"
+printf '%s\n' '{"number":7012,"state":"open","title":"Slice one","body":"x\n<!-- harness-roadmap-slice: w1/12 -->"}' > "$T/gh/issues/7012.json"
+printf '%s\n' '{"number":7013,"state":"open","title":"Slice one","body":"x\n<!-- harness-roadmap-slice: w1/1 -->","pull_request":{"url":"https://api.github.com/repos/example-org/cromford/pulls/7013"}}' > "$T/gh/issues/7013.json"
+printf '%s\n' '{"number":7014,"state":"open","title":"Slice one","body":"x\n<!-- harness-roadmap-slice: w10/1 -->"}' > "$T/gh/issues/7014.json"
 run
-eq "F7 the search did answer the near misses" "$(cnt 'harness-roadmap-slice: w1/1"$' "$T/gh.q.log")" 1
+eq "F7 the search did answer the near misses" "$(cnt 'in:title "Slice one"$' "$T/gh.q.log")" 1
 eq "F7 all 3 slices created (no near miss reused)" "$(creates)" 3
 eq "F7 slice 1 linked to the new issue, not 7012/7013" "$(q "SELECT MIN(issue) AS i FROM roadmap_links WHERE wave_id='w1'" | jq -r '.[0].i')" 8001
 eq "F7 wave filed" "$(wv w1 status)" filed
+
+# ═════ F7b: a CLOSED issue carrying the slice's marker is reused, not refiled ═
+# A wave that failed on slice 2 and was retried after slice 1's ai-build issue
+# was built and closed must not file (and pay for) slice 1 a second time.
+reset
+draft w1; approve w1 || bad "F7b approve"
+printf '%s\n' '{"number":7020,"state":"closed","title":"Slice one","body":"x\n<!-- harness-roadmap-slice: w1/1 -->"}' > "$T/gh/issues/7020.json"
+run
+eq "F7b rc 0" "$(cat "$T/rc")" 0
+eq "F7b only slices 2 and 3 created" "$(creates)" 2
+eq "F7b no create carried slice 1's marker" "$(cat "$T"/gh/in.*.json 2>/dev/null | grep -c 'harness-roadmap-slice: w1/1 ')" 0
+eq "F7b slice 1 linked to the closed issue" "$(q "SELECT COUNT(*) AS n FROM roadmap_links WHERE wave_id='w1' AND issue=7020" | jq -r '.[0].n')" 2
+eq "F7b wave filed" "$(wv w1 status)" filed
 
 # ═════ F8: --dry-run writes nothing ══════════════════════════════════════════
 reset

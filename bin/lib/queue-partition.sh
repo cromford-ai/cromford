@@ -45,7 +45,9 @@
 #                          row; QP_SERIAL_RE_DEFAULT is only the fallback)
 #   serial_re invalid      the row is not an ERE grep accepts
 #   full: …                test-impact.sh would run the corpus (infra change,
-#                          unknown reach — a file main's map cannot place)
+#                          unknown reach — a file main's map cannot place),
+#                          except a tests/lib/ helper the batch select can
+#                          place (_qp_infra_narrow, knob QP_INFRA_NARROW)
 #   lane red (<l> <p>% of <n>)  BH-10987: one of its scopes is a red lane
 #                          (bin/lib/queue-lane-red.sh), effective parallel only
 #
@@ -77,8 +79,52 @@ case "$QP_MAX_FILES" in ''|*[!0-9]*) QP_MAX_FILES=25 ;; esac
 _qp_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 _qp_log() { command -v mc_log >/dev/null 2>&1 && mc_log "$*"; return 0; }
 
+# _qp_infra_narrow_on — the knob QP_INFRA_NARROW (catalog/lanes.d/
+# merge-conductor.knobs.d/QP_INFRA_NARROW.json, settings row
+# lane.merge-conductor.qp_infra_narrow). Fallback 1 (on). `0` or `off` is off;
+# any other value is on, as a bad QP_MAX_FILES reads as its default.
+_qp_infra_narrow_on() {
+  case "${QP_INFRA_NARROW:-1}" in 0|off) return 1 ;; esac
+  return 0
+}
+
+# _qp_infra_narrow <changed> <root> <map> <full-reason> — THE HELPER LANE.
+# A plain select calls every tests/lib/ path `full: infra change`. The batch
+# select (TI_BATCH_SELECT=1, BH-6371) places a helper through its closure. For
+# the lane only, ask it. rc 0 prints its `--why` rows plus one
+# `<helper>\tarea\t<helper>` row per changed tests/lib/ path, and logs
+# PARTITION-NARROW. rc 1 = keep the plain serial answer, when the knob is off,
+# the reason is not a tests/lib/ infra change, a path is .github/ or
+# .mergify.yml, a path has a rules escalate or infra row
+# (bin/lib/ci-batch-escalate.sh: the global helpers and the selection
+# config), the rules lib cannot be sourced, or the batch select fails, is
+# empty or answers full.
+_qp_infra_narrow() {
+  local changed="$1" root="$2" map="$3" full="$4" rows p n
+  _qp_infra_narrow_on || return 1
+  [[ $full == "full: infra change (tests/lib/"* ]] || return 1
+  grep -qE '^\.github/|^\.mergify\.yml$' "$changed" && return 1
+  # shellcheck source=bin/lib/ci-batch-escalate.sh
+  ( [ -r "$root/bin/lib/ci-batch-escalate.sh" ] && . "$root/bin/lib/ci-batch-escalate.sh" 2>/dev/null \
+      && command -v cbe_reason >/dev/null && command -v cbe_infra >/dev/null || exit 1
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      cbe_reason "$p" >/dev/null && exit 1
+      cbe_infra "$p" && exit 1
+    done < "$changed"
+    exit 0 ) || return 1
+  rows=$(TI_BATCH_SELECT=1 bash "$root/bin/test-impact.sh" select --why --changed "$changed" --root "$root" ${map:+--map "$map"} 2>/dev/null) || return 1
+  [ -n "$rows" ] || return 1
+  awk -F'\t' '$2 == "full" { f = 1 } END { exit(f ? 0 : 1) }' <<<"$rows" && return 1
+  n=$(awk -F'\t' '$2 != "always" && $1 != "" { print $1 }' <<<"$rows" | LC_ALL=C sort -u | grep -c .)
+  printf '%s\n' "$rows"
+  awk '/^tests\/lib\// { print $0 "\tarea\t" $0 }' "$changed"
+  _qp_log "PARTITION-NARROW $(grep -m1 '^tests/lib/' "$changed") suites=$n" >&2
+  return 0
+}
+
 qp_impact() {
-  local changed="${1:-}" map="${2:-${QP_MAP:-}}" root n re v rc hit ti rows full suites
+  local changed="${1:-}" map="${2:-${QP_MAP:-}}" root n re v rc hit ti rows full suites nrows
   if [ -z "$changed" ] || [ ! -r "$changed" ] || ! grep -q . "$changed" 2>/dev/null; then
     echo 'lane=serial reason=files-unavailable'; return 0
   fi
@@ -115,7 +161,10 @@ qp_impact() {
   rows=$(bash "$ti" select --why --changed "$changed" --root "$root" ${map:+--map "$map"} 2>/dev/null) || rc=$?
   [ "$rc" = 0 ] && [ -n "$rows" ] || { echo "lane=serial reason=test-impact failed (rc $rc)"; return 0; }
   full=$(awk -F'\t' '$2 == "full" { print $3; exit }' <<<"$rows")
-  [ -n "$full" ] && { echo "lane=serial reason=$full"; return 0; }
+  if [ -n "$full" ]; then
+    nrows=$(_qp_infra_narrow "$changed" "$root" "$map" "$full") || { echo "lane=serial reason=$full"; return 0; }
+    rows=$nrows
+  fi
   suites=$(awk -F'\t' '$2 != "always" && $1 != "" { print $1 }' <<<"$rows" | LC_ALL=C sort -u)
   echo 'lane=scoped'
   printf '%s\n' "${suites:-_inert}"

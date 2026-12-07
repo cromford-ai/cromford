@@ -25,7 +25,7 @@
 # `state epoch cid draft run left checks`; `-` is "none":
 #   dqw_payload_record <file> <slug> <n>
 #       pr_record_mergify. epoch = .at; draft, run, left, checks only for a
-#       dequeued state (left only as 40 hex, as the GitHub parse takes it).
+#       dequeued state (left only as 7..40 hex, as the GitHub parse takes it).
 #       Misses: the reader's word (unreadable, unknown, none); malformed
 #       (no string state, an unparsable at or a bad comment id); field:run_id
 #       (a dequeued payload of a row written before BH-9938, which has no
@@ -148,7 +148,7 @@ dqw_payload_record() {
     else [.state, (.updated_at | fromdateiso8601 | tostring), (.comment_id | tostring),
           (.draft_pr // "-" | tostring),
           (.run_id // "-" | tostring),
-          (.left_sha // "" | if test("^[0-9a-f]{40}$") then . else "-" end),
+          (.left_sha // "" | if test("^[0-9a-f]{7,40}$") then . else "-" end),
           ((.failing_checks // []) | map(strings) | if length > 0 then join(",") else "-" end)] | @tsv
     end' "$tmp" 2>/dev/null) || line=malformed
   rm -f "$tmp"

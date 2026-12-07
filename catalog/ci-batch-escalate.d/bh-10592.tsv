@@ -1,0 +1,2 @@
+# BH-10592: the worker short-sha test reads the live Mergify dequeue fixture.
+tests/fixtures/mergify/bh-10592-live-dequeue.md	worker	worker/jobs/test/pr-record-mergify-short-sha.bh-10592.test.js reads tests/fixtures/mergify/bh-10592-live-dequeue.md (BH-10592)

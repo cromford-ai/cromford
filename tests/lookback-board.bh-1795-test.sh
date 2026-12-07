@@ -2,10 +2,14 @@
 # tests/lookback-board.bh-1795-test.sh — BH-1795.4: lookback_file_board, the
 # filer that puts an app-cause cluster on that project's product board.
 #
-# The lib is sourced into this shell against a scratch $HARNESS ($T/h): a
+# The lib is sourced into this shell from a scratch $HARNESS ($T/h) that holds
+# its closure (the tracker seam: trk-file.sh, tracker.sh, tracker/*.sh), the
+# real project-of.sh, fleet-conf.sh and internal-token-for.sh, and a jobs
+# client with no settings rows (so the tracker kind is fleet.conf column 4): a
 # fleet.conf with a board project (acme-os, /api/board) and a board-less one
 # (nob-os, -), env files, and a curl recorder on PATH that answers by URL from
-# tests/fixtures/lookback/board/. The job_ledger_* functions are file-backed
+# tests/fixtures/lookback/board/ (tickets.json is the board's ticket list the
+# seam searches before a create). The job_ledger_* functions are file-backed
 # recorders. D1 drives the real bin/lookback.sh end to end.
 #
 #   B1  no ledger row -> one create POST, fingerprint last line, one `filed` put, rc 0
@@ -42,10 +46,15 @@ H="$T/h"
 FP=a1b2c3d4e5f60718
 TOKEN="tok-SECRET-value-123"
 
+unset FLEET_CONF REGISTRY_SOURCE HARNESS_ENV_DIR _TRK_KIND_CACHE _TRK_SEARCH_MAX_CACHE TRK_DRY TRK_BOARD_TOKEN_STDIN 2>/dev/null || true
 # fresh — a new scratch harness and empty recorders for one case.
 fresh() {
   scratch_rm "$H"; rm -rf "$T"/calls.* "$T/bodies" "$T/ledger" "$T/out"
   mkdir -p "$H/bin/lib" "$H/logs" "$H/state" "$H/flags" "$H/env" "$H/locks" "$T/bodies" "$T/ledger" "$T/pbin"
+  ( cd "$DIR" && scratch_install_closure bin/lib/lookback-board.sh "$H" ) >/dev/null || bad "fresh: the closure of the lib"
+  cp "$DIR/bin/project-of.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/internal-token-for.sh" "$H/bin/"
+  printf 'setting_get() { return 2; }\n' > "$H/bin/jobs-client.sh"
+  _TRK_KIND_CACHE=""
   cat > "$H/fleet.conf" <<'CONF'
 # project repo prod board_prefix offset box ip
 acme-os  example-org/acme-os  https://os.acme.test  /api/board  2 box-a 10.0.0.1
@@ -82,6 +91,8 @@ printf '%s %s\n' "\$m" "\$url" >> "$T/calls.curl"
 [ -n "\$data" ] && cp "\$data" "$T/bodies/\$n.json"
 case "\$m \$url" in
   "GET "*/boards) cat "$FIX/boards.json" ;;
+  "GET "*/boards/*/tickets) cat "$FIX/tickets.json" ;;
+  "GET "*/tickets/t-901) cat "$FIX/create.json" ;;
   "GET "*/tickets/*) [ "\${STUB_GET_RC:-0}" = 0 ] || exit "\$STUB_GET_RC"; cat "\${STUB_GET_FILE:-$FIX/ticket-open.json}" ;;
   "POST "*/boards/*/tickets) [ "\${STUB_CREATE_RC:-0}" = 0 ] || exit "\$STUB_CREATE_RC"; cat "\${STUB_CREATE_FILE:-$FIX/create.json}" ;;
   "POST "*/tickets/*/comments) echo '{"ok":true}' ;;
@@ -110,7 +121,8 @@ lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
 count() { grep -c -- "$2" "$1" 2>/dev/null || true; }
 
 export HARNESS="$H"
-if ! . "$LIB"; then bad "the lib does not source"; fi
+fresh
+if ! . "$H/bin/lib/lookback-board.sh"; then bad "the lib does not source"; fi
 declare -F lookback_file_board >/dev/null || bad "lookback_file_board is not defined by $LIB"
 C=$(jq -c . "$FIX/cluster.json")
 file_it() { OUT=$(lookback_file_board "$1" "$H/state/lookback/$DATE"); RC=$?; }
@@ -119,7 +131,11 @@ file_it() { OUT=$(lookback_file_board "$1" "$H/state/lookback/$DATE"); RC=$?; }
 fresh; file_it "$C"
 eq "B1 rc" "$RC" 0
 eq "B1 one create POST" "$(count "$T/calls.curl" '^POST https://os.acme.test/api/board/boards/product-board/tickets$')" 1
-eq "B1 board discovery then create" "$(cut -d' ' -f1 "$T/calls.curl" 2>/dev/null | tr '\n' ,)" "GET,POST,"
+# TEST-CHANGE (BH-11512): the create goes through the seam: the board list and
+# its ticket list (the search) first, then the board list and the one create,
+# then the seam's read-back of the new ticket.
+eq "B1 search, then create, then read-back" "$(cut -d' ' -f1 "$T/calls.curl" 2>/dev/null | tr '\n' ,)" "GET,GET,GET,POST,GET,"
+eq "B1 the search read the board's ticket list" "$(sed -n 2p "$T/calls.curl")" "GET https://os.acme.test/api/board/boards/product-board/tickets"
 B=$(ls "$T/bodies"/*.json 2>/dev/null | head -1)
 DESC=$(jq -r '.description // empty' "$B" 2>/dev/null)
 eq "B1 title" "$(jq -r '.title' "$B" 2>/dev/null)" "Rebase keeps failing on acme"
@@ -162,7 +178,8 @@ has "B2b summary" "$OUT" "(0 new items)"
 fresh; seed_row '{"board":"acme-os","ticket_id":"t-500","item_ids":["alerts:1"],"project":"acme-os"}'
 STUB_GET_FILE="$FIX/ticket-done.json"; file_it "$C"
 eq "B2c rc" "$RC" 0
-eq "B2c created" "$(count "$T/calls.curl" '/boards/product-board/tickets$')" 1
+# TEST-CHANGE (BH-11512): the seam's search GETs the same path; the create is the POST.
+eq "B2c created" "$(count "$T/calls.curl" '^POST .*/boards/product-board/tickets$')" 1
 eq "B2c prior ticket kept" "$(grep '^put ' "$T/calls.ledger" | cut -d' ' -f5- | jq -r '[.ticket_id,.prior_ticket]|join(",")')" "t-901,t-500"
 eq "B2c re-create has its own idempotency key" "$(count "$T/calls.argv" "Idempotency-Key: lookback-$FP-t-500")" 1
 
@@ -242,6 +259,7 @@ fresh
 cp "$DIR/bin/lookback.sh" "$DIR/bin/alert-line.sh" "$DIR/bin/fleet-conf.sh" "$H/bin/"
 cp "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/lanes-registry.sh" "$DIR/bin/lib/env-path.sh" \
    "$DIR/bin/lib/lookback-common.sh" "$LIB" "$DIR/bin/lib/internal-token.sh" "$DIR/bin/lib/board-creds.sh" "$H/bin/lib/"
+# (fresh installed the lib's closure: the tracker seam, project-of, internal-token-for.)
 : > "$H/env/global.env"
 cat > "$H/bin/jobs-client.sh" <<SH
 job_lane_open()  { :; }

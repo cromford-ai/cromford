@@ -20,10 +20,13 @@
 //                  written before C1 has no updated_at key.
 //                  draft_pr, left_sha, failing_checks and run_id follow
 //                  dqw_parse_payload_md (bin/lib/dequeue-watch/attribute.sh),
-//                  the parser dequeue-watch acts on: the FIRST `on draft #`,
-//                  the first 40-hex `at` sha on a `Left the queue` line, the
-//                  first run link, and the names of the `❌ [` bullets under
-//                  `Failing checks:` up to the first blank line.
+//                  the parser dequeue-watch acts on: the FIRST `on draft #N`
+//                  or `draft [#N`, the last backtick token of 7..40 hex on
+//                  the first `Left the queue` line that has one (BH-10592:
+//                  the live form `08:39 · \`9f73d20\`` and the old
+//                  `at \`<40 hex>\``), the first run link, and the names of
+//                  the `❌ [` bullets under `Failing checks:` up to the first
+//                  blank line.
 //   head_commit    {sha, at}: the commit time of a pushed head (push deliveries,
 //                  HEAD_PUSH_SQL; or bin/lib/pr-record.sh after a GitHub read)
 //   files          {sha, paths}: the changed paths of head `sha`, sorted and
@@ -125,13 +128,18 @@ function bulletChecks(body) {
   return out;
 }
 
-// leftSha(body) — dqw_parse_payload_md's rule: the first 40-hex (lower case)
-// `at` sha on a line that names `Left the queue`.
+// leftSha(body) — dqw_parse_payload_md's rule (BH-10592): on the first line
+// that names `Left the queue` and has one, the LAST backtick token of 7..40
+// lower-case hex. The live form `Left the queue 08:39 · \`9f73d20\`` and the
+// old `at \`<40 hex>\`` both match; a check name in backticks does not.
 function leftSha(body) {
   for (const l of body.split("\n")) {
     if (!l.includes("Left the queue")) continue;
-    const m = /at `([0-9a-f]{40})`/.exec(l);
-    if (m) return m[1];
+    const f = l.split("`");
+    // Odd indexes are inside backticks; the last field is never closed.
+    for (let i = f.length - 2; i >= 1; i--) {
+      if (i % 2 === 1 && /^[0-9a-f]{7,40}$/.test(f[i])) return f[i];
+    }
   }
   return null;
 }
@@ -174,7 +182,7 @@ export function fieldValues(checksMax) {
 // draft, left sha, run id and failing checks follow dqw_parse_payload_md
 // (bin/lib/dequeue-watch/attribute.sh), the only reader of those fields, so
 // the record and the GitHub read give the same values: the first
-// "on draft #N", the first 40-hex "Left the queue … at `<sha>`", the first
+// "on draft #N" or "draft [#N", the left sha of leftSha (BH-10592), the first
 // run link, and the "❌ [`<name>`" bullets (bulletChecks).
 function mergifyValueOf(body, id, at, checksMax, updatedAt = null) {
   const m = PAYLOAD_RE.exec(body);
@@ -185,7 +193,7 @@ function mergifyValueOf(body, id, at, checksMax, updatedAt = null) {
   const reason = isObj(p.dequeue_reason) ? p.dequeue_reason : {};
   // BH-9938 C1: the same rules as dqw_parse_payload_md (see the field doc above).
   const checks = bulletChecks(body);
-  const draftM = /on draft #([0-9]+)/.exec(body);
+  const draftM = /(?:on draft #|draft \[#)([0-9]+)/.exec(body);
   const draft = draftM ? draftM[1] : null;
   const left = leftSha(body);
   // The FIRST run link, the one dqw_parse_payload_md (bin/lib/dequeue-watch/attribute.sh)

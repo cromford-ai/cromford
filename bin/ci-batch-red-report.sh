@@ -25,9 +25,11 @@
 #              the ci-batch-ledger lane) through bin/jobs-client.sh, at most
 #              CI_BATCH_RED_LEDGER_LIMIT rows (a truncated answer is unreadable):
 #                ci-batch-red-causes: repo=<r> days=<d> red=<n> minutes=<read|unreadable|not-configured> minutes_missing=<k>
-#                ci-batch-red-causes-inputs: ledger_red=<n|-> eject_files=<n> gate_files=<n> baseline_shas=<n> prime_red=<n>
+#                ci-batch-red-causes-inputs: ledger_red=<n|-> eject_files=<n> gate_files=<n> baseline_shas=<n> prime_red=<n> fastlint_lines=<n> wrappers=<n>
 #                run_id created culprit cause suites minutes   (TSV, oldest first)
 #                cause batches runner_minutes                  (TSV, all 7 causes)
+#                root batches wrapped                          (TSV, only with a row)
+#                pq_run_id pr row fast_lint head gate          (TSV, only with a row)
 #              minutes_missing counts red batches with no billed_min row, so a
 #              partial sum is never read as complete. rc 0 on every path.
 #              Line 2 (BH-11255, cbr_inputs) counts the inputs the rule read;
@@ -36,6 +38,17 @@
 #              The seeded-random cause reads the known random-dependent tests
 #              in catalog/ci-batch-red-random.d/*.tsv (next to this script,
 #              else $HARNESS/catalog); a bad row is one stderr line.
+#              BH-11517: a suite that fails only because it runs another
+#              suite red in the same batch (a wrapper row of
+#              catalog/ci-batch-red-wrappers.d/*.tsv) is grouped under that
+#              root; the cause reads the roots (so does the tick's causes=).
+#              `root batches wrapped` lists each root that wrapped a failing
+#              suite. `pq_run_id ...` gives, per red batch, member PR and
+#              catalog/prequeue-fast-lints.tsv row whose suite is a root, the
+#              conductor's PREQUEUE_FAST_LINT result for that PR before the
+#              batch (`not run` with no line) and whether the PR's pre-queue
+#              gate ran the root. fastlint_lines= and wrappers= count those
+#              inputs. Details: cbr_roots, cbr_prequeue in the lib.
 #
 # PER TICK, each step a stop when it fails, rc 0 on every path:
 #   1. bin/lib/gh-budget.sh says the bucket is low: one log line, no gh call,
@@ -276,6 +289,16 @@ if [ -z "${CBR_RANDOM_DIR:-}" ]; then
   CBR_RANDOM_DIR="$BIN/../catalog/ci-batch-red-random.d"
   [ -d "$CBR_RANDOM_DIR" ] || CBR_RANDOM_DIR="$H/catalog/ci-batch-red-random.d"
 fi
+# The wrapper suites (BH-11517, the root grouping) and the pre-queue fast-lint
+# catalog (the pq section): the same lookup, a caller's value wins.
+if [ -z "${CBR_WRAPPER_DIR:-}" ]; then
+  CBR_WRAPPER_DIR="$BIN/../catalog/ci-batch-red-wrappers.d"
+  [ -d "$CBR_WRAPPER_DIR" ] || CBR_WRAPPER_DIR="$H/catalog/ci-batch-red-wrappers.d"
+fi
+if [ -z "${CBR_FASTLINT_CATALOG:-}" ]; then
+  CBR_FASTLINT_CATALOG="$BIN/../catalog/prequeue-fast-lints.tsv"
+  [ -f "$CBR_FASTLINT_CATALOG" ] || CBR_FASTLINT_CATALOG="$H/catalog/prequeue-fast-lints.tsv"
+fi
 SHARD='Tests, traced (shard'
 FANIN='Pure-logic gate fixtures|Tests cannot touch a real harness'
 
@@ -343,6 +366,14 @@ if [ -n "$CAUSES" ]; then
       print "cause\tbatches\trunner_minutes"
       k = split(order, o, " "); for (i = 1; i <= k; i++) printf "%s\t%d\t%d\n", o[i], B[o[i]], S[o[i]]
     }' "$CT/min.tsv" "$CT/rows"
+  # BH-11517: the roots that wrapped a failing suite, then the pre-queue
+  # result of each fast-lint root. Each section prints only with a row.
+  if command -v cbr_roots >/dev/null 2>&1 && cbr_roots "$STATE/runs" "$CUT" > "$CT/roots" && [ -s "$CT/roots" ]; then
+    printf 'root\tbatches\twrapped\n'; cat "$CT/roots"
+  fi
+  if command -v cbr_prequeue >/dev/null 2>&1 && cbr_prequeue "$STATE/runs" "$CUT" > "$CT/pq" && [ -s "$CT/pq" ]; then
+    printf 'pq_run_id\tpr\trow\tfast_lint\thead\tgate\n'; cat "$CT/pq"
+  fi
   exit 0
 fi
 

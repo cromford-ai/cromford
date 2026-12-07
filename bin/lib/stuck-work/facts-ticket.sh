@@ -8,9 +8,12 @@
 #   rc 0 = every line is complete, rc 3 = incomplete (the lines printed are
 #   partial and the caller must not treat the set as whole; a failed list read
 #   is rc 3 with nothing printed, as in facts-pr.sh), rc 1 = not wired (a bad
-#   <repo>, or gh_rest / jq / seen.sh / hold.sh not loadable).
+#   <repo>, or gh_rest / jq / seen.sh / hold.sh or the GitHub adapter not
+#   loadable).
 #
-# What it reads, all GitHub REST through gh_rest (bin/lib/gh-rest.sh):
+# What it reads, all GitHub REST through the GitHub adapter of the tracker
+# contract (bin/lib/tracker/github-issues.sh, BH-11526), which calls gh_rest
+# (bin/lib/gh-rest.sh) with the same request paths as before:
 #   - repos/<repo>/issues?labels=ai-build&state=open, oldest first, 100 a page,
 #     entries carrying `pull_request` dropped. Page 1 unreadable is rc 3 with
 #     nothing printed; a later page unreadable, or STUCK_WORK_MAX_ITEMS (default
@@ -56,6 +59,7 @@ swf_ticket_facts() {
   if [ "$(type -t hold_classify)" != function ]; then . "$here/../hold.sh" || return 1; fi
   # _swf_state_dir / _swf_now / _swf_put / _swf_count live in facts-pr.sh.
   if [ "$(type -t _swf_state_dir)" != function ]; then . "$here/facts-pr.sh" || return 1; fi
+  if [ "$(type -t trk_gh_issue_page_oldest)" != function ]; then . "$here/../tracker/github-issues.sh" || return 1; fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/swf-ticket.XXXXXX") || return 1
   _swf_ticket_run "$repo" "$items" "$tmp"; rc=$?
   rm -rf "$tmp"
@@ -71,7 +75,7 @@ _swf_ticket_run() {
   # The list, page by page, until a short page, a failed page or the cap.
   : > "$tmp/list"
   while :; do
-    if ! gh_rest GET "repos/$repo/issues?labels=ai-build&state=open&sort=created&direction=asc&per_page=100&page=$p" > "$tmp/page" \
+    if ! TRK_SLUG="$repo" trk_gh_issue_page_oldest "$p" > "$tmp/page" \
        || ! jq -e 'type=="array"' "$tmp/page" >/dev/null 2>&1; then
       [ "$p" = 1 ] && return 3
       rc=3; break
@@ -112,9 +116,9 @@ _swf_ticket_run() {
       for b in ${blockers//,/ }; do
         st=$(printf '%s' "$cache" | sed -n "s/.* $b=\([a-z?]*\) .*/\1/p")
         if [ -z "$st" ]; then
-          # `> file`, never `$(gh_rest …)`: GH_REST_STATUS must survive (gh-rest-no-subshell-lint).
+          # `> file`, never `$(…)`: GH_REST_STATUS must survive (gh-rest-no-subshell-lint).
           st=""
-          gh_rest GET "repos/$repo/issues/$b" > "$tmp/blk" 2>/dev/null \
+          TRK_SLUG="$repo" trk_gh_issue_raw "$b" > "$tmp/blk" 2>/dev/null \
             && st=$(jq -r '.state // empty' "$tmp/blk" 2>/dev/null)
           case "$st" in open|closed) ;; *) st='?' ;; esac
           cache="$cache$b=$st "
@@ -156,14 +160,19 @@ _swf_ticket_run() {
   return "$rc"
 }
 
-# _swf_pages <repo> <num> <query> <tmp> — comments?<query>per_page=100, page by
-#   page (at most 10), as one array in <tmp>/pages. rc 1 = a page unreadable or
-#   the thread longer than 10 pages.
+# _swf_pages <repo> <num> <since|""> <tmp> — the comments, page by page (at
+#   most 10), as one array in <tmp>/pages, through the GitHub adapter: an empty
+#   <since> reads comments?per_page=100 (trk_gh_comments_page), else
+#   comments?since=<since>&per_page=100 (trk_gh_comments_since_page). rc 1 = a
+#   page unreadable or the thread longer than 10 pages.
 _swf_pages() {
-  local c=1 cp
+  local c=1 cp rc
   : > "$4/c"
   while [ "$c" -le 10 ]; do
-    gh_rest GET "repos/$1/issues/$2/comments?$3per_page=100&page=$c" > "$4/cp" \
+    rc=0
+    if [ -z "$3" ]; then TRK_SLUG="$1" trk_gh_comments_page "$2" "$c" > "$4/cp" || rc=$?
+    else TRK_SLUG="$1" trk_gh_comments_since_page "$2" "$3" "$c" > "$4/cp" || rc=$?; fi
+    [ "$rc" = 0 ] \
       && jq -e 'type=="array"' "$4/cp" >/dev/null 2>&1 || return 1
     cat "$4/cp" >> "$4/c"
     cp=$(jq 'length' "$4/cp")
@@ -192,7 +201,7 @@ _swf_thread() {
         cp "$f.json" "$out"; return
       fi
       _swf_count THREAD-SINCE "$num"
-      _swf_pages "$repo" "$num" "since=$since&" "$tmp" || return 1
+      _swf_pages "$repo" "$num" "$since" "$tmp" || return 1
       # Merged by id, so a fresh comment with no numeric id goes to a full read.
       if jq -e 'all(.[]; (.id | type) == "number")' "$tmp/pages" >/dev/null 2>&1; then
         jq -s '(.[0] + .[1]) | group_by(.id) | map(max_by(.updated_at)) | sort_by(.created_at, .id)' "$f.json" "$tmp/pages" > "$out" 2>/dev/null || return 1

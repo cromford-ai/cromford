@@ -53,7 +53,7 @@ bin/lib/ci-test-value.sh	2
 bin/lib/console-preview.sh	1
 bin/lib/console-qa-gate.sh	1
 bin/lib/data-lane-pending.sh	1
-bin/lib/dequeue-watch/gather.sh	6
+bin/lib/dequeue-watch/gather.sh	4
 bin/lib/e2e-main-baseline.sh	1
 bin/lib/fc-issues.sh	1
 bin/lib/gate-self-comments.sh	1
@@ -163,7 +163,6 @@ bin/lib/stack-wait.sh	1
 bin/lib/stale-parent.sh	2
 bin/lib/stall-alerts.sh	3
 bin/lib/stuck-work/facts-pr.sh	1
-bin/lib/stuck-work/facts-ticket.sh	3
 bin/lib/sweep-reads.sh	2
 bin/lib/ticket-ownership.sh	3
 bin/lib/tracker/github-issues.sh	6
@@ -178,7 +177,7 @@ bin/lib/unblock/collectors/review.sh	1
 bin/lib/unblock/override.sh	2
 bin/lib/unblock/ticket-pr.sh	2
 bin/lib/untrusted-input.sh	2
-bin/lib/utilization/section-tickets.sh	2
+bin/lib/utilization/section-tickets.sh	1
 bin/lib/verdict-status.sh	1
 bin/lib/wake-conductor-keys.sh	1
 bin/lib/wake-prequeue-keys.sh	1

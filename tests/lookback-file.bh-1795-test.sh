@@ -5,7 +5,10 @@
 #
 # DRIVEN, NOT GREPPED: every case runs the real bin/lookback.sh through
 # `env -i … bash bin/lookback.sh` against a scratch $HARNESS ($T/h) rebuilt per
-# case, with the real bin/lib/lookback-file.sh, gh-rest.sh and gh-rest-list.sh.
+# case, with the real bin/lib/lookback-file.sh and its closure: gh-rest.sh,
+# gh-rest-list.sh and the tracker seam it files through (trk-file.sh,
+# tracker.sh, tracker/*.sh; BH-11512). The repo is outside the scratch fleet, so the seam
+# takes GitHub Issues: search/issues, then one POST repos/<r>/issues.
 # Today's clusters.json is pre-seeded from a fixture, so the driver reuses it and
 # no model is called. The recorders:
 #   gh           on PATH; logs `<METHOD> <path>` to calls.gh, keeps a copy of
@@ -27,11 +30,12 @@
 #   F6  create answers 422 -> no ledger PUT, not counted
 #   F7  a row pointing at open #41 -> one comment with only the new id
 #   F8  a row pointing at closed #40 -> a new issue, detail keeps prior_issue
-#   F9  the open list answers 500 -> nothing posted, failed rc=1
+#   F9  the search answers 500 -> nothing posted, failed rc=1
 #   F10 the row already lists every item -> no comment, not filed
 #   F11 the state read of the row's issue answers 500 -> nothing posted
 #   F12 a 2xx that is not a 201 with a number -> not counted, no row
-#   F13 an open list that fills the 1000-row cap -> nothing posted
+#   F13 a search that fills a trk_search.max_rows page (50) with no match ->
+#       nothing posted
 #   B1  a cluster with no fingerprint -> rc 4, no REST call
 #   M1  mutation: the lib without its create call turns F1's count red
 #   Z1  no `claude-` string in the lib
@@ -71,6 +75,9 @@ fresh() {
   cp "$DIR/bin/lib/lookback-common.sh" "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-list.sh" \
      "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/lanes-registry.sh" "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/deployment.sh" "$H/bin/lib/"
   if [ -n "${1:-}" ]; then cp "$1" "$H/bin/lib/lookback-file.sh"; elif [ -r "$LIB" ]; then cp "$LIB" "$H/bin/lib/"; fi
+  # BH-11512: the rest of the filer's closure (the tracker seam); a file already
+  # in place (the mutant above) is kept.
+  ( cd "$DIR" && scratch_install_closure bin/lib/lookback-file.sh "$H" ) >/dev/null || bad "fresh: the closure of lookback-file.sh"
   cp "$REG" "$H/catalog/lanes.json"
   cat > "$H/bin/jobs-client.sh" <<SH
 job_lane_open()  { :; }
@@ -100,6 +107,8 @@ mkdir -p "\$(dirname "\$out")"; cp "$FX/bundle.json" "\$out"
 SH
   # The gh stub. STUB_CREATE_STATUS / STUB_CREATE_BODY, STUB_STATE_STATUS /
   # STUB_STATE, STUB_LIST_STATUS / STUB_LIST (a file) choose the answers.
+  # STUB_LIST is the issue set: search/issues answers it as {total_count, items}
+  # and repos/<r>/issues/<n> answers its issue <n> (else {number, state, html_url}).
   cat > "$T/sb/gh" <<SH
 #!/bin/bash
 m=GET p="" n=\$(ls "$T" | grep -c '^payload\.')
@@ -123,11 +132,20 @@ case "\$m \$p" in
     else printf '{"number":%s,"html_url":"https://github.com/$REPO/issues/%s"}\n' "\$num" "\$num"; fi ;;
   "POST repos/$REPO/issues/"*/comments)
     printf 'HTTP/2 201\n\n{"id":9}\n' ;;
-  "GET repos/$REPO/issues")
-    printf 'HTTP/2 %s\n\n' "\${STUB_LIST_STATUS:-200}"; cat "\${STUB_LIST:-/dev/null}" 2>/dev/null || true
-    [ -n "\${STUB_LIST:-}" ] || printf '[]\n' ;;
+  "POST repos/$REPO/issues/"*/labels)
+    printf 'HTTP/2 200\n\n[]\n' ;;
+  "GET search/issues")
+    printf 'HTTP/2 %s\n\n' "\${STUB_LIST_STATUS:-200}"
+    if [ -n "\${STUB_LIST:-}" ]; then jq -c '{total_count: length, items: .}' "\$STUB_LIST"
+    else printf '{"total_count":0,"items":[]}\n'; fi ;;
+  "GET repos/$REPO/issues/"*/comments)
+    printf 'HTTP/2 200\n\n[]\n' ;;
   "GET repos/$REPO/issues/"*)
-    printf 'HTTP/2 %s\n\n{"state":"%s"}\n' "\${STUB_STATE_STATUS:-200}" "\${STUB_STATE:-open}" ;;
+    num=\${p##*/}; hit=""
+    [ -n "\${STUB_LIST:-}" ] && hit=\$(jq -c --argjson n "\$num" 'first(.[] | select(.number == \$n)) // empty' "\$STUB_LIST")
+    printf 'HTTP/2 %s\n\n' "\${STUB_STATE_STATUS:-200}"
+    if [ -n "\$hit" ]; then printf '%s\n' "\$hit"
+    else printf '{"number":%s,"state":"%s","html_url":"https://github.com/$REPO/issues/%s"}\n' "\$num" "\${STUB_STATE:-open}" "\$num"; fi ;;
   *) printf 'HTTP/2 500\n\n{}\n' ;;
 esac
 SH
@@ -147,11 +165,14 @@ puts()     { if [ -f "$T/calls.put" ]; then wc -l < "$T/calls.put" | tr -d ' '; 
 alert()    { cat "$T/calls.lane-alert" 2>/dev/null; }
 # payload_of <n> — the n-th recorded payload (1-based).
 payload_of() { cat "$T/payload.$1" 2>/dev/null; }
-# a list fixture, one issue per argument, each `<number>|<pr:0|1>|<body>`
+# The cluster title as the filer posts it (em dashes to hyphens): the search
+# matches an issue whose title holds it.
+CT=$(jq -r '.[0].title' "$FX/clusters-one.json" | sed 's/—/-/g')
+# a list fixture, one OPEN issue titled $CT per argument, each `<number>|<pr:0|1>|<body>`
 list() {
   local a; for a in "$@"; do
     IFS='|' read -r n pr b <<<"$a"
-    jq -nc --argjson n "$n" --arg b "$b" --arg pr "$pr" '{number:$n,body:$b} + (if $pr=="1" then {pull_request:{url:"x"}} else {} end)'
+    jq -nc --argjson n "$n" --arg b "$b" --arg pr "$pr" --arg t "$CT" '{number:$n,title:$t,state:"open",body:$b} + (if $pr=="1" then {pull_request:{url:"x"}} else {} end)'
   done | jq -s . > "$T/list.json"
 }
 
@@ -258,7 +279,9 @@ eq "F6 the create was tried" "$(creates)" 1
 eq "F6 no ledger PUT" "$(puts)" 0
 AL=$(alert)
 has "F6 failed" "$AL" "failed rc=1"
-has "F6 the status is named" "$AL" "create failed HTTP 422"
+# TEST-CHANGE (BH-11512): the create runs inside the seam, so the line names
+# the seam's answer (rc 1 for a 4xx), not GitHub's status.
+has "F6 the seam's answer is named" "$AL" "file failed: trk-file: $REPO create failed (rc 1)"
 has "F6 not counted" "$AL" "0 filed"
 
 # --- F7 a row pointing at an open issue ----------------------------------------------------------
@@ -266,7 +289,7 @@ fresh; seed clusters-one.json
 drive STUB_LEDGER_RC=0 STUB_STATE=open \
   STUB_LEDGER_ROW='{"status":"followed_up_recurred","detail":"{\"repo\":\"example-org/cromford\",\"issue\":41,\"item_ids\":[\"i0\"],\"filed_at\":\"2026-08-01T00:00:00Z\"}"}'
 eq "F7 no create" "$(creates)" 0
-eq "F7 no list read (the row answered)" "$(count "$T/calls.gh" "^GET repos/$REPO/issues\$")" 0
+eq "F7 no search (the row answered)" "$(count "$T/calls.gh" "^GET search/issues\$")" 0
 eq "F7 one comment" "$(comments)" 1
 has "F7 on #41" "$(cat "$T/calls.gh")" "POST repos/$REPO/issues/41/comments"
 C=$(payload_of 1 | jq -r '.body')
@@ -298,14 +321,15 @@ drive STUB_LEDGER_RC=0 STUB_STATE_STATUS=404 \
 eq "F8b a 404 falls through to create" "$(creates)" 1
 eq "F8b prior_issue" "$(jq -r '.detail.prior_issue' "$T/calls.put" 2>/dev/null)" 40
 
-# --- F9 the open list cannot be read ---------------------------------------------------------------
+# --- F9 the search cannot be read --------------------------------------------------------------------
 fresh; seed clusters-one.json; drive STUB_LIST_STATUS=500
 eq "F9 no create" "$(creates)" 0
 eq "F9 no comment" "$(comments)" 0
 eq "F9 no ledger PUT" "$(puts)" 0
 AL=$(alert)
 has "F9 failed" "$AL" "failed rc=1"
-has "F9 named" "$AL" "open issue list unverifiable"
+# TEST-CHANGE (BH-11512): the dedupe read is the seam's search now.
+has "F9 named" "$AL" "file failed: trk-file: $REPO search"
 
 # --- F10 every item already listed ----------------------------------------------------------------
 fresh; seed clusters-one.json
@@ -330,15 +354,18 @@ eq "F12a a 200 writes no row" "$(puts)" 0
 has "F12a not counted" "$(alert)" "0 filed"
 fresh; seed clusters-one.json; drive STUB_CREATE_BODY='{"html_url":"x"}'
 eq "F12b a 201 with no number writes no row" "$(puts)" 0
-has "F12b not counted" "$(alert)" "create failed HTTP 201"
+# TEST-CHANGE (BH-11512): the adapter's own line names the 201 with no number.
+has "F12b not counted" "$(alert)" "create answered HTTP 201 with no issue number"
 
-# --- F13 an open list at the helper's 1000-row cap proves nothing absent -----------------------------------
+# --- F13 a search page at trk_search.max_rows (50) proves nothing absent ---------------------------------
+# TEST-CHANGE (BH-11512): the cap is the seam's search page, not the open list's
+# 1000 rows. 50 closed issues with the title fill the page and none matches.
 fresh; seed clusters-one.json
-jq -nc '[range(1;1001) | {number: ., body: "unrelated"}]' > "$T/list.json"
+jq -nc --arg t "$CT" '[range(1;51) | {number: ., title: $t, state: "closed", body: "unrelated"}]' > "$T/list.json"
 drive STUB_LIST="$T/list.json"
 eq "F13 no create" "$(creates)" 0
 eq "F13 no comment" "$(comments)" 0
-has "F13 named" "$(alert)" "open issue list truncated"
+has "F13 named" "$(alert)" "search full at 50 rows"
 
 # --- B1 a bad cluster ---------------------------------------------------------------------------------
 fresh
@@ -353,8 +380,9 @@ B1RC=$(HARNESS="$H" bash -c '. "$1/bin/lib/lookback-common.sh"; . "$1/bin/lib/lo
 eq "B1 rc 4" "$B1RC" 4
 
 # --- M1 mutation: the create call removed -----------------------------------------------------------------
+# TEST-CHANGE (BH-11512): the create call is the seam's trk_file_once line now.
 if [ -r "$LIB" ]; then
-  grep -v 'gh_rest POST "repos/' "$LIB" > "$T/mutant.sh"
+  grep -v 'trk_file_once "$repo"' "$LIB" > "$T/mutant.sh"
   [ "$(wc -l < "$T/mutant.sh")" -lt "$(wc -l < "$LIB")" ] && ok || bad "M1 the mutation removed nothing"
   fresh "$T/mutant.sh"; seed clusters-one.json; drive
   [ "$(creates)" != 1 ] && ok || bad "M1 F1's create count stayed 1 with the create call deleted"

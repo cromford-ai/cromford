@@ -255,7 +255,9 @@ jq -c '.mergify_queue.at = "yesterday"' "$F/records/411.json" > "$F/records/x" &
 seam dqw_payload_record "$T/s.rec" "$SLUG" 411;  eq "S4 a bad at" "$(src):$(out)" "1:malformed"
 rec 411 dequeued
 jq -c '.mergify_queue.left_sha = "b49a1b8"' "$F/records/411.json" > "$F/records/x" && mv "$F/records/x" "$F/records/411.json"
-seam dqw_payload_record "$T/s.rec" "$SLUG" 411;  eq "S4 a short left sha is -, as the GitHub parse" "$(src):$(cut -f6 "$T/s.rec")" "0:-"
+# TEST-CHANGE: BH-10592 — the GitHub parse now takes a 7..40 hex left sha (the
+# live Mergify form `Left the queue 08:39 · \`9f73d20\``), so the record serves it too.
+seam dqw_payload_record "$T/s.rec" "$SLUG" 411;  eq "S4 a short left sha is served, as the GitHub parse" "$(src):$(cut -f6 "$T/s.rec")" "0:b49a1b8"
 touch "$F/records/FAIL"
 seam dqw_payload_record "$T/s.rec" "$SLUG" 411;  eq "S4 worker fail" "$(src):$(out)" "1:unreadable"
 rm -f "$F/records/FAIL"

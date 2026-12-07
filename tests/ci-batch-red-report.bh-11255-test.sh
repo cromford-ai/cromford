@@ -351,11 +351,11 @@ printf 'aaa\ttests/a-test.sh\tred\nbbb\ttests/b-test.sh\tgreen\n' > "$HH/state/s
 led 3001 failure 1000; led 3002 failure 900; led 3003 success 800; led 3004 failure 700 feature/x
 F tests/a-test.sh | recw 2201 "$C0" -
 drive -- --causes
-[ "$(sed -n 2p "$T/out.txt")" = "ci-batch-red-causes-inputs: ledger_red=2 eject_files=2 gate_files=1 baseline_shas=0 prime_red=1" ] && ok \
+[ "$(sed -n 2p "$T/out.txt")" = "ci-batch-red-causes-inputs: ledger_red=2 eject_files=2 gate_files=1 baseline_shas=0 prime_red=1 fastlint_lines=0 wrappers=0" ] && ok \
   || bad "I1: the inputs line: '$(sed -n 2p "$T/out.txt")'"
 reset
 drive JOBS_URL= -- --causes
-[ "$RC" = 0 ] && [ "$(sed -n 2p "$T/out.txt")" = "ci-batch-red-causes-inputs: ledger_red=- eject_files=0 gate_files=0 baseline_shas=0 prime_red=0" ] && ok \
+[ "$RC" = 0 ] && [ "$(sed -n 2p "$T/out.txt")" = "ci-batch-red-causes-inputs: ledger_red=- eject_files=0 gate_files=0 baseline_shas=0 prime_red=0 fastlint_lines=0 wrappers=0" ] && ok \
   || bad "I2: an empty harness: '$(sed -n 2p "$T/out.txt")'"
 reset; F tests/a-test.sh | recw 2101 "$C0" 100
 snap() { (cd "$HH" && find state logs -print0 2>/dev/null | LC_ALL=C sort -z | xargs -0 -r stat -c '%n %s %Y'; \

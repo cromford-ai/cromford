@@ -19,9 +19,21 @@
 # Every GitHub write is claim (started) -> write -> close done|failed, with
 # afq_claim's key. Done only on a 201/200 with the expected field. Observe mode
 # writes the would_* row and nothing else.
+# The filing (afi_file) goes through the filer seam, trk_file_once
+# (bin/lib/trk-file.sh): it searches the tracker first and creates once. The
+# lifecycle reads and writes (the state=all label list with state_reason and
+# closed_at, the timeline, the comment, the reopen PATCH) have no contract verb
+# that carries those fields, so they stay direct, and this file stays on the
+# tracker-direct-calls ratchet allowlist.
 # Globals the caller sets: AFI_REPO, AFI_MODE, AFI_LBL, AFI_OPEN (the lists
 # afi_issue_lists wrote), and everything common.sh reads.
 # gh-rest: no-graphql
+
+# The filer seam: beside this lib dir first, then the root's copy. Sourcing it
+# twice is inert, and it writes nothing at source time.
+# shellcheck source=bin/lib/trk-file.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../trk-file.sh" 2>/dev/null \
+  || { [ -n "${HARNESS:-${H:-}}" ] && . "${HARNESS:-${H:-}}/bin/lib/trk-file.sh" 2>/dev/null; } || true
 
 AFI_LBL_PAGES=5; AFI_OPEN_PAGES=10; AFI_TIMELINE_MAX=30; AFI_N_TIMELINE=0
 
@@ -120,9 +132,12 @@ afi_post_comment() {
   [ "$rc" = 0 ] && [ "$AFI_ST" = 201 ] && [ -n "$AFI_URL" ]
 }
 
-# afi_file <fp> <occ-array> — ONE issue for a recurring cause with no filing.
+# afi_file <fp> <occ-array> — ONE issue for a recurring cause with no filing,
+#   through trk_file_once: a search for `Archie: <cause> recurred`, each open
+#   title match read for the fp marker, else one create with the labels
+#   ai-build and $AFI_LABEL. A match closes done "already filed".
 afi_file() {
-  local fp="$1" occ="$2" c cnt key why ev url bf f rc st title pb hit n
+  local fp="$1" occ="$2" c cnt key why ev url bf tf of ef rc title pb hit n act err lm
   c=$(jq -r '.[0].c' <<<"$occ"); cnt=$(jq length <<<"$occ"); pb=$(jq -r '.[-1].pb' <<<"$occ")
   hit=$(afi_open_hit "$fp")
   if [ "$AFI_MODE" = on ] && [ -z "$hit" ] && ! afi_cap_ok ticket; then AFI_N_CAPPED=$((AFI_N_CAPPED + 1)); return 0; fi
@@ -151,20 +166,36 @@ afi_file() {
     printf 'Archie does not write the fix. He tracks this issue to its merged PR and checks the cause stopped.\n\n'
     afi_marker "$fp"; printf '\n'
   } > "$bf"
-  f=$(mktemp "${TMPDIR:-/tmp}/afi-issue.XXXXXX") || { rm -f "$bf"; afi_close failed "mktemp failed" "$ev"; return 0; }
-  rc=0; gh_rest POST "repos/$AFI_REPO/issues" -f "title=$title" -F "body=@$bf" \
-    -f "labels[]=ai-build" -f "labels[]=$AFI_LABEL" > "$f" 2>/dev/null || rc=$?
-  st=${GH_REST_STATUS:-000}
-  url=$(jq -r '.html_url // empty' "$f" 2>/dev/null)
-  n=$(jq -r '.number // empty' "$f" 2>/dev/null)
-  rm -f "$f" "$bf"
-  if [ "$rc" = 0 ] && [ "$st" = 201 ] && [ -n "$url" ]; then
+  tf=$(mktemp "${TMPDIR:-/tmp}/afi-title.XXXXXX") || { rm -f "$bf"; afi_close failed "mktemp failed" "$ev"; return 0; }
+  of=$(mktemp "${TMPDIR:-/tmp}/afi-file.XXXXXX") || { rm -f "$bf" "$tf"; afi_close failed "mktemp failed" "$ev"; return 0; }
+  ef=$(mktemp "${TMPDIR:-/tmp}/afi-file.XXXXXX") || { rm -f "$bf" "$tf" "$of"; afi_close failed "mktemp failed" "$ev"; return 0; }
+  printf '%s\n' "$title" > "$tf"
+  rc=0
+  if command -v trk_file_once >/dev/null 2>&1; then
+    # In this shell, never in a $( ): the seam's rc is the answer.
+    trk_file_once "$AFI_REPO" "Archie: ${c:0:120} recurred" "$tf" "$bf" --marker "$(afi_marker "$fp")" \
+      --label ai-build --label "$AFI_LABEL" > "$of" 2> "$ef" || rc=$?
+  else
+    printf 'trk-file: bin/lib/trk-file.sh is not loaded; nothing filed\n' > "$ef"; rc=1
+  fi
+  act=$(jq -r '.action // empty' "$of" 2>/dev/null)
+  url=$(jq -r '.url // .key // empty' "$of" 2>/dev/null)
+  n=$(jq -r '.id // empty' "$of" 2>/dev/null)
+  lm=$(jq -r '(.labelsMissing // []) | join(", ")' "$of" 2>/dev/null)
+  err=$(grep -m1 '^trk-file:' "$ef" 2>/dev/null)
+  rm -f "$bf" "$tf" "$of" "$ef"
+  if [ "$rc" = 0 ] && [ -n "$url" ] && [ "$act" = existing ]; then
+    afi_close done "already filed: $url" "$(jq -c --arg u "$url" '. + {issue_url: $u, existing: true}' <<<"$ev")"
+    AFI_N_SKIPPED=$((AFI_N_SKIPPED + 1)); afi_log "$fp: already filed: $url"
+  elif [ "$rc" = 0 ] && [ -n "$url" ] && [ "$act" = created ]; then
     afi_close done "filed $url" "$(jq -c --arg u "$url" --arg n "$n" '. + {issue_url: $u, issue: ($n | tonumber? // null)}' <<<"$ev")"
     AFI_N_FILED=$((AFI_N_FILED + 1)); AFI_W_USED=$((AFI_W_USED + 1)); AFI_T_USED=$((AFI_T_USED + 1))
     afi_log "$fp: filed $url ($c, $cnt in $AFI_WINDOW_D days)"
+    [ -n "$lm" ] && afi_log "$fp: $url is filed without the label(s) $lm"
   else
-    afi_close failed "filing the issue on $AFI_REPO answered HTTP $st (rc=$rc)" "$ev"
-    afi_log "$fp: filing answered HTTP $st (rc=$rc); retried on a later UTC day"
+    [ "$rc" = 0 ] && { rc=1; err="trk-file: the filer answered no ticket"; }
+    afi_close failed "filing the issue on $AFI_REPO failed (rc $rc): ${err:0:300}" "$ev"
+    afi_log "$fp: filing failed (rc $rc); retried on a later UTC day"
   fi
 }
 

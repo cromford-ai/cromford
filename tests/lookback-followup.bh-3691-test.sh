@@ -58,7 +58,9 @@ job_ledger_put()  {
   printf '%s\n' "$4" > "$T/calls.putdetail"
 }
 _rec_comment() { cp "$3" "$T/comments/c.txt"; printf 'comment %s %s\n' "$1" "$2" >> "$T/calls.seq"; return 0; }
-gh_rest_comment()        { _rec_comment "$1" "$2" "$3"; }
+# TEST-CHANGE (BH-11512): a harness row's comment goes through the tracker
+# contract (lookback_issue_comment), not gh_rest_comment; same recorded fields.
+lookback_issue_comment() { _rec_comment "$1" "$2" "$3"; }
 lookback_board_comment() { _rec_comment "$1" "$2" "$3"; }
 gh_rest() {
   printf '%s %s\n' "$1" "$2" >> "$T/calls.gh"

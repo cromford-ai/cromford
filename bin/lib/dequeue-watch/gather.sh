@@ -22,7 +22,8 @@
 #     rerun_green main_red verdict head_ref run_id run_url draft checks dir.
 #     <dir>/parsed is the dqw_parse_log output and <dir>/fail the FAIL lines.
 #     rc 1 = skip this PR, with one log line saying why. Whenever the newest
-#     payload says dequeued on the PR's current head, DQW_G_WATCH is set to
+#     payload says dequeued on the PR's current head (its left sha, 7..40
+#     hex, is a prefix of the head, BH-10592), DQW_G_WATCH is set to
 #     "<head> <age_s>" so the lane runs the watchdog whatever the skip was.
 #     Ownership is per (pr, head, class) (BH-3859): the PR is skipped as
 #     already-owned only when THIS run's event row was classified on an earlier
@@ -48,9 +49,18 @@ _dqw_g_log() {
 # dqw_gh_label_list <slug> <label> / dqw_gh_comment <slug> <comment-id> — the
 # two GitHub reads the seam's github side makes (dqw_labels_github,
 # dqw_payload_github), kept here beside the lane's other GitHub reads. Each is
-# one gh_rest GET to stdout with its rc; call it as `> file`, never in $( ).
-dqw_gh_label_list() { gh_rest GET "repos/$1/issues?labels=$2&state=open&per_page=100"; }
-dqw_gh_comment() { gh_rest GET "repos/$1/issues/comments/$2"; }
+# one GET of the GitHub adapter (bin/lib/tracker/github-issues.sh:
+# trk_gh_label_open_page, trk_gh_issue_comment_get; BH-11526) to stdout with
+# gh_rest's rc, the same path as before; rc 1 and no call on a bad slug, label
+# or id, or no adapter. Call it as `> file`, never in $( ). _dqw_g_trk loads
+# the adapter on the first call, never at source time.
+_dqw_g_trk() {
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  command -v trk_gh_label_open_page >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/../tracker/github-issues.sh" 2>/dev/null
+  command -v trk_gh_label_open_page >/dev/null 2>&1
+}
+dqw_gh_label_list() { _dqw_g_trk || return 1; TRK_SLUG="$1" trk_gh_label_open_page "$2"; }
+dqw_gh_comment() { _dqw_g_trk || return 1; TRK_SLUG="$1" trk_gh_issue_comment_get "$2"; }
 
 dqw_gather_dequeued() {
   local slug="$1" f
@@ -110,7 +120,9 @@ dqw_gather_pr() {
     mergeable=$(printf '%s' "$pr" | jq -r '.mergeable_state // "-"')
     declare -F ph_prr_writeback >/dev/null && ph_prr_writeback "$slug" "$num" "$DQW_TMP/pull-${slug//\//_}-$num.json"
   fi
-  if [ "$left" != "$head" ]; then
+  # The live Mergify form gives a short left sha (BH-10592): the dequeue is
+  # on the current head when that head starts with it. `-` is always stale.
+  if ! [[ "$left" =~ ^[0-9a-f]{7,40}$ && "$head" == "$left"* ]]; then
     _dqw_g_log "$slug#$num stale-event: left the queue at ${left:0:12}, head is now ${head:0:12}"
     DQW_G_STALE=1
     return 1

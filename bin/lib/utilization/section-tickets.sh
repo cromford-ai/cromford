@@ -14,7 +14,7 @@
 #   rc 1 and nothing printed when there is no project or no harness root
 #   (${HARNESS:-${H:-}}: a lib never defaults to a path, D43).
 #
-# THE GITHUB-ISSUES LANE (fleet.conf board_prefix `-`): open issues labelled
+# THE GITHUB-ISSUES LANE (tracker_board_prefix `-`): open issues labelled
 # ai-build, PR items dropped, up to 3 pages of 100.
 #   blocked  a body line starting (after list/quote marks) `Blocked-by` names a
 #            bare #N that is in the list, or that a one-issue read does not say
@@ -23,13 +23,16 @@
 #   held     among the candidates (not blocked, no open PR whose head branch
 #            carries <letters>-N, no running build of N), the ones
 #            hold_classify (bin/lib/hold.sh) reads as held from the issue and
-#            its comment thread. The thread is read with gh_rest and classified
-#            here, not through hold_check, which can post a comment.
+#            its comment thread. The thread is read with trk_gh_comments_page
+#            (bin/lib/tracker/github-issues.sh) and classified here, not
+#            through hold_check, which can post a comment.
 #   ready    the candidates that are not held; the ones past the read budget
 #            count here, with held_complete false.
 #   parked   null (no GitHub-Issues lane has a parked state).
-# THE IN-APP LANE (board_prefix a path): one board list and one ticket list
-# from the project's own API (fleet.conf prod + bin/internal-token-for.sh).
+# THE IN-APP LANE (the prefix a path): one board list and one ticket list
+# from the project's own API (fleet.conf prod + bin/internal-token-for.sh),
+# read with trk_board_boards_raw / trk_board_tickets_raw (bin/lib/tracker/
+# board.sh, BH-11526). A board id that is not one path segment is no read.
 #   open     status not one of done closed cancelled canceled archived
 #            rejected shipped review (a code constant: the board vocabulary).
 #   blocked  .blocked == true.  parked: waitingOn client, or a triageVerdict
@@ -103,7 +106,7 @@ _ut_thread() {
   t=$(mktemp "${TMPDIR:-/tmp}/util-tickets.XXXXXX") || return 1
   printf '[]\n' > "$3"
   for ((k = 1; k <= 10; k++)); do
-    rc=0; gh_rest GET "repos/$1/issues/$2/comments?per_page=100&page=$k" > "$t" 2>/dev/null || rc=$?
+    rc=0; TRK_SLUG="$1" trk_gh_comments_page "$2" "$k" > "$t" 2>/dev/null || rc=$?
     if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$t" >/dev/null 2>&1; then rm -f "$t"; return 1; fi
     jq -sc '.[0] + .[1]' "$3" "$t" > "$3.n" 2>/dev/null && mv "$3.n" "$3" || { rm -f "$t"; return 1; }
     [ "$(jq 'length' "$t")" -lt 100 ] && { rm -f "$t"; return 0; }
@@ -133,9 +136,14 @@ util_section_tickets() {
   command -v gh_rest >/dev/null 2>&1 || . "$here/gh-rest.sh" 2>/dev/null
   # shellcheck disable=SC1091
   command -v hold_classify >/dev/null 2>&1 || . "$here/hold.sh" 2>/dev/null
+  # shellcheck disable=SC1091
+  command -v tracker_board_prefix >/dev/null 2>&1 || . "$here/tracker.sh" 2>/dev/null
+  # shellcheck disable=SC1091
+  command -v trk_gh_comments_page >/dev/null 2>&1 || . "$here/tracker/github-issues.sh" 2>/dev/null
   command -v gh_rest >/dev/null 2>&1 || { _ut_print null null null null null; return 0; }
+  command -v tracker_board_prefix >/dev/null 2>&1 || { _ut_print null null null null null; return 0; }
 
-  bp=$("$root/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null) || { _ut_print null null null null null; return 0; }
+  bp=$(tracker_board_prefix "$p" 2>/dev/null) || { _ut_print null null null null null; return 0; }
   repo=$("$root/bin/fleet-conf.sh" "$p" repo 2>/dev/null) || repo=""
   _gh_rest_args_ok "$repo" || repo=""
   uri=$(jq -rn --arg v "$p" '$v|@uri') || return 1
@@ -251,10 +259,16 @@ _ut_board() {
   [ "$base" = - ] && base=""
   tok=$("$root/bin/internal-token-for.sh" "$p" 2>/dev/null) || tok=""
   if [ -z "$base" ] || [ -z "$tok" ]; then _ut_print null null null null null; return 0; fi
-  bid=$(curl -sf -m 30 -H "Authorization: Bearer $tok" -H "User-Agent: curl/8" "$base$bp/boards" 2>/dev/null \
+  # The board context, in this function's scope only. TRK_BOARD_MAX_TIME is
+  # left as the caller has it: unset is the adapter's documented 30 s.
+  # shellcheck disable=SC2034 # read by bin/lib/tracker/board.sh
+  local TRK_ADAPTER="" TRK_BOARD_BASE="$base$bp" TRK_BOARD_TOKEN="$tok" TRK_BOARD_TOKEN_VAR=INTERNAL_TOKEN TRK_LOG="" TRK_ERR="" TRK_DRY=0
+  if [ "$(type -t trk_board_tickets_raw)" != function ]; then
+    tracker_load board 2>/dev/null || { _ut_print null null null null null; return 0; }
+  fi
+  bid=$(trk_board_boards_raw 2>/dev/null \
     | jq -r 'if type == "array" then .[0].id else .boards[0].id end // empty' 2>/dev/null)
-  if [ -z "$bid" ] || ! curl -sf -m 30 -H "Authorization: Bearer $tok" -H "User-Agent: curl/8" \
-      "$base$bp/boards/$bid/tickets" > "$d/board.json" 2>/dev/null; then
+  if [ -z "$bid" ] || ! trk_board_tickets_raw "$bid" > "$d/board.json" 2>/dev/null; then
     _ut_print null null null null null; return 0
   fi
   # "<ready> <blocked> <parked>", or nothing when the body is not a ticket list.

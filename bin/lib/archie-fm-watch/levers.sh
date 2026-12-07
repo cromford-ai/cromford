@@ -11,7 +11,12 @@
 # The root is ${HARNESS:-${H:-}} (D43).
 # gh-rest: no-graphql
 
-AFW_ISSUE_PAGES=10
+# The filer seam (trk_file_once, BH-7923): beside this lib dir first, then the
+# root's copy. Sourcing it twice is inert.
+# shellcheck source=bin/lib/trk-file.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../trk-file.sh" 2>/dev/null \
+  || { [ -n "${HARNESS:-${H:-}}" ] && . "${HARNESS:-${H:-}}/bin/lib/trk-file.sh" 2>/dev/null; } || true
+
 AFW_CLEANUP_RC=""
 
 afw_fail() { AFW_OUT=failed; AFW_WHY="$1"; return 0; }
@@ -170,35 +175,17 @@ afw_class_name() {
 }
 
 # afw_file_ticket <class> <incident> <subject> <evidence-json> — ONE issue on
-#   example-org/cromford, unlabelled, deduped on a body marker. The open
-#   issues are read first (up to AFW_ISSUE_PAGES pages): a marker found is done
-#   with that URL and no new issue; a read that fails, or a last page that is
-#   still full, files nothing (fail closed: no duplicate on a guess).
+#   example-org/cromford, unlabelled, deduped on a body marker, through the
+#   filer seam (bin/lib/trk-file.sh): trk_file_once searches the tracker for
+#   the title prefix `Archie: <class name> on <subject>` FIRST, reads each open
+#   title match for the marker, and creates only when none carries it. A match
+#   is done with that URL and no new issue. A search or read that fails, or a
+#   full search page with no match, files nothing (fail closed: no duplicate on
+#   a guess).
 afw_file_ticket() {
-  local c="$1" inc="$2" subj="$3" ev="$4" repo=$AFW_REPO_DEFAULT mark f page rc st n url bf title from fo fat seen why
+  local c="$1" inc="$2" subj="$3" ev="$4" repo=$AFW_REPO_DEFAULT mark rc url bf tf of ef title q from fo fat seen why act err
   mark="<!-- archie-fm-watch:$c:$(printf '%s' "$inc" | sha1sum | cut -c1-12) -->"
-  f=$(mktemp "${TMPDIR:-/tmp}/afw-issues.XXXXXX") || { afw_fail "mktemp failed"; return 0; }
-  url=""; page=1
-  while [ "$page" -le "$AFW_ISSUE_PAGES" ]; do
-    rc=0; gh_rest GET "repos/$repo/issues?state=open&per_page=100&page=$page" > "$f" 2>/dev/null || rc=$?
-    st=${GH_REST_STATUS:-000}
-    if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$f" >/dev/null 2>&1; then
-      rm -f "$f"; afw_fail "the open issues of $repo could not be read (page $page, HTTP $st); nothing filed"; return 0
-    fi
-    url=$(jq -r --arg m "$mark" '[.[] | select(.pull_request == null) | select((.body // "") | contains($m))][0].html_url // empty' "$f")
-    [ -n "$url" ] && break
-    n=$(jq length "$f")
-    [ "$n" -lt 100 ] && break
-    page=$((page + 1))
-  done
-  rm -f "$f"
-  if [ -n "$url" ]; then
-    AFW_OUT=done; AFW_WHY="already filed: $url"
-    AFW_EV=$(jq -nc --arg u "$url" '{issue: $u, existing: true}'); return 0
-  fi
-  if [ "$page" -gt "$AFW_ISSUE_PAGES" ]; then
-    afw_fail "more than $AFW_ISSUE_PAGES pages of open issues on $repo; nothing filed (a duplicate could not be ruled out)"; return 0
-  fi
+  command -v trk_file_once >/dev/null 2>&1 || { afw_fail "bin/lib/trk-file.sh is not loaded; nothing filed"; return 0; }
   from=$(jq -r '.escalated_from.lever // ""' <<<"$ev" 2>/dev/null)
   fo=$(jq -r '.escalated_from.outcome // ""' <<<"$ev" 2>/dev/null)
   fat=$(jq -r '.escalated_from.at // ""' <<<"$ev" 2>/dev/null)
@@ -214,7 +201,13 @@ afw_file_ticket() {
       *) why="There is no safe lever for this one, so it needs a person." ;;
     esac
   fi
+  # The search query: a prefix of both title forms.
+  q="Archie: $(afw_class_name "$c") on ${subj:0:80}"
   bf=$(mktemp "${TMPDIR:-/tmp}/afw-body.XXXXXX") || { afw_fail "mktemp failed"; return 0; }
+  tf=$(mktemp "${TMPDIR:-/tmp}/afw-title.XXXXXX") || { rm -f "$bf"; afw_fail "mktemp failed"; return 0; }
+  of=$(mktemp "${TMPDIR:-/tmp}/afw-file.XXXXXX") || { rm -f "$bf" "$tf"; afw_fail "mktemp failed"; return 0; }
+  ef=$(mktemp "${TMPDIR:-/tmp}/afw-file.XXXXXX") || { rm -f "$bf" "$tf" "$of"; afw_fail "mktemp failed"; return 0; }
+  printf '%s\n' "$title" > "$tf"
   {
     printf 'We saw %s on %s.\n\n' "$(afw_class_name "$c")" "$subj"
     printf 'What we saw: %s\n\n' "${seen:-see the evidence below}"
@@ -222,14 +215,22 @@ afw_file_ticket() {
     printf 'Evidence (the archie_actions row has the same):\n\n```json\n%s\n```\n\n' "$(jq . <<<"$ev" 2>/dev/null | head -c 4000)"
     printf '%s\n' "$mark"
   } > "$bf"
-  f=$(mktemp "${TMPDIR:-/tmp}/afw-issue.XXXXXX") || { rm -f "$bf"; afw_fail "mktemp failed"; return 0; }
-  rc=0; gh_rest POST "repos/$repo/issues" -f "title=$title" -F "body=@$bf" > "$f" 2>/dev/null || rc=$?
-  st=${GH_REST_STATUS:-000}
-  url=$(jq -r '.html_url // empty' "$f" 2>/dev/null)
-  rm -f "$f" "$bf"
-  if [ "$rc" = 0 ] && [ "$st" = 201 ] && [ -n "$url" ]; then
+  # In this shell, never in a $( ): the seam's rc is the answer.
+  rc=0; trk_file_once "$repo" "$q" "$tf" "$bf" --marker "$mark" > "$of" 2> "$ef" || rc=$?
+  act=$(jq -r '.action // empty' "$of" 2>/dev/null)
+  url=$(jq -r '.url // .key // empty' "$of" 2>/dev/null)
+  err=$(grep -m1 '^trk-file:' "$ef" 2>/dev/null)
+  rm -f "$bf" "$tf" "$of" "$ef"
+  if [ "$rc" = 0 ] && [ -n "$url" ] && [ "$act" = existing ]; then
+    AFW_OUT=done; AFW_WHY="already filed: $url"
+    AFW_EV=$(jq -nc --arg u "$url" '{issue: $u, existing: true}')
+  elif [ "$rc" = 0 ] && [ -n "$url" ] && [ "$act" = created ]; then
     AFW_OUT=done; AFW_WHY="filed $url"; AFW_EV=$(jq -nc --arg u "$url" --arg t "$title" '{issue: $u, title: $t}')
+  elif [ "$rc" = 0 ]; then
+    afw_fail "the filer answered no ticket for $repo; nothing recorded as filed"
+  elif [ "$rc" = 75 ]; then
+    afw_fail "the ticket search or create on $repo was rate-limited (rc 75); nothing filed"
   else
-    afw_fail "filing the issue on $repo answered HTTP $st (rc=$rc)"
+    afw_fail "filing the issue on $repo failed (rc $rc): ${err:0:300}"
   fi
 }

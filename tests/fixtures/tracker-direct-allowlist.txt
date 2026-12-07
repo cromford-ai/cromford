@@ -35,7 +35,6 @@ bin/lead-verdict.sh
 bin/lib/archie-fm-improve/tickets.sh
 bin/lib/archie-fm-queue/enqueue.sh
 bin/lib/archie-fm-queue/reconcile.sh
-bin/lib/archie-fm-watch/levers.sh
 bin/lib/autoenqueue.sh
 bin/lib/block-gate.sh
 # pre-existing on main (gh api search/issues for merged PRs, not a tracker read); landed by BH-8324 after BH-7919 was cut
@@ -46,7 +45,6 @@ bin/lib/console-preview.sh
 bin/lib/console-qa-gate.sh
 bin/lib/data-lane-pending.sh
 bin/lib/dep-verify-lib.sh
-bin/lib/dequeue-watch/gather.sh
 bin/lib/fc-board.sh
 bin/lib/fc-issues.sh
 bin/lib/file-children.sh
@@ -64,8 +62,6 @@ bin/lib/issue-record.sh
 bin/lib/issue-state-lib.sh
 bin/lib/lead-gates-selfcheck.sh
 bin/lib/live-probes.sh
-bin/lib/lookback-board.sh
-bin/lib/lookback-file.sh
 bin/lib/mc-full-label-expiry.sh
 bin/lib/mc-prequeue.d/dispatch.sh
 bin/lib/mc-prequeue.d/red-comment.sh
@@ -121,7 +117,6 @@ bin/lib/stack-wait.sh
 bin/lib/stall-alerts.sh
 bin/lib/starved-ready.sh
 bin/lib/steer-deliver.sh
-bin/lib/stuck-work/facts-ticket.sh
 bin/lib/ticket-hold-cmd.sh
 bin/lib/ticket-ownership.sh
 bin/lib/triage-hotfix-lib.sh
@@ -133,7 +128,6 @@ bin/lib/unblock/act.sh
 bin/lib/unblock/override.sh
 bin/lib/untriaged-board-read.sh
 bin/lib/untrusted-input.sh
-bin/lib/utilization/section-tickets.sh
 bin/lib/wake-class-split-chain.sh
 # pre-existing on main (gh api issue comments); landed after BH-7919 was cut
 bin/lib/web-human/board.sh

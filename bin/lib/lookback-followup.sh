@@ -20,7 +20,9 @@
 #
 # The comment goes first and the status only after it posted, so a row is never
 # stamped without its comment. A row with detail.repo/.issue is commented through
-# gh_rest_comment, one with detail.board/.ticket_id through lookback_board_comment;
+# lookback_issue_comment (bin/lib/lookback-file.sh: the repo's tracker, ticket
+# detail.issue_id // detail.issue), one with detail.board/.ticket_id through
+# lookback_board_comment;
 # the issue or ticket state is not read, so a closed one is still told.
 # LOOKBACK_DRY=1 prints `would comment ...` and writes nothing.
 #
@@ -41,8 +43,10 @@ declare -F lookback_item_match_jq >/dev/null || . "$_LBF_LIB/lookback-common.sh"
 # shellcheck source=bin/lib/lookback-board.sh
 { declare -F lookback_board_comment >/dev/null && declare -F _lbb_clean >/dev/null; } \
   || . "$_LBF_LIB/lookback-board.sh" 2>/dev/null
+# shellcheck source=bin/lib/lookback-file.sh
+declare -F lookback_issue_comment >/dev/null || . "$_LBF_LIB/lookback-file.sh" 2>/dev/null
 # shellcheck source=bin/lib/gh-rest.sh
-declare -F gh_rest_comment >/dev/null || . "$_LBF_LIB/gh-rest.sh" 2>/dev/null
+[ "$(type -t gh_rest)" = function ] || . "$_LBF_LIB/gh-rest.sh" 2>/dev/null
 # BH-4080: HARNESS_REPO's default lives in the deployment defaults home.
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$_LBF_LIB/deployment.sh}" || return 1
@@ -143,7 +147,7 @@ lookback_followup_run() {
     esac
     printf '%s\n\n%s\n' "$text" "$fixline" | _lbb_clean > "$tmp"
     if [ "$(jq -r '(.repo // "") != "" and .issue != null' <<<"$detail")" = true ]; then
-      gh_rest_comment "$(jq -r .repo <<<"$detail")" "$(jq -r .issue <<<"$detail")" "$tmp"; rc=$?
+      lookback_issue_comment "$(jq -r .repo <<<"$detail")" "$(jq -r '.issue_id // .issue | tostring' <<<"$detail")" "$tmp"; rc=$?
     else
       lookback_board_comment "$(jq -r .board <<<"$detail")" "$(jq -r .ticket_id <<<"$detail")" "$tmp"; rc=$?
     fi

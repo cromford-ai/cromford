@@ -175,6 +175,47 @@ trk_gh_comments_since() {
   gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?since=$2&per_page=100"
 }
 
+# BH-11526: four reads moved from the stuck-work, utilization and dequeue-watch
+# libs. Each path is the one the caller sent before, so its ETag cache key does
+# not change. The caller's GH_REASON passes through (unset logs as `none`). rc
+# as gh_rest; 1 and no call on a bad slug or argument. Never in a subshell, so
+# GH_REST_STATUS stays set for the caller.
+
+# trk_gh_issue_page_oldest <page> — one raw page (per_page=100) of the OPEN
+# ai-build issues, oldest created first (bin/lib/stuck-work/facts-ticket.sh:
+# its item cap keeps the oldest). Page 1..9999.
+trk_gh_issue_page_oldest() {
+  command -v gh_rest >/dev/null 2>&1 && [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+    && [[ "${1:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues?labels=ai-build&state=open&sort=created&direction=asc&per_page=100&page=$1"
+}
+
+# trk_gh_comments_since_page <n> <since-iso> <page> — one raw page
+# (per_page=100) of issue <n>'s comments made or edited at or after <since>
+# (`YYYY-MM-DDTHH:MM:SSZ` only), for facts-ticket.sh's incremental thread read.
+trk_gh_comments_since_page() {
+  _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] \
+    && [[ "${3:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?since=$2&per_page=100&page=$3"
+}
+
+# trk_gh_label_open_page <label> — one raw page (per_page=100) of the OPEN
+# issues AND pull requests that carry <label>, as GitHub lists them
+# (bin/lib/dequeue-watch/gather.sh's merge-queue and dequeued lists). The label
+# is 1-100 of [A-Za-z0-9_.:-], so it cannot add a query parameter.
+trk_gh_label_open_page() {
+  command -v gh_rest >/dev/null 2>&1 && [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+    && [[ "${1:-}" =~ ^[A-Za-z0-9_.:-]{1,100}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues?labels=$1&state=open&per_page=100"
+}
+
+# trk_gh_issue_comment_get <comment-id> — the ONE GET of an issue or PR
+# comment by id (bin/lib/dequeue-watch/gather.sh's Mergify payload read).
+trk_gh_issue_comment_get() {
+  _trk_gh_ok "${1:-}" || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/comments/$1"
+}
+
 # trk_gh_search_issues <q> — one raw page (per_page=100) of GET search/issues
 # for the query <q>, exactly as gh_rest answers it, and gh_rest's own rc
 # (bin/lib/epic-blocker.sh's "Part of #N" / "epic #N" child search, BH-9513).
@@ -342,6 +383,10 @@ trk_gh_close_out() {
 # included, from TRK_CREATE_BODY). GitHub's relations are the text footers.
 # Prints {id, key, url, relationErrors: []}; rc 1 and one stderr line for a
 # 2xx that named no issue number; the call's rc otherwise.
+# TRK_GH_CREATE_STRICT (optional context, BH-11512): 1 counts only a 201 (the
+# status GitHub answers a create with); any other 2xx is rc 1 and one stderr
+# line. Unset: every 2xx with a number counts, as before.
+# bin/lib/lookback-file.sh sets it; every other caller leaves it unset.
 trk_gh_create_ticket() {
   local req resp rc=0 n url
   command -v gh_rest >/dev/null 2>&1 && [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
@@ -358,6 +403,11 @@ trk_gh_create_ticket() {
   gh_rest POST "repos/$TRK_SLUG/issues" --input "$req" > "$resp" || rc=$?
   [ -n "${TRK_REQ_FILE:-}" ] || rm -f "$req"
   if [ "$rc" != 0 ]; then rm -f "$resp"; _trk_gh_fail "$rc"; return $?; fi
+  if [ "${TRK_GH_CREATE_STRICT:-}" = 1 ] && [ "${GH_REST_STATUS:-}" != 201 ]; then
+    rm -f "$resp"
+    printf 'tracker: github-issues create answered HTTP %s, not 201; not counted as a create\n' "${GH_REST_STATUS:-2xx}" >&2
+    return 1
+  fi
   n=$(jq -r '.number // empty | tostring' "$resp" 2>/dev/null)
   url=$(jq -r '.html_url // empty' "$resp" 2>/dev/null)
   rm -f "$resp"

@@ -18,21 +18,27 @@
 #   3. A project with a board_api_prefix (an in-app board, not GitHub Issues):
 #      file-done {status:approved, error:"board not GitHub Issues"}, one warn
 #      alert, no GitHub call.
-#   4. For slice k = 1..n: ONE search for the body marker
-#      `<!-- harness-roadmap-slice: <wave_id>/<k> -->`. A result whose body
-#      holds that exact line and that is not a PR is reused (a crashed run
-#      created it). Else ONE create with the label ai-build; the body ends with
-#      the marker. `Blocked-by: #<n>` lines map the slice's blocked_by
-#      positions through this run's slice -> issue map; a position that is not
-#      earlier than k, or has no issue, is skipped and logged. Then
-#      POST /api/roadmap/waves/filed {id, slice, repo, issue}.
+#   4. A project whose tracker (bin/lib/tracker.sh tracker_kind) is not
+#      github-issues: file-done {status:approved, error:"tracker <kind> is not
+#      GitHub Issues"}, one warn alert, no search and no create
+#      (roadmap_links.issue holds a GitHub issue number). A repo outside
+#      fleet.conf is GitHub.
+#   5. For slice k = 1..n: ONE trk_file_once (bin/lib/trk-file.sh) per slice: a
+#      title search, each open title match read for the exact marker line
+#      `<!-- harness-roadmap-slice: <wave_id>/<k> -->`, else ONE create with the
+#      label ai-build. A match is reused (a crashed run created it); a PR is
+#      never a match. The body ends with the marker. `Blocked-by: #<n>` lines
+#      map the slice's blocked_by positions through this run's slice -> issue
+#      map; a position that is not earlier than k, or has no issue, is skipped
+#      and logged. Then POST /api/roadmap/waves/filed {id, slice, repo, issue}.
 #      A search or create that fails: file-done {status:approved,
-#      error:"slice k: http <status>"}, one warn alert, next wave. A rate limit
-#      (rc 75, reason rate-limit) also ends the tick. A failed `filed` write:
-#      file-done approved with that error, next wave.
-#   5. Every slice linked: file-done {status:filed}. A 409 there: one warn
+#      error:"slice k: file failed (rc <n>): <the seam's line>"}, one warn
+#      alert, next wave. The seam's rc 75 (a rate limit, or a 5xx) is
+#      "slice k: rate-limited (rc 75)" and also ends the tick. A failed
+#      `filed` write: file-done approved with that error, next wave.
+#   6. Every slice linked: file-done {status:filed}. A 409 there: one warn
 #      alert, the wave stays `filing` and the reclaim path heals it.
-#   6. One line in logs/roadmap-file.log for a tick that did work:
+#   7. One line in logs/roadmap-file.log for a tick that did work:
 #      <ts> waves=<n> filed=<n> created=<n> reused=<n> failed=<n>
 #
 # --dry-run: the claim is sent with dry_run:true (no write), one wave only, the
@@ -59,10 +65,12 @@ HENV=$(harness_env_dir "$H")
   . "$H/bin/lib/lane-gate.sh" 2>/dev/null || . "$SELF/lib/lane-gate.sh" 2>/dev/null || true
   . "$SELF/jobs-client.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest.sh" 2>/dev/null || true
+  . "$SELF/lib/trk-file.sh" 2>/dev/null || true
 }
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$SELF/lib/deployment.sh}" 2>/dev/null || exit 0
-command -v _jobs_req >/dev/null 2>&1 && command -v gh_rest >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || exit 0
+command -v _jobs_req >/dev/null 2>&1 && command -v gh_rest >/dev/null 2>&1 && command -v trk_file_once >/dev/null 2>&1 \
+  && command -v jq >/dev/null 2>&1 || exit 0
 # Through bin/gh-rest-shim when it is installed, else gh api direct.
 if [ -x "$SELF/gh-rest-shim" ]; then gh() { "$SELF/gh-rest-shim" "$@"; }; fi
 
@@ -75,10 +83,6 @@ knob() {
   log "warn: $1=$2 is not an integer in $4..$5; using the default $3"
   printf '%s' "$3"
 }
-# rest <out-file> <method> <path> [args...]: one gh_rest call into a file (never
-# a $( ), so GH_REST_STATUS survives); RC is its rc.
-rest() { RC=0; gh_rest "$2" "$3" "${@:4}" > "$1" 2>/dev/null || RC=$?; }
-
 alert() { # alert <wave_id> <text>
   "$H/bin/lane-alert.sh" --id "roadmap-file:$1" --severity warn roadmap-file "$2" >/dev/null 2>&1 \
     || log "$1: the warn alert could not be sent"
@@ -127,7 +131,7 @@ issue_json() {
 
 # file_wave <claim-json>: file one claimed wave. rc 2 = end the tick.
 file_wave() {
-  local c="$1" wid repo prefix n k s marker f found num body resp rc
+  local c="$1" wid repo prefix n k s marker num body resp rc p kind q out act key err
   wid=$(jq -r '.wave.id' <<<"$c"); repo=$(jq -r '.repo // ""' <<<"$c"); prefix=$(jq -r '.board_api_prefix // ""' <<<"$c")
   WAVES=$((WAVES + 1))
   if [ -n "$prefix" ]; then
@@ -138,6 +142,23 @@ file_wave() {
     [ "$DRY" = 1 ] && { echo "wave $wid: project has no GitHub repo"; return 0; }
     fail_wave "$wid" "project has no GitHub repo"; return 0
   fi
+  # roadmap_links.issue is a GitHub issue number: a fleet project on another
+  # tracker is refused before any search. A repo outside fleet.conf is GitHub.
+  p=""; [ -x "$SELF/project-of.sh" ] && p=$("$SELF/project-of.sh" --repo "$repo" 2>/dev/null) || p=""
+  p="${p%%$'\n'*}"
+  if [ -n "$p" ]; then
+    rc=0; kind=$(tracker_kind "$p" 2>/dev/null) || rc=$?
+    if [ "$rc" != 0 ] || [ -z "$kind" ]; then
+      # A lookup that failed says nothing about the tracker: end the tick and
+      # leave the wave for the next one, with the real cause.
+      [ "$DRY" = 1 ] && { echo "wave $wid: the tracker of $p could not be read (rc $rc)"; return 2; }
+      fail_wave "$wid" "the tracker of $p could not be read (rc $rc)"; return 2
+    fi
+    if [ "$kind" != github-issues ]; then
+      [ "$DRY" = 1 ] && { echo "wave $wid: tracker ${kind:-unknown} is not GitHub Issues; nothing to file"; return 0; }
+      fail_wave "$wid" "tracker ${kind:-unknown} is not GitHub Issues"; return 0
+    fi
+  fi
   n=$(jq -r '.wave.draft.slices // [] | length' <<<"$c" 2>/dev/null)
   if ! [[ $n =~ ^[0-9]+$ ]] || [ "$n" -lt 1 ]; then
     [ "$DRY" = 1 ] && { echo "wave $wid: draft has no slices"; return 0; }
@@ -147,36 +168,43 @@ file_wave() {
   for ((k = 1; k <= n; k++)); do
     s=$(jq -c --argjson i "$((k - 1))" '.wave.draft.slices[$i]' <<<"$c")
     marker="<!-- harness-roadmap-slice: $wid/$k -->"
-    f="$TMPD/search.$k.json"
-    rest "$f" GET search/issues -f "q=repo:$repo in:body \"harness-roadmap-slice: $wid/$k\""
-    if [ "$RC" != 0 ]; then
-      [ "$DRY" = 1 ] && { echo "wave $wid: slice $k: search http ${GH_REST_STATUS:-000}"; return 2; }
-      fail_wave "$wid" "slice $k: http ${GH_REST_STATUS:-000}"
-      [ "$RC" = 75 ] && [ "${GH_REST_REASON:-}" = rate-limit ] && return 2
+    body="$TMPD/issue.$k.json"
+    issue_json "$s" "$wid" "$k" "$body" || { fail_wave "$wid" "slice $k: the issue body could not be built"; return 0; }
+    jq -r '.title' "$body" > "$TMPD/title.$k" 2>/dev/null && jq -j '.body' "$body" > "$TMPD/body.$k" 2>/dev/null \
+      || { fail_wave "$wid" "slice $k: the issue body could not be built"; return 0; }
+    q=$(head -n 1 "$TMPD/title.$k"); q="${q:0:200}"
+    # In this shell, never in a $( ): the seam's rc is the answer. A dry run
+    # searches and reads, and creates nothing.
+    out="$TMPD/file.$k.json"; rc=0
+    TRK_DRY=$DRY trk_file_once "$repo" "$q" "$TMPD/title.$k" "$TMPD/body.$k" --marker "$marker" --any-state --label ai-build \
+      > "$out" 2> "$TMPD/file.$k.err" || rc=$?
+    if [ "$rc" != 0 ]; then
+      err=$(grep -m1 '^trk-file:' "$TMPD/file.$k.err" 2>/dev/null)
+      if [ "$rc" = 75 ]; then
+        [ "$DRY" = 1 ] && { echo "wave $wid: slice $k: tracker rate-limited or unavailable (rc 75): ${err:0:200}"; return 2; }
+        fail_wave "$wid" "slice $k: tracker rate-limited or unavailable (rc 75): ${err:0:200}"; return 2
+      fi
+      [ "$DRY" = 1 ] && { echo "wave $wid: slice $k: file failed (rc $rc): ${err:0:200}"; return 2; }
+      fail_wave "$wid" "slice $k: file failed (rc $rc): ${err:0:200}"
       return 0
     fi
-    # The exact marker line, never a substring: `.../12 -->` is not slice 1.
-    found=$(jq -r --arg mk "$marker" '[.items // [] | .[]
-      | select(has("pull_request") | not)
-      | select((.body // "") | split("\n") | map(sub("\r$"; "")) | index($mk) != null)
-      | .number] | first // empty' "$f" 2>/dev/null)
-    if [[ $found =~ ^[0-9]+$ ]]; then
-      num=$found; REUSED=$((REUSED + 1))
-      [ "$DRY" = 1 ] && echo "wave $wid: slice $k: reuses #$num"
-    else
-      body="$TMPD/issue.$k.json"
-      issue_json "$s" "$wid" "$k" "$body" || { fail_wave "$wid" "slice $k: the issue body could not be built"; return 0; }
-      if [ "$DRY" = 1 ]; then jq -c . "$body"; continue; fi
-      f="$TMPD/create.$k.json"
-      rest "$f" POST "repos/$repo/issues" --input "$body"
-      num=$(jq -r '.number // empty' "$f" 2>/dev/null)
-      if [ "$RC" != 0 ] || ! [[ $num =~ ^[0-9]+$ ]]; then
-        fail_wave "$wid" "slice $k: http ${GH_REST_STATUS:-000}"
-        [ "$RC" = 75 ] && [ "${GH_REST_REASON:-}" = rate-limit ] && return 2
-        return 0
-      fi
-      CREATED=$((CREATED + 1))
+    act=$(jq -r '.action // empty' "$out" 2>/dev/null)
+    if [ "$act" = would-create ]; then
+      jq -c . "$body"; continue
     fi
+    key=$(jq -r '.key // empty' "$out" 2>/dev/null)
+    num="${key#\#}"
+    if [ "${key:0:1}" != "#" ] || ! [[ $num =~ ^[0-9]+$ ]]; then
+      [ "$DRY" = 1 ] && { echo "wave $wid: slice $k: tracker key ${key:-none} is not a GitHub issue number"; return 0; }
+      fail_wave "$wid" "slice $k: tracker key ${key:-none} is not a GitHub issue number"; return 0
+    fi
+    case "$act" in
+      existing)
+        REUSED=$((REUSED + 1))
+        [ "$DRY" = 1 ] && echo "wave $wid: slice $k: reuses #$num" ;;
+      created) CREATED=$((CREATED + 1)) ;;
+      *) fail_wave "$wid" "slice $k: the filer answered ${act:-nothing}"; return 0 ;;
+    esac
     MAP[$k]=$num
     [ "$DRY" = 1 ] && continue
     resp=$(_jobs_req POST /api/roadmap/waves/filed "$(jq -nc --arg id "$wid" --argjson k "$k" --arg r "$repo" --argjson n "$num" '{id:$id, slice:$k, repo:$r, issue:$n}')"); rc=$?

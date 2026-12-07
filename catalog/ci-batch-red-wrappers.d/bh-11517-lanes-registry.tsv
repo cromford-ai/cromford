@@ -1,0 +1,15 @@
+# catalog/ci-batch-red-wrappers.d/ — wrapper suites for the red-batch root grouping
+# (BH-11517, read by bin/lib/ci-batch-red-causes.sh _cbr_wrappers through
+# bin/ci-batch-red-report.sh --causes and its tick).
+# One row per wrapper, three TAB-separated columns:
+#   wrapper   tests/<name>.sh: a suite that runs the root suite inside it
+#   root      tests/<name>.sh: the suite it runs
+#   ref       why: the line or ticket that shows the wrapper runs the root
+# In a red batch, a failing wrapper whose root also fails is grouped under the
+# root, and the cause rule reads the root only. One hop: a row names the final
+# root, never another wrapper. A bad path or wrapper = root drops the row with
+# one stderr line. To add a wrapper, add a row here (or a new file in this dir).
+tests/lanes-registry.bh-2205-test.sh	tests/lanes-registry-test.sh	runs the root on a copy of the tree (line 32)
+tests/mc-prequeue-seed.bh-9756-test.sh	tests/lanes-registry-test.sh	runs the root static sections on the seeded tree (line 73)
+tests/prequeue-fast-lints-runner.bh-8473-test.sh	tests/lanes-registry-test.sh	runs the root as the catalog lanes-registry row does (line 184)
+tests/prequeue-invariants-real.bh-5429-test.sh	tests/lanes-registry-test.sh	runs the real lanes-registry fast-lint row (A2, A4)

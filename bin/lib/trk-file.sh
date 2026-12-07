@@ -10,7 +10,7 @@
 # first, then $HARNESS/bin/lib) only when their functions are not defined yet,
 # so a test's gh_rest fake that is already defined stays in place.
 #
-#   trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--label <l>]...
+#   trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--any-state] [--label <l>]...
 #
 # 1. KIND. bin/project-of.sh --repo <slug> ($HARNESS/bin first, then beside
 #    this lib) names the fleet project. A project that resolves gets
@@ -28,6 +28,9 @@
 #    each such row is read (tracker_read) and kept only when its body holds
 #    the marker. A read that fails is rc 1
 #    (75 when the read was rate-limited), and nothing is filed.
+#    --any-state (needs --marker) keeps closed rows too: a caller whose marker
+#    names one unit of work forever (roadmap-file's wave/slice) reuses the
+#    closed issue instead of filing that work a second time.
 # 4. CAP. No match, and the search answered exactly trk_search.max_rows rows:
 #    rc 1, `trk-file: search full at <n> rows; a duplicate is not ruled out`.
 # 5. EXISTING. The first match prints {"action":"existing",id,key,url}, rc 0.
@@ -94,9 +97,9 @@ _trkf_kind() {
 }
 
 trk_file_once() {
-  local slug="${1:-}" q="${2:-}" tf="${3:-}" bf="${4:-}" marker="" rows rc=0 max n ids id full out rel lm='[]' l dry=0 exact=0 qt
+  local slug="${1:-}" q="${2:-}" tf="${3:-}" bf="${4:-}" marker="" rows rc=0 max n ids id full out rel lm='[]' l dry=0 exact=0 qt anys=0
   local -a labels=() largs=()
-  [ $# -ge 4 ] || { printf 'trk-file: usage: trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--label <l>]...\n' >&2; return 1; }
+  [ $# -ge 4 ] || { printf 'trk-file: usage: trk_file_once <slug> <query> <titlefile> <bodyfile> [--exact] [--marker <text>] [--any-state] [--label <l>]...\n' >&2; return 1; }
   command -v tracker_search >/dev/null 2>&1 || { printf 'trk-file: bin/lib/tracker.sh is not loaded\n' >&2; return 1; }
   [[ "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { printf 'trk-file: %s is not an owner/repo slug\n' "$(_trk_sq "$slug")" >&2; return 1; }
   [ -f "$tf" ] && [ -r "$tf" ] && [ -f "$bf" ] && [ -r "$bf" ] || { printf 'trk-file: the title or body file is not readable\n' >&2; return 1; }
@@ -104,6 +107,7 @@ trk_file_once() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --exact)  exact=1; shift; continue ;;
+      --any-state) anys=1; shift; continue ;;
       --marker) [ $# -ge 2 ] && [ -n "$2" ] || { printf 'trk-file: --marker needs a value\n' >&2; return 1; }
                 marker="$2" ;;
       --label)  [ $# -ge 2 ] && [ -n "$2" ] || { printf 'trk-file: --label needs a value\n' >&2; return 1; }
@@ -112,6 +116,7 @@ trk_file_once() {
     esac
     shift 2
   done
+  [ "$anys" = 0 ] || [ -n "$marker" ] || { printf 'trk-file: --any-state needs --marker\n' >&2; return 1; }
   # Step 6: the caller's dry flag decides only the write; every read is live.
   [ "${TRK_DRY:-0}" = 1 ] && dry=1
   local TRK_DRY=0
@@ -134,11 +139,11 @@ trk_file_once() {
   # marker in the body.
   if [ "$exact" = 1 ]; then
     qt="${q#"${q%%[![:space:]]*}"}"; qt="${qt%"${qt##*[![:space:]]}"}"
-    ids=$(printf '%s' "$rows" | jq -r --arg q "$qt" \
-      '.[] | select(.state == "open" and (.title // "") == $q) | .id' 2>/dev/null)
+    ids=$(printf '%s' "$rows" | jq -r --arg q "$qt" --argjson a "$anys" \
+      '.[] | select((.state == "open" or $a == 1) and (.title // "") == $q) | .id' 2>/dev/null)
   else
-    ids=$(printf '%s' "$rows" | jq -r --arg q "$q" \
-      '.[] | select(.state == "open" and ((.title // "") | ascii_downcase | contains($q | ascii_downcase))) | .id' 2>/dev/null)
+    ids=$(printf '%s' "$rows" | jq -r --arg q "$q" --argjson a "$anys" \
+      '.[] | select((.state == "open" or $a == 1) and ((.title // "") | ascii_downcase | contains($q | ascii_downcase))) | .id' 2>/dev/null)
   fi
   while IFS= read -r id; do
     [ -n "$id" ] || continue

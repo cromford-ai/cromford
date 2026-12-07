@@ -287,12 +287,25 @@ _jobs_req() {
   JOBS_HTTP=$code; JOBS_BODY="$out"; printf '%s' "$out"; return 0
 }
 gh_rest() {
-  local m="$1" p="$2" a n
+  local m="$1" p="$2" a n input="" extra=""
   shift 2
-  printf '%s %s %s\n' "$m" "$p" "$*" >> "$FXT/ghrest.log"
-  printf '%s %s %s\n' "$m" "$p" "$*" >> "$FXT/ghrest-all.log"
+  # The filer seam POSTs `--input <json>` ({title, body, labels}): its title
+  # (and any label) is logged in the `title=` / `labels[]=` shape, its body kept.
+  a=("$@")
+  for ((n = 0; n < ${#a[@]}; n++)); do [ "${a[$n]}" = --input ] && input="${a[$((n + 1))]:-}"; done
+  if [ -n "$input" ] && [ -r "$input" ]; then
+    extra=$(jq -r '" title=" + (.title // "") + ((.labels // []) | map(" labels[]=" + .) | join(""))' "$input")
+    n=$(ls "$FXT"/issue-body.* 2>/dev/null | wc -l); jq -r '.body // ""' "$input" > "$FXT/issue-body.$n"
+  fi
+  printf '%s %s %s%s\n' "$m" "$p" "$*" "$extra" >> "$FXT/ghrest.log"
+  printf '%s %s %s%s\n' "$m" "$p" "$*" "$extra" >> "$FXT/ghrest-all.log"
   for a in "$@"; do case "$a" in body=@*) n=$(ls "$FXT"/issue-body.* 2>/dev/null | wc -l); cp "${a#body=@}" "$FXT/issue-body.$n" ;; esac; done
   case "$m $p" in
+    "GET search/issues")
+      [ -f "$FXT/issues.down" ] && { GH_REST_STATUS=502; return 75; }
+      GH_REST_STATUS=200; jq -c '{items: .}' "$FXT/issues.page.1" 2>/dev/null || echo '{"items":[]}'; return 0 ;;
+    GET\ repos/example-org/cromford/issues/*/comments)
+      GH_REST_STATUS=200; echo '[]'; return 0 ;;
     "GET repos/example-org/cromford/actions/workflows/deploy-workers.yml/runs?branch=main&per_page=1")
       [ -f "$FXT/runs.down" ] && { GH_REST_STATUS=502; return 75; }
       GH_REST_STATUS=200
@@ -310,6 +323,11 @@ gh_rest() {
     "POST repos/example-org/cromford/issues")
       GH_REST_STATUS=$(cat "$FXT/issue.status" 2>/dev/null || echo 201)
       case "$GH_REST_STATUS" in 2*) echo '{"number": 9001, "html_url": "https://github.com/example-org/cromford/issues/9001"}'; return 0 ;; *) return 75 ;; esac ;;
+    GET\ repos/example-org/cromford/issues/*)
+      n=${p#repos/example-org/cromford/issues/}
+      if [[ $n =~ ^[0-9]+$ ]] && jq -ce --argjson n "$n" '.[] | select(.number == $n)' "$FXT/issues.page.1" 2>/dev/null; then
+        GH_REST_STATUS=200; return 0
+      fi ;;
   esac
   GH_REST_STATUS=404; return 44
 }
@@ -576,7 +594,7 @@ check "W-ESC the ticket row is done with the issue URL" \
 tick ARCHIE_FMW_NOW=$((NOW + 7400))
 check "W-ESC a third tick: nothing new" '[ "$(rowsof watch-ticket)" = 1 ] && [ "$(posts "repos/example-org/cromford/issues ")" = 1 ]'
 esc_world
-jq -n --arg m "$MARK" '[{number: 8000, html_url: "https://github.com/example-org/cromford/issues/8000", body: ("x\n" + $m)}]' > "$T/issues.page.1"
+jq -n --arg m "$MARK" '[{number: 8000, html_url: "https://github.com/example-org/cromford/issues/8000", title: "Archie: a build stuck past its stage SLA on stuck-work still open after ack_alert", state: "open", body: ("x\n" + $m)}]' > "$T/issues.page.1"
 tick ARCHIE_FMW_NOW=$((NOW + 7300))
 check "W-ESC an open issue already carrying the marker: no POST, the row is done with that URL" \
   '[ "$(posts "repos/example-org/cromford/issues ")" = 0 ] && [ "$(rowf watch-ticket outcome)" = done ] && [ "$(rowf watch-ticket evidence.lever.issue)" = "https://github.com/example-org/cromford/issues/8000" ]'

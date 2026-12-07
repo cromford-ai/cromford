@@ -112,7 +112,8 @@ printf 'export NX_APP_BASE=https://x.invalid\nexport NX_INTERNAL_API_TOKEN=tok-n
 printf 'NO_APP_BASE=https://x.invalid\nNO_INTERNAL_API_TOKEN="tok-no"\nFOO_INTERNAL_API_TOKEN_OLD=stale\n' > "$H/env/negold.env"
 printf 'NC_APP_BASE=https://x.invalid\n# B_INTERNAL_API_TOKEN=x\nNC_INTERNAL_API_TOKEN=tok-nc\n' > "$H/env/negcm.env"
 
-# curl logs its whole argv (the bearer included) and answers by URL.
+# curl logs its whole argv (the bearer included) and answers by URL. A ticket
+# read answers the id it was asked for (the filer seam reads a create back).
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$T/curl.log"
@@ -121,7 +122,7 @@ case "\$URL" in
   */boards)             printf '{"boards":[{"id":"b1"}]}\n' ;;
   */boards/*/tickets)   printf '{"tickets":[],"ticket":{"id":"t9","key":"K-9"}}\n' ;;
   */move)               printf '{"status":"in_progress"}\n' ;;
-  */tickets/*)          printf '{"ticket":{"id":"77","boardId":"b1","title":"T","lastActivityAt":"a"}}\n' ;;
+  */tickets/*)          printf '{"ticket":{"id":"%s","boardId":"b1","title":"T","lastActivityAt":"a"}}\n' "\${URL##*/tickets/}" ;;
   *)                    printf '{}\n' ;;
 esac
 exit 0

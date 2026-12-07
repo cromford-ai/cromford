@@ -91,12 +91,34 @@ job_ledger_put()  {
   printf 'put %s %s %s\n' "\$1" "\$2" "\$3" >> "$T/calls.put"
   jq -nc --arg k "\$2" --arg s "\$3" --arg d "\$4" '{kind:"lookback_cluster",key:\$k,status:\$s,detail:\$d,updated_at:"now"}' > "$T/ledger/\$2"
 }
+# TEST-CHANGE (BH-11512): the real filer searches, reads and comments through the
+# tracker seam (GitHub Issues here), so the recorder answers those routes too:
+# search/issues and the issue read from STUB_OPEN_ISSUES, a comment POST logged
+# as \`comment <repo> <n>\` (the line gh_rest_comment wrote before).
 gh_rest() {
   printf '%s %s\n' "\$1" "\$2" >> "$T/calls.gh"
-  local a prev=""; for a in "\$@"; do [ "\$prev" = --input ] && cp "\$a" "$T/payload.json"; prev="\$a"; done
+  local a prev="" n hit; for a in "\$@"; do [ "\$prev" = --input ] && cp "\$a" "$T/payload.json"; prev="\$a"; done
+  GH_REST_STATUS=200
+  case "\$1 \$2" in
+    "GET search/issues")
+      if [ -n "\${STUB_OPEN_ISSUES:-}" ]; then jq -c '{total_count: length, items: .}' "\$STUB_OPEN_ISSUES"
+      else echo '{"total_count":0,"items":[]}'; fi; return 0 ;;
+    "POST repos/"*/issues/*/comments)
+      n=\${2%/comments}; n=\${n##*/}; a=\${2#repos/}; a=\${a%/issues/*}
+      printf 'comment %s %s\n' "\$a" "\$n" >> "$T/calls.gh"
+      prev=""; for a in "\$@"; do case "\$prev" in -F) case "\$a" in body=@*) cp "\${a#body=@}" "$T/comments/\$n.txt" ;; esac ;; esac; prev="\$a"; done
+      GH_REST_STATUS=201; echo '{"id":9}'; return 0 ;;
+    "POST repos/"*/issues/*/labels) echo '[]'; return 0 ;;
+    "GET repos/"*/issues/*)
+      n=\${2##*/}; hit=""
+      [ -n "\${STUB_OPEN_ISSUES:-}" ] && hit=\$(jq -c --argjson n "\$n" 'first(.[] | select(.number == \$n)) // empty' "\$STUB_OPEN_ISSUES")
+      if [ -n "\$hit" ]; then printf '%s\n' "\$hit"; else printf '{"number":%s,"state":"open","html_url":"https://github.com/example-org/cromford/issues/%s"}\n' "\$n" "\$n"; fi
+      return 0 ;;
+  esac
   GH_REST_STATUS=201
   echo '{"number":501,"html_url":"https://github.com/example-org/cromford/issues/501"}'
 }
+gh_rest_issue_comments() { echo '[]'; }
 gh_rest_issue_list()  { printf 'list %s\n' "\$*" >> "$T/calls.gh"; GH_REST_STATUS=200; if [ -n "\${STUB_OPEN_ISSUES:-}" ]; then cat "\$STUB_OPEN_ISSUES"; else echo '[]'; fi; }
 gh_rest_issue_state() { printf 'state %s\n' "\$*" >> "$T/calls.gh"; GH_REST_STATUS=200; echo open; }
 gh_rest_comment()     { printf 'comment %s %s\n' "\$1" "\$2" >> "$T/calls.gh"; cp "\$3" "$T/comments/\$2.txt"; return 0; }
@@ -130,7 +152,9 @@ stubfile() {
 lookback_file_harness() { printf 'harness %s %s\n' "$(jq -r .fingerprint <<<"$1")" "$2" >> "$LOOKBACK_STUB_CALLS"; echo "stub $(jq -r .fingerprint <<<"$1") rc=0"; }
 SH
 }
-realfile() { cp "$DIR/bin/lib/lookback-file.sh" "$H/bin/lib/"; }
+# TEST-CHANGE (BH-11512): the real filer files through the tracker seam, so its
+# closure (trk-file.sh, tracker.sh, tracker/*.sh, ...) comes with it.
+realfile() { ( cd "$DIR" && scratch_install_closure bin/lib/lookback-file.sh "$H" ) >/dev/null || bad "realfile: the closure of lookback-file.sh"; }
 realfollowup() { cp "$DIR/bin/lib/lookback-followup.sh" "$H/bin/lib/"; }
 # clusters <target>... — write $T/clusters.src, one cluster per target
 clusters() {
@@ -277,7 +301,8 @@ done
 
 # --- DD1 the real harness filer: dedupe, label, evidence ------------------------------------------
 fresh; realfile; clusters harness
-jq -nc '[{number:300,body:"x\n<!-- lookback-cluster: fp1 -->",created_at:"2026-09-01T00:00:00Z"}]' > "$T/open.json"
+# TEST-CHANGE (BH-11512): the seam finds the issue by its title (open), then the marker.
+jq -nc '[{number:300,title:"Cluster 1",state:"open",body:"x\n<!-- lookback-cluster: fp1 -->",created_at:"2026-09-01T00:00:00Z"}]' > "$T/open.json"
 drive STUB_OPEN_ISSUES="$T/open.json"
 eq "DD1 marker: no create" "$(count "$T/calls.gh" '^POST repos/example-org/cromford/issues$')" 0
 eq "DD1 marker: one comment on #300" "$(count "$T/calls.gh" '^comment example-org/cromford 300$')" 1

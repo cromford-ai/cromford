@@ -3,7 +3,7 @@
 # the 30-day check on every filed cluster: did the failure family stop or recur?
 #
 # The lib is sourced into this shell against a scratch $HARNESS ($T/h). The
-# job_ledger_* functions, gh_rest_comment and lookback_board_comment are
+# job_ledger_* functions, lookback_issue_comment and lookback_board_comment are
 # file-backed recorders (defined AFTER the source, so they replace the real
 # ones); the collector is a stub that writes tests/fixtures/lookback/followup/
 # items.json with `at` = NOW - age_s. Every filed_at is derived from ONE NOW.
@@ -109,7 +109,9 @@ export HARNESS="$H"
 fresh
 if ! . "$LIB"; then bad "the lib does not source"; fi
 declare -F lookback_followup_run >/dev/null || bad "lookback_followup_run is not defined by $LIB"
-gh_rest_comment()        { _rec_comment gh "$1" "$2" "$3"; }
+# TEST-CHANGE (BH-11512): a harness row's comment goes through the tracker
+# contract (lookback_issue_comment), not gh_rest_comment; same recorded fields.
+lookback_issue_comment() { _rec_comment gh "$1" "$2" "$3"; }
 lookback_board_comment() { _rec_comment board "$1" "$2" "$3"; }
 gh_rest_issue_state()    { printf 'state %s\n' "$*" >> "$T/calls.state"; echo closed; }
 # BH-3691: the follow-up reads pulls through gh_rest for its fix check; this
@@ -230,6 +232,12 @@ cp "$DIR/bin/lookback.sh" "$DIR/bin/alert-line.sh" "$DIR/bin/fleet-conf.sh" "$H/
 cp "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/lanes-registry.sh" "$DIR/bin/lib/env-path.sh" \
    "$DIR/bin/lib/lookback-common.sh" "$DIR/bin/lib/lookback-board.sh" "$LIB" "$DIR/bin/lib/gh-rest.sh" \
    "$DIR/bin/lib/internal-token.sh" "$DIR/bin/lib/board-creds.sh" "$DIR/bin/lib/deployment.sh" "$H/bin/lib/"
+# TEST-CHANGE (BH-11512): the board comment goes through the tracker contract, so
+# the scratch tree also holds the board lib's closure (the tracker seam) and the
+# token helper the board context reads. Installed only; no assertion changes.
+( cd "$DIR" && scratch_install_closure bin/lib/lookback-board.sh "$H" ) >/dev/null || bad "D2 the closure of lookback-board.sh"
+( cd "$DIR" && scratch_install_closure bin/lib/lookback-file.sh "$H" ) >/dev/null || bad "D2 the closure of lookback-file.sh"
+cp "$DIR/bin/project-of.sh" "$DIR/bin/internal-token-for.sh" "$H/bin/"
 : > "$H/env/global.env"
 printf 'acme-os  example-org/acme-os  https://os.acme.test  /api/board  2 box-a 10.0.0.1\n' > "$H/fleet.conf"
 printf 'ACME_INTERNAL_API_TOKEN=tok\nACME_API_BASE=https://os.acme.test\n' > "$H/env/acme-os.env"

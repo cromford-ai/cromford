@@ -66,3 +66,18 @@ registered for the sibling slices and listed in the header of
 **Verify:** `HARNESS_TEST_SANDBOX=1 bash tests/lookback-lane.bh-1795-test.sh`
 and `HARNESS_TEST_SANDBOX=1 bash tests/lookback-live.bh-3691-test.sh` drive the
 real driver against a scratch `$HARNESS`.
+
+**Filers on the tracker contract (BH-11512):** the filers do not call GitHub or
+the board API directly. `lookback_file_harness` reads the row's ticket with
+`tracker_read`, comments through `lookback_issue_comment` (`tracker_comment` on
+the harness repo's tracker), and searches then creates once through
+`trk_file_once` (`bin/lib/trk-file.sh`). On GitHub only a 201 counts as a
+create (`TRK_GH_CREATE_STRICT`). `lookback_file_board` takes a project only when
+`tracker_kind` says `board`, reads and comments through the same verbs, and
+creates through `trk_file_once` with `TRK_CREATE_IDEM=lookback-<fp>[-<closed
+ticket>]`. Its token rides curl's stdin (`TRK_BOARD_TOKEN_STDIN`), never argv.
+`lookback_followup_run` comments on a harness row through
+`lookback_issue_comment`. A new `lookback_cluster` row carries `issue_id` (the
+tracker id) beside `issue` (the GitHub number, else the tracker key); readers
+use `issue_id // issue`. Verify:
+`HARNESS_TEST_SANDBOX=1 bash tests/lookback-filers-tracker.bh-11512-test.sh`.
