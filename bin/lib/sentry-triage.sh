@@ -85,7 +85,8 @@ ST_DETAIL_MAX=3900
 
 _st_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 _st_log() { local r l="${ST_LANE:-sentry-triage}"; r=$(_st_root); [ -n "$r" ] || return 0; printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$l" "$*" | token_redact >> "$r/logs/$l.log"; }
-_st_dash() { sed 's/[—–]/-/g'; }
+# Literal strings, not a [—–] bracket: a bracket is byte-wise in a C locale (BH-11561).
+_st_dash() { sed -e 's/—/-/g' -e 's/–/-/g'; }
 
 # _st_knob_int <name> <value> <default> <min> <max>: out of range is one log line
 # and the default, never a clamp (D11).

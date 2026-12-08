@@ -41,7 +41,7 @@ bin/lib/archie-fm-queue/reconcile.sh	2
 bin/lib/archie-fm-watch/levers.sh	3
 bin/lib/archie-fm.sh	1
 bin/lib/archie-merge.sh	1
-bin/lib/autoenqueue.sh	3
+bin/lib/autoenqueue.sh	2
 bin/lib/br/opt/external.sh	3
 bin/lib/br/opt/extpark.sh	1
 bin/lib/br/opt/family.sh	1
@@ -80,7 +80,7 @@ bin/lib/lead-gates.d/57-traced-hold.sh	2
 bin/lib/lead-gates.d/60-risk.sh	1
 bin/lib/lead-part-review.sh	1
 bin/lib/lead-stale-review.sh	3
-bin/lib/live-probes.sh	2
+bin/lib/live-probes.sh	1
 bin/lib/lookback-followup.sh	1
 bin/lib/main-merge-need.sh	1
 bin/lib/mc-batch-eject.sh	2

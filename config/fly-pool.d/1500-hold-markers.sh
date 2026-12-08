@@ -86,7 +86,7 @@ pool_hold_comment_once() {
       *)             printf 'If that quoted line is ordinary prose rather than an instruction, a body hold has to be a line that BEGINS with `HOLD`, `HOLD:` or `HOLD —`; re-word it and the hold goes away.\n' ;;
     esac
   } > "$body"
-  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" gh api "repos/$POOL_SLUG/issues/$ticket/comments" -F "body=@$body" >/dev/null 2>&1; then
+  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" TRK_SLUG="$POOL_SLUG" trk_gh_cli_comment "$ticket" "$body" >/dev/null 2>&1; then
     : > "$sentinel"
     rc=0
   fi

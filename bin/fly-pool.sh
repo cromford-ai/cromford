@@ -703,6 +703,12 @@ fp_mc_lib_load() {
 [ -r "$HARNESS/bin/lib/prr-shadow.sh" ] && . "$HARNESS/bin/lib/prr-shadow.sh" 2>/dev/null
 # shellcheck source=bin/lib/issue-record.sh
 [ -r "$HARNESS/bin/lib/issue-record.sh" ] && . "$HARNESS/bin/lib/issue-record.sh" 2>/dev/null
+# BH-11527: the tracker seam's gh CLI thread calls (trk_gh_cli_comments, the
+# two comment reads below; trk_gh_cli_comment, the hold, terminal and PR-open
+# notes). The same gh argv as before. $HARNESS first, then beside this script.
+# shellcheck source=bin/lib/tracker/gh-thread.sh
+{ [ -r "$HARNESS/bin/lib/tracker/gh-thread.sh" ] && . "$HARNESS/bin/lib/tracker/gh-thread.sh" 2>/dev/null; } \
+  || . "$(dirname "${BASH_SOURCE[0]}")/lib/tracker/gh-thread.sh" 2>/dev/null || true
 POOL_IRR_STEP="${GH_SOURCE_ISSUES:-record}"
 command -v irr_read >/dev/null 2>&1 && command -v prr_step >/dev/null 2>&1 || POOL_IRR_STEP=off
 if [ "$POOL_IRR_STEP" != off ] && [ "$(prr_step fly-pool)" = off ]; then POOL_IRR_STEP=off; fi
@@ -720,12 +726,15 @@ pool_hold_comments_gh() {
   local out="${1:-}" raw errf err rc cj
   [ -n "$out" ] || return 2
   : > "$out"; rm -f "$out.err"
+  if ! declare -F trk_gh_cli_comments >/dev/null 2>&1; then
+    printf 'unreadable\tthe tracker seam bin/lib/tracker/gh-thread.sh is not loaded\n' > "$out.err"; return 2
+  fi
   hold__arm "${2:-}"
   errf=$(mktemp 2>/dev/null) || errf=/dev/null
-  raw=$(hold__gh api --paginate "repos/$2/issues/$3/comments?per_page=100" 2>"$errf"); rc=$?
+  raw=$(TRK_SLUG="${2:-}" TRK_GH_CLI=hold__gh trk_gh_cli_comments "${3:-}" 2>"$errf"); rc=$?
   if [ "$rc" != 0 ]; then
     err=$(head -n 1 "$errf" 2>/dev/null | tr -d '\r')
-    [ -n "$err" ] || err="gh api repos/$2/issues/$3/comments answered rc=$rc"
+    [ -n "$err" ] || err="the comments read of $2#$3 answered rc=$rc"
     [ "$errf" = /dev/null ] || rm -f "$errf"
     printf 'unreadable\t%s\n' "$err" > "$out.err"; return 2
   fi
@@ -771,9 +780,9 @@ pool_rearm_gh() {
   [ -n "${1:-}" ] || return 1
   : > "$1"
   if [ -n "${POOL_SLUG_TOK:-}" ]; then
-    raw=$(GH_TOKEN="$POOL_SLUG_TOK" gh api --paginate "repos/$2/issues/$3/comments?per_page=100" 2>/dev/null) || return 1
+    raw=$(GH_TOKEN="$POOL_SLUG_TOK" TRK_SLUG="$2" trk_gh_cli_comments "$3" 2>/dev/null) || return 1
   else
-    raw=$(gh api --paginate "repos/$2/issues/$3/comments?per_page=100" 2>/dev/null) || return 1
+    raw=$(TRK_SLUG="$2" trk_gh_cli_comments "$3" 2>/dev/null) || return 1
   fi
   printf '%s' "$raw" | jq -sc '{comments: [ .[] | if type == "array" then .[] else . end ]}' > "$1" 2>/dev/null || { : > "$1"; return 1; }
 }
@@ -2026,7 +2035,7 @@ pool_hold_comment_once() {
       *)             printf 'If that quoted line is ordinary prose rather than an instruction, a body hold has to be a line that BEGINS with `HOLD`, `HOLD:` or `HOLD —`; re-word it and the hold goes away.\n' ;;
     esac
   } > "$body"
-  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" gh api "repos/$POOL_SLUG/issues/$ticket/comments" -F "body=@$body" >/dev/null 2>&1; then
+  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" TRK_SLUG="$POOL_SLUG" trk_gh_cli_comment "$ticket" "$body" >/dev/null 2>&1; then
     : > "$sentinel"
     rc=0
   fi
@@ -2103,7 +2112,7 @@ pool_terminal_noted() {
     # terminal it describes — the respawn loop BH-1075 closed.
     printf 'If needed, comment `RETRY` on this ticket, or push to `%s`, and the next pool tick picks it up.\n' "${br:-?}"
   } > "$body"
-  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" gh api "repos/$POOL_SLUG/issues/$ticket/comments" -F "body=@$body" >/dev/null 2>&1; then
+  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" TRK_SLUG="$POOL_SLUG" trk_gh_cli_comment "$ticket" "$body" >/dev/null 2>&1; then
     : > "$base.terminal-noted"
     command -v psr_marker_put >/dev/null 2>&1 && { psr_marker_put "$P" "$key" terminal-noted "" || true; }
   fi
@@ -2131,7 +2140,7 @@ pool_pr_comment_once() {
   # ...ON THE CREDENTIAL THAT CAN SEE THE REPO, like every read above: a POST
   # the box PAT cannot make 404s, the sentinel is never written, and the pair of
   # calls repeats every tick for ever.
-  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" gh api "repos/$POOL_SLUG/issues/$ticket/comments" -F "body=@$body" >/dev/null 2>&1; then
+  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" TRK_SLUG="$POOL_SLUG" trk_gh_cli_comment "$ticket" "$body" >/dev/null 2>&1; then
     : > "$sentinel"
     rc=0
   fi

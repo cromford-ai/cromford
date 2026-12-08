@@ -1,0 +1,1 @@
+Exempt by BH-11527 (2026-12-06), proposed by the BH-11527 build. A shared helper with no identity of its own, the same contract as gh-issue-create.sh: bin/fly-pool.sh arms POOL_SLUG_TOK (or hold__arm) before it calls it. Full reason: the gh-identity line at the top of bin/lib/tracker/gh-thread.sh.

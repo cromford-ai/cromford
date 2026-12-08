@@ -20,13 +20,11 @@ bin/data-lane-apply.sh
 bin/decompose-parent-close.sh
 bin/dep-verify.sh
 bin/fleet-conf.sh
-bin/fly-pool.sh
 # pre-existing on main (gh_rest search/issues for a merged-PR count, not a tracker read); landed by BH-9455 (#9569) with main red on this ratchet since (#9513)
 bin/gh-ledger-report.sh
 bin/hotfix-after-deploy.sh
 bin/hotfix-migrate.sh
 bin/hotfix-seen.sh
-bin/hub-probe.sh
 bin/launch-fastpath.sh
 bin/lead-review-land.sh
 bin/lead-review.sh
@@ -34,7 +32,6 @@ bin/lead-verdict.sh
 bin/lib/archie-fm-improve/tickets.sh
 bin/lib/archie-fm-queue/enqueue.sh
 bin/lib/archie-fm-queue/reconcile.sh
-bin/lib/autoenqueue.sh
 bin/lib/block-gate.sh
 # pre-existing on main (gh api search/issues for merged PRs, not a tracker read); landed by BH-8324 after BH-7919 was cut
 bin/lib/box-move/proof.sh
@@ -60,7 +57,6 @@ bin/lib/issue-comment-cmd.sh
 bin/lib/issue-record.sh
 bin/lib/issue-state-lib.sh
 bin/lib/lead-gates-selfcheck.sh
-bin/lib/live-probes.sh
 bin/lib/mc-full-label-expiry.sh
 bin/lib/mc-prequeue.d/dispatch.sh
 bin/lib/mc-prequeue.d/red-comment.sh
@@ -161,7 +157,6 @@ bin/scheduler.sh
 bin/split-watchdog.sh
 bin/stack-launch.sh
 bin/staff-outcomes.sh
-bin/staff/watchman-collect.sh
 bin/triage-gate.sh
 bin/triage-map.sh
 bin/triage-shard.sh

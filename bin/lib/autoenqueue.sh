@@ -64,6 +64,17 @@
 # BH-8012: mcr_ae_unstable_ok (G5). Absent lib -> G5 keeps `clean` only.
 # shellcheck source=bin/lib/mc-required-ci.sh
 [ -r "${BASH_SOURCE[0]%/*}/mc-required-ci.sh" ] && . "${BASH_SOURCE[0]%/*}/mc-required-ci.sh"
+# BH-11527: the tracker seam. tracker_board_prefix (the fleet column-4 read
+# before the block gate), trk_gh_comments_since (the recover read) and
+# trk_gh_comment_text (the `@mergifyio queue` POST). Each sends what this lib
+# sent before. An absent file is absent functions: no issue for the block gate
+# and a failed send (failed-<n>), never a send recorded as done.
+# shellcheck source=bin/lib/tracker.sh
+[ -r "${BASH_SOURCE[0]%/*}/tracker.sh" ] && . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker/github-issues.sh
+[ -r "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" ] && . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker/gh-thread.sh
+[ -r "${BASH_SOURCE[0]%/*}/tracker/gh-thread.sh" ] && . "${BASH_SOURCE[0]%/*}/tracker/gh-thread.sh" 2>/dev/null || true
 
 AE_KIND=autoenqueue
 AE_BODY='@mergifyio queue'
@@ -552,7 +563,8 @@ _ae_gates() {
   # BLOCK_GATE_STREAK_K (review F3).
   if command -v bg_scan_read >/dev/null 2>&1; then
     local issue=""
-    [ "$("$(_ae_home)/bin/fleet-conf.sh" "$AE_P" board_prefix 2>/dev/null)" = "-" ] && issue=$(mc_issue_of "$rec" "$br")
+    command -v tracker_board_prefix >/dev/null 2>&1 \
+      && [ "$(HARNESS="$(_ae_home)" tracker_board_prefix "$AE_P" 2>/dev/null)" = "-" ] && issue=$(mc_issue_of "$rec" "$br")
     # BH-10316: the gate before a queue post reads GitHub live, not the
     # conductor's tick memo (bin/lib/mc/tick-memo.sh).
     command -v mc_tm_forget >/dev/null 2>&1 && mc_tm_forget "$AE_SLUG" "$num"
@@ -574,7 +586,7 @@ _ae_send() {
   if [ "$AE_RECOVER" = 1 ]; then
     since=$(_ae_since "$url" "$head"); [ -n "$since" ] || since=$(date -u -d '-1 day' '+%Y-%m-%dT%H:%M:%SZ')
     t=$(mktemp "${TMPDIR:-/tmp}/ae.XXXXXX") || return 1
-    rc=0; gh_rest GET "repos/$AE_SLUG/issues/$num/comments?since=$since&per_page=100" > "$t" || rc=$?
+    rc=0; TRK_SLUG="$AE_SLUG" trk_gh_comments_since "$num" "$since" > "$t" || rc=$?
     if [ "$rc" != 0 ]; then rm -f "$t"; _ae_skip "$key" "$head" recover "a posting row and the thread is unreadable — nothing sent this tick"; return 1; fi
     cid=$(jq -r --arg b "$AE_BODY" '[.[]? | select((.body // "" | gsub("^\\s+|\\s+$";"")) == $b)] | last | .id // empty' "$t" 2>/dev/null)
     rm -f "$t"
@@ -613,7 +625,7 @@ _ae_send() {
     _ae_log "$key not posted: the project lease was lost — nothing sent"; return 1
   fi
   t=$(mktemp "${TMPDIR:-/tmp}/ae.XXXXXX") || { if [ -n "$had" ]; then export GH_TOKEN="$tok"; else unset GH_TOKEN; fi; return 1; }
-  rc=0; gh_rest POST "repos/$AE_SLUG/issues/$num/comments" -f "body=$AE_BODY" > "$t" || rc=$?
+  rc=0; TRK_SLUG="$AE_SLUG" trk_gh_comment_text "$num" "$AE_BODY" > "$t" || rc=$?
   if [ -n "$had" ]; then export GH_TOKEN="$tok"; else unset GH_TOKEN; fi
   if [ "$rc" = 0 ] && [ "${GH_REST_STATUS:-}" = 201 ]; then
     cid=$(jq -r '.id // empty' "$t" 2>/dev/null); rm -f "$t"

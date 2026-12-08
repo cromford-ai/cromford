@@ -55,7 +55,8 @@ ghfake_route "$T/fakebin/gh" '*"/comments?per_page=100"*' --if -f "${T}/gh-fail"
 ghfake_route "$T/fakebin/gh" '*' --if -f "${T}/gh-fail" --err 'HTTP 502: fixture failure' --rc 1 --else --true --fi --true
 chmod +x "$T/fakebin/gh"; export PATH="$T/fakebin:$PATH"
 
-for L in bin/lib/issue-record-list.sh bin/lib/issue-record.sh bin/lib/prr-shadow.sh bin/lib/hold.sh; do
+# TEST-CHANGE (BH-11527): the block's comment reads go through bin/lib/tracker/gh-thread.sh.
+for L in bin/lib/issue-record-list.sh bin/lib/issue-record.sh bin/lib/prr-shadow.sh bin/lib/hold.sh bin/lib/tracker/gh-thread.sh; do
   ( cd "$DIR" && scratch_install_closure "$L" "$H" ) >/dev/null || bad "setup: could not install $L"
 done
 

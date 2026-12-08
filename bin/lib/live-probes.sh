@@ -31,6 +31,24 @@
 #     again, up to LIVE_PROBES_TRIES (3) times a head. Fail-open: rc 0 always.
 #     LIVE_PROBES=0 turns the lane off.
 
+# BH-11527: the tracker seam beside this lib (the lead review and
+# bin/pr-state-reconcile.sh both source it, so never through $HARNESS):
+# trk_gh_comments_page (lp_evidence's thread read) and trk_gh_comment_raw (the
+# report POST). Each sends what this lib sent before. An absent file is a read
+# that "could not be read" and a post that is not done (retried next tick).
+# Loaded on first use, never at source time: github-issues.sh sources
+# gh-rest.sh, whose gh-rest-var.sh would replace a sourcing caller's own
+# gh_rest_var (bin/pr-self-check.sh loads this lib only for lp_declared, and
+# its owner-PR lookup must stay off unless its caller armed gh_rest_var).
+_LP_LIB_DIR="${BASH_SOURCE[0]%/*}"
+_lp_trk_load() {
+  declare -F trk_gh_comments_page >/dev/null 2>&1 && declare -F trk_gh_comment_raw >/dev/null 2>&1 && return 0
+  # shellcheck source=bin/lib/tracker.sh
+  [ -r "$_LP_LIB_DIR/tracker.sh" ] && . "$_LP_LIB_DIR/tracker.sh" 2>/dev/null || true
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  [ -r "$_LP_LIB_DIR/tracker/github-issues.sh" ] && . "$_LP_LIB_DIR/tracker/github-issues.sh" 2>/dev/null || true
+}
+
 LIVE_PROBES_MAX=5            # probes run per PR head; more are listed as skipped
 LIVE_PROBES_OUT_LINES=40     # output lines kept per probe (the tail)
 LIVE_PROBES_OUT_BYTES=4000
@@ -225,8 +243,9 @@ lp_evidence() {
       || { rm -f "$tf"; echo "(no live-probe evidence: the PR comments could not be read, HTTP ${GH_REST_STATUS:-000})"; return 0; }
     all=$(jq -c . "$tf"); page=6
   fi
+  [ "$page" -le 5 ] && _lp_trk_load
   while [ "$page" -le 5 ]; do
-    gh_rest GET "repos/$slug/issues/$n/comments?per_page=100&page=$page" > "$tf" 2>/dev/null \
+    TRK_SLUG="$slug" trk_gh_comments_page "$n" "$page" > "$tf" 2>/dev/null \
       && raw=$(cat "$tf") && jq -e 'type == "array"' <<<"$raw" >/dev/null 2>&1 \
       || { rm -f "$tf"; echo "(no live-probe evidence: the PR comments could not be read, HTTP ${GH_REST_STATUS:-000})"; return 0; }
     all=$(jq -c --argjson a "$all" '$a + .' <<<"$raw")
@@ -304,7 +323,8 @@ lp_run_for_head() {
     _lp_notdone "$slug" "$n" "$head" "$((tries + 1))" "no App installation token (gh_auth_for gave none, or the PAT); not posted, a PAT comment is not evidence"
     rm -f "$mark".out.* "$res" "$cf"; return 0
   fi
-  if ! gh_rest POST "repos/$slug/issues/$n/comments" -F "body=@$cf" > "$mark.resp" 2>/dev/null; then
+  _lp_trk_load
+  if ! TRK_SLUG="$slug" trk_gh_comment_raw "$n" "$cf" > "$mark.resp" 2>/dev/null; then
     _lp_notdone "$slug" "$n" "$head" "$((tries + 1))" "comment not posted (HTTP ${GH_REST_STATUS:-000})"
     rm -f "$mark".out.* "$res" "$cf" "$mark.resp"; return 0
   fi

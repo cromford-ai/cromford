@@ -67,7 +67,7 @@ pool_terminal_noted() {
     # terminal it describes — the respawn loop BH-1075 closed.
     printf 'If needed, comment `RETRY` on this ticket, or push to `%s`, and the next pool tick picks it up.\n' "${br:-?}"
   } > "$body"
-  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" gh api "repos/$POOL_SLUG/issues/$ticket/comments" -F "body=@$body" >/dev/null 2>&1; then
+  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" TRK_SLUG="$POOL_SLUG" trk_gh_cli_comment "$ticket" "$body" >/dev/null 2>&1; then
     : > "$base.terminal-noted"
     command -v psr_marker_put >/dev/null 2>&1 && { psr_marker_put "$P" "$key" terminal-noted "" || true; }
   fi
@@ -95,7 +95,7 @@ pool_pr_comment_once() {
   # ...ON THE CREDENTIAL THAT CAN SEE THE REPO, like every read above: a POST
   # the box PAT cannot make 404s, the sentinel is never written, and the pair of
   # calls repeats every tick for ever.
-  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" gh api "repos/$POOL_SLUG/issues/$ticket/comments" -F "body=@$body" >/dev/null 2>&1; then
+  if GH_TOKEN="${POOL_SLUG_TOK:-${GH_TOKEN:-}}" TRK_SLUG="$POOL_SLUG" trk_gh_cli_comment "$ticket" "$body" >/dev/null 2>&1; then
     : > "$sentinel"
     rc=0
   fi

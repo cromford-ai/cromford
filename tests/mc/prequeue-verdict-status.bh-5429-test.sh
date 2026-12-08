@@ -44,6 +44,9 @@ cp "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/merge-conductor-lib.sh" "$DIR/bin/
    "$DIR/bin/lib/verdict-status.sh" "$DIR/bin/lib/mc-prequeue.sh" "$T/h/bin/lib/" || exit 1
 cp "$DIR"/bin/lib/mc/*.sh "$T/h/bin/lib/mc/" || exit 1
 cp "$DIR"/bin/lib/jobs/*.sh "$T/h/bin/lib/jobs/" || exit 1
+# TEST-CHANGE (BH-11527): autoenqueue.sh posts through the tracker seam beside it.
+# scratch-closure-allow: this hand-built conductor tree takes only the three seam files autoenqueue.sh sources; scratch_install_closure bin/lib/tracker.sh would also bring gh-app-auth.sh and lane-gate.sh, which change the token and gate paths the suite pins
+mkdir -p "$T/h/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$T/h/bin/lib/"; cp "$DIR/bin/lib/tracker/github-issues.sh" "$DIR/bin/lib/tracker/gh-thread.sh" "$T/h/bin/lib/tracker/"
 cp "$DIR/bin/merge-conductor.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/jobs-client.sh" "$T/h/bin/" || exit 1
 # The lib under test. Absent on the merge base: the red this opens on.
 [ -r "$DIR/bin/lib/mc-prequeue.d/status.sh" ] && cp "$DIR/bin/lib/mc-prequeue.d/status.sh" "$T/h/bin/lib/mc-prequeue.d/"

@@ -1,8 +1,8 @@
 #!/bin/bash
 # bin/staff/watchman-collect.sh — Watchman's collector. bin/staff.sh runs it
 # at step 6 of `staff.sh tick watchman` and claims what it prints. No model
-# call. GitHub only through gh_rest, and only to close a rotated credential's
-# filed issue.
+# call. GitHub only through the tracker seam (trk_gh_close_completed), and
+# only to close a rotated credential's filed issue.
 #
 # Three checks:
 #
@@ -91,6 +91,8 @@ BIN="$(cd "$(dirname "$0")/.." && pwd)"
   . "$BIN/lib/lane-gate.sh" 2>/dev/null || true
   . "$BIN/jobs-client.sh" 2>/dev/null || true
   . "$BIN/lib/gh-rest.sh" 2>/dev/null || true
+  . "$BIN/lib/tracker.sh" 2>/dev/null || true
+  . "$BIN/lib/tracker/github-issues.sh" 2>/dev/null || true
   . "$BIN/lib/gitleaks-pin.sh" 2>/dev/null || true
   . "$BIN/lib/watchman-allow.sh" 2>/dev/null || true
 }
@@ -574,10 +576,11 @@ for lf in "$WMS/due"/*; do
   if [ "$st" != filed ] || ! [[ $url =~ $ISSUE_RE ]]; then
     log "watchman: $id rotated; finding ${fp:0:12} is $st, not filed with an issue; latch dropped, nothing posted"; rm -f "$lf"; continue
   fi
+  iorg="${BASH_REMATCH[1]}"; irepo="${BASH_REMATCH[2]}"; inum="${BASH_REMATCH[3]}"
   command -v gh_rest >/dev/null 2>&1 || { log "watchman: gh_rest missing; $id not closed; retried next tick"; continue; }
-  printf '{"state":"closed","state_reason":"completed"}\n' > "$TMP/patch.json"
+  declare -F trk_gh_close_completed >/dev/null || { log "watchman: the tracker seam is missing; $id not closed; retried next tick"; continue; }
   grc=0
-  gh_rest PATCH "repos/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/issues/${BASH_REMATCH[3]}" --input "$TMP/patch.json" > /dev/null 2>&1 || grc=$?
+  TRK_SLUG="$iorg/$irepo" trk_gh_close_completed "$inum" > /dev/null 2>&1 || grc=$?
   if [ "$grc" != 0 ]; then
     log "watchman: close of $url failed (rc=$grc HTTP ${GH_REST_STATUS:-}); latch kept, retried next tick"; continue
   fi

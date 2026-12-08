@@ -107,6 +107,9 @@ mkdir -p "$T/h/bin/lib/mc" "$T/h/bin/lib/jobs" "$T/h/logs" "$T/h/state/merge-con
 cp "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/merge-conductor-lib.sh" "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" \
    "$DIR/bin/lib/gh-repo-token.sh" "$DIR/bin/lib/autoenqueue.sh" "$DIR/bin/lib/pr-dep-gate.sh" "$DIR/bin/lib/hold.sh" "$T/h/bin/lib/"
 cp "$DIR"/bin/lib/mc/*.sh "$T/h/bin/lib/mc/"; cp "$DIR"/bin/lib/jobs/*.sh "$T/h/bin/lib/jobs/"
+# TEST-CHANGE (BH-11527): autoenqueue.sh posts through the tracker seam beside it.
+# scratch-closure-allow: this hand-built conductor tree takes only the three seam files autoenqueue.sh sources; scratch_install_closure bin/lib/tracker.sh would also bring gh-app-auth.sh and lane-gate.sh, which change the token and gate paths the suite pins
+mkdir -p "$T/h/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$T/h/bin/lib/"; cp "$DIR/bin/lib/tracker/github-issues.sh" "$DIR/bin/lib/tracker/gh-thread.sh" "$T/h/bin/lib/tracker/"
 cp "$DIR/bin/merge-conductor.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/jobs-client.sh" "$T/h/bin/"
 cp "$DIR/bin/merge-conductor-backstop.sh" "$T/h/bin/"
 printf 'mgfy %s - - 2 box-m\n' "$SLUG" > "$T/h/fleet.conf"; export FLEET_CONF="$T/h/fleet.conf"

@@ -183,6 +183,9 @@ cp "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/merge-conductor-lib.sh" "$DIR/bin/
    "$DIR/bin/lib/mc-hold-comment.sh" "$DIR/bin/lib/lane-switch.sh" "$DIR/bin/lib/mc-prequeue.sh" "$T/h/bin/lib/" || exit 1
 cp "$DIR"/bin/lib/mc/*.sh "$T/h/bin/lib/mc/" || exit 1
 cp "$DIR"/bin/lib/jobs/*.sh "$T/h/bin/lib/jobs/" || exit 1
+# TEST-CHANGE (BH-11527): autoenqueue.sh posts through the tracker seam beside it.
+# scratch-closure-allow: this hand-built conductor tree takes only the three seam files autoenqueue.sh sources; scratch_install_closure bin/lib/tracker.sh would also bring gh-app-auth.sh and lane-gate.sh, which change the token and gate paths the suite pins
+mkdir -p "$T/h/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$T/h/bin/lib/"; cp "$DIR/bin/lib/tracker/github-issues.sh" "$DIR/bin/lib/tracker/gh-thread.sh" "$T/h/bin/lib/tracker/"
 cp "$DIR/bin/merge-conductor.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/jobs-client.sh" "$T/h/bin/" || exit 1
 [ -r "$DISPATCH_LIB" ] && cp "$DISPATCH_LIB" "$T/h/bin/lib/mc-prequeue.d/"
 printf 'to_lane_hold() { return 1; }\nto_lane_lead_fence() { TO_LEAD_CLEARED=0; return 1; }\n' > "$T/h/bin/lib/ticket-ownership.sh"

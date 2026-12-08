@@ -72,6 +72,9 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/jobs-client.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest.sh" 2>/dev/null || true
   . "$SELF/lib/gh-rest-list.sh" 2>/dev/null || true
+  # BH-11527: the tracker seam (tracker_board_prefix, trk_gh_comment_raw).
+  . "$SELF/lib/tracker.sh" 2>/dev/null || true
+  . "$SELF/lib/tracker/github-issues.sh" 2>/dev/null || true
   . "$SELF/lib/hub-probes/common.sh" 2>/dev/null || true
   . "$SELF/lib/hub-probes/on-pass.sh" 2>/dev/null || true
 }
@@ -134,7 +137,7 @@ deliver() {
   IFS=$'\t' read -r project key probe verdict hs < <(jq -r \
     '[.project, .ticket_key, .probe, .verdict, (.http_status // "" | tostring)] | @tsv' "$j" 2>/dev/null)
   if [ -z "${project:-}" ] || [ -z "${probe:-}" ]; then inc bad-key; note "bad-spool id=$id"; return 0; fi
-  bp=$("$SELF/fleet-conf.sh" "$project" board_prefix 2>/dev/null)
+  bp=$(HARNESS="${SELF%/*}" tracker_board_prefix "$project" 2>/dev/null)
   repo=$("$SELF/fleet-conf.sh" "$project" repo 2>/dev/null)
   if [ "$bp" != "-" ] || [ -z "$repo" ]; then
     note "not-configured: comment id=$id project=$project"
@@ -164,7 +167,7 @@ deliver() {
     fence_safe < "$o"
     printf '```\n\n<!-- hub-probe:%s -->\n' "$id"
   } > "$TMP/body.md"
-  rc=0; gh_rest POST "repos/$repo/issues/$num/comments" -F "body=@$TMP/body.md" > "$TMP/post.json" || rc=$?
+  rc=0; TRK_SLUG="$repo" trk_gh_comment_raw "$num" "$TMP/body.md" > "$TMP/post.json" || rc=$?
   if [ "$rc" != 0 ]; then
     inc post-failed; note "post-failed id=$id rc=$rc http=${GH_REST_STATUS:-000}"; return 0
   fi

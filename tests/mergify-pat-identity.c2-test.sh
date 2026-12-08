@@ -43,6 +43,9 @@ for f in gh-rest-ledger.sh gh-rest.sh gh-app-default.sh gh-repo-token.sh env-pat
   cp "$DIR/bin/lib/$f" "$H/bin/lib/"
 done
 cp "$DIR/bin/lib/mc/queue.sh" "$H/bin/lib/mc/"
+# TEST-CHANGE (BH-11527): autoenqueue.sh posts through the tracker seam beside it.
+# scratch-closure-allow: this hand-built conductor tree takes only the three seam files autoenqueue.sh sources; scratch_install_closure bin/lib/tracker.sh would also bring gh-app-auth.sh and lane-gate.sh, which change the token and gate paths the suite pins
+mkdir -p "$H/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$H/bin/lib/"; cp "$DIR/bin/lib/tracker/github-issues.sh" "$DIR/bin/lib/tracker/gh-thread.sh" "$H/bin/lib/tracker/"
 : > "$H/env/github-app.env"
 cat > "$H/bin/gh-token.sh" <<STUB
 #!/bin/bash

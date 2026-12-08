@@ -158,8 +158,17 @@ _jobs_req_file() {
   esac
   return 1
 }
+# TEST-CHANGE (BH-11527): the close now goes through trk_gh_close_completed,
+# which sends the same two fields as `-f k=v` pairs instead of `--input <file>`.
+# The stub logs the JSON body GitHub receives in either form, so the W3/W11
+# body assertions below are unchanged.
 gh_rest() {
-  printf 'gh_rest %s %s %s\n' "$1" "$2" "$( [ "${3:-}" = --input ] && jq -c . "$4")" >> "$FXT/wm-gh.log"
+  local body=""
+  if [ "${3:-}" = --input ]; then body=$(jq -c . "$4")
+  elif [ "${3:-}" = -f ]; then
+    body=$(shift 2; o='{}'; while [ $# -ge 2 ] && [ "$1" = -f ]; do o=$(jq -c --arg k "${2%%=*}" --arg v "${2#*=}" '. + {($k): $v}' <<<"$o"); shift 2; done; printf '%s' "$o")
+  fi
+  printf 'gh_rest %s %s %s\n' "$1" "$2" "$body" >> "$FXT/wm-gh.log"
   if [ -f "$FXT/patch.rc" ]; then GH_REST_STATUS=000; return "$(cat "$FXT/patch.rc")"; fi
   GH_REST_STATUS=200; printf '{"number":7,"state":"closed"}\n'; return 0
 }
