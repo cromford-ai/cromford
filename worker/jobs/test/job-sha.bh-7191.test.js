@@ -79,7 +79,16 @@ test('BH-7305 job start records carry the harness sha', async (t) => {
     assert.equal(ca.body.id, ea.body.id);
     assert.deepEqual(Object.keys(ca.body).sort(), Object.keys(cb.body).sort(), 'the answer gains no field');
     assert.equal(ca.body.lane, cb.body.lane);
-    assert.equal(ca.body.lease_until, cb.body.lease_until);
+    // BH-11572: the two claims can cross a second boundary, so compare the lease window, not the wall-clock lease_until.
+    const win = (db, id) => {
+      const r = db.prepare('SELECT claimed_at, lease_until FROM lane_runs WHERE id=?').get(id);
+      return { r, s: (Date.parse(r.lease_until) - Date.parse(r.claimed_at)) / 1000 };
+    };
+    const wa = win(a.db, ea.body.id); const wb = win(b.db, eb.body.id);
+    assert.equal(ca.body.lease_until, wa.r.lease_until, 'the answer carries its own row lease');
+    assert.equal(cb.body.lease_until, wb.r.lease_until);
+    assert.ok(Number.isFinite(wa.s) && wa.s > 0, 'a real lease window');
+    assert.equal(wa.s, wb.s, 'the same lease window with or without the field');
     assert.equal(ca.body.attempts, cb.body.attempts);
     assert.equal(eb.body.id, ea.body.id);
     assert.equal((await listRun(a.DB, ea.body.id)).harness_commit, null);

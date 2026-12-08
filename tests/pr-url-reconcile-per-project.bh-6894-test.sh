@@ -13,6 +13,7 @@
 #   A2  no flag links every record; summary line has no project=
 #   A3  a root built from the .ro snapshot list only gives pa the same result,
 #       and every file the run writes is rw or on the NOT CARRIED list
+#       A3 runs under a 40-character JOBS_BOX (a CI runner name, BH-11573)
 #   A4  --dispatch, placement hub, spread unset: `started 2 project run(s)
 #       (period 120s` and one project= summary line per project
 #   A4f --dispatch, lane_placement.pr-url-reconcile=fly (worker stub): one
@@ -157,7 +158,8 @@ while IFS=$'\t' read -r t rel; do
   if [ "$t" = d ]; then mkdir -p "$S/$rel"; else mkdir -p "$S/$(dirname "$rel")"; cp -p "$FULL/$rel" "$S/$rel"; fi
 done <<<"$LIST"
 ( cd "$S" && find . -type f ! -path './bin/*' -exec sha256sum {} + | sort ) > "$T/a3.before"
-run --project pa
+# A CI runner name of this length makes lane_switch log to logs/lane-gate.log (BH-11573).
+JOBS_BOX=monkci--ubuntu-24-04-4--5b0fb1501d17d1c3 run --project pa
 [ "$RC" = 0 ] && ok "A3 rc 0 on the snapshot root" || bad "A3 rc=$RC err=$(cat "$H/err.txt")"
 for r in pa-BH-1 pool-pa-BH-2 fly-pa-BH-3; do
   norm "$S/builds/$r-$STAMPDIR/RESULT" | cmp -s - "$T/a1.$r.after" \
@@ -172,14 +174,17 @@ while IFS= read -r rel; do
   [ -n "$rel" ] || continue
   case "$rel" in
     # NOT CARRIED (the .rw header): the lane log rides back as the lane log;
-    # the stderr log, gh-rate.log, ALERTS.log, locks, the lane-gate cache and
-    # the stub's own files stay put.
-    logs/pr-url-reconcile.log|logs/pr-url-reconcile.stderr.log|logs/ALERTS.log|logs/gh-rate.log) continue ;;
+    # the stderr log, gh-rate.log, ALERTS.log, the lane gate's log, locks, the
+    # lane-gate cache and the stub's own files stay put.
+    logs/pr-url-reconcile.log|logs/pr-url-reconcile.stderr.log|logs/ALERTS.log|logs/gh-rate.log|logs/lane-gate.log) continue ;;
     locks/*|state/lane-gate/*|gh-calls.log|out.txt|err.txt) continue ;;
   esac
   ( export HARNESS="$S" LRI_MANIFEST_DIR="$DIR/catalog/lane-run-inputs.d"
     . "$DIR/bin/lib/lane-run-inputs.sh" && lri_member_ok pa "$rel" - rw pr-url-reconcile ) || OUTSIDE="$OUTSIDE $rel"
 done <<<"$CHANGED"
+grep -q 'cannot be a settings key' "$S/logs/lane-gate.log" 2>/dev/null \
+  && ok "A3 the long JOBS_BOX wrote 'cannot be a settings key' to logs/lane-gate.log" \
+  || bad "A3 no 'cannot be a settings key' line in logs/lane-gate.log: $(cat "$S/logs/lane-gate.log" 2>&1)"
 [ -n "$CHANGED" ] && [ -z "$OUTSIDE" ] && ok "A3 every written file is rw or NOT CARRIED ($(grep -c . <<<"$CHANGED") files)" \
   || bad "A3 written outside the rw list:${OUTSIDE:- (nothing written)}"
 

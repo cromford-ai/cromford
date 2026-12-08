@@ -12,6 +12,7 @@
 #     pushes in it and writes the conductor's logs)
 #   logs/pr-url-reconcile.stderr.log (:256, gh's stderr; machine-local)
 #   logs/gh-rate.log (bin/lib/gh-limit-logger.sh:123; machine-local)
+#   logs/lane-gate.log (bin/lib/lane-switch.sh:159, bin/lib/lane-gate.sh; machine-local)
 # Secrets, locks and machine-local caches are never carried: env/*, locks/*,
 # state/lane-gate/*. logs/pr-url-reconcile.log rides back as the lane log
 # (.lri/log-append). No @row: the lane writes no fleet-wide TSV.

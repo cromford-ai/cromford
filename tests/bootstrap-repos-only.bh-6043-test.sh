@@ -67,7 +67,10 @@ chmod +x "$T"/fakebin/*
 # normal reads fill on every box (bin/lib/lane-gate.sh); it is not setup.
 snap() { ( cd "$T" && find root etc-harness -path root/repos -prune -o -path root/harness/state/lane-gate -prune -o -print 2>/dev/null \
            | grep -vxF root/harness/state | LC_ALL=C sort ); }
-run() { ( export PATH="$T/fakebin:$PATH" HARNESS="$R/harness" HOME="$R"; unset GH_TOKEN
+# JOBS_BOX is pinned: the box name comes from JOBS_BOX, else `hostname -s`. A
+# name over 39 chars (CI runner monkci--ubuntu-24-04-4--5b0fb1501d17d1c3) is no
+# settings key, so lane_switch logs to logs/lane-gate.log and R3 fails (BH-11571).
+run() { ( export PATH="$T/fakebin:$PATH" HARNESS="$R/harness" HOME="$R" JOBS_BOX=bm-test-box; unset GH_TOKEN
           bash "$BM" "$@" ) > "$T/out" 2>&1; echo $?; }
 
 echo "== R1-R3: --repos-only =="
