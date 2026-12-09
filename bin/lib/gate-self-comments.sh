@@ -122,6 +122,10 @@ gate_self_absorb() {
     ' <<<"$live" 2>/dev/null) || { printf '%s\n' "$live"; return 0; }
 
   out="$live"
+  # The thread reads go through the GitHub adapter. Without it each read
+  # fails (no such command), so nothing is read: fail-open, the streak counts.
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_comments_since_form >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null
   t=$(mktemp "${TMPDIR:-/tmp}/gate-self.XXXXXX") || { printf '%s\n' "$live"; return 0; }
   while IFS=$'\t' read -r n bc bu bm lc lu lm; do
     [ -n "$n" ] || continue
@@ -138,7 +142,7 @@ gate_self_absorb() {
       acc='[]'; since="$bu"; verdict="read"
       for page in 1 2 3; do
         rc=0
-        gh_rest GET "repos/$slug/issues/$n/comments" -f since="$since" -F per_page=100 -F page="$page" > "$t" 2>/dev/null || rc=$?
+        TRK_SLUG="$slug" trk_gh_comments_since_form "$n" "$since" "$page" > "$t" 2>/dev/null || rc=$?
         if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$t" >/dev/null 2>&1; then verdict=""; failed=1; break; fi
         acc=$(jq -c --slurpfile pg "$t" '. + $pg[0]' <<<"$acc" 2>/dev/null) || { verdict=""; break; }
         [ "$(jq 'length' "$t")" -lt 100 ] && break

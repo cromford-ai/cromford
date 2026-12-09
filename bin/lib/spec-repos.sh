@@ -82,8 +82,10 @@ spec_repos_load() {
     SPEC_REPOS="${_SPEC_REPOS_CACHE[$key]#?:}"
     return "${_SPEC_REPOS_CACHE[$key]%%:*}"
   fi
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_issue_raw >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null || return 2
   f=$(mktemp "${TMPDIR:-/tmp}/spec-repos.XXXXXX") || return 2
-  GH_TOKEN="${SPEC_REPOS_GH_TOKEN:-${GH_TOKEN:-}}" gh_rest GET "repos/$slug/issues/$tid" > "$f" || rc=$?
+  GH_TOKEN="${SPEC_REPOS_GH_TOKEN:-${GH_TOKEN:-}}" TRK_SLUG="$slug" trk_gh_issue_raw "$tid" > "$f" || rc=$?
   if [ "$rc" = 0 ]; then
     body=$(jq -r '.body // ""' "$f" 2>/dev/null) || rc=75
   fi

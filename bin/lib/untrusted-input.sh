@@ -151,11 +151,15 @@ _ui_allow_json() { # the trigger.actors.<p> entries as a JSON array (empty unles
 }
 
 # _ui_gh_text <slug> <n> <out> — the issue title, body and the comments we scan.
+# Both reads go through the GitHub adapter (bin/lib/tracker/github-issues.sh).
 # rc 0 read, 2 unreadable (UI_NOTE says why).
 _ui_gh_text() {
   local slug="$1" n="$2" out="$3" pg=1 rc cnt pf apps allow
   command -v gh >/dev/null 2>&1 || { UI_NOTE="no gh on this box"; return 2; }
   command -v gh_rest >/dev/null 2>&1 || { UI_NOTE="gh-rest lib missing"; return 2; }
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_comments_page >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null \
+    || { UI_NOTE="tracker adapter missing"; return 2; }
   [ -n "${HARNESS_SELF_JQ_DEF:-}" ] || { UI_NOTE="harness-self lib missing, our own comments cannot be told"; return 2; }
   apps=$(harness_self_apps_json 2>/dev/null)
   case "$apps" in ''|'[]') UI_NOTE="harness self-app list empty, our own comments cannot be told"; return 2 ;; esac
@@ -163,7 +167,7 @@ _ui_gh_text() {
   pf="$out.page"
   rc=0
   ( command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$slug" >/dev/null 2>&1
-    gh_rest GET "repos/$slug/issues/$n" > "$pf" 2>/dev/null ) || rc=$?
+    TRK_SLUG="$slug" trk_gh_issue_raw "$n" > "$pf" 2>/dev/null ) || rc=$?
   if [ "$rc" != 0 ] || ! jq -e 'type == "object"' "$pf" >/dev/null 2>&1; then
     UI_NOTE="issue read rc=$rc"; rm -f "$pf"; return 2
   fi
@@ -171,7 +175,7 @@ _ui_gh_text() {
   while [ "$pg" -le "$UI_COMMENT_PAGES" ]; do
     rc=0
     ( command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$slug" >/dev/null 2>&1
-      gh_rest GET "repos/$slug/issues/$n/comments?per_page=100&page=$pg" > "$pf" 2>/dev/null ) || rc=$?
+      TRK_SLUG="$slug" trk_gh_comments_page "$n" "$pg" > "$pf" 2>/dev/null ) || rc=$?
     [ "$rc" = 0 ] || { UI_NOTE="comments page $pg rc=$rc"; rm -f "$pf"; return 2; }
     cnt=$(jq -e 'if type == "array" then length else error("not a list") end' "$pf" 2>/dev/null) \
       || { UI_NOTE="comments page $pg is not a JSON list"; rm -f "$pf"; return 2; }
@@ -217,7 +221,9 @@ ui_check() {
   f="$d/untrusted-input.txt"
   : > "$f" 2>/dev/null && : > "$d/untrusted-scan.tsv" || { UI_NOTE="$d unwritable"; return 2; }
   command -v ta_allowlist >/dev/null 2>&1 && ta_allowlist "$p"
-  bp=$("$r/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null) || bp=""
+  # shellcheck source=bin/lib/tracker.sh
+  declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null
+  bp=$(tracker_board_prefix "$p" 2>/dev/null) || bp=""
   if [ "$bp" = - ]; then
     n=$(printf '%s' "$k" | sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p')
     [ -n "$n" ] || case "$t" in ''|*[!0-9]*) ;; *) n="$t" ;; esac

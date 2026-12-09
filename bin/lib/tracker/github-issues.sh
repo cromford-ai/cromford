@@ -216,6 +216,31 @@ trk_gh_issue_comment_get() {
   GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/comments/$1"
 }
 
+# Two thread reads for the gate-self-comments and stall-alerts libs. Each
+# sends the request its caller sent before, in the same argument form, so the
+# ETag cache key and the gh-rest ledger path do not change. The caller's
+# GH_REASON passes through (unset logs as `none`). rc as gh_rest; 1 and no
+# call on a bad slug or argument. Never in a subshell, so GH_REST_STATUS stays
+# set for the caller.
+
+# trk_gh_comments_since_form <n> <since-iso> <page> — one raw page
+# (per_page=100) of issue <n>'s comments made or edited at or after <since>,
+# sent as form args (bin/lib/gate-self-comments.sh). The since is a timestamp
+# (a fraction or an offset is kept); the page is 1..9999.
+trk_gh_comments_since_form() {
+  _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[0-9][0-9TZ:.+-]*$ ]] \
+    && [[ "${3:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/comments" -f since="$2" -F per_page=100 -F page="$3"
+}
+
+# trk_gh_hold_search_raw — the ONE search of the open ai-build issues of
+# $TRK_SLUG with HOLD in a comment, oldest update first, 100 items
+# (bin/lib/stall-alerts.sh stall_hold_candidates).
+trk_gh_hold_search_raw() {
+  command -v gh_rest >/dev/null 2>&1 && [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "search/issues?q=repo:$TRK_SLUG+is:issue+is:open+label:ai-build+HOLD+in:comments&sort=updated&order=asc&per_page=100"
+}
+
 # trk_gh_search_issues <q> — one raw page (per_page=100) of GET search/issues
 # for the query <q>, exactly as gh_rest answers it, and gh_rest's own rc
 # (bin/lib/epic-blocker.sh's "Part of #N" / "epic #N" child search, BH-9513).

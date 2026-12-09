@@ -153,6 +153,19 @@ _ps_stp() {
   command -v stp_idle >/dev/null 2>&1
 }
 
+# ps_step_count -> the number of `<KEY> step s/N` commits on $BASE..HEAD of $WT
+# (stp_steps, bin/lib/stage-progress.sh), read from the tree after the
+# checkpoint (BH-11603). `unknown` when the lib is not loaded, $WT is not a work
+# tree or $BASE does not resolve: never a 0 the hub could read as a fact.
+ps_step_count() {
+  _ps_stp && command -v stp_steps >/dev/null 2>&1 || { echo unknown; return 0; }
+  { [ -n "${WT:-}" ] && [ -n "${KEY:-}" ] && git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; } || { echo unknown; return 0; }
+  git -C "$WT" rev-parse -q --verify "${BASE:-}^{commit}" >/dev/null 2>&1 \
+    || git -C "$WT" rev-parse -q --verify "origin/${BASE:-}^{commit}" >/dev/null 2>&1 || { echo unknown; return 0; }
+  stp_steps | grep -c .
+  return 0
+}
+
 # ps_idle_s [stage] -> sets PS_IDLE_S: the work seconds since this round's
 # newest milestone that counts, and PS_STALL_RULE: idle or work-only (BH-11583). rc 1 when the machine has no clock. With no
 # stage-progress lib nothing is a milestone, so PS_IDLE_S is the work clock.
@@ -272,6 +285,7 @@ ps_cap_fire() {
     echo "- capped at stage: $stage, after ${u:-?}s (cap ${c:-?}s)"
     echo "- branch: ${BRANCH:-none}${head:+ at $head} (${wip} wip checkpoint commit(s), pushed)"
     echo "- plan published for the next machine: $pub"
+    echo "- step commits on the branch: $(ps_step_count)"
     echo "- build dir on this machine: $(basename "$BUILD")"
     [ -z "$sig" ] || echo "$sig"
     _ps_xg; echo "- gate seconds off the cap clock: $([ "$_PS_XG" = 1 ] && ps_gate_s || echo 0)"
@@ -330,6 +344,7 @@ ps_gate_handoff() {
     echo "- stopped at stage: gate ($step could not run $runs time(s) on $host: $cause)"
     echo "- branch: ${BRANCH:-none}${head:+ at $head} (pushed)"
     echo "- plan published for the next machine: $pub"
+    echo "- step commits on the branch: $(ps_step_count)"
     echo "- build dir on this machine: $(basename "$BUILD")"
     echo "$sig"
     echo "$gl"

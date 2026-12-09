@@ -45,7 +45,6 @@ bin/lib/fc-board.sh
 bin/lib/fc-issues.sh
 bin/lib/file-children.sh
 bin/lib/gate-release/reoffer.sh
-bin/lib/gate-self-comments.sh
 bin/lib/gh-rest.sh
 bin/lib/gh-shim/followup-guard.sh
 bin/lib/hold-push.sh
@@ -70,9 +69,7 @@ bin/lib/mc/review-block-park.sh
 bin/lib/mc/settle.sh
 bin/lib/mrb-act.sh
 bin/lib/needs-human/release.sh
-bin/lib/perf-ticket.sh
 bin/lib/plan-blocked.sh
-bin/lib/plan-thread.sh
 bin/lib/pool-push-rejected.sh
 bin/lib/pr-dep-gate.sh
 bin/lib/pr-owner/stale.sh
@@ -106,9 +103,7 @@ bin/lib/slice-closeout.sh
 bin/lib/slice-gate.sh
 bin/lib/slice-prs.sh
 bin/lib/slice-remainder.sh
-bin/lib/spec-repos.sh
 bin/lib/stack-wait.sh
-bin/lib/stall-alerts.sh
 bin/lib/starved-ready.sh
 bin/lib/steer-deliver.sh
 bin/lib/ticket-hold-cmd.sh
@@ -121,7 +116,6 @@ bin/lib/trigger-actor.sh
 bin/lib/unblock/act.sh
 bin/lib/unblock/override.sh
 bin/lib/untriaged-board-read.sh
-bin/lib/untrusted-input.sh
 bin/lib/wake-class-split-chain.sh
 # pre-existing on main (gh api issue comments); landed after BH-7919 was cut
 bin/lib/web-human/board.sh

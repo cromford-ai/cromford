@@ -53,9 +53,14 @@ pt_classify() {
 }
 
 # _pt_read <repo> <n> <dir> — the issue's title, body and labels CSV into
-# <dir>/t, <dir>/b, <dir>/l. rc 3 on any failure.
+# <dir>/t, <dir>/b, <dir>/l, read through the GitHub adapter
+# (bin/lib/tracker/github-issues.sh, sourced here for every caller:
+# pt_classify_issue and bin/lib/lead-outcome-cap.sh). rc 3 on any failure.
 _pt_read() {
-  gh_rest GET "repos/$1/issues/$2" > "$3/j" || { echo "perf-ticket: unknown (#$2 HTTP $GH_REST_STATUS $GH_REST_REASON)" >&2; return 3; }
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_issue_raw >/dev/null || . "$_PT_DIR/tracker/github-issues.sh" 2>/dev/null \
+    || { echo "perf-ticket: unknown (#$2 no tracker adapter)" >&2; return 3; }
+  TRK_SLUG="$1" trk_gh_issue_raw "$2" > "$3/j" || { echo "perf-ticket: unknown (#$2 HTTP ${GH_REST_STATUS:-000} ${GH_REST_REASON:-})" >&2; return 3; }
   jq -r '.title // ""' "$3/j" > "$3/t" 2>/dev/null && jq -r '.body // ""' "$3/j" > "$3/b" 2>/dev/null \
     && jq -r '[.labels[]?.name] | join(",")' "$3/j" > "$3/l" 2>/dev/null \
     || { echo "perf-ticket: unknown (#$2 unreadable JSON)" >&2; return 3; }

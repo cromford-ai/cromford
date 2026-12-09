@@ -101,7 +101,16 @@ pool_vm_job_kind() {
   if [ "$k" = build ]; then
     st=$(jq -r '.stage // ""' "${2:-/dev/null}" 2>/dev/null)
     if [ "$st" = execute ]; then k=execute
-    elif [ "$(pool_vm_class_for plan)" = model ]; then k=plan
+    elif [ "$(pool_vm_class_for plan)" = model ]; then
+      k=plan
+      # BH-11603: no second PLAN. A key whose newest capped round published its
+      # plan and has a step commit is an execute job (bin/lib/pool-plan-once.sh).
+      # 1 is the documented fallback of the POOL_NO_SECOND_PLAN knob, row
+      # lane.fly-pool.<project>.pool_no_second_plan; 0 = today's plan job.
+      if [ "${POOL_NO_SECOND_PLAN:-1}" != 0 ] && [ -n "${HARNESS:-}" ] && [ -n "${P:-}" ]; then
+        command -v ppo_plan_kept >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/pool-plan-once.sh" 2>/dev/null
+        command -v ppo_plan_kept >/dev/null 2>&1 && ppo_plan_kept "$HARNESS" "$P" "${1:-}" >/dev/null 2>&1 && k=execute
+      fi
     fi
   fi
   echo "$k"

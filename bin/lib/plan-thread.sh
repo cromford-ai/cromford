@@ -115,21 +115,28 @@ ptg_classify() {
 # ptg_check <project> <key> <plan.md> <since-iso> [<own-sha-file>]
 #   The network wrapper: rc as ptg_classify, plus `n/a` (rc 0) on an in-app
 #   board, whose plans the TICKET_FP gates already compare with the thread.
-#   gh_rest is the caller's (bin/lib/gh-rest.sh); without it, rc 2.
+#   gh_rest is the caller's (bin/lib/gh-rest.sh); without it, rc 2. The prefix
+#   comes from tracker_board_prefix and each thread page from the GitHub
+#   adapter (bin/lib/tracker/github-issues.sh); a missing adapter is rc 2.
 ptg_check() {
   local project="$1" key="$2" plan="$3" since="$4" own="${5:-}" root prefix repo issue t page rc acc='[]' apps
   root=${HARNESS:-${H:-}}
   [ -n "$root" ] || { printf 'unreadable\tno harness root\n'; return 2; }
-  prefix=$("$root/bin/fleet-conf.sh" "$project" board_prefix 2>/dev/null)
+  # shellcheck source=bin/lib/tracker.sh
+  declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null
+  prefix=$(tracker_board_prefix "$project" 2>/dev/null) || prefix=""
   [ -n "$prefix" ] || { printf 'unreadable\tno board prefix for %s\n' "$project"; return 2; }
   [ "$prefix" = "-" ] || { printf 'n/a\tin-app board (TICKET_FP gates cover it)\n'; return 0; }
   repo=$("$root/bin/fleet-conf.sh" "$project" repo 2>/dev/null)
   issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$key")
   [ -n "$repo" ] && [ "$repo" != "-" ] && [ -n "$issue" ] || { printf 'unreadable\tno repo or issue number for %s\n' "$key"; return 2; }
   command -v gh_rest >/dev/null 2>&1 || { printf 'unreadable\tno gh_rest\n'; return 2; }
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_comments_page >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null \
+    || { printf 'unreadable\tno tracker adapter\n'; return 2; }
   t=$(mktemp "${TMPDIR:-/tmp}/ptg-thread.XXXXXX") || { printf 'unreadable\tno temp file\n'; return 2; }
   for page in 1 2 3 4 5 6 7 8 9 10; do
-    rc=0; gh_rest GET "repos/$repo/issues/$issue/comments?per_page=100&page=$page" > "$t" 2>/dev/null || rc=$?
+    rc=0; TRK_SLUG="$repo" trk_gh_comments_page "$issue" "$page" > "$t" 2>/dev/null || rc=$?
     { [ "$rc" = 0 ] && jq -e 'type == "array"' "$t" >/dev/null 2>&1; } \
       || { rm -f "$t"; printf 'unreadable\tpage %s of the thread did not read (rc %s)\n' "$page" "$rc"; return 2; }
     acc=$(jq -sc '.[0] + .[1]' <(printf '%s\n' "$acc") "$t" 2>/dev/null) \

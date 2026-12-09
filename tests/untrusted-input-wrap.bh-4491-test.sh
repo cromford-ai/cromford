@@ -391,6 +391,8 @@ cp "$DIR/bin/run-preplan.sh" "$PH/bin/"
 # read; preplan-lib.sh's full closure would install the real readers, and P1/P3 then see rc=75.
 cp "$DIR/bin/lib/preplan-lib.sh" "$DIR/bin/lib/test-home-lib.sh" "$DIR/bin/lib/trigger-actor.sh" "$DIR/bin/lib/harness-self.sh" "$PH/bin/lib/"
 cp "$LIB" "$PH/bin/lib/" 2>/dev/null || true
+# The tracker seam the untrusted-input lib reads the prefix and the issue through (BH-11453).
+mkdir -p "$PH/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$PH/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$PH/bin/lib/tracker/" # scratch-closure-allow: the same minimal pre-plan box as above; only the two seam files the lib sources
 cp "$H/bin/fleet-conf.sh" "$PH/bin/"
 : > "$PH/env/global.env"
 cat > "$PH/bin/jobs-client.sh" <<'SH'

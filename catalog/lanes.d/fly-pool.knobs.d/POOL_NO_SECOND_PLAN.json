@@ -1,0 +1,11 @@
+{
+  "env": "POOL_NO_SECOND_PLAN",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/pool-vm-size.sh",
+  "note": "BH-11603. 1: a build key whose newest hub round was CAPPED after the plan stage, with `- plan published for the next machine: yes` and `- step commits on the branch: <n>` (n >= 1) in its brief.md, is offered as kind execute (compute machine, stage:\"execute\", it adopts the published plan) and never as kind plan (bin/lib/pool-plan-once.sh ppo_plan_kept). The machine's own adopt checks still discard a plan that is older than an uncited ticket comment, and that build plans in place. 0 = off: the kind decision of BH-9065 as before. Per-project row `lane.fly-pool.<project>.pool_no_second_plan`."
+}

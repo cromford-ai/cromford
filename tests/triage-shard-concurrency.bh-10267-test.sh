@@ -92,6 +92,10 @@ held() { # held <lockfile> -> 0 when some other process holds it
 }
 ncalls() { ls "$T/calls"/prompt-* 2>/dev/null | wc -l | tr -d ' '; }
 prompt_with() { grep -l -- "$1" "$T/calls"/prompt-*.txt 2>/dev/null | head -1; }
+shard_lines() { # shard_lines <key>... -> the log lines of those shards, for failure text (BH-11607)
+  local re; re=$(printf '%s|' "$@"); re=${re%|}
+  grep -hE "\[$P/($re)\]|\] shard ($re) rc=" "$H/logs/$P.log" "$H/logs/ALERTS.log" 2>/dev/null | cut -c1-240
+}
 
 reset() { # reset <gate-decision> <diff-text>
   rm -rf "$T/calls"; mkdir -p "$T/calls"
@@ -110,16 +114,31 @@ settle() { # settle <expected-calls> — wait for the detached shards to land
   # have opened theirs, so an empty lock census reads exactly like "all finished".
   # Wait for the calls, then for the locks, then one grace second so a call the
   # split should NOT have made still shows up in the count.
-  local i=0 busy
-  while [ "$i" -lt 80 ]; do
-    if [ "$(ncalls)" -ge "${1:-0}" ]; then
-      busy=0
-      for L in "$H"/locks/triage-key-*.lock; do held "$L" && busy=1; done
-      [ "$busy" = 0 ] && { sleep 1; return 0; }
+  # BH-11607: a fixed 20s clock was wrong. Nightly 48254795729 ran 20s longer and
+  # S1 got 1: a traced shard reached its call after the clock ran out. The wait
+  # now ends when no shard process of this tree is alive and no key lock is held.
+  # The only bound is a stall window: no change in live shards or calls.
+  local SETTLE_STALL_S=60   # stall window for this suite only, not a product knob
+  local want="${1:-0}" t0 last=0 live calls busy L prev="" quiet=0 now
+  t0=$(date +%s); last=$t0
+  while :; do
+    live=$(pgrep -f -- "$H/bin/triage-shard.sh" 2>/dev/null | grep -c .)
+    calls=$(ncalls)
+    busy=0
+    for L in "$H"/locks/triage-key-*.lock; do held "$L" && busy=1; done
+    now=$(date +%s)
+    if [ "$live" = 0 ] && [ "$busy" = 0 ]; then
+      [ "$calls" -ge "$want" ] && { sleep 1; return 0; }
+      quiet=$((quiet+1))
+      # every shard ended short; the 2s floor covers the fork-to-exec moment
+      [ "$quiet" -ge 2 ] && [ $((now - t0)) -ge 2 ] && { sleep 1; return 1; }
+    else
+      quiet=0
     fi
-    i=$((i+1)); sleep 0.25
+    [ "$live $calls" != "$prev" ] && { prev="$live $calls"; last=$now; }
+    [ $((now - last)) -ge "$SETTLE_STALL_S" ] && return 1
+    sleep 0.25
   done
-  sleep 1; return 1
 }
 
 
@@ -285,8 +304,22 @@ grep -q "571\] triage shard: key lock already held" "$H/logs/$P.log" && ok || ba
 reset "RUN board-changed" "$DIFF6"
 TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_SHARD_CAPS=1 TRIAGE_SHARDS_PER_HOUR=2
 settle 2 >/dev/null
-[ "$(ncalls)" = 2 ] && ok || bad "S1 the per-hour line must stop the tick at 2 shards (got $(ncalls))"
+[ "$(ncalls)" = 2 ] && ok || bad "S1 the per-hour line must stop the tick at 2 shards (got $(ncalls)); shard lines: $(shard_lines 571 572)"
 grep -q "deferred to the next tick (cap 2/2 shards per hour): 573 574 575 576" "$H/logs/$P.log" && ok || bad "S2 the deferred tickets are named with the cap that held them"
+
+# ---------- L. a shard that is slow to reach its model call still counts --------
+# BH-11607: under the nightly's trace a shard needed more than 20s to reach its
+# model call, and a settle() with a fixed clock counted it as never started. Here
+# shard 572 waits 22s before its call (global.env is sourced by triage-shard.sh
+# before the call; $0 is the shard there, $2 its key). The tick and the prepare
+# workers run as run-triage.sh, so only shard 572 waits.
+reset "RUN board-changed" "$DIFF6"
+printf '%s\n' 'case "$0" in */triage-shard.sh) [ "${2:-}" = 572 ] && "$WF_HOLD" 22 ;; esac' > "$H/env/global.env"
+TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_SHARD_CAPS=1 TRIAGE_SHARDS_PER_HOUR=2
+settle 2 >/dev/null
+[ "$(ncalls)" = 2 ] && ok || bad "L1 a shard that is slow to reach its model call (22s) is still counted (got $(ncalls)); shard lines: $(shard_lines 571 572)"
+[ -n "$(prompt_with 'Work ONLY ticket 572 this tick')" ] && ok || bad "L2 the slow shard 572 made its call"
+: > "$H/env/global.env"
 
 # ---------- M. the free-memory guard lowers the number for one tick ------------
 reset "RUN board-changed" "$DIFF6"

@@ -1243,7 +1243,8 @@ fi
 # flock, the duplicate-work guard and the context gate live, and a second copy
 # of that routing is a second thing to keep in step.
 # refused_by_run_build <KEY> [issue-number] — prints why bin/run-build.sh would REFUSE this
-# ticket as abandoned (or, a deliberate extra, superseded), rc 0; rc 1 when it
+# ticket as abandoned (or, deliberate extras, superseded or progress-parked
+# followed by a TAB and the park reason, BH-11603), rc 0; rc 1 when it
 # would not (2026-09-27).
 #
 # THE SAME READS run-build's `abandoned ticket skip` makes (bin/lib/rb/gates.sh,
@@ -1284,6 +1285,14 @@ refused_by_run_build() {
   # landed, so nothing should build it; run-build itself does not check this.
   case "$qst|$qwhy" in
     "done|ticket $key already merged via "*) printf 'superseded'; return 0 ;;
+    # A DELIBERATE EXTRA too (BH-11603, one retry owner): the pool's progress
+    # rule parked this key (`gate-retry park: … — parked, not requeued`,
+    # `no-milestone park: … — parked, not requeued`, config/fly-pool.d/3300).
+    # The pool owns the retry: a RESUME or new input re-offers it through
+    # run-build, which requeues the row and so lifts this read.
+    "failed|gate-retry park:"*|"failed|no-milestone park:"*|"failed|"*" park: "*"parked, not requeued"*)
+      # The reason rides after a TAB, so the caller logs it with no second read.
+      printf 'progress-parked\t%s' "${qwhy:0:120}"; return 0 ;;
   esac
   if command -v job_ledger_get >/dev/null 2>&1; then
     st=$(job_ledger_get abandoned "$PROJECT $key" 2>/dev/null); rc=$?
@@ -1451,6 +1460,10 @@ while IFS=$'\t' read -r KEY NUM VERDICT WHY; do
   [ "$VERDICT" = ORPHAN ] || continue
   # GUARD RAIL: a ticket run-build refuses is not launched to be refused.
   if RB_WHY=$(refused_by_run_build "$KEY" "$NUM"); then
+    if [ "${RB_WHY%%$'\t'*}" = progress-parked ]; then
+      log "$([ "$STRANDED_MODE" = 1 ] && echo stranded || echo reconcile): $KEY (issue #$NUM) skip :: the pool parked it (${RB_WHY#*$'\t'}) — the pool's progress rule owns the retry; RESUME or new input re-offers it"
+      RB_WHY=progress-parked
+    fi
     SKIP="${SKIP:+$SKIP,}$KEY:$RB_WHY"
     continue
   fi

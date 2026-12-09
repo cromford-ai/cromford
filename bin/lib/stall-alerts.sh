@@ -67,6 +67,14 @@ stall_knob() {
 # do before a read (a no-op on a box without gh-app-auth.sh).
 _stall_arm() { command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "${1:-}"; return 0; }
 
+# _stall_trk — the GitHub adapter (bin/lib/tracker/github-issues.sh) the issue
+# reads go through, sourced once. rc 1 when it cannot load.
+_stall_trk() {
+  declare -F trk_gh_hold_search_raw >/dev/null && return 0
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  . "$_STALL_LIB/tracker/github-issues.sh" 2>/dev/null && declare -F trk_gh_hold_search_raw >/dev/null
+}
+
 # _stall_epoch <iso> — epoch seconds, or nothing (rc 1) for an unparseable time.
 _stall_epoch() {
   [ -n "${1:-}" ] || return 1
@@ -87,15 +95,16 @@ _stall_ticket_prs() {
     | [ (.number | tostring), (.head.sha // "") ] | @tsv' 2>/dev/null
 }
 
-# stall_hold_candidates <slug> — ONE search read. Prints the items array,
+# stall_hold_candidates <slug> — ONE search read (trk_gh_hold_search_raw).
+#   Prints the items array,
 #   oldest-updated first (sort=updated&order=asc): a thread a person touched
 #   lately, a RESUME for one, falls behind the stale ones, so the
 #   STALL_MAX_THREADS cut keeps the threads most likely to be stale (lead
 #   review lr-6333 of 65b1c1765).
 stall_hold_candidates() {
   local slug="${1:-}" body
-  [ -n "$slug" ] && command -v gh_rest >/dev/null 2>&1 || return 1
-  body=$(_stall_arm "$slug"; gh_rest GET "search/issues?q=repo:$slug+is:issue+is:open+label:ai-build+HOLD+in:comments&sort=updated&order=asc&per_page=100" 2>/dev/null) || return 1
+  [ -n "$slug" ] && command -v gh_rest >/dev/null 2>&1 && _stall_trk || return 1
+  body=$(_stall_arm "$slug"; TRK_SLUG="$slug" trk_gh_hold_search_raw 2>/dev/null) || return 1
   printf '%s' "$body" | jq -ec '.items | if type == "array" then . else error("no items") end' 2>/dev/null || return 1
   [ "$(printf '%s' "$body" | jq -r '.total_count // 0' 2>/dev/null)" -gt 100 ] 2>/dev/null && return 2
   return 0
@@ -204,7 +213,8 @@ stall_parent_judge() {
   [ -n "$pfx" ] || pfx=$(preplan_key_prefix "$h" "$p" 2>/dev/null) || { printf 'unknown\tno key prefix\n'; return 2; }
   # The parent is closed: from the open list, else one issue read.
   if ! printf '%s' "$open" | jq -e --argjson n "$par" 'any(.[]; .number == $n)' >/dev/null 2>&1; then
-    st=$(_stall_arm "$slug"; gh_rest GET "repos/$slug/issues/$par" 2>/dev/null | jq -r '.state // empty' 2>/dev/null)
+    st=""
+    _stall_trk && st=$(_stall_arm "$slug"; TRK_SLUG="$slug" trk_gh_issue_raw "$par" 2>/dev/null | jq -r '.state // empty' 2>/dev/null)
     case "$st" in
       closed) printf 'ok\tclosed\n'; return 1 ;;
       open) ;;

@@ -56,7 +56,6 @@ bin/lib/data-lane-pending.sh	1
 bin/lib/dequeue-watch/gather.sh	4
 bin/lib/e2e-main-baseline.sh	1
 bin/lib/fc-issues.sh	1
-bin/lib/gate-self-comments.sh	1
 bin/lib/gh-policy-cache.sh	1
 bin/lib/gh-pr-list.sh	2
 bin/lib/gh-push-identity.sh	2
@@ -119,8 +118,6 @@ bin/lib/mrb-act.sh	1
 bin/lib/mrb-detect.sh	10
 bin/lib/needs-human/release.sh	1
 bin/lib/onboard-github.sh	1
-bin/lib/perf-ticket.sh	1
-bin/lib/plan-thread.sh	1
 bin/lib/pr-owner/dup-guard.sh	2
 bin/lib/pr-owner/enroll.sh	1
 bin/lib/pr-owner/shipped.sh	3
@@ -158,10 +155,9 @@ bin/lib/slice-closeout.sh	4
 bin/lib/slice-gate.sh	1
 bin/lib/slice-prs.sh	1
 bin/lib/slice-remainder.sh	1
-bin/lib/spec-repos.sh	1
 bin/lib/stack-wait.sh	1
 bin/lib/stale-parent.sh	2
-bin/lib/stall-alerts.sh	3
+bin/lib/stall-alerts.sh	1
 bin/lib/stuck-work/facts-pr.sh	1
 bin/lib/sweep-reads.sh	2
 bin/lib/ticket-ownership.sh	3
@@ -176,7 +172,6 @@ bin/lib/unblock/collectors/queue.sh	7
 bin/lib/unblock/collectors/review.sh	1
 bin/lib/unblock/override.sh	2
 bin/lib/unblock/ticket-pr.sh	2
-bin/lib/untrusted-input.sh	2
 bin/lib/utilization/section-tickets.sh	1
 bin/lib/verdict-status.sh	1
 bin/lib/wake-conductor-keys.sh	1

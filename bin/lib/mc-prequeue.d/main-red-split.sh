@@ -247,6 +247,7 @@ _pq_main_quarantine() {
 # _pq_sq_file <slug> <max> — one repair ticket per unlinked quarantine row,
 #   through the hub lib's sqh_file (same marker as bin/flaky-tier.sh). Runs in
 #   a subshell with the lib's three hooks (say, _ft_do, TMPD). Best effort.
+#   say is the standard one from bin/lib/std/log.sh, writing to $MC_LOG (BH-11606).
 _pq_sq_file() {
   local root; root=$(_pq_mrs_root)
   [ -n "$root" ] && [ -r "$root/bin/lib/suite-quarantine-hub.sh" ] || return 0
@@ -254,7 +255,9 @@ _pq_sq_file() {
     HARNESS="$root"; DRY=0
     TMPD=$(mktemp -d "${TMPDIR:-/tmp}/pq-sq.XXXXXX") || exit 0
     trap 'rm -rf "$TMPD"' EXIT
-    say() { mc_log "PREQUEUE_MAIN_QUARANTINE $*" 2>/dev/null; }  # the hook suite-quarantine-hub.sh reads (as flaky-tier.sh defines it)
+    LOG="${MC_LOG:-/dev/null}"   # std say appends "<STAMP> <msg>" here, the format of mc_log
+    # shellcheck source=bin/lib/std/log.sh
+    . "$root/bin/lib/std/log.sh" 2>/dev/null || exit 0   # say: the hook suite-quarantine-hub.sh reads (BH-11606)
     _ft_do() { shift; "$@"; }
     if ! declare -F gh_rest_issue_list >/dev/null; then
       # shellcheck source=bin/lib/gh-rest-list.sh
