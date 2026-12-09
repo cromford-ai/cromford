@@ -75,7 +75,8 @@ pcf_decide() {
   read -r rep al same <<< "$r"
   [ "$rep" -gt 0 ] && [ "$al" = 0 ] && alert=1
   act=offer
-  if [ "$stage" != execute ]; then why="stage-$stage"
+  if [ "$stage" = gate ]; then act=forward; why=gate-retry
+  elif [ "$stage" != execute ]; then why="stage-$stage"
   elif [ "$prog" = none ]; then act=forward; why=no-new-work
   elif [ "$rep" -gt 0 ]; then act=forward; why=repeat-signature
   elif [ "$same" = 1 ]; then act=forward; why=same-tree-as-last-round
@@ -93,8 +94,138 @@ _pcf_log() {
   echo "$st [${PROJECT:-?}/${KEY:-?}] $*" >> "$BUILD/pipeline.log"
 }
 
+# ── THE GATE-ONLY RETRY (BH-11583, slice 2a) ─────────────────────────────────
+# A pre-PR gate that could not run does not throw the build away. The machine
+# checkpoints, pushes and answers `CAPPED stage=gate` (bin/lib/prepr-verify.sh,
+# ps_gate_handoff) with one brief line:
+#   - gate-retry: step=<s> cause=<c> tree=<40-hex> work=<w> files=<done>/<total> lenses=<l>
+# <w> is the first 16 hex of the patch id of the branch's own diff against its
+# base (`git diff $BASE...HEAD`), or `unknown`. It does not change when only
+# the base moved (the pre-PR update), so a host fault on a busy base cannot
+# look like progress. <l> is `none` or a comma list of the lenses (review
+# security refute) that THIS MACHINE recorded as approved for exactly that
+# tree ($BUILD/lens-pass.tsv, written by bin/lib/rb/review.sh after its own
+# verdict read). The hub reads the line (pcf_gate_parse), counts the tries
+# with no new progress (pcf_gate_decide) and either parks the key or puts
+#   cap-forward: gate tree=<40-hex> lenses=<l>
+# first in cap_brief. The next machine then skips EXECUTE (pcf_handover_due)
+# when its HEAD has that tree. The lenses RUN on that machine: their artifacts
+# (review.md and the others) are not on it. pcf_lens_carried is the check a
+# later lens carry must pass (the directive names the lens, same tree, clean
+# worktree); any doubt means the lens runs.
+
+# _pcf_word <text> [max] -> the text as one token: spaces become `_`, any other
+# character outside [A-Za-z0-9_.:()/=-] is dropped, cut to max (80).
+_pcf_word() {
+  printf '%s' "${1:-}" | tr ' \t' '__' | LC_ALL=C tr -cd 'A-Za-z0-9_.:()/=-' | cut -c1-"${2:-80}"
+}
+
+# pcf_work_id <base> -> 16 hex: the patch id of `git diff <base>...HEAD` in the
+# cwd worktree. `unknown` when there is no diff or it cannot be read.
+pcf_work_id() {
+  local w
+  w=$(git diff "${1:-main}"...HEAD 2>/dev/null | git patch-id --stable 2>/dev/null | cut -c1-16)
+  [[ "$w" =~ ^[0-9a-f]{16}$ ]] || w=unknown
+  printf '%s\n' "$w"
+}
+
+# pcf_gate_line <step> <cause> <tree> <work> <files-done> <files-total> <lenses>
+pcf_gate_line() {
+  local st ca w="${4:-unknown}" d="${5:-0}" t="${6:-unknown}" l="${7:-none}"
+  st=$(_pcf_word "${1:-gate}" 40); ca=$(_pcf_word "${2:-unknown}" 80)
+  [[ "$w" =~ ^[0-9a-f]{16}$ ]] || w=unknown
+  [[ "$d" =~ ^[0-9]+$ ]] || d=0
+  [[ "$t" =~ ^[0-9]+$ ]] || t=unknown
+  [[ "$l" =~ ^(review|security|refute)(,(review|security|refute))*$ ]] || l=none
+  printf -- '- gate-retry: step=%s cause=%s tree=%s work=%s files=%s/%s lenses=%s\n' "${st:-gate}" "${ca:-unknown}" "${3:-}" "$w" "$d" "$t" "$l"
+}
+
+# pcf_gate_parse <brief-file> -> "<step> <cause> <tree> <work> <done> <total> <lenses>",
+# rc 0; rc 1 when the brief has no well-formed gate-retry line.
+pcf_gate_parse() {
+  local out
+  [ -r "${1:-}" ] || return 1
+  out=$(sed -nE 's/^- gate-retry: step=([A-Za-z0-9_.:()\/=-]+) cause=([A-Za-z0-9_.:()\/=-]+) tree=([0-9a-f]{40}) work=([0-9a-f]{16}|unknown) files=([0-9]+)\/([0-9]+|unknown) lenses=(none|(review|security|refute)(,(review|security|refute))*)$/\1 \2 \3 \4 \5 \6 \7/p' "$1" 2>/dev/null | head -1)
+  [ -n "$out" ] || return 1
+  printf '%s\n' "$out"
+}
+
+# pcf_gate_decide <work-id> <files-done> <sig-file> <max-tries> -> "<forward|park> <try>"
+# <work-id> is what the hub compares between tries: the line's work id, or
+# the tree when the line gave none. <sig-file> holds the key's EARLIER rounds;
+# a gate round's row has an 8th field (its completed files) and a 9th (its
+# work id). This try has NO NEW PROGRESS over the gate try before it when the
+# work id is the same and it completed no more files. <try> is 1 plus the
+# unbroken run of such gate tries at the end of the file (any other round,
+# another work id or more files breaks the run). park at <max-tries>.
+pcf_gate_decide() {
+  local id="${1:-}" done="${2:-0}" sf="${3:-}" max="${4:-2}" n
+  [[ "$done" =~ ^[0-9]+$ ]] || done=0
+  [[ "$max" =~ ^[0-9]+$ ]] && [ "$max" -ge 1 ] || max=2
+  n=$(awk -F'\t' -v t="$id" -v d="$done" '
+        NF >= 7 { st[++k] = $2; id[k] = (NF >= 9 && $9 != "") ? $9 : $4; fd[k] = (NF >= 8 && $8 ~ /^[0-9]+$/) ? $8 + 0 : 0 }
+        END { n = 0; cd = d + 0
+              for (i = k; i >= 1; i--) {
+                if (st[i] != "gate" || id[i] != t || cd > fd[i]) break
+                n++; cd = fd[i] }
+              print n + 0 }' "$sf" 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  if [ $(( n + 1 )) -ge "$max" ]; then printf 'park %s\n' "$(( n + 1 ))"; else printf 'forward %s\n' "$(( n + 1 ))"; fi
+}
+
+# _pcf_clean -> rc 0 when the worktree (cwd) has no change outside
+# lane-checkpoint's excludes. The check of bin/lib/pool-stage.sh ps_tree_landed.
+_pcf_clean() {
+  local -a ex=(); local tok out
+  for tok in ${CHECKPOINT_EXCLUDE:-node_modules .next}; do ex+=(":!$tok/*" ":!*/$tok/*"); done
+  ex+=(":(exclude)__pycache__/*" ":(exclude)*/__pycache__/*" ":(exclude)*.pyc" ":(exclude)*.pyo")
+  out=$(git status --porcelain --untracked-files=all -- . "${ex[@]}" 2>/dev/null) \
+    || out=$(git status --porcelain --untracked-files=all 2>/dev/null) || return 1
+  [ -z "$out" ]
+}
+
+# pcf_lens_record <lens> — the machine's own record that <lens> is approved for
+# HEAD's tree: one row `<lens> TAB <tree>` in $BUILD/lens-pass.tsv. Called by
+# bin/lib/rb/review.sh after LENS_APPROVED said yes. Never by a model.
+pcf_lens_record() {
+  local t
+  case "${1:-}" in review|security|refute) ;; *) return 0 ;; esac
+  [ -n "${BUILD:-}" ] && [ -d "$BUILD" ] || return 0
+  t=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || return 0
+  printf '%s\t%s\n' "$1" "$t" >> "$BUILD/lens-pass.tsv"
+}
+
+# pcf_lens_carried <lens> -> rc 0 only when the hub's directive (line 1 of
+# $RB_CAP_BRIEF_FILE) names <lens>, HEAD's tree is the directive's tree and
+# the worktree is clean. Any doubt is rc 1: the lens runs.
+pcf_lens_carried() {
+  local f="${RB_CAP_BRIEF_FILE:-}" l1 t ls tree
+  [ -n "$f" ] && [ -s "$f" ] || return 1
+  l1=$(head -1 "$f" 2>/dev/null)
+  [[ "$l1" =~ ^cap-forward:\ gate\ tree=([0-9a-f]{40})\ lenses=((review|security|refute)(,(review|security|refute))*)$ ]] || return 1
+  t="${BASH_REMATCH[1]}"; ls="${BASH_REMATCH[2]}"
+  case ",$ls," in *",${1:-},"*) ;; *) return 1 ;; esac
+  tree=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || return 1
+  [ "$tree" = "$t" ] || return 1
+  _pcf_clean
+}
+
+# pcf_lens_passed -> the comma list of the lenses this machine holds its own
+# pass record for (lens-pass.tsv) on HEAD's tree with a clean worktree.
+# `none` when there is none.
+pcf_lens_passed() {
+  local tree l out=""
+  tree=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || { echo none; return 0; }
+  _pcf_clean || { echo none; return 0; }
+  for l in review security refute; do
+    if awk -F'\t' -v l="$l" -v t="$tree" '$1 == l && $2 == t { f = 1 } END { exit f ? 0 : 1 }' "${BUILD:-/nonexistent}/lens-pass.tsv" 2>/dev/null; then out="${out:+$out,}$l"; fi
+  done
+  printf '%s\n' "${out:-none}"
+}
+
 # pcf_handover_due <brief-file> -> rc 0 when the next machine skips EXECUTE:
-# line 1 of the brief is `cap-forward: gate tree=<40-hex>`, HEAD's tree (cwd,
+# line 1 of the brief is `cap-forward: gate tree=<40-hex>` (BH-11583: with an
+# optional ` lenses=<l>` after it), HEAD's tree (cwd,
 # the build's worktree) is that tree, the branch carries a diff against $BASE,
 # and $BUILD/replan-on-branch does not exist. A brief with no directive is
 # today's path: rc 1 and no log line. A directive that does not hold: rc 1 and
@@ -103,7 +234,7 @@ pcf_handover_due() {
   local f="${1:-}" l1 t tree why="" drc
   [ -n "$f" ] && [ -s "$f" ] || return 1
   l1=$(head -1 "$f" 2>/dev/null)
-  [[ "$l1" =~ ^cap-forward:\ gate\ tree=([0-9a-f]{40})$ ]] || return 1
+  [[ "$l1" =~ ^cap-forward:\ gate\ tree=([0-9a-f]{40})(\ lenses=(none|(review|security|refute)(,(review|security|refute))*))?$ ]] || return 1
   t="${BASH_REMATCH[1]}"
   tree=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)
   git diff --quiet "${BASE:-}"...HEAD 2>/dev/null; drc=$?

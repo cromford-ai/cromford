@@ -501,7 +501,7 @@ pool_job_stamp_done() {
 # POOL_SPAWN_CAP_PER_KEY. The row's reason names the cap, never GATE_RED or
 # EXECUTE_EMPTY.
 pool_stage_reoffer() {
-  local word stage="" brief="" meta why PCF_DIRECTIVE="" PCF_ACTION=""
+  local word stage="" brief="" meta why PCF_DIRECTIVE="" PCF_ACTION="" PCF_PARK_WHY=""
   case "$RLINE" in
     "PLANNED stage=plan"*) word=PLANNED; stage=execute ;;
     # A cap after the plan re-offers as execute: pool-stage.sh published the
@@ -525,6 +525,16 @@ pool_stage_reoffer() {
     # BH-9778: a round with no new work goes forward (fragment 3350). The
     # directive leads cap_brief, outside the byte cut.
     command -v pool_cap_forward >/dev/null 2>&1 && pool_cap_forward "$RLINE" "$LOCAL/brief.md"
+    # BH-11583: a gate-only retry with no new progress is parked (fragment
+    # 3360): the row is closed FAILED, nothing is requeued. The reason has no
+    # `deferred N times` or `died N times` words, so bin/lib/br/discovery.sh
+    # br_from_queue does not rebuild it. Never a pass.
+    if [ "$PCF_ACTION" = park ]; then
+      QROW failed "$KEY" "${PCF_PARK_WHY:-gate-retry park} — parked, not requeued"
+      say "GATE-RETRY PARK $KEY on $MID: ${PCF_PARK_WHY:-gate-retry park} — queue row FAILED, not requeued"
+      "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$P" --arg k "$KEY" --arg r "${PCF_PARK_WHY:0:120}" '{kind:"build",project:$p,ticket_key:$k,stage:"pool_gate_retry_park",detail:$r}')" >/dev/null 2>&1 || true
+      return 0
+    fi
     [ -z "$PCF_DIRECTIVE" ] || brief="$PCF_DIRECTIVE"$'\n'"$brief"
     # BH-11442: one alert line at the Nth capped round of this key (fragment 3365).
     command -v pool_cap_rounds_alert >/dev/null 2>&1 && pool_cap_rounds_alert

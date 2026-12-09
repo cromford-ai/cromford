@@ -1,0 +1,11 @@
+{
+  "env": "POOL_GATE_RETRY_MAX",
+  "type": "int",
+  "default": 2,
+  "min": 1,
+  "max": 5,
+  "unit": "tries",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-11583. The gate-only retry: a pool build whose pre-PR gate could not run answers CAPPED stage=gate and the hub offers it again at the gate (no PLAN call, no EXECUTE call). This is the number of gate tries in a row with no new progress (the same work, read as the patch id of the branch diff so that a base that moved is not progress, and no more completed test files than the gate try before) at which the hub parks the key: the queue row is closed FAILED with the reason `gate-retry park`, nothing is requeued and one alert names the step and the cause. A park is a could-not-run record, never a pass. New work or more completed test files starts the count again. It is a count of tries, not a time limit. Row: lane.fly-pool.<project>.pool_gate_retry_max."
+}

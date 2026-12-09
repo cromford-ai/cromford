@@ -287,3 +287,57 @@ ps_cap_fire() {
   RESULT "CAPPED stage=$stage after=${u:-0}s"
   return 0
 }
+
+# ps_gate_handoff <step> <runs> <cause> [suite-file] — BH-11583 (slice 2a): the
+# pre-PR gate could not run on this pool machine (bin/lib/prepr-verify.sh).
+# The work is not thrown away and no PLAN round is bought: the branch is
+# checkpointed and pushed, the plan is published, brief.md carries the cap
+# signature (stage=gate) and one `- gate-retry:` line, and the RESULT is
+# `CAPPED stage=gate`. The hub re-offers the key AT THE GATE or parks it
+# (config/fly-pool.d/3360-bh-9778-cap-forward.sh). It is a record of
+# could-not-run, never a pass. rc 0 = handed off; rc 1 = not possible here
+# (not a pool machine, or the tree is not on origin): the caller ends the
+# build BUILD_DEFERRED as before.
+ps_gate_handoff() {
+  local step="${1:-builder gate}" runs="${2:-1}" cause="${3:-unknown}" sf="${4:-}" u c rc=0 head="" tree="" pub=no sig="" gl="" d=0 t=unknown n="" m="" lens=none work=unknown host
+  [ "${BUILDER_EXEC:-}" = 1 ] || return 1
+  [ -n "${WT:-}" ] && [ -n "${BRANCH:-}" ] && git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || return 1
+  command -v pcf_gate_line >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/pool-cap-forward.sh" 2>/dev/null || return 1
+  command -v pcf_gate_line >/dev/null 2>&1 || return 1
+  u=$(ps_uptime); c=$(ps_cap_s)
+  "$HARNESS/bin/lane-checkpoint.sh" "$BUILD" "$WT" "$BRANCH" gate >/dev/null 2>&1 || rc=$?
+  if [ "$rc" != 0 ] || ! ps_tree_landed; then
+    echo "$(STAMP) [$PROJECT/$KEY] gate-retry: $step could not run, and the tree is not on origin/$BRANCH (checkpoint rc $rc) — no hand-off" >> "$BUILD/pipeline.log"
+    return 1
+  fi
+  head=$(git -C "$WT" rev-parse --short=12 HEAD 2>/dev/null)
+  tree=$(git -C "$WT" rev-parse 'HEAD^{tree}' 2>/dev/null)
+  # The completed test files of the run that stopped (bin/lib/suite-progress.sh
+  # writes `… — <n> completed, <m> not run …` on its HARNESS_STALL line).
+  if [ -n "$sf" ] && [ -r "$sf" ]; then
+    n=$(grep '^HARNESS_STALL:' "$sf" 2>/dev/null | tail -1 | sed -nE 's/.* ([0-9]+) completed, ([0-9]+) not run.*/\1 \2/p')
+    if [ -n "$n" ]; then m="${n#* }"; n="${n% *}"; d="$n"; t=$(( n + m )); fi
+  fi
+  lens=$(cd "$WT" && pcf_lens_passed 2>/dev/null) || lens=none
+  work=$(cd "$WT" && pcf_work_id "${BASE:-main}" 2>/dev/null) || work=unknown
+  sig=$(pcf_sig_line gate "${c:-0}" "$tree" none)
+  gl=$(pcf_gate_line "$step" "$cause" "$tree" "${work:-unknown}" "$d" "$t" "${lens:-none}")
+  ps_plan_publish && pub=yes
+  host=$(hostname 2>/dev/null || echo unknown)
+  {
+    echo "# Gate-retry brief — $KEY"
+    echo
+    echo "- stopped at stage: gate ($step could not run $runs time(s) on $host: $cause)"
+    echo "- branch: ${BRANCH:-none}${head:+ at $head} (pushed)"
+    echo "- plan published for the next machine: $pub"
+    echo "- build dir on this machine: $(basename "$BUILD")"
+    echo "$sig"
+    echo "$gl"
+    echo
+    echo "Last pipeline lines:"
+    tail -5 "$BUILD/pipeline.log" 2>/dev/null | sed 's/^/    /'
+  } > "$BUILD/brief.md"
+  echo "$(STAMP) [$PROJECT/$KEY] GATE RETRY: $step could not run $runs time(s) ($cause) — branch pushed at ${head:-?}, brief.md written, the hub re-offers $KEY at the gate (no PLAN, no EXECUTE; lenses carried: ${lens:-none}) or parks it (BH-11583)" >> "$BUILD/pipeline.log"
+  RESULT "CAPPED stage=gate after=${u:-0}s"
+  return 0
+}

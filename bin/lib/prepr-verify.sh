@@ -185,6 +185,21 @@ _pv_run() {
   done
 }
 
+# _pv_cnr <step> <runs> <cause> [suite-file] — the gate could not run. On a
+# pool machine the build goes to a GATE-ONLY RETRY (BH-11583: ps_gate_handoff,
+# bin/lib/pool-stage.sh): RESULT `CAPPED stage=gate`, exit 3, and the next
+# machine starts at this gate. Off the pool, or when the hand-off is not
+# possible: BUILD_DEFERRED as before (_pv_defer). Never a pass.
+_pv_cnr() {
+  command -v ps_gate_handoff >/dev/null 2>&1 || . "${HARNESS:-${H:-}}/bin/lib/pool-stage.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/pool-stage.sh" 2>/dev/null || true
+  if [ "${BUILDER_EXEC:-}" = 1 ] && command -v ps_gate_handoff >/dev/null 2>&1 && ps_gate_handoff "$1" "$2" "$3" "${4:-}"; then
+    local host; host=$(hostname 2>/dev/null || echo unknown)
+    [ -x "${HARNESS:-}/bin/alert-line.sh" ] && "$HARNESS/bin/alert-line.sh" --project "$PROJECT" \
+      "[$PROJECT/$KEY] BOX FAULT on $host: $1 could-not-run $2 time(s) ($3) — gate-only retry, no PR (prepr-verify)"
+    return 3
+  fi
+  _pv_defer "$1" "$2" "$3"
+}
 # pv_block — the pre-PR verify gate. Runs just before `# >>> pre-pr squash`.
 # rc 0 = go on to the push and the PR; 3 = deferred; 6 = blocked.
 pv_block() {
@@ -201,7 +216,7 @@ pv_block() {
   case "${REBASE_NOTE:-}" in
     *REBASE_VERIFY_INCONCLUSIVE*"typecheck did not finish"*)
       if [ "$PV_STOP_CNR" = 1 ]; then
-        _pv_defer "rebase typecheck" "${PV_TC_RUNS:-1}" "${TC_INCONCLUSIVE:-typecheck INCONCLUSIVE}"
+        _pv_cnr "rebase typecheck" "${PV_TC_RUNS:-1}" "${TC_INCONCLUSIVE:-typecheck INCONCLUSIVE}"
         return 3
       fi ;;
   esac
@@ -260,7 +275,7 @@ pv_block() {
   fi
   # 4. Still could-not-run.
   if [ "$PV_CLASS" = cnr ] && [ "$PV_STOP_CNR" = 1 ]; then
-    _pv_defer "builder gate" "$PV_RUNS" "$(pv_cause "$PV_FILE")"
+    _pv_cnr "builder gate" "$PV_RUNS" "$(pv_cause "$PV_FILE")" "$PV_FILE"
     return 3
   fi
   case "$PV_CLASS" in

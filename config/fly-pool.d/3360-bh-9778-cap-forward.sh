@@ -25,7 +25,8 @@
 # The literals below are the documented fallbacks of those rows.
 pool_cap_forward() {
   local rl="${1:-}" bf="${2:-}" sig stage cap tree prog after sf keep days on now cut dec act alert why n hrs csd csf cst swept
-  PCF_DIRECTIVE=""; PCF_ACTION=offer
+  local gl="" gstep=gate gcause=unknown gtree="" gwork=unknown gid="" gdone=0 gtot=unknown glens=none gmax gact="" gtry=1 gextra=""
+  PCF_DIRECTIVE=""; PCF_ACTION=offer; PCF_PARK_WHY=""
   command -v pcf_parse >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || return 0
   sig=$(pcf_parse "$bf") || return 0
   read -r stage cap tree prog <<< "$sig"
@@ -48,9 +49,25 @@ pool_cap_forward() {
   fi
   dec=$(pcf_decide "$stage" "$cap" "$tree" "$prog" "$csf" "$on")
   read -r act alert why <<< "$dec"
+  # BH-11583: a gate-only retry. The decision reads the rows BEFORE this
+  # round's row. A gate-retry line for another tree than the signature is a
+  # doubt: no lens is carried and the completed files count as 0.
+  if [ "$stage" = gate ]; then
+    alert=0
+    if gl=$(pcf_gate_parse "$bf"); then
+      read -r gstep gcause gtree gwork gdone gtot glens <<< "$gl"
+      [ "$gtree" = "$tree" ] || { gwork=unknown; gdone=0; gtot=unknown; glens=none; }
+    fi
+    # What is compared between tries: the branch's own work (it does not
+    # change when only the base moved), else the tree.
+    gid="$gwork"; [ "$gid" != unknown ] || gid="$tree"
+    gmax="${POOL_GATE_RETRY_MAX:-2}"; [[ "$gmax" =~ ^[0-9]+$ ]] && [ "$gmax" -ge 1 ] && [ "$gmax" -le 5 ] || gmax=2
+    read -r gact gtry <<< "$(pcf_gate_decide "$gid" "$gdone" "$csf" "$gmax")"
+    gextra=$'\t'"$gdone"$'\t'"$gid"
+  fi
   # The row goes in before the decision is acted on: a crash after this line
   # still counts the round.
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t0\n' "$now" "$stage" "$cap" "$tree" "$prog" "$after" >> "$csf"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t0%s\n' "$now" "$stage" "$cap" "$tree" "$prog" "$after" "$gextra" >> "$csf"
   if [ "$alert" = 1 ]; then
     n=$(grep -c . "$csf"); hrs=$(awk -F'\t' '{ s += $6 } END { printf "%.1f", s / 3600 }' "$csf")
     HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" --id "pool-cap-repeat-$P-$KEY" --project "$P" \
@@ -64,6 +81,20 @@ pool_cap_forward() {
   tail -n "$keep" "$csf" > "$cst" 2>/dev/null && mv -f "$cst" "$csf" || rm -f "$cst"
   PCF_ACTION="$act"
   [ "$act" = forward ] && PCF_DIRECTIVE="cap-forward: gate tree=$tree"
+  if [ "$stage" = gate ]; then
+    if [ "$gact" = park ]; then
+      # A PARK IS NEVER A PASS and not a review finding: the queue row is
+      # closed FAILED with this reason (pool_stage_reoffer), nothing is
+      # requeued, and ONE alert names the cause so a host fault reads as one.
+      PCF_ACTION=park; PCF_DIRECTIVE=""
+      PCF_PARK_WHY="gate-retry park: the pre-PR gate could not run on $gtry gate-only tries in a row with no new progress (same work ${gid:0:16}, tree ${tree:0:12}, completed test files $gdone/$gtot) — step=$gstep cause=$gcause"
+      HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" --id "pool-gate-retry-park-$P-$KEY" --project "$P" \
+        "[pool/$P] $KEY: GATE-RETRY PARK — the pre-PR gate could not run on $gtry gate-only tries in a row with no new progress: step=$gstep cause=$gcause tree=${tree:0:12} work=${gid:0:16} files=$gdone/$gtot. This is a could-not-run of the gate, not a finding against the code, and not a pass. The branch is pushed and nothing is requeued: no further paid try starts until the cause is fixed (a host or environment fault needs a host fix) and a person requeues the ticket. Row lane.fly-pool.$P.pool_gate_retry_max (now $gmax)."
+    elif [ "$act" = forward ]; then
+      PCF_DIRECTIVE="cap-forward: gate tree=$tree lenses=$glens"
+    fi
+    say "GATE RETRY $KEY: try $gtry of $gmax with no new progress, tree=${tree:0:12} files=$gdone/$gtot cause=$gcause lenses=$glens — ${PCF_ACTION}"
+  fi
   say "CAP SIGNATURE $KEY: stage=$stage cap=${cap}s tree=${tree:0:12} progress=$prog — $act ($why)"
   return 0
 }

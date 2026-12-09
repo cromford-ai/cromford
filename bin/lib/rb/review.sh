@@ -1037,6 +1037,8 @@ if [ "${LENSES_PARALLEL:-1}" != 1 ]; then
     # logs/findings.log and exiting first would drop exactly those.
     "$HARNESS/bin/findings-log.sh" "$BUILD" "$PROJECT" "$KEY" >/dev/null 2>&1 || true
     LENS_APPROVED "$LENS" || LENS_REFUSE "$LENS"
+    # BH-11583: the machine's own record of the pass, per tree (bin/lib/pool-cap-forward.sh).
+    command -v pcf_lens_record >/dev/null 2>&1 && pcf_lens_record "$LENS"
     if [ "$LENS" = review ]; then git rev-parse HEAD > "$BUILD/review-head"; fi
   done
 else
@@ -1246,6 +1248,8 @@ $(cat "$BUILD/fix-delta.diff")
     case " $LENSES " in *" $LENS "*) ;; *) continue ;; esac
     LENS_VARS "$LENS"
     LENS_APPROVED "$LENS" || LENS_REFUSE "$LENS"
+    # BH-11583: the machine's own record of the pass, per tree (bin/lib/pool-cap-forward.sh).
+    command -v pcf_lens_record >/dev/null 2>&1 && pcf_lens_record "$LENS"
   done
   # Every lens has approved THIS head, and no fix round commits after this line
   # — so the approval and the head are bound here, once. The head-bound gate

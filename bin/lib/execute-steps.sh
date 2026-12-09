@@ -37,8 +37,10 @@
 # and a split that needed more ended 124 `time budget spent before session
 # <s> of <N>` with its plan half built. Each step commit is a milestone, so
 # each session now gets the full stage timeout as its own limit, and the split
-# has no limit on total time. The pool's stall rule (bin/lib/stage-progress.sh)
-# ends a round that adds no milestone.
+# has no limit on total time. On a pool machine the stall rule
+# (bin/lib/stage-progress.sh) ends a round that adds no milestone. On a box
+# (no pool round, no stall rule) only the session count bounds a split
+# execute: at most one session per step group, each with its own timeout.
 #
 # BUILD-DIR FILES: execute-steps.plan.tsv (the steps), execute-steps.txt (one
 # row per session: s N first last rc outcome sha12 seconds),
