@@ -1,0 +1,4 @@
+# tests/mc/expected-map.d/BH-11462.tsv — 2026-12-05: the rebase module reads the
+# finished job of a REBASING row whose head moved (rebase_consume_moved);
+# origin=lib because it is a new module function.
+rebase	rebase_consume_moved	lib

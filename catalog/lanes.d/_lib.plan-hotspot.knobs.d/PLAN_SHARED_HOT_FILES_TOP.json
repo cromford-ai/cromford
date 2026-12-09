@@ -1,0 +1,12 @@
+{
+  "env": "PLAN_SHARED_HOT_FILES_TOP",
+  "read_in": "bin/lib/plan-shared-files.sh",
+  "type": "int",
+  "default": 50,
+  "min": 0,
+  "max": 500,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11476 (item 2 of BH-10004). How many of the project's stored hot files (GET /api/hot-files, kind file, changed_prs desc) the PLAN stage adds to the plan gate's hotlist ($BUILD/hotspots.txt). The gate then reports a plan that names one of them outside `## Shared files`. 0 = off; a non-number, or an env value over 500, = off and one PLAN_SHARED_BADKNOB line in pipeline.log (a settings row is clamped to 0..500 by lib_env_apply first). Read as the settings row lib.plan-hotspot.<project>.plan_shared_hot_files_top, then lib.plan-hotspot.plan_shared_hot_files_top, then env, then this default."
+}

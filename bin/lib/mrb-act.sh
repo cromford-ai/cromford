@@ -347,7 +347,10 @@ _mrb_mapgap() {
   git -C "$MRB_REPO_DIR" diff --name-only "$culprit^1" "$culprit" > "$d/changed" 2>/dev/null || return 1
   [ "$(type -t qp_impact)" = function ] || . "${BASH_SOURCE[0]%/*}/queue-partition.sh" 2>/dev/null
   if [ "$(type -t qp_impact)" = function ]; then
-    QP_TITLE="$pr_title" QP_HEAD_REF="$pr_branch" QP_LABELS="" qp_impact "$d/changed" > "$d/qp" 2>/dev/null
+    # QP_SCOPE_MODE=impact (BH-11464): the lines after lane=scoped are read below as
+    # "the suites the batch selected". Direct mode prints lane keys there, and a
+    # suite reached through a source or closure row would read as a map gap.
+    QP_SCOPE_MODE=impact QP_TITLE="$pr_title" QP_HEAD_REF="$pr_branch" QP_LABELS="" qp_impact "$d/changed" > "$d/qp" 2>/dev/null
     qp=$(head -1 "$d/qp")
   fi
   case "$qp" in

@@ -280,6 +280,14 @@ fi
 PO_STALE_REBASE_H=$(ph_knob pr_stale.rebase_hours PR_STALE_REBASE_HOURS 24 2>>"$LOG")
 PO_STALE_REPLAN_D=$(ph_knob pr_stale.replan_days PR_STALE_REPLAN_DAYS 5 2>>"$LOG")
 PO_STALE_CLOSE_D=$(ph_knob pr_stale.close_days PR_STALE_CLOSE_DAYS 10 2>>"$LOG")
+# BH-11379 W2 (#9557 item 6): the READY and QUEUED rungs (bin/lib/pr-owner/stale-queue.sh).
+# Seed rows: worker/jobs/schema.d/202612052215-bh-11379-stale-queue-knobs.sql. A kill flag or a
+# threshold at 0 = READY/QUEUED skipped, as before BH-11379.
+PO_STALE_READY_RUNG=$(ph_knob pr_stale.ready_rung PR_STALE_READY_RUNG 1 2>>"$LOG")
+PO_STALE_QUEUED_RUNG=$(ph_knob pr_stale.queued_rung PR_STALE_QUEUED_RUNG 1 2>>"$LOG")
+PO_STALE_READY_MIN=$(ph_knob pr_stale.ready_merge_minutes PR_STALE_READY_MERGE_MINUTES 30 2>>"$LOG")
+PO_STALE_QUEUED_H=$(ph_knob pr_stale.queued_hours PR_STALE_QUEUED_HOURS 6 2>>"$LOG")
+PO_STALE_QUEUED_MAX=$(ph_knob pr_stale.queued_requeue_max PR_STALE_QUEUED_REQUEUE_MAX 3 2>>"$LOG")
 PO_ENROLL_EXTERNAL=$(ph_knob pr_owner.enroll_external PR_OWNER_ENROLL_EXTERNAL 1 2>>"$LOG")
 PO_OWNERLESS_ALERT_H=$(ph_knob pr_owner.ownerless_alert_hours PR_OWNER_OWNERLESS_ALERT_HOURS 24 2>>"$LOG")
 # BH-5124: how old the conductor's file may be before po_mc_read refuses it (2 ticks).
@@ -312,6 +320,10 @@ T_REPOS=0; T_OPEN=0; T_OWNED=0; T_EXT=0; T_ENR=0; T_OWNERLESS=0; T_SUP=0; T_STAL
 
 TD=$(mktemp -d) || exit 0
 trap 'rm -rf "$TD"' EXIT
+# BH-11379 W2.3: every repo's conductor detail rows, kept for the one
+# APPROVED_NOT_QUEUED tick line (no read of its own); ANQ_UNREAD counts the
+# repos whose record could not be read, so the line never reads them as 0.
+: > "$TD/anq.tsv"; ANQ_UNREAD=0
 
 # ---- which repos ------------------------------------------------------------
 # fleet.conf is the registry (tests/fleet-projects-not-hardcoded-test.sh): a
@@ -627,9 +639,11 @@ while read -r PROJECT SLUG; do
   # OWNED or ORPHAN by the conductor's say-so: the ones with no other owner
   # read UNREAD and nothing acts on them.
   if po_mc_read "$SLUG" "$TD/mc.tsv" "$TD/mc-detail.tsv"; then PO_MC_OK=1; MC_SRC="$PO_MC_SRC"
+    cat "$TD/mc-detail.tsv" >> "$TD/anq.tsv" 2>/dev/null
   elif [ "$OWNER_SRC" = d1 ]; then
+    ANQ_UNREAD=$((ANQ_UNREAD+1))
     say "$SLUG: conductor rows unreadable (D1 pr_state) — swept nothing (${PO_MC_WHY:-unknown})"; continue
-  else PO_MC_OK=0; MC_SRC=unread; : > "$TD/mc-detail.tsv"; fi
+  else PO_MC_OK=0; MC_SRC=unread; : > "$TD/mc-detail.tsv"; ANQ_UNREAD=$((ANQ_UNREAD+1)); fi
   # The owners are readable from here on, so this tick's GitHub list read is
   # written back to the PR record (BH-8481) for the next ticks to read there.
   [ "$PL_SYNC" = 1 ] && po_lists_sync
@@ -1242,6 +1256,10 @@ done <<< "$PAIRS"
 TICK_BODY="repos=$T_REPOS open=$T_OPEN owned=$T_OWNED external=$T_EXT enrolled=$T_ENR ownerless=$T_OWNERLESS superseded=$T_SUP stale_rungs=$T_STALE"
 # The totals go to the log too: hb_done below removes the heartbeat file that carried them (BH-9114).
 say "tick totals: $TICK_BODY"
+# ONE line per tick (BH-11379 W2.3, the operator #9557 7161314422): READY rows in the
+# PR record this tick already read — approved on the current head, not queued.
+command -v _po_stale_approved_not_queued >/dev/null 2>&1 && \
+  say "$(_po_stale_approved_not_queued "$TD/anq.tsv" "$NOW" "${PO_STALE_READY_MIN:-0}" "$ANQ_UNREAD")"
 command -v hb_tick >/dev/null 2>&1 && hb_tick pr-owner-sweep "$TICK_BODY"
 command -v hb_done >/dev/null 2>&1 && hb_done pr-owner-sweep
 # ONE keyed conductor run per tick for every PR enrolled READY. It merges or not

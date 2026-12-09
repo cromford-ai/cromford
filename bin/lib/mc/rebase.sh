@@ -5039,6 +5039,9 @@ rebase_consume() {
   # replaced. With the knob at 0 and the flag ON, a result a pool machine
   # already wrote must still be read — otherwise mc_pool_rebase_apply stamps the
   # job file `done` and the row sits REBASING for ever.
+  # BH-11462: a done job of the row's OLD head is consumed first, so rc 3 with
+  # a moved head ends REBASING: the classifier writes the new head's row.
+  rebase_consume_moved "$key" "$slug" "$num" "$head"
   if [ "${MC_DETACHED_REBASE:-1}" = 0 ]; then
     mc_pool_rebase_enabled "$P" || return 1
   fi
@@ -5099,6 +5102,29 @@ rebase_consume() {
       return 0 ;;
   esac
   return 1
+}
+
+# rebase_consume_moved <key> <slug> <num> <head> — BH-11462. rebase_consume
+#   reads only the job file of the head the list shows now, so a FINISHED job of
+#   the row's old head was never read once the head moved, and the row stayed
+#   REBASING on a head that is gone. When the row head (column 4) is set, not
+#   `-` and not <head>, its job file is `done` and `rebasedone <key> <old>` is
+#   not recorded: write that marker and log one line. It never applies
+#   rebase_result (the result is about a gone head) and never deletes the file
+#   (eject_rebased_moved reads it). Always rc 0.
+rebase_consume_moved() {
+  local key="$1" slug="$2" num="$3" head="$4" old jf rc out
+  old=$(mc_row_field "$key" 4)
+  case "$old" in ''|-|"$head") return 0 ;; esac
+  jf=$(mc_rb_file "$slug" "$num" "$old")
+  [ -f "$jf" ] || return 0
+  [ "$(mc_rb_state "$jf")" = done ] || return 0
+  mc_attempt_has "rebasedone $key $old" 2>/dev/null && return 0
+  rc=$(mc_rr_field "$jf" rc); out=$(mc_rr_field "$jf" new_head)
+  case "$out" in ''|null) out=- ;; esac
+  mc_attempt_put "rebasedone $key $old" || return 0
+  mc_log "$key finished rebase of ${old:0:8} (rc $rc, new head ${out:0:8}) is for a head that is no longer the PR head (now ${head:0:8}) — consumed; the classifier reads ${head:0:8} this tick"
+  return 0
 }
 
 # rereview_lane_retry — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.

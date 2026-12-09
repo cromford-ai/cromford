@@ -34,6 +34,9 @@
 # main's lib, N1 goes red.
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/queue-partition-infra-narrow.bh-11461-test.sh
 set -uo pipefail
+# TEST-CHANGE (BH-11464, direct lane scopes): this suite pins the impact-mode scopes (a scope is a suite);
+# the default is now QP_SCOPE_MODE=direct, tested in tests/queue-lanes-direct.bh-11464-test.sh (D13: a helper).
+export QP_SCOPE_MODE=impact
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0

@@ -24,6 +24,9 @@ set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 . "$(dirname "$0")/lib/mergify-lanes-state.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
+# TEST-CHANGE (direct lane scopes, 2026-12-05): this suite pins the impact-mode scopes (a scope is a suite);
+# the default is now QP_SCOPE_MODE=direct, tested in tests/queue-lanes-direct.bh-11464-test.sh.
+export QP_SCOPE_MODE=impact
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }

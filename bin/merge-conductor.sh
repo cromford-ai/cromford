@@ -234,6 +234,7 @@ command -v rp_post >/dev/null 2>&1 || rp_post() {
 [ -r "$H/bin/lib/autoenqueue.sh" ] && . "$H/bin/lib/autoenqueue.sh"
 # shellcheck source=bin/lib/mc-hold-comment.sh
 [ -r "$H/bin/lib/mc-hold-comment.sh" ] && . "$H/bin/lib/mc-hold-comment.sh"
+[ -r "$H/bin/lib/mc-comment-once.sh" ] && . "$H/bin/lib/mc-comment-once.sh"
 # The external-author enqueue (BH-4580), same optional rule: it rides on
 # autoenqueue.sh's gates and send, and does nothing without them.
 # shellcheck source=bin/lib/mc/external-enqueue.sh
@@ -2371,6 +2372,10 @@ pr_worker() {
                 case "$PQ_WHY" in invariant:*) PQ_RSN="$PQ_WHY: $PQ_RSN" ;; esac
                 MC_PQMR_CAP=""; command -v mc_pq_main_red_wait >/dev/null 2>&1 && mc_pq_main_red_wait && { mc_ready_why "$KEY" "$HEAD" main-red "$MC_PQMR_WHY"; return 0; }
                 [ -n "${MC_PQMR_CAP:-}" ] && PQ_RSN="$PQ_RSN; $MC_PQMR_CAP"
+                # BH-11379: on-main suites are quarantined, diff-only ones park this row (pq_main_red_gate).
+                if command -v pq_main_red_gate >/dev/null 2>&1; then
+                  pq_main_red_gate "$SLUG" "$PQ_MAIN" "$PQ_SUITES" "$NUM" "$URL" "$HEAD" || { mc_ready_why "$KEY" "$HEAD" prequeue-pending "$PQ_SPLIT_WHY"; return 0; }
+                  PQ_SUITES="$PQ_DIFF_ONLY"; fi
                 mc_attempt_has "pqred $KEY $HEAD $PQ_MAIN" 2>/dev/null \
                   || { mc_attempt_put "pqred $KEY $HEAD $PQ_MAIN"
                        mc_log "$KEY PREQUEUE_RED on ${HEAD:0:8}: $PQ_SUITES fail merged onto main ${PQ_MAIN:0:12} — not enqueued, handed to bin/blocked-resolver.sh: $URL"
@@ -3311,6 +3316,7 @@ tick_project() {
   # closed-unmerged settle below skips the numbers that are open this tick.
   closed_watch_seen "$SLUG" "${ROWS[@]}"
   OPEN_NUMS=$(printf '%s\n' "${ROWS[@]}" | cut -f1 | tr '\n' ' ')
+  OPEN_HEADS=$(printf '%s\n' "${ROWS[@]}" | cut -f1,4)   # BH-11379 W3: <num> TAB <head branch>, before a keyed tick filters ROWS
   # BH-1606: the MERGE_HELD dedupe files of this repo's closed PRs go, off the
   # same open numbers (a PR the list does not carry is asked once first).
   # A keyed tick (BH-1387) skips it: the prune is a repo sweep, the cron tick's.
@@ -3602,8 +3608,8 @@ tick_project() {
       REC=$(mc_record_for "$URL" || true)
       mc_is_harness_pr "$BR" "$REC" || continue
       if ticket_open "$P" "$SLUG" "$REC" "$BR"; then WHY="closed-unmerged-issue-open"; else WHY="closed without merging"; fi
-      MC_CLOSER_TXT=""; command -v mc_closer_note >/dev/null 2>&1 && mc_closer_note "$SLUG" "$NUM"; mc_transition "$KEY" CLOSED "$WHY${MC_CLOSER_TXT:+ — $MC_CLOSER_TXT}" "-" "-" "$URL" "-" "-" "$REC" >/dev/null   # BH-9438 item 8: who closed it, what replaced it
-      [ "$WHY" = closed-unmerged-issue-open ] && mc_alert "$KEY" CLOSED "closed $CAT without merging and its issue is still open — rebuild or close the issue: $URL${MC_CLOSER_TXT:+ ($MC_CLOSER_TXT)}"
+      MC_CLOSED_PREV_STATE=$(mc_row_field "$KEY" 2); MC_CLOSER_TXT=""; command -v mc_closer_note >/dev/null 2>&1 && mc_closer_note "$SLUG" "$NUM"; mc_transition "$KEY" CLOSED "$WHY${MC_CLOSER_TXT:+ — $MC_CLOSER_TXT}" "-" "-" "$URL" "-" "-" "$REC" >/dev/null   # BH-9438 item 8: who closed it, what replaced it
+      [ "$WHY" = closed-unmerged-issue-open ] && ! { [ "$ACTIONS" = 1 ] && command -v mc_closed_reoffer >/dev/null 2>&1 && MC_OPEN_HEADS="${OPEN_HEADS:-}" mc_closed_reoffer "$P" "$SLUG" "$NUM" "$REC" "$BR" "$OPEN_NUMS"; } && mc_alert "$KEY" CLOSED "closed $CAT without merging and its issue is still open — rebuild or close the issue: $URL${MC_CLOSER_TXT:+ ($MC_CLOSER_TXT)}"   # BH-11379 W3: the re-offer (mc_closed_reoffer, actions mode only; MC_CLOSED_PREV_STATE above is its step 0, an ABANDONED row is final); the alert only when it did not happen
       exec 9>&-
     done
     exec 9>&-

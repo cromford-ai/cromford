@@ -36,6 +36,7 @@ command -v rp_post >/dev/null 2>&1 || rp_post() {
 [ -r "$H/bin/lib/autoenqueue.sh" ] && . "$H/bin/lib/autoenqueue.sh"
 # shellcheck source=bin/lib/mc-hold-comment.sh
 [ -r "$H/bin/lib/mc-hold-comment.sh" ] && . "$H/bin/lib/mc-hold-comment.sh"
+[ -r "$H/bin/lib/mc-comment-once.sh" ] && . "$H/bin/lib/mc-comment-once.sh"
 # The external-author enqueue (BH-4580), same optional rule: it rides on
 # autoenqueue.sh's gates and send, and does nothing without them.
 # shellcheck source=bin/lib/mc/external-enqueue.sh

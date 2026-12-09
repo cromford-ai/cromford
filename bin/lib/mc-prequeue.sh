@@ -27,6 +27,11 @@
 # pass. Any other word proceeds, and so does a red that names no suite:
 # nothing parks unnamed.
 #
+# THE QUARANTINE DROP (BH-11379, mc-prequeue.d/main-red-split.sh): before a
+# red answer the gate asks pq_quarantine_drop. A suite with an active
+# suite_quarantine row of the repo leaves PQ_SUITES; none left answers proceed
+# and PQ_QDROP names the dropped suites. Knob MC_PREQUEUE_QUARANTINE_READ.
+#
 # THE HOOKS. Nothing in this file writes a verdict. Siblings drop a file into
 # bin/lib/mc-prequeue.d/ that defines pq_resolve <slug> <num> <url> <head>
 # <main> <path>; on a miss or a pending entry the gate asks it. Without one, a
@@ -279,7 +284,7 @@ _pq_gate_verdict() {
   # lock; a busy lock answers hold or no-answer, as it always did. Local, so it
   # ends with the gate.
   local MC_GIT_LOCK_WAIT; MC_GIT_LOCK_WAIT=$(pq_knob MC_PREQUEUE_GIT_LOCK_WAIT_S)
-  PQ_VERDICT=proceed; PQ_MAIN=""; PQ_WHY=""; PQ_SUITES=""; PQ_PATH=""; PQ_OFF_WHY=""; PQ_RESTAMP_LAND=0
+  PQ_VERDICT=proceed; PQ_MAIN=""; PQ_WHY=""; PQ_SUITES=""; PQ_PATH=""; PQ_OFF_WHY=""; PQ_RESTAMP_LAND=0; PQ_QDROP=""
   _pq_wf=""; _pq_key="$slug#$num"; _pq_cs=(); _pq_cl=()
   # THE GATE OFF (BH-8062). MC_PREQUEUE_GATE=0 turns off only the verdict: the
   # cache read and the prequeue-gate.yml dispatch. pq_restamp, pq_mignum and
@@ -427,6 +432,12 @@ _pq_gate_verdict() {
         esac
       fi ;;
   esac
+  # BH-11379: a red on suites the active quarantine holds drops them
+  # (mc-prequeue.d/main-red-split.sh); none left answers proceed.
+  if [ "$PQ_VERDICT" = red ] && declare -F pq_quarantine_drop >/dev/null; then
+    pq_call quarantine pq_quarantine_drop "$slug"
+    pq_over && { _pq_over_hold "$head" "$b"; return 0; }
+  fi
   # The verdict was reached inside the budget: a slow status write does not
   # undo it. A status the budget refused to start is a hold, never a verdict
   # with no status behind it.

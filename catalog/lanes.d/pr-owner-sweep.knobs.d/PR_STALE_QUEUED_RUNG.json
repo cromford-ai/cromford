@@ -1,0 +1,11 @@
+{
+  "env": "PR_STALE_QUEUED_RUNG",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-11379 W2 (#9557 item 6). Kill flag of the QUEUED rung of the age ladder (bin/lib/pr-owner/stale-queue.sh): 1 = a QUEUED row past pr_stale.queued_hours is requeued with mc_requeue_mergify (no push, no rebase), at most pr_stale.queued_requeue_max per head, then one alert stale-queued-<slug>-<num>. 0 = off: QUEUED rows skipped as before. The D1 settings row pr_stale.queued_rung wins; this env is the fallback (ph_knob, bin/lib/pr-health.sh), then the default 1. Read by bin/pr-owner-sweep.sh as the arg to ph_knob."
+}

@@ -1228,7 +1228,14 @@ mc_dequeue_surface() {
   if [ "$merges" = 1 ]; then
     cslug=$(mc_slug_of_url "$url"); cnum=$(mc_num_of_url "$url")
     if [ -n "$cslug" ] && [ -n "$cnum" ]; then
-      prr_write "$cslug" "$cnum" comment - gh api -X POST "repos/$cslug/issues/$cnum/comments" -f "body=$body" >/dev/null 2>&1 \
+      # BH-11379 W4: one comment per (PR, dequeued-review, head), also when the
+      # dequeue-surfaced attempt row is lost.
+      if command -v mc_comment_once >/dev/null 2>&1; then
+        mc_comment_once "$cslug" "$cnum" dequeued-review "$head" - \
+          prr_write "$cslug" "$cnum" comment - gh api -X POST "repos/$cslug/issues/$cnum/comments" -f "body=$body" 2>/dev/null
+      else
+        prr_write "$cslug" "$cnum" comment - gh api -X POST "repos/$cslug/issues/$cnum/comments" -f "body=$body" >/dev/null 2>&1
+      fi \
         || mc_log "$key dequeue ($reason) on ${head:0:8} could NOT be commented on the PR — the beat is the only notice this head gets (POST repos/$cslug/issues/$cnum/comments)"
     else
       mc_log "$key dequeue ($reason) on ${head:0:8} has no readable owner/repo#number in its URL ($url) — no PR comment, the beat is the only notice"

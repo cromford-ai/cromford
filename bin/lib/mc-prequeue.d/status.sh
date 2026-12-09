@@ -52,6 +52,7 @@ pq_status_gate() {
       pq_status_publish "$slug" "$head" failure "${desc:-suites: ${PQ_SUITES:-}}" "$url" ;;
     proceed)
       if [ "$off" = off ]; then desc="${PQ_OFF_WHY:-gate off}"
+      elif [ -n "${PQ_QDROP:-}" ]; then desc="red only on quarantined suites ($PQ_QDROP, red on main): proceed on main $m12"
       else
         read -r st _ f3 _ <<<"$(pq_cache_get "${PQ_PATH:-}")"
         case "$st" in

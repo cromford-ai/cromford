@@ -1687,6 +1687,24 @@ if command -v re_decide >/dev/null 2>&1 \
   fi
 fi
 # <<< round escalate models (BH-10646)
+# >>> hotlist join of the stored hot files (BH-11476)
+# Item 2 of BH-10004: a plan that names one of the project's HOT FILES (the
+# per-project list in table hot_files, GET /api/hot-files, BH-9925) must give the
+# reason under `## Shared files`, or use the folder. The render above wrote only
+# the CONFLICT hotspots to $BUILD/hotspots.txt; this joins the stored hot files
+# to it, so the plan gate below reports them too. OUTSIDE the PLAN checkpoint,
+# like the gate: a resumed or adopted plan meets the same list. The join is
+# sort -u, so a second run adds nothing. Fail-open: a read failure leaves the
+# hotlist as it was and writes one pipeline.log line (bin/lib/plan-shared-files.sh).
+command -v psf_hot_join >/dev/null 2>&1 \
+  || { [ -r "$HARNESS/bin/lib/plan-shared-files.sh" ] && . "$HARNESS/bin/lib/plan-shared-files.sh" 2>/dev/null; }
+if command -v psf_hot_join >/dev/null 2>&1; then
+  psf_hot_join "$PROJECT" "$BUILD/hotspots.txt" 2>>"$BUILD/pipeline.log"
+  echo "$(STAMP) [$PROJECT/$KEY] plan gate: hot files ${PSF_STATE:-unread:no state}" >> "$BUILD/pipeline.log"
+else
+  echo "$(STAMP) [$PROJECT/$KEY] plan gate: hot files unread:bin/lib/plan-shared-files.sh missing" >> "$BUILD/pipeline.log"
+fi
+# <<< hotlist join of the stored hot files (BH-11476)
 # >>> cross-repo-read gate (BH-5910)
 # A plan that declares `CROSS-REPO-READ: <owner>/<repo>` for a repo every token
 # of this build answers 404 on stops HERE, not after an execute that ends with an
@@ -1785,6 +1803,49 @@ case "$(printf '%s' "${PLAN_GATE_ENFORCE:-1}" | tr '[:upper:]' '[:lower:]')" in
   *) PG_ENFORCE=1
      echo "$(STAMP) [$PROJECT/$KEY] PLAN_GATE_ENFORCE='${PLAN_GATE_ENFORCE:-}' is not a recognized on/off value — treating as ON (the gate refuses)" >> "$ALERTS" ;;
 esac
+# >>> shared files repair (BH-11476)
+# The plan gate above REPORTS a hot file the plan names with no reason under
+# `## Shared files` (PLAN_SHARED: unlisted). Item 2 of BH-10004 asks the plan to
+# give that reason, or to move the change to a new file in the folder. So ONE
+# repair call per build dir asks the planner for exactly that, then the gate
+# runs again. The gate stays a REPORT (plan-contract §11): a plan still
+# unlisted after the pass builds on with the log line. A repair that breaks the
+# trace gives PG_RC=2, and the plan malformed terminal below takes it.
+# $BUILD/.shared-repair is written BEFORE the call (dedup before the spend), so
+# a resumed build never pays twice. Knobs: PLAN_SHARED_REPAIR (0 = off),
+# PLAN_SHARED_REPAIR_S (the call's time limit), lib plan-hotspot.
+command -v psf_shared_state >/dev/null 2>&1 \
+  || { [ -r "$HARNESS/bin/lib/plan-shared-files.sh" ] && . "$HARNESS/bin/lib/plan-shared-files.sh" 2>/dev/null; }
+if command -v psf_shared_state >/dev/null 2>&1 && [ "${PG_RC:-}" != 2 ] \
+   && [ "$(psf_shared_state "$BUILD/plan-gate.txt")" = unlisted ]; then
+  PSF_PATHS=$(psf_shared_paths "$BUILD/plan-gate.txt")
+  PSF_LIST=$(printf '%s\n' "$PSF_PATHS" | grep . | paste -sd ';' -)
+  if ! psf_repair_on "$PROJECT" 2>>"$BUILD/pipeline.log"; then
+    echo "$(STAMP) [$PROJECT/$KEY] plan gate: shared files repair -> off ($PSF_LIST)" >> "$BUILD/pipeline.log"
+  elif [ -e "$BUILD/.shared-repair" ]; then
+    echo "$(STAMP) [$PROJECT/$KEY] plan gate: shared files repair -> skipped (already ran in this build)" >> "$BUILD/pipeline.log"
+  elif [ -z "$PSF_PATHS" ]; then
+    echo "$(STAMP) [$PROJECT/$KEY] plan gate: shared files repair -> skipped (no usable path in plan-gate.txt)" >> "$BUILD/pipeline.log"
+  elif ! : > "$BUILD/.shared-repair"; then
+    echo "$(STAMP) [$PROJECT/$KEY] plan gate: shared files repair -> skipped (cannot write $BUILD/.shared-repair)" >> "$BUILD/pipeline.log"
+  else
+    PSF_SECS=$(psf_repair_secs "$PROJECT" 2>>"$BUILD/pipeline.log")
+    PSF_CC_RC=0
+    CC plan "$PLAN_MODEL" "$PSF_SECS" "$BUILD/shared-repair-run.txt" "$(psf_repair_prompt "$BUILD/plan.md" "$PSF_PATHS")" || PSF_CC_RC=$?
+    PG_RUN; PG_RC=$?
+    PG_VERDICT=$(sed -n 's/^PLAN_TRACE:[[:space:]]*//p' "$BUILD/plan-gate.txt" 2>/dev/null | tail -1)
+    [ -n "$PG_VERDICT" ] || PG_VERDICT=not-recorded
+    PG_TASKS=$(sed -n 's/^PLAN_TASKS:[[:space:]]*//p' "$BUILD/plan-gate.txt" 2>/dev/null | tail -1)
+    PG_UNTRACED=$(sed -n 's/^PLAN_UNTRACED:[[:space:]]*//p' "$BUILD/plan-gate.txt" 2>/dev/null | tail -1)
+    case "${PG_TASKS:-}"    in ''|*[!0-9]*) PG_TASKS=0 ;; esac
+    case "${PG_UNTRACED:-}" in ''|*[!0-9]*) PG_UNTRACED=0 ;; esac
+    PSF_MSG="plan gate: shared files repair -> $(psf_shared_state "$BUILD/plan-gate.txt") ($PSF_LIST)"
+    [ "$PSF_CC_RC" = 0 ] || PSF_MSG="$PSF_MSG; the repair call failed (rc $PSF_CC_RC)"
+    [ "$PG_RC" = 2 ] && PSF_MSG="$PSF_MSG; the repaired plan is untraced (plan gate rc 2)"
+    echo "$(STAMP) [$PROJECT/$KEY] $PSF_MSG" >> "$BUILD/pipeline.log"
+  fi
+fi
+# <<< shared files repair (BH-11476)
 # >>> plan malformed terminal
 # REQUEUED ONCE, THEN A HUMAN. The count is per TICKET and lives in the D1
 # ledger (kind plan_malformed) with state/plan-malformed.txt as the offline

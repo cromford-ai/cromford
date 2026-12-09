@@ -20,8 +20,12 @@
 # reason, and so is every skip.
 #
 # ELIGIBLE: a known head, class OWNED or EXTERNAL (never ORPHAN or PARKED), and
-#   a merge-conductor row that is not READY/QUEUED/MERGING or terminal. No row
-#   means the PR is not ours to age. Drafts get rung 3 only.
+#   a merge-conductor row that is not MERGING or terminal. No row means the PR
+#   is not ours to age. Drafts get rung 3 only. A READY or QUEUED row takes only
+#   its own rung (BH-11379, bin/lib/pr-owner/stale-queue.sh): READY past
+#   ready_merge_minutes -> one keyed conductor run per head; QUEUED past
+#   queued_hours -> a requeue, at most queued_requeue_max per head, then one
+#   alert. Never rung 1-3 for those rows.
 # THE CLOCK: max(head commit date, newest verdict, PR created_at). Any side that
 #   cannot be read is no rung this tick: a failed read must never make a PR look
 #   older than it is. A head the LADDER pushed is not movement: rung 1's
@@ -43,6 +47,8 @@
 # Rules: docs/PR-OWNERSHIP.md §10. Tests: tests/pr-stale-ladder.bh-3929-test.sh.
 
 _PO_STALE_LIB="${BASH_SOURCE[0]%/*}/.."
+# shellcheck source=bin/lib/pr-owner/stale-queue.sh
+. "${BASH_SOURCE[0]%/*}/stale-queue.sh" 2>/dev/null || true
 
 _po_stale_say() { if declare -F say >/dev/null 2>&1; then say "$*"; else printf '%s\n' "$*" >&2; fi; }
 _po_stale_dry() { [ "${DRY:-${PR_OWNER_DRY_RUN:-0}}" = 1 ]; }
@@ -188,7 +194,9 @@ po_stale() {
   case "$rd" in ''|*[!0-9]*) rd=0 ;; esac
   case "$cd" in ''|*[!0-9]*) cd=0 ;; esac
   rh=$((10#$rh)); rd=$((10#$rd)); cd=$((10#$cd))
-  [ $((rh + rd + cd)) -gt 0 ] || return 2
+  local qmin=0
+  command -v _po_stale_queue_min_s >/dev/null 2>&1 && qmin=$(_po_stale_queue_min_s)
+  [ $((rh + rd + cd + qmin)) -gt 0 ] || return 2
   [ -n "${PO_HEAD:-}" ] && [ "$PO_HEAD" != - ] || return 2
   case "${PO_CLASS:-}" in OWNED|EXTERNAL) ;; *) return 2 ;; esac
   # The cap is per repo: a new slug starts a new count.
@@ -204,15 +212,25 @@ po_stale() {
            $([ "$draft" = 0 ] && [ "$rh" -gt 0 ] && echo $((rh * 3600))); do
     { [ "$min" = 0 ] || [ "$s" -lt "$min" ]; } && min=$s
   done
-  [ "$min" -gt 0 ] || return 2
-  [ $((now - created)) -ge "$min" ] || return 2
+  # The READY/QUEUED rungs (BH-11379) only lower the gate to the local row
+  # read below; every other row still needs rung 1-3's own minimum.
+  local lo="$min"
+  [ "$draft" = 0 ] && [ "$qmin" -gt 0 ] && { [ "$lo" = 0 ] || [ "$qmin" -lt "$lo" ]; } && lo=$qmin
+  [ "$lo" -gt 0 ] || return 2
+  [ $((now - created)) -ge "$lo" ] || return 2
   _po_stale_load || return 2
   local row rstate rwhy url since age rung="" pr="$PO_SLUG#$PO_NUM" sha12="${PO_HEAD:0:12}"
   row=$(mc_row_get "$pr")
   [ -n "$row" ] || return 2
   rstate=$(printf '%s' "$row" | cut -f2); rwhy=$(printf '%s' "$row" | cut -f7)
   url=$(printf '%s' "$row" | cut -f8); case "$url" in https://github.com/*) ;; *) url="https://github.com/$PO_SLUG/pull/$PO_NUM" ;; esac
-  case "$rstate" in READY|QUEUED|MERGING|MERGED|CLOSED|ABANDONED|'') return 2 ;; esac
+  case "$rstate" in
+    READY|QUEUED) # BH-11379: their own rung, never rung 1-3
+      command -v _po_stale_queue_rung >/dev/null 2>&1 || return 2
+      _po_stale_queue_rung "$rstate" "$row"; return $? ;;
+    MERGING|MERGED|CLOSED|ABANDONED|'') return 2 ;;
+  esac
+  [ "$min" -gt 0 ] && [ $((now - created)) -ge "$min" ] || return 2
   if ! _po_stale_since; then
     _po_stale_say "STALE_RUNG skip $pr $sha12 reason=the clock could not be read (head commit, verdicts or created_at; last GitHub HTTP ${GH_REST_STATUS:-?}${GH_REST_REASON:+ $GH_REST_REASON}) — no rung this tick"
     return 2

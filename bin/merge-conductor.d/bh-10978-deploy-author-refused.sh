@@ -66,7 +66,14 @@ mc_dar_comment() {
 A rebuild cannot fix this: every rebuild commits with the same identity. Check that \`HARNESS_GIT_EMAIL\` is an email verified on a GitHub account in the deploy host's team (BH-9211). A new commit clears the park.
 
 <!-- bh-deploy-author-refused:$HEAD -->"
-  rc=0; mc_issue_comment "$SLUG" "$NUM" "$body" || rc=$?
+  rc=0
+  # BH-11379 W4: one comment per (PR, deploy-author-refused, head), also when
+  # the darcmt row is lost. A failed POST clears that mark, so the retry stands.
+  if command -v mc_comment_once >/dev/null 2>&1; then
+    mc_comment_once "$SLUG" "$NUM" deploy-author-refused "$HEAD" - mc_issue_comment "$SLUG" "$NUM" "$body" || rc=$?
+  else
+    mc_issue_comment "$SLUG" "$NUM" "$body" || rc=$?
+  fi
   if [ "$rc" = 0 ]; then
     mc_attempt_put "darcmt $KEY $HEAD"
     mc_log "$KEY posted deploy-author-refused comment on ${HEAD:0:8}"

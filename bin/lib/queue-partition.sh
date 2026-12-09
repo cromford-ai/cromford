@@ -165,9 +165,75 @@ qp_impact() {
     nrows=$(_qp_infra_narrow "$changed" "$root" "$map" "$full") || { echo "lane=serial reason=$full"; return 0; }
     rows=$nrows
   fi
+  if [ "$(_qp_scope_mode)" = direct ]; then _qp_direct_scopes "$changed" "$root" "$rows"; return 0; fi
   suites=$(awk -F'\t' '$2 != "always" && $1 != "" { print $1 }' <<<"$rows" | LC_ALL=C sort -u)
   echo 'lane=scoped'
   printf '%s\n' "${suites:-_inert}"
+}
+
+# QP_SCOPE_MODE (knob: catalog/lanes.d/merge-conductor.knobs.d/QP_SCOPE_MODE.json,
+# settings row lane.merge-conductor.qp_scope_mode): `direct` (unset or empty is the
+# fallback) or `impact`. Any other value reads as `impact`, the old and safe
+# behaviour. Read per call.
+_qp_scope_mode() {
+  case "${QP_SCOPE_MODE:-direct}" in direct) printf direct ;; *) printf impact ;; esac
+}
+
+# _qp_area_registry <root> — `<dir-or-file>\t<key>` rows. A rendered file and its
+# fragment folder map to ONE key (the render path). Sources: catalog/splits.d/*.tsv
+# (<render> <fragdir> ...), the `rendered <dir>/` rows of catalog/list-files.tsv,
+# and a tests/ list-file row (a suite and its own fragment dir). A git-ignored
+# render (`ignored <dir>/`) is never edited in a PR, so it is not unified.
+_qp_area_registry() {
+  local r="$1"
+  cat "$r"/catalog/splits.d/*.tsv 2>/dev/null | awk -F'\t' '/^#/ || NF < 2 { next } { print $2 "\t" $1 }'
+  awk -F'\t' '/^#/ || NF < 3 || $1 ~ /[*\[]/ { next }
+    $2 ~ /^rendered / { d = $2; sub(/^rendered /, "", d); print d "\t" $1; next }
+    $1 ~ /^tests\// && $2 ~ /^[^ ]+\/$/ { print $2 "\t" $1 }' "$r/catalog/list-files.tsv" 2>/dev/null
+  return 0
+}
+
+# _qp_areas <changed> <root> — one AREA key per changed path, sorted, unique: the
+# render path for a file in the registry, else the innermost `*.d` folder that
+# holds it, else the path itself. docs/, *.md and .harness/specs/ give the one
+# key `_docs` ONLY when the PR touches nothing else; beside other paths they add
+# no key. prompts/ and rules/topics/ keep their own key.
+_qp_areas() {
+  { _qp_area_registry "$2"; printf '@@\n'; cat "$1"; } | awk -F'\t' '
+    $0 == "@@" { go = 1; next }
+    !go { dir[++n] = $1; key[n] = $2; next }
+    $0 == "" { next }
+    { p = $0; k = ""
+      for (i = 1; i <= n; i++) if (p == key[i] || index(p, dir[i]) == 1) { k = key[i]; break }
+      if (k == "") { q = p; base = 0; pos = 0
+        while ((j = index(q, ".d/")) > 0) { pos = base + j; base += j + 2; q = substr(q, j + 3) }
+        k = pos ? substr(p, 1, pos + 1) : p }
+      # A docs path (docs/, *.md, .harness/specs/) is a lane key only for a PR that
+      # touches nothing else: nearly every PR carries a plan file or a note, so a
+      # shared _docs key would put them all in one partition (BH-11464 review). A
+      # prompt or a rules topic changes behaviour and keeps its own key.
+      if (k !~ /^prompts\// && k !~ /^rules\/topics\// && (k ~ /^docs\// || k ~ /\.md$/ || k ~ /^\.harness\/specs\//)) { docs = 1; next }
+      real = 1; print k }
+    END { if (docs && !real) print "_docs" }' | LC_ALL=C sort -u
+}
+
+# _qp_direct_scopes <changed> <root> <why-rows> — QP_SCOPE_MODE=direct: the area
+# keys of the changed files plus the suites that reach a changed file directly:
+# --why kinds self, named, reads, and regression or learned rows that name a path
+# A row whose path is a tests/lib/ helper also counts, whatever its kind: the
+# suites that load a changed helper are its direct reach (_qp_infra_narrow, BH-11461).
+# (a `*` row is every PR; a learned row is the recorded proof that a suite went
+# red for this path, BH-6459). `source` and `closure` rows are left out: a
+# `source` row also covers a suite that copies a whole directory, and the row
+# does not say which, so direct and transitive cannot be told apart. The batch
+# still runs the full selection; only the lane grouping is coarse.
+_qp_direct_scopes() {
+  local areas suites
+  areas=$(_qp_areas "$1" "$2")
+  suites=$(awk -F'\t' '$1 != "" && ($2 == "self" || $2 == "named" || $2 == "reads" || (($2 == "regression" || $2 == "learned") && $3 != "*") || $3 ~ /^tests\/lib\//) { print $1 }' <<<"$3" | LC_ALL=C sort -u)
+  [ -n "${QP_META_FILE:-}" ] && printf 'areas=%s suites=%s\n' "$(grep -c . <<<"$areas")" "$(grep -c . <<<"$suites")" > "$QP_META_FILE"
+  echo 'lane=scoped'
+  printf '%s\n%s\n' "$areas" "$suites" | grep . | LC_ALL=C sort -u
 }
 
 # qp_partition <dir> — one `<pr>.impact` per queued PR. Serial PRs print
@@ -203,9 +269,19 @@ qp_scopes_json() {
   fi
   while IFS= read -r s; do
     [ -n "$s" ] || continue
-    s=$(printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_'); names+=("${s:0:100}")
+    names+=("$(_qp_scope_name "$s")")
   done < <(tail -n +2 "$f")
   jq -nc '{scopes: $ARGS.positional, all_scopes: false}' --args "${names[@]}"
+}
+
+# _qp_scope_name <raw> — the sanitised scope name. Over 100 chars the name is 91
+# chars, `_` and 8 hex of the raw name's sha256, so two long paths with the same
+# prefix never collapse into one scope by truncation (BH direct lanes, D8).
+_qp_scope_name() {
+  local raw="$1" t
+  t=$(printf '%s' "$raw" | tr -c 'A-Za-z0-9._-' '_')
+  if [ "${#t}" -le 100 ]; then printf '%s' "$t"; return 0; fi
+  printf '%s_%s' "${t:0:91}" "$(printf '%s' "$raw" | sha256sum | cut -c1-8)"
 }
 
 # qp_upload <slug> <sha> <json> [pr-number] — PUT the scopes for one commit.
@@ -284,7 +360,7 @@ qp_lanes() {
 # can never enter a parallel queue whatever the mode row says. On a serial conf
 # the queue does not read scopes, so a failed upload is one log line.
 qp_enqueue_step() {
-  local slug="$1" num="$2" head="$3" root conf qmode mode pj files imp lane k reason json hit urc=0
+  local slug="$1" num="$2" head="$3" root conf qmode mode pj files imp lane k reason json hit meta urc=0
   root=$(_qp_root); [ -n "$root" ] || return 0
   conf="$root/config/mergify/repos/${slug#*/}.conf"
   [ -r "$conf" ] && grep -qx "slug=$slug" "$conf" 2>/dev/null || return 0
@@ -309,7 +385,8 @@ qp_enqueue_step() {
   if command -v gh_rest_var >/dev/null 2>&1 && gh_rest_var pj GET "repos/$slug/pulls/$num" 2>/dev/null && [ -n "$pj" ]; then
     command -v mc_pr_files >/dev/null 2>&1 && mc_pr_files "$slug" "$num" "" "$head" > "$files" 2>/dev/null
   fi
-  ( QP_TITLE=$(jq -r '.title // ""' <<<"${pj:-}" 2>/dev/null)
+  ( QP_META_FILE="$imp.meta"
+    QP_TITLE=$(jq -r '.title // ""' <<<"${pj:-}" 2>/dev/null)
     QP_HEAD_REF=$(jq -r '.head.ref // ""' <<<"${pj:-}" 2>/dev/null)
     QP_LABELS=$(jq -r '[.labels[]?.name] | join(",")' <<<"${pj:-}" 2>/dev/null)
     qp_impact "$files" ) > "$imp"
@@ -328,7 +405,9 @@ qp_enqueue_step() {
   fi
   lane=$(head -1 "$imp"); reason=""
   case "$lane" in
-    lane=scoped) k=$(tail -n +2 "$imp" | grep -c .); reason="$k impact suite(s)"; lane=scoped ;;
+    lane=scoped) k=$(tail -n +2 "$imp" | grep -c .); reason="$k impact suite(s)"; lane=scoped
+      meta=$(cat "$imp.meta" 2>/dev/null)
+      case "$meta" in areas=*\ suites=*) reason="direct: ${meta#areas=} suite(s)"; reason="${reason/ suites=/ area(s), }" ;; esac ;;
     *) k=0; reason="${lane#lane=serial reason=}"; lane=serial ;;
   esac
   _qp_log "PARTITION $slug#$num@${head:0:12} lane=$lane scopes=$k reason=$reason"
@@ -337,7 +416,7 @@ qp_enqueue_step() {
   # the log and the upload never differ. bin/queue-lanes-report.sh counts
   # distinct lanes from it. A serial PR has none (its payload is the barrier).
   [ "$lane" = scoped ] && _qp_log "PARTITION-SCOPES $slug#$num@${head:0:12} $(jq -r '.scopes | join(",")' <<<"$json" 2>/dev/null)"
-  rm -f "$files" "$imp"
+  rm -f "$files" "$imp" "$imp.meta"
   if [ "$mode" = enforce ]; then
     qp_upload "$slug" "$head" "$json" "$num" || urc=$?
   else

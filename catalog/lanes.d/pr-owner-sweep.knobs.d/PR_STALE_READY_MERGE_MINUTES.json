@@ -1,0 +1,11 @@
+{
+  "env": "PR_STALE_READY_MERGE_MINUTES",
+  "type": "int",
+  "default": 30,
+  "min": 0,
+  "max": null,
+  "unit": "min",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-11379 W2 (#9557 item 6, the operator 7161314422). Minutes a conductor row stays READY before the age ladder spawns one keyed conductor run for it. 0 = rung off. The D1 settings row pr_stale.ready_merge_minutes wins; this env is the fallback (ph_knob, bin/lib/pr-health.sh), then the default 30. Read by bin/pr-owner-sweep.sh as the arg to ph_knob."
+}

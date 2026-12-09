@@ -1,0 +1,12 @@
+{
+  "env": "PLAN_SHARED_REPAIR",
+  "read_in": "bin/lib/plan-shared-files.sh",
+  "type": "int",
+  "default": 1,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-11476 (item 2 of BH-10004). 1: when the plan gate reports PLAN_SHARED: unlisted, the PLAN stage makes ONE repair call per build dir ($BUILD/.shared-repair, written before the call) that asks the planner to give the reason under `## Shared files` or move the change to a new file in the folder, then runs the gate again. 0 = report only (one pipeline.log line). An unknown env value = on, with one PLAN_SHARED_BADKNOB line. Read as the settings row lib.plan-hotspot.<project>.plan_shared_repair, then lib.plan-hotspot.plan_shared_repair, then env, then this default.",
+  "min": 0,
+  "max": 1
+}

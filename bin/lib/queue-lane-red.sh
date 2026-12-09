@@ -128,7 +128,9 @@ qlr_hit() {
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     # The same name qp_scopes_json uploads and PARTITION-SCOPES logs.
-    s=$(printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_'); s="${s:0:100}"
+    # _qp_scope_name (BH-11464) keeps a hash on a name over 100 chars.
+    if command -v _qp_scope_name >/dev/null 2>&1; then s=$(_qp_scope_name "$s")
+    else s=$(printf '%s' "$s" | tr -c 'A-Za-z0-9._-' '_'); s="${s:0:100}"; fi
     while IFS=$'\t' read -r l p r n; do
       [ "$l" = "$s" ] && { printf '%s %s%% of %s\n' "$l" "$p" "$n"; return 0; }
     done <<<"$red"

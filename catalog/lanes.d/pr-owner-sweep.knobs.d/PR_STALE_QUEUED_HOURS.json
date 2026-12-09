@@ -1,0 +1,11 @@
+{
+  "env": "PR_STALE_QUEUED_HOURS",
+  "type": "int",
+  "default": 6,
+  "min": 0,
+  "max": null,
+  "unit": "h",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-11379 W2 (#9557 item 6). Hours a conductor row stays QUEUED before the age ladder requeues it in the merge queue. 0 = rung off. The D1 settings row pr_stale.queued_hours wins; this env is the fallback (ph_knob, bin/lib/pr-health.sh), then the default 6. Read by bin/pr-owner-sweep.sh as the arg to ph_knob."
+}

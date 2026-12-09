@@ -145,7 +145,14 @@ mc_e2e_red_comment() {
 Push a fix and the conductor checks the new commit. Label the PR \`${MC_MAIN_RED_LABEL:-fix-main-red}\` only if it must reach main while main is red.
 
 <!-- bh-e2e-red:$HEAD -->"
-  rc=0; mc_issue_comment "$SLUG" "$NUM" "$body" || rc=$?
+  rc=0
+  # BH-11379 W4: one comment per (PR, e2e-red, head), also when the e2eredcmt
+  # row is lost. A failed POST clears that mark, so the retry below stands.
+  if command -v mc_comment_once >/dev/null 2>&1; then
+    mc_comment_once "$SLUG" "$NUM" e2e-red "$HEAD" - mc_issue_comment "$SLUG" "$NUM" "$body" || rc=$?
+  else
+    mc_issue_comment "$SLUG" "$NUM" "$body" || rc=$?
+  fi
   if [ "$rc" = 0 ]; then
     mc_attempt_put "e2eredcmt $KEY $HEAD"
     mc_log "$KEY posted e2e-red comment on ${HEAD:0:8}"

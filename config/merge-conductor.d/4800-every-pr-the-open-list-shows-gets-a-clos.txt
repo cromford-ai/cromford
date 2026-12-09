@@ -2,6 +2,7 @@
   # closed-unmerged settle below skips the numbers that are open this tick.
   closed_watch_seen "$SLUG" "${ROWS[@]}"
   OPEN_NUMS=$(printf '%s\n' "${ROWS[@]}" | cut -f1 | tr '\n' ' ')
+  OPEN_HEADS=$(printf '%s\n' "${ROWS[@]}" | cut -f1,4)   # BH-11379 W3: <num> TAB <head branch>, before a keyed tick filters ROWS
   # BH-1606: the MERGE_HELD dedupe files of this repo's closed PRs go, off the
   # same open numbers (a PR the list does not carry is asked once first).
   # A keyed tick (BH-1387) skips it: the prune is a repo sweep, the cron tick's.

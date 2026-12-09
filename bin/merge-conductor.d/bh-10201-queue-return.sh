@@ -359,7 +359,12 @@ _mc_qr_tell() {
   mc_alert "$key" QUEUE_RETURN "$text"
   mc_log "QUEUE_RETURN_TOLD $key ${live:0:8} $word — $text"
   body="The merge conductor: this PR ${text} The conductor does not put it back in the queue by itself while that hold stands. (BH-10201, one comment per head.)"
-  mc_issue_comment "$slug" "${key##*#}" "$body" >/dev/null 2>&1 \
+  # BH-11379 W4: one comment per (PR, queue-return-<word>, live head).
+  if command -v mc_comment_once >/dev/null 2>&1; then
+    mc_comment_once "$slug" "${key##*#}" "queue-return-$word" "$live" - mc_issue_comment "$slug" "${key##*#}" "$body" 2>/dev/null
+  else
+    mc_issue_comment "$slug" "${key##*#}" "$body" >/dev/null 2>&1
+  fi \
     || mc_log "$key ${live:0:8} queue return: the PR comment could not be posted — the alert is the only notice this head gets (BH-10201)"
   return 0
 }

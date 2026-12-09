@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_RERUN",
+  "read_in": "bin/lib/mc-prequeue.d/main-red-split.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11379 W1 (#9557 item 5): 1 = after a quarantine put, each BLOCKED_HUMAN row of the repo whose prequeue-red suites are now all quarantined goes back to READY with reason 'prequeue-requeue: <suites> quarantined (red on main <m12>)', once per (PR, head, suites) (attempt row pqrerun). The next READY arm asks the gate again. 0 = off: the rows stay parked for the resolver. Row: lane.merge-conductor.mc_prequeue_rerun."
+}

@@ -1,0 +1,11 @@
+{
+  "env": "MC_CLOSED_REOFFER",
+  "read_in": "bin/merge-conductor.d/bh-11379-closed-reoffer.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11379 W3 (#9557 item 8): 1 = a harness PR closed without a merge while its issue is open releases the ticket's custody lease (next_action reoffer) and puts the ticket back in READY-QUEUE.log through bin/queue-line-put.sh, once per PR (attempt row closedreoffer). An open successor PR or a pr-owner-sweep guard close is not re-offered. The 'rebuild or close the issue' alert fires only when that did not happen. 0 = off: the alert only, as before."
+}

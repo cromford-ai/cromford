@@ -1,0 +1,18 @@
+# >>> hotlist join of the stored hot files (BH-11476)
+# Item 2 of BH-10004: a plan that names one of the project's HOT FILES (the
+# per-project list in table hot_files, GET /api/hot-files, BH-9925) must give the
+# reason under `## Shared files`, or use the folder. The render above wrote only
+# the CONFLICT hotspots to $BUILD/hotspots.txt; this joins the stored hot files
+# to it, so the plan gate below reports them too. OUTSIDE the PLAN checkpoint,
+# like the gate: a resumed or adopted plan meets the same list. The join is
+# sort -u, so a second run adds nothing. Fail-open: a read failure leaves the
+# hotlist as it was and writes one pipeline.log line (bin/lib/plan-shared-files.sh).
+command -v psf_hot_join >/dev/null 2>&1 \
+  || { [ -r "$HARNESS/bin/lib/plan-shared-files.sh" ] && . "$HARNESS/bin/lib/plan-shared-files.sh" 2>/dev/null; }
+if command -v psf_hot_join >/dev/null 2>&1; then
+  psf_hot_join "$PROJECT" "$BUILD/hotspots.txt" 2>>"$BUILD/pipeline.log"
+  echo "$(STAMP) [$PROJECT/$KEY] plan gate: hot files ${PSF_STATE:-unread:no state}" >> "$BUILD/pipeline.log"
+else
+  echo "$(STAMP) [$PROJECT/$KEY] plan gate: hot files unread:bin/lib/plan-shared-files.sh missing" >> "$BUILD/pipeline.log"
+fi
+# <<< hotlist join of the stored hot files (BH-11476)

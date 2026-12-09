@@ -1,0 +1,11 @@
+{
+  "env": "PR_STALE_QUEUED_REQUEUE_MAX",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": null,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-11379 W2 (#9557 item 6, the operator 7187313552). Requeues the age ladder spends on one head of a stale QUEUED PR before it sends one alert stale-queued-<slug>-<num>; a new head starts at 0. 0 = rung off. The D1 settings row pr_stale.queued_requeue_max wins; this env is the fallback (ph_knob, bin/lib/pr-health.sh), then the default 3. Read by bin/pr-owner-sweep.sh as the arg to ph_knob."
+}

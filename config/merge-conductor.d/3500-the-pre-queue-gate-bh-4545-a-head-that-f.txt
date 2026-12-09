@@ -26,6 +26,10 @@
                 case "$PQ_WHY" in invariant:*) PQ_RSN="$PQ_WHY: $PQ_RSN" ;; esac
                 MC_PQMR_CAP=""; command -v mc_pq_main_red_wait >/dev/null 2>&1 && mc_pq_main_red_wait && { mc_ready_why "$KEY" "$HEAD" main-red "$MC_PQMR_WHY"; return 0; }
                 [ -n "${MC_PQMR_CAP:-}" ] && PQ_RSN="$PQ_RSN; $MC_PQMR_CAP"
+                # BH-11379: on-main suites are quarantined, diff-only ones park this row (pq_main_red_gate).
+                if command -v pq_main_red_gate >/dev/null 2>&1; then
+                  pq_main_red_gate "$SLUG" "$PQ_MAIN" "$PQ_SUITES" "$NUM" "$URL" "$HEAD" || { mc_ready_why "$KEY" "$HEAD" prequeue-pending "$PQ_SPLIT_WHY"; return 0; }
+                  PQ_SUITES="$PQ_DIFF_ONLY"; fi
                 mc_attempt_has "pqred $KEY $HEAD $PQ_MAIN" 2>/dev/null \
                   || { mc_attempt_put "pqred $KEY $HEAD $PQ_MAIN"
                        mc_log "$KEY PREQUEUE_RED on ${HEAD:0:8}: $PQ_SUITES fail merged onto main ${PQ_MAIN:0:12} — not enqueued, handed to bin/blocked-resolver.sh: $URL"

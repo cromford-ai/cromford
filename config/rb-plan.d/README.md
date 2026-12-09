@@ -46,7 +46,9 @@ bin/render-split.sh --check
 | `1400-ticket-fingerprint-write.txt` | ticket fingerprint write |
 | `1500-plan-empty-output-verdict.txt` | plan empty-output verdict |
 | `1550-round-escalate-models.txt` | round escalate models (BH-10646) |
+| `1580-hot-files-hotlist-bh-11476.txt` | hotlist join of the stored hot files (BH-11476) |
 | `1600-cross-repo-read-gate-bh-5910.txt` | cross-repo-read gate (BH-5910) |
+| `1650-shared-files-repair-bh-11476.txt` | shared files repair (BH-11476) |
 | `1700-plan-malformed-terminal.txt` | plan malformed terminal |
 | `1800-replan-comment-bh-3955.txt` | replan comment (BH-3955) |
 | `1900-size-enforce-switch.txt` | size enforce switch |

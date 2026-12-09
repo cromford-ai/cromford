@@ -343,7 +343,7 @@ rm -f "$CASE/out" "$CASE/out.err"
 bash -c '. "$1"; . "$2"; . "$4"; pool_hold_comments_gh "$3/out" o/r 5; echo "rc=$?" > "$3/rc"' _ "$CASE/stubs.sh" "$CASE/fn.sh" "$CASE" "$SEAM" 2>/dev/null
 eq "F3 seam: rc 0" "$(cat "$CASE/rc")" "rc=0"
 eq "F3 seam: hold__gh argv" "$(cat "$GHLOG")" "hold__gh api --paginate repos/o/r/issues/5/comments?per_page=100"
-eq "F3 seam: the comments" "$(jq -c . "$CASE/out" 2>/dev/null)" '{"comments":[{"id":3,"body":"x"}]}'
+eq "F3 seam: the comments" "$(jq -c '[(.comments|length), .comments[0].id, .comments[0].body]' "$CASE/out" 2>/dev/null)" '[1,3,"x"]'
 eq "F3 gh binary not called" "$(grep -c . "$GHLOG.tok")" 0
 
 # ═════ R1: the five files are off the ratchet ═════════════════════════════════

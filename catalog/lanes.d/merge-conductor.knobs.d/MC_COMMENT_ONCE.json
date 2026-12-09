@@ -1,0 +1,11 @@
+{
+  "env": "MC_COMMENT_ONCE",
+  "read_in": "bin/lib/mc-comment-once.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11379 W4 (#9557 item 10): 1 = the conductor's state comments (prequeue invariant red, e2e red, deploy-author refused, Mergify review dequeue, queue return) post once per (PR, state, head sha). The mark is a comment-mark row (ledgers kind commented, key 'prcomment <slug>#<num> <state> <head12>') plus a file under state/merge-conductor/comment-once/, written before the POST. A failed POST clears the mark. A new head or a new state posts again. 0 = off: each writer posts under its own guard only, as before."
+}

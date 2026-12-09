@@ -11,7 +11,8 @@
 # `<!-- prequeue-invariant:<head>:<main> -->`. The conductor calls it once per
 # (PR, head, main), inside its `pqred` attempt row, so a failed POST is never
 # retried. Every outcome is one mc_log line, and the rc is always 0: the park
-# never depends on the comment.
+# never depends on the comment. The POST goes through mc_comment_once
+# (bin/lib/mc-comment-once.sh, BH-11379 W4) when the conductor loaded it.
 pq_red_comment() {
   local slug="$1" num="$2" head="$4" main="$5" path="$6" tmp id suite ids="" n=0 rc=0 l i
   local -a idl=() lines=()
@@ -41,7 +42,14 @@ pq_red_comment() {
     printf '\n<!-- prequeue-invariant:%s:%s -->\n' "$head" "$main"
   } > "$tmp"
   mc_use_token "$slug"
-  gh_rest POST "repos/$slug/issues/$num/comments" -F "body=@$tmp" >/dev/null || rc=$?
+  # BH-11379 W4: one comment per (PR, prequeue-red-<main12>, head) across
+  # boxes and wiped state, beside the conductor's own `pqred` attempt row.
+  if command -v mc_comment_once >/dev/null 2>&1; then
+    mc_comment_once "$slug" "$num" "prequeue-red-${main:0:12}" "$head" "$tmp" \
+      gh_rest POST "repos/$slug/issues/$num/comments" -F "body=@$tmp" || rc=$?
+  else
+    gh_rest POST "repos/$slug/issues/$num/comments" -F "body=@$tmp" >/dev/null || rc=$?
+  fi
   rm -f "$tmp"
   if [ "$rc" = 0 ]; then mc_log "$slug#$num prequeue invariant comment posted for ${head:0:8} on main ${main:0:12}: $ids"
   else mc_log "$slug#$num prequeue invariant comment NOT posted for ${head:0:8} on main ${main:0:12} (rc $rc, HTTP ${GH_REST_STATUS:-000}), no retry: $ids"; fi

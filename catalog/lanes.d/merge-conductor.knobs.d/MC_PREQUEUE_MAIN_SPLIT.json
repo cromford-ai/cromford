@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_MAIN_SPLIT",
+  "read_in": "bin/lib/mc-prequeue.d/main-red-split.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11379 W1 (#9557 item 5): 1 = a pre-queue red is compared with one main-only run of the gate workflow on the same main sha (attempt row pqmain <slug> <main>; a pending main run holds the row READY). A suite red on main too gets one suite-quarantine row (reason prequeue-main-red) and one repair ticket (sqh_file, the flaky-tier marker, capped by SUITE_QUARANTINE_MAX_NEW). Only the suites red with the diff alone park the row as prequeue-red. 0 = off: the whole red parks the row as before. Row: lane.merge-conductor.mc_prequeue_main_split."
+}

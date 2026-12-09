@@ -404,11 +404,13 @@ fi
 [ "$R" = 0 ] && ok || bad "L8 stale-replan* must be a hand-off AND resolver-owned, and only that prefix (step $R)"
 
 # ---------- L9 the settings seeds ---------------------------------------------
+# TEST-CHANGE (BH-11379): the query names the five BH-3929 keys. It was a LIKE on
+# pr_stale.% and pr_owner.%, and BH-11379 seeds five more pr_stale.* rows of its own.
 SEEDS=$(python3 - "$DIR/worker/jobs/schema.sql" <<'PY' 2>&1
 import sqlite3, sys
 db = sqlite3.connect(":memory:")
 db.executescript(open(sys.argv[1]).read())
-for k, v, n in db.execute("SELECT key,value,note FROM settings WHERE key LIKE 'pr_stale.%' OR key LIKE 'pr_owner.%' ORDER BY key"):
+for k, v, n in db.execute("SELECT key,value,note FROM settings WHERE key IN ('pr_owner.enroll_external','pr_owner.ownerless_alert_hours','pr_stale.close_days','pr_stale.rebase_hours','pr_stale.replan_days') ORDER BY key"):
     print("%s=%s %s" % (k, v, "BH-3929" if n.startswith("BH-3929:") else "NO-NOTE"))
 PY
 )

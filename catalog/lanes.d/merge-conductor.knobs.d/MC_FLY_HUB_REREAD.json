@@ -1,0 +1,11 @@
+{
+  "env": "MC_FLY_HUB_REREAD",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/fly-workers.sh",
+  "note": "BH-11462: with conductor_workers_on_fly on, a per-PR machine run reads and writes no hub row, so a hub row for an old head (REBASING, prequeue-red, queue-ejected-twice) or a row past its MC_TTL_<STATE> was never read again. 1 = before the enqueue, mc_fly_hub_reread runs the PR on the hub this tick when the row head is not the PR head (fallback=row-head-stale) or when the row is past its state's TTL, once per (PR, head, state, since) (fallback=stuck-past-ttl). 0 = off: mc_fly_arm never re-reads a stale or stuck hub row (the behaviour before BH-11462)."
+}

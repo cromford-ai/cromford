@@ -1,0 +1,13 @@
+{
+  "env": "PLAN_SHARED_REPAIR_S",
+  "read_in": "bin/lib/plan-shared-files.sh",
+  "type": "int",
+  "default": 600,
+  "min": 60,
+  "max": 1800,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11476. The time limit of the shared-files repair call (the same 600 s as the trace repair pass). A non-number, or an env value outside 60..1800, = 600 (a settings row is clamped to 60..1800 by lib_env_apply first), with one PLAN_SHARED_BADKNOB line. Read as the settings row lib.plan-hotspot.<project>.plan_shared_repair_s, then lib.plan-hotspot.plan_shared_repair_s, then env, then this default."
+}

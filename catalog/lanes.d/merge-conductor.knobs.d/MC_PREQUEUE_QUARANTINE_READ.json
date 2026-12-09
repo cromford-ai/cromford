@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_QUARANTINE_READ",
+  "read_in": "bin/lib/mc-prequeue.d/main-red-split.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11379 W1 (#9557 item 5): 1 = pq_gate reads the repo's active suite quarantine (suite-quarantine list, once per tick and repo) and drops quarantined suites before a red answer; a red with no suite left answers proceed. A protected suite is never dropped; an unread or truncated list drops nothing. 0 = off: no read, no drop. Row: lane.merge-conductor.mc_prequeue_quarantine_read."
+}

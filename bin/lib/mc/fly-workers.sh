@@ -80,6 +80,16 @@
 #       still read first, so a machine's deferred=rereview still asks the
 #       lead (BH-9026). Counts into MC_FLY_N_ENQ, MC_FLY_N_SKIP and MC_FLY_N_FB,
 #       and appends enq|skip|fb to MC_FLY_COUNT_FILE when it is set.
+#       BH-11462: before the enqueue, mc_fly_hub_reread answers rc 1 for
+#       a hub row a machine run never reads: `fallback=row-head-stale` (the
+#       row is on another head than the list head) or `fallback=stuck-past-ttl`
+#       (the row is past its state's mc_ttl, once per (PR, head, state, since)).
+#       Knob MC_FLY_HUB_REREAD (0 = off).
+#   mc_fly_hub_reread <slug>#<pr> <head>
+#       BH-11462: rc 0 + MC_FLY_REREAD (row-head-stale | stuck-past-ttl) and
+#       MC_FLY_REREAD_NOTE when the hub runs this PR this tick; rc 1 otherwise.
+#       A per-PR machine run reads and writes no hub row (no merge-conductor-pr
+#       manifest in catalog/lane-run-inputs.d/), so only a hub run re-reads it.
 #   mc_fly_rereview_request <project> <slug> <pr> <head40> <url> <labels>
 #       BH-9026: rc 5 with `rereview` in MC_FLY_DEFERRED asks the lead for a
 #       review of the head (bin/lead-verdict.sh request), once per (PR, head),
@@ -277,12 +287,17 @@ mc_fly_enqueue() {
 mc_fly_arm() {
   local p="$1" slug="$2" row="$3" num head why rc hot
   MC_FLY_DEFERRED=""; MC_FLY_FAILED=""; MC_FLY_STALE=""; MC_FLY_READY=""
+  MC_FLY_REREAD=""; MC_FLY_REREAD_NOTE=""
   num="${row%%$'\t'*}"
   head=$(printf '%s' "$row" | cut -f3)
   if [ "${LAND_FIRE:-0}" = 1 ]; then
     # The land fan-out records its sha only when every worker of this tick
     # answered (BH-870), so a land-fire tick stays whole on the hub.
     why=land-fire
+  elif mc_fly_hub_reread "$slug#$num" "$head"; then
+    # BH-11462: a machine run reads and writes no hub row, so a row for an old
+    # head, or a row past its TTL, is read again only by a hub run.
+    why="$MC_FLY_REREAD"
   else
     # A hotfix heads the order (BH-369) and the hub lands it (BH-9198): rc 10,
     # and the tick's hotfix pending marker stays for its own local worker.
@@ -329,8 +344,56 @@ mc_fly_arm() {
     esac
   fi
   MC_FLY_N_FB=$(( ${MC_FLY_N_FB:-0} + 1 )); _mc_fly_count fb
-  mc_log "$slug#$num fallback=$why${MC_FLY_DEFERRED:+ ($MC_FLY_DEFERRED)}${MC_FLY_FAILED:+ ($MC_FLY_FAILED at ${MC_FLY_KEY:-?})}$(_mc_fly_stale_note)$(_mc_fly_ready_note) — this PR runs on the hub this tick"
+  mc_log "$slug#$num fallback=$why${MC_FLY_DEFERRED:+ ($MC_FLY_DEFERRED)}${MC_FLY_FAILED:+ ($MC_FLY_FAILED at ${MC_FLY_KEY:-?})}$(_mc_fly_stale_note)$(_mc_fly_ready_note)$(_mc_fly_reread_note) — this PR runs on the hub this tick"
   return 1
+}
+
+# mc_fly_hub_reread <slug>#<pr> <head> — BH-11462: rc 0 when the hub must run
+# this PR this tick because its hub row is not read by a machine run. Sets
+# MC_FLY_REREAD (row-head-stale | stuck-past-ttl) and MC_FLY_REREAD_NOTE.
+# rc 1 = no re-read: today's path.
+#   row-head-stale: the row head (column 4) is set, not `-`, and neither head
+#     is a prefix of the other. Not deduped: the hub run rewrites the row.
+#   stuck-past-ttl: the row is on this head, mc_ttl of its state is > 0, its
+#     since is a number and now - since >= the TTL. Once per (PR, head, state,
+#     since): the attempt `flystuck <slug>#<pr> <head> <STATE> <since>` is
+#     written here, before the hub run.
+# Off on a machine (MC_ON_MACHINE=1), with the knob MC_FLY_HUB_REREAD=0, or
+# when mc_row_get or mc_ttl is not loaded (fail open to today's path).
+mc_fly_hub_reread() {
+  local key="${1:-}" head="${2:-}" row st since old ttl now
+  MC_FLY_REREAD=""; MC_FLY_REREAD_NOTE=""
+  [ "${MC_ON_MACHINE:-}" = 1 ] && return 1
+  # Fallback of catalog/lanes.d/merge-conductor.knobs.d/MC_FLY_HUB_REREAD.json.
+  [ "${MC_FLY_HUB_REREAD:-1}" = 0 ] && return 1
+  [ -n "$key" ] && [ -n "$head" ] || return 1
+  command -v mc_row_get >/dev/null 2>&1 || return 1
+  row=$(mc_row_get "$key")
+  [ -n "$row" ] || return 1
+  st=$(printf '%s' "$row" | cut -f2)
+  since=$(printf '%s' "$row" | cut -f3)
+  old=$(printf '%s' "$row" | cut -f4)
+  case "$old" in ''|-) return 1 ;; esac
+  if [[ $head != "$old"* ]] && [[ $old != "$head"* ]]; then
+    MC_FLY_REREAD=row-head-stale
+    MC_FLY_REREAD_NOTE=" (row $st on ${old:0:8}, PR head ${head:0:8})"
+    return 0
+  fi
+  command -v mc_ttl >/dev/null 2>&1 && command -v mc_attempted >/dev/null 2>&1 || return 1
+  ttl=$(mc_ttl "$st")
+  [[ $ttl =~ ^[0-9]+$ ]] && [ "$ttl" -gt 0 ] && [[ $since =~ ^[0-9]+$ ]] || return 1
+  now=$(date -u +%s)
+  [ $(( now - since )) -ge "$ttl" ] || return 1
+  mc_attempted flystuck "$key" "$head $st $since" && return 1
+  MC_FLY_REREAD=stuck-past-ttl
+  MC_FLY_REREAD_NOTE=" (row $st on ${head:0:8} since $(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$since"), TTL $(( ttl / 60 ))m, no machine result reaches the hub row)"
+  return 0
+}
+
+# _mc_fly_reread_note — the fallback line's note for mc_fly_hub_reread.
+_mc_fly_reread_note() {
+  [ -n "${MC_FLY_REREAD:-}" ] || return 0
+  printf '%s' "${MC_FLY_REREAD_NOTE:-}"
 }
 
 # mc_fly_rereview_request <project> <slug> <pr> <head40> <url> <labels-csv>
