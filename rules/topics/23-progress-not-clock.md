@@ -1,0 +1,13 @@
+stages: plan execute fix review lead-review
+
+## Progress, not the clock (BH-11582)
+
+PROGRESS, NOT THE CLOCK (rule, the operator, 2026-12-08, fleet-wide). No fixed time limit stops work that follows its plan. Work continues while it shows progress and stops only when progress stops. Spend is limited by how much work starts, not by a kill in the middle.
+1. A limit on running work is a stall window: no progress for N seconds. A limit on total time is not allowed for a suite, a build or a stage that follows its plan.
+2. Progress is a fact that the harness can read: a completed test file, a completed suite, a new commit. A log line that repeats is not progress. CPU work by the run is weak evidence: it counts only for a bounded time since the last real progress.
+3. Each window is a settings row with a code fallback. No bare number in code.
+4. A stopped run records the last progress line and the counts of completed and not-run items. It is could-not-run, not a failure of the code.
+- The builder suite and the impact gate follow this rule (`bin/lib/suite-progress.sh`): rows `run_build.verify.suite_stall_s` (fallback 600) and `run_build.verify.suite_stall_cpu_s` (fallback 60 CPU seconds inside the window) and `run_build.verify.suite_stall_cpu_only_s` (fallback 1800: the longest time that CPU work alone keeps a run alive), each with a `.<project>` override.
+- The suite command gets `HARNESS_SUITE_PROGRESS_FILE`. A runner appends one line per completed test file to it (`done <path>`). A repo whose reporter is silent while green adds a reporter that writes this file. Look for `HARNESS_STALL:` in the suite record and `SUITE-PROGRESS` in `pipeline.log`.
+- A pool build's round follows this rule (BH-11583, `bin/lib/stage-progress.sh`). The machine soft cap (`lane.fly-pool.<project>.pool_machine_soft_cap_s`, fallback 7200) is a stall window, not a limit on total time: the round ends `CAPPED` only when its work clock passed that many seconds with no real milestone. Real milestones are a step commit, a new work tree, completed test files, a plan and a review verdict. Model output is not a milestone. No session is cut. Look for `STAGE STALL` in `pipeline.log`, `- stall:` in `brief.md`, the ledger `milestones.tsv` in the build dir, and `MILESTONE` events on the job. A new work tree alone is weak evidence: it moves the window only while the last strong milestone (a step commit, completed test files, a plan, a review verdict) is younger than `lane.fly-pool.<project>.pool_machine_work_only_s` (fallback 14400, 0 = never).
+- REVIEW, a `[NOTE]`: a diff that adds a fixed total-time kill around a suite, a build or a stage that reports progress.

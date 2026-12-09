@@ -495,7 +495,10 @@ _merged_count() { # _merged_count <owner/repo> <qualifier> -> a number, or rc 1
   printf '%s' "$out" | jq -e -r '.total_count' 2>/dev/null
 }
 CUT24=$(date -u -d '24 hours ago' '+%Y-%m-%dT%H:%M:%SZ')
-CUT7=$(date -u -d '7 days ago' '+%Y-%m-%d')
+# A full time, as the 24h cut is (BH-11585). A bare date means that day's
+# 00:00Z on GitHub, so the 7-day count held up to 24 hours more: on 2026-12-08
+# project-6-os read 19 merged in 7 d, all of them merged on 2026-12-01.
+CUT7=$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')
 : > "$MERGED_TSV"
 while read -r MP MSLUG _MREST; do
   case "$MP" in ''|\#*) continue ;; esac

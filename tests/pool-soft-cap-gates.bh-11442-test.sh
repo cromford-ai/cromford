@@ -96,7 +96,10 @@ B1=$(bd b1 ''); B2=$(bd b2 'prepush\t1800\nselection\t1800\n'); B5=$(bd b5 'sele
 [ "$(cd_ POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7300 BUILD="$B5")" = no ] && [ "$(cd_ POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7300 BUILD="$B5B")" = due ] && ok \
   || bad "B5: a malformed tsv line is ignored, the good line still counts"
 r=$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=6000 BUILD="$(bd b6 'selection\t1800\n')")
-[ "$r" = 3000 ] && ok || bad "B6: clamp 6000 up, 1800 gate, cap 7200, timeout 3600 -> 3000: '$r'"
+# TEST-CHANGE (BH-11583): the premise "the clamp cuts a session to the time left
+# on the cap clock" changes to "no session is cut"; the gate seconds are still
+# off the clock that ps_cap_due reads (B1 to B5).
+[ "$r" = 3600 ] && ok || bad "B6: clamp 6000 up, 1800 gate, cap 7200, timeout 3600 -> 3600, no cut (BH-11583): '$r'"
 # B7: ps_gate_run keeps the command's rc and records its seconds (PS_NOW steps).
 b="$T/b-b7"; mkdir -p "$b"
 r=$( BUILD="$b"; PS_NOW=1000; . "$PSL"

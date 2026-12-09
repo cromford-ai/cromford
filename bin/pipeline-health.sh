@@ -3347,6 +3347,19 @@ if ! command -v gpd_run >/dev/null 2>&1 && [ -r "$H/bin/lib/gh-per-pr-daily.sh" 
 fi
 command -v gpd_run >/dev/null 2>&1 && { HARNESS="$H" gpd_run "$NOW" 2>/dev/null || true; }
 # <<< gh per merged PR daily
+# >>> no-output alerts (BH-11585)
+# Per project, once per health.no_output.every_s: builds started, PRs opened,
+# PRs merged and cost in 24 h, and the 7-day list cost per merged PR. Alerts
+# nooutput:<p> (work starts and no PR comes out) and costperpr:<p>, one line
+# per project per day, and one RESOLVED line when the state ends. Alerts only:
+# nothing is paused, held or stopped. bin/lib/no-output.sh decides.
+if ! command -v noo_check >/dev/null 2>&1 && [ -r "$H/bin/lib/no-output.sh" ]; then
+  # shellcheck source=bin/lib/no-output.sh
+  . "$H/bin/lib/no-output.sh"
+fi
+# shellcheck disable=SC2086
+command -v noo_check >/dev/null 2>&1 && { HARNESS="$H" noo_check "$NOW" $PROJECTS 2>/dev/null || true; }
+# <<< no-output alerts
 fi # not a project run
 
 # ── Retraction epilogue: conditions that cleared since last run ──────────────

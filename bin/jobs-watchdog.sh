@@ -689,9 +689,34 @@ command -v rcw_check >/dev/null 2>&1 && rcw_check
 # build_queue.attempt, and the worker ends the row `failed` instead of `queued`
 # past queue.release_attempt_max. That row gets one RELEASE CAP line and is not
 # counted in QRELEASED. A box without the counted release uses today's call.
+# A CLAIM WHOSE BUILD IS STILL BEATING IS NOT STALE (BH-11583). A round has no
+# limit on total time while it adds milestones, so a claim can be older than
+# QUEUE_CLAIM_MIN with its machine alive. The orphan sweep above already ended
+# every build job with no beat for ORPHAN_MIN, so a build job of the key that
+# is still `running` here has a live beat: its claim is held and one log line
+# says so. A read of the running jobs that fails holds the claim too (a late
+# release only delays; an early one counts an attempt against a live build).
+JW_LIVE_P=""; JW_LIVE_ROWS=""; JW_LIVE_OK=0
+jw_claim_live() { # jw_claim_live <project> <key> — rc 0 live build, 1 none, 2 not read
+  if [ "$JW_LIVE_P" != "$1" ]; then
+    JW_LIVE_P="$1"; JW_LIVE_OK=0; JW_LIVE_ROWS=""
+    command -v job_builds_running >/dev/null 2>&1 || return 1
+    JW_LIVE_ROWS=$(job_builds_running "$1" 2>/dev/null) && JW_LIVE_OK=1
+  fi
+  [ "$JW_LIVE_OK" = 1 ] || { command -v job_builds_running >/dev/null 2>&1 || return 1; return 2; }
+  awk -F'\t' -v k="$2" '$2 == k { f = 1 } END { exit f ? 0 : 1 }' <<<"$JW_LIVE_ROWS"
+}
 if command -v queue_stale >/dev/null 2>&1; then
   while IFS="$(printf '\t')" read -r QP QK QBY QAT _QTG _QATT; do
     [ -n "${QP:-}" ] && [ -n "${QK:-}" ] || continue
+    jw_claim_live "$QP" "$QK"; QLIVE=$?
+    if [ "$QLIVE" = 0 ]; then
+      echo "$(STAMP) queue-claim-held $QP/$QK by=${QBY:-?} at=${QAT:-?}: its build job is running with a live beat (over ${QUEUE_CLAIM_MIN}m), not released" >> "$LOG"
+      continue
+    elif [ "$QLIVE" = 2 ]; then
+      echo "$(STAMP) queue-claim-held $QP/$QK by=${QBY:-?} at=${QAT:-?}: the running build jobs of $QP could not be read, not released this tick" >> "$LOG"
+      continue
+    fi
     QWHY="claimed by ${QBY:-?} at ${QAT:-?} and never closed — released after ${QUEUE_CLAIM_MIN}m so the ticket can be built again"
     if command -v queue_release_counted >/dev/null 2>&1; then
       QANS=$(queue_release_counted "$QP" "$QK" "$QWHY" 2>/dev/null) || continue

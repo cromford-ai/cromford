@@ -97,16 +97,179 @@ triage_shard_concurrency() {
   printf '%s\n' "$v"
 }
 
-# triage_shard_prep_timeout [harness] -> seconds one batch of prepare workers may
-#   run (BH-10267 follow-up). DEFAULT 300, 0 = no limit, top 3600. Text that is
-#   not a number reads as 300. Row: lane.run-triage[.<project>].triage_shard_prep_timeout_s.
-triage_shard_prep_timeout() {
-  local v; v=$(_tsh_env "${1:-${HARNESS:-${H:-}}}" TRIAGE_SHARD_PREP_TIMEOUT_S 300)
+# triage_prepare_stall_s [harness] -> seconds the prepare step of a triage tick
+#   may go with NO progress before the workers still running are stopped
+#   (BH-11584; it replaces the fixed limit TRIAGE_SHARD_PREP_TIMEOUT_S of
+#   BH-10267). Progress = a worker ended or a worker started. There is no limit
+#   on the total time of the step. DEFAULT 300, 0 = never stop, top 3600. Text
+#   that is not a number reads as 300.
+#   Row: lane.run-triage[.<project>].triage_prepare_stall_s.
+triage_prepare_stall_s() {
+  local v; v=$(_tsh_env "${1:-${HARNESS:-${H:-}}}" TRIAGE_PREPARE_STALL_S 300)
   case "$v" in ''|*[!0-9]*) v=300 ;; esac
   [ "${#v}" -gt 5 ] && v=3600
   v=$((10#$v))
   [ "$v" -gt 3600 ] && v=3600
   printf '%s\n' "$v"
+}
+
+# triage_prepare_stall_skip_s [harness] -> seconds a ticket whose own prepare
+#   stalled twice is skipped by the prepare step (BH-11584). DEFAULT 86400,
+#   0 = never skip, top 604800. Text that is not a number reads as 86400.
+#   Row: lane.run-triage[.<project>].triage_prepare_stall_skip_s.
+triage_prepare_stall_skip_s() {
+  local v; v=$(_tsh_env "${1:-${HARNESS:-${H:-}}}" TRIAGE_PREPARE_STALL_SKIP_S 86400)
+  case "$v" in ''|*[!0-9]*) v=86400 ;; esac
+  [ "${#v}" -gt 6 ] && v=604800
+  v=$((10#$v))
+  [ "$v" -gt 604800 ] && v=604800
+  printf '%s\n' "$v"
+}
+
+# ── THE PREPARE POOL (BH-11584) ──────────────────────────────────────────────
+# triage_prepare_pool <conc> <stall_s> <start-fn> <alive-fn> <stop-fn> [key...]
+#   Runs one prepare unit per key, at most <conc> at the same time, and waits
+#   for them. It has NO limit on total time. It stops work only when <stall_s>
+#   seconds pass with no progress (no unit ended and no unit started); then
+#   each unit still running is stopped and the pool goes on with the keys that
+#   have not started. <stall_s> 0 = never stop. A slot that frees is filled at
+#   once, so one slow unit does not hold the units behind it.
+#     <start-fn> <key>          starts the unit; sets TPP_HANDLE (empty = not started)
+#     <alive-fn> <handle>       rc 0 while the unit runs
+#     <stop-fn> <handle> <key>  stops the unit
+#   Out: TPP_DONE = how many units ended on their own, TPP_STALLED = the keys
+#   that were stopped (" k1 k2"). The clock and the poll sleep are seams, so a
+#   test runs it on fake time: TPP_NOW_FN (prints epoch seconds, default
+#   `date +%s`) and TPP_SLEEP_FN (default `sleep 0.1`). rc 0, always.
+_tpp_now() { date +%s; }
+_tpp_sleep() { sleep 0.1; }
+triage_prepare_pool() {
+  local conc="${1:-1}" stall="${2:-0}" start="${3:-}" alive="${4:-}" stop="${5:-}"
+  local nowfn="${TPP_NOW_FN:-_tpp_now}" napfn="${TPP_SLEEP_FN:-_tpp_sleep}"
+  local run="" n=0 last t pk keep moved
+  TPP_DONE=0; TPP_STALLED=""; TPP_HANDLE=""
+  [ $# -ge 5 ] && shift 5 || return 0
+  case "$conc" in ''|*[!0-9]*|0) conc=1 ;; esac
+  case "$stall" in ''|*[!0-9]*) stall=0 ;; esac
+  last=$("$nowfn")
+  while [ $# -gt 0 ] || [ -n "$run" ]; do
+    moved=0; keep=""
+    for pk in $run; do
+      if "$alive" "${pk%%:*}"; then keep="$keep $pk"
+      else n=$((n-1)); TPP_DONE=$((TPP_DONE+1)); moved=1; fi
+    done
+    run="$keep"
+    while [ $# -gt 0 ] && [ "$n" -lt "$conc" ]; do
+      TPP_HANDLE=""; "$start" "$1"; moved=1
+      [ -n "$TPP_HANDLE" ] && { run="$run $TPP_HANDLE:$1"; n=$((n+1)); }
+      shift
+    done
+    [ -n "$run" ] || continue
+    t=$("$nowfn")
+    if [ "$moved" = 1 ]; then last="$t"
+    elif [ "$stall" -gt 0 ] && [ $((t - last)) -ge "$stall" ]; then
+      for pk in $run; do "$stop" "${pk%%:*}" "${pk#*:}"; TPP_STALLED="$TPP_STALLED ${pk#*:}"; done
+      run=""; n=0; last="$t"; continue
+    fi
+    "$napfn"
+  done
+  return 0
+}
+
+# THE STALL RECORD of one ticket: state/triage-shards/<project>/<KEY>.prepstall,
+# `<count>\t<epoch of the newest stall>`, next to that ticket's .fp stamp.
+triage_prepare_stall_file() { printf '%s/state/triage-shards/%s/%s.prepstall\n' "${1:-}" "${2:-}" "${3:-}"; }
+
+# triage_prepare_stall_note <harness> <project> <key> <stall_s> -> rc 0, always
+#   The prepare of <key> was stopped while other tickets of the same tick were
+#   prepared, so the ticket itself is what stalls. Counts it. On the second
+#   stall it raises ONE warn (bin/lane-alert.sh id prepare-stall:<p>:<KEY>,
+#   whose state machine sends an id once) and triage_prepare_stall_skip then
+#   skips the ticket. A record older than the skip window starts again at 1.
+triage_prepare_stall_note() {
+  local h="${1:-}" p="${2:-}" k="${3:-}" st="${4:-0}" f c=0 ts=0 now win
+  [ -n "$h" ] && [ -n "$p" ] && [ -n "$k" ] || return 0
+  f="$h/state/triage-shards/$p/$k.prepstall"   # = triage_prepare_stall_file; box-local, catalog/state-paths.d/11584-triage-shards.json
+  now=$("${TPP_NOW_FN:-_tpp_now}"); win=$(triage_prepare_stall_skip_s "$h")
+  [ -r "$f" ] && IFS=$'\t' read -r c ts < "$f"
+  case "$c" in ''|*[!0-9]*) c=0 ;; esac
+  case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
+  [ "$win" -gt 0 ] && [ $((now - ts)) -ge "$win" ] && c=0
+  c=$((c + 1))
+  mkdir -p "$h/state/triage-shards/$p" 2>/dev/null || return 0
+  printf '%s\t%s\n' "$c" "$now" > "$h/state/triage-shards/$p/$k.prepstall.tmp" 2>/dev/null \
+    && mv -f "$h/state/triage-shards/$p/$k.prepstall.tmp" "$h/state/triage-shards/$p/$k.prepstall"
+  if [ "$c" = 2 ] && [ -x "$h/bin/lane-alert.sh" ]; then
+    "$h/bin/lane-alert.sh" --id "prepare-stall:$p:$k" --severity warn run-triage \
+      "$p $k: the triage prepare step for this ticket made no progress for ${st}s on 2 ticks while other tickets were prepared; the tick skips it for $(( win / 60 ))m (TRIAGE_PREPARE_STALL_SKIP_S) so it does not hold the others. Record: state/triage-shards/$p/$k.prepstall (remove it to try again now)" \
+      >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+
+# triage_prepare_blame_max [harness] -> the most tickets one tick may
+#   blame for a prepare stall (BH-11584). DEFAULT 2, 0 = never blame a ticket,
+#   top 100. Text that is not a number reads as 2.
+#   Row: lane.run-triage[.<project>].triage_prepare_blame_max.
+triage_prepare_blame_max() {
+  local v; v=$(_tsh_env "${1:-${HARNESS:-${H:-}}}" TRIAGE_PREPARE_BLAME_MAX 2)
+  case "$v" in ''|*[!0-9]*) v=2 ;; esac
+  [ "${#v}" -gt 3 ] && v=100
+  v=$((10#$v))
+  [ "$v" -gt 100 ] && v=100
+  printf '%s\n' "$v"
+}
+
+# triage_prepare_stall_judge <harness> <project> <stall_s> <keys> <answered> [stalled-key...]
+#   Decides whose stall it is, after one prepare step. <keys> = the tickets of
+#   the tick, <answered> = how many of them have a readable prepare answer.
+#   A ticket is blamed (triage_prepare_stall_note) only when ALL of these hold:
+#     - at least one other ticket of the tick has a prepare answer (a worker
+#       that died with no answer is not proof that the box is healthy);
+#     - the stopped tickets are at most TRIAGE_PREPARE_BLAME_MAX (2);
+#     - the stopped tickets are fewer than the answered ones.
+#   Else NO ticket is blamed and it prints one line for the project log: many
+#   tickets that stall together are a slow box or a slow shared read, and a
+#   blamed ticket is skipped for a day. Nothing is printed when it blames.
+#   rc 0, always.
+triage_prepare_stall_judge() {
+  local h="${1:-}" p="${2:-}" st="${3:-0}" total="${4:-0}" ans="${5:-0}" max k n
+  [ $# -ge 5 ] && shift 5 || return 0
+  n=$#
+  [ "$n" -gt 0 ] || return 0
+  case "$ans" in ''|*[!0-9]*) ans=0 ;; esac
+  max=$(triage_prepare_blame_max "$h")
+  if [ "$ans" -ge 1 ] && [ "$n" -le "$max" ] && [ "$n" -lt "$ans" ]; then
+    for k in "$@"; do triage_prepare_stall_note "$h" "$p" "$k" "$st"; done
+  else
+    printf 'prepare stalled for %s of %s tickets (%s had a prepare answer; no progress for %ss): the box or a shared read is slow, no ticket is blamed\n' \
+      "$n" "$total" "$ans" "$st"
+  fi
+  return 0
+}
+
+# triage_prepare_stall_skip <harness> <project> <key> -> rc 0 = skip this ticket
+#   rc 0 only for a record with 2 or more stalls that is younger than the skip
+#   window. No record, 1 stall, an old record or a window of 0 = rc 1.
+triage_prepare_stall_skip() {
+  local f c=0 ts=0 now win
+  f=$(triage_prepare_stall_file "${1:-}" "${2:-}" "${3:-}")
+  [ -r "$f" ] || return 1
+  IFS=$'\t' read -r c ts < "$f"
+  case "$c" in ''|*[!0-9]*) return 1 ;; esac
+  case "$ts" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$c" -ge 2 ] || return 1
+  win=$(triage_prepare_stall_skip_s "${1:-}"); [ "$win" -gt 0 ] || return 1
+  now=$("${TPP_NOW_FN:-_tpp_now}")
+  [ $((now - ts)) -lt "$win" ]
+}
+
+# triage_prepare_stall_clear <harness> <project> <key>: the prepare of <key>
+#   ended on its own, so its stall record is gone.
+triage_prepare_stall_clear() {
+  [ -n "${1:-}" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || return 0
+  rm -f "$1/state/triage-shards/$2/$3.prepstall" 2>/dev/null
+  return 0
 }
 
 # triage_shard_mem_slots <n> [harness] [meminfo] -> "<n for this tick>\t<free MB>"
@@ -627,7 +790,14 @@ _tsh_fp_builds() {
   local h="${1:-}" p="${2:-}" k="${3:-}" gh="${4:-0}" d b dk st
   for d in "$h/builds/$p"-*/ "$h/builds/pool-$p"-*/; do
     [ -d "$d" ] || continue
-    b=$(basename "${d%/}")
+    b="${d%/}"; b="${b##*/}"
+    # BH-11584: a dir whose name has no `-<key>` followed by the end or a
+    # non-digit cannot canonicalise to <key>, so it is dropped here with no
+    # fork. triage_shard_key below still decides each dir that is left. Before
+    # this line one call forked about 8 times for EVERY build dir of the
+    # project: 29 s per key at 2,319 dirs, and three callers ask per key per
+    # tick (858 s in the pr_state step of project-6-os, 2026-12-08).
+    case "$b" in *"-$k"|*"-$k"[!0-9]*) ;; *) continue ;; esac
     dk=$(triage_shard_key result "$p" "$gh" "$b :: x" 2>/dev/null) || continue
     [ "$dk" = "$k" ] || continue
     st=""

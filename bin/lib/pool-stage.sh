@@ -19,9 +19,16 @@
 #
 #   CAPPED stage=<stage> after=<n>s
 #     The job carried `soft_cap_s` (POOL_SOFT_CAP_S, row
-#     lane.fly-pool.<p>.machine_soft_cap_s) and this machine has been up that
-#     long. CC() asks ps_cap_due at each model-session boundary and clamps a
-#     session's timeout to the time left. At the cap: the branch is
+#     lane.fly-pool.<p>.pool_machine_soft_cap_s). BH-11583: that value is a
+#     STALL WINDOW, not a limit on total time. CC() asks ps_cap_due at each
+#     model-session boundary, and it is due only when the round's work clock
+#     passed that many seconds with no real milestone (a step commit, a new
+#     work tree, completed test files, a plan, a review verdict:
+#     bin/lib/stage-progress.sh, ledger $BUILD/milestones.tsv). A round that
+#     keeps adding milestones has no limit. No session is cut (ps_cap_clamp
+#     returns the timeout as it is). `after=` stays the machine's uptime; the
+#     stall line is in brief.md (`- stall:`) and pipeline.log (`STAGE STALL`).
+#     At the stall: the branch is
 #     checkpointed and pushed (bin/lane-checkpoint.sh, the same wip commit a
 #     dead lane leaves, which the next build resumes from), the plan is
 #     published, brief.md is written, THEN the RESULT. "Landed" is read from
@@ -139,36 +146,53 @@ ps_cap_s() {
   [[ "$c" =~ ^[0-9]+$ ]] && [ "$c" -gt 0 ] && printf '%s\n' "$c"
 }
 
-# ps_cap_due -> rc 0 when the cap is on and reached. Only in the build's own
+# _ps_stp -> rc 0 when bin/lib/stage-progress.sh is loaded (BH-11583).
+_ps_stp() {
+  command -v stp_idle >/dev/null 2>&1 && return 0
+  . "${HARNESS:-${H:-}}/bin/lib/stage-progress.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/stage-progress.sh" 2>/dev/null || true
+  command -v stp_idle >/dev/null 2>&1
+}
+
+# ps_idle_s [stage] -> sets PS_IDLE_S: the work seconds since this round's
+# newest milestone that counts, and PS_STALL_RULE: idle or work-only (BH-11583). rc 1 when the machine has no clock. With no
+# stage-progress lib nothing is a milestone, so PS_IDLE_S is the work clock.
+ps_idle_s() {
+  local u
+  u=$(ps_work_s) || return 1
+  PS_IDLE_S="$u"; PS_STALL_RULE=idle
+  # In this shell, not in $(…): stp_judge sets two values.
+  if _ps_stp && command -v stp_judge >/dev/null 2>&1; then
+    stp_judge "${1:-unknown}" "$u"; PS_IDLE_S="${STP_IDLE:-$u}"; PS_STALL_RULE="${STP_RULE:-idle}"
+  fi
+  [[ "$PS_IDLE_S" =~ ^[0-9]+$ ]] || PS_IDLE_S="$u"
+  return 0
+}
+
+# ps_cap_due [stage] -> rc 0 when the cap is on and the round is stalled
+# (BH-11583): its work clock passed soft_cap_s seconds with no real milestone
+# (bin/lib/stage-progress.sh). The time since boot alone never makes it due.
+# With no stage argument it reads the caller's `stage` (CC's local).
+# Only in the build's own
 # shell: a backgrounded review lens that hit it would end only its subshell,
 # so the lens runs on and the parent's next boundary caps the build.
 # PS_MAIN_PID names the build's shell when it is not $$ (the suites).
 ps_cap_due() {
-  local c u
+  local c
   [ -z "${RB_PR_OPEN:-}" ] || return 1
   [ -z "${RB_CAP_GATES_GREEN:-}" ] || return 1
   [ "${BASHPID:-$$}" = "${PS_MAIN_PID:-$$}" ] || return 1
   c=$(ps_cap_s) || return 1
   _ps_xg
-  u=$(ps_work_s) || return 1
-  [ "$u" -ge "$c" ]
+  ps_idle_s "${1:-${stage:-unknown}}" || return 1
+  [ "$PS_IDLE_S" -ge "$c" ]
 }
 
-# ps_cap_clamp <timeout-s> -> the timeout, cut to the time left before the cap.
-# Unchanged when the cap is off, when the PR is open or the last gate is green
-# (RB_CAP_GATES_GREEN), and when the cap is
-# already reached: CC() gets here past the cap only when ps_cap_fire could not
-# land the checkpoint, and that build goes on with its full timeout.
-ps_cap_clamp() {
-  local to="${1:-}" c u left
-  [[ "$to" =~ ^[0-9]+$ ]] || { printf '%s\n' "$to"; return 0; }
-  [ -z "${RB_PR_OPEN:-}" ] || { printf '%s\n' "$to"; return 0; }
-  [ -z "${RB_CAP_GATES_GREEN:-}" ] || { printf '%s\n' "$to"; return 0; }
-  c=$(ps_cap_s) && u=$(ps_work_s) || { printf '%s\n' "$to"; return 0; }
-  left=$(( c - u )); [ "$left" -ge 1 ] || { printf '%s\n' "$to"; return 0; }
-  [ "$left" -lt "$to" ] && to="$left"
-  printf '%s\n' "$to"
-}
+# ps_cap_clamp <timeout-s> -> the timeout, unchanged (BH-11583). Before, a
+# session was cut at the time left before the cap, and that cut ended sessions
+# that were following their plan. A round now ends only at a session boundary,
+# when ps_cap_due finds no real milestone inside the window. A session's own
+# timeout (its argument here) is the session's limit.
+ps_cap_clamp() { printf '%s\n' "${1:-}"; }
 
 # ps_plan_publish -> rc 0 when $BUILD/plan.md is published as this key's
 # pre-plan (the record shape bin/run-preplan.sh publishes). rc 1 otherwise.
@@ -214,8 +238,15 @@ ps_tree_landed() {
 # ps_cap_fire <stage> -> rc 0 when the build is capped (RESULT written; the
 # caller exits 3). rc 1 when the checkpoint did not land: no CAPPED.
 ps_cap_fire() {
-  local stage="${1:-unknown}" u c rc=0 head="" wip=0 pub=no before="" sig=""
+  local stage="${1:-unknown}" u c rc=0 head="" wip=0 pub=no before="" sig="" idle="" ms=0 last=none rule=idle what wo=""
   u=$(ps_uptime); c=$(ps_cap_s)
+  # BH-11583: the stall facts, read before the checkpoint moves the tree.
+  [ -n "${PS_IDLE_S:-}" ] || ps_idle_s "$stage" || true
+  idle="${PS_IDLE_S:-}"; rule="${PS_STALL_RULE:-idle}"
+  if _ps_stp; then ms=$(stp_count); last=$(stp_last); wo=$(stp_work_only_s 2>/dev/null); fi
+  # rule=idle: no milestone of any kind. rule=work-only: work tree changes
+  # went on, but no strong milestone (step, tests, plan, review) in time.
+  what="no real milestone"; [ "$rule" = work-only ] && what="work tree changes only, no strong milestone"
   # BH-9778: the cap signature and the hand-over note (soft: no lib, no lines).
   command -v pcf_sig_line >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/pool-cap-forward.sh" 2>/dev/null || true
   command -v chn_note >/dev/null 2>&1 || . "$HARNESS/bin/lib/cap-handover-note.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/cap-handover-note.sh" 2>/dev/null || true
@@ -244,12 +275,15 @@ ps_cap_fire() {
     echo "- build dir on this machine: $(basename "$BUILD")"
     [ -z "$sig" ] || echo "$sig"
     _ps_xg; echo "- gate seconds off the cap clock: $([ "$_PS_XG" = 1 ] && ps_gate_s || echo 0)"
+    echo "- stall: rule=$rule: $what for ${idle:-?}s of work (window ${c:-?}s, row lane.fly-pool.<project>.pool_machine_soft_cap_s; work-only window ${wo:-?}s, row lane.fly-pool.<project>.pool_machine_work_only_s); milestones this round: $ms; last: $last"
     echo
     command -v chn_note >/dev/null 2>&1 && { chn_note "$BUILD"; echo; }
     echo "Last pipeline lines:"
     tail -5 "$BUILD/pipeline.log" 2>/dev/null | sed 's/^/    /'
   } > "$BUILD/brief.md"
   echo "$(STAMP) [$PROJECT/$KEY] SOFT CAP reached at $stage after ${u:-?}s — branch checkpointed, brief.md written, the hub re-offers $KEY on a fresh machine" >> "$BUILD/pipeline.log"
+  echo "$(STAMP) [$PROJECT/$KEY] STAGE STALL $stage rule=$rule: $what for ${idle:-?}s of work (window ${c:-?}s, work-only window ${wo:-?}s) — milestones this round: $ms, last: $last (BH-11583)" >> "$BUILD/pipeline.log"
+  command -v LIVE >/dev/null 2>&1 && LIVE "$stage" STALLED "rule=$rule: $what for ${idle:-?}s of work (window ${c:-?}s, work-only window ${wo:-?}s); milestones this round: $ms; last: $last"
   RESULT "CAPPED stage=$stage after=${u:-0}s"
   return 0
 }

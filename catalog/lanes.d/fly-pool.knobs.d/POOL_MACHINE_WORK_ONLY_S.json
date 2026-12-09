@@ -1,0 +1,12 @@
+{
+  "env": "POOL_MACHINE_WORK_ONLY_S",
+  "type": "int",
+  "default": 14400,
+  "min": 0,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-11583. The work-only window of a pool round's stall rule (bin/lib/stage-progress.sh), in seconds of work. A new work tree is weak evidence of progress: a session that rewrites the same files in a loop gives a new tree at each look. Work tree changes alone move the stall window (POOL_MACHINE_SOFT_CAP_S) only while the time since the newest strong milestone (a step commit, completed test files, a plan, a review verdict; the round's start is the first) is under this value. After that only a strong milestone moves the window, and the stop says rule=work-only. 0 = a work tree change never counts. It is not a limit on total time: a round with strong milestones has none. pool_job_stamp writes it on the job file as work_only_s beside soft_cap_s; fly/builder-runner.sh hands it to bin/run-build.sh as POOL_WORK_ONLY_S. Row: lane.fly-pool.<project>.pool_machine_work_only_s."
+}

@@ -28,13 +28,17 @@
 # subjects) and takes the highest done k, so CKPT_SQUASH_WIP, which keeps every
 # non-wip message line in the squashed body, does not change the answer.
 #
-# THE STAGE HAND-OVER. es_run stops at the first step with rc != 0, and before
-# a session when the shared time budget (the stage timeout) is spent. Then
+# THE STAGE HAND-OVER. es_run stops at the first step with rc != 0. Then
 # $BUILD/execute-run.txt and its sidecars (.json .session .class .noprogress
 # .ctxkill) are a COPY of the last step that ran, and es_run returns that
 # step's rc, so the result block and the BH-9123 relaunch loop act as for one
-# whole session. A spent budget returns 124 with the one line
-# `EXECUTE_STEPS time budget spent before session <s> of <N>`.
+# whole session.
+# NO SHARED TIME BUDGET (BH-11583). Before, the steps shared one stage timeout,
+# and a split that needed more ended 124 `time budget spent before session
+# <s> of <N>` with its plan half built. Each step commit is a milestone, so
+# each session now gets the full stage timeout as its own limit, and the split
+# has no limit on total time. The pool's stall rule (bin/lib/stage-progress.sh)
+# ends a round that adds no milestone.
 #
 # BUILD-DIR FILES: execute-steps.plan.tsv (the steps), execute-steps.txt (one
 # row per session: s N first last rc outcome sha12 seconds),
@@ -409,23 +413,12 @@ es_run() { # es_run <plan> <model> <timeout> <prompt>
   # appends, and the header says where each attempt starts.
   printf '=== execute steps attempt: sessions %s..%s of plan p%s ===\n' "$start" "$nsess" "$hash" >> "$BUILD/execute-steps-all.txt"
 
-  local t0 now rem tnum s first last label out rc outcome t1 f last_out="" final=0
-  t0=$(_es_now)
-  tnum=$(_es_int "$timeout") || tnum=""
+  local rem s first last label out rc outcome t1 f last_out="" final=0
   # fd 9, not stdin: the session under CC must never read the group list.
   while IFS=$'\t' read -r s first last <&9; do
     [ -n "$s" ] && [ "$s" -ge "$start" ] || continue
+    # BH-11583: each session gets the full timeout; the steps share no budget.
     rem="$timeout"
-    if [ -n "$tnum" ]; then
-      now=$(_es_now)
-      rem=$(( tnum - (now - t0) ))
-      if [ "$rem" -le 0 ]; then
-        _es_handover ""
-        printf 'EXECUTE_STEPS time budget spent before session %s of %s\n' "$s" "$nsess" > "$BUILD/execute-run.txt"
-        _es_log "time budget spent before session $s of $nsess"
-        return 124
-      fi
-    fi
     label=$(awk -F'\t' -v a="$first" '$1 == a { print $2 }' "$sf")
     [ -n "$label" ] || label="task $first"
     [ "$last" != "$first" ] && label="$label (+$((last - first)) more)"

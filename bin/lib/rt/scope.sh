@@ -621,6 +621,7 @@ $PROMPT_TEXT"
     fi
     ;;
   results-sweep|remote-results-pending)
+    rt_supersede_older_results   # BH-11584: one close-out per ticket, for its newest result
     RDIRS=$(rt_unswept_dirs)
     board_section
     if [ -n "$RDIRS" ] && [ "$BOARD_OK" = 1 ]; then
@@ -667,4 +668,71 @@ rt_unswept_dirs() {
     m=$(stat -c %Y "$d/RESULT" 2>/dev/null) || m=0
     printf '%s\t%s :: %s\n' "${m:-0}" "${d%/}" "$(head -c 200 "$d/RESULT" 2>/dev/null | head -1)"
   done 2>/dev/null | sort -s -rn -k1,1 | cut -f2- | head -30
+}
+
+# rt_supersede_older_results — BH-11584. One ticket with N un-commented result
+# dirs needed N close-outs, and the sweep reads at most 30 dirs a tick, so a
+# ticket that was rebuilt 44 times held the sweep for many ticks (project-6-os,
+# 2026-12-08: 732 such dirs, 524 of them `PLANNED` and 116 `CAPPED`).
+# THE RULE. A dir is marked only for ITS OWN first RESULT word: `PLANNED` or
+# `CAPPED`. Those two are steps of a build, not its answer, and they owe the
+# board no close-out (bin/fly-pool.sh). Such a dir gets a COMMENTED file when
+# the ticket has at least one other un-commented dir, so the ticket stays on
+# the sweep list. No other word is ever marked: a REVIEW_BLOCKED, a
+# BUILD_REFUSED, a PR_OPENED or a QUEUED_FLY stub keeps its own close-out.
+# NO MTIME. Staging writes RESULT at staging time and reads the ledger newest
+# first (bin/lib/rt/staging.sh), so an older CAPPED can have a later mtime than
+# the REVIEW_BLOCKED that answers the ticket. The time of a file decides
+# nothing here.
+# A TICKET WITH ONLY PLANNED / CAPPED DIRS keeps one of them: the dir with the
+# highest name stamp (the text after `<KEY>-`, a leading `remote` dropped;
+# equal stamps: the higher dir name). The others are marked. The name stamp is
+# when the build started; it only picks which of several non-answers stays.
+# NOT touched: a dir whose name does not parse as <p>-<KEY>-<stamp> (the key
+# keeps a decimal child part, so TK-12.1 and TK-12 are two tickets) and a
+# RELAYED dir (custody moved, BH-6956). Local files only: no network, no fork
+# per dir.
+# Kill switch: TRIAGE_SWEEP_SUPERSEDE=0 (row lane.run-triage[.<project>].
+# triage_sweep_supersede; fallback 1 = on).
+rt_supersede_older_results() {
+  local d b key w on=1 line i st
+  local -A other=() keep=() keepst=() n=()
+  local -a dirs=() keys=() stamps=()
+  command -v _tsh_env >/dev/null 2>&1 && on=$(_tsh_env "$HARNESS" TRIAGE_SWEEP_SUPERSEDE 1)
+  [ "$on" = 0 ] && return 0
+  for d in "$HARNESS/builds/$PROJECT"-*/ "$HARNESS/builds/pool-$PROJECT"-*/; do
+    d="${d%/}"
+    [ -f "$d/RESULT" ] && [ ! -f "$d/COMMENTED" ] && [ ! -f "$d/RELAYED" ] || continue
+    b="${d##*/}"; b="${b#pool-}"; b="${b#"$PROJECT"-}"
+    [[ $b =~ ^([A-Za-z]+-[0-9]+(\.[0-9]+)*)-(.*)$ ]] || continue
+    key="${BASH_REMATCH[1]}"; st="${BASH_REMATCH[3]#remote}"
+    w=""; read -r w _ < "$d/RESULT" 2>/dev/null
+    case "$w" in
+      PLANNED|CAPPED)
+        dirs+=("$d"); keys+=("$key"); stamps+=("$st")
+        if [ -z "${keep[$key]:-}" ] || [[ "$st" > "${keepst[$key]}" ]] \
+           || { [ "$st" = "${keepst[$key]}" ] && [[ "${d##*/}" > "${keep[$key]##*/}" ]]; }; then
+          keep[$key]="$d"; keepst[$key]="$st"
+        fi ;;
+      *) [ -n "${other[$key]:-}" ] || other[$key]="$d" ;;
+    esac
+  done
+  for i in "${!dirs[@]}"; do
+    d="${dirs[$i]}"; key="${keys[$i]}"
+    if [ -z "${other[$key]:-}" ]; then
+      [ "$d" = "${keep[$key]}" ] && continue
+      line="${keep[$key]##*/}"
+    else
+      line="${other[$key]##*/}"
+    fi
+    w=""; read -r w _ < "$d/RESULT" 2>/dev/null
+    printf 'superseded (BH-11584): %s is a build step and owes no close-out; %s stays on the sweep list for %s\n' \
+      "$w" "$line" "$key" > "$d/COMMENTED" 2>/dev/null || continue
+    n[$key]=$(( ${n[$key]:-0} + 1 ))
+  done
+  for key in "${!n[@]}"; do
+    line="$(date -u '+%Y-%m-%d %H:%M:%SZ') [$PROJECT] results sweep: $key has ${n[$key]} PLANNED/CAPPED result dir(s) with no close-out — marked superseded; the close-out stays owed for its other dir(s)"
+    echo "$line" >> "${LOG:-$HARNESS/logs/$PROJECT.log}" 2>/dev/null
+  done
+  return 0
 }

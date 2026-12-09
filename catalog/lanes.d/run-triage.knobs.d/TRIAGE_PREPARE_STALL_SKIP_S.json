@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_PREPARE_STALL_SKIP_S",
+  "read_in": "bin/lib/triage-shards-lib.sh",
+  "type": "int",
+  "default": 86400,
+  "min": 0,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": "off",
+  "note": "BH-11584: a ticket whose own prepare was stopped for no progress on 2 ticks, while other tickets of those ticks were prepared, is named in one warn (bin/lane-alert.sh id prepare-stall:<project>:<KEY>) and its prepare is not started for this many seconds, so it does not hold the other tickets. The record is state/triage-shards/<project>/<KEY>.prepstall (count, epoch); a prepare that ends on its own removes it, and a record older than this window starts again at 1. A tick in which no ticket was prepared counts against no ticket. 0 = never skip. Code fallback 86400 in triage_prepare_stall_skip_s; text that is not a number is 86400. Per-project row: lane.run-triage.<project>.triage_prepare_stall_skip_s."
+}

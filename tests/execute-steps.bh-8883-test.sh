@@ -371,16 +371,19 @@ if [ "$HAVE_LIB" = 1 ]; then
 fi
 
 # =============================================================================
-# A8. The time budget is shared: each step gets the remainder.
+# A8. The steps share no time budget: each step gets the full timeout.
+# TEST-CHANGE (BH-11583): the premise "the steps share one stage timeout, and a
+# split that spends it ends 124 before the next session" changes to "each
+# session gets the full timeout and the split has no limit on total time". The
+# drive is the same: 40 s per call against a 100 s timeout, 8 sessions.
 # =============================================================================
 new_repo "$T/repo"; prep 49664 8
 STUB_ACTS="dirty dirty dirty dirty" STUB_TICK=40 ES_NOW=1000000 EXECUTE_TIMEOUT_SECS=100 drive
-[ "$(calls)" = 3 ] && ok || bad "A8 want 3 calls, got $(calls)"
-[ "$(cut -f3 "$T/calls.log" | tr '\n' ' ')" = "100 60 20 " ] && ok || bad "A8 timeouts: $(cut -f3 "$T/calls.log" | tr '\n' ' ')"
-[ "$(exrc)" = 124 ] && ok || bad "A8 EX_RC want 124, got '$(exrc)'"
-[ "$(cat "$T/build/execute-run.txt" 2>/dev/null)" = "EXECUTE_STEPS time budget spent before session 4 of 8" ] && ok || bad "A8 execute-run.txt is '$(head -c 200 "$T/build/execute-run.txt" 2>/dev/null)'"
-[ ! -e "$T/build/execute-run.txt.json" ] && ok || bad "A8 a sidecar of an earlier step rides on the budget line"
-grep -qF 'time budget spent before session 4 of 8' "$T/build/pipeline.log" 2>/dev/null && ok || bad "A8 no budget line in pipeline.log"
+[ "$(calls)" = 8 ] && ok || bad "A8 want 8 calls (320 s of work against a 100 s timeout), got $(calls)"
+[ "$(cut -f3 "$T/calls.log" | tr '\n' ' ')" = "100 100 100 100 100 100 100 100 " ] && ok || bad "A8 timeouts: $(cut -f3 "$T/calls.log" | tr '\n' ' ')"
+[ "$(exrc)" = 0 ] && ok || bad "A8 EX_RC want 0, got '$(exrc)'"
+[ "$(cat "$T/build/execute-run.txt" 2>/dev/null)" = "output of call 8" ] && ok || bad "A8 execute-run.txt is '$(head -c 200 "$T/build/execute-run.txt" 2>/dev/null)'"
+grep -qF 'time budget spent' "$T/build/pipeline.log" 2>/dev/null && bad "A8 a budget line in pipeline.log: the split has no time budget" || ok
 
 # =============================================================================
 # A9. Resume point and pending, on real commits made by es_commit_step.

@@ -144,7 +144,9 @@ suite the diff can reach, so check the left-to-CI list for a suite that pins
 what you changed. `--table` is the PR body's gate table. The pool's
 `HARNESS_SUITE_RUN` runs the same command for this repo. As root beside a live
 harness it runs a snapshot of HEAD as `nobody`. A runner that cannot start, or
-a stage that times out, is recorded `HARNESS_EXIT: could-not-run`. Use
+a gate stopped for no progress (BH-11582: no `impact-gate: done` line and no CPU
+work for `run_build.verify.suite_stall_s` seconds; there is no total limit), is
+recorded `HARNESS_EXIT: could-not-run`. Use
 `bin/test-impact.sh select origin/main..HEAD --why` to see the reasons without
 running anything.
 

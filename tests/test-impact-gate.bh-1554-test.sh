@@ -4,7 +4,7 @@
 #
 #   D1  the default budget is 450 s in the registry AND in the script's last
 #       fallback, and the registry note records the measurement
-#   D2  the registry max leaves headroom under the stage's `timeout 1500`
+#   D2  the registry max of the budget stays 1250 or less
 #   B1  N1: a suite the budget never STARTED is marked `(not started: budget)`
 #       in the --table run table, a suite that ran is not, and the header's
 #       "ran R of N" stays true
@@ -92,10 +92,14 @@ OUT=$( cd "$R" && HARNESS="$T/empty" TEST_IMPACT_GATE_BUDGET_S= \
 grep -q 'budget 450s' <<<"$OUT" \
   && ok || bad "D1: with no row and no env the gate's own default must be 450s (got: $(grep 'running up to' <<<"$OUT"))"
 
-# ── D2. the registry max keeps headroom under `timeout 1500` ───────────────
+# ── D2. the registry max of the budget ─────────────────────────────────────
+# TEST-CHANGE (BH-11582): the stage's `timeout 1500` around the gate is gone
+# (the gate runs under the progress watch of bin/lib/suite-progress.sh), so the
+# "headroom under 1500" half of this case has no subject. The registry max is
+# unchanged and stays pinned.
 MAX=$(jq -r '.knobs[]|select(.env=="TEST_IMPACT_GATE_BUDGET_S")|.max' "$J")
-[ "$MAX" -le 1250 ] && [ "$((MAX + 190))" -le 1500 ] \
-  && ok || bad "D2: the registry max must be <= 1250 so the slowest suite still finishes inside timeout 1500 (got $MAX)"
+[ "$MAX" -le 1250 ] \
+  && ok || bad "D2: the registry max of TEST_IMPACT_GATE_BUDGET_S must stay <= 1250 (got $MAX)"
 
 # ── B1. N1: what the budget never started is marked, not shown as run ──────
 # aa-slow sleeps 3 s against a 2 s budget and is ranked first (no durations

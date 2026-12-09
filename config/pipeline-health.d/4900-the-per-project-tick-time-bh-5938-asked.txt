@@ -1,0 +1,3 @@
+# The per-project tick time (BH-5938 asked to measure it).
+[ "$PH_MODE" = project ] && echo "$(STAMP) pipeline-health project $PH_PROJECT: run done in $(( $(date +%s) - NOW ))s" >> "$H/logs/pipeline-health.log"
+exit 0

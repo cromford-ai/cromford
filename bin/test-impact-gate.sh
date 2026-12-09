@@ -58,10 +58,12 @@
 # #1541 review: 450 s ran the self suites plus 28 of 30 reads pins in about
 # 7.5 min, where 900 took about 15) because the tail past 450 is suites the
 # always-ratchets CI runs anyway, and the gate can run up to three times in one
-# build. The registry's max is 1250, not 1500: the build stage wraps this whole
-# script in `timeout 1500` (HARNESS_IMPACT_GATE_RUN in bin/run-build.sh) and
-# the suite that is running when the budget runs out still has to finish, and
-# that overrun has to fit in the 250 s of headroom. The slowest suites here are
+# build. The registry's max is 1250. It was set when the build stage wrapped this
+# whole script in a 1,500 s limit and the suite running at the end of the budget
+# had to fit in the 250 s of headroom. BH-11582 removed that limit: the stage
+# (HARNESS_IMPACT_GATE_RUN, bin/lib/suite-progress.sh) now stops the gate only
+# when no suite completes and no CPU work shows for
+# run_build.verify.suite_stall_s seconds. The slowest suites here are
 # measured, not estimated: on this fleet's test host the durations file below
 # records tests/registry-no-commit-test.sh at 205-208 s and
 # tests/share-publish-clean.bh-795-test.sh at 224 s (BH-1554, two isolated gate

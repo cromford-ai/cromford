@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_PREPARE_STALL_S",
+  "read_in": "bin/lib/triage-shards-lib.sh",
+  "type": "int",
+  "default": 300,
+  "min": 0,
+  "max": 3600,
+  "unit": "seconds",
+  "zero_means": "unlimited",
+  "note": "BH-11584 (replaces TRIAGE_SHARD_PREP_TIMEOUT_S of BH-10267): how long the prepare step of a triage tick (bin/lib/rt/shards.sh, triage_prepare_pool) may go with no progress before the workers still running are stopped. Progress = a prepare worker ended or a worker started. There is no limit on the total time of the step. A stopped worker loses its child processes; its ticket is left in scope and offered again on the next tick, and the tick logs `prepare step made no progress for <N>s and was stopped`. 0 = never stop. Code fallback 300 in triage_prepare_stall_s; text that is not a number is 300. Per-project row: lane.run-triage.<project>.triage_prepare_stall_s."
+}

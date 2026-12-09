@@ -24,7 +24,8 @@
     "## Repair runs only the tied tests (BH-10204)",
     "## Queue-solo (BH-10643)",
     "## Never edit a rendered file (BH-11027)",
-    "## Shared pages and lists (BH-10004)"
+    "## Shared pages and lists (BH-10004)",
+    "## Progress, not the clock (BH-11582)"
   ],
   "watcher": [],
   "plan": [

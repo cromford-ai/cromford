@@ -4367,20 +4367,24 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
 # the job file itself when there is nothing to stamp or the stamp failed. rc 0
 # always. The caller removes the copy after the push (pool_job_stamp_done).
 pool_job_stamp() {
-  local jf="${1:-}" kind="${2:-build}" cap stamped
+  local jf="${1:-}" kind="${2:-build}" cap stamped wo
   [ -s "$jf" ] || { printf '%s\n' "$jf"; return 0; }
   case "$kind" in build|plan|execute) ;; *) printf '%s\n' "$jf"; return 0 ;; esac
   # 7200 is the documented fallback of the POOL_MACHINE_SOFT_CAP_S knob
   # (catalog/lanes.d/fly-pool.knobs.d/POOL_MACHINE_SOFT_CAP_S.json).
   cap="${POOL_MACHINE_SOFT_CAP_S:-7200}"; [[ "$cap" =~ ^[0-9]+$ ]] || cap=7200
+  # BH-11583: `work_only_s` rides with soft_cap_s (0 is a value: a work tree
+  # change never counts). 14400 is the documented fallback of the
+  # POOL_MACHINE_WORK_ONLY_S knob, row lane.fly-pool.<p>.pool_machine_work_only_s.
+  wo="${POOL_MACHINE_WORK_ONLY_S:-14400}"; [[ "$wo" =~ ^[0-9]+$ ]] || wo=14400
   # Nothing to add or drop: the job file is pushed as it is.
   if [ "$kind" = build ] && [ "$cap" = 0 ] && [ "$(jq -r 'has("stage") or has("soft_cap_s")' "$jf" 2>/dev/null)" = false ]; then
     printf '%s\n' "$jf"; return 0
   fi
   stamped=$(mktemp "${TMPDIR:-/tmp}/pool-job-stamp.XXXXXX" 2>/dev/null) || { printf '%s\n' "$jf"; return 0; }
-  if jq -c --arg k "$kind" --argjson c "$cap" \
+  if jq -c --arg k "$kind" --argjson c "$cap" --argjson w "$wo" \
        '(if $k == "plan" then .stage = "plan" elif $k == "execute" then .stage = "execute" else del(.stage) end)
-        | (if $c > 0 then .soft_cap_s = $c else del(.soft_cap_s) end)' "$jf" > "$stamped" 2>/dev/null && [ -s "$stamped" ]; then
+        | (if $c > 0 then .soft_cap_s = $c | .work_only_s = $w else del(.soft_cap_s, .work_only_s) end)' "$jf" > "$stamped" 2>/dev/null && [ -s "$stamped" ]; then
     printf '%s\n' "$stamped"
   else
     rm -f "$stamped"; printf '%s\n' "$jf"

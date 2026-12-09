@@ -262,23 +262,26 @@ gitc checkout -q -f feature6 2>/dev/null
 grep -q 'setpriv cannot switch' "$T/g7.out" && ok || bad "G7: the refusal must say what could not happen (got: $(tail -3 "$T/g7.out" | tr '\n' '|'))"
 grep -q -- '--- tests/' "$T/g7.out" && bad "G7: no suite may run when the switch is refused" || ok
 
-# ── G8. the stage's timeout is could-not-run, with what completed ───────────
-# `timeout` is stubbed to four seconds; slow-test sleeps thirty. Everything
-# ranked ahead of it finishes first and must be listed as completed.
-if REAL_TIMEOUT=$(command -v timeout); then
-  mkdir -p "$T/stub8"
-  printf '#!/bin/bash\nshift\nexec %s 4 "$@"\n' "$REAL_TIMEOUT" > "$T/stub8/timeout"
-  chmod +x "$T/stub8/timeout"
-  suite_run g8.txt PATH="$T/stub8:$PATH" TEST_IMPACT_GATE_RUNNER=local SLOW_SUITE=30
-  grep -qx 'HARNESS_EXIT: could-not-run' "$T/build/g8.txt" \
-    && ok || bad "G8: a gate the stage timed out is could-not-run, never a red 124 (got: $(grep HARNESS_EXIT "$T/build/g8.txt"))"
-  grep -q 'TIMED OUT' "$T/build/g8.txt" && grep -q '^  tests/reads-test.sh rc=0' "$T/build/g8.txt" \
-    && ok || bad "G8: the record must say it timed out and list the suites that completed (got: $(grep -A4 'TIMED OUT' "$T/build/g8.txt" | tr '\n' '|'))"
-  grep -q '^  tests/slow-test.sh' "$T/build/g8.txt" && bad "G8: the suite the timeout killed did not complete and must not be listed as done" || ok
-  grep -q 'timed out' "$T/build/impact-gate-lenses.md" && ok || bad "G8: the gate table must say it timed out"
-else
-  echo "test-impact-gate: G8 needs coreutils timeout — not run here"; FAIL=$((FAIL+1))
-fi
+# ── G8. a stalled gate is could-not-run, with what completed ────────────────
+# TEST-CHANGE (BH-11582): the stage no longer wraps the gate in `timeout 1500`
+# (G8 stubbed `timeout` to 4 s). The gate now runs under the progress watch of
+# bin/lib/suite-progress.sh: row run_build.verify.suite_stall_s is 5 s here, CPU
+# work is not counted (suite_stall_cpu_s=0), and slow-test holds for thirty.
+# Everything ranked ahead of it finishes first and must be listed as completed.
+mkdir -p "$T/h8"; scratch_install_closure bin/lib/suite-progress.sh "$T/h8" >/dev/null 2>&1
+( cd "$R" || exit 1
+  env TEST_IMPACT_GATE_RUNNER=local SLOW_SUITE=30 HARNESS="$T/h8" PROJECT=cromford KEY=BH-1524 BUILD="$T/build" BASE="$BASE" \
+  bash -c 'set -uo pipefail
+           STAMP() { echo stamp; }
+           setting_get() { case "$1" in run_build.verify.suite_stall_s) printf 5 ;; run_build.verify.suite_stall_cpu_s) printf 0 ;; *) return 2 ;; esac; }
+           . "'"$T"'/suite-block.sh"
+           HARNESS_SUITE_RUN g8.txt lenses' )
+grep -qx 'HARNESS_EXIT: could-not-run' "$T/build/g8.txt" \
+  && ok || bad "G8: a gate stopped for no progress is could-not-run, never a red 124 (got: $(grep HARNESS_EXIT "$T/build/g8.txt"))"
+grep -q '^impact-gate: STALLED' "$T/build/g8.txt" && grep -q '^  tests/reads-test.sh rc=0' "$T/build/g8.txt" \
+  && ok || bad "G8: the record must say it stalled and list the suites that completed (got: $(grep -A4 'STALLED' "$T/build/g8.txt" | tr '\n' '|'))"
+grep -q '^  tests/slow-test.sh' "$T/build/g8.txt" && bad "G8: the suite the stop killed did not complete and must not be listed as done" || ok
+grep -q 'stopped for no progress' "$T/build/impact-gate-lenses.md" && ok || bad "G8: the gate table must say it was stopped for no progress"
 
 # ── G9. the budget stops STARTING suites ───────────────────────────────────
 # Order: reads, wide (always), names, slow (named), runs (closure). On the stub

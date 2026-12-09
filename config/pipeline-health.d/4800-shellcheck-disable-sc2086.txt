@@ -1,3 +1,33 @@
+# shellcheck disable=SC2086
+awk -v mode="${PH_MODE:-all}" -v pns=" ${PH_PROJ_NS:-} " -v me="${PH_PROJECT:-}" -v sel=" ${PH_SEL:-} " \
+    -v projs=" $(printf '%s ' ${PROJECTS:-}) " -v rns="^($RETRACT_NS):" \
+    -v outn="$FIRED.new" -v outr="$FIRED.retract" '
+  function owned(k,   ns, o, isp) {
+    if (mode == "sections") { ns = k; sub(/:.*/, "", ns); return index(sel, " " ns " ") > 0 }
+    if (mode != "project" && mode != "fleet") return 1
+    ns = k; sub(/:.*/, "", ns)
+    o = substr(k, length(ns) + 2); sub(/:.*/, "", o)
+    isp = (index(k, ":") > 0 && index(pns, " " ns " ") > 0)
+    if (mode == "project") return isp && o == me
+    return !isp || index(projs, " " o " ") == 0
+  }
+  function carried(k,   i) {
+    if (k in cx) return 1
+    for (i = 1; i <= ncp; i++) if (index(k, cp[i]) == 1) return 1
+    return 0
+  }
+  FILENAME == ARGV[1] && substr($0, 1, 1) == "+" {
+    if (substr($0, 2, 1) == "=") cx[substr($0, 3)] = 1; else cp[++ncp] = substr($0, 3)
+    next
+  }
+  FILENAME == ARGV[1] { if ($0 != "" && owned($0)) { fired[$0] = 1; print > outn }; next }
+  $0 == "" { next }
+  !owned($0) { print > outn; next }
+  !($0 in fired) && carried($0) { print > outn; next }
+  !($0 in fired) && $0 ~ rns { print > outr }
+' "$FIRED.sorted" "$ACTIVE"
+sort -u "$FIRED.new" > "$FIRED.sorted"; rm -f "$FIRED.new"
+mv -f "$FIRED.sorted" "$ACTIVE"
 # >>> active stamp (BH-4056)
 # The touch at the top of the pass makes $ACTIVE's mtime "a pass STARTED", so
 # a reader cannot tell this pass's keys from a dead pass's leftovers by mtime.
@@ -41,6 +71,3 @@ done < "$FIRED.retract"
 rm -f "$FIRED.retract"
 rm -f "$FIRED"
 
-# The per-project tick time (BH-5938 asked to measure it).
-[ "$PH_MODE" = project ] && echo "$(STAMP) pipeline-health project $PH_PROJECT: run done in $(( $(date +%s) - NOW ))s" >> "$H/logs/pipeline-health.log"
-exit 0

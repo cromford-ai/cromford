@@ -215,13 +215,13 @@ grep -q "left in scope (cap 1):" "$H/logs/$P.log" && ok || bad "X3 the box ceili
 reset "RUN board-changed" "$DIFF6"
 : > "$T/hang.pids"
 S0=$(date +%s)
-OV_HANG_KEY=573 OV_HANG_PIDS="$T/hang.pids" TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_SHARD_PREP_TIMEOUT_S=3
+OV_HANG_KEY=573 OV_HANG_PIDS="$T/hang.pids" TRIAGE_SHARD_MEM_MB=0 run env TRIAGE_PREPARE_STALL_S=3
 S1=$(date +%s)
 [ $((S1 - S0)) -lt 30 ] && ok || bad "H1 a tick with one hung ticket must end soon after the 3s limit (took $((S1-S0))s)"
 settle 5 >/dev/null
 [ "$(ncalls)" = 5 ] && ok || bad "H2 the 5 other tickets get their shard (got $(ncalls))"
 [ -z "$(prompt_with 'Work ONLY ticket 573 this tick')" ] && ok || bad "H3 no session for the ticket whose prepare step hung"
-grep -q "triage shards: 573 prepare step ran over 3s and was stopped — left in scope for the next tick" "$H/logs/$P.log" \
+grep -q "triage shards: 573 prepare step made no progress for 3s and was stopped — left in scope for the next tick" "$H/logs/$P.log" \
   && ok || bad "H4 the tick must log the ticket, the limit and that it was stopped: $(grep 'prepare' "$H/logs/$P.log" | tail -2)"
 grep -q "left in scope.*573" "$H/logs/$P.log" && ok || bad "H5 the dispatch line names 573 as left in scope"
 python3 -c "
@@ -235,7 +235,7 @@ held "$H/locks/$P.lock" && bad "H8 the project lock must be free after the tick"
 # is still alive would keep "previous run still active" for each later tick
 reset "RUN board-changed" "$DIFF6"
 : > "$T/hang.pids"
-( OV_HANG_KEY=573 OV_HANG_PIDS="$T/hang.pids" TRIAGE_SHARD_MEM_MB=0 CALLDIR="$T/calls" env TRIAGE_SHARD_PREP_TIMEOUT_S=120 "$H/bin/run-triage.sh" "$P" >/dev/null 2>&1 ) &
+( OV_HANG_KEY=573 OV_HANG_PIDS="$T/hang.pids" TRIAGE_SHARD_MEM_MB=0 CALLDIR="$T/calls" env TRIAGE_PREPARE_STALL_S=120 "$H/bin/run-triage.sh" "$P" >/dev/null 2>&1 ) &
 TICK=$!
 wait_for 20 test -s "$T/hang.pids" || bad "H9 fixture: the hung worker did not start"
 TPID=$(pgrep -f "$H/bin/run-triage.sh $P" | head -1)
@@ -256,8 +256,8 @@ else
 fi
 kill -9 "$HP" 2>/dev/null
 # the limit is a registered knob
-[ "$(jq -r '"\(.default) \(.min) \(.max) \(.zero_means)"' "$DIR/catalog/lanes.d/run-triage.knobs.d/TRIAGE_SHARD_PREP_TIMEOUT_S.json" 2>/dev/null)" = "300 0 3600 unlimited" ] \
-  && ok || bad "H10 knob TRIAGE_SHARD_PREP_TIMEOUT_S is registered: default 300, 0 = no limit"
+[ "$(jq -r '"\(.default) \(.min) \(.max) \(.zero_means)"' "$DIR/catalog/lanes.d/run-triage.knobs.d/TRIAGE_PREPARE_STALL_S.json" 2>/dev/null)" = "300 0 3600 unlimited" ] \
+  && ok || bad "H10 knob TRIAGE_PREPARE_STALL_S is registered: default 300, 0 = never stop"
 
 # ---------- O. one shard per ticket -------------------------------------------
 reset "RUN board-changed" "$DIFF6"

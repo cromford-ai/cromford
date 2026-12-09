@@ -465,51 +465,75 @@ if [ "$SHARD_ON" = 1 ]; then
   printf '%s\n%s\n%s\n%s\n' "$SHARD_V" "$SHARD_FP" "$SHARD_SFP" "$SHARD_TURN" > "$SHARD_PREP/$1.tmp" \
     && mv -f "$SHARD_PREP/$1.tmp" "$SHARD_PREP/$1"
   )
-  # THE TICK NEVER WAITS FOR A WORKER WITHOUT A LIMIT (BH-10267 follow-up). A
-  # read that never answers inside one worker held the whole tick, and with it
-  # the project lock. Each batch of workers gets TRIAGE_SHARD_PREP_TIMEOUT_S
-  # seconds (default 300, 0 = no limit). A worker over the limit is stopped
-  # with its child processes, its ticket has no prepare answer, and the loop
-  # below leaves that ticket in scope for the next tick.
+  # THE PREPARE STEP RUNS WHILE IT MAKES PROGRESS (BH-11584; it replaces the
+  # fixed 300 s limit of the BH-10267 follow-up). A read that never answers
+  # inside one worker must not hold the tick and the project lock, but a fixed
+  # limit on the batch stopped 16 slow workers that were all moving, on each
+  # tick, so no ticket was ever prepared (project-6-os, 2026-12-08). Now the
+  # pool (triage_prepare_pool, bin/lib/triage-shards-lib.sh) has no limit on
+  # total time: it stops the workers still running only after
+  # TRIAGE_PREPARE_STALL_S seconds (default 300, 0 = never) in which no worker
+  # ended and none started. A stopped worker loses its child processes, its
+  # ticket has no prepare answer, and the loop below leaves that ticket in
+  # scope for the next tick. A ticket stopped on 2 ticks while others were
+  # prepared is named in one alert and not started for
+  # TRIAGE_PREPARE_STALL_SKIP_S (triage_prepare_stall_judge / _skip).
+  # WHAT THE POOL DOES NOT FIX. Workers that all start together and all need
+  # more than the stall window are still all stopped: nothing ends and nothing
+  # starts inside the window, so the pool sees no progress. That was the shape
+  # of the incident (16 workers in one batch, each over 300 s), and the pool
+  # alone would have stopped them too. The incident is fixed by the scan
+  # filter in _tsh_fp_builds (bin/lib/triage-shards-lib.sh): each worker now
+  # needs seconds, not minutes. Such a tick blames no ticket (see below).
   SHARD_PTO=300
-  command -v triage_shard_prep_timeout >/dev/null 2>&1 && SHARD_PTO=$(triage_shard_prep_timeout "$HARNESS")
+  command -v triage_prepare_stall_s >/dev/null 2>&1 && SHARD_PTO=$(triage_prepare_stall_s "$HARNESS")
   _rt_kill_tree() { # _rt_kill_tree <pid> <signal>: the process and each process under it
     local c
     for c in $(pgrep -P "$1" 2>/dev/null); do _rt_kill_tree "$c" "$2"; done
     kill "-$2" "$1" 2>/dev/null
   }
-  _rt_shard_reap() { # wait for this batch (SHARD_PIDS = " pid:key ..."), at most SHARD_PTO seconds
-    local pk pid k end alive
-    end=$(( $(date +%s) + SHARD_PTO ))
-    while :; do
-      alive=""
-      for pk in $SHARD_PIDS; do kill -0 "${pk%%:*}" 2>/dev/null && alive="$alive $pk"; done
-      [ -z "$alive" ] && break
-      if [ "$SHARD_PTO" -gt 0 ] && [ "$(date +%s)" -ge "$end" ]; then
-        for pk in $alive; do
-          pid="${pk%%:*}"; k="${pk#*:}"
-          _rt_kill_tree "$pid" TERM; sleep 0.2; _rt_kill_tree "$pid" KILL
-          rm -f "$SHARD_PREP/$k" "$SHARD_PREP/$k.tmp" "$SHARD_PREP/$k.ov"
-          : > "$SHARD_PREP/$k.timeout"
-        done
-        break
-      fi
-      sleep 0.1
-    done
-    for pk in $SHARD_PIDS; do wait "${pk%%:*}" 2>/dev/null; done
-    SHARD_PIDS=""; SHARD_PN=0
-  }
-  SHARD_KEYS=$(cut -f1 "$SHARD_UNITS" | awk '!seen[$0]++')
-  SHARD_PIDS=""; SHARD_PN=0
-  for K in $SHARD_KEYS; do
-    [ -n "$SHARD_PREP" ] || break
+  _rt_prep_start() { # <key>: one worker, or a skip mark for a ticket that stalled twice
+    if command -v triage_prepare_stall_skip >/dev/null 2>&1 && triage_prepare_stall_skip "$HARNESS" "$PROJECT" "$1"; then
+      : > "$SHARD_PREP/$1.stallskip"; return 0
+    fi
     # the launcher closes the lock fds too: `fn &` forks once for the job and the
     # function body forks again, and the first fork would keep the project lock
-    ( exec 8>&- 9>&-; _rt_shard_prep "$K" ) &
-    SHARD_PIDS="$SHARD_PIDS $!:$K"; SHARD_PN=$((SHARD_PN+1))
-    [ "$SHARD_PN" -ge "$SHARD_CONC" ] && _rt_shard_reap
-  done
-  [ -n "$SHARD_PIDS" ] && _rt_shard_reap
+    ( exec 8>&- 9>&-; _rt_shard_prep "$1" ) &
+    TPP_HANDLE=$!; SHARD_PIDS="$SHARD_PIDS $!"
+  }
+  _rt_prep_alive() { kill -0 "$1" 2>/dev/null; }
+  _rt_prep_stop() { # <pid> <key>
+    _rt_kill_tree "$1" TERM; sleep 0.2; _rt_kill_tree "$1" KILL
+    rm -f "$SHARD_PREP/$2" "$SHARD_PREP/$2.tmp" "$SHARD_PREP/$2.ov"
+    : > "$SHARD_PREP/$2.timeout"
+  }
+  SHARD_KEYS=$(cut -f1 "$SHARD_UNITS" | awk '!seen[$0]++')
+  SHARD_PIDS=""; TPP_DONE=0; TPP_STALLED=""
+  if [ -n "$SHARD_PREP" ]; then
+    if command -v triage_prepare_pool >/dev/null 2>&1; then
+      # shellcheck disable=SC2086  # one word per key on purpose
+      triage_prepare_pool "$SHARD_CONC" "$SHARD_PTO" _rt_prep_start _rt_prep_alive _rt_prep_stop $SHARD_KEYS
+    else
+      for K in $SHARD_KEYS; do _rt_shard_prep "$K"; done   # no lib: one at a time, no limit
+    fi
+    for K in $SHARD_PIDS; do wait "$K" 2>/dev/null; done
+    if command -v triage_prepare_stall_judge >/dev/null 2>&1; then
+      # A stall is counted against a ticket only when it is the ticket that is
+      # slow: another worker of this tick ended WITH a prepare answer, and the
+      # stopped tickets are few (triage_prepare_stall_judge). Else one log line.
+      SHARD_PANS=0
+      for K in $SHARD_KEYS; do [ -r "$SHARD_PREP/$K" ] && SHARD_PANS=$((SHARD_PANS+1)); done
+      if [ -n "$TPP_STALLED" ]; then
+        # shellcheck disable=SC2086  # one word per key on purpose
+        SHARD_PJ=$(triage_prepare_stall_judge "$HARNESS" "$PROJECT" "$SHARD_PTO" "$(printf '%s\n' $SHARD_KEYS | grep -c .)" "$SHARD_PANS" $TPP_STALLED)
+        [ -z "$SHARD_PJ" ] || echo "$STAMP [$PROJECT] triage shards: $SHARD_PJ" >> "$LOG"
+      fi
+      for K in $SHARD_KEYS; do
+        [ -r "$SHARD_PREP/$K" ] && [ -e "$(triage_prepare_stall_file "$HARNESS" "$PROJECT" "$K")" ] \
+          && triage_prepare_stall_clear "$HARNESS" "$PROJECT" "$K"
+      done
+    fi
+  fi
   # <<< shard prepare
   tick_step shard_prepare  # BH-10303 TICK-STEPS: the prstates prune and the parallel prepare (BH-10737)
   for K in $SHARD_KEYS; do
@@ -524,7 +548,9 @@ if [ "$SHARD_ON" = 1 ]; then
       nosig) SHARD_NOSIG="$SHARD_NOSIG $K"; continue ;;
       build) SHARD_BUILD="$SHARD_BUILD $K"; continue ;;
       *)     if [ -n "$SHARD_PREP" ] && [ -e "$SHARD_PREP/$K.timeout" ]; then
-               echo "$STAMP [$PROJECT] triage shards: $K prepare step ran over ${SHARD_PTO}s and was stopped — left in scope for the next tick" >> "$LOG"
+               echo "$STAMP [$PROJECT] triage shards: $K prepare step made no progress for ${SHARD_PTO}s and was stopped — left in scope for the next tick" >> "$LOG"
+             elif [ -n "$SHARD_PREP" ] && [ -e "$SHARD_PREP/$K.stallskip" ]; then
+               echo "$STAMP [$PROJECT] triage shards: $K prepare not started — it stalled on 2 ticks (alert prepare-stall:$PROJECT:$K); left in scope, tried again after TRIAGE_PREPARE_STALL_SKIP_S" >> "$LOG"
              else
                echo "$STAMP [$PROJECT] triage shards: $K has no prepare answer (no temp directory, or its worker died) — left in scope for the next tick" >> "$LOG"
              fi

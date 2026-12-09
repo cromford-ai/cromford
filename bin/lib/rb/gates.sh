@@ -397,14 +397,23 @@ HARNESS_SUITE_RUN() {
   # The CI locale reaches the suite; with the Postgres up, pgt_env already added it.
   [ "${#CE_ENV[@]}" -gt 0 ] && [ "${#pgenv[@]}" = 0 ] && pgenv=(env "${CE_ENV[@]}")
   # Unpiped, and HARNESS_EXIT written only AFTER the run returns: a pre-stamped
-  # exit code is a claim, and 124 (timeout) and 127 (no npm) must land as the
-  # numbers they are.
+  # exit code is a claim, and 124 (a stalled run) and 127 (no npm) must land as
+  # the numbers they are.
+  # PROGRESS, NOT THE CLOCK (BH-11582, bin/lib/suite-progress.sh). No total
+  # limit: sgp_run stops the run only after run_build.verify.suite_stall_s
+  # seconds with no result line and no CPU work, returns 124 and names the
+  # stall in HARNESS_STALL. No lib: the suite runs with no limit at all.
   n0=$(( $(wc -l < "$BUILD/$outfile") + 1 ))
+  command -v sgp_run >/dev/null 2>&1 || { [ -r "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh" ] && . "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh"; }
   if [ "$pgrc" = 2 ] || [ "$pgrc" = 3 ] || [ "$pgrc" = 4 ] || [ "$cerc" != 0 ] || [ "$serial" = 1 ]; then :
-  elif [ "${#FILES[@]}" -gt 0 ]; then
-    ${pgenv[@]+"${pgenv[@]}"} timeout 1500 npm run "$script" -- "${FILES[@]}" >> "$BUILD/$outfile" 2>&1; rc=$?
+  elif ! command -v sgp_run >/dev/null 2>&1; then
+    echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase watch unavailable (suite-progress.sh not loaded): the run has no stall watch" >> "$BUILD/pipeline.log"
+    ${pgenv[@]+"${pgenv[@]}"} npm run "$script" ${FILES[@]+-- "${FILES[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
   else
-    ${pgenv[@]+"${pgenv[@]}"} timeout 1500 npm run "$script" >> "$BUILD/$outfile" 2>&1; rc=$?
+    sgp_run "$BUILD/$outfile" npm "$([ "${#FILES[@]}" -gt 0 ] && echo "${#FILES[@]}")" ${pgenv[@]+"${pgenv[@]}"} npm run "$script" ${FILES[@]+-- "${FILES[@]}"}; rc=$?
+    [ -n "$SGP_STALL" ] && echo "$SGP_STALL" >> "$BUILD/$outfile"
+    echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase files=$SGP_DONE/$SGP_TOTAL secs=$SGP_SECS outcome=$SGP_OUTCOME${SGP_STALL:+ — $SGP_STALL}" >> "$BUILD/pipeline.log"
+    [ -n "${SGP_NOTE:-}" ] && echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase $SGP_NOTE" >> "$BUILD/pipeline.log"
   fi
   # ENOSPC (BH-8175): a red suite whose output says the disk ran out is a box
   # fault, not a code fault, so it is could-not-run, never a number the review
@@ -478,12 +487,13 @@ HARNESS_SUITE_RUN() {
 # block every build on a box that merely lacks a tool, or ran long:
 #   125  the gate's runner could not start (no setpriv, a setpriv that cannot
 #        switch to nobody, a snapshot that would not build)
-#   124  this stage's timeout killed it mid-run (#1541 review I2). The gate
-#        stops STARTING suites at its own budget, well inside this timeout, so
-#        124 means one suite overran. The suites that finished are listed from
-#        the gate's own `done` lines, and the rest were never run.
+#   124  the gate was stopped mid-run for no progress (BH-11582,
+#        bin/lib/suite-progress.sh: no `impact-gate: done` line and no CPU work
+#        for run_build.verify.suite_stall_s seconds; there is no total limit).
+#        The suites that finished are listed from the gate's own `done` lines,
+#        and the rest were never run.
 # THE RULES PACK (BH-3513). A checkout with an executable bin/rules-pack.sh runs
-# it FIRST, outside the gate's 1500 s timeout (its own is 3x RULES_PACK_BUDGET_S),
+# it FIRST, outside the gate's progress watch (its own limit is 3x RULES_PACK_BUDGET_S),
 # and records a `RULES_PACK: <state>` line plus up to 40 findings. The suites it
 # ran (its --out suites.txt) are dropped from the gate with --skip-suites, only
 # when it actually ran. Red folds into HARNESS_EXIT only on a gate rc 0 (1);
@@ -525,13 +535,24 @@ HARNESS_IMPACT_GATE_RUN() {
   # fly-pool knob; anything but 0 or 1 is 1, and no resolver is 1.
   fm=1; command -v lane_knob >/dev/null 2>&1 && fm=$(lane_knob fly-pool TEST_IMPACT_GATE_FRESH_MAIN "$PROJECT" 2>/dev/null)
   case "$fm" in 0|1) ;; *) fm=1 ;; esac
-  TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 timeout 1500 bin/test-impact-gate.sh --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
-  if [ "$rc" = 124 ]; then
-    { echo "impact-gate: TIMED OUT — the stage's 1500 s timeout killed the gate mid-run. Not a pass and not a failure: these suites completed before it,"
+  # PROGRESS, NOT THE CLOCK (BH-11582): as in HARNESS_SUITE_RUN. No lib: no limit.
+  command -v sgp_run >/dev/null 2>&1 || { [ -r "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh" ] && . "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh"; }
+  SGP_STALL=
+  if command -v sgp_run >/dev/null 2>&1; then
+    sgp_run "$BUILD/$outfile" impact "" env TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 bin/test-impact-gate.sh --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"}; rc=$?
+    echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase files=$SGP_DONE/$SGP_TOTAL secs=$SGP_SECS outcome=$SGP_OUTCOME${SGP_STALL:+ — $SGP_STALL}" >> "$BUILD/pipeline.log"
+    [ -n "${SGP_NOTE:-}" ] && echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase $SGP_NOTE" >> "$BUILD/pipeline.log"
+  else
+    echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase watch unavailable (suite-progress.sh not loaded): the run has no stall watch" >> "$BUILD/pipeline.log"
+    TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 bin/test-impact-gate.sh --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
+  fi
+  if [ "$rc" = 124 ] && [ -n "${SGP_STALL:-}" ]; then
+    { echo "impact-gate: STALLED — the gate was stopped mid-run for no progress. Not a pass and not a failure: these suites completed before it,"
       grep '^impact-gate: done ' "$BUILD/$outfile" | sed 's/^impact-gate: done /  /'
       echo "impact-gate: and every other selected suite was not run (left to CI)."
+      echo "$SGP_STALL"
     } >> "$BUILD/$outfile"
-    echo "**Gate: timed out after 1500 s — could-not-run. See harness-suite for the suites that completed.**" > "$BUILD/impact-gate-$phase.md"
+    echo "**Gate: stopped for no progress — could-not-run. See harness-suite for the suites that completed.**" > "$BUILD/impact-gate-$phase.md"
     rc=could-not-run
   fi
   [ "$rc" = 125 ] && rc=could-not-run

@@ -87,7 +87,7 @@ pv_cause() {
   if l=$(grep -m1 '^HARNESS_DISK:' "$f" 2>/dev/null); then printf '%s' "$l" | cut -c1-200; return 0; fi
   if l=$(grep -m1 '^HARNESS_PG: could-not-start' "$f" 2>/dev/null); then printf '%s' "$l" | cut -c1-200; return 0; fi
   if l=$(grep -m1 '^HARNESS_LOCALE: could-not-run' "$f" 2>/dev/null); then printf '%s' "$l" | cut -c1-200; return 0; fi
-  if grep -q '^impact-gate: TIMED OUT' "$f" 2>/dev/null; then printf 'impact gate timed out'; return 0; fi
+  if l=$(grep '^HARNESS_STALL:' "$f" 2>/dev/null | tail -1) && [ -n "$l" ]; then printf '%s' "$l" | cut -c1-300; return 0; fi
   v=$(sed -n 's/^HARNESS_EXIT: *//p' "$f" 2>/dev/null | tail -1)
   case "$v" in
     '') printf 'no HARNESS_EXIT line (the run did not finish)' ;;

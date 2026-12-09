@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_PREPARE_BLAME_MAX",
+  "read_in": "bin/lib/triage-shards-lib.sh",
+  "type": "int",
+  "default": 2,
+  "min": 0,
+  "max": 100,
+  "unit": "tickets",
+  "zero_means": "off",
+  "note": "BH-11584: the most tickets one triage tick may blame for a prepare stall (triage_prepare_stall_judge). A stopped ticket gets a stall record only when at least one other ticket of the tick has a prepare answer, the stopped tickets are at most this many, and they are fewer than the answered ones. Else the tick writes one line `prepare stalled for N of M tickets … no ticket is blamed`: many tickets that stall together are a slow box or a slow shared read, and a ticket with 2 records is skipped for TRIAGE_PREPARE_STALL_SKIP_S. 0 = never blame a ticket. Code fallback 2 in triage_prepare_blame_max; text that is not a number is 2. Per-project row: lane.run-triage.<project>.triage_prepare_blame_max."
+}

@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_SWEEP_SUPERSEDE",
+  "read_in": "bin/lib/rt/scope.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11584: 1 = before a results-sweep tick makes its reading list, an un-commented result dir whose OWN first RESULT word is PLANNED or CAPPED gets a COMMENTED file `superseded (BH-11584): …` when its ticket has at least one other un-commented dir (rt_supersede_older_results). PLANNED and CAPPED are build steps and owe the board no close-out. No other word is ever marked (REVIEW_BLOCKED, BUILD_REFUSED, PR_*, a QUEUED_FLY stub all keep their own close-out), and the time of a file decides nothing. A ticket with only PLANNED / CAPPED dirs keeps the one with the highest name stamp. Not touched: a RELAYED dir and a dir whose name has no <KEY>-<stamp>. One `results sweep: <KEY> has N PLANNED/CAPPED result dir(s)` line per ticket in logs/<project>.log. 0 = off (each dir gets its own close-out, as before). Per-project row: lane.run-triage.<project>.triage_sweep_supersede."
+}

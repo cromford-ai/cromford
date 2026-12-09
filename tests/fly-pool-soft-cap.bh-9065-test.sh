@@ -53,9 +53,12 @@ cd_() { env -i PATH="$PATH" "$@" bash -c '. "$1"; ps_cap_due && echo due || echo
 [ "$(cd_ POOL_SOFT_CAP_S=0 PS_UPTIME_S=99999)" = no ] && ok || bad "C4: cap 0 is off"
 [ "$(cd_ PS_UPTIME_S=99999)" = no ] && ok || bad "C5: no soft_cap_s on the job (a machine spawned before the knob) is never capped"
 cl() { env -i PATH="$PATH" "$@" bash -c '. "$1"; ps_cap_clamp 3600' _ "$PSL"; }
-[ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=6000)" = 1200 ] && [ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7190)" = 10 ] \
+# TEST-CHANGE (BH-11583): the premise "a session is cut to the time left before
+# the cap" changes to "no session is cut": the cap is a stall window that is
+# read at a session boundary, so the clamp returns the timeout as it is.
+[ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=6000)" = 3600 ] && [ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7190)" = 3600 ] \
   && [ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=100)" = 3600 ] && [ "$(cl PS_UPTIME_S=7000)" = 3600 ] && ok \
-  || bad "C6: clamp to the time left, unchanged when off"
+  || bad "C6: the clamp cuts no session (BH-11583), unchanged when off"
 [ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7300)" = 3600 ] && ok \
   || bad "C8: past the cap (the fire did not land) the clamp keeps the full timeout, never 1 s: '$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7300)'"
 [ "$(cd_ POOL_SOFT_CAP_S=7200 PS_UPTIME_S=7300 RB_PR_OPEN=1)" = no ] && [ "$(cl POOL_SOFT_CAP_S=7200 PS_UPTIME_S=6000 RB_PR_OPEN=1)" = 3600 ] && ok \
@@ -124,7 +127,9 @@ cc_case() { # cc_case <uptime> [cap] [fire-fails|pr-open] -> prints rc|RESULT|ti
   echo "$?|$(cat "$b/RESULT" 2>/dev/null)|$(paste -sd, "$T/agent-calls")"
 }
 [ "$(cc_case 7300 7200)" = "3|CAPPED stage=review after=7300s|" ] && ok || bad "G1: past the cap, CC caps before the call (no agent call): '$(cc_case 7300 7200)'"
-[ "$(cc_case 6600 7200)" = "0||600" ] && ok || bad "G2: before the cap, the session timeout is clamped to the 600 s left: '$(cc_case 6600 7200)'"
+# TEST-CHANGE (BH-11583): the premise "CC cuts the session to the 600 s left
+# before the cap" changes to "CC buys the session with its full timeout".
+[ "$(cc_case 6600 7200)" = "0||1800" ] && ok || bad "G2: 600 s before the window the session keeps its full 1800 s (BH-11583): '$(cc_case 6600 7200)'"
 [ "$(cc_case 100 7200)" = "0||1800" ] && ok || bad "G3: far from the cap, the timeout is unchanged: '$(cc_case 100 7200)'"
 [ "$(cc_case 99999)" = "0||1800" ] && ok || bad "G4: no cap on the job, nothing changes: '$(cc_case 99999)'"
 [ "$(cc_case 7300 7200 fire-fails)" = "0||1800" ] && ok \

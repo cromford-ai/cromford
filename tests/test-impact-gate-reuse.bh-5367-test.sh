@@ -257,9 +257,11 @@ gate g5p "$R" --runner plan
   || bad "G5 plan calls: $(cat "$T/calls")"
 
 # ── G6: the run key per gate invocation ─────────────────────────────────────
+# TEST-CHANGE (BH-11582): the gate line is `sgp_run … bin/test-impact-gate.sh` (the
+# progress watch of bin/lib/suite-progress.sh), no longer `timeout 1500 bin/…`.
 awk '/^HARNESS_IMPACT_GATE_RUN\(\) \{/ { f = 1 } f && /^}/ { exit }
      f && /^[[:space:]]*export SUITE_REUSE_RUN_KEY="\$\(basename "\$BUILD"\)-gate-\$phase-\$\(date \+%s\)"/ { k = NR }
-     f && /timeout 1500 bin\/test-impact-gate\.sh/ { g = NR }
+     f && /sgp_run .* bin\/test-impact-gate\.sh/ { g = NR }
      END { exit !(k && g && k < g) }' "$DIR/bin/lib/rb/gates.sh" \
   && ok "G6 HARNESS_IMPACT_GATE_RUN exports SUITE_REUSE_RUN_KEY before the gate" || bad "G6 no export before the gate line"
 

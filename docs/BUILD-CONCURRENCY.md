@@ -544,9 +544,15 @@ TRIAGE_SHARD_CONCURRENCY=20  # BH-10267: tickets one tick prepares at the same t
                       # Rows: lane.run-triage[.<project>].triage_shard_concurrency
 TRIAGE_SHARD_MEM_MB=300      # free memory for each shard; lowers the number for one
                       # tick (logged as `concurrency lowered`). 0 = no memory guard
-TRIAGE_SHARD_PREP_TIMEOUT_S=300  # the longest time one batch of prepare workers may run;
-                      # a worker over it is stopped and its ticket stays in scope.
-                      # 0 = no limit
+TRIAGE_PREPARE_STALL_S=300   # BH-11584: the prepare step has no limit on total time; the
+                      # workers still running are stopped only after this long with
+                      # no progress (no worker ended, none started). Their tickets
+                      # stay in scope. 0 = never stop
+TRIAGE_PREPARE_STALL_SKIP_S=86400  # a ticket whose own prepare stalled on 2 ticks is named
+                      # in one alert and not started for this long. 0 = never skip
+TRIAGE_PREPARE_BLAME_MAX=2   # the most tickets one tick may blame for a stall. More
+                      # stopped tickets than this, or no other ticket with a prepare
+                      # answer: one log line, no ticket is blamed. 0 = never blame
 TRIAGE_SHARD_TIMEOUT=10800   # per-shard ceiling; a ticket that needs an hour still gets one
 ```
 
