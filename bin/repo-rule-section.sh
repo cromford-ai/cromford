@@ -59,6 +59,9 @@ export HARNESS="${HARNESS:-/root/harness}"
 SECTIONS="$SELF/catalog/repo-rule-sections.d"
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$SELF/bin/lib/deployment.sh}" || exit 2  # HARNESS_REPO
+# The marker text in each project's CLAUDE.md. It must never change, so it
+# stays one literal here and is not derived from HARNESS_REPO.
+RRS_MARK=cromford:rule-section
 
 usage() { sed -n 's/^# usage: //p' "$0" >&2; exit 2; }
 rrs_err() { echo "repo-rule-section: $*" >&2; }  # stderr, no exit; std say writes to $LOG
@@ -87,7 +90,7 @@ section_ok() { # every key a section needs, and its topic file
 render() {
   local id="$1" topic
   topic=$(conf_get "$id" topic)
-  printf '<!-- cromford:rule-section %s begin -->\n' "$id"
+  printf '<!-- %s %s begin -->\n' "$RRS_MARK" "$id"
   printf '%s\n\n' "$(conf_get "$id" heading)"
   printf 'This section is generated from `%s` in %s by `bin/repo-rule-section.sh`. Do not edit it here: change the topic file there, then an operator runs `bin/repo-rule-section.sh open --push` to update this copy.\n\n' "$topic" "$HARNESS_REPO"
   awk '
@@ -100,14 +103,14 @@ render() {
       e = n; while (e >= s && buf[e] ~ /^[[:space:]]*$/) e--
       for (i = s; i <= e; i++) print buf[i]
     }' "$SELF/$topic" | tr -d '\r'
-  printf '<!-- cromford:rule-section %s end -->\n' "$id"
+  printf '<!-- %s %s end -->\n' "$RRS_MARK" "$id"
 }
 
 # classify <id> <file> — STATE[ <why>] for a CLAUDE.md body already on disk.
 classify() {
   local id="$1" f="$2" b e nb ne bl el want have detect
-  b="<!-- cromford:rule-section $id begin -->"
-  e="<!-- cromford:rule-section $id end -->"
+  b="<!-- $RRS_MARK $id begin -->"
+  e="<!-- $RRS_MARK $id end -->"
   nb=$(tr -d '\r' < "$f" | grep -cxF -- "$b")
   ne=$(tr -d '\r' < "$f" | grep -cxF -- "$e")
   if [ "$nb" -eq 0 ] && [ "$ne" -eq 0 ]; then
@@ -142,8 +145,8 @@ rewrite() {
         [ -s "$lf" ] && printf '\n'
         cat "$blk"; } > "$out" ;;
     STALE)
-      bl=$(grep -nxF -- "<!-- cromford:rule-section $id begin -->" "$lf" | head -n 1 | cut -d: -f1)
-      el=$(grep -nxF -- "<!-- cromford:rule-section $id end -->" "$lf" | head -n 1 | cut -d: -f1)
+      bl=$(grep -nxF -- "<!-- $RRS_MARK $id begin -->" "$lf" | head -n 1 | cut -d: -f1)
+      el=$(grep -nxF -- "<!-- $RRS_MARK $id end -->" "$lf" | head -n 1 | cut -d: -f1)
       { [ "$bl" -gt 1 ] && head -n $((bl - 1)) "$lf"
         cat "$blk"
         tail -n +$((el + 1)) "$lf"; } > "$out" ;;
@@ -348,7 +351,7 @@ open_one() {
     echo
     echo "Why: the fleet rule BH-9925 ($HARNESS_REPO#9925) binds every project repo. A build reads this repo's own \`CLAUDE.md\`, so the rule must be in it, self-contained."
     echo
-    echo "Source: \`$(conf_get "$id" topic)\` in $HARNESS_REPO. The text sits between \`cromford:rule-section $id\` markers. \`bin/repo-rule-section.sh check\` reads it back; a later change to the topic opens a new PR."
+    echo "Source: \`$(conf_get "$id" topic)\` in $HARNESS_REPO. The text sits between \`$RRS_MARK $id\` markers. \`bin/repo-rule-section.sh check\` reads it back; a later change to the topic opens a new PR."
     echo
     echo "Change: ${st%% *} -> PRESENT. Only \`CLAUDE.md\` changes."
     echo

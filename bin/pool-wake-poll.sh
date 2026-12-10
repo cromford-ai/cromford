@@ -6,8 +6,9 @@
 #
 #   GET /api/wakes?repo=harness%2Fbuild-queue&since=<cursor>&limit=<LIMIT>
 #
-# every POOL_WAKE_POLL_S seconds while elapsed + POOL_WAKE_POLL_S fits in
-# POOL_WAKE_POLL_WINDOW_S. A new queue row starts bin/fly-dispatch.sh and
+# at the fixed slots t = 0, S, 2S ... after the start (S = POOL_WAKE_POLL_S)
+# while k*S <= POOL_WAKE_POLL_WINDOW_S; a read that runs past a slot skips that
+# slot (BH-11623: the read time never drops a slot that is still due). A new queue row starts bin/fly-dispatch.sh and
 # bin/fly-pool-tick.sh detached (the launch() shape of bin/wake-loop.sh) and
 # only then moves the cursor, so a queued build starts in about 10 s instead of
 # at the next */10 tick. The */10 lines of 190-fly-dispatch.cron and
@@ -121,6 +122,7 @@ if ! [[ $CUR =~ ^[0-9]{1,18}$ ]]; then
 fi
 
 LAUNCH_SAID=0
+K=0   # the slot of the poll that runs next is K*S after T0
 while :; do
   if read_page "$CUR"; then
     ours=$(jq -c --argjson c "$CUR" '[.[] | select(.repo == "harness/build-queue" and (.id | type) == "number" and .id > $c) | .id]' <<<"$WAKES")
@@ -149,7 +151,11 @@ while :; do
       fi
     fi
   fi
-  [ $(( $(elapsed) + S )) -le "$WINDOW" ] || break
-  sleep "$S"
+  K=$((K + 1))
+  now=$(date +%s)
+  # A read that ran past a slot skips it; it never makes a burst of polls.
+  while [ $((T0 + K * S)) -lt "$now" ]; do K=$((K + 1)); done
+  [ $((K * S)) -le "$WINDOW" ] || break
+  w=$((T0 + K * S - now)); [ "$w" -gt 0 ] && sleep "$w"
 done
 exit 0

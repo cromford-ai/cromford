@@ -148,13 +148,13 @@ done
 [ "$N" -ge 1 ] || { echo "stage-rules-ab: --n must be 1 or more" >&2; exit 2; }
 MAX_MICRO=$(awk -v u="$MAX_USD" 'BEGIN { printf "%d", u * 1000000 + 0.5 }')
 
-PROJECT=cromford
 # The harness repo slug: bin/lib/deployment.sh (HARNESS_REPO), never a literal.
 # shellcheck source=bin/lib/deployment.sh
 . "$(dirname "$0")/lib/deployment.sh" || { echo "stage-rules-ab: bin/lib/deployment.sh is missing" >&2; exit 1; }
 SLUG=$HARNESS_REPO
-LABEL_FULL=cromford-ab-full
-LABEL_STAGE=cromford-ab-stage
+PROJECT=${HARNESS_REPO#*/}
+LABEL_FULL="$PROJECT-ab-full"
+LABEL_STAGE="$PROJECT-ab-stage"
 REPO="${REPOS_ROOT:-/root/repos}/$PROJECT"
 STATE="$HARNESS/state/stage-rules-ab"
 LOG="$HARNESS/logs/stage-rules-ab.log"
@@ -551,7 +551,7 @@ REPORT="$STATE/report.md"
   echo "Cost: full \$$(sab_usd "${USD[full]:-0}"), stage \$$(sab_usd "${USD[stage]:-0}"), cap \$$MAX_USD."
   [ "$BUDGET_STOP" = 1 ] && echo "Budget: the replay stopped at the cap."
   [ "$MISMATCH" = 1 ] && echo "Arm mismatch: one or more calls did not get the rules of their arm."
-  echo "Nothing changes on its own: rules.stage_render.cromford.enabled stays as it is. A person turns it on."
+  echo "Nothing changes on its own: rules.stage_render.$PROJECT.enabled stays as it is. A person turns it on."
   echo
   echo "| case | full verdict | stage verdict | agree | full BLOCK | stage BLOCK | plan SIZE full/stage | plan KIND full/stage |"
   echo "|---|---|---|---|---|---|---|---|"

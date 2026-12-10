@@ -57,7 +57,8 @@ JC="$H/bin/jobs-client.sh"
 LA="$H/bin/lane-alert.sh"
 alert() { [ -x "$LA" ] && "$LA" "$@" >/dev/null 2>&1 || true; }
 HOST=$(hostname 2>/dev/null || echo unknown)
-TOKMSG="the hub's CLOUDFLARE_API_TOKEN needs D1 edit on harness-console-db"
+CONSOLE_D1_NAME=harness-console-db   # the D1 database name (not the Pages binding CONSOLE_DB)
+TOKMSG="the hub's CLOUDFLARE_API_TOKEN needs D1 edit on $CONSOLE_D1_NAME"
 
 # ── read and check every statement before any POST ───────────────────────────
 STMTS=(); SRCS=()
@@ -81,7 +82,7 @@ for f in "${FILES[@]}"; do
 done
 if [ "$REFUSED" -gt 0 ]; then
   [ "$DRY" = 1 ] || alert --severity warn --id console-db-schema fleet-propagate \
-    "[$HOST] console-db-schema: $REFUSED statement(s) in console-ui/schema.d are not CREATE INDEX IF NOT EXISTS - nothing applied to harness-console-db (see logs/console-pages-deploy.log)"
+    "[$HOST] console-db-schema: $REFUSED statement(s) in console-ui/schema.d are not CREATE INDEX IF NOT EXISTS - nothing applied to $CONSOLE_D1_NAME (see logs/console-pages-deploy.log)"
   exit 2
 fi
 N=${#STMTS[@]}
@@ -113,7 +114,7 @@ fail_all() { # fail_all <why> — every index not applied, one alert, exit 0.
   local s names=""
   for s in "${STMTS[@]}"; do names="${names:+$names, }$(idx_name "$s")"; done
   alert --severity warn --id console-db-schema fleet-propagate \
-    "[$HOST] console-db-schema: $N index statement(s) not applied to harness-console-db ($1): $names - $TOKMSG"
+    "[$HOST] console-db-schema: $N index statement(s) not applied to $CONSOLE_D1_NAME ($1): $names - $TOKMSG"
   echo "console-db-schema: nothing applied ($1): $names"
   exit 0
 }
@@ -149,10 +150,10 @@ for s in "${STMTS[@]}"; do
 done
 if [ -n "$BAD" ]; then
   alert --severity warn --id console-db-schema fleet-propagate \
-    "[$HOST] console-db-schema: $((N - OK)) of $N index statement(s) not applied to harness-console-db: $BAD - $TOKMSG"
+    "[$HOST] console-db-schema: $((N - OK)) of $N index statement(s) not applied to $CONSOLE_D1_NAME: $BAD - $TOKMSG"
   echo "console-db-schema: $((N - OK)) of $N not applied: $BAD"
   exit 0
 fi
-alert --resolve --id console-db-schema fleet-propagate "applied $N index statements to harness-console-db"
-echo "console-db-schema: applied $N index statements to harness-console-db"
+alert --resolve --id console-db-schema fleet-propagate "applied $N index statements to $CONSOLE_D1_NAME"
+echo "console-db-schema: applied $N index statements to $CONSOLE_D1_NAME"
 exit 0
