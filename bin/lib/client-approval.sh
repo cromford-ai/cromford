@@ -29,13 +29,23 @@
 #   close_attempts, close_last_http, close_reason: merged|closed|gone,
 #   closed_at (epoch). Writers: bin/client-approval-request.sh (hub) and
 #   bin/client-approval-close.sh (close, hub).
+#   Additive fields (BH-9900 slice C1, still v1), the take of the approval:
+#   take: pending|approved|hold|mismatch|off|not-configured|absent-route|
+#   failed|cap-spent, take_at (epoch), take_attempts, take_last_http,
+#   approver, approval_url, verdict_id, published: 1|0|no-standing,
+#   publish_alerted, hold_reason, hold_comment: pending|posted|cap-spent,
+#   hold_comment_attempts. Writer: bin/client-approval-take.sh. Readers:
+#   ca_take_due (the bh-9900 conductor fragment and the take script).
+#   ca_mark_settled and ca_close_candidates read none of them.
 # THE HUB ROW (format client-approval-ledger v1, BH-9901). One `ledgers` row per
 #   PR through job_ledger_put (PUT /api/ledger): kind client-approval, key
 #   <owner/name lowercased>#<pr>, status waiting|closed, detail JSON
 #   {v:1, project, head, ticket_id, ticket_url, request_id, requested_at,
 #    closed_at, close_reason}. One writer: ca_hub_put. Readers:
 #   console-ui/src/lib/client-approval.js and mcp/tools/merge-queue.mjs, which
-#   show "waiting for client approval" for status waiting only.
+#   show "waiting for client approval" for status waiting only. BH-9900 adds
+#   status approved (bin/client-approval-take.sh), so the tag hides once the
+#   worker confirmed the approval.
 
 _ca_root() { printf '%s' "${HARNESS:-${MC_H:-${H:-}}}"; }
 
@@ -89,6 +99,8 @@ CA_SUMMARY_MAX_CHARS_DEFAULT=500  # row client_approval_board.summary_max_chars
 CA_APPROVER_NAME_MAX_DEFAULT=80   # row client_approval_board.approver_name_max
 CA_APPROVERS_MAX_DEFAULT=10       # row client_approval_board.approvers_max
 CA_CLOSE_MAX_PER_TICK_DEFAULT=10  # row client_approval_board.close_max_per_tick
+CA_POLL_S_DEFAULT=60          # row client_approval_board.poll_s (BH-9900)
+CA_HOLD_REASON_MAX_DEFAULT=500    # row client_approval_board.hold_reason_max_chars (BH-9900)
 
 # ca_mark_file <project> <pr> <head> — the marker path for that head. rc 1 and
 #   no output when the harness root is empty: never a path under `/`.
@@ -311,7 +323,7 @@ ca_hub_detail() {
      requested_at: (.checked_at | iso), closed_at: (.closed_at | iso), close_reason: (.close_reason // null)}' 2>/dev/null
 }
 
-# ca_hub_put <project> <owner/repo> <pr> <waiting|closed> <marker-json> — the
+# ca_hub_put <project> <owner/repo> <pr> <waiting|approved|closed> <marker-json> — the
 #   hub ledger row (kind client-approval, key <owner/name lowercased>#<pr>).
 #   rc 0 written, 1 failed (an outage, a bad argument), 3 no jobs client
 #   (job_ledger_put is not defined: the caller records nothing).
@@ -319,7 +331,7 @@ ca_hub_put() {
   local key detail
   command -v job_ledger_put >/dev/null 2>&1 || return 3
   [[ "${2:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ "${3:-}" =~ ^[0-9]+$ ]] || return 1
-  case "${4:-}" in waiting|closed) ;; *) return 1 ;; esac
+  case "${4:-}" in waiting|approved|closed) ;; *) return 1 ;; esac
   key="$(printf '%s' "$2" | tr 'A-Z' 'a-z')#$3"
   detail=$(ca_hub_detail "$1" "${5:-}") || return 1
   [ -n "$detail" ] || return 1
@@ -340,4 +352,40 @@ ca_close_candidates() {
                   and (.pr | type) == "number")
            | .pr' "$f" 2>/dev/null
   done | sort -un
+}
+
+# ca_take_due <marker-json> <poll_s> <absent_recheck_s> — BH-9900: rc 0 when a
+#   take of the client's answer is due for this head. Not due (rc 1): no
+#   request on the board yet (status not done|sent), a terminal take
+#   (approved with published=1, hold with the comment posted or cap-spent,
+#   cap-spent, off), or the last take is younger than <poll_s> seconds
+#   (<absent_recheck_s> after the worker had no route).
+ca_take_due() {
+  local m="${1:-}" poll="${2:-$CA_POLL_S_DEFAULT}" absent="${3:-$CA_ABSENT_RECHECK_S_DEFAULT}" s tk pub hc at win now
+  [ -n "$m" ] || return 1
+  s=$(printf '%s' "$m" | jq -r '.status // ""' 2>/dev/null) || return 1
+  case "$s" in done|sent) ;; *) return 1 ;; esac
+  tk=$(printf '%s' "$m" | jq -r '.take // ""'); pub=$(printf '%s' "$m" | jq -r '.published // "" | tostring')
+  hc=$(printf '%s' "$m" | jq -r '.hold_comment // ""')
+  case "$tk" in
+    approved) [ "$pub" = 1 ] && return 1 ;;
+    hold) case "$hc" in posted|cap-spent) return 1 ;; esac ;;
+    cap-spent|off) return 1 ;;
+  esac
+  at=$(printf '%s' "$m" | jq -r '.take_at // 0 | floor? // 0' 2>/dev/null)
+  case "$at" in ''|*[!0-9]*) at=0 ;; esac
+  win="$poll"; [ "$tk" = absent-route ] && win="$absent"
+  now=$(date -u +%s)
+  [ $(( now - at )) -ge "$win" ]
+}
+
+# ca_hold_comment_body <prUrl> <pr> <approver|""> <reason|""> — BH-9900: the
+#   fixed client-safe ticket comment for a hold, HTML, every inserted value
+#   escaped. No model writes it.
+ca_hold_comment_body() {
+  jq -nr --arg url "$1" --arg pr "$2" --arg who "$3" --arg reason "$4" '
+    "<p>" + (if $who == "" then "Someone on your team" else ($who | @html) end)
+    + " put <a href=\"\($url | @html)\">pull request #\($pr | @html)</a> on hold.</p>"
+    + (if $reason == "" then "<p>No reason was given.</p>" else "<p>The reason given: \($reason | @html)</p>" end)
+    + "<p>We will not merge this version. When we change it, we will ask for approval again on this ticket.</p>"'
 }

@@ -199,11 +199,15 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
   // TEST-CHANGE (BH-10421): the in-app board receiver `* /webhooks/board` (open
   // family board-webhooks, its own HMAC) sits after the suite-ledger rows and
   // before the hosted-board rows (fragment-name order). Every earlier assertion stays.
+  // TEST-CHANGE (BH-11459): the suite-ledger family gains the two load-map
+  // routes (PUT /api/suite-results/loads, POST /api/suite-results/loads/hits),
+  // each checking credentialClass() itself. Every earlier assertion stays.
   const HB = '^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})';
   assert.deepEqual(OPEN_ROUTES.map(sigOf), ['* /webhooks/github', '* /webhooks/jira', '* /webhooks/linear',
     'POST /api/ci/suite-durations', 'GET /api/ci/suite-durations',
     'GET /api/ci/test-tiers', 'PUT /api/ci/test-tiers',
     'POST /api/suite-results/lookup', 'PUT /api/suite-results', 'PUT /api/suite-results/runs',
+    'PUT /api/suite-results/loads', 'POST /api/suite-results/loads/hits',
     '* /webhooks/board',
     `GET re:/${HB}\\/health$/`, `GET re:/${HB}\\/boards$/`,
     `GET re:/${HB}\\/boards\\/([^/]+)\\/tickets$/`, `POST re:/${HB}\\/boards\\/([^/]+)\\/tickets$/`,

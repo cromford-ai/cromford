@@ -206,8 +206,9 @@ only the ciphertext, and the hub reads it once (the read deletes it). See
 `bin/load-project.sh` is the operator's CLI for the same work. It and the
 runner call the same station functions from `bin/lib/onboard-stations.sh`, so
 a CLI run and a lane run of one project give the same rows. The CLI stays the
-operator path for a project the form cannot express (a dedicated box, a
-readiness gate). The lane writes no file of its own: all run state is in D1.
+operator path for a project the form cannot express (a box you already
+have, a readiness gate). The form files a dedicated box or the Fly pool
+itself (BH-8266). The lane writes no file of its own: all run state is in D1.
 
 ## Retention
 
@@ -250,5 +251,27 @@ Open it from the READY link in the Project page header.
   shows `fleet default` and Tracker shows `not checked`: neither has a stored
   source yet. The AI account card shows the `account.<project>` pin, or
   `fleet pool`.
-- Eight card buttons open `/config`. The AI account card opens the AI account
-  sheet; a written pin reads the screen again.
+- Six card buttons open `/config`. The AI account card opens the AI account
+  sheet; a written pin reads the screen again. The Fly builder pool card and
+  the box card open the box sheet (`console-ui/src/ui/BoxSheet.js`, BH-8266).
+  The sheet reads the Fly settings when it opens, so the mount stays one read.
+  It files a box-only run (below) and goes to the setup line of that run.
+
+## Box choices and the box-only run (BH-8266)
+
+- Onboard step 1 Advanced offers Shared, Dedicated and Fly pool. Dedicated and
+  Fly pool are disabled until the settings row `fly.token_present` is `1`.
+  Dedicated adds a Tailscale checkbox (on) and an optional per-project
+  Tailscale auth key. The key leaves the page only as an envelope with scope
+  `fleet:tailscale:<project>`, sent before the run POST. Tailscale off, or an
+  empty `onboard.box_image` row, disables Start with the reason.
+- The run inputs carry `box` (`shared`, `dedicated` or `fly`) and, on
+  `dedicated`, `tailscale` (`on` or `off`). `_obr_box_inputs` maps them for the
+  box station.
+- A box-only run has the input `stations: "box"`. It needs no `tracker`, its
+  `box` must be `dedicated` or `fly`, and it has one step: `box`. The Project
+  Ready box sheet and the fleet Machines page "PROVISION A BOX" file it. A
+  second box-only run for a project with a queued or running run answers 409
+  `run_in_flight`, before any row is written.
+- The `done` beat of a run's last step (the highest `ord`) sets the run
+  `done`. For a full run that step is `ready`, so nothing changes for it.

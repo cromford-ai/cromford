@@ -72,7 +72,11 @@
 #         the PR touches a protected path (empty otherwise), and
 #         LA_PROTECTED_PATHS names up to five of them (`, +N more`).
 #   rc 1  mode client only: the PR touches a protected path and needs a
-#         --source human verdict (THE CLIENT MODE); callers hold. Also, in
+#         --source human verdict (THE CLIENT MODE); callers hold. BH-9900: a
+#         client-approval MERGE row on the exact head (the jobs worker wrote
+#         it after its own board read) clears it too: rc 0 for source lead,
+#         and for source conductor while a lead or human MERGE stands on the
+#         head (bin/lib/client-approval-verdict.sh). Also, in
 #         every mode and every repo, a contract step that drops a table or a
 #         column or merges tables (BH-9929, bin/lib/contract-change-authority.sh).
 #   rc 2  could not decide; LA_REASON says what was unreadable. Callers publish
@@ -315,7 +319,7 @@ _la_files() {
 }
 
 la_decide() {
-  local slug="${1:-}" pr="${2:-}" head="${3:-}" source="${4:-}" globs files line g hit="" n=0 live f grc
+  local slug="${1:-}" pr="${2:-}" head="${3:-}" source="${4:-}" globs files line g hit="" n=0 live f grc sword=""
   LA_REASON=""; LA_PROTECTED_HIT=""; LA_PROTECTED_PATHS=""
   case "$source" in human) LA_REASON="a human verdict"; return 0 ;; lead|conductor) ;; *) LA_REASON="unknown source '$source'"; return 2 ;; esac
   head=$(printf '%s' "$head" | tr 'A-F' 'a-f')
@@ -338,6 +342,7 @@ la_decide() {
   globs="$LA_GLOBS"
   if [ "$source" = conductor ] && command -v vd_standing >/dev/null 2>&1; then
     line=$(vd_standing "$slug" "$pr" "$head" 2>/dev/null) || line=""
+    sword=$(printf '%s' "$line" | cut -f1)
     if [ "$(printf '%s' "$line" | cut -f2)" = human ]; then
       case "$(printf '%s' "$line" | cut -f1)" in
         MERGE|MERGE-WITH-NOTES) LA_REASON="a human verdict stands on ${head:0:12}"; return 0 ;;
@@ -379,6 +384,17 @@ EOF
     [ "$n" -gt 5 ] && hit="$hit, +$((n - 5)) more"
     LA_PROTECTED_HIT=1; LA_PROTECTED_PATHS="$hit"
     if [ "$LA_MODE" = client ]; then
+      # >>> client-approval hook (BH-9900): a client-approval MERGE row on THIS
+      # head, which the jobs worker wrote only after its own board read,
+      # clears the hold like a human MERGE. For the conductor a lead or human
+      # MERGE must stand too, so a BLOCK on the head still stops the merge.
+      # The logic: bin/lib/client-approval-verdict.sh (ca_la_cleared).
+      command -v ca_la_cleared >/dev/null 2>&1 || { f="${BASH_SOURCE[0]%/*}/client-approval-verdict.sh"; [ ! -r "$f" ] || . "$f"; }
+      if command -v ca_la_cleared >/dev/null 2>&1 && ca_la_cleared "$slug" "$pr" "$head" "$source" "${sword:--}"; then
+        LA_REASON="the client approved ${head:0:12} on the board (${CA_LA_APPROVER:-no name}); touches member-facing paths: $hit"
+        return 0
+      fi
+      # <<< client-approval hook (BH-9900)
       LA_REASON="touches member-facing paths: $hit; withheld until the client decision maker approves (lead_authority_mode=client)"
       return 1
     fi

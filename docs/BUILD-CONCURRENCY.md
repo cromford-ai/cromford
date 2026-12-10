@@ -1539,3 +1539,86 @@ for a reason nobody can see.
 six files in the evidence above — 14 of the last 100 merged PRs touch it. So
 BH-475's doc edit is an *appended section* and changes not one existing line,
 which is exactly the move the `HOT-FILES:` report exists to prompt.
+
+## Stacked overlap builds (BH-9559)
+
+**The problem.** A build whose plan overlaps another key's work stood down with
+`After: <KEY>` (`# >>> plan overlap` in `bin/lib/rb/gates.sh`). It then stayed
+idle for the blocker's whole review and merge. When the blocker already has an
+OPEN PR in the same repo, its work exists on that branch. So the build can stack
+on it, the same way a `Blocked-by` child does (`# >>> stacked child builds`).
+Delivered by BH-9723 (Part B of BH-9582).
+
+**The row.** One `build_stacks` row per (repo, key) in the jobs DB
+(`worker/jobs/schema.d/*-bh-9723-build-stacks.sql`, routes in
+`worker/jobs/src/routes/build-stacks.js`, jobs-client verbs
+`build-stacks-put`, `build-stacks-get` and `build-stacks-held-due`). Status is
+a validated text column:
+
+| status | meaning |
+|---|---|
+| `stacked` | `bs_try` found an open same-repo PR of the blocker and the depth is below `build_stack.max_depth` |
+| `held` | it could not stack; today's `After:` hold continues |
+| `retargeted` | the blocker merged; the child PR now targets the base |
+| `replanned` | the blocker closed unmerged (child PR closed, ticket builds fresh on main), or a held row reached the adopt gate |
+
+The retention fragment `worker/jobs/src/routes/retention.d/bh-9723-build-stacks.js`
+deletes `retargeted` and `replanned` rows older than `build_stacks.retention_days`
+(seed 30). Indexes: `uq_build_stacks_key(repo,key)`,
+`idx_build_stacks_blocker(repo,blocker_pr,status)`,
+`idx_build_stacks_hold(status,recheck_at)` and
+`idx_build_stacks_done(status,updated_at)`.
+
+**The flow.**
+1. At the plan-overlap defer (`PO_RC=1`), `bs_try` (`bin/lib/build-stack.sh`)
+   reads the blocker's open PR. On rc 0 it writes a `stacked` row and the build
+   ends `BUILD_DEFERRED restack on <branch> (PR #<n> of <blocker>)`.
+2. On the re-offer, `bin/lib/rb/gates.d/build-stack-adopt.sh` reads the row
+   into `STACK_BASE` / `STACK_PARENT_PR` / `STACK_PARENT_N`. The EXISTING
+   `stacked child builds` arm makes the base switch. There is no second
+   base-switch path. A launcher-passed `STACK_BASE` wins, and a hotfix never
+   stacks.
+3. `bin/lib/rb/pr.sh` adds `Stacked-on: #<n>` to the PR body.
+4. The wake class `stack` (`bin/lib/wake-class-stack.sh`, hub only, on by
+   default) reads `pull_request.closed` events. Blocker merged (or a landed
+   merge-train member): it retargets each child PR to the base through
+   `mc_retarget_base`. A refused retarget keeps the row `stacked` and writes
+   1 ALERTS line. Blocker closed unmerged: it closes each child PR through
+   `mc_close_for_rebuild` (a ticket on HOLD keeps its PR), and the row moves to
+   `replanned`.
+
+**When it cannot stack.** No open PR, a head in another repo, an unusable head
+ref, or the depth cap: `bs_try` writes a `held` row and returns rc 1. The
+build defers exactly as before. `hold_deadline_at` is the FIRST hold plus
+`STACK_WAIT_CAP_H` (`sw_cap`). The deadline is per KEY: a re-defer on a
+different blocker keeps it. `recheck_at` follows the BH-9283 ladder
+(`_dfs_gap`, `POOL_WAIT_RECHECK_MIN`). `bin/plan-after.sh` re-checks a due held
+row with `bs_recheck`. If it can stack now, the hold is released
+(`choice=stacked` in the hotspot log). Past the deadline, the BH-9283 cap
+decides.
+
+**A stacked build is never restacked.** If `STACK_ON` is set, or the key's own
+row is already `stacked`, `bs_try` takes the held arm. So an A/B alternation
+of blockers cannot loop PLAN sessions: the per-key deadline and the ladder bound
+it (lead review lr-9738, `[BLOCK money]`).
+
+**rc 2 is always "defer as before, write nothing".** An off switch, an
+unreadable read (never taken as "no PR"), `scheduler.mode=enforce` admission,
+or a row that could not be written. The build then defers through today's
+`After:` path unchanged.
+
+**Switches and knobs.** Kill: `STACKED_BUILDS=0`, the lane switch
+`stacked-builds-off` (its settings row, else `flags/stacked-builds-off`), or
+the settings row `build_stack.enabled=0` (seed 1). Knobs (settings rows):
+`build_stack.max_depth` (2), `build_stack.recheck_per_drain` (5),
+`build_stacks.list_max` (200; the child-PR page size is clamped to 100, and a
+full page counts as truncated, so rows stay `stacked`). The hold reuses
+`STACK_WAIT_CAP_H` and `POOL_WAIT_RECHECK_MIN`.
+
+**Known gap: the Fly pool.** `bin/lib/defer-after-stop.sh` `dfs_stop_check`
+does not read `build_stacks`. On a pool project the BH-8880 stop holds the
+queue row, so `bin/plan-after.sh` does not run. There, a `held` row becomes
+`stacked` only through the wake class sweep (at most
+`build_stack.recheck_per_drain` due rows, on a drain that holds a `pr` row), or
+when the hold is released. A `bs_recheck` call in `dfs_stop_check` would close
+the gap. It is out of scope for BH-9723.

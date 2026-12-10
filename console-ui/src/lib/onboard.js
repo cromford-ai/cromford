@@ -81,12 +81,22 @@ const trackerLabel = (id) => (TRACKERS.find((t) => t.id === id) || {}).label;
 
 const ENVELOPE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+// The box choices of step 1 Advanced (BH-8266). The worker admits these three
+// (worker/jobs/src/routes/onboarding.js FIELDS); any other value is shared.
+const BOX_IDS = ['shared', 'dedicated', 'fly'];
+export const boxOf = (state) => (BOX_IDS.includes(state && state.box) ? state.box : 'shared');
+const BOX_LABELS = { shared: 'Shared', dedicated: 'Dedicated', fly: 'Fly pool' };
+
 // The body of POST /api/onboarding/runs. Empty optional fields are dropped.
 // ai_envelope (BH-7968) is the envelope id of the project's own AI account,
 // added from the Step 2 "AI account" line; bin/onboard-run.sh consumes it.
+// box (BH-8266) is the step 1 pick; tailscale goes only with a dedicated box
+// (state.tailscale false is 'off', anything else 'on': the ticket's default).
 export function runInputs(state) {
   const p = parseSlug(state.slug);
-  const out = { repo: p ? p.slug : '', project: state.project, tracker: state.tracker, box: 'shared' };
+  const box = boxOf(state);
+  const out = { repo: p ? p.slug : '', project: state.project, tracker: state.tracker, box };
+  if (box === 'dedicated') out.tailscale = state.tailscale === false ? 'off' : 'on';
   for (const k of ['prefix', 'base', 'prod']) {
     const v = typeof state[k] === 'string' ? state[k].trim() : '';
     if (v) out[k] = v;
@@ -112,8 +122,11 @@ export const aiChoiceFor = (choice, project) => (choice && choice.project === pr
 
 export const canContinue = (state) => state.segment === 'existing' && parseSlug(state.slug) !== null;
 
+// A dedicated box with Tailscale off needs a box the user already has, and
+// this form cannot name one (BH-8266), so Start is refused.
 export const canStart = (state) => Boolean(state.tracker) && projectOk(state.project)
-  && prefixOk(state.prefix) && parseSlug(state.slug) !== null && !state.inFlight;
+  && prefixOk(state.prefix) && parseSlug(state.slug) !== null && !state.inFlight
+  && !(boxOf(state) === 'dedicated' && state.tailscale === false);
 
 export const LAST_REVIEW_LINE = 'Nothing is built until a ticket is labeled.';
 
@@ -123,7 +136,7 @@ export function reviewLines(state) {
     { label: 'Repo', value: p ? p.slug : 'not set' },
     { label: 'Project', value: `${state.project || 'not set'} · prefix ${state.prefix || 'not set'}` },
     { label: 'Tracker', value: trackerLabel(state.tracker) || 'not picked' },
-    { label: 'Box', value: 'Shared' },
+    { label: 'Box', value: boxOf(state) === 'dedicated' ? `Dedicated · Tailscale ${state.tailscale === false ? 'off' : 'on'}` : BOX_LABELS[boxOf(state)] },
     { label: 'AI account', value: state.aiAccount || 'fleet pool', change: true },
     { label: null, value: LAST_REVIEW_LINE }
   ];
@@ -144,13 +157,15 @@ export function startError(err) {
 // state: a retry of the same inputs sends the same key, so the worker answers
 // the first run. While a call is in flight, start returns that call's promise
 // and sends nothing. navigate runs only on an answer that carries an id. An
-// AuthError is rethrown for the app shell.
-export function makeStarter({ run, navigate, uuid }) {
+// AuthError is rethrown for the app shell. inputsOf (BH-8266, default
+// runInputs) builds the run body from the state, so a box-only form can reuse
+// the same key and flight rules.
+export function makeStarter({ run, navigate, uuid, inputsOf = runInputs }) {
   const keys = new Map();
   let flight = null;
   return function start(state) {
     if (flight) return flight;
-    const inputs = runInputs(state);
+    const inputs = inputsOf(state);
     const form = JSON.stringify(inputs);
     if (!keys.has(form)) keys.set(form, uuid());
     const key = keys.get(form);

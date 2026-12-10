@@ -1,6 +1,6 @@
 // suite-results routes — the suite ledger (BH-5354.0 / BH-5366).
 //
-// Three routes, all in OPEN_ROUTES: CI holds no HARNESS_SECRET, so each one
+// Three routes here, and the two of ./suite-loads.js (BH-11459), all in OPEN_ROUTES: CI holds no HARNESS_SECRET, so each one
 // runs before the bearer check and makes its own with credentialClass() — the
 // bearer is a builder, the x-suite-ledger-token is ci, anything else is a 401.
 // The class a row carries is the credential's, never the body's.
@@ -36,6 +36,7 @@ import {
 } from "../lib/suite-results.js";
 import { readTrustKnob } from "../lib/suite-trust.js";
 import { intSetting } from "./retention.js";
+import { routes as loadsRoutes } from "./suite-loads.js";
 
 const PRUNE_AFTER_S = 30 * 86400;
 const PRUNE_CAP = 500;
@@ -239,4 +240,6 @@ export const routes = [
       });
     },
   ],
+  // BH-11459: the recorded load map, a PUT and a read on the same ledger row.
+  ...loadsRoutes,
 ];

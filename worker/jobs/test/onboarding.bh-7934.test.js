@@ -175,7 +175,7 @@ test('O9 each bad field -> 400 naming the field, nothing written', async (t) => 
     ['repo', { repo: 'no-slash' }], ['repo', { repo: undefined }],
     ['project', { project: 'Bad Name' }], ['project', { project: 7 }],
     ['tracker', { tracker: 'linear' }], ['tracker', { tracker: 'GitHub-Issues' }], ['tracker', { tracker: 'github_issues' }],
-    ['box', { box: 'dedicated' }],
+    ['box', { box: 'pool' }], ['box', { box: 'Dedicated' }],
     ['prefix', { prefix: 'ab' }],
     ['base', { base: 'a/../b' }],
     ['prod', { prod: 'http://x.example' }], ['prod', { prod: 'ftp://x.example' }], ['prod', { prod: 'https://' }],

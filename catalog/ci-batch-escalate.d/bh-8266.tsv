@@ -1,0 +1,2 @@
+# BH-8266: the box-only run worker test pins the fixture the shell suite feeds to _obr_box_inputs.
+tests/fixtures/onboarding-box-run.bh-8266.json	worker	worker/jobs/test/onboarding-box-run.bh-8266.test.js reads the box-only run fixture that tests/fly-choices-console.bh-8266-test.sh feeds to _obr_box_inputs (BH-8266)

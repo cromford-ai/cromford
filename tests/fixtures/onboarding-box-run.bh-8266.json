@@ -1,0 +1,10 @@
+{
+  "inputs": {
+    "box": "dedicated",
+    "project": "acme-os",
+    "repo": "example-org/acme-os",
+    "stations": "box",
+    "tailscale": "off"
+  },
+  "steps": ["box"]
+}

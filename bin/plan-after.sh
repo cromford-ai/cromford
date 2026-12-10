@@ -23,7 +23,9 @@
 #           0 = never; stdout is then `EXPIRED <OTHER>`, BH-6292); or a mutual pair released the byte-smaller key; or OTHER
 #           is finished with no open PR (marker removed); or the PR question
 #           was unreadable (marker KEPT, `choice=unjudged`: plan-overlap
-#           re-judges at plan time, which is the behaviour before this file).
+#           re-judges at plan time, which is the behaviour before this file);
+#           or OTHER's PR is open and this key's due `held` build_stacks row
+#           can stack on it now (marker removed, `choice=stacked`, BH-9723).
 #     rc 3  hold. stdout is `AFTER <OTHER> <why>`, why = `in flight`,
 #           `PR #<n> open` or `mutual`.
 #   Every choice except a hold is one PLAN_HOTSPOT line on stderr and in
@@ -256,7 +258,16 @@ if [ -n "$SLUG" ] && command -v open_pr_for_key >/dev/null 2>&1; then
   PR=$(open_pr_for_key "$SLUG" "$OTHER" 2>/dev/null); PR_RC=$?
 fi
 case "$PR_RC" in
-  0) echo "AFTER $OTHER PR ${PR:-#?} open"; exit 3 ;;
+  0) # BH-9723: a due `held` build_stacks row that can stack now releases
+     # the hold; the build then adopts the stack (gates.d/build-stack-adopt.sh).
+     # shellcheck source=bin/lib/build-stack.sh
+     if [ -r "$HERE/lib/build-stack.sh" ] && . "$HERE/lib/build-stack.sh" 2>/dev/null \
+        && bs_recheck "$PROJECT" "$SLUG" "$KEY"; then
+       drop
+       hotspot "choice=stacked after=$OTHER (PR ${PR:-#?} open; build_stacks row stacked)$SRCN"
+       exit 0
+     fi
+     echo "AFTER $OTHER PR ${PR:-#?} open"; exit 3 ;;
   1) drop
      hotspot "choice=released after=$OTHER (finished, no open PR)$SRCN"
      exit 0 ;;

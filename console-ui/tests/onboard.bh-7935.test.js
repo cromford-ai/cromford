@@ -373,7 +373,10 @@ test('M1 slug -> detect facts -> Continue -> GitHub Issues -> a double Start set
   assert.equal(byId(root, 'onboard-base').attrs.value, 'main');
   const boxes = all(root).filter((n) => n.attrs && n.attrs.name === 'onboard-box');
   assert.deepEqual(boxes.map((n) => [n.attrs.value, isDisabled(n)]), [['shared', false], ['dedicated', true], ['fly', true]]);
-  assert.match(cls(root, 'onboard-adv')[0].textContent, /wave 6/);
+  // BH-8266: the 'wave 6' tags are gone. This fixture has no Fly token row, so
+  // Dedicated and Fly pool stay disabled and the Fly gate text shows instead.
+  assert.doesNotMatch(cls(root, 'onboard-adv')[0].textContent, /wave 6/);
+  assert.match(cls(root, 'onboard-adv')[0].textContent, /Add your Fly API token first/);
 
   fire(btn(root, 'Continue'), 'click');
   await flush();

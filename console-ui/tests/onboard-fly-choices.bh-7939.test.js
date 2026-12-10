@@ -123,7 +123,9 @@ test('M1: the page shows the Fly org field with the stored value and a label', a
 test('M2: the Fly API token row says added only when the row is 1', async () => {
   const none = await mountPage([]);
   assert.match(text(byId(none.el, 'fly-token')), /Fly API token\s*not added/);
-  assert.match(text(none.el), /Adding it here comes with the fleet accounts update\./);
+  // BH-8266 built the add path: the row now has an ADD button, not the "later" line.
+  assert.doesNotMatch(text(none.el), /comes with the fleet accounts update/);
+  assert.ok(buttonIn(byId(none.el, 'fly-token'), 'ADD'), 'the row has ADD');
   mount(null, none.el);
   const zero = await mountPage([row('fly.token_present', '0')]);
   assert.match(text(byId(zero.el, 'fly-token')), /not added/);
@@ -190,7 +192,7 @@ test('M5: an invalid org sends nothing; a failed PUT shows the error and keeps t
   assert.equal(valueOf(byId(fail.el, 'fly-org')), 'good-org');
 });
 
-test('M6: Provision a box is disabled; with no token it shows the gate text and link', async () => {
+test('M6: with no token Provision a box is disabled with the gate text and link; with the token it is enabled (BH-8266)', async () => {
   const none = await mountPage([]);
   const btn = provision(none.el);
   assert.ok(btn, 'the Provision a box button is in the page');
@@ -205,8 +207,8 @@ test('M6: Provision a box is disabled; with no token it shows the gate text and 
 
   const one = await mountPage([row('fly.token_present', '1')]);
   const b2 = provision(one.el);
-  assert.equal(isDisabled(b2), true);
-  assert.match(text(byId(one.el, b2.attrs['aria-describedby'])), /Not built yet/);
+  assert.equal(isDisabled(b2), false, 'BH-8266 built Provision: enabled with the token');
+  assert.doesNotMatch(text(one.el), /Not built yet/);
   assert.doesNotMatch(text(one.el), /Add your Fly API token first/);
 });
 

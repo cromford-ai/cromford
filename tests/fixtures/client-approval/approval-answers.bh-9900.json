@@ -1,0 +1,115 @@
+{
+  "_contract": "BH-9900 / TK-805: GET {board}/approvals?prNumber=<n>&headSha=<40hex>, Authorization: Bearer <token>. 200 {decision, approverName, decidedAt, approvalUrl, prNumber, headSha, project?, reason?}; 404 = no decision yet. decision is exactly approved or hold. Read by worker/jobs/test/client-approvals.bh-9900.test.js for repo example-org/project-3, pr 12, head below.",
+  "repo": "example-org/project-3",
+  "pr": 12,
+  "head": "abcdef0123456789abcdef0123456789abcdef01",
+  "approved": {
+    "decision": "approved",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/1",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01",
+    "project": "project-3"
+  },
+  "approved_loose": {
+    "decision": "approved",
+    "approverName": "  Dana  ",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/2",
+    "prNumber": "12",
+    "headSha": "ABCDEF0123456789ABCDEF0123456789ABCDEF01",
+    "repo": "example-org/project-3"
+  },
+  "approved_http_url": {
+    "decision": "approved",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "http://board.example/approvals/3",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01"
+  },
+  "approved_no_name": {
+    "decision": "approved",
+    "approverName": "   ",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/4",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01"
+  },
+  "hold": {
+    "decision": "hold",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:05:00Z",
+    "approvalUrl": "https://board.example/approvals/5",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01",
+    "project": "project-3",
+    "reason": "  Wait for the <b>board</b> meeting  "
+  },
+  "hold_note": {
+    "decision": "hold",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:05:00Z",
+    "approvalUrl": null,
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01",
+    "note": "Copy is wrong"
+  },
+  "mismatch_head": {
+    "decision": "approved",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/1",
+    "prNumber": 12,
+    "headSha": "abcdef0123459999999999999999999999999999",
+    "project": "project-3"
+  },
+  "mismatch_pr": {
+    "decision": "approved",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/1",
+    "prNumber": 13,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01",
+    "project": "project-3"
+  },
+  "mismatch_project": {
+    "decision": "approved",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/1",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01",
+    "project": "project-2"
+  },
+  "mismatch_no_head": {
+    "decision": "approved",
+    "approverName": "Dana",
+    "decidedAt": "2026-11-28T10:00:00Z",
+    "approvalUrl": "https://board.example/approvals/1",
+    "prNumber": 12,
+    "project": "project-3"
+  },
+  "error_decision_maybe": {
+    "decision": "maybe",
+    "approverName": "Dana",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01"
+  },
+  "error_decision_case": {
+    "decision": "Approved",
+    "approverName": "Dana",
+    "prNumber": 12,
+    "headSha": "abcdef0123456789abcdef0123456789abcdef01"
+  },
+  "error_empty": {},
+  "error_array": [
+    {
+      "decision": "approved",
+      "approverName": "Dana",
+      "prNumber": 12,
+      "headSha": "abcdef0123456789abcdef0123456789abcdef01"
+    }
+  ]
+}

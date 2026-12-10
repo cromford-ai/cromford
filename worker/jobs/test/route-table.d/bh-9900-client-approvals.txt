@@ -1,0 +1,6 @@
+# CLIENT APPROVALS (BH-9900): the worker asks the product board for the
+# client's approval of one PR head and records a client-approval MERGE row only
+# on a confirmed answer. Read by bin/client-approval-take.sh (POST) and
+# bin/lib/client-approval-verdict.sh ca_la_cleared (GET). Bearer-gated.
+POST /api/client-approvals
+GET /api/client-approvals

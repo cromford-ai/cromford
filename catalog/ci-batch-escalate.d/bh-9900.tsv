@@ -1,0 +1,2 @@
+# The client-approval answer fixture the worker test reads (BH-9900).
+tests/fixtures/client-approval/approval-answers.bh-9900.json	worker	worker/jobs/test/client-approvals.bh-9900.test.js reads tests/fixtures/client-approval/approval-answers.bh-9900.json (BH-9900)

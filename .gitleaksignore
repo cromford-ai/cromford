@@ -36,8 +36,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -71,6 +71,7 @@ tests/claude-cost-stdin-fp.bh-9064-test.sh:generic-api-key:66
 tests/claude-cost-stdin-fp.bh-9064-test.sh:generic-api-key:66
 tests/cli-update-pin.bh-9911-test.sh:generic-api-key:43
 tests/cli-update-pin.bh-9977-test.sh:generic-api-key:40
+tests/client-approval-take.bh-9900-test.sh:generic-api-key:37
 tests/client-questions.bh-9028-test.sh:generic-api-key:37
 tests/closeout-sweep.bh-11584-test.sh:generic-api-key:396
 tests/component-watch.bh-6972-test.sh:generic-api-key:186
@@ -317,6 +318,7 @@ worker/jobs/test/main-red-state.bh-9890.test.js:generic-api-key:14
 worker/jobs/test/migration-numbers.bh-7325.test.js:generic-api-key:26
 worker/jobs/test/mr-red-judge.bh-9532-4.test.js:generic-api-key:44
 worker/jobs/test/onboarding-actions.bh-7934.test.js:generic-api-key:28
+worker/jobs/test/onboarding-box-run.bh-8266.test.js:generic-api-key:26
 worker/jobs/test/onboarding-repo-create.bh-8001.test.js:generic-api-key:24
 worker/jobs/test/onboarding-runner.bh-7934.test.js:generic-api-key:33
 worker/jobs/test/onboarding-tracker-envelope.bh-7968.test.js:generic-api-key:20

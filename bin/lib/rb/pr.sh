@@ -1517,6 +1517,8 @@ command -v pr_pr_section >/dev/null 2>&1 && REPRO_SECTION="$(pr_pr_section "$BUI
 STACK_SECTION=""
 [ -n "${STACK_ON:-}" ] && STACK_SECTION=$(printf '\nSTACKED on `%s` (%s). This PR'"'"'s base is that branch, not `%s`, so the diff below is ONLY this ticket'"'"'s change — the parent'"'"'s work is already in the base. GitHub retargets this PR to `%s` when the parent merges and its branch is deleted; until then the merge conductor holds it as STACKED_WAIT and never merges a PR into a feature branch.\n' \
   "$STACK_ON" "${STACK_PARENT_PR:-the parent PR}" "${BASE_MAIN:-main}" "${BASE_MAIN:-main}")
+# BH-9723: a stack adopted from a build_stacks row names its parent PR number.
+[ -n "${STACK_ON:-}" ] && [ -n "${STACK_PARENT_N:-}" ] && STACK_SECTION=$(printf '%s\nStacked-on: #%s\n' "$STACK_SECTION" "$STACK_PARENT_N")
 # <<< stacked banner
 # >>> hotfix banner
 # The first line of the body names it (#368). Defaulted INSIDE the evidence

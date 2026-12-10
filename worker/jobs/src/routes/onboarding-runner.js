@@ -19,8 +19,9 @@
 //   {station, state, log_excerpt?, error_code?}: one step moves. running from
 //   queued or running; done and failed from running. A done step is never
 //   re-opened (a retry starts at the failed station). failed sets the run
-//   failed and every later queued step skipped; done of `ready` sets the run
-//   done. log_excerpt keeps its LAST onboarding.log_excerpt_max_bytes bytes
+//   failed and every later queued step skipped; done of `ready`, or of the
+//   run's last step (highest ord; BH-8266: a box-only run has one step, box),
+//   sets the run done. log_excerpt keeps its LAST onboarding.log_excerpt_max_bytes bytes
 //   (fallback EXCERPT_MAX_DEF), cut on a UTF-8 character boundary. error_code
 //   only with failed, default station_failed.
 //   Every write is guarded by "the run is running" inside ONE batch, and the
@@ -50,6 +51,8 @@ const FROM = { running: ["queued", "running"], done: ["running"], failed: ["runn
 const COLS = "id, project, repo, state, station, created_at, updated_at, finished_at";
 export const LIST_BY_STATE_SQL = `SELECT ${COLS} FROM onboarding_runs WHERE state = ?1 ORDER BY updated_at LIMIT ?2`;
 export const LIST_BY_PROJECT_SQL = `SELECT ${COLS} FROM onboarding_runs WHERE project = ?1 ORDER BY created_at DESC LIMIT ?2`;
+// The run's last step (idx_onboarding_steps_run_ord): its done closes the run.
+export const LAST_ORD_SQL = "SELECT MAX(ord) AS last FROM onboarding_steps WHERE run_id = ?1";
 const RUNNING = "EXISTS (SELECT 1 FROM onboarding_runs WHERE id = ?1 AND state = 'running')";
 export const RUN_SKIP_SQL =
   `UPDATE onboarding_steps SET state = 'skipped' WHERE run_id = ?1 AND ord > ?2 AND state = 'queued' AND ${RUNNING}`;
@@ -99,9 +102,10 @@ async function stepBeat(env, id, body, t) {
   const hasLog = body.log_excerpt !== undefined && body.log_excerpt !== null;
   if (hasLog && typeof body.log_excerpt !== "string") return bad("log_excerpt");
 
-  const [runs, steps] = await env.DB.batch([
+  const [runs, steps, lastRow] = await env.DB.batch([
     env.DB.prepare("SELECT id, state FROM onboarding_runs WHERE id = ?1").bind(id),
     env.DB.prepare("SELECT state, ord FROM onboarding_steps WHERE run_id = ?1 AND station = ?2").bind(id, station),
+    env.DB.prepare(LAST_ORD_SQL).bind(id),
   ]);
   const refused = notRunning(runs && runs.results && runs.results[0]);
   if (refused) return refused;
@@ -130,7 +134,9 @@ async function stepBeat(env, id, body, t) {
     ).bind(id, station, t, state, excerpt, state === "failed" ? (hasCode ? body.error_code : "station_failed") : null));
   }
   if (state === "failed") stmts.push(env.DB.prepare(RUN_SKIP_SQL).bind(id, s.ord));
-  const runState = state === "failed" ? "failed" : state === "done" && station === "ready" ? "done" : "running";
+  const lr = lastRow && lastRow.results && lastRow.results[0];
+  const isLast = lr && lr.last !== null && Number(lr.last) === Number(s.ord);
+  const runState = state === "failed" ? "failed" : state === "done" && (station === "ready" || isLast) ? "done" : "running";
   stmts.push(env.DB.prepare(
     `UPDATE onboarding_runs SET station = ?2, updated_at = ?3, state = ?4,
        finished_at = CASE WHEN ?4 IN ('failed','done') THEN ?3 ELSE finished_at END

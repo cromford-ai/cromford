@@ -4,8 +4,11 @@
 # migration-lane suites, sourced by tests/migration-lane.bh-8704-test.sh and
 # tests/migration-lane-apply.bh-8704-test.sh. One file was one suite until it
 # ran past the 180 s life of tests/lib/project-lease.bh-6883.mjs (lead BLOCK
-# lr-8720-27bf53f74f3e); each suite now starts its own worker. Not a test: it
-# lives in tests/lib/ so the tests/*.sh sweep never runs it.
+# lr-8720-27bf53f74f3e); each suite now starts its own worker. The suites still
+# ran past 180 s on a slow host (BH-11217), so this fixture starts the worker
+# with PL_FIXTURE_LIFE_S=900 (override: ML_FIXTURE_LIFE_S), and the EXIT trap
+# stops it when the suite ends. Not a test: it lives in tests/lib/ so the
+# tests/*.sh sweep never runs it.
 #
 # Every case runs the REAL entry point bin/migration-lane.sh <project> in a
 # scratch harness tree. Real: git (a local bare repo is `origin`, PR heads are
@@ -45,7 +48,7 @@ export MC_REPOS="$H/repos" HARNESS_ENV_DIR="$H/env" FLEET_CONF="$H/fleet.conf"
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 
 : > "$T/srv.log"; : > "$T/srv.port"
-node "$SRV" "$T/srv.log" > "$T/srv.port" 2> "$T/srv.err" &
+PL_FIXTURE_LIFE_S="${ML_FIXTURE_LIFE_S:-900}" node "$SRV" "$T/srv.log" > "$T/srv.port" 2> "$T/srv.err" &
 SPID=$!
 for _ in $(seq 1 200); do [ -s "$T/srv.port" ] && break; kill -0 "$SPID" 2>/dev/null || break; sleep 0.05; done
 PORT=$(head -1 "$T/srv.port")

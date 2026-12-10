@@ -52,7 +52,10 @@
 .onboard .onboard-adv .onboard-field { margin-bottom: 10px; }
 .onboard .onboard-box { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 8px 12px; margin: 0; min-width: 0; }
 .onboard .onboard-box legend { font-family: var(--font-mono); font-size: var(--fs-2xs); letter-spacing: 2px; color: var(--faint); }
-.onboard .onboard-box__opt { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: var(--fs-sm); color: var(--text); }
+.onboard .onboard-box__opt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; font-size: var(--fs-sm); color: var(--text); }
+.onboard .onboard-box__hint { font-size: var(--fs-xs); color: var(--text-dim); overflow-wrap: anywhere; }
+.onboard .onboard-box__gate { margin: 6px 0 0; font-size: var(--fs-xs); color: var(--text-dim); overflow-wrap: anywhere; }
+.onboard .onboard-ts { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); min-width: 0; }
 
 .onboard .onboard-review {
   display: flex; flex-direction: column; gap: 10px; padding: 14px; min-width: 0;

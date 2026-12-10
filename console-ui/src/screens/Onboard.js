@@ -10,6 +10,9 @@ import {
 } from '../lib/onboard.js';
 import { NewRepoPanel } from './onboard/NewRepoPanel.js';
 import { AiAccountChoiceSheet } from '../ui/AiAccountChoiceSheet.js';
+import { boxChoices, provisionGate, tailscaleScope } from '../lib/fly-settings.js';
+import { loadSheetConfig } from '../lib/ai-accounts.js';
+import { sealSecret } from '../lib/envelope.js';
 
 // /projects/new (BH-7999, BH-7935.2): step 1 picks the repo, step 2 the
 // tracker (its review's "AI account" line opens AiAccountChoiceSheet, BH-7968),
@@ -17,14 +20,15 @@ import { AiAccountChoiceSheet } from '../ui/AiAccountChoiceSheet.js';
 // /api/coord/onboarding/runs) and opens its setup line. The pure rules are in
 // lib/onboard.js; the styles are onboard.css, imported by main.js because the
 // node suites import this file and node cannot load CSS.
+// Step 1 Advanced (BH-8266): the Box choice. Dedicated and Fly pool open only
+// when the hub has the Fly token (`fly.token_present`, read through
+// api.flySettings()). Dedicated adds the Tailscale checkbox (ON by default)
+// and an optional per-project Tailscale auth key. The key leaves the page only
+// sealed, as an envelope with scope fleet:tailscale:<project>, before the run
+// POST; it is cleared from state on every exit.
 // owner BH-7935.2
 
 const TEMPLATES = ['nextjs', 'worker', 'empty'];
-const BOXES = [
-  { id: 'shared', label: 'Shared' },
-  { id: 'dedicated', label: 'Dedicated', tag: 'wave 6' },
-  { id: 'fly', label: 'Fly pool', tag: 'wave 6' }
-];
 const unauthorized = () => window.dispatchEvent(new CustomEvent('dash:unauthorized'));
 const settingRow = (q) => (q.data && q.data.setting) || null;
 
@@ -115,9 +119,19 @@ function Field({ id, label, value, onInput, error, placeholder }) {
   </label>`;
 }
 
-export function OnboardScreen() {
-  // Four independent reads, all started on mount; none blocks the input.
+// The reason line under the Box fieldset, with its link when it has one.
+function GateLine({ gate }) {
+  if (!gate || gate.enabled) return null;
+  return html`<p class="onboard-box__gate" role="note">${gate.reason}${gate.href
+    ? html` <${Link} to=${gate.href}>Open the setting<//>` : null}</p>`;
+}
+
+// seal is a prop so a node test can stub it; the app passes none.
+export function OnboardScreen({ seal = sealSecret } = {}) {
+  // Five independent reads, all started on mount; none blocks the input. A
+  // failed Fly read is "no token": the Dedicated and Fly pool gate stays closed.
   const repos = useApi(() => api.onboardRepos(), []);
+  const flyQ = useApi(() => api.flySettings(), []);
   const readyQ = useApi(() => api.coordSetting(KNOBS.boardReady.key), []);
   const pollQ = useApi(() => api.coordSetting(KNOBS.pollMs.key), []);
   const maxQ = useApi(() => api.coordSetting(KNOBS.pollMaxS.key), []);
@@ -137,6 +151,10 @@ export function OnboardScreen() {
   const [startErr, setStartErr] = useState(null);
   const [aiChoice, setAiChoice] = useState(null);
   const [aiOpen, setAiOpen] = useState(false);
+  const [box, setBox] = useState('shared');
+  const [tailscale, setTailscale] = useState(true);
+  const [tsKey, setTsKey] = useState('');
+  const busy = useRef(false);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
 
@@ -153,9 +171,18 @@ export function OnboardScreen() {
   const projectErr = parsed && !projectOk(project) ? 'Use 1-19 chars of a-z, 0-9 and -, starting with a letter or digit.' : null;
   const prefixErr = parsed && !prefixOk(prefix) ? 'Use 2-10 chars of A-Z and 0-9, starting with a letter.' : null;
 
+  // The box pick. A pick the Fly gate closes (the read flipped the token off)
+  // falls back to shared.
+  const fly = flyQ.data || {};
+  const choices = boxChoices(fly);
+  const boxPick = choices.some((c) => c.id === box && !c.disabled) ? box : 'shared';
+  const flyClosed = choices.find((c) => c.id === 'dedicated').disabled;
+  const boxGate = boxPick === 'shared' ? null : provisionGate({ ...fly, path: boxPick, tailscale });
+
   const ai = aiChoiceFor(aiChoice, project);
   const state = { segment, slug, project, prefix, base, prod, tracker, inFlight: starting,
-    aiAccount: ai ? ai.value : null, aiEnvelope: ai ? ai.envelopeId : null };
+    aiAccount: ai ? ai.value : null, aiEnvelope: ai ? ai.envelopeId : null, box: boxPick, tailscale };
+  const startOk = canStart(state) && (!boxGate || boxGate.enabled);
   const onAiDone = (res) => {
     setAiOpen(false);
     const next = aiChoiceOf(project, res);
@@ -168,18 +195,44 @@ export function OnboardScreen() {
     if (!picked) setTracker(defaultTracker(facts, boardReady));
     setStep(2);
   };
+  const fail = (msg) => { if (alive.current) setStartErr(msg); };
+  // The per-project Tailscale key, sealed and stored before the run POST.
+  // true when there is no key or it was stored; false (and the error shown)
+  // when nothing may be filed.
+  const sendTailscaleKey = async (key) => {
+    if (!key) return true;
+    const config = await loadSheetConfig(api);
+    if (!config.publicKey) { fail('The hub key is not set yet, so nothing was sent.'); return false; }
+    const scope = tailscaleScope(project);
+    if (!scope) { fail('The Tailscale key was not sent: the project name is not valid.'); return false; }
+    let ciphertext;
+    try { ciphertext = await seal(config.publicKey, key); } catch (e) {
+      fail(`The Tailscale key was not sent: it could not be sealed (${e.message}). No setup run was filed.`);
+      return false;
+    }
+    try { await api.postEnvelope({ scope, ciphertext }); } catch (e) {
+      if (e instanceof AuthError) throw e;
+      fail(`The Tailscale key was not sent: the envelope store refused it (${e.message}). No setup run was filed.`);
+      return false;
+    }
+    return true;
+  };
   const onStart = async () => {
-    if (!canStart(state)) return;
+    if (busy.current || !startOk) return;
+    busy.current = true;
+    const key = boxPick === 'dedicated' && tailscale ? tsKey.trim() : '';
     setStarting(true);
     setStartErr(null);
     try {
+      if (!(await sendTailscaleKey(key))) return;
       const res = await starter(state);
-      if (res.error && alive.current) setStartErr(res.error);
+      if (res.error) fail(res.error);
     } catch (e) {
       if (e instanceof AuthError) unauthorized();
-      else if (alive.current) setStartErr(`Could not start setup: ${e.message}`);
+      else fail(`Could not start setup: ${e.message}`);
     } finally {
-      if (alive.current) setStarting(false);
+      busy.current = false;
+      if (alive.current) { setTsKey(''); setStarting(false); }
     }
   };
 
@@ -225,10 +278,25 @@ export function OnboardScreen() {
       <${Field} id="onboard-prod" label="Production URL" value=${prod} onInput=${edit('prod')} placeholder="https://" />
       <fieldset class="onboard-box">
         <legend>Box</legend>
-        ${BOXES.map((b) => html`<label class="onboard-box__opt">
-          <input type="radio" name="onboard-box" value=${b.id} checked=${b.id === 'shared'} disabled=${b.id !== 'shared'} />
-          <span>${b.label}</span>${b.tag ? html`<span class="tag tag--idle">${b.tag}</span>` : null}
+        ${choices.map((b) => html`<label class="onboard-box__opt">
+          <input type="radio" name="onboard-box" value=${b.id} checked=${boxPick === b.id} disabled=${b.disabled}
+            onChange=${(e) => { if (e.currentTarget.checked && !b.disabled) setBox(b.id); }} />
+          <span>${b.label}</span><span class="onboard-box__hint">${b.hint}</span>
         </label>`)}
+        ${flyClosed && !flyQ.loading ? html`<${GateLine} gate=${choices[1]} />` : null}
+        ${boxPick === 'dedicated' ? html`<div class="onboard-ts">
+          <label class="onboard-box__opt" for="onboard-tailscale">
+            <input type="checkbox" id="onboard-tailscale" checked=${tailscale}
+              onChange=${(e) => setTailscale(e.currentTarget.checked === true)} />
+            <span>Join the tailnet (Tailscale)</span>
+          </label>
+          ${tailscale ? html`<label class="onboard-field" for="onboard-ts-key">
+            <span>Tailscale auth key for this project (optional)</span>
+            <input id="onboard-ts-key" type="password" autocomplete="off" value=${tsKey}
+              onInput=${(e) => setTsKey(e.currentTarget.value)} />
+          </label>` : null}
+        </div>` : null}
+        <${GateLine} gate=${boxGate} />
       </fieldset>
     </details>`;
 
@@ -258,7 +326,7 @@ export function OnboardScreen() {
         ? html`<${Link} to="/" class="btn">Back<//>
           <button type="button" class="btn btn--primary" disabled=${!canContinue(state)} onClick=${onContinue}>Continue</button>`
         : html`<button type="button" class="btn" onClick=${() => setStep(1)}>Back</button>
-          <button type="button" class="btn btn--primary" disabled=${!canStart(state)} onClick=${onStart}>${starting ? 'Starting…' : 'Start setup'}</button>`}
+          <button type="button" class="btn btn--primary" disabled=${!startOk} onClick=${onStart}>${starting ? 'Starting…' : 'Start setup'}</button>`}
     </div>
   </div>`;
 }

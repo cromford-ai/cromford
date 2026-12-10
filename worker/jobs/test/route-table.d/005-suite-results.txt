@@ -1,3 +1,5 @@
 POST /api/suite-results/lookup
 PUT /api/suite-results
 PUT /api/suite-results/runs
+PUT /api/suite-results/loads
+POST /api/suite-results/loads/hits

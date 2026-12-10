@@ -60,14 +60,19 @@ const CARDS = [
   ['account', 'AI account', 'Without it, this project bills the fleet pool.', (s) => accountTag(s.account)],
 ];
 
+// The cards that open a sheet in place (BH-8266), card id -> sheet id. The
+// rest link to /config.
+const SHEETS = { fly: 'fly', box: 'dedicated', account: 'account' };
+
 export const READY_CARD_IDS = CARDS.map((c) => c[0]);
 
 // Nine {id, title, tag, tone, sentence, action} rows, in the spec order.
+// action is {kind:'link', href} or {kind:'sheet', sheet: fly|dedicated|account}.
 export function readyCards(state) {
   const s = state && typeof state === 'object' ? state : {};
   return CARDS.map(([id, title, sentence, tagOf]) => {
     const tag = tagOf(s);
-    return { id, title, tag, tone: tagTone(tag), sentence, action: id === 'account' ? { kind: 'sheet' } : CONFIG };
+    return { id, title, tag, tone: tagTone(tag), sentence, action: SHEETS[id] ? { kind: 'sheet', sheet: SHEETS[id] } : CONFIG };
   });
 }
 

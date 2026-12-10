@@ -4,42 +4,62 @@ import { api } from '../../../api.js';
 import { useApi } from '../../../lib/hooks.js';
 import { Section, Skeleton, ErrorBox } from '../../../ui/primitives.js';
 import { PageHeadline } from '../../../ui/line.js';
-import { flySettingsFrom, checkFlyOrg, flyGate } from '../../../lib/fly-settings.js';
+import { checkFlyOrg, flyGate } from '../../../lib/fly-settings.js';
+import { saveFlyOrg } from '../../../api-fly.js';
+import { FleetKeySheet } from '../../../ui/FleetKeySheet.js';
+import { BoxSheet } from '../../../ui/BoxSheet.js';
+import { sealSecret } from '../../../lib/envelope.js';
 
-// The fleet Machines page (BH-7978, /settings/fleet/machines): the Fly org,
-// whether the Fly API token and the fleet Tailscale key are added, and the
-// Provision a box action. The page reads only the two *_present flags, never
-// a token value. Adding the tokens and provisioning are not built here yet, so
-// those rows show state and the button stays disabled with the reason.
+// The fleet Machines page (BH-7978, BH-8266; /settings/fleet/machines): the
+// Fly org, the Fly API token, the fleet Tailscale key and the Provision a box
+// action. The page reads only the two *_present flags, never a token value.
+//
+// ADD / REPLACE opens the key sheet (ui/FleetKeySheet.js): the key leaves the
+// page only as an envelope, scope fleet:fly:<org> or fleet:tailscale. The Fly
+// token needs a saved org (its scope names it). When the hub applied the key,
+// the page reads the settings again, so the row says "added".
+//
+// PROVISION A BOX is enabled only with the Fly token. It opens the box sheet
+// (ui/BoxSheet.js) for a dedicated box, with a project picker; the sheet
+// applies the box-image and Tailscale gates and files the box-only run.
 
-const LATER = 'Adding it here comes with the fleet accounts update.';
-const PROVISION_LATER = 'Not built yet: provisioning comes with the box station.';
-
-// ONE read: the settings rows. The shell's project read runs in the same commit.
-export function FleetMachinesScreen() {
-  const res = useApi(() => api.settings(), []);
-  const onSaveOrg = (value) => api.setCoordSetting({ key: 'fly.org', value, reason: 'fleet machines page: fly org' });
-  return html`<${FleetMachinesView} data=${res.data} error=${res.error}
-    onRetry=${res.reload} onSaveOrg=${onSaveOrg}/>`;
+// ONE read on mount: the settings rows, through the Fly seam (api-fly.js).
+// The sheets read only when they open.
+export function FleetMachinesScreen({ seal = sealSecret } = {}) {
+  const res = useApi(() => api.flySettings(), []);
+  const onSaveOrg = (value) => saveFlyOrg(api, value);
+  return html`<${FleetMachinesView} fly=${res.data} error=${res.error}
+    onRetry=${res.reload} onSaveOrg=${onSaveOrg} seal=${seal}/>`;
 }
 
-export function FleetMachinesView({ data, error, onRetry, onSaveOrg }) {
+// fly: the flySettingsFrom shape ({org, tokenPresent, tailscalePresent, boxImage}).
+export function FleetMachinesView({ fly, error, onRetry, onSaveOrg, seal = sealSecret }) {
+  // The open sheet: null, 'fly', 'tailscale' or 'provision'.
+  const [sheet, setSheet] = useState(null);
+  const close = () => setSheet(null);
   let body;
-  if (error && !data) body = html`<${ErrorBox} error=${error} onRetry=${onRetry}/>`;
-  else if (!data) body = html`<${Skeleton} rows=${3}/>`;
+  if (error && !fly) body = html`<${ErrorBox} error=${error} onRetry=${onRetry}/>`;
+  else if (!fly) body = html`<${Skeleton} rows=${3}/>`;
   else {
-    const s = flySettingsFrom(data);
+    const s = fly;
     body = html`
       <${Section} title="FLY">
         <${OrgField} org=${s.org} onSave=${onSaveOrg} onSaved=${onRetry}/>
-        <${FlagRow} id="fly-token" label="Fly API token" present=${s.tokenPresent}/>
+        <${KeyRow} id="fly-token" label="Fly API token" present=${s.tokenPresent}
+          blocked=${s.org ? null : 'Save the Fly org first'} onOpen=${() => setSheet('fly')}/>
       <//>
       <${Section} title="TAILSCALE">
-        <${FlagRow} id="tailscale-key" label="Tailscale key" present=${s.tailscalePresent}/>
+        <${KeyRow} id="tailscale-key" label="Tailscale key" present=${s.tailscalePresent}
+          onOpen=${() => setSheet('tailscale')}/>
       <//>
       <${Section} title="BOXES">
-        <${Provision} gate=${flyGate(s)}/>
-      <//>`;
+        <${Provision} gate=${flyGate(s)} onOpen=${() => setSheet('provision')}/>
+      <//>
+      ${sheet === 'fly' || sheet === 'tailscale' ? html`
+        <${FleetKeySheet} target=${sheet} org=${s.org} api=${api} seal=${seal}
+          onClose=${close} onApplied=${onRetry}/>` : null}
+      ${sheet === 'provision' ? html`
+        <${BoxSheet} kind="dedicated" fly=${s} api=${api} seal=${seal} onDone=${close}/>` : null}`;
   }
   return html`
     <div class="page">
@@ -80,27 +100,32 @@ function OrgField({ org, onSave, onSaved }) {
     </div>`;
 }
 
-function FlagRow({ id, label, present }) {
+// blocked: the reason the key cannot be added yet (the button is disabled).
+function KeyRow({ id, label, present, blocked = null, onOpen }) {
+  const noteId = `${id}-note`;
   return html`
     <div id=${id} style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px">
       <span>${label}</span>
       ${present
         ? html`<span class="tag tag--green">added</span>`
         : html`<span class="tag tag--warn">not added</span>`}
-      <span class="knob__note">${LATER}</span>
+      <button type="button" class="btn btn--sm" disabled=${Boolean(blocked)}
+        aria-describedby=${blocked ? noteId : undefined}
+        onClick=${() => { if (!blocked) onOpen(); }}>${present ? 'REPLACE' : 'ADD'}</button>
+      ${blocked ? html`<span id=${noteId} class="knob__note">${blocked}</span>` : null}
     </div>`;
 }
 
-// Disabled in every state for now. With no token the reason is the Fly gate
-// and links to the token row on this page (a plain anchor, so it scrolls).
-function Provision({ gate }) {
+// With no token the reason is the Fly gate and links to the token row on this
+// page (a plain anchor, so it scrolls). With the token it opens the box sheet.
+function Provision({ gate, onOpen }) {
   return html`
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
-      <button type="button" class="btn" disabled aria-describedby="provision-reason">PROVISION A BOX</button>
-      <span id="provision-reason" class="knob__note">
-        ${gate.enabled
-          ? PROVISION_LATER
-          : html`${gate.reason}. <a href=${gate.href}>Go to the Fly API token</a>`}
-      </span>
+      <button type="button" class="btn" disabled=${!gate.enabled}
+        aria-describedby=${gate.enabled ? undefined : 'provision-reason'}
+        onClick=${() => { if (gate.enabled) onOpen(); }}>PROVISION A BOX</button>
+      ${gate.enabled
+        ? html`<span class="knob__note">A dedicated Fly box for one project. Pick the project in the next step.</span>`
+        : html`<span id="provision-reason" class="knob__note">${gate.reason}. <a href=${gate.href}>Go to the Fly API token</a></span>`}
     </div>`;
 }

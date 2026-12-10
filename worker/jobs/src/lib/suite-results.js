@@ -25,7 +25,7 @@ const KNOB_ENV = { reuse: "SUITE_REUSE", max_age_h: "SUITE_REUSE_MAX_AGE_H" };
 const knobKey = (env) => `lib.suite-reuse.${env.toLowerCase()}`;
 
 export const MAX_ITEMS = 1500;
-const SUITE_RE = /^tests\/[A-Za-z0-9._/-]{1,200}$/;
+export const SUITE_RE = /^tests\/[A-Za-z0-9._/-]{1,200}$/;
 const FP_RE = /^[0-9a-f]{64}$/;
 const STATUSES = new Set(["ok", "fail", "skipped"]);
 const REPO_RE = /^[A-Za-z0-9._/-]{1,100}$/;

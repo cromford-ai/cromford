@@ -22,15 +22,22 @@
 //                                {acquire, renew, release} EXPLAIN QUERY PLAN
 //                                details for the route's exported SQL, plus
 //                                {index_list} from PRAGMA index_list
+//   GET /__life                  {life_s}: the life of this worker (BH-11217)
 //
 // Prints the port on stdout once it listens. Every request appends one line
 // `<METHOD> <path> <status>` to <log>. Exits 3 when node:sqlite is missing, so
-// the suite can SKIP visibly, and on its own after 180 s.
+// the suite can SKIP visibly, and on its own after PL_FIXTURE_LIFE_S seconds
+// (env; a positive integer, any other value or unset is 180). The life is only
+// the orphan backstop: a suite stops its worker in its EXIT trap.
+// tests/lib/migration-lane.bh-8704.sh asks for 900 s, because its suites ran
+// past 180 s on a slow host (BH-11217).
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const [, , log] = process.argv;
+const LIFE_RAW = process.env.PL_FIXTURE_LIFE_S ?? '';
+const LIFE_S = /^[1-9][0-9]*$/.test(LIFE_RAW) ? Number(LIFE_RAW) : 180;
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 let DatabaseSync;
 try { ({ DatabaseSync } = await import('node:sqlite')); } catch { process.exit(3); }
@@ -88,6 +95,7 @@ const handle = async (method, url, headers, body) => {
     answer = b.status === undefined ? null : b;
     return [200, '{"ok":true}'];
   }
+  if (path === '/__life') return [200, JSON.stringify({ life_s: LIFE_S })];
   if (answer && method === 'POST' && path.startsWith('/api/project-leases/')) return [answer.status, answer.body || '{}'];
   if (path === '/__eqp') {
     if (!SQL.ACQUIRE_SQL) return [500, '{"error":"no exported ACQUIRE_SQL"}'];
@@ -119,4 +127,4 @@ const server = createServer((req, res) => {
   });
 });
 server.listen(0, '127.0.0.1', () => { console.log(server.address().port); });
-setTimeout(() => process.exit(0), 180000).unref();
+setTimeout(() => process.exit(0), LIFE_S * 1000).unref();

@@ -1948,6 +1948,7 @@ echo "$(STAMP) [$PROJECT/$KEY] TRUST: reopen signal from $RO_SRC: ${RO_N:-?}/${R
 # Base branch (2026-07-28): repos whose default branch is not main (e.g. project-10's dev)
 # set BASE_BRANCH in their project env; every diff/checkout/PR targets it.
 BASE="${BASE_BRANCH:-main}"
+. "$RB_GATES_D/build-stack-adopt.sh"
 # >>> stacked child builds
 # STACKED CHILD BUILDS (the operator, 2026-09-14). A child ticket whose Blocked-by
 # parent has an OPEN PR used to sit idle until that PR merged to main — one full
@@ -2073,7 +2074,12 @@ if [ -n "${STACK_BASE:-}" ]; then
           # already on record and under STACK_WAIT_CAP_H, so no plan is bought;
           # capped: build from the real base without the parent; exempt: a
           # hotfix stacks as before. No lib on the box: today's stack.
-          if [ "$SW_MODE" = plan ]; then
+          # BH-9723: a stack adopted from a build_stacks row overlaps its parent
+          # on purpose (that overlap is why it stacks), so the disjoint-files
+          # check is not asked; the rollout and `all` waits above still apply.
+          if [ "$SW_MODE" = plan ] && [ "${STACK_ADOPTED:-}" = 1 ]; then
+            echo "$(STAMP) [$PROJECT/$KEY] stack-wait: overlap stack from build_stacks — the Stack-section check is not asked" >> "$BUILD/pipeline.log"
+          elif [ "$SW_MODE" = plan ]; then
             # shellcheck source=bin/lib/stack-wait.sh
             command -v sw_pre >/dev/null 2>&1 || . "$HARNESS/bin/lib/stack-wait.sh" 2>/dev/null
             if command -v sw_pre >/dev/null 2>&1; then
@@ -2764,6 +2770,22 @@ elif [ -x "$HARNESS/bin/plan-overlap.sh" ]; then
     PO_MSG=$(PLAN_OVERLAP_REPO="${REPO:-}" PLAN_SIBLING_STACK_ON="${STACK_ON:-}" "$HARNESS/bin/plan-sibling.sh" inflight "$PROJECT" "$BUILD" 2>>"$BUILD/pipeline.log"); PO_RC=$?
   fi
   if [ "$PO_RC" = 1 ] && [ -n "$PO_MSG" ]; then
+    # BH-9723: an overlap with an open same-repo PR becomes a stack. bs_try
+    # writes a build_stacks row `stacked` and the re-offer builds on that
+    # branch (`# >>> build stack adopt`), so no not-before, no After: and no
+    # wait. Any other answer is today's defer below (rc 1 also writes a
+    # `held` row with a deadline and a re-check time).
+    # shellcheck source=bin/lib/build-stack.sh
+    command -v bs_try >/dev/null 2>&1 || . "$HARNESS/bin/lib/build-stack.sh" 2>/dev/null
+    BS_RC=2; BS_OUT=""
+    command -v bs_try >/dev/null 2>&1 && { BS_OUT=$(bs_try "$PROJECT" "${GH_AUTH_SLUG:-}" "$KEY" "${TICKET:-}" "$PO_MSG" 2>>"$BUILD/pipeline.log"); BS_RC=$?; }
+    if [ "$BS_RC" = 0 ]; then
+      IFS=$'\t' read -r BS_BR BS_PR _ <<<"$BS_OUT"
+      BS_OTHER=$(printf '%s\n' "$PO_MSG" | awk 'NR==1{print $4}')
+      echo "$(STAMP) [$PROJECT/$KEY] $PO_MSG — stacking on $BS_BR (PR #$BS_PR) instead of waiting" >> "$BUILD/pipeline.log"
+      RESULT "BUILD_DEFERRED restack on $BS_BR (PR #$BS_PR of ${BS_OTHER%-r[0-9]*}): $PO_MSG; re-offered on that branch"
+      exit 3
+    fi
     case "${OVERLAP_DEFER_NOTBEFORE_SECS:-600}" in ''|*[!0-9]*) PO_NB=600 ;; *) PO_NB="${OVERLAP_DEFER_NOTBEFORE_SECS:-600}" ;; esac
     PO_AT=$(( $(date -u +%s) + PO_NB ))
     mkdir -p "$HARNESS/state/overlap-defer/$PROJECT"

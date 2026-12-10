@@ -1,0 +1,6 @@
+# BUILD STACKS (BH-9723): one row per (repo, key) whose overlap build was
+# stacked on its blocker's branch, or held. bin/lib/build-stack.sh writes and
+# reads them; bin/lib/wake-class-stack.sh sweeps the due held rows.
+POST /api/build-stacks
+GET /api/build-stacks/held-due
+GET /api/build-stacks

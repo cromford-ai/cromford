@@ -5,7 +5,8 @@
 //   C1 nine cards in order, each with a title and a sentence
 //   C2 the tag rule, every row and its near misses
 //   C3 "connected" comes only from a pass (every facts state x facts card)
-//   C4 eight cards link to /config; AI account opens the sheet
+//   C4 six cards link to /config; AI account, Fly and Dedicated box open
+//      sheets (BH-8266 made the fly and box cards sheets)
 //   C5 the two actions; no repo means no ticket action
 //   M1 the mounted screen: nine cards with the fixture's tags; the AI account
 //      Choose button opens the sheet; a written pin reads again, a close does not
@@ -118,9 +119,10 @@ test('C3 "connected" on a facts card comes only from a pass with true', () => {
 
 // ------------------------------------------------------------------ C4
 
-test('C4 eight cards link to /config; AI account opens the sheet', () => {
+test('C4 six cards link to /config; AI account, Fly and Dedicated box open sheets', () => {
+  const SHEETS = { account: 'account', fly: 'fly', box: 'dedicated' };
   for (const c of readyCards(ANSWER)) {
-    if (c.id === 'account') assert.deepEqual(c.action, { kind: 'sheet' });
+    if (SHEETS[c.id]) assert.deepEqual(c.action, { kind: 'sheet', sheet: SHEETS[c.id] }, c.title);
     else assert.deepEqual(c.action, { kind: 'link', href: '/config' }, c.title);
   }
 });
@@ -187,9 +189,9 @@ test('M1 nine cards with the fixture tags; Choose opens the sheet; a written pin
   const cards = cardsIn(band);
   assert.equal(cards.length, 9);
   assert.deepEqual(cards.map((c) => tagIn(c).textContent.trim()), ANSWER_TAGS);
-  // Eight card links to /config, and the two actions.
+  // Six card links to /config (fly, box and account open sheets), and the two actions.
   const links = all(band).filter((n) => n.localName === 'a');
-  assert.equal(links.length, 8);
+  assert.equal(links.length, 6);
   for (const a of links) assert.equal(a.attrs.href, '/config');
   const ticket = all(el).find((n) => n.localName === 'a' && n.attrs.href === 'https://github.com/example-org/project-11/issues/new');
   assert.ok(ticket, 'File the first ticket');

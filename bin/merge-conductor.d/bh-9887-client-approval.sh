@@ -14,7 +14,9 @@
 # lock: the child is setsid, has no stdin, and closes fds 6-9. The child
 # dedupes itself with flock -n, so a spawn each tick until the marker settles
 # is the retry. A switch that is off, a missing record, the kill switch: no
-# spawn. Always rc 0.
+# spawn. Always rc 0. BH-9900: once the head's request is settled, it hands
+# the head to mc_ca_take (bin/merge-conductor.d/bh-9900-client-approval-take.sh)
+# when that is loaded: the poll for the client's answer.
 # shellcheck source=bin/lib/client-approval.sh
 [ -r "$H/bin/lib/client-approval.sh" ] && . "$H/bin/lib/client-approval.sh"
 
@@ -34,7 +36,11 @@ mc_ca_withheld() {
   fi
   win=$(ca_knob absent_recheck_s "$CA_ABSENT_RECHECK_S_DEFAULT")
   mark=$(ca_mark_file "$proj" "$num" "$head") || { mc_log "$key client-approval: no harness root, no board request"; return 0; }
-  ca_mark_settled "$mark" "$win" && return 0
+  if ca_mark_settled "$mark" "$win"; then
+    # BH-9900: a settled request is polled for the client's answer.
+    command -v mc_ca_take >/dev/null 2>&1 && mc_ca_take "$slug" "$num" "$head" "$mark"
+    return 0
+  fi
   if [ "${KILL:-0}" = 1 ]; then
     mc_log "$key WOULD spawn a client-approval request for ${head:0:8} (kill switch: nothing sent)"
     return 0

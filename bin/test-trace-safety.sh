@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/test-trace-safety.sh [--list] [--gate] [--verdict <file>] [--timings <file>] [--shard i/n] [--only-file <list>] [<root>]
+# bin/test-trace-safety.sh [--list] [--gate] [--verdict <file>] [--timings <file>] [--loads <file>] [--shard i/n] [--only-file <list>] [<root>]
 #
 # A TEST MAY ONLY DELETE WHAT IT MADE. This is the dynamic half of that answer:
 # it RUNS every tests/*.sh under a trace and reads what each one actually did.
@@ -120,6 +120,13 @@
 #   `---` line keeps the test's own seconds), the exit code. It
 #   starts empty on every run. bin/ci-durations.sh merge folds a batch's rows
 #   into the shard weights (docs/ci-durations.md).
+#   --loads <file> (BH-11459) appends `<suite>\t<row>` lines per suite: the
+#   repo files the suite loaded, read from the trace this run already took by
+#   bin/suite-loads.sh extract (its header has the rules and the
+#   `@closure`/`@partial` hole rows). It starts empty on every run. An extract
+#   that fails, or no bin/suite-loads.sh beside this script, writes
+#   `<suite>\t@partial\textract-failed`; it never changes a verdict or the rc.
+#   Only the nightly passes it (.github/workflows/harness-nightly.yml).
 #
 # A TEST PRINTS NO CREDENTIAL (BH-6672). A pool box exports GH_TOKEN as a live
 #   GitHub App token, and tests/batch-resolve-test.sh printed it into the run
@@ -217,6 +224,7 @@ ONLY=""
 GATE=0
 VERDICT=""
 TIMINGS=""
+LOADS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --list)    MODE=list ;;
@@ -227,6 +235,9 @@ while [ $# -gt 0 ]; do
     --timings) [ $# -ge 2 ] || die "--timings needs a path"
                TIMINGS="$2"; shift ;;
     --timings=*) TIMINGS="${1#--timings=}" ;;
+    --loads)   [ $# -ge 2 ] || die "--loads needs a path"
+               LOADS="$2"; shift ;;
+    --loads=*) LOADS="${1#--loads=}" ;;
     --only-file) [ $# -ge 2 ] || die "--only-file needs a path"
                ONLY="$2"; shift ;;
     --only-file=*) ONLY="${1#--only-file=}" ;;
@@ -305,6 +316,10 @@ shopt -u nullglob
 [ -z "$TIMINGS" ] || [ "$GATE" = 1 ] || die "--timings is only meaningful with --gate"
 if [ -n "$TIMINGS" ]; then
   { mkdir -p "$(dirname "$TIMINGS")" && : > "$TIMINGS"; } 2>/dev/null || die "cannot write the timings file $TIMINGS"
+fi
+[ -z "$LOADS" ] || [ "$GATE" = 1 ] || die "--loads is only meaningful with --gate"
+if [ -n "$LOADS" ]; then
+  { mkdir -p "$(dirname "$LOADS")" && : > "$LOADS"; } 2>/dev/null || die "cannot write the loads file $LOADS"
 fi
 [ "${#TESTS[@]}" -gt 0 ] \
   || die "'$ROOT/tests' has no *.sh to trace — refusing to report a clean tree from an empty scan"
@@ -735,6 +750,12 @@ function loose_scan(c,   raw) {
 }
 '
 
+# The tracked-file list --loads resolves paths against, read once per run.
+TRACKED_LIST=""
+if [ -n "$LOADS" ] && git -C "$ROOT" ls-files > "$WORK/tracked.txt" 2>/dev/null; then
+  TRACKED_LIST="$WORK/tracked.txt"
+fi
+
 # ── run every test, read every trace ────────────────────────────────────────
 NTESTS=0; NEXIT=0; NHIT=0; NNOTRUN=0
 TIMEOUT_NAMES=""; NOTRUN_NAMES=""
@@ -817,6 +838,16 @@ for TEST_PATH in "${TESTS[@]}"; do
   [ "$ARC" -ne 0 ] || { awk -v STDERR_SCAN=1 "$AWK_PARSE" "$ERRF" >> "$WORK/candidates.txt"; ARC=$?; }
   [ "$ARC" -eq 0 ] \
     || die "the trace parser exited $ARC on $NAME — no clean result can be claimed from it"
+
+  # The load record (BH-11459), from the trace already on disk.
+  if [ -n "$LOADS" ]; then
+    if [ -x "$SELF_DIR/suite-loads.sh" ] \
+       && "$SELF_DIR/suite-loads.sh" extract "$TRACE" "$ROOT" ${TRACKED_LIST:+"$TRACKED_LIST"} > "$WORK/loads.txt" 2>/dev/null; then
+      awk -v s="$REL" '{ print s "\t" $0 }' "$WORK/loads.txt" >> "$LOADS"
+    else
+      printf '%s\t@partial\textract-failed\n' "$REL" >> "$LOADS"
+    fi
+  fi
 
   HITS_HERE=0
   while IFS=$'\t' read -r VERB TARGET SRC LNO CWD RAW; do
