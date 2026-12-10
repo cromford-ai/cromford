@@ -67,6 +67,15 @@
 #                                       not counted: only result lines are)
 #   run_build.verify.suite_stall_cpu_only_s  0..86400, fallback 1800 (0 = CPU
 #                                       work never counts)
+# THE ENV ROWS (BH-11618). A process with no setting_get (a checkout's own
+# pre-push gate) reads the rows from env HARNESS_SGP_ROWS: space-separated
+# `<row-name>=<int>` words (`suite_stall_s=600 suite_stall_cpu_s=60 ...`), the
+# output of sgp_rows. A row that setting_get answers wins; the env words come
+# next, then the code fallback. The range check is the same for both. The
+# builder writes the words with sgp_rows and hands them, with HARNESS_SGP_LIB
+# (the path of this file), to a checkout's bin/prepush-gate.sh (bin/lib/rb/pr.sh
+# _ppg_run), so that gate can run each component under sgp_run with the
+# project's own windows.
 # ROLLBACK: there is no switch back to the fixed limit. Lower suite_stall_s to
 # stop a silent run sooner; set suite_stall_cpu_s to 0 to count result lines only.
 # shellcheck shell=bash
@@ -79,10 +88,28 @@ sgp_int() {
     { [ -n "${PROJECT:-}" ] && v=$(setting_get "run_build.verify.$1.$PROJECT" 2>/dev/null) && [ -n "$v" ]; } \
       || v=$(setting_get "run_build.verify.$1" 2>/dev/null) || v=""
   fi
+  if [ -z "$(printf '%s' "$v" | tr -d '[:space:]')" ] && [ -n "${HARNESS_SGP_ROWS:-}" ]; then
+    local w ws=()
+    v=""
+    read -ra ws <<<"$HARNESS_SGP_ROWS"
+    for w in ${ws[@]+"${ws[@]}"}; do
+      [ "${w%%=*}" = "$1" ] && [ "$w" != "${w%%=*}" ] && { v="${w#*=}"; break; }
+    done
+  fi
   v=$(printf '%s' "$v" | tr -d '[:space:]')
   case "$v" in ''|*[!0-9]*) echo "$4"; return 0 ;; esac
   v=$((10#$v))
   if [ "$v" -lt "$2" ] || [ "$v" -gt "$3" ]; then echo "$4"; else echo "$v"; fi
+}
+
+# sgp_rows — the three windows, resolved as sgp_run resolves them, in the
+# HARNESS_SGP_ROWS format: `suite_stall_s=<n> suite_stall_cpu_s=<n> suite_stall_cpu_only_s=<n>`.
+sgp_rows() {
+  printf 'suite_stall_s=%s suite_stall_cpu_s=%s suite_stall_cpu_only_s=%s\n' \
+    "$(sgp_int suite_stall_s 1 86400 600)" \
+    "$(sgp_int suite_stall_cpu_s 0 86400 60)" \
+    "$(sgp_int suite_stall_cpu_only_s 0 86400 1800)"
+  # fallbacks: rows run_build.verify.suite_stall_s (600), .suite_stall_cpu_s (60), .suite_stall_cpu_only_s (1800)
 }
 
 # sgp_re <kind: npm|impact> — the ERE of one result line.
@@ -241,7 +268,7 @@ sgp_run() {
   stall=$(sgp_int suite_stall_s 1 86400 600)             # fallback: row run_build.verify.suite_stall_s
   cpu=$(sgp_int suite_stall_cpu_s 0 86400 60)            # fallback: row run_build.verify.suite_stall_cpu_s
   only=$(sgp_int suite_stall_cpu_only_s 0 86400 1800)    # fallback: row run_build.verify.suite_stall_cpu_only_s
-  n0=$(( $(wc -l < "$out" 2>/dev/null || echo 0) + 1 ))
+  n0=$(( $( { wc -l < "$out"; } 2>/dev/null || echo 0) + 1 ))
   mark="$out.sgp-stall"; rm -f "$mark" "$mark.cpu" "$mark.nocpu"
   # The side file is this run's own: empty at the start, so a line that an
   # earlier run left never counts.

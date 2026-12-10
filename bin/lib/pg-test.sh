@@ -30,9 +30,18 @@
 #                             file on its own fresh cluster (default 0 = off).
 #   POOL_TEST_PG_RERUN_MAX_FILES  the most failed files an ENOSPC red reruns
 #                             (default 20; 0 = no rerun). More = no rerun.
-#   POOL_TEST_PG_SERIAL_BUDGET_S  the seconds a one-file-at-a-time run may
-#                             take in total (default 1500). A file past it is
-#                             not run.
+#
+# PROGRESS, NOT THE CLOCK (BH-11618, rule BH-11582). The setup command and each
+# file of a one-file-at-a-time run have no fixed time limit and no total
+# budget. Each runs under sgp_run (bin/lib/suite-progress.sh, sourced from this
+# file's own dir): it is stopped only after the stall window with no progress
+# (rows run_build.verify.suite_stall_s, suite_stall_cpu_s and
+# suite_stall_cpu_only_s). A stopped setup or file is rc 124 and writes
+#   HARNESS_PG_STALL: <setup|file>: <the sgp_run stall text>
+# It is never `HARNESS_STALL:`: that line is the whole suite's record, and its
+# readers (bin/lib/pool-stage.sh, bin/lib/prepr-verify.sh) count it as such.
+# With no suite-progress.sh next to this file, the setup and the files run with
+# no limit (the rule bin/lib/rb/gates.sh uses for the suite).
 #
 # WHY. The pool runner had no database. A repo whose unit suite needs
 # DATABASE_URL (project-6-os: TK-3, TK-34, TK-35, TK-36) recorded HARNESS_EXIT: 1
@@ -64,12 +73,31 @@
 # ONE FILE AT A TIME (pgt_run_files). Each file gets the lines above for its own
 # cluster, then:
 #   HARNESS_PG_FILE: <file> (rc=N) | (rc=N, ENOSPC) | (not run: <why>)
+#   HARNESS_PG_STALL: <file>: <stall text>    (before the file's line, rc=124)
 # HARNESS_SUITE_RUN uses it for the serial run and for the one rerun of the files
 # an ENOSPC red names, and writes around it:
 #   HARNESS_PG_SERIAL: on (<n> file(s), one fresh cluster each) | off (<why>)
 #   HARNESS_PG_SERIAL: green | red (rc=N) | could-not-run (<file>: <why>)
 #   HARNESS_PG_RERUN: <n> failed file(s) after ENOSPC, once, one at a time, ...
 #   HARNESS_PG_RERUN: green | red (rc=N) | could-not-run (<file>: <why>)
+
+# The progress rule. A caller that already loaded sgp_run keeps its copy.
+command -v sgp_run >/dev/null 2>&1 || { _pgt_sgp="${BASH_SOURCE[0]%/*}/suite-progress.sh"; [ -r "$_pgt_sgp" ] && . "$_pgt_sgp"; unset _pgt_sgp; }
+
+# _pgt_run <outfile> <label> <cmd...> — the command, its output appended to the
+# outfile, under sgp_run when it is loaded. Returns the command's rc, or 124
+# when sgp_run stopped it for no progress; then a `HARNESS_PG_STALL: <label>: ...`
+# line follows its output. No sgp_run: the command runs with no limit.
+_pgt_run() {
+  local out="$1" label="$2" rc
+  shift 2
+  if command -v sgp_run >/dev/null 2>&1; then
+    sgp_run "$out" npm "" "$@"; rc=$?
+    [ "$rc" = 124 ] && [ -n "${SGP_STALL:-}" ] && echo "HARNESS_PG_STALL: $label: ${SGP_STALL#HARNESS_STALL: }" >> "$out"
+    return "$rc"
+  fi
+  "$@" >> "$out" 2>&1
+}
 
 # PGT_BIN_DIR is a test seam only. The image installs to /opt/pgtest (bake-pgtest block).
 : "${PGT_BIN_DIR:=/opt/pgtest/bin}"
@@ -227,8 +255,8 @@ pgt_setup() {
     [ -f prisma/schema.prisma ] || [ -d prisma/schema ] \
       || { echo "HARNESS_PG_SETUP: none (no prisma schema)" >> "$out"; return 0; }
     pgt_env || { echo "HARNESS_PG_SETUP: refused (no local url)" >> "$out"; return 0; }
-    # 300 s: the same timeout the npm form uses (no new limit).
-    "${PGT_ENV[@]}" timeout 300 npx prisma db push --skip-generate --accept-data-loss >> "$out" 2>&1; rc=$?
+    # No fixed limit: a stop only after the stall window (BH-11618).
+    _pgt_run "$out" setup "${PGT_ENV[@]}" npx prisma db push --skip-generate --accept-data-loss; rc=$?
     echo "HARNESS_PG_SETUP: prisma db push (rc=$rc)" >> "$out"
     return 0
   fi
@@ -238,7 +266,7 @@ pgt_setup() {
   jq -e --arg s "$s" '.scripts[$s] // empty' package.json > /dev/null 2>&1 \
     || { echo "HARNESS_PG_SETUP: none (package.json declares no '$s' script)" >> "$out"; return 0; }
   pgt_env || { echo "HARNESS_PG_SETUP: refused (no local url)" >> "$out"; return 0; }
-  "${PGT_ENV[@]}" timeout 300 npm run "$s" >> "$out" 2>&1; rc=$?
+  _pgt_run "$out" setup "${PGT_ENV[@]}" npm run "$s"; rc=$?
   echo "HARNESS_PG_SETUP: npm run $s (rc=$rc)" >> "$out"
   [ "$rc" = 0 ] && return 0
   echo "HARNESS_FAULT: pg-setup (npm run $s rc=$rc)" >> "$out"
@@ -292,31 +320,22 @@ pgt_failed_files() {
 
 # pgt_run_files <outfile> <script> <file>... — run `npm run <script> -- <file>` once per
 # file, each on its own fresh cluster (pgt_start, pgt_setup, the run, pgt_stop), and
-# write one HARNESS_PG_FILE line per file. All of it inside the budget knob
-# POOL_TEST_PG_SERIAL_BUDGET_S. A start that fails, or a red setup (BH-9435), stops
+# write one HARNESS_PG_FILE line per file. No total budget: each file runs under
+# the stall rule (_pgt_run), and a stalled file (rc 124) is could-not-run while
+# the next file still runs on its own fresh cluster. A start that fails, or a red setup (BH-9435), stops
 # the loop, and every file left is listed as not run. Returns 0 when every file is rc 0 with no ENOSPC in
 # its own lines; else the first red rc (not ENOSPC, not 124 or 125) because a real
-# failing test is evidence; else 125, "could not run" (ENOSPC, a timeout, a file not
+# failing test is evidence; else 125, "could not run" (ENOSPC, a stall, a file not
 # run), with PGT_RUN_WHY = "<file>: <why>" for the first such file and PGT_RUN_DISK =
 # the first ENOSPC line. PGT_DIR is empty on every return.
 pgt_run_files() {
-  local out="$1" script="$2" f budget t0 rem rc n0 eno why red="" cnr=0 stop="" srs env=()
+  local out="$1" script="$2" f rc n0 eno why red="" cnr=0 stop="" srs env=() stalled
   shift 2
   PGT_RUN_WHY=""; PGT_RUN_DISK=""
   [ $# -gt 0 ] || { PGT_RUN_WHY="no file to run"; return 125; }
-  # The row lane.fly-pool.<project>.pool_test_pg_serial_budget_s; 1500 (the single
-  # run's timeout) is its fallback.
-  budget=$(pgt_knob POOL_TEST_PG_SERIAL_BUDGET_S)
-  [[ "$budget" =~ ^[0-9]{1,6}$ ]] && [ "$budget" -gt 0 ] || budget=1500
-  t0=$(date +%s)
   for f in "$@"; do
     if [ -n "$stop" ]; then
       echo "HARNESS_PG_FILE: $f (not run: $stop)" >> "$out"; continue
-    fi
-    rem=$(( budget - ( $(date +%s) - t0 ) ))
-    if [ "$rem" -le 0 ]; then
-      echo "HARNESS_PG_FILE: $f (not run: budget spent)" >> "$out"
-      cnr=1; [ -n "$PGT_RUN_WHY" ] || PGT_RUN_WHY="$f: budget spent"; continue
     fi
     pgt_start "$out"; srs=$?
     if [ "$srs" != 0 ]; then
@@ -335,7 +354,9 @@ pgt_run_files() {
     fi
     env=(); pgt_env && env=("${PGT_ENV[@]}")
     n0=$(wc -l < "$out")
-    ${env[@]+"${env[@]}"} timeout "$rem" npm run "$script" -- "$f" >> "$out" 2>&1; rc=$?
+    SGP_STALL=""
+    _pgt_run "$out" "$f" ${env[@]+"${env[@]}"} npm run "$script" -- "$f"; rc=$?
+    stalled=""; [ "$rc" = 124 ] && [ -n "${SGP_STALL:-}" ] && stalled=1
     eno=""
     [ "$rc" != 0 ] && eno=$(tail -n +"$((n0 + 1))" "$out" | grep -m1 -i 'no space left on device')
     pgt_stop "$out"
@@ -348,7 +369,10 @@ pgt_run_files() {
     echo "HARNESS_PG_FILE: $f (rc=$rc)" >> "$out"
     case "$rc" in
       0) ;;
-      124|125) cnr=1; [ -n "$PGT_RUN_WHY" ] || PGT_RUN_WHY="$f: rc=$rc (timed out or could not run)" ;;
+      124|125)
+        cnr=1
+        if [ -n "$stalled" ]; then [ -n "$PGT_RUN_WHY" ] || PGT_RUN_WHY="$f: rc=$rc (stalled: no progress)"
+        else [ -n "$PGT_RUN_WHY" ] || PGT_RUN_WHY="$f: rc=$rc (timed out or could not run)"; fi ;;
       *) [ -n "$red" ] || red="$rc" ;;
     esac
   done

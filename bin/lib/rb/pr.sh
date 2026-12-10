@@ -1067,10 +1067,19 @@ if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
   # BH-11442: the gate run is timed off the soft-cap clock (ps_gate_run,
   # bin/lib/pool-stage.sh); no lib, the old command.
   _ppg_run() {
+    # BH-11618: the checkout's gate gets the progress lib and this project's
+    # stall windows (HARNESS_SGP_LIB, HARNESS_SGP_ROWS), so it can run each
+    # component under sgp_run. No harness root: no prefix.
+    local _ppg_env=()
+    if [ -n "${HARNESS:-}" ] && [ -r "$HARNESS/bin/lib/suite-progress.sh" ]; then
+      command -v sgp_rows >/dev/null 2>&1 || . "$HARNESS/bin/lib/suite-progress.sh"
+      command -v sgp_rows >/dev/null 2>&1 \
+        && _ppg_env=(env "HARNESS_SGP_LIB=$HARNESS/bin/lib/suite-progress.sh" "HARNESS_SGP_ROWS=$(sgp_rows)")
+    fi
     if command -v ps_gate_run >/dev/null 2>&1; then
-      ps_gate_run prepush bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
+      ps_gate_run prepush ${_ppg_env[@]+"${_ppg_env[@]}"} bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
     else
-      bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
+      ${_ppg_env[@]+"${_ppg_env[@]}"} bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
     fi
   }
   _ppg_ids() { awk -F'\t' -v s="$1" '$2 == s { printf "%s%s%s", (n++ ? ", " : ""), $1, ($5 != $1 && s == "red" ? " [" $5 "]" : "") }' "$_PPG/summary.tsv" 2>/dev/null; }

@@ -38,8 +38,19 @@
 # lines for the current UTC minute are printed, and `--restamp` applies them
 # as ONE commit through bin/lib/schema-restamp.sh (sr_apply).
 #
+# PROGRESS, NOT THE CLOCK (BH-11618, rule BH-11582). Each component runs under
+# sgp_run (bin/lib/suite-progress.sh, from this script's own bin/lib): no fixed
+# time limit, a stop only after the stall window with no progress (rows
+# run_build.verify.suite_stall_s, suite_stall_cpu_s, suite_stall_cpu_only_s).
+# The gate has no setting_get: it reads the windows from env HARNESS_SGP_ROWS
+# (the builder's _ppg_run in bin/lib/rb/pr.sh sets it), else the code
+# fallbacks. A stopped component is rc 124, could-not-run, and its <id>.err
+# ends with the `HARNESS_STALL: ...` line. The components get no
+# HARNESS_SGP_ROWS or HARNESS_SGP_LIB of their own (a suite they run must not
+# read the builder's windows as its own fixture).
+#
 # NEVER SILENTLY GREEN. A component whose script is missing (rc 127), whose
-# runner cannot start (125), that times out (124) or ends in any rc other than
+# runner cannot start (125), that stalls or times out (124) or ends in any rc other than
 # 0 or 1 is could-not-run, not green. A rules pack that exits 1 with no finding
 # line is could-not-run too (bin/lib/rb/gates.sh reads it the same way).
 #
@@ -56,7 +67,9 @@
 #
 # Knobs (env only, no setting row: the gate decides nothing about business):
 #   PREPUSH_GATE_JOBS       components run at once (default 4)
-#   PREPUSH_GATE_TIMEOUT_S  per-component cap in seconds (default 300)
+#   PREPUSH_GATE_TIMEOUT_S  per-component cap in seconds (default 300), read
+#                           ONLY when bin/lib/suite-progress.sh cannot be loaded
+#   HARNESS_SGP_ROWS        the stall windows, `suite_stall_s=<n> ...` (sgp_rows)
 #   PREPUSH_GATE_TABLE      a TSV of `id<TAB>argv` rows replacing the table
 #                           (the test seam; <base> <fork> <out> are replaced)
 #   HARNESS_TEST_SANDBOX    set to 1 for the components when unset, the same
@@ -98,9 +111,22 @@ table() {
 }
 
 # run_one <id> <argv> — one component, from the tree root, on its own files.
+# stdout to <id>.out, stderr to <id>.err. Under sgp_run when it is loaded.
 run_one() {
   local id="$1" argv="$2" t0 rc tmo=()
   argv=${argv//<base>/$BASE}; argv=${argv//<fork>/$FORK}; argv=${argv//<out>/$OUT}
+  if [ "$SGP" = 1 ]; then
+    : > "$OUT/$id.out"; : > "$OUT/$id.err"
+    t0=$(date +%s)
+    sgp_run "$OUT/$id.out" npm "" env -u HARNESS_SGP_ROWS -u HARNESS_SGP_LIB bash -c \
+      'cd "$1" && export TI_BASE="$2" HARNESS_TEST_SANDBOX="$3" && exec bash -c "$4" 2>>"$5"' \
+      _ "$TREE" "$FORK" "${HARNESS_TEST_SANDBOX:-1}" "$argv" "$OUT/$id.err"
+    rc=$?
+    [ "$rc" = 124 ] && [ -n "${SGP_STALL:-}" ] && echo "$SGP_STALL" >> "$OUT/$id.err"
+    echo "$rc" > "$OUT/$id.rc"
+    echo $(( $(date +%s) - t0 )) > "$OUT/$id.sec"
+    return 0
+  fi
   if command -v timeout >/dev/null 2>&1; then tmo=(timeout "$TIMEOUT"); elif command -v gtimeout >/dev/null 2>&1; then tmo=(gtimeout "$TIMEOUT"); fi
   t0=$(date +%s)
   ( cd "$TREE" && export TI_BASE="$FORK" HARNESS_TEST_SANDBOX="${HARNESS_TEST_SANDBOX:-1}" \
@@ -138,7 +164,11 @@ show_findings() {
     head -15 "$OUT/$id.out" | sed 's/^/    /'
     return
   fi
-  [ "$2" = could-not-run ] && why="    (could not run: rc $(cat "$OUT/$id.rc"); a rc 124 is the ${TIMEOUT}s cap, a rc 127 a missing script)"
+  if [ "$SGP" = 1 ]; then
+    [ "$2" = could-not-run ] && why="    (could not run: rc $(cat "$OUT/$id.rc"); a rc 124 is a stall: no progress for the window (row run_build.verify.suite_stall_s), a rc 127 a missing script)"
+  else
+    [ "$2" = could-not-run ] && why="    (could not run: rc $(cat "$OUT/$id.rc"); a rc 124 is the ${TIMEOUT}s cap, a rc 127 a missing script)"
+  fi
   [ -n "$why" ] && echo "$why"
   cat "$OUT/$id.out" "$OUT/$id.err" 2>/dev/null | grep . | tail -n 15 | sed 's/^/    /'
 }
@@ -213,7 +243,7 @@ while [ $# -gt 0 ]; do
     --jobs) JOBS="$2"; shift 2 ;;
     --list) MODE=list; shift ;;
     --restamp) MODE=restamp; shift ;;
-    -h|--help) sed -n '2,62p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,76p' "$0"; exit 0 ;;
     *) die2 "unknown argument '$1' (see --help)" ;;
   esac
 done
@@ -221,6 +251,11 @@ done
 [[ "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die2 "PREPUSH_GATE_TIMEOUT_S must be a whole number >= 1 (got '$TIMEOUT')"
 
 if [ "$MODE" = list ]; then table; exit 0; fi
+
+# The progress rule (BH-11618): this checkout's own lib. Without it, the
+# per-component PREPUSH_GATE_TIMEOUT_S cap as before.
+SGP=0
+if [ -r "$HERE/lib/suite-progress.sh" ] && . "$HERE/lib/suite-progress.sh" && command -v sgp_run >/dev/null 2>&1; then SGP=1; fi
 
 git -C "$TREE" rev-parse --verify -q "$BASE^{commit}" >/dev/null 2>&1 || die2 "base '$BASE' does not resolve in $TREE"
 if [ "$MODE" = restamp ]; then do_restamp; exit $?; fi

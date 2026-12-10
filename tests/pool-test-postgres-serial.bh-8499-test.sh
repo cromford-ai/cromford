@@ -9,12 +9,13 @@
 #   F1-F13  pgt_failed_files reads `FAIL <path>` lines of a red run: only real
 #           test files in the repo, deduped, under the rerun cap knob; a FAIL
 #           line it cannot use refuses the whole list (rc 3).
-#   P1-P10  pgt_run_files runs each file on its own fresh cluster, inside the
-#           budget knob, and returns 0 / the first red rc / 125 (could not run).
+#   P1-P10  pgt_run_files runs each file on its own fresh cluster, with no
+#           total budget (BH-11618), and returns 0 / the first red rc / 125
+#           (could not run).
 #   X1-X10  HARNESS_SUITE_RUN reruns the failed files once after an ENOSPC red,
 #           and only when the rerun is eligible.
 #   S1-S7   POOL_TEST_POSTGRES_SERIAL=1 runs a selected suite one file at a time.
-#   K1      the three knob rows.
+#   K1      the two knob rows.
 #
 # The suite-run block is lifted VERBATIM from the pipeline by its markers, as
 # pool-test-postgres-enospc.bh-8175-test does. initdb/pg_ctl/postgres, setpriv,
@@ -258,12 +259,15 @@ grep -q 'run test -- tests/b.test.ts' "$T/order.log" && bad "P5: no run after lo
 [ "$(pgdirs)" = 0 ] && ok || bad "P8: no pgtest.* dir after P5"
 reset
 echo "echo 1100 > \"$T/now\"" > "$T/hook/a.test.ts"
+# TEST-CHANGE (BH-11618): the total budget POOL_TEST_PG_SERIAL_BUDGET_S is gone
+# (rule BH-11582: no total limit). The same clock jump with the row at 60 now
+# stops nothing: every file runs on its own cluster.
 v=$(prun POOL_TEST_PG_SERIAL_BUDGET_S=60 -- tests/a.test.ts tests/b.test.ts tests/c.test.ts)
-[ "$v" = 'rc=125 dir=' ] && ok || bad "P6: budget spent → 125: '$v'"
-grep -qx 'HARNESS_PG_FILE: tests/a.test.ts (rc=0)' "$P" && ok || bad "P6: the first file ran: $(cat "$P")"
-[ "$(n 'HARNESS_PG_FILE: tests/b.test.ts (not run: budget spent)' "$P")$(n 'HARNESS_PG_FILE: tests/c.test.ts (not run: budget spent)' "$P")" = 11 ] && ok \
-  || bad "P6: every file past the budget is listed as not run: $(cat "$P")"
-[ "$(grep -c '^HARNESS_PG: up ' "$P")" = 1 ] && ok || bad "P6: no cluster starts past the budget: $(cat "$P")"
+[ "$v" = 'rc=0 dir=' ] && ok || bad "P6: no total budget → every file runs, rc 0: '$v'"
+[ "$(n 'HARNESS_PG_FILE: tests/a.test.ts (rc=0)' "$P")$(n 'HARNESS_PG_FILE: tests/b.test.ts (rc=0)' "$P")$(n 'HARNESS_PG_FILE: tests/c.test.ts (rc=0)' "$P")" = 111 ] && ok \
+  || bad "P6: each file has its rc=0 line: $(cat "$P")"
+grep -q 'budget spent' "$P" && bad "P6: no file is 'budget spent': $(cat "$P")" || ok
+[ "$(grep -c '^HARNESS_PG: up ' "$P")" = 3 ] && ok || bad "P6: one cluster per file: $(cat "$P")"
 reset
 fo a.test.ts 124
 v=$(prun -- tests/a.test.ts tests/b.test.ts)
@@ -400,7 +404,8 @@ grep -qx 'HARNESS_PG_SERIAL: on (3 file(s), one fresh cluster each)' "$OUT" && o
 reset
 
 # ---- K: the knob rows -----------------------------------------------------------
-for k in 'POOL_TEST_POSTGRES_SERIAL:0' 'POOL_TEST_PG_RERUN_MAX_FILES:20' 'POOL_TEST_PG_SERIAL_BUDGET_S:1500'; do
+# TEST-CHANGE (BH-11618): POOL_TEST_PG_SERIAL_BUDGET_S is retired (its knob file is deleted).
+for k in 'POOL_TEST_POSTGRES_SERIAL:0' 'POOL_TEST_PG_RERUN_MAX_FILES:20'; do
   J="$DIR/catalog/lanes.d/fly-pool.knobs.d/${k%%:*}.json"
   [ "$(jq -c '[.env,.type,.default,.read_in,.settable]' "$J" 2>/dev/null)" = "[\"${k%%:*}\",\"int\",${k#*:},\"bin/lib/pg-test.sh\",true]" ] && ok \
     || bad "K1: knob row ${k%%:*} (int, default ${k#*:}, read in bin/lib/pg-test.sh, settable)"

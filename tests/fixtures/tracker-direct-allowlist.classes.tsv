@@ -1,0 +1,176 @@
+# tests/fixtures/tracker-direct-allowlist.classes.tsv — BH-11621: the class of
+# every path on tests/fixtures/tracker-direct-allowlist.txt (the BH-7919
+# ratchet allowlist). One row per path: <path> TAB <class> TAB <reason>.
+# Sorted by path (LC_ALL=C), unique. `#` lines and blank lines are comments.
+# Pinned by tests/tracker-direct-classes.bh-11621-test.sh.
+#
+# Classes (closed vocabulary, nothing else passes):
+#   probe-only     the file only checks that a tracker answers, or defines the
+#                  fleet.conf board_prefix field (column 4).
+#   pr-surface     every scanned line aims the /issues endpoint at a pull
+#                  request (labels, comments, events, search with is:pr).
+#   owned-by #<n>  the file reads or writes a ticket directly; ticket #n moves
+#                  it onto bin/lib/tracker.sh. #7922 is the unfiled C1/C2
+#                  remainder of that closed ticket.
+# A ticket-targeting file with no owner has no class, so it cannot be listed.
+#
+# Per-line rule (the reason column names it): L1 board_prefix read that feeds
+# a probe or the field definition; L2 board_prefix read that picks a ticket
+# lane or a board base URL (the contract read is tracker_board_prefix);
+# L3 /issues/<n> where <n> is a PR; L4 search/issues with is:pr or type:pr;
+# L5 /issues/<n> or /issues? on a ticket, or a number that can be either;
+# L6 gh issue ...; L7 curl to /tickets or /boards; L8 a smoke probe.
+# Per file: any L2/L5/L6/L7 line makes it owned-by; else any L3/L4 line makes
+# it pr-surface; else probe-only.
+# Owner rules, first match wins: 1 #11452; 2 #11619 (C1 of #11453);
+# 3 #11620 (C2 of #11453); 4 #7922 (the C2 files of #7923 comment
+# 7189551257); 5 an open ticket whose body names the path (#11550);
+# 6 #7923 ("every remaining direct call in the ratchet allowlist that targets
+# a ticket moves to the contract").
+bin/apply-migrations.sh	owned-by #7923	L2: reads board_prefix itself to pick the app endpoint; the contract read is tracker_board_prefix; owner rule 6
+bin/batch-resolve.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/blocked-resolver.d/bh-9282-decline-next.sh	owned-by #11620	L2: board_prefix picks the board or issues lane for the ticket; owner rule 3
+bin/blocked-resolver.sh	owned-by #11620	L2+L5+L7: board_prefix, /boards curl and gh_rest issues/$num/comments on the ticket; owner rule 3
+bin/board-closeout.sh	owned-by #7923	L2: board_prefix picks the board base URL to close a ticket; owner rule 6
+bin/board-conformance.sh	probe-only	L1: the conformance probe reads board_prefix only to probe the tracker
+bin/bootstrap-machine.sh	probe-only	L8: smoke probe issues?per_page=1 proves the token reads the repo
+bin/box-chat.sh	owned-by #7923	L2: reads board_prefix itself for the board context; the contract read is tracker_board_prefix; owner rule 6
+bin/ci-image-rollout.sh	owned-by #7923	L2+L5: board_prefix and gh api POST repos/$repo/issues files a ticket; owner rule 6
+bin/cmd-dispatch-issue.sh	owned-by #11452	L2: board_prefix picks the issues lane for the console command; owner rule 1
+bin/cost-local-brake.sh	pr-surface	L4: search/issues with type:pr counts merged PRs
+bin/cost-rollup.sh	pr-surface	L4: search/issues with type:pr counts merged PRs
+bin/data-lane-apply.sh	pr-surface	L3: gh_rest issues/$PR/comments reads the data-lane PR thread
+bin/decompose-parent-close.sh	owned-by #7922	L2: board_prefix picks the lane to close the parent ticket; owner rule 4
+bin/dep-verify.sh	owned-by #11619	L5: gh_rest issues/$CHILD reads the child ticket; owner rule 2
+bin/fleet-conf.sh	probe-only	L1: defines the fleet.conf board_prefix field (column 4)
+bin/gh-ledger-report.sh	pr-surface	L4: search/issues with is:pr counts merged PRs
+bin/hotfix-after-deploy.sh	owned-by #7923	L2+L5: board_prefix and gh api issues/$ISSUE reads the ticket state; owner rule 6
+bin/hotfix-migrate.sh	pr-surface	L3: gh api issues/$n/comments, $n read off the /pull/ URL
+bin/hotfix-seen.sh	owned-by #7923	L2+L5: board_prefix and the ai-build issues list (tickets); owner rule 6
+bin/launch-fastpath.sh	owned-by #7923	L2+L5: board_prefix and gh_rest issues/$n reads the ticket and its blockers; owner rule 6
+bin/lead-review-land.sh	owned-by #7923	L2: board_prefix = "-" finds the ticket of a lead BLOCK; owner rule 6
+bin/lead-review.sh	owned-by #11452	L5: gh_rest issues/$tn and its comments read the ticket; owner rule 1
+bin/lead-verdict.sh	pr-surface	L3: gh_rest issues/$2/comments posts the protected-path note on the PR
+bin/lib/archie-fm-improve/tickets.sh	owned-by #7923	L5: issues list, comments, timeline and reopen of a ticket; owner rule 6
+bin/lib/archie-fm-queue/enqueue.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/archie-fm-queue/reconcile.sh	owned-by #7923	L5+L6: gh_rest issues/$2 reads a ticket; alert names gh issue close; owner rule 6
+bin/lib/block-gate.sh	pr-surface	L3: gh api issues/$num/comments on the PR (block-gate refusal mark)
+bin/lib/box-move/proof.sh	pr-surface	L4: search/issues with is:pr is:merged counts merges
+bin/lib/br-pool-terminals.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/br/discovery.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/console-preview.sh	pr-surface	L3: cpv_comments reads issues/$n/comments of the console PR (#11452 lists it)
+bin/lib/console-qa-gate.sh	pr-surface	L3: gh_rest issues/$pr/comments reads the PR QA marker (#11452 lists it)
+bin/lib/data-lane-pending.sh	pr-surface	L3: issues/$num/labels, $num read off the data-lane draft PR URL
+bin/lib/dep-verify-lib.sh	owned-by #11619	L2: board_prefix picks the lane to read the child ticket; owner rule 2
+bin/lib/fc-board.sh	owned-by #7923	L7: curl $BASE/boards/$BOARD_ID/tickets files child tickets; owner rule 6
+bin/lib/fc-issues.sh	owned-by #7923	L5+L6: gh issue create and issues/$ISSUE comments on the parent ticket; owner rule 6
+bin/lib/file-children.sh	owned-by #7922	L2: board_prefix picks the child-filing lane; owner rule 4
+bin/lib/gate-release/reoffer.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/gh-rest.sh	owned-by #7923	L5: gh_rest_issue_state/gh_rest_comment take any issue number, ticket or PR; owner rule 6
+bin/lib/gh-shim/followup-guard.sh	probe-only	L6 exception: gh issue create is the refusal text of the gh-shim guard
+bin/lib/hold-push.sh	owned-by #7923	L2+L5: board_prefix = "-" and gh_rest issues/$n reads the ticket thread; owner rule 6
+bin/lib/hold.sh	owned-by #7923	L5: gh api issues/$n and its comments read and write the ticket hold; owner rule 6
+bin/lib/hotfix-lib.sh	owned-by #7923	L2+L5: board_prefix and gh_rest issues/$n/labels on the ticket; owner rule 6
+bin/lib/inapp-deps/core.sh	owned-by #7923	L7: curl $BASE$BP/boards/$bid/tickets reads board tickets; owner rule 6
+bin/lib/inapp-deps/release.sh	owned-by #7923	L2+L7: board_prefix and curl /boards/$bid/tickets; owner rule 6
+bin/lib/issue-comment-cmd.sh	owned-by #11452	L2+L5: board_prefix and gh api issues/$n comments on the ticket; owner rule 1
+bin/lib/issue-record.sh	owned-by #7923	L5: gh_rest issues list and issues/$n read tickets; owner rule 6
+bin/lib/issue-state-lib.sh	owned-by #7923	L5: gh_rest issues/$n, timeline and ai-build label on the ticket; owner rule 6
+bin/lib/lead-gates-selfcheck.sh	owned-by #11452	L5: gh_rest issues/$tn reads the ticket; owner rule 1
+bin/lib/mc-full-label-expiry.sh	pr-surface	L3: gh_rest issues/$n on each batch member PR of the draft
+bin/lib/mc-prequeue.d/dispatch.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/mc-prequeue.d/red-comment.sh	pr-surface	L3: gh_rest issues/$num/comments posts the prequeue-red note on the PR
+bin/lib/mc-stack-fast.sh	pr-surface	L3: gh api issues/$num labels and mergify dequeue comment on the PR
+bin/lib/mc-stale-dequeue.sh	pr-surface	L3: gh api issues/$num/comments reads the queued PR thread
+bin/lib/mc/classify.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/mc/queue.sh	pr-surface	L3: gh api issues/$num labels and comments, $num from the PR URL (merge queue)
+bin/lib/mc/rebase.sh	pr-surface	L3: gh api issues/$num/comments posts the rebase note on the PR
+bin/lib/mc/review-block-park.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/mc/settle.sh	owned-by #7923	L2+L5: board_prefix = "-" and gh_rest issues/$num of the ticket; owner rule 6
+bin/lib/mrb-act.sh	pr-surface	L3: gh_rest issues/$1/labels puts the hotfix label on the revert PR
+bin/lib/needs-human/release.sh	owned-by #7923	L5: gh_rest issues/$n/comments reads the ticket thread; owner rule 6
+bin/lib/plan-blocked.sh	owned-by #11619	L2+L5: board_prefix and the ticket comments since the plan; owner rule 2
+bin/lib/pool-push-rejected.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/pr-dep-gate.sh	owned-by #7923	L5: gh api issues/$issue body and state of the ticket; owner rule 6
+bin/lib/pr-owner/stale.sh	owned-by #7923	L2+L7: board_prefix and curl /boards/$bid/tickets; owner rule 6
+bin/lib/pr-owner/superseded.sh	owned-by #7923	L2+L5+L7: board_prefix, issues/$n and curl /boards/$id/tickets; owner rule 6
+bin/lib/pr-self-check-validate.sh	pr-surface	L3: gh_rest issues/$PSC_PR_N/comments reads the PR thread
+bin/lib/pr-self-check.sh	owned-by #11452	L5: gh_rest issues/$par reads the parent ticket; owner rule 1
+bin/lib/prebuild-repro/stop.sh	owned-by #11619	L2+L5+L7: board_prefix, ticket comments and the board /tickets turn; owner rule 2
+bin/lib/prebuild-repro/thread.sh	owned-by #11619	L2+L5: board_prefix and gh_rest issues/$n reads the ticket thread; owner rule 2
+bin/lib/queue-flake-fix.sh	pr-surface	L3: gh api issues/$num/labels routes the PR to the flake-fix queue
+bin/lib/queue-risk.sh	pr-surface	L3: gh api issues/$num labels and events on the queued PR
+bin/lib/rb-full-ci-label.sh	pr-surface	L3: gh api issues/$num/labels, $num read off the /pull/ URL
+bin/lib/rb-pr-labels.sh	pr-surface	L3: gh api issues/$num/labels, $num read off the /pull/ URL
+bin/lib/rb/gates.d/closed-issue-skip.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/rb/gates.d/issue-created-at.sh	owned-by #7923	L2+L5: board_prefix = "-" and gh_rest issues/$TICKET; owner rule 6
+bin/lib/rb/gates.sh	owned-by #7923	L2+L5: board_prefix and gh_rest issues/$TICKET; owner rule 6
+bin/lib/rb/plan.sh	owned-by #7923	L2+L5+L7: board_prefix, curl /tickets/$TICKET and the ticket thread; owner rule 6
+bin/lib/rb/pr.sh	pr-surface	L3: gh api issues/$num/labels, $num read off the /pull/ URL
+bin/lib/rb/review.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/ready-queue.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/registry.sh	probe-only	L1: defines the registry's board_prefix field (fleet.conf column 4)
+bin/lib/reopen-reason.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/revert-reason.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/rollout-refusal.sh	owned-by #7922	L5: gh_rest issues/$num/comments reads the ticket thread; owner rule 4
+bin/lib/rt/gate.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/rt/scope.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/selection-gate.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/silence-scan.sh	pr-surface	L3: gh_rest issues/$n/labels puts the silence label on the PR
+bin/lib/slice-closeout.sh	owned-by #7922	L5: gh_rest issues/$n reads the parent ticket; owner rule 4
+bin/lib/slice-gate.sh	owned-by #7923	L5: gh_rest issues/$n reads the ticket to slice; owner rule 6
+bin/lib/slice-prs.sh	owned-by #7923	L5: gh_rest issues/$n/timeline reads the ticket timeline; owner rule 6
+bin/lib/slice-remainder.sh	owned-by #7922	L5: gh_rest issues/$n reads the parent ticket; owner rule 4
+bin/lib/stack-wait.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/starved-ready.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/steer-deliver.sh	owned-by #11452	L2+L5: board_prefix and gh api issues/$n/comments on the ticket; owner rule 1
+bin/lib/ticket-hold-cmd.sh	owned-by #11452	L2+L5: board_prefix and gh api issues/$n labels and comments; owner rule 1
+bin/lib/ticket-ownership.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/lib/triage-hotfix-lib.sh	owned-by #7923	L5: gh_rest ai-build issues list (tickets); owner rule 6
+bin/lib/triage-shards-lib.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/triage-state.sh	owned-by #11619	L5: gh_rest issues/$n reads the ticket; owner rule 2
+bin/lib/triage-throttle.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/trigger-actor.sh	owned-by #11619	L2+L5: board_prefix and gh_rest issues/$n events and comments; owner rule 2
+bin/lib/unblock/act.sh	owned-by #7923	L5: gh api POST repos/$_UB_SLUG/issues files a ticket; owner rule 6
+bin/lib/unblock/override.sh	pr-surface	L3: gh_rest issues/$pr events and comments on the PR
+bin/lib/untriaged-board-read.sh	owned-by #7923	L7: curl $base$pfx/boards/$bid/tickets reads board tickets; owner rule 6
+bin/lib/wake-class-split-chain.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/lib/web-human/board.sh	owned-by #7923	L5: gh api issues/$num/comments on the ticket of the human step; owner rule 6
+bin/merge-conductor.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/merge-sweep.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/merged-ticket-advance.sh	owned-by #7923	L2: board_prefix picks the lane to advance the ticket; owner rule 6
+bin/mergify-queue-time.sh	pr-surface	L3: gh_rest issues/$num/events on each merged PR
+bin/collaborator-5-watch.sh	owned-by #7923	L7: curl a requests-board /boards/<id>/tickets over ssh; owner rule 6
+bin/needs-human-hold.sh	owned-by #7923	L2+L5: board_prefix and gh api issues/$N/comments on the ticket; owner rule 6
+bin/orphan-reconcile.sh	owned-by #11550	L2+L5: board_prefix and gh_rest issues/$NUM reads the blocker ticket; owner rule 5
+bin/pipeline-health.sh	owned-by #11550	L2+L5: board_prefix = "-" and the open issues list; owner rule 5
+bin/plan-sibling.sh	owned-by #7923	L2+L5: board_prefix = "-" and the open issues list; owner rule 6
+bin/planned-files-cheap.sh	owned-by #7923	L5: gh_rest issues/$N reads the ticket; owner rule 6
+bin/pm-signals.d/common-board.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/post-proposal.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/pr-owner-sweep.sh	pr-surface	L3: gh_rest issues/$1/labels on the swept PR
+bin/pr-title-backfill.sh	owned-by #7923	L5: gh_rest issues/$ISSUE reads the ticket title; owner rule 6
+bin/preplan-candidates.sh	owned-by #7923	L2+L5+L7: board_prefix, ai-build issues list and curl /boards; owner rule 6
+bin/prompt-eval.sh	owned-by #7923	L2: board_prefix picks the gh-issues or board-api lane; owner rule 6
+bin/readiness-report.sh	owned-by #11550	L5: gh api ai-build issues list (tickets); owner rule 5
+bin/registry-export.sh	probe-only	L1: exports the registry's board_prefix field (fleet.conf column 4)
+bin/registry-seed.sh	probe-only	L1: seeds the registry's board_prefix field (fleet.conf column 4)
+bin/registry.sh	probe-only	L1: writes the registry's board_prefix field (fleet.conf column 4)
+bin/reopen-metrics.sh	owned-by #7923	L6: gh issue events of tickets (alert text names the read); owner rule 6
+bin/replan-check.sh	owned-by #7923	L5: gh_rest issues/$b, child and parent comments (tickets); owner rule 6
+bin/review-autopilot.sh	pr-surface	L3: gh api issues/$num/comments reads the reviewed PR thread
+bin/review-rescue.sh	pr-surface	L3: alert text names the data-lane-pending label DELETE on the PR
+bin/run-decompose.sh	owned-by #7922	L2+L6: board_prefix and gh issue view of the ticket; owner rule 4
+bin/run-preplan.sh	owned-by #7923	L2+L7: board_prefix and curl /tickets/$TICKET; owner rule 6
+bin/run-rollout.sh	owned-by #7922	L2+L6: board_prefix and gh issue view of the ticket; owner rule 4
+bin/scheduler.sh	owned-by #7923	L5: gh_rest ai-build issues list and issues/$k (tickets); owner rule 6
+bin/split-watchdog.sh	owned-by #11620	L2+L7: board_prefix and curl /boards; owner rule 3
+bin/stack-launch.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/staff-outcomes.sh	owned-by #7923	L5: gh_rest issues/<n> of the ticket_url; owner rule 6
+bin/triage-gate.sh	owned-by #7923	L2+L5+L7: board_prefix, ai-build issues list and curl /boards; owner rule 6
+bin/triage-map.sh	owned-by #7923	L2: board_prefix picks the board base URL for the ticket map; owner rule 6
+bin/triage-shard.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
+bin/unblocked-children.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/untriaged-digest.sh	owned-by #7923	L2: board_prefix picks the board base URL for the ticket read; owner rule 6
+bin/utilization-quiet.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
+bin/watchdog-responder.sh	owned-by #7923	L2: board_prefix picks the board base URL for the ticket; owner rule 6

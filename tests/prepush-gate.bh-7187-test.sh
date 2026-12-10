@@ -130,9 +130,11 @@ has "GREEN" && ok || bad "G3: no GREEN verdict line"
 # --- G4: could-not-run is never green ------------------------------------------------------
 printf 'ghost\tbin/no-such-tool-7187.sh --check\n' > "$T/t4a.tsv"
 printf 'stuck\tbash -c "exit 125"\n' >> "$T/t4a.tsv"
-printf 'slow\tbash -c "%s 30"\n' "$WF_HOLD" >> "$T/t4a.tsv"  # determinism: ok the sleep is the component under test; the gate's 1 s timeout kills it, nothing waits on it
+printf 'slow\tbash -c "%s 30"\n' "$WF_HOLD" >> "$T/t4a.tsv"  # determinism: ok the sleep is the component under test; the gate's 1 s stall window stops it, nothing waits on it
 printf 'fine\ttrue\n' >> "$T/t4a.tsv"
-( cd "$R" && PREPUSH_GATE_TABLE="$T/t4a.tsv" PREPUSH_GATE_TIMEOUT_S=1 bash bin/prepush-gate.sh --base origin/main --out "$T/g4a" ) >"$T/out" 2>&1; RC=$?; OUT=$(cat "$T/out")
+# TEST-CHANGE (BH-11618): the components run under the stall rule (sgp_run), so
+# the 1 s stall window, not the PREPUSH_GATE_TIMEOUT_S cap, stops `slow`.
+( cd "$R" && PREPUSH_GATE_TABLE="$T/t4a.tsv" HARNESS_SGP_ROWS='suite_stall_s=1 suite_stall_cpu_s=0' bash bin/prepush-gate.sh --base origin/main --out "$T/g4a" ) >"$T/out" 2>&1; RC=$?; OUT=$(cat "$T/out")
 [ "$RC" = 1 ] && ok || bad "G4: rc $RC, want 1: $OUT"
 [ "$(state_of "$T/g4a" ghost)" = could-not-run ] && [ "$(state_of "$T/g4a" stuck)" = could-not-run ] && ok \
   || bad "G4: ghost=$(state_of "$T/g4a" ghost) stuck=$(state_of "$T/g4a" stuck)"
