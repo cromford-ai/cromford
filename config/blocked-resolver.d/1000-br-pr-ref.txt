@@ -160,7 +160,7 @@ br_close_pr() {
 #         name the issue cannot read it).
 br_hold_issue() {
   local p="$1" tkey="$2" rec="${3:--}" prefix slug n
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   [ "$prefix" = "-" ] || return 1
   slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
   case "$slug" in */*) ;; *) return 2 ;; esac

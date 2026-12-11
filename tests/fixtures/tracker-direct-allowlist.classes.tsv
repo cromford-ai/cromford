@@ -29,8 +29,6 @@
 # a ticket moves to the contract").
 bin/apply-migrations.sh	owned-by #7923	L2: reads board_prefix itself to pick the app endpoint; the contract read is tracker_board_prefix; owner rule 6
 bin/batch-resolve.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
-bin/blocked-resolver.d/bh-9282-decline-next.sh	owned-by #11620	L2: board_prefix picks the board or issues lane for the ticket; owner rule 3
-bin/blocked-resolver.sh	owned-by #11620	L2+L5+L7: board_prefix, /boards curl and gh_rest issues/$num/comments on the ticket; owner rule 3
 bin/board-closeout.sh	owned-by #7923	L2: board_prefix picks the board base URL to close a ticket; owner rule 6
 bin/board-conformance.sh	probe-only	L1: the conformance probe reads board_prefix only to probe the tracker
 bin/bootstrap-machine.sh	probe-only	L8: smoke probe issues?per_page=1 proves the token reads the repo
@@ -164,7 +162,6 @@ bin/run-decompose.sh	owned-by #7922	L2+L6: board_prefix and gh issue view of the
 bin/run-preplan.sh	owned-by #7923	L2+L7: board_prefix and curl /tickets/$TICKET; owner rule 6
 bin/run-rollout.sh	owned-by #7922	L2+L6: board_prefix and gh issue view of the ticket; owner rule 4
 bin/scheduler.sh	owned-by #7923	L5: gh_rest ai-build issues list and issues/$k (tickets); owner rule 6
-bin/split-watchdog.sh	owned-by #11620	L2+L7: board_prefix and curl /boards; owner rule 3
 bin/stack-launch.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
 bin/staff-outcomes.sh	owned-by #7923	L5: gh_rest issues/<n> of the ticket_url; owner rule 6
 bin/triage-gate.sh	owned-by #7923	L2+L5+L7: board_prefix, ai-build issues list and curl /boards; owner rule 6

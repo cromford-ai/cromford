@@ -70,6 +70,9 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/lib/preplan-lib.sh" 2>/dev/null || true
   . "$SELF/lib/split-watchdog.sh" 2>/dev/null || true
   . "$SELF/lib/split-watchdog-act.sh" 2>/dev/null || true
+  # The tracker seam (BH-11620): fleet.conf column 4 and the board's /boards list.
+  . "$SELF/lib/tracker.sh" 2>/dev/null || true
+  . "$SELF/lib/tracker/board.sh" 2>/dev/null || true
 }
 # The suite's seam: a file that overrides sw_next_step/sw_act with recorders.
 # Sandbox only, and settable:false in the registry, so no settings row reaches it.
@@ -204,9 +207,10 @@ inapp_families() { # <project> <prefix>
   [ -n "$base" ] || base=$("$SELF/fleet-conf.sh" "$p" prod 2>/dev/null)
   tok=$("$SELF/internal-token-for.sh" "$p" 2>/dev/null) || tok=""
   if [ -z "$base" ] || [ "$base" = - ] || [ -z "$tok" ]; then echo 1; return 0; fi
-  code=$(curl -s -m 30 -o "$TMP/boards.json" -w '%{http_code}' -H "Authorization: Bearer $tok" \
-         "$base$bp/boards" </dev/null 2>/dev/null) || code=000
-  [ "$code" = 200 ] || { echo 1; return 0; }
+  # The /boards list through the board adapter (curl -f: an HTTP error is a
+  # failed read). A 2xx that is not a board list is unknown too (BH-1007).
+  TRK_BOARD_BASE="$base$bp" TRK_BOARD_TOKEN="$tok" TRK_BOARD_MAX_TIME=30 trk_board_boards_raw </dev/null > "$TMP/boards.json" 2>/dev/null || { echo 1; return 0; }
+  jq -e '(.boards? // .) | type == "array"' "$TMP/boards.json" >/dev/null 2>&1 || { echo 1; return 0; }
   echo '[]' > "$TMP/all.json"
   for bid in $(jq -r '(.boards? // .) | .[]?.id // empty' "$TMP/boards.json" 2>/dev/null); do
     n=$((n + 1))
@@ -363,7 +367,7 @@ run_project() { # <project> <decisions already spent this tick>
   max=$(knum "${SPLIT_WATCHDOG_MAX_FAMILIES:-25}" 25)
   rre="${SPLIT_WATCHDOG_RETRY_REASONS:-plan session produced no output|PLAN_STALE}"
   repo=$("$SELF/fleet-conf.sh" "$p" repo 2>/dev/null) || repo=""
-  bp=$("$SELF/fleet-conf.sh" "$p" board_prefix 2>/dev/null) || bp=""
+  bp=$(HARNESS="${SELF%/bin}" tracker_board_prefix "$p" 2>/dev/null) || bp=""
   ROUTE=box
   if command -v routing_builder >/dev/null 2>&1; then
     [ "$(routing_builder "$p" 2>/dev/null)" = pool ] && ROUTE=pool

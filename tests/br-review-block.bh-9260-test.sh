@@ -134,6 +134,9 @@ br_corpus "$DIR" "$T/br-corpus.sh" || exit 1
 extract() { local f="$1"; shift; for fn in "$@"; do awk -v F="^$fn\\(\\)" '$0~F{f=1} f{print} f&&/^}$/{exit}' "$f"; done; }
 extract "$T/br-corpus.sh" br_findings br_findings_join br_slug_of_url > "$T/bf.sh"
 [ "$(grep -c '^br_.*() {' "$T/bf.sh")" = 3 ] && ok || bad "R3 could not extract br_findings"
+# BH-11620: the PR-thread read goes through br_trk and the tracker seam, which
+# br_modules_install put under $H.
+extract "$T/br-corpus.sh" br_trk >> "$T/bf.sh"
 G="$T/r3"; mkdir -p "$G/gh" "$G/h/state" "$G/h/logs"
 bf() { # bf <row-why> -> "<rc>|<stdout>"
   ( export HARNESS="$G/h" HARNESS_VERDICT_AUTHORS=app/cromford HARNESS_OPERATOR_LOGIN=operator

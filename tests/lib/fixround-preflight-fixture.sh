@@ -96,6 +96,10 @@ EOF
   awk '/^# >>> br fixround preflight/{f=1} f{print} /^# <<< br fixround preflight/{f=0}' "$BR" > "$T/pre.sh"
   awk '/^br_fix_round\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$BR" > "$T/fixround.sh"
   awk '/^br_findings\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$BR" > "$T/findings.sh"
+  # BH-11620: br_findings reads the PR thread through br_trk, which loads the
+  # tracker seam out of $H.
+  awk '/^br_trk\(\)/ {p=1} p{print} p&&/^}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$T/findings.sh"
+  scratch_install_closure bin/lib/tracker.sh "$H" >/dev/null || return 1
   awk '/^br_rereview\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$BR" > "$T/rereview.sh"
 
   # The record helpers keep the lane's contract (a failed write is rc 1) over

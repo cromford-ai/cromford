@@ -17,8 +17,8 @@
 # The root is ${HARNESS:-} and nothing else (D43): with no root, a step does
 # nothing and returns non-zero.
 
-_ps_int() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
-_ps_sint() { case "${1:-}" in -) return 1 ;; -*) _ps_int "${1#-}" ;; *) _ps_int "$1" ;; esac; }
+. "$(dirname "${BASH_SOURCE[0]}")/std/int.sh" || return 1
+_ps_sint() { case "${1:-}" in -) return 1 ;; -*) std_is_int "${1#-}" ;; *) std_is_int "$1" ;; esac; }
 
 # pool_stall_verdict <queued> <budget> <hot_extra> <building|unknown> <ok|missing>
 #                    <since_epoch|-> <now> <threshold_s>
@@ -30,10 +30,10 @@ _ps_sint() { case "${1:-}" in -) return 1 ;; -*) _ps_int "${1#-}" ;; *) _ps_int 
 # count is `clear` and rc 2: a count this tick could not read is never a stall.
 pool_stall_verdict() {
   local q="${1:-}" b="${2:-}" h="${3:-}" bl="${4:-}" tok="${5:-}" since="${6:-}" now="${7:-}" thr="${8:-}" age stalled=0
-  _ps_int "$q" && _ps_sint "$b" && _ps_int "$h" && _ps_int "$now" && _ps_int "$thr" \
+  std_is_int "$q" && _ps_sint "$b" && std_is_int "$h" && std_is_int "$now" && std_is_int "$thr" \
     || { printf 'clear\n'; return 2; }
-  case "$bl" in unknown) ;; *) _ps_int "$bl" || { printf 'clear\n'; return 2; } ;; esac
-  case "$since" in -) ;; *) _ps_int "$since" || { printf 'clear\n'; return 2; } ;; esac
+  case "$bl" in unknown) ;; *) std_is_int "$bl" || { printf 'clear\n'; return 2; } ;; esac
+  case "$since" in -) ;; *) std_is_int "$since" || { printf 'clear\n'; return 2; } ;; esac
   [ "$thr" = 0 ] && { printf 'clear\n'; return 0; }
   if [ "$q" -gt 0 ]; then
     if [ "$tok" = missing ]; then stalled=1
@@ -60,7 +60,7 @@ pool_stall_cause() {
     printf 'machines list unusable (%s): cannot tell if the %s held slots are building\n' "${why:-no answer}" "$live"
     return 0
   fi
-  if _ps_int "$orph" && [ "$orph" -gt 0 ]; then
+  if std_is_int "$orph" && [ "$orph" -gt 0 ]; then
     printf '%s slots held by %s job files, %s building: %s on machines Fly does not list\n' "$live" "$live" "$bl" "$orph"
   else
     printf '%s slots held by %s job files, %s building: every held machine is listed, none is started\n' "$live" "$live" "$bl"
@@ -101,8 +101,8 @@ pool_inflight_hold_due() {
   local t="${1:-}" k="${2:-}" ls="${3:-}" inl="${4:-0}" lk="${5:-}" last="${6:-}" used="${7:-}" max="${8:-}" eff
   case "$t" in ''|*[!0-9]*) printf 'skip\tboard-ticket\n'; return 0 ;; esac
   case "$k" in RB-*) printf 'skip\trebase\n'; return 0 ;; RR-*) printf 'skip\trereview\n'; return 0 ;; LR-*) printf 'skip\tleadreview\n'; return 0 ;; CP-*) printf 'skip\tconsole-preview\n'; return 0 ;; OG-*) printf 'skip\tonboard-gate\n'; return 0 ;; FXR-*-*) printf 'skip\tfixround\n'; return 0 ;; esac
-  { _ps_int "$max" && [ "$max" -gt 0 ]; } || { printf 'skip\toff\n'; return 0; }
-  _ps_int "$used" || used=0
+  { std_is_int "$max" && [ "$max" -gt 0 ]; } || { printf 'skip\toff\n'; return 0; }
+  std_is_int "$used" || used=0
   [ "$ls" = ok ] || { printf 'skip\tlisting %s\n' "${ls:-none}"; return 0; }
   eff=absent; [ "$inl" = 1 ] && eff="$lk"
   [ -n "$last" ] && [ "$eff" = "$last" ] && { printf 'skip\tunchanged\n'; return 0; }
@@ -117,7 +117,7 @@ pool_inflight_hold_due() {
 # reap takes it first.
 pool_inflight_hold_grace() {
   local s="${1:-}" now="${2:-}" g="${3:-}"
-  _ps_int "$s" && _ps_int "$now" && _ps_int "$g" || { printf 'wait\n'; return 0; }
+  std_is_int "$s" && std_is_int "$now" && std_is_int "$g" || { printf 'wait\n'; return 0; }
   [ "$s" -le "$now" ] || { printf 'wait\n'; return 0; }
   if [ $((now - s)) -ge "$g" ]; then printf 'act\n'; else printf 'wait\n'; fi
   return 0
@@ -130,7 +130,7 @@ pool_inflight_hold_grace() {
 _ps_knob() {
   local n="${1:-}" d="${2:-}" mx="${3:-}" v
   v="${!n:-$d}"
-  if ! _ps_int "$v" || { [ -n "$mx" ] && [ "$v" -gt "$mx" ]; }; then
+  if ! std_is_int "$v" || { [ -n "$mx" ] && [ "$v" -gt "$mx" ]; }; then
     declare -F say >/dev/null 2>&1 && say "$n=$v is not a number of 0-$mx — using $d"
     v="$d"
   fi
@@ -149,7 +149,7 @@ pool_stall_step() {
   [ -n "$root" ] && [ -n "${P:-}" ] || return 1
   thr=$(_ps_knob POOL_STALL_ALERT_S 1800 86400)
   sf="$root/state/pool-stall/$P.json"
-  since=$(jq -r '.since // "-"' "$sf" 2>/dev/null); _ps_int "$since" || since=-
+  since=$(jq -r '.since // "-"' "$sf" 2>/dev/null); std_is_int "$since" || since=-
   now=$(date +%s)
   out=$(pool_stall_verdict "$q" "$b" "$h" "$bl" "$tok" "$since" "$now" "$thr")
   st="${out%%	*}"; age="${out#*	}"
@@ -181,8 +181,8 @@ pool_stall_step() {
 pool_stall_no_token() {
   local tv="${1:-}" q="${2:-0}" live="${3:-0}"
   [ -n "${HARNESS:-}" ] && [ -n "${P:-}" ] || return 1
-  _ps_int "$q" || q=0
-  _ps_int "$live" || live=0
+  std_is_int "$q" || q=0
+  std_is_int "$live" || live=0
   pool_stall_step "$q" 0 0 unknown missing "$(pool_stall_cause missing 0 "" "$live" unknown 0 "$tv")"
   declare -F say >/dev/null 2>&1 && say "no Fly token ($tv or FLY_API_TOKEN) in fly.env: queued $q, $live job files — nothing reaped, swept or spawned this tick"
   return 0
@@ -195,7 +195,7 @@ pool_stall_no_token() {
 # not list at all; an unusable listing makes building `unknown`, never 0.
 pool_stall_tick() {
   local bl=0 orph=0 f m st
-  if _ps_int "${QUEUED:-}" && [ "$QUEUED" -gt 0 ] && _ps_sint "${BUDGET:-}" && [ "$BUDGET" -le 0 ] && [ "${HOTFIX_EXTRA:-0}" = 0 ]; then
+  if std_is_int "${QUEUED:-}" && [ "$QUEUED" -gt 0 ] && _ps_sint "${BUDGET:-}" && [ "$BUDGET" -le 0 ] && [ "${HOTFIX_EXTRA:-0}" = 0 ]; then
     if [ "${LIST_OK:-0}" = 1 ] && [ -s "${LISTING:-}" ]; then
       for f in "${POOL:-}"/*.json; do
         [ -f "$f" ] || continue
@@ -241,7 +241,7 @@ pool_inflight_hold_step() {
   else
     last=""; lastv=""; seen=-
   fi
-  _ps_int "$seen" || seen=-
+  std_is_int "$seen" || seen=-
   v=""
   if command -v pool_hold_cache_lookup >/dev/null 2>&1 && pool_hold_cache_lookup "$TICKET"; then
     v="$_PHC_V"

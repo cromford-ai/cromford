@@ -18,7 +18,7 @@
 # The root is ${HARNESS:-} and nothing else (D43): with no root the tick does
 # nothing and returns non-zero.
 
-_pu_int() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+. "$(dirname "${BASH_SOURCE[0]}")/std/int.sh" || return 1
 
 # pool_underuse_verdict <queued> <building|unknown> <cap> <since_epoch|-> <now>
 #                       <threshold_s> <queue_min> <pct>
@@ -31,11 +31,11 @@ _pu_int() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
 # A non-number in any input is `clear` and rc 2.
 pool_underuse_verdict() {
   local q="${1:-}" b="${2:-}" cap="${3:-}" since="${4:-}" now="${5:-}" thr="${6:-}" qmin="${7:-}" pct="${8:-}" capacity age
-  _pu_int "$q" && _pu_int "$cap" && _pu_int "$now" && _pu_int "$thr" && _pu_int "$qmin" && _pu_int "$pct" \
+  std_is_int "$q" && std_is_int "$cap" && std_is_int "$now" && std_is_int "$thr" && std_is_int "$qmin" && std_is_int "$pct" \
     || { printf 'clear\n'; return 2; }
-  case "$since" in -) ;; *) _pu_int "$since" || { printf 'clear\n'; return 2; } ;; esac
+  case "$since" in -) ;; *) std_is_int "$since" || { printf 'clear\n'; return 2; } ;; esac
   [ "$b" = unknown ] && { printf 'clear\n'; return 0; }
-  _pu_int "$b" || { printf 'clear\n'; return 2; }
+  std_is_int "$b" || { printf 'clear\n'; return 2; }
   [ "$thr" = 0 ] && { printf 'clear\n'; return 0; }
   if [ "$cap" -gt 0 ]; then capacity="$cap"; else capacity=$((b + q)); fi
   if [ "$q" -le "$qmin" ] || [ $((b * 100)) -ge $((pct * capacity)) ]; then
@@ -52,7 +52,7 @@ pool_underuse_verdict() {
 _pu_knob() {
   local n="${1:-}" d="${2:-}" mx="${3:-}" v
   v="${!n:-$d}"
-  if ! _pu_int "$v" || { [ -n "$mx" ] && [ "$v" -gt "$mx" ]; }; then
+  if ! std_is_int "$v" || { [ -n "$mx" ] && [ "$v" -gt "$mx" ]; }; then
     declare -F say >/dev/null 2>&1 && say "$n=$v is not a number of 0-$mx — using $d"
     v="$d"
   fi
@@ -74,7 +74,7 @@ pool_underuse_tick() {
   qmin=$(_pu_knob POOL_UNDERUSE_QUEUE_MIN 5 100000)
   pct=$(_pu_knob POOL_UNDERUSE_PCT 50 100)
   q="${QUEUED:-}"; cap="${CAP:-0}"
-  _pu_int "$cap" || cap=0
+  std_is_int "$cap" || cap=0
   if [ "${LIST_OK:-0}" = 1 ] && [ -s "${LISTING:-}" ]; then
     for f in "${POOL:-}"/*.json; do
       [ -f "$f" ] || continue
@@ -86,7 +86,7 @@ pool_underuse_tick() {
     bl=unknown
   fi
   sf="$root/state/pool-underuse/$P.json"
-  since=$(jq -r '.since // "-"' "$sf" 2>/dev/null); _pu_int "$since" || since=-
+  since=$(jq -r '.since // "-"' "$sf" 2>/dev/null); std_is_int "$since" || since=-
   now=$(date +%s)
   out=$(pool_underuse_verdict "$q" "$bl" "$cap" "$since" "$now" "$thr" "$qmin" "$pct")
   vst="${out%%	*}"; age="${out#*	}"

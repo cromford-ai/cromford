@@ -21,8 +21,11 @@
 #   S1h  the record step's own script, run: shard 0 passes --reused, shard 1
 #        does not; no token is one skipped line, rc 0, the helper not called
 #   S1i  decisions reads needs.plan.outputs.reuse and echoes a `reuse:` line
-#   S1j  nightly: a record step, if: always(), token only there, gated on
-#        schedule; no `suite-reuse.sh plan`, no CI_PLAN_REUSE anywhere
+#   S1j  nightly: a record step, if: always(), token only in `record suite
+#        results` and `record suite loads`, each gated on schedule (each
+#        holder reads the secret once, through the schedule guard; in-memory
+#        mutations prove a third holder and an unguarded holder are red);
+#        no `suite-reuse.sh plan`, no CI_PLAN_REUSE anywhere
 #   S1k  no other job of harness-ci.yml references SUITE_LEDGER_TOKEN
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -37,7 +40,7 @@ fi
 # The YAML half writes the record step's run scripts for S1h and prints one
 # `ok <name>` / `FAIL <name>: <why>` line per check.
 python3 - "$DIR" "$T" > "$T/py.out" 2>&1 <<'PY'
-import sys, yaml, json
+import sys, yaml, json, copy
 root, tmp = sys.argv[1], sys.argv[2]
 ci = yaml.safe_load(open(root + '/.github/workflows/harness-ci.yml'))
 ng = yaml.safe_load(open(root + '/.github/workflows/harness-nightly.yml'))
@@ -146,8 +149,29 @@ if nrec:
     itn = idx(nj['shard'], lambda x: str(x.get('name', '')).startswith('the nightly suites, traced'))
     check('S1j nightly fingerprints before the traced run', 0 <= ifp < itn, (ifp, itn))
     open(tmp + '/nrecord.sh', 'w').write(s['run'])
-nholders = [s.get('name') for j in nj.values() for s in j.get('steps', []) if holds(s, 'SUITE_LEDGER_TOKEN')]
-check('S1j nightly token only in the record step', nholders == ['record suite results'], nholders)
+# Every nightly step that holds the token (BH-11652: BH-11459 added the
+# loads step beside the record step). Each holder must read the secret
+# exactly once, through the schedule guard; `run:` may read the env var.
+NGUARD = "${{ github.event_name == 'schedule' && secrets.SUITE_LEDGER_TOKEN || '' }}"
+NHOLDERS = ['record suite results', 'record suite loads']
+def ledger_holders(g):
+    return [(s.get('name'), s) for j in g['jobs'].values() for s in j.get('steps', []) if holds(s, 'SUITE_LEDGER_TOKEN')]
+def unguarded(g):
+    return [n for n, s in ledger_holders(g)
+            if (s.get('env') or {}).get('SUITE_LEDGER_TOKEN') != NGUARD
+            or json.dumps(s).count('secrets.SUITE_LEDGER_TOKEN') != 1]
+nholders = [n for n, _ in ledger_holders(ng)]
+check('S1j nightly token only in the two record steps', nholders == NHOLDERS, nholders)
+check('S1j each nightly token holder is gated on schedule', unguarded(ng) == [], unguarded(ng))
+na = copy.deepcopy(ng)
+na['jobs']['shard']['steps'].append({'name': 'leak', 'env': {'SUITE_LEDGER_TOKEN': NGUARD}})
+check('S1j neg: a third holder is caught', [n for n, _ in ledger_holders(na)] != NHOLDERS, ledger_holders(na))
+nb = copy.deepcopy(ng)
+next(s for n, s in ledger_holders(nb) if n == 'record suite loads')['env']['SUITE_LEDGER_TOKEN'] = '${{ secrets.SUITE_LEDGER_TOKEN }}'
+check('S1j neg: an unguarded holder is caught', unguarded(nb) == ['record suite loads'], unguarded(nb))
+nc = copy.deepcopy(ng)
+next(s for n, s in ledger_holders(nc) if n == 'record suite results')['with'] = {'token': '${{ secrets.SUITE_LEDGER_TOKEN }}'}
+check('S1j neg: a second secret read in a holder is caught', 'record suite results' in unguarded(nc), unguarded(nc))
 check('S1j nightly never plans', 'suite-reuse.sh plan' not in json.dumps(ng) and 'CI_PLAN_REUSE' not in json.dumps(ng))
 check('S1j nightly no job/workflow env token', not holds(ng.get('env', {}), 'SUITE_LEDGER') and all(not holds(j.get('env', {}), 'SUITE_LEDGER') for j in nj.values()))
 PY

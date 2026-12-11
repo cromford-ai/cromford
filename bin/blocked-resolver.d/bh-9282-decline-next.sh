@@ -204,7 +204,7 @@ The lead's $vword verdict (row $vrow) stands on head $h12, and CI is red on that
 Last fix round: ${last:-none recorded for this PR}.
 
 This PR needs a person: push a fix, merge it, or close it."
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   tk="${ck#"$p"-}"; [ "$tk" = "$ck" ] && tk=""
   if [ "$prefix" != "-" ]; then
     "$H/bin/lane-alert.sh" blocked-resolver "NEEDS_HUMAN: $p/$rkey: $url — the lead's $vword verdict (row $vrow) stands on $h12, CI is red, and the fix rounds on this head are spent. Push a fix, merge it, or close it. (Product board: no board comment is posted for this.)" >/dev/null 2>&1 || true

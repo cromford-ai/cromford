@@ -93,6 +93,11 @@ INNER
 chmod +x "$H/bin/fleet-conf.sh"
 
 printf '#!/bin/bash\necho token123\n' > "$H/bin/internal-token-for.sh"; chmod +x "$H/bin/internal-token-for.sh"
+# BH-11620: br_ticket_id reads column 4 through br_board_prefix and the boards
+# list through the board adapter, both loaded by br_trk out of $H.
+awk '/^br_trk\(\) \{/{p=1} p{print} p&&/^\}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$T/brlib.sh"
+awk '/^br_board_prefix\(\) \{/{p=1} p{print} p&&/^\}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$T/brlib.sh"
+scratch_install_closure bin/lib/br/keys.sh "$H" >/dev/null || exit 1
 
 mkdir -p "$T/fa"
 FA="$T/fa"

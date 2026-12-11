@@ -128,6 +128,11 @@ mc_num_of_url() { printf '%s' "\$1" | sed -nE 's#.*/pull/([0-9]+).*#\1#p'; }
 EOF
 # The REAL REST contract: every review / permission / compare read goes through it.
 printf '. "%s/bin/lib/gh-rest.sh"\n' "$DIR" >> "$T/stubs.sh"
+# BH-11620: br_findings reads the PR thread through br_trk, which loads the
+# tracker seam out of $H ($T/h, the scratch harness set up below).
+awk '/^br_trk\(\)/ {p=1} p{print} p&&/^}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$T/lib.sh"
+scratch_install_closure bin/lib/tracker.sh "$T/h" >/dev/null || exit 1
+printf 'H="${H:-%s}"\n' "$T/h" >> "$T/stubs.sh"
 L() { bash -c '. "$1"; . "$2"; shift 2; "$@"' _ "$T/stubs.sh" "$T/lib.sh" "$@"; }
 dec() { base64 -d 2>/dev/null; }
 

@@ -41,6 +41,8 @@ keys	br_key_source_phrase	mod
 keys	br_derive_ticket_key	mod
 keys	br_nokey_alert	mod
 keys	br_key_in_only	mod
+keys	br_trk	mod
+keys	br_board_prefix	mod
 discovery	br_from_queue	mod
 discovery	br_from_builds	mod
 discovery	br_rebuild_outcome	mod

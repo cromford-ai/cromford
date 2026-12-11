@@ -434,6 +434,10 @@ adj11() { # adj11 <post-rc> — drives the block; the posted body lands in $T/ad
   ( H="$H"; p=cromford; tkey=BH-5799; slug=example-org/cromford; rec="$REC11"
     adj_model=model-fixture; reason=test-tamper; verdict=ACCEPT; adj_prefix=""
     adj="$T/adj-run.txt"; printf 'the test was split, not weakened\nACCEPT\n' > "$adj"
+    # BH-11620: the block reads the board prefix through br_board_prefix (the
+    # tracker seam in bin/lib/br/keys.sh). Here it answers from the same
+    # fleet-conf stub ($H/prefix) that the block read by hand before.
+    br_board_prefix() { "$H/bin/fleet-conf.sh" "$1" board_prefix 2>/dev/null; }
     br_issue_comment() { printf '%s\n' "$3" > "$T/adj-posted.md"; return "$POST_RC"; }
     run() { . "$T/adj.sh"; }
     POST_RC="$1" run ) >/dev/null 2>&1

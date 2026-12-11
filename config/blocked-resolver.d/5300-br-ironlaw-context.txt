@@ -149,7 +149,7 @@ Write your reasoning, then the LAST LINE of your answer must be exactly one word
     br_pr_comment "$url" "$(printf '_Adjudication by `bin/blocked-resolver.sh` (%s) of the %s gate: **%s**._\n\n%s%s' "$adj_model" "$reason" "${verdict:-NO VERDICT}" "$adj_prefix" "$(head -c 6000 "$adj")")" >/dev/null 2>&1 || true
   else
     # >>> adjudication issue post (BH-5799)
-    prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+    prefix=$(br_board_prefix "$p" 2>/dev/null)
     issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$tkey")
     if [ "$prefix" = "-" ] && [ -n "$issue" ] && [ -n "$slug" ]; then
       local adj_body; adj_body=$(printf '_Adjudication by `bin/blocked-resolver.sh` (%s) of the %s gate: **%s**._\n\n%s%s' "$adj_model" "$reason" "${verdict:-NO VERDICT}" "$adj_prefix" "$(head -c 6000 "$adj")")

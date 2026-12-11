@@ -22,4 +22,11 @@ br_modules_install() { # br_modules_install <repo-dir> <scratch-harness-root>
   # A suite that STUBS hold.sh keeps its stub: only an absent one is filled in.
   cp "$1/bin/lib/hold-push.sh" "$2/bin/lib/" || return 1
   [ -e "$2/bin/lib/hold.sh" ] || cp "$1/bin/lib/hold.sh" "$2/bin/lib/" || return 1
+  # THE TRACKER SEAM TRAVELS WITH THE LANE (BH-11620): bin/lib/br/keys.sh's
+  # br_trk loads these three out of the scratch root. Only an absent one is
+  # filled in, as for hold.sh.
+  mkdir -p "$2/bin/lib/tracker" || return 1
+  [ -e "$2/bin/lib/tracker.sh" ] || cp "$1/bin/lib/tracker.sh" "$2/bin/lib/" || return 1
+  [ -e "$2/bin/lib/tracker/board.sh" ] || cp "$1/bin/lib/tracker/board.sh" "$2/bin/lib/tracker/" || return 1
+  [ -e "$2/bin/lib/tracker/gh-pr-reads.sh" ] || cp "$1/bin/lib/tracker/gh-pr-reads.sh" "$2/bin/lib/tracker/" || return 1
 }

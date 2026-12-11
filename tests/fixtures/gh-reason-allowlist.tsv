@@ -10,7 +10,7 @@ bin/blocked-resolver.d/bh-9369-closed-pr-retire.sh	1
 bin/blocked-resolver.d/bh-9437-ironlaw-adj.sh	2
 bin/blocked-resolver.d/bh-9437-red-sig.sh	1
 bin/blocked-resolver.d/bh-9905-verdict-block.sh	1
-bin/blocked-resolver.sh	9
+bin/blocked-resolver.sh	7
 bin/bootstrap-machine.sh	1
 bin/builds-merged-sweep.sh	1
 bin/ci-plan-settings.sh	2

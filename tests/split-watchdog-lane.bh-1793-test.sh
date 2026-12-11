@@ -52,12 +52,13 @@ unset SPLIT_WATCHDOG_PROJECTS SPLIT_WATCHDOG_TICK_CAP SPLIT_WATCHDOG_MAX_FAMILIE
 # ── curl: the in-app board and the jobs worker ─────────────────────────────
 cat > "$T/fakebin/curl" <<'SH'
 #!/bin/bash
-OUT=""; METHOD=GET; URL=""; WF=""
+OUT=""; METHOD=GET; URL=""; WF=""; FAILF=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) OUT="$2"; shift ;;
     -X) METHOD="$2"; shift ;;
     -w) WF="$2"; shift ;;
+    -f) FAILF=1 ;;
     -m|-H|--data-binary|--connect-timeout|-d) shift ;;
     http*) URL="$1" ;;
   esac
@@ -75,8 +76,13 @@ case "$URL" in
   https://iap.test/api/board/boards/*/tickets) BODY=$(cat "$FXT/tickets.json") ;;
   *) CODE=404 ;;
 esac
-if [ -n "$OUT" ]; then printf '%s' "$BODY" > "$OUT"; printf '%s' "$CODE"
-else printf '%s\n%s' "$BODY" "$CODE"; fi
+# BH-11620: the board's /boards read is the tracker adapter's `curl -f` with no
+# -o and no -w. Real curl prints the status only for -w, and with -f an HTTP
+# error is rc 22 and no body.
+case "$URL" in https://iap.test/*) [ "$FAILF" = 1 ] && [ "$CODE" -ge 400 ] && exit 22 ;; esac
+if [ -n "$OUT" ]; then printf '%s' "$BODY" > "$OUT"; [ -n "$WF" ] && printf '%s' "$CODE"
+elif [ -n "$WF" ]; then printf '%s\n%s' "$BODY" "$CODE"
+else printf '%s\n' "$BODY"; fi
 exit 0
 SH
 

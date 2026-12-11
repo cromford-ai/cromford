@@ -14,13 +14,13 @@
 #   rc 3  the board answered, and this ticket is not on it
 br_board_status() {
   local p="$1" tkey="$2" prefix base token bid bodyf code body out
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   [ -n "$prefix" ] && [ "$prefix" != "-" ] || return 1
   base=$("$H/bin/fleet-conf.sh" "$p" prod 2>/dev/null); [ "$base" = "-" ] && base=""
   [ -n "$base" ] || { printf 'no prod base'; return 2; }
   token=$("$H/bin/internal-token-for.sh" "$p" 2>/dev/null) || token=""
   [ -n "$token" ] || { printf 'no internal token'; return 2; }
-  bid=$(curl -s -m 20 -H "Authorization: Bearer $token" -H "User-Agent: curl/8" "$base$prefix/boards" 2>/dev/null \
+  bid=$({ br_trk && TRK_BOARD_BASE="$base$prefix" TRK_BOARD_TOKEN="$token" TRK_BOARD_MAX_TIME=20 trk_board_boards_raw; } 2>/dev/null \
         | jq -r 'if type=="array" then (.[0].id // empty) else (.boards[0].id // empty) end' 2>/dev/null)
   [ -n "$bid" ] || { printf 'no board id'; return 2; }
   bodyf=$(mktemp) || { printf 'no temp file'; return 2; }

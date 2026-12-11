@@ -205,6 +205,9 @@ for fn in br_slug_of_url br_pr_field br_pr_state br_pr_comment br_issue_comment 
 done
 [ "$(grep -c '^}$' "$T/helpers.sh")" = 7 ] && ok \
   || bad "all seven REST helpers must exist in bin/blocked-resolver.sh (extracted $(grep -c '^}$' "$T/helpers.sh") of 7)"
+# BH-11620: br_findings reads the PR thread through br_trk and the tracker seam
+# (bin/lib/br/keys.sh), which br_modules_install put under $H.
+awk '/^br_trk\(\)/ {p=1} p{print} p&&/^}$/{exit}' "$H/bin/lib/br/keys.sh" >> "$T/helpers.sh"
 # HELP <fn> [args...] -> stdout in $T/hout, rc in $HRC. The real lib and the real
 # conductor lib are sourced; only the drain is left out.
 HRC=0

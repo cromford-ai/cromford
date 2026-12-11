@@ -57,6 +57,10 @@ mkdir -p "$H/bin/lib" "$H/env-empty" "$T/fakebin"
 cp "$DIR/bin/transcript-scrub.sh" "$H/bin/"; cp "$DIR/bin/lib/env-path.sh" "$H/bin/lib/"
 cp "$DIR/bin/lib/comment-mark.sh" "$H/bin/lib/"
 chmod +x "$H/bin/transcript-scrub.sh"
+# BH-11620: br_ticket_comment reads fleet.conf column 4 through br_board_prefix,
+# and br_trk loads the tracker seam out of $H.
+for fn in br_trk br_board_prefix; do fn_body "$DIR/bin/lib/br/keys.sh" "$fn" >> "$T/fns.sh"; done
+scratch_install_closure bin/lib/tracker.sh "$H" >/dev/null || exit 1
 printf '#!/bin/bash\necho tok-123\n' > "$H/bin/internal-token-for.sh"; chmod +x "$H/bin/internal-token-for.sh"
 # The board POST: -d is recorded, and the board answers a created comment.
 cat > "$T/fakebin/curl" <<'SH'

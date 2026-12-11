@@ -122,7 +122,7 @@ br_ticket_comment() {
       body="We rebuilt this ticket fresh after the first PR could not be landed, and the rebuild stopped at $oc: $sentence. We could not read the plan back from the machine that wrote it, so the question is not quoted here. The parked PR ${url:--none} is closed and this ticket has no build in flight now."
     fi
   fi
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
   if [ "$prefix" = "-" ]; then
     issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$tkey")
@@ -565,7 +565,7 @@ br_one() {
       # issues board, board_prefix "-"): an in-app board record has neither, and
       # holding it would strand it with no draft, no rescue and no rebuild.
       if command -v dlp_pending >/dev/null 2>&1 && [ -d "$rec" ] \
-         && { [ -f "$rec/data-lane-pending" ] || [ "$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)" = "-" ]; } \
+         && { [ -f "$rec/data-lane-pending" ] || [ "$(br_board_prefix "$p" 2>/dev/null)" = "-" ]; } \
          && dlp_pending "$rec" "$p"; then
         [ -e "$rec/.dlp-hold-said" ] || { say "$p/$rkey [$reason]: data-lane-pending: waits on the migration apply; bin/review-rescue.sh re-reviews the draft of ${rec##*/}, no rebuild"; : > "$rec/.dlp-hold-said"; }
         br_quiet data-lane-pending; br_reset_token; return 3

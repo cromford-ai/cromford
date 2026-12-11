@@ -95,7 +95,7 @@ br_merged_prs_for() {
   f=$(mktemp) || { rm -f "$hits"; return 75; }
   for q in "repo:$slug is:pr is:merged \"$tkey\" in:title" \
            "repo:$slug is:pr is:merged head:ticket/$lk"; do
-    gh_rest GET search/issues -f "q=$q" -F per_page=20 > "$f" 2>/dev/null || {
+    { br_trk && trk_gh_pr_search "$q"; } > "$f" 2>/dev/null || {
       say "$slug: the merged-PR search for $tkey is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — nothing decided from it this tick"
       rm -f "$hits" "$f"; return 75
     }
@@ -248,7 +248,7 @@ br_ticket_id() {
       case "$tid" in ''|null) tid="" ;; *) break ;; esac
     done
   fi
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   # A GitHub-Issues lane has no id of its own: the issue number IS the key's tail
   # (the same reading bin/run-build.sh's resume path makes).
   if [ -z "$tid" ] && [ "$prefix" = "-" ]; then
@@ -259,7 +259,7 @@ br_ticket_id() {
     base=$("$H/bin/fleet-conf.sh" "$p" prod 2>/dev/null); [ "$base" = "-" ] && base=""
     token=$("$H/bin/internal-token-for.sh" "$p" 2>/dev/null) || token=""
     if [ -n "$base" ] && [ -n "$token" ]; then
-      bid=$(curl -s -m 20 -H "Authorization: Bearer $token" -H "User-Agent: curl/8" "$base$prefix/boards" 2>/dev/null \
+      bid=$({ br_trk && TRK_BOARD_BASE="$base$prefix" TRK_BOARD_TOKEN="$token" TRK_BOARD_MAX_TIME=20 trk_board_boards_raw; } 2>/dev/null \
             | jq -r 'if type=="array" then (.[0].id // empty) else (.boards[0].id // empty) end' 2>/dev/null)
       if [ -n "$bid" ]; then
         # The STATUS is part of the answer (bin/board-fetch.sh:61 makes the same

@@ -99,7 +99,7 @@ br_findings() {
     rest=""
   fi
   f=$(mktemp) || return 75
-  gh_rest GET "repos/$slug/issues/$num/comments" -F per_page=100 > "$f" 2>/dev/null; rc=$?
+  { br_trk && TRK_SLUG="$slug" trk_gh_pr_comments "$num"; } > "$f" 2>/dev/null; rc=$?
   case "$rc" in
     0)  rest=$(jq -r --argjson a "$authors" '[.[]? | select((.user.login // "") as $u | any($a[]; . == $u))
           | select((.body // "") | test("[Hh]ead-bound"))] | last | .body // empty' "$f" 2>/dev/null) ;;

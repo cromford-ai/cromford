@@ -7,7 +7,7 @@
 # the --only scope check on a conductor key. Sourced by bin/blocked-resolver.sh,
 # never run. It reads $ST, $H and $ONLY at CALL time and nothing at source time.
 #
-# This is the ONLY definition of the 9 key functions. The driver keeps the
+# This is the ONLY definition of the 11 key functions. The driver keeps the
 # globals they set (BR_TICKET_KEY, BR_KEY_SOURCE) and br_key_in_only's memo
 # (_BR_ONLY_REPO): a module defines nothing at source time.
 # ---------------------------------------------------------------------------
@@ -175,4 +175,32 @@ br_key_in_only() {
     _BR_ONLY_REPO[$slug]="$p"
   fi
   [ "${_BR_ONLY_REPO[$slug]}" = "$ONLY" ]
+}
+
+# ---------------------------------------------------------------------------
+# THE TRACKER SEAM (BH-11620, slice C2 of BH-11453). The resolver reads fleet.conf
+# column 4, the board's /boards list and its two GitHub PR-surface reads through
+# bin/lib/tracker.sh and its adapters, never by hand.
+# ---------------------------------------------------------------------------
+
+# br_trk — load bin/lib/tracker.sh, bin/lib/tracker/board.sh and
+# bin/lib/tracker/gh-pr-reads.sh out of $H, each only when its function is not
+# yet defined. rc 1 when one cannot load: the caller takes its existing
+# "cannot read" path. It loads into the CALLING shell, so a caller inside
+# $( ) must call it inside the same $( ).
+br_trk() {
+  declare -F tracker_board_prefix >/dev/null 2>&1 || . "$H/bin/lib/tracker.sh" 2>/dev/null || return 1
+  declare -F trk_board_boards_raw >/dev/null 2>&1 || . "$H/bin/lib/tracker/board.sh" 2>/dev/null || return 1
+  declare -F trk_gh_pr_search >/dev/null 2>&1 || . "$H/bin/lib/tracker/gh-pr-reads.sh" 2>/dev/null || return 1
+  declare -F tracker_board_prefix >/dev/null 2>&1 && declare -F trk_board_boards_raw >/dev/null 2>&1 \
+    && declare -F trk_gh_pr_search >/dev/null 2>&1
+}
+
+# br_board_prefix <project> — fleet.conf column 4 of <project>, verbatim (`-`
+# for a GitHub-issues project), read through tracker_board_prefix on $H's own
+# fleet-conf.sh. Empty and rc 1 when the seam cannot load or the value cannot
+# be read.
+br_board_prefix() {
+  br_trk || return 1
+  HARNESS="$H" tracker_board_prefix "${1:-}" 2>/dev/null
 }

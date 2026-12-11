@@ -20,7 +20,7 @@
 #      LISTING LIST_OK and say, and _jobs_req, queue_release_counted (else
 #      queue_release) and JOBS_BOX from the jobs client.
 
-_por_int() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
+. "$(dirname "${BASH_SOURCE[0]}")/std/int.sh" || return 1
 
 # pool_orphan_row_verdict <status> <target> <claimed_by> <this_box> <key>
 #   <age_s> <threshold_s> <has_queue_file 0|1> <has_pool_file 0|1>
@@ -32,7 +32,7 @@ _por_int() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac; return 0; }
 pool_orphan_row_verdict() {
   local st="${1:-}" tg="${2:-}" by="${3:-}" me="${4:-}" key="${5:-}" age="${6:-}" thr="${7:-}" \
         qf="${8:-0}" pf="${9:-0}" af="${10:-0}" ms="${11:-}"
-  _por_int "$age" && _por_int "$thr" || { printf 'keep\tbad-input\n'; return 2; }
+  std_is_int "$age" && std_is_int "$thr" || { printf 'keep\tbad-input\n'; return 2; }
   [ "$thr" = 0 ] && { printf 'keep\toff\n'; return 0; }
   [ "$st" = claimed ] || { printf 'keep\tnot-claimed\n'; return 0; }
   [ "$tg" = fly ] || { printf 'keep\tnot-fly\n'; return 0; }
@@ -59,7 +59,7 @@ pool_orphan_row_verdict() {
 _por_knob() {
   local n="${1:-}" d="${2:-}" mx="${3:-}" v
   v="${!n:-$d}"
-  if ! _por_int "$v" || { [ -n "$mx" ] && [ "$v" -gt "$mx" ]; }; then
+  if ! std_is_int "$v" || { [ -n "$mx" ] && [ "$v" -gt "$mx" ]; }; then
     declare -F say >/dev/null 2>&1 && say "$n=$v is not a number of 0-$mx — using $d"
     v="$d"
   fi
@@ -93,7 +93,7 @@ pool_orphan_rows_step() {
   fi
   asof=$(jq -r '.as_of // ""' <<<"$resp" 2>/dev/null)
   now=""; [ -n "$asof" ] && { now=$(date -u -d "$asof" +%s 2>/dev/null) || now=""; }
-  _por_int "$now" || now=$(date -u +%s)
+  std_is_int "$now" || now=$(date -u +%s)
   active=$(jq -r '.key // ""' "$root/state/fly/$P-active.json" 2>/dev/null)
   # The keys the pool's job files name, read once: each one is the REAP's.
   for f in "${POOL:-/nonexistent}"/*.json; do
@@ -109,7 +109,7 @@ pool_orphan_rows_step() {
     # An unknown claim time is not an old one: no claimed_at is age `x`,
     # which the verdict keeps as bad-input.
     ep=""; [ -n "$cat" ] && { ep=$(date -u -d "$cat" +%s 2>/dev/null) || ep=""; }
-    if _por_int "$ep"; then age=$((now - ep)); [ "$age" -lt 0 ] && age=0; else age=x; fi
+    if std_is_int "$ep"; then age=$((now - ep)); [ "$age" -lt 0 ] && age=0; else age=x; fi
     # A read only: the queue file is the files-mode claim of the same key.
     if [ -f "$root/state/build-queue/$P/$k.json" ]; then qf=1; else qf=0; fi
     pf=0; grep -Fxq -- "$k" <<<"$pkeys" && pf=1

@@ -19,6 +19,9 @@ SUITE=tests/blocked-resolver-done-ticket.bh-4438-test.sh
 mk_repo() {
   scratch_install_closure bin/blocked-resolver.sh "$1" >/dev/null || return 1
   scratch_install_closure tests/lib/scratch.sh "$1" >/dev/null || return 1
+  # BH-11620: Section U installs the closure of bin/lib/br/keys.sh (the tracker
+  # seam), and that closure names bin/jobs-client.sh outside bin/lib.
+  scratch_install_closure bin/jobs-client.sh "$1" >/dev/null || return 1
   mkdir -p "$1/tests"
   awk '{print} /bad "U10:/{exit}' "$DIR/$SUITE" > "$1/$SUITE"
   printf '%s\n' 'echo "RESULT: $PASS passed, $FAIL failed"' '[ "$FAIL" -eq 0 ]' >> "$1/$SUITE"

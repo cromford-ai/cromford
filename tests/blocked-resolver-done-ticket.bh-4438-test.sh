@@ -74,6 +74,11 @@ cat > "$UH/bin/internal-token-for.sh" <<INNER
 echo token123
 INNER
 chmod +x "$UH/bin/"*.sh
+# BH-11620: br_board_status reads column 4 through br_board_prefix and the
+# boards list through the board adapter, both loaded by br_trk out of $H.
+awk '/^br_trk\(\) \{/{p=1} p{print} p&&/^\}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$T/brlib.sh"
+awk '/^br_board_prefix\(\) \{/{p=1} p{print} p&&/^\}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$T/brlib.sh"
+scratch_install_closure bin/lib/br/keys.sh "$UH" >/dev/null || exit 1
 printf '[{"id":"b1"}]' > "$FA/boards.body"
 mk_curl "$T/ubin/curl" "$FA"
 export PATH="$T/ubin:$ORIG_PATH"

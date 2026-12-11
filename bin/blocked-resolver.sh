@@ -2974,7 +2974,7 @@ br_close_pr() {
 #         name the issue cannot read it).
 br_hold_issue() {
   local p="$1" tkey="$2" rec="${3:--}" prefix slug n
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   [ "$prefix" = "-" ] || return 1
   slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
   case "$slug" in */*) ;; *) return 2 ;; esac
@@ -3089,13 +3089,13 @@ br_hold_gate() {
 #   rc 3  the board answered, and this ticket is not on it
 br_board_status() {
   local p="$1" tkey="$2" prefix base token bid bodyf code body out
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   [ -n "$prefix" ] && [ "$prefix" != "-" ] || return 1
   base=$("$H/bin/fleet-conf.sh" "$p" prod 2>/dev/null); [ "$base" = "-" ] && base=""
   [ -n "$base" ] || { printf 'no prod base'; return 2; }
   token=$("$H/bin/internal-token-for.sh" "$p" 2>/dev/null) || token=""
   [ -n "$token" ] || { printf 'no internal token'; return 2; }
-  bid=$(curl -s -m 20 -H "Authorization: Bearer $token" -H "User-Agent: curl/8" "$base$prefix/boards" 2>/dev/null \
+  bid=$({ br_trk && TRK_BOARD_BASE="$base$prefix" TRK_BOARD_TOKEN="$token" TRK_BOARD_MAX_TIME=20 trk_board_boards_raw; } 2>/dev/null \
         | jq -r 'if type=="array" then (.[0].id // empty) else (.boards[0].id // empty) end' 2>/dev/null)
   [ -n "$bid" ] || { printf 'no board id'; return 2; }
   bodyf=$(mktemp) || { printf 'no temp file'; return 2; }
@@ -3471,7 +3471,7 @@ br_merged_prs_for() {
   f=$(mktemp) || { rm -f "$hits"; return 75; }
   for q in "repo:$slug is:pr is:merged \"$tkey\" in:title" \
            "repo:$slug is:pr is:merged head:ticket/$lk"; do
-    gh_rest GET search/issues -f "q=$q" -F per_page=20 > "$f" 2>/dev/null || {
+    { br_trk && trk_gh_pr_search "$q"; } > "$f" 2>/dev/null || {
       say "$slug: the merged-PR search for $tkey is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — nothing decided from it this tick"
       rm -f "$hits" "$f"; return 75
     }
@@ -3624,7 +3624,7 @@ br_ticket_id() {
       case "$tid" in ''|null) tid="" ;; *) break ;; esac
     done
   fi
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   # A GitHub-Issues lane has no id of its own: the issue number IS the key's tail
   # (the same reading bin/run-build.sh's resume path makes).
   if [ -z "$tid" ] && [ "$prefix" = "-" ]; then
@@ -3635,7 +3635,7 @@ br_ticket_id() {
     base=$("$H/bin/fleet-conf.sh" "$p" prod 2>/dev/null); [ "$base" = "-" ] && base=""
     token=$("$H/bin/internal-token-for.sh" "$p" 2>/dev/null) || token=""
     if [ -n "$base" ] && [ -n "$token" ]; then
-      bid=$(curl -s -m 20 -H "Authorization: Bearer $token" -H "User-Agent: curl/8" "$base$prefix/boards" 2>/dev/null \
+      bid=$({ br_trk && TRK_BOARD_BASE="$base$prefix" TRK_BOARD_TOKEN="$token" TRK_BOARD_MAX_TIME=20 trk_board_boards_raw; } 2>/dev/null \
             | jq -r 'if type=="array" then (.[0].id // empty) else (.boards[0].id // empty) end' 2>/dev/null)
       if [ -n "$bid" ]; then
         # The STATUS is part of the answer (bin/board-fetch.sh:61 makes the same
@@ -4866,7 +4866,7 @@ br_findings() {
     rest=""
   fi
   f=$(mktemp) || return 75
-  gh_rest GET "repos/$slug/issues/$num/comments" -F per_page=100 > "$f" 2>/dev/null; rc=$?
+  { br_trk && TRK_SLUG="$slug" trk_gh_pr_comments "$num"; } > "$f" 2>/dev/null; rc=$?
   case "$rc" in
     0)  rest=$(jq -r --argjson a "$authors" '[.[]? | select((.user.login // "") as $u | any($a[]; . == $u))
           | select((.body // "") | test("[Hh]ead-bound"))] | last | .body // empty' "$f" 2>/dev/null) ;;
@@ -6491,7 +6491,7 @@ Write your reasoning, then the LAST LINE of your answer must be exactly one word
     br_pr_comment "$url" "$(printf '_Adjudication by `bin/blocked-resolver.sh` (%s) of the %s gate: **%s**._\n\n%s%s' "$adj_model" "$reason" "${verdict:-NO VERDICT}" "$adj_prefix" "$(head -c 6000 "$adj")")" >/dev/null 2>&1 || true
   else
     # >>> adjudication issue post (BH-5799)
-    prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+    prefix=$(br_board_prefix "$p" 2>/dev/null)
     issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$tkey")
     if [ "$prefix" = "-" ] && [ -n "$issue" ] && [ -n "$slug" ]; then
       local adj_body; adj_body=$(printf '_Adjudication by `bin/blocked-resolver.sh` (%s) of the %s gate: **%s**._\n\n%s%s' "$adj_model" "$reason" "${verdict:-NO VERDICT}" "$adj_prefix" "$(head -c 6000 "$adj")")
@@ -7159,7 +7159,7 @@ br_ticket_comment() {
       body="We rebuilt this ticket fresh after the first PR could not be landed, and the rebuild stopped at $oc: $sentence. We could not read the plan back from the machine that wrote it, so the question is not quoted here. The parked PR ${url:--none} is closed and this ticket has no build in flight now."
     fi
   fi
-  prefix=$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)
+  prefix=$(br_board_prefix "$p" 2>/dev/null)
   slug=$("$H/bin/fleet-conf.sh" "$p" repo 2>/dev/null)
   if [ "$prefix" = "-" ]; then
     issue=$(sed -nE 's/^[A-Za-z]+-([0-9]+)$/\1/p' <<<"$tkey")
@@ -7602,7 +7602,7 @@ br_one() {
       # issues board, board_prefix "-"): an in-app board record has neither, and
       # holding it would strand it with no draft, no rescue and no rebuild.
       if command -v dlp_pending >/dev/null 2>&1 && [ -d "$rec" ] \
-         && { [ -f "$rec/data-lane-pending" ] || [ "$("$H/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null)" = "-" ]; } \
+         && { [ -f "$rec/data-lane-pending" ] || [ "$(br_board_prefix "$p" 2>/dev/null)" = "-" ]; } \
          && dlp_pending "$rec" "$p"; then
         [ -e "$rec/.dlp-hold-said" ] || { say "$p/$rkey [$reason]: data-lane-pending: waits on the migration apply; bin/review-rescue.sh re-reviews the draft of ${rec##*/}, no rebuild"; : > "$rec/.dlp-hold-said"; }
         br_quiet data-lane-pending; br_reset_token; return 3

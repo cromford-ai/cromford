@@ -606,6 +606,11 @@ cat > "$H/bin/lane-alert.sh" <<EOF
 printf '%s\n' "\$*" >> "$P/alerts.log"
 EOF
 chmod +x "$H/bin/"*.sh
+# BH-11620: br_findings reads the PR thread through br_trk, which loads the
+# tracker seam out of $H.
+awk '/^br_trk\(\)/ {p=1} p{print} p&&/^}$/{exit}' "$DIR/bin/lib/br/keys.sh" >> "$P/lib.sh"
+scratch_install_closure bin/lib/tracker.sh "$H" >/dev/null || exit 1
+printf 'H="${H:-%s}"\n' "$H" >> "$P/stubs.sh"
 lift br_fix_round > "$P/fixround.sh"
 [ -s "$P/fixround.sh" ] && ok || bad "F0 br_fix_round could not be lifted"
 cat > "$P/fr-stubs.sh" <<EOF
