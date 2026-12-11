@@ -1,4 +1,5 @@
 #!/bin/bash
+# OPERATOR-TOOL: an operator runs it on the hub before turning on lib.group-findings.<board>.group_findings for a board (still default 0), to compare issues filed per finding against per area (BH-6902).
 # bin/group-findings-replay.sh — replay past post-merge QA runs through the
 # grouping of bin/lib/group-findings.sh and report how many issues one issue
 # per finding would have filed (before) against one issue per screen or flow

@@ -317,7 +317,10 @@ test('R9 result empty -> empty, terminal: no claim, a second result -> 409', asy
   const w = row(o.db, s.body.wave.id);
   assert.equal(w.status, 'empty');
   assert.equal(w.cost_usd, 0.05);
-  assert.deepEqual(JSON.parse(w.draft), { slices: [], notes: 'nothing new' });
+  // TEST-CHANGE (BH-11684): owned-field asserts in place of a whole-object deep-equal (payload-pin lint).
+  const d = JSON.parse(w.draft);
+  assert.deepEqual(d.slices, [], 'an empty result stores no slice');
+  assert.equal(d.notes, 'nothing new');
   assert.equal((await claim(o.DB, 'hub-1')).body.wave, null, 'empty is not claimable');
   const again = await result(o.DB, { id: s.body.wave.id, box: 'hub-1', status: 'draft', draft: DRAFT3, model: 'm', spec_fp: HEX('d') });
   assert.equal(again.status, 409);

@@ -39,7 +39,6 @@
 #        R3 an in-app board record with no draft marker is not held.
 #   A5   bin/orphan-reconcile.sh: an open draft on ticket/TK-41 owns the
 #        ticket (no launch); with no PR the ticket is an ORPHAN and launches.
-#   M1   bin/data-lane-rereview-report.sh on a fixture builds tree.
 #
 # MUTATION (D1), run by hand in the build: drop the draft field -> A1 red;
 # skip the probe -> A3 red; skip dlp_finish -> A2 red; remove the park line
@@ -184,7 +183,7 @@ VERDICT: BLOCK"
 mkhub() { # mkhub <name>
   H="$T/$1"
   mkdir -p "$H/builds" "$H/logs" "$H/flags" "$H/locks" "$H/env"
-  for s in bin/review-rescue.sh bin/jobs-client.sh bin/alert-line.sh bin/fleet-projects-or-alert.sh bin/fleet-conf.sh bin/project-of.sh bin/data-lane-rereview-report.sh; do
+  for s in bin/review-rescue.sh bin/jobs-client.sh bin/alert-line.sh bin/fleet-projects-or-alert.sh bin/fleet-conf.sh bin/project-of.sh; do
     scratch_install_closure "$s" "$H" >/dev/null 2>&1 || bad "closure install for $s"
   done
   printf 'tproj o/tproj - - 2 box-tproj\n' > "$H/fleet.conf"
@@ -645,31 +644,6 @@ echo '[]' > "$AH/fixture/prs.json"
 OUT=$(a_run)
 [ "$(cut -f1 <<<"$OUT")" = ORPHAN ] && [ "$(grep -c 'TK-41' "$AH/launches.log" 2>/dev/null)" = 1 ] && ok \
   || bad "A5 mutation: with no PR the ticket is an ORPHAN and launches once, got '$OUT' / $(cat "$AH/launches.log" 2>/dev/null)"
-
-# ══ M1 — the metric report ═════════════════════════════════════════════════
-mkhub m1
-mrec() { # mrec <dir> <review text> [stamp1 stamp2]
-  local d="$H/builds/$1"; mkdir -p "$d"
-  printf 'REVIEW_BLOCKED review.md\n' > "$d/RESULT"
-  printf '%s\n' "$2" > "$d/review.md"
-  printf '%s [tproj/x] start\n%s [tproj/x] end\n' "${3:-2026-10-13 10:00:00Z}" "${4:-2026-10-13 10:30:00Z}" > "$d/pipeline.log"
-}
-mrec tproj-TP-90-202610131000 "$DATA_REVIEW"
-mrec tproj-TP-91-202610131100 "$DATA_REVIEW"
-mrec tproj-TP-92-202610131200 "$DATA_REVIEW"
-mrec tproj-TP-93-202610131300 "$CODE_REVIEW"
-mrec tproj-TP-94-202610131400 "$(printf 'B1 the guard is wrong.\nTIER: 2\nVERDICT: BLOCK')"
-mrec tproj-TP-90-202610131500 "$(printf 'All good.\nTIER: 2\nVERDICT: APPROVE')" "2026-10-13 15:00:00Z" "2026-10-13 15:45:00Z"
-printf 'PR_CREATED https://github.com/o/tproj/pull/9\n' > "$H/builds/tproj-TP-90-202610131500/RESULT"
-printf '{"total_cost_usd":0.25}\n' > "$H/builds/tproj-TP-90-202610131500/execute-run.txt.json"
-OUT=$(HARNESS="$H" bash "$H/bin/data-lane-rereview-report.sh" --last 30 2>&1); RC=$?
-[ "$RC" = 0 ] && ok || bad "M1: rc 0, got $RC: $OUT"
-grep -q 'fallback 1 of 4' <<<"$OUT" && ok || bad "M1: 'fallback 1 of 4', got: $OUT"
-OUT=$(HARNESS="$H" bash "$H/bin/data-lane-rereview-report.sh" --keys TP-90 2>&1)
-grep -qE 'tproj-TP-90-202610131000.*30.*unknown' <<<"$OUT" && ok || bad "M1: the blocked build's minutes and unknown dollars: $OUT"
-grep -qE 'tproj-TP-90-202610131500.*45.*0\.25' <<<"$OUT" && ok || bad "M1: the later build's minutes and dollars: $OUT"
-HARNESS="$H" bash "$H/bin/data-lane-rereview-report.sh" --last x >/dev/null 2>&1; RC=$?
-[ "$RC" = 2 ] && ok || bad "M1: bad usage is rc 2, got $RC"
 
 echo "data-lane-rereview.bh-6467: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,4 +1,5 @@
 #!/bin/bash
+# OPERATOR-TOOL: an operator runs it before declaring a file generated in a repo's `## Generated files` table (verification-map BH-1679).
 # bin/eject-clash-report.sh <owner/repo> [N=50] — which files do merge-queue
 # ejections collide on? (BH-1679, BH-1669.3)
 #

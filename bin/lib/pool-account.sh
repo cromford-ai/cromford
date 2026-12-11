@@ -7,7 +7,7 @@
 #   pool_account_lease <project> <ticket-key> <bundle-global.env> <machine-id>
 #   pool_account_release <machine-id>
 #   pool_account_rebind <old-id> <new-id> <account> [project] [key]
-#   pool_account_prune
+#   pool_account_prune            (renews the leases of tracked machines first)
 #   pool_account_leases <account>
 #   pool_account_cooldown <account> <why>
 #
@@ -103,6 +103,10 @@ fi
 # ---- knobs, every one env-driven with a documented default ------------------
 # ACCOUNT_LEASE_WEIGHT_PCT  8      a live lease is worth this many 5h-percent in the rank
 # ACCOUNT_LEASE_TTL_SECS    10800  a lease older than this is stale: ignored, then pruned
+# ACCOUNT_LEASE_RENEW_S     3600   a lease of a machine the hub still tracks is renewed
+#                                  at this age (settings row lane.fly-pool.account_lease_renew_s,
+#                                  knob catalog/lanes.d/fly-pool.knobs.d/ACCOUNT_LEASE_RENEW_S.json);
+#                                  0 = off; a value >= the TTL is clamped to TTL/2
 # ACCOUNT_POOL_MAX_LEASES   -      per-account lease cap; default = fly/account-capacity.conf's
 #                                  claude sessions-per-account (4). 0 = no cap.
 # POOL_ACCOUNT_ROUTING      1      0 turns the whole thing off (so does the row
@@ -139,6 +143,13 @@ pool_account_tokens_dir() {
 pool_account_lease_dir()  { local q; q=$(_pa_quotadir); [ -n "$q" ] || return 0; printf '%s' "$q/leases"; }
 _pa_ttl()    { _pa_num "${ACCOUNT_LEASE_TTL_SECS:-}" 10800; }
 _pa_weight() { _pa_num "${ACCOUNT_LEASE_WEIGHT_PCT:-}" 8; }
+# Fallback 3600 for the row lane.fly-pool.account_lease_renew_s (see the knobs above).
+_pa_renew_s() {
+  local r ttl
+  r=$(_pa_num "${ACCOUNT_LEASE_RENEW_S:-}" 3600); ttl=$(_pa_ttl)
+  [ "$r" -ge "$ttl" ] && r=$(( ttl / 2 ))
+  printf '%s' "$r"
+}
 
 # The per-account lease cap, from the SAME file and the same reader
 # bin/account-capacity.sh uses — one reviewed number, never two.
@@ -281,8 +292,62 @@ pool_account_leases() { # <account> -> live lease count
   printf '%s\n' "$n"
 }
 
+# pool_account_renew_live — renew the lease of each machine the hub still tracks
+# (BH-11674). A pool round has no total time limit (BH-11582), so a live machine
+# can outlive ACCOUNT_LEASE_TTL_SECS; its lease then expires and the account can
+# take one more session than its cap. The witness that a machine is at work is
+# its hub tracking file state/fly-pool/<project>/<mid>.json, the one
+# bin/fly-idle-reaper.sh held_pool reads. A lease with that file, and at least
+# ACCOUNT_LEASE_RENEW_S old, is touched, then its shared row is re-claimed with
+# cap 0 (a renew by the same machine is always rc 0). A lease with no tracking
+# file is not renewed and expires at the TTL, as before. The touch comes first:
+# a failed POST leaves the shared row to free at its old expiry (the safe side,
+# as in pool_account_rebind). rc 2 stops the shared calls for this process.
+# Always rc 0.
+_pa_tracked() { # <harness-root> <mid>
+  local f
+  for f in "$1"/state/fly-pool/*/"$2".json; do [ -f "$f" ] && return 0; done
+  return 1
+}
+pool_account_renew_live() {
+  local d h f acct mid mt now rs ttl p k rc
+  rs=$(_pa_renew_s); [ "$rs" -gt 0 ] || return 0
+  d=$(pool_account_lease_dir); [ -n "$d" ] && [ -d "$d" ] || return 0
+  h=$(_pa_h); [ -n "$h" ] || return 0
+  ttl=$(_pa_ttl); now=$(date -u +%s)
+  local JOBS_RETRIES=0 JOBS_TIMEOUT="${POOL_ACCOUNT_DB_TIMEOUT_S:-4}"
+  for f in "$d"/*/*; do
+    [ -f "$f" ] || continue
+    mid=${f##*/}; acct=${f%/*}; acct=${acct##*/}
+    case "$mid" in ''|.*|*[!A-Za-z0-9._-]*) continue ;; esac
+    case "$acct" in ''|.*|*[!A-Za-z0-9._-]*) continue ;; esac
+    [ "${#mid}" -le 64 ] || continue
+    _pa_tracked "$h" "$mid" || continue
+    mt=$(stat -c %Y "$f" 2>/dev/null) || continue
+    case "$mt" in ''|*[!0-9]*) continue ;; esac
+    [ "$(( now - mt ))" -ge "$rs" ] || continue
+    touch -c "$f" 2>/dev/null || continue
+    _pa_db_off && continue
+    command -v account_lease_claim >/dev/null 2>&1 || continue
+    # The JSON shape pool_account_lease writes, else its `project key ts` line.
+    p=""; k=""
+    if command -v jq >/dev/null 2>&1 && jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
+      p=$(jq -r '.project // ""' "$f" 2>/dev/null); k=$(jq -r '.ticket_key // ""' "$f" 2>/dev/null)
+    else
+      read -r p k _ < "$f" 2>/dev/null || true
+      case "$p" in '{'*) p=""; k="" ;; esac
+    fi
+    account_lease_claim "$acct" "$mid" "$p" "$k" 0 "$ttl" >/dev/null 2>&1
+    rc=$?
+    [ "$rc" = 2 ] && _PA_DB_DOWN=1
+  done
+  return 0
+}
+
 pool_account_prune() { # drop every lease older than the TTL. Cheap; runs per tick.
   local d f mt ttl now
+  # A tracked machine's lease is renewed first, so the sweep below never drops it.
+  pool_account_renew_live
   d=$(pool_account_lease_dir); [ -n "$d" ] && [ -d "$d" ] || return 0
   ttl=$(_pa_ttl); now=$(date -u +%s)
   for f in "$d"/*/*; do

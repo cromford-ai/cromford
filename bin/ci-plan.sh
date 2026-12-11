@@ -224,9 +224,9 @@
 # the budget cannot be split: the line then says `over budget`, and a cap that
 # stops it says `cap reached`. Without the file (the nightly, a caller that
 # passes none), the old rule: n = ceil(suites / CI_SUITES_PER_SHARD), clamped
-# to 1..CI_MAX_SHARDS. A mode=full plan (the whole corpus) uses the larger of
-# CI_MAX_SHARDS and CI_FULL_MAX_SHARDS (default 48) as its cap: the corpus does
-# not fit the base cap under the budget. Either way one `ci-plan: sizing: time (<source>), ...` or
+# to 1..CI_MAX_SHARDS. A mode=full or mode=nightly-full plan (the whole corpus,
+# BH-11683) uses the larger of CI_MAX_SHARDS and CI_FULL_MAX_SHARDS (default 48)
+# as its cap: the corpus does not fit the base cap under the budget. Either way one `ci-plan: sizing: time (<source>), ...` or
 # `ci-plan: sizing: count, ...` line says which rule ran and why; a batch also
 # sends it as `::notice title=ci-plan sizing::sizing: <...>` (BH-6491, read by
 # bin/ci-shard-replay.sh). The knobs are
@@ -1098,10 +1098,12 @@ TOTAL=$(sed -n 's/^impact: [0-9]* of \([0-9]*\) suites.*/\1/p' "$WHY" | tail -1)
 [ "$MODE" = selected ] && [ "$COUNT" -ge "$TOTAL" ] && MODE=full
 # A full plan sizes the whole corpus, which does not fit the base cap under
 # the per-shard budget: it gets the larger of CI_MAX_SHARDS and
-# CI_FULL_MAX_SHARDS. max_shards stays the base cap, so a shard re-plan with
-# the plan job's two outputs applies this same rule.
+# CI_FULL_MAX_SHARDS. The nightly-full plan sizes the same corpus and gets the
+# same cap (BH-11683: at 24 shards run 48738896635 hit the 60-minute job
+# timeout). max_shards stays the base cap, so a shard re-plan with the plan
+# job's two outputs applies this same rule.
 BASE_MAX=$MAX
-if [ "$MODE" = full ] && [ "$FULL_MAX" -gt "$MAX" ]; then MAX=$FULL_MAX; fi
+if { [ "$MODE" = full ] || [ "$MODE" = nightly-full ]; } && [ "$FULL_MAX" -gt "$MAX" ]; then MAX=$FULL_MAX; fi
 
 # size_by_time — rc 0 with N and SIZING from the measured durations (see
 # SIZING in the header); rc 1 with SZ_WHY when the count rule must answer.

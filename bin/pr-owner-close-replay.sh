@@ -1,4 +1,5 @@
 #!/bin/bash
+# OPERATOR-TOOL: an operator runs it to check the done-ticket close guard against the sweep's real closes (docs/PR-OWNERSHIP.md section 11, "The replay").
 # bin/pr-owner-close-replay.sh [--days N] [--repo <owner/repo>]...
 #
 # Replay the done-ticket closes bin/pr-owner-sweep.sh made in the last N days

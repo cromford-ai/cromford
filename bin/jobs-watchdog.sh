@@ -87,6 +87,11 @@ SILENT_MIN="${JOBS_SILENT_MIN:-90}"
 # minutes, and why fly-pool closing the row on every terminal outcome matters
 # more than this sweep does.
 QUEUE_CLAIM_MIN="${JOBS_QUEUE_CLAIM_MIN:-360}"
+# Ticks in a row with a failed running-jobs read before one alert (BH-11674).
+# Fallback 3 for the row lane.jobs-watchdog.jobs_live_read_alert_ticks (knob
+# catalog/lanes.d/jobs-watchdog.knobs.d/JOBS_LIVE_READ_ALERT_TICKS.json); 0 = off.
+LIVE_READ_ALERT_TICKS="${JOBS_LIVE_READ_ALERT_TICKS:-3}"
+case "$LIVE_READ_ALERT_TICKS" in ''|*[!0-9]*) LIVE_READ_ALERT_TICKS=3 ;; esac
 
 exec 9>"$H/locks/jobs-watchdog.lock"; flock -n 9 || exit 0
 
@@ -706,10 +711,43 @@ jw_claim_live() { # jw_claim_live <project> <key> — rc 0 live build, 1 none, 2
   [ "$JW_LIVE_OK" = 1 ] || { command -v job_builds_running >/dev/null 2>&1 || return 1; return 2; }
   awk -F'\t' -v k="$2" '$2 == k { f = 1 } END { exit f ? 0 : 1 }' <<<"$JW_LIVE_ROWS"
 }
+# A READ THAT KEEPS FAILING IS REPORTED (BH-11674). Each tick writes one
+# `live-read <project> ok|fail held=<n>` line per project whose running build
+# jobs it read for a stale claim; held = the claims held this tick because the
+# read failed. When the newest N lines of the project are `fail` and the line
+# before them is not (or there is none), one alert goes out; the first `ok`
+# after such a run retracts it. The history is this log, read newest first and
+# only as far as N+1 lines of the project. Nothing here changes the hold.
+jw_live_read_note() { # jw_live_read_note <project> <ok|fail> <held>
+  local p="$1" st="$2" held="${3:-0}" n seq i
+  echo "$(STAMP) live-read $p $st held=$held" >> "$LOG"
+  n="$LIVE_READ_ALERT_TICKS"
+  [ "$n" -gt 0 ] || return 0
+  # Newest first: seq[0] is the line just written. Field match, never a prefix.
+  read -r -a seq <<<"$(tac "$LOG" 2>/dev/null | awk -v p="$p" -v m=$((n + 2)) '$3 == "live-read" && $4 == p { printf "%s ", $5; if (++c >= m) exit }')"
+  if [ "$st" = fail ]; then
+    [ "${#seq[@]}" -ge "$n" ] || return 0
+    for ((i = 0; i < n; i++)); do [ "${seq[$i]}" = fail ] || return 0; done
+    [ "${seq[$n]:-}" = fail ] && return 0
+    HARNESS="$H" "$H/bin/alert-line.sh" --id "jobs-watchdog-live-read-$p" --project "$p" "[jobs-watchdog] RUNNING JOBS UNREAD: the running build jobs of $p could not be read for $n ticks in a row (job_builds_running, GET /api/jobs?project=$p&status=running). $held stale claim(s) of $p are held this tick, not released, so no attempt is counted against a live build. No claim was released and no build was started (BH-11674)." >/dev/null 2>&1 || true
+  else
+    [ "${#seq[@]}" -ge $((n + 1)) ] || return 0
+    for ((i = 1; i <= n; i++)); do [ "${seq[$i]}" = fail ] || return 0; done
+    HARNESS="$H" "$H/bin/alert-line.sh" --severity resolved --id "jobs-watchdog-live-read-$p" --project "$p" "[jobs-watchdog] RUNNING JOBS READ AGAIN: the running build jobs of $p were read this tick after $n or more failed ticks (BH-11674)." >/dev/null 2>&1 || true
+  fi
+  return 0
+}
+declare -A JW_LR_ST=() JW_LR_HELD=()
 if command -v queue_stale >/dev/null 2>&1; then
   while IFS="$(printf '\t')" read -r QP QK QBY QAT _QTG _QATT; do
     [ -n "${QP:-}" ] && [ -n "${QK:-}" ] || continue
     jw_claim_live "$QP" "$QK"; QLIVE=$?
+    # The read result per project for jw_live_read_note: one failed read makes
+    # the tick `fail`. No job_builds_running at all is no read, and no line.
+    if command -v job_builds_running >/dev/null 2>&1; then
+      if [ "$QLIVE" = 2 ]; then JW_LR_ST[$QP]=fail; JW_LR_HELD[$QP]=$(( ${JW_LR_HELD[$QP]:-0} + 1 ))
+      else [ "${JW_LR_ST[$QP]:-}" = fail ] || JW_LR_ST[$QP]=ok; fi
+    fi
     if [ "$QLIVE" = 0 ]; then
       echo "$(STAMP) queue-claim-held $QP/$QK by=${QBY:-?} at=${QAT:-?}: its build job is running with a live beat (over ${QUEUE_CLAIM_MIN}m), not released" >> "$LOG"
       continue
@@ -733,6 +771,9 @@ if command -v queue_stale >/dev/null 2>&1; then
     echo "$(STAMP) [jobs-watchdog] QUEUE CLAIM RELEASED: $QP/$QK was claimed by ${QBY:-?} at ${QAT:-?} and never closed (over ${QUEUE_CLAIM_MIN}m). The machine that took it is gone; the row is back on the queue so the ticket can build. No build was started by this release." >> "$ALERTS"
     echo "$(STAMP) queue-release $QP/$QK by=${QBY:-?} at=${QAT:-?}" >> "$LOG"
   done < <(queue_stale "$QUEUE_CLAIM_MIN" 2>/dev/null)
+  for QP in "${!JW_LR_ST[@]}"; do
+    jw_live_read_note "$QP" "${JW_LR_ST[$QP]}" "${JW_LR_HELD[$QP]:-0}"
+  done
 fi
 
 # --- A DOCKER-POOL HOST THAT STOPPED BEATING (BH-7300) ----------------------

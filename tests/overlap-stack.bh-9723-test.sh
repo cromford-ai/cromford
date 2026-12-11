@@ -76,7 +76,10 @@ unset HOTFIX STACK_BASE STACK_ON STACK_PARENT_PR STACK_PARENT_N STACK_ADOPTED JO
   OVERLAP_SCHED OVERLAP_DEFER_NOTBEFORE_SECS PLAN_AFTER_MAX_MIN POOL_WAIT_RECHECK_MIN POOL_WAIT_RECHECK_MAX_MIN \
   STACK_WAIT_CAP_H STACK_WAIT_PARENT_MERGE BASE_BRANCH IS_HUB
 export GH_ETAG=0 LANE_GATE_DISABLE=1   # no settings refresh: a switch reads its file
-N=$$
+# The stack class caps a PR key at 9 digits (bin/lib/wake-class-stack.sh,
+# wc_stack_row). The longest number here is 8${N}161: 8 digits at a 4-digit N.
+# A GitHub runner PID reaches 7 digits (pid_max 4194304), so bound N (BH-11682).
+N=$(( $$ % 9000 + 1000 ))
 SLUG=o/r
 bsf_install
 mkdir -p "$T/fakebin"; cp "$BSF_BIN/gh" "$T/fakebin/gh"

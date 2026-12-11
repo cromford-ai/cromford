@@ -210,7 +210,7 @@ tests/otp-wait.bh-7732-test.sh:generic-api-key:41
 tests/owner-approvals-chat.bh-9262-test.sh:generic-api-key:137
 tests/plan-blocked-notice.bh-7116-test.sh:generic-api-key:39
 tests/plan-blocked-repeat.bh-7719-test.sh:generic-api-key:38
-tests/plan-contract-seams.bh-6384-test.sh:generic-api-key:161
+tests/plan-contract-seams.bh-6384-test.sh:generic-api-key:160
 tests/pm-flesh.bh-7260-test.sh:generic-api-key:181
 tests/pm-groom.bh-7261-test.sh:generic-api-key:188
 tests/pm-tg-buttons.bh-8650-test.sh:generic-api-key:402

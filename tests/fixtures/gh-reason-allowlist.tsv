@@ -16,7 +16,6 @@ bin/builds-merged-sweep.sh	1
 bin/ci-plan-settings.sh	2
 bin/console-postmerge-qa.sh	1
 bin/data-lane-apply.sh	2
-bin/decompose-overlap-report.sh	4
 bin/dep-verify.sh	1
 bin/eject-clash-report.sh	1
 bin/feature-map-draft.sh	1

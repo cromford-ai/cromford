@@ -1,0 +1,12 @@
+{
+  "env": "JOBS_LIVE_READ_ALERT_TICKS",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 288,
+  "unit": "ticks",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/jobs-watchdog.sh",
+  "note": "BH-11674. Ticks in a row in which bin/jobs-watchdog.sh could not read a project's running build jobs for a stale claim before one alert (--id jobs-watchdog-live-read-<project>). The first tick that reads again sends the resolved line. The claim hold does not change. 0 = off: no alert, the live-read lines are still written. Settings row `lane.jobs-watchdog.jobs_live_read_alert_ticks`."
+}

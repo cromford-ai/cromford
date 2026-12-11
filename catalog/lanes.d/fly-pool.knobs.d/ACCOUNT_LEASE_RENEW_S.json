@@ -1,0 +1,12 @@
+{
+  "env": "ACCOUNT_LEASE_RENEW_S",
+  "type": "int",
+  "default": 3600,
+  "min": 0,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/pool-account.sh",
+  "note": "BH-11674. The age at which the hub renews the account lease of a pool machine it still tracks (a state/fly-pool/*/<mid>.json file): the file is touched and the shared account_leases row is re-claimed with cap 0. At most 1 POST per live machine per period. A value at or above ACCOUNT_LEASE_TTL_SECS is clamped to half the TTL. 0 = off: every lease expires at ACCOUNT_LEASE_TTL_SECS as before. Settings row `lane.fly-pool.account_lease_renew_s`."
+}

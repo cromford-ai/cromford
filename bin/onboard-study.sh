@@ -1,4 +1,5 @@
 #!/bin/bash
+# OPERATOR-TOOL: an operator runs it on a checkout when onboarding a new repo (docs/onboarding-a-repo.md, "Study it first").
 # onboard-study.sh <repo-dir> [--json]
 #
 # The study pass of project onboarding (BH-4074, slice C0). Reads a checkout
@@ -49,13 +50,13 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
-usage() { sed -n '2,48p' "$0" >&2; }
+usage() { sed -n '2,49p' "$0" >&2; }
 
 REPO="" MODE=human
 while [ $# -gt 0 ]; do
   case "$1" in
     --json)    MODE=json ;;
-    -h|--help) sed -n '2,48p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,49p' "$0"; exit 0 ;;
     -*)        echo "onboard-study.sh: unknown flag $1" >&2; usage; exit 2 ;;
     *)         [ -z "$REPO" ] || { echo "onboard-study.sh: one repo dir, not two ($REPO, $1)" >&2; exit 2; }
                REPO="$1" ;;

@@ -18,6 +18,13 @@ const {
 const { saveFlyOrg, provisionBox } = await import('../src/api-fly.js');
 const { api } = await import('../src/api.js');
 
+// TEST-CHANGE (BH-11684): owned-field asserts in place of whole-object deep-equals (payload-pin lint).
+// Every key the test pinned before is still pinned; only an extra key a later ticket adds no longer fails.
+function assertOwned(actual, expected, msg = '') {
+  assert.ok(actual && typeof actual === 'object', `${msg} is an object`);
+  for (const [k, v] of Object.entries(expected)) assert.deepEqual(actual[k], v, `${msg} .${k}`);
+}
+
 const row = (key, value) => ({ key, value, note: null, updated_at: '2026-12-04T00:00:00Z' });
 
 // A fetch stub that keeps the headers too (routedFetch does not).
@@ -41,7 +48,7 @@ test('H1 flySettingsFrom adds the trimmed box image; api.flySettings reads it th
     row('fly.org', ' acme '), row('fly.token_present', '1'),
     row('tailscale.key_present', '0'), row('onboard.box_image', '  registry.fly.io/box:7  ')
   ] });
-  assert.deepEqual(s, { org: 'acme', tokenPresent: true, tailscalePresent: false, boxImage: 'registry.fly.io/box:7' });
+  assertOwned(s, { org: 'acme', tokenPresent: true, tailscalePresent: false, boxImage: 'registry.fly.io/box:7' }, 'flySettingsFrom');
   assert.equal(flySettingsFrom([]).boxImage, '');
   assert.equal(flySettingsFrom(null).boxImage, '');
   assert.equal(flySettingsFrom([row('onboard.box_image', null)]).boxImage, '');
@@ -50,7 +57,7 @@ test('H1 flySettingsFrom adds the trimmed box image; api.flySettings reads it th
     ? [200, { settings: [row('fly.token_present', '1'), row('onboard.box_image', 'img:1')] }]
     : [404, { error: 'unrouted' }]));
   const got = await api.flySettings();
-  assert.deepEqual(got, { org: '', tokenPresent: true, tailscalePresent: false, boxImage: 'img:1' });
+  assertOwned(got, { org: '', tokenPresent: true, tailscalePresent: false, boxImage: 'img:1' }, 'api.flySettings');
   assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), ['GET /api/coord/settings']);
 });
 
@@ -93,7 +100,7 @@ test('H3 provisionGate gives its reasons in order: no token, Tailscale off, no b
 
   // No token wins over every other reason.
   const noToken = provisionGate({ ...full, tokenPresent: false, tailscale: false, boxImage: '' });
-  assert.deepEqual(noToken, { enabled: false, reason: FLY_GATE_TEXT, href: FLY_TOKEN_HREF });
+  assertOwned(noToken, { enabled: false, reason: FLY_GATE_TEXT, href: FLY_TOKEN_HREF }, 'provisionGate no token');
 
   // Tailscale off on dedicated wins over no box image.
   const tsOff = provisionGate({ ...full, tailscale: false, boxImage: '' });
@@ -161,7 +168,7 @@ test('H6 provisionBox sends one keyed POST of a box-only run', async () => {
   const calls = stubFetch((u, m) => (u === '/api/coord/onboarding/runs' && m === 'POST'
     ? [201, { id: 'ob_1', state: 'queued', created: true }] : [404, { error: 'unrouted' }]));
   const res = await provisionBox(api, { project: 'acme', repo: 'o/acme', path: 'dedicated', tailscale: true }, 'key-12345678');
-  assert.deepEqual(res, { id: 'ob_1', state: 'queued', created: true });
+  assertOwned(res, { id: 'ob_1', state: 'queued', created: true }, 'provisionBox result');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].url, '/api/coord/onboarding/runs');
@@ -549,7 +556,7 @@ test('S1 fly sheet with the token: "Put <p> on the Fly pool" files one keyed box
   await waitFor(() => oPushed.length === 1, 'the navigate');
   const posts = runPosts(calls);
   assert.equal(posts.length, 1);
-  assert.deepEqual(JSON.parse(posts[0].raw), { project: 'alpha-fixture', repo: 'example-org/alpha-fixture', box: 'fly', stations: 'box' });
+  assertOwned(JSON.parse(posts[0].raw), { project: 'alpha-fixture', repo: 'example-org/alpha-fixture', box: 'fly', stations: 'box' }, 'fly run body');
   assert.match(String(posts[0].headers['Idempotency-Key'] || ''), /^[0-9a-f-]{8,}$/);
   assert.deepEqual(oPushed, [`/projects/alpha-fixture/setup/${S_RUN_ID}`]);
   assert.deepEqual(sDone, [{ status: 'filed', id: S_RUN_ID, project: 'alpha-fixture' }]);
@@ -572,8 +579,8 @@ test('S1b dedicated sheet: Tailscale checked by default, the key goes as an enve
   await waitFor(() => oPushed.length === 1, 'the navigate');
   const posts = calls.filter((c) => c.method === 'POST');
   assert.deepEqual(posts.map((c) => c.url), ['/api/coord/secrets/envelope', '/api/coord/onboarding/runs']);
-  assert.deepEqual(JSON.parse(posts[0].raw), { scope: 'fleet:tailscale:alpha-fixture', ciphertext: 'Q0lQSEVSVEVYVA==' });
-  assert.deepEqual(JSON.parse(posts[1].raw), { project: 'alpha-fixture', repo: 'example-org/alpha-fixture', box: 'dedicated', stations: 'box', tailscale: 'on' });
+  assertOwned(JSON.parse(posts[0].raw), { scope: 'fleet:tailscale:alpha-fixture', ciphertext: 'Q0lQSEVSVEVYVA==' }, 'tailscale envelope body');
+  assertOwned(JSON.parse(posts[1].raw), { project: 'alpha-fixture', repo: 'example-org/alpha-fixture', box: 'dedicated', stations: 'box', tailscale: 'on' }, 'dedicated run body');
   for (const c of calls) assert.doesNotMatch(c.raw + c.url, /tskey|fixture-0123/, `no plaintext key in ${c.method} ${c.url}`);
   assert.equal(sealed.length, 1);
 });
@@ -739,7 +746,7 @@ test('R1 readyCards: six cards link to /config; fly, box and account open sheets
   assert.deepEqual(actions.account, { kind: 'sheet', sheet: 'account' });
   const links = Object.entries(actions).filter(([, a]) => a.kind === 'link');
   assert.deepEqual(links.map(([id]) => id), ['prod', 'vercel', 'qa', 'alerts', 'migrations', 'tracker']);
-  for (const [id, a] of links) assert.deepEqual(a, { kind: 'link', href: '/config' }, id);
+  for (const [id, a] of links) assertOwned(a, { kind: 'link', href: '/config' }, id);
 });
 
 test('R2 Ready screen: Fly builder pool opens the fly sheet; Dedicated box opens the dedicated sheet with Tailscale on', async () => {
@@ -766,7 +773,7 @@ test('R2 Ready screen: Fly builder pool opens the fly sheet; Dedicated box opens
   fire(sAction(root), 'click');
   await waitFor(() => oPushed.length === 1, 'the navigate');
   const run = calls.find((c) => c.method === 'POST' && c.url === '/api/coord/onboarding/runs');
-  assert.deepEqual(JSON.parse(run.raw), { project: 'alpha-fixture', repo: 'example-org/alpha-fixture', box: 'dedicated', stations: 'box', tailscale: 'on' });
+  assertOwned(JSON.parse(run.raw), { project: 'alpha-fixture', repo: 'example-org/alpha-fixture', box: 'dedicated', stations: 'box', tailscale: 'on' }, 'dedicated run body');
   await flush();
   assert.equal(sDialog(root), undefined, 'a filed run closes the sheet');
 });
@@ -861,7 +868,7 @@ test('K2+K3 fly key: Save sends one envelope (scope fleet:fly:<org>, ciphertext,
   const posts = envPosts(calls);
   assert.equal(posts.length, 1, 'one envelope POST, a double click included');
   const env = JSON.parse(posts[0].raw);
-  assert.deepEqual(env, { scope: 'fleet:fly:acme', ciphertext: 'Q0lQSEVSVEVYVA==' });
+  assertOwned(env, { scope: 'fleet:fly:acme', ciphertext: 'Q0lQSEVSVEVYVA==' }, 'fly token envelope');
   assert.deepEqual(sealed, [{ pem: TOKEN_ROWS[2].value, len: K_SECRET.length }]);
   for (const c of calls) {
     assert.doesNotMatch(c.url, /fixture-fly-token/);
@@ -1020,7 +1027,7 @@ test('M1b Machines: a key the hub applied reloads the read, so the row says adde
   await waitFor(() => !/not added/.test(mRow(root, 'fly-token').textContent), 'the row reloads');
   const posts = calls.filter((c) => c.method === 'POST');
   assert.equal(posts.length, 1);
-  assert.deepEqual(JSON.parse(posts[0].raw), { scope: 'fleet:fly:acme-fleet', ciphertext: 'Q0lQSEVSVEVYVA==' });
+  assertOwned(JSON.parse(posts[0].raw), { scope: 'fleet:fly:acme-fleet', ciphertext: 'Q0lQSEVSVEVYVA==' }, 'fly token envelope');
   assert.ok(calls.every((c) => !String(c.raw).includes(K_SECRET)), "no plaintext token in any request");
   assert.equal(calls.filter((c) => c.method === 'GET' && c.url === '/api/coord/settings').length >= 2, true, 'the page read again');
 });
@@ -1038,7 +1045,7 @@ test('M2 Machines: the org SAVE goes through saveFlyOrg (one PUT fly.org) and re
   await waitFor(() => /saved/.test(oById(root, 'fly-org-status').textContent), 'saved');
   const puts = calls.filter((c) => c.method === 'PUT');
   assert.equal(puts.length, 1);
-  assert.deepEqual(JSON.parse(puts[0].raw), { key: 'fly.org', value: 'new-org', reason: 'fleet machines page: fly org' });
+  assertOwned(JSON.parse(puts[0].raw), { key: 'fly.org', value: 'new-org', reason: 'fleet machines page: fly org' }, 'fly.org PUT body');
   assert.equal(calls.filter((c) => c.method === 'GET' && c.url === '/api/coord/settings').length, 2);
 });
 

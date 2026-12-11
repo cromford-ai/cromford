@@ -9,7 +9,7 @@
 #
 # Every case drives a real entry point: bin/run-decompose.sh (dry run, the real
 # filer), bin/decompose-lint.sh, bin/hub-module-warn.sh, bin/preplan-tick.sh,
-# bin/planned-files.sh and bin/decompose-overlap-report.sh. No network, no
+# and bin/planned-files.sh. No network, no
 # model call: agent-call.sh, curl, gh and the jobs client are stubs.
 # Run from anywhere: tests/plan-contract-seams.bh-6384-test.sh  (exit 0 = all pass)
 set -uo pipefail
@@ -24,8 +24,7 @@ command -v jq >/dev/null 2>&1 || { echo "jq missing — skipping"; exit 0; }
 DEC="$DIR/bin/run-decompose.sh"
 LINT="$DIR/bin/decompose-lint.sh"
 HMW="$DIR/bin/hub-module-warn.sh"
-REP="$DIR/bin/decompose-overlap-report.sh"
-for s in "$DEC" "$LINT" "$HMW" "$REP"; do [ -x "$s" ] && ok || bad "$s is missing or not executable"; done
+for s in "$DEC" "$LINT" "$HMW"; do [ -x "$s" ] && ok || bad "$s is missing or not executable"; done
 
 # ---- the issues-lane scratch harness (as tests/decompose-contract-first-test.sh)
 H="$T/h"
@@ -308,113 +307,6 @@ chmod +x "$PT/bin/hub-module-warn.sh"
 HARNESS="$PT" PREPLAN_SPECULATIVE=0 bash "$DIR/bin/preplan-tick.sh" >/dev/null 2>&1; RC=$?
 [ "$(cat "$T/hmw.calls")" = '--box' ] && ok || bad "A4-wired preplan-tick calls hub-module-warn.sh --box once: '$(cat "$T/hmw.calls")'"
 [ "$RC" -eq 0 ] && ok || bad "A4-wired a failing hub-module-warn.sh does not change the tick's rc (rc=$RC)"
-
-# ===========================================================================
-# M1-M3. the overlap report
-# ===========================================================================
-RH="$T/rh"; mkdir -p "$RH/builds" "$RH/state" "$T/ghstub"
-mkp() { # mkp <dir> <contract line> <keys...>
-  local d="$RH/builds/$1"; shift; local c="$1"; shift
-  mkdir -p "$d/children"; printf 'DECOMPOSED %s\n' "$(IFS=,; echo "$*")" > "$d/RESULT"
-  printf '%s\n' "$@" > "$d/children.txt"
-  printf 'Body.\n\n---\nPart of #1\nOrder: 1 of %s\nCONTRACT: %s\n' "$#" "$c" > "$d/children/child-1.md"
-  printf '{"project":"scoutish","ticket_id":"1","key":"TK-1"}\n' > "$d/job.json"
-}
-mkp scoutish-TK-10-202610120000 'src/seams/a.ts: seam for TK-10.1; src/seams/b.ts: seam' TK-11 TK-12 TK-13 TK-14
-mkp scoutish-TK-20-202610120100 'src/x.ts: x()' TK-21 TK-22 TK-23
-# gh stub: answers gh_rest's `gh api -i -X GET <path>` with REST JSON.
-cat > "$T/ghstub/gh" <<'SH'
-#!/bin/bash
-p=""; for a in "$@"; do case "$a" in repos/*) p="$a" ;; esac; done
-echo "$p" >> "$GH_CALLS"
-pr() { printf 'HTTP/2.0 200 OK\r\n\r\n%s\n' "$1"; }
-case "$p" in
-  *head=example-org:ticket/TK-12*) pr '[{"number":12,"merged_at":"2026-10-12T01:00:00Z"}]' ;;
-  *head=example-org:ticket/TK-13*) pr '[{"number":13,"merged_at":"2026-10-12T01:00:00Z"}]' ;;
-  *head=example-org:ticket/TK-14*) pr '[{"number":14,"merged_at":null}]' ;;
-  *head=example-org:ticket/TK-22*) pr '[{"number":22,"merged_at":"2026-10-12T01:00:00Z"}]' ;;
-  *head=example-org:ticket/TK-23*) printf 'HTTP/2.0 502 Bad Gateway\r\n\r\n{}\n' ;;
-  *head=example-org:ticket/TK-11*) pr '[{"number":11,"merged_at":"2026-10-12T00:30:00Z"}]' ;;
-  */pulls/11/files*) pr '[{"filename":"src/seams/a.ts"},{"filename":"src/seams/b.ts"}]' ;;
-  */pulls/12/files*) pr '[{"filename":"src/run.ts"},{"filename":"src/seams/a.ts"}]' ;;
-  */pulls/13/files*) pr '[{"filename":"src/run.ts"},{"filename":"src/seams/a.ts"},{"filename":"src/c.ts"}]' ;;
-  */pulls/22/files*) pr '[{"filename":"src/y.ts"}]' ;;
-  *head=*) pr '[]' ;;
-  *) printf 'HTTP/2.0 404 Not Found\r\n\r\n{}\n' ;;
-esac
-SH
-chmod +x "$T/ghstub/gh"
-: > "$T/gh.calls"
-OUT=$(env HARNESS="$RH" FLEET_CONF="$H/fleet.conf" PATH="$T/ghstub:$PATH" GH_CALLS="$T/gh.calls" GH_ETAG=0 \
-      "$REP" before --projects scoutish 2>&1); RC=$?
-[ "$RC" -eq 0 ] && ok || bad "M1 rc=$RC: $OUT"
-R10=$(grep '^scoutish	scoutish-TK-10-' <<<"$OUT")
-[ "$(cut -f4 <<<"$R10")" = 'src/run.ts' ] && ok || bad "M1 parent 1 overlap is src/run.ts only (the seam is excluded): '$R10'"
-[ "$(cut -f5 <<<"$R10")" = 1 ] && ok || bad "M1 parent 1 has 1 unmerged sibling (TK-14 closed unmerged): '$R10'"
-R20=$(grep '^scoutish	scoutish-TK-20-' <<<"$OUT")
-[ "$(cut -f4 <<<"$R20")" = '-' ] && ok || bad "M1 parent 2 has no overlap: '$R20'"
-[ "$(cut -f7 <<<"$R20")" = 1 ] && ok || bad "M1 parent 2 counts the failed read apart (unread=1): '$R20'"
-grep -qx 'REPORT before parents=2 with_overlap=1 fallback_parents=- unmeasured=2' <<<"$OUT" \
-  && ok || bad "M1 summary: $(tail -1 <<<"$OUT")"
-for k in 12 13 14 22 23; do grep -q "ticket/ts-$k&" "$T/gh.calls" || bad "M1 sibling TK-$k is looked up"; done; ok
-grep -qE 'ticket/ts-(10|11|20|21)&' "$T/gh.calls" && bad "M1 the parent and the contract child are not siblings" || ok
-
-# M2: after, with children.json already in the replay dirs — no model call.
-mkdir -p "$RH/state/decompose-replay/scoutish-TK-10-202610120000" "$RH/state/decompose-replay/scoutish-TK-20-202610120100"
-printf '%s\n' "$SPEC_OV" > "$RH/state/decompose-replay/scoutish-TK-10-202610120000/children.json"
-printf '%s\n' "$SPEC_OWNS" > "$RH/state/decompose-replay/scoutish-TK-20-202610120100/children.json"
-mkdir -p "$RH/bin"; printf '#!/bin/bash\necho call >> "%s/rep-agent.calls"\n' "$T" > "$RH/bin/agent-call.sh"; chmod +x "$RH/bin/agent-call.sh"
-: > "$T/rep-agent.calls"
-OUT=$(HARNESS="$RH" "$REP" after --projects scoutish 2>&1); RC=$?
-[ "$RC" -eq 0 ] && ok || bad "M2 rc=$RC: $OUT"
-A10=$(grep '^scoutish	scoutish-TK-10-' <<<"$OUT")
-[ "$(cut -f4 <<<"$A10")" = 'src/board.tsx' ] && ok || bad "M2 an unlinked owns overlap is reported: '$A10'"
-[ "$(cut -f6 <<<"$A10")" = 1 ] && ok || bad "M2 fallback_count=1 for the 'same file' entry: '$A10'"
-A20=$(grep '^scoutish	scoutish-TK-20-' <<<"$OUT")
-[ "$(cut -f4,6 <<<"$A20")" = '-	0' ] && ok || bad "M2 disjoint owns: no overlap, no fallback: '$A20'"
-grep -qx 'REPORT after parents=2 with_overlap=1 fallback_parents=1 unmeasured=0' <<<"$OUT" \
-  && ok || bad "M2 summary: $(tail -1 <<<"$OUT")"
-[ -s "$T/rep-agent.calls" ] && bad "M2 a replay dir with children.json is never re-bought" || ok
-
-# M3: after, a parent with no children.json, no --yes: zero calls.
-scratch_rm "$RH/state/decompose-replay/scoutish-TK-20-202610120100/children.json"
-OUT=$(HARNESS="$RH" "$REP" after --projects scoutish 2>&1); RC=$?
-[ "$RC" -eq 0 ] && ok || bad "M3 rc=$RC"
-grep -q 'REPORT after-plan parents=2 model_calls=1' <<<"$OUT" && ok || bad "M3 the plan line counts one call: $OUT"
-grep -q 'REPLAY needs-call .*scoutish-TK-20-' <<<"$OUT" && ok || bad "M3 the parent that needs a call is named: $OUT"
-[ -s "$T/rep-agent.calls" ] && bad "M3 no --yes, no model call" || ok
-"$REP" sideways >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "M usage error is rc 2"
-# M4: no --projects: the project list is bin/fleet-conf.sh --projects, never a
-#   literal in the script (tests/fleet-projects-not-hardcoded-test.sh).
-OUT=$(env HARNESS="$RH" FLEET_CONF="$H/fleet.conf" "$REP" after 2>&1); RC=$?
-[ "$RC" -eq 0 ] && grep -q 'REPORT after-plan parents=2 model_calls=1' <<<"$OUT" \
-  && ok || bad "M4 with no --projects the fleet's projects (scoutish) are read: rc=$RC $OUT"
-# M4b: an empty fleet answer is not "no projects": rc 1, a named reason, no REPORT.
-: > "$T/empty-fleet.conf"
-OUT=$(env HARNESS="$RH" FLEET_CONF="$T/empty-fleet.conf" "$REP" after 2>&1); RC=$?
-[ "$RC" -eq 1 ] && grep -q 'fleet-conf.sh --projects' <<<"$OUT" && ! grep -q '^REPORT' <<<"$OUT" \
-  && ok || bad "M4b an empty fleet list stops the run with rc 1: rc=$RC $OUT"
-# M5: a pool parent relayed from a Fly box has only RESULT (no children.txt,
-#   no children/child-1.md). Its keys come from the RESULT line (land order,
-#   contract first) and its seams from the contract child's merged PR files.
-PD="$RH/builds/pool-scoutish-TK-10-202610120300"; mkdir -p "$PD"
-printf 'DECOMPOSED TK-11,TK-12,TK-13,TK-14\nBUILD_DIR: scoutish-TK-10-202610120250\n' > "$PD/RESULT"
-printf '{"project":"scoutish","ticket_id":"1","key":"TK-10"}\n' > "$PD/job.json"
-: > "$T/gh.calls"
-OUT=$(env HARNESS="$RH" FLEET_CONF="$H/fleet.conf" PATH="$T/ghstub:$PATH" GH_CALLS="$T/gh.calls" GH_ETAG=0 \
-      "$REP" before "$PD" 2>&1); RC=$?
-R5=$(grep '^scoutish	pool-scoutish-TK-10-' <<<"$OUT")
-[ "$RC" -eq 0 ] && [ "$(cut -f3 <<<"$R5")" = 4 ] && ok || bad "M5 the RESULT line gives 4 keys: rc=$RC '$R5'"
-[ "$(cut -f4 <<<"$R5")" = 'src/run.ts' ] && ok || bad "M5 the overlap excludes the contract PR's files (seams): '$R5'"
-grep -q 'ticket/TK-11&' "$T/gh.calls" && ok || bad "M5 the contract child's PR is read for the seams"
-# M6: a project whose name is a prefix of another (scoutish, scoutish-os) does
-#   not list the other's parent twice.
-printf 'scoutish     example-org/scoutish  https://s.example  -  9 box-1\nscoutish-os  example-org/s-os     https://o.example  -  9 box-1\n' > "$T/two-fleet.conf"
-mkdir -p "$RH/builds/pool-scoutish-os-TK-40-202610120400"
-printf 'DECOMPOSED TK-41,TK-42\n' > "$RH/builds/pool-scoutish-os-TK-40-202610120400/RESULT"
-OUT=$(env HARNESS="$RH" FLEET_CONF="$T/two-fleet.conf" "$REP" after 2>&1); RC=$?
-[ "$(grep -c 'REPLAY needs-call .*pool-scoutish-os-TK-40-' <<<"$OUT")" = 1 ] && ok \
-  || bad "M6 a parent is listed once when one project name prefixes another: $OUT"
 
 echo "plan-contract-seams (BH-6384): $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

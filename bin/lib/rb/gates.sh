@@ -198,6 +198,32 @@ RB_TOKEN_REDACT() {
   return 0
 }
 
+# gate_run_row <phase> <rc> <outfile-path> — ONE stage event per gate run, for
+# the console: stage `gate`, verdict `GATE_RUN`, detail
+# `phase=<p> files=<done>/<total> secs=<s> outcome=<o> rc=<rc>`. Project and key
+# are the job's own columns. The value read is the LAST `HARNESS_EXIT:` line of
+# the record (the rc argument only when the record has none): 0 green,
+# could-not-run*, no-test-script no-suite, no value at all unknown, anything
+# else red. files and secs are what sgp_run measured, `?` when it did not run.
+# Through LIVE: no JOB_ID, no event; fail-open; always rc 0. Inside this block,
+# and LIVE only when defined, because tests source the block alone.
+gate_run_row() {
+  local phase="${1:-}" ex="" outcome
+  [ -n "${3:-}" ] && [ -r "$3" ] && ex=$(sed -n 's/^HARNESS_EXIT:[[:space:]]*//p' "$3" 2>/dev/null | tail -1)
+  [ -n "$ex" ] || ex="${2:-}"
+  case "$ex" in
+    0) outcome=green ;;
+    could-not-run*) outcome=could-not-run ;;
+    no-test-script*|no-suite*) outcome=no-suite ;;
+    '') outcome=unknown; ex='?' ;;
+    *) outcome=red ;;
+  esac
+  ex=$(printf '%s' "$ex" | tr -s ' \t' '__' | cut -c1-60)
+  command -v LIVE >/dev/null 2>&1 || return 0
+  LIVE gate GATE_RUN "phase=$phase files=${SGP_DONE:-?}/${SGP_TOTAL:-?} secs=${SGP_SECS:-?} outcome=$outcome rc=$ex"
+  return 0
+}
+
 # HARNESS_SUITE_RUN <outfile-name> <phase: lenses|fix|head>
 # Runs the repo's suite, appends it to $BUILD/<outfile-name>, and records what
 # ran. Always returns 0: a red suite is EVIDENCE the reviewer reads, never a
@@ -209,6 +235,8 @@ HARNESS_SUITE_RUN() {
   local sel="$BUILD/test-select-$phase.txt" err="$BUILD/test-select-$phase.err"
   local FILES=()
   local selon failarg=() sbase
+  # No value of an earlier run reaches this run's GATE_RUN row.
+  SGP_DONE=; SGP_TOTAL=; SGP_SECS=
   # The script pick, unchanged from the three inline sites. A repo with no test
   # script is recorded honestly and never treated as green — and it stops here,
   # before anything asks fleet.conf or the selector about a suite that does not
@@ -226,6 +254,7 @@ HARNESS_SUITE_RUN() {
     return 0
   else
     echo "HARNESS_EXIT: no-test-script" > "$BUILD/$outfile"
+    gate_run_row "$phase" no-test-script "$BUILD/$outfile"
     return 0
   fi
   [ -n "${TEST_SELECT_EFFECTIVE:-}" ] || TEST_SELECT_RESOLVE
@@ -310,6 +339,7 @@ HARNESS_SUITE_RUN() {
   # node_modules` (a box fault is no verdict on the code). No lib: today's bytes.
   command -v sp_build_pre >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/suite-preflight.sh" ] && . "$HARNESS/bin/lib/suite-preflight.sh"; }
   if command -v sp_build_pre >/dev/null 2>&1 && ! sp_build_pre "$outfile" "$phase"; then
+    gate_run_row "$phase" could-not-run "$BUILD/$outfile"
     case "$phase" in lenses) stage=suite ;; *) stage="suite-$phase" ;; esac
     command -v STAGE_END >/dev/null 2>&1 && STAGE_END "$stage" "$t0"
     return 0
@@ -459,6 +489,7 @@ HARNESS_SUITE_RUN() {
   command -v sp_build_post >/dev/null 2>&1 && sp_build_post "$outfile" "$rc" "$sp_db" "$n0" "$phase" && rc="$SP_RC"
   RB_TOKEN_REDACT "$BUILD/$outfile"
   echo "HARNESS_EXIT: $rc" >> "$BUILD/$outfile"
+  gate_run_row "$phase" "$rc" "$BUILD/$outfile"
   # THE FAILED LIST (BH-10204): a red run names its failed test files for the
   # next fix round; a green run empties the list; could-not-run leaves it.
   if command -v rt_on >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/repair-tests.sh" ] && . "$HARNESS/bin/lib/repair-tests.sh"; }; then
@@ -502,6 +533,7 @@ HARNESS_SUITE_RUN() {
 # suite is red, never a skip, so a fixture leak is found here and not in the queue.
 HARNESS_IMPACT_GATE_RUN() {
   local outfile="$1" phase="$2" base="${SCOPE_BASE:-$BASE}" rc t0 stage prc pst="" pel p0 budget rpo skip=() fm hh
+  SGP_DONE=; SGP_TOTAL=; SGP_SECS=
   echo "HARNESS_SUITE: impact gate — bin/test-impact-gate.sh --base $base" > "$BUILD/$outfile"
   # BH-6968: the head this run tests, read back by bin/evidence-summary.sh into
   # the PR body's builder-gate marker. A tree with changes is no head at all;
@@ -559,6 +591,7 @@ HARNESS_IMPACT_GATE_RUN() {
   [ "$rc" = 0 ] && [ "$pst" = red ] && rc=1
   RB_TOKEN_REDACT "$BUILD/$outfile"
   echo "HARNESS_EXIT: $rc" >> "$BUILD/$outfile"
+  gate_run_row "$phase" "$rc" "$BUILD/$outfile"
   case "$phase" in lenses) stage=suite ;; *) stage="suite-$phase" ;; esac
   command -v STAGE_END >/dev/null 2>&1 && STAGE_END "$stage" "$t0"
   return 0

@@ -1,4 +1,5 @@
 #!/bin/bash
+# OPERATOR-TOOL: an operator runs it on the hub over past lead verdicts before changing risk_tier.low_small_mode (BH-7041 rollout steps).
 # bin/risk-tier-replay.sh — BH-7041: replay past verdict heads through the risk
 # tier (bin/lib/risk-tier.sh) and report what the low-small class would sign
 # off. READ ONLY: it posts nothing, writes no verdict, no status and no row.

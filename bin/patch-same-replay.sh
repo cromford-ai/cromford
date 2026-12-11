@@ -1,4 +1,5 @@
 #!/bin/bash
+# OPERATOR-TOOL: an operator runs it after a change to bin/lib/patch-same.sh, to replay the patch-same and restamp-rebase answers over the last N merged PRs (docs/MERGE-CONDUCTOR.md).
 # bin/patch-same-replay.sh — outcome replay for the review rungs of
 # bin/lib/patch-same.sh (BH-9066, plan T6). Operator-invoked; no cron lane.
 #
