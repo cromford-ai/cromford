@@ -1,0 +1,52 @@
+[
+    {
+        "lane": "roadmap-shape",
+        "stage": "roadmap-shape",
+        "project": null,
+        "runner": null,
+        "job": "Hub lane bin/roadmap-shape.sh (BH-7266, BH-7243.3): at most one no-tools call per requested roadmap wave that drafts an ordered list of slices (future build tickets) from the ticked ideas, the project's decisions and its spec files. It files nothing.",
+        "target_tokens": 60000,
+        "ceiling_tokens": 150000,
+        "composition": [
+            {
+                "component": "instructions + answer contract",
+                "source": "prompts/roadmap-wave.md",
+                "cap": "static (about 2.7 KB)",
+                "purpose": "what a slice is, the De-AI voice rules and the one JSON draft answer"
+            },
+            {
+                "component": "the ideas",
+                "source": "the claim's ideas (POST /api/roadmap/waves/claim), each inside an UNTRUSTED INPUT fence",
+                "cap": "settings row roadmap.wave_max_ideas (fallback 8, at most 50)",
+                "purpose": "THE SCOPED DELTA: the ideas this wave is for"
+            },
+            {
+                "component": "decisions",
+                "source": "the claim's roadmap_decisions rows",
+                "cap": "settings row roadmap.wave_decisions_max (fallback 100, at most 500), newest first",
+                "purpose": "what the project already decided, so the draft does not contradict it"
+            },
+            {
+                "component": "spec files",
+                "source": "CLAUDE.md, the first ROADMAP_SHAPE_PRD_FILES docs/PRD*.md and docs/ROADMAP.html of the repo's default branch",
+                "cap": "at most 1 + ROADMAP_SHAPE_PRD_FILES (fallback 3) + 1 files, each cut at ROADMAP_SHAPE_FILE_CUT_BYTES (fallback 60 KB)",
+                "purpose": "the project's own spec the slices must fit"
+            },
+            {
+                "component": "open issue titles",
+                "source": "GET repos/<repo>/issues, titles only, pull requests dropped",
+                "cap": "ROADMAP_SHAPE_TITLES_MAX titles (fallback 300) from at most ROADMAP_SHAPE_ISSUE_PAGES pages",
+                "purpose": "so the draft does not repeat work that is already filed"
+            }
+        ],
+        "bounds": [
+            "[lane:file_cut] each spec file is cut at ROADMAP_SHAPE_FILE_CUT_BYTES, and the PRD count and the title count are lane knobs (VERIFIED: tests/roadmap-shape.bh-7243-test.sh S15)",
+            "[lane:no_tools] the call runs with AGENT_CALL_NO_TOOLS=1, so the session cannot read files or the web and grow past its prompt (VERIFIED: bin/roadmap-shape.sh call site)",
+            "[lane:dedup] no call when a stored draft or empty answer of the same ideas over the same spec fingerprint exists (VERIFIED: tests/roadmap-shape.bh-7243-test.sh S2, S2b)",
+            "[harness:prompt_guard] prompt_guard 720KB (VERIFIED — bounds the assembled prompt only, NOT session growth)"
+        ],
+        "measured_before": null,
+        "measured_before_note": "never measured: the stage is new in BH-7266.",
+        "_unmeasured": "no roadmap-shape call has run yet: the stage is new in BH-7266. 150,000 tokens is five spec files at the 60 KB cut (about 75,000 tokens) plus 300 issue titles, 100 decisions, 8 ideas and the answer, with room. No context_kill_tokens: BH-2538 arms no lane without measured rows."
+    }
+]

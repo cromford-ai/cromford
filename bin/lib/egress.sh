@@ -164,7 +164,11 @@ eg_begin() {
   py=$(command -v python3)
   # A subshell that execs: $! is the proxy itself, its parent is still this
   # shell (it exits when we do), and the export stays out of the stage's env.
+  # The proxy caps (BH-10531.4): lib_env_apply exports the rows
+  # lib.egress-proxy.* here, so they reach the proxy process only. No row:
+  # the proxy uses its own documented fallback.
   (
+    command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply egress-proxy || true
     export PYTHONDONTWRITEBYTECODE=1
     exec python3 -B "$(_eg_proxy)" serve --sock "$_EG_DIR/s" --stage "$stage" --log "$_EG_B/egress.log" \
       --hosts "$EG_HOSTS" --id "$_EG_ID"

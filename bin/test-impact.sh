@@ -13,6 +13,14 @@
 #   bin/test-impact.sh orphans             scripts NO suite reaches
 #   bin/test-impact.sh orphans --check     the orphans this diff ADDS, against
 #                                          the merge-base; refuses a tracked list
+#   bin/test-impact.sh orphans --callers   bin/ scripts NO production file
+#                                          reaches, `<path>\t<reason>` (BH-10666;
+#                                          the rule: bin/lib/orphans-callers.py)
+#   bin/test-impact.sh orphans --callers --expired
+#                                          the expired bin/oneoff/ rows only
+#   bin/test-impact.sh orphans --callers --check
+#                                          the caller-orphans this diff ADDS, and
+#                                          a bin/oneoff/ EXPIRES too far out
 #   bin/test-impact.sh audit               rows the map is MISSING (must be empty)
 #   bin/test-impact.sh always              the suites every diff runs
 #   bin/test-impact.sh always-why          the same, `<suite>\t<why>`: the line
@@ -155,6 +163,8 @@ ROOT="$(cd "$SELF_DIR/.." && pwd)"
 OUT=""
 MAP_OVERRIDE=""
 CHECK=0
+CALLERS=0
+EXPIRED=0
 WHY=0
 CHANGED_FILE=""
 MAP_ONLY=0
@@ -173,12 +183,14 @@ while [ $# -gt 0 ]; do
             MAP_OVERRIDE="$2"; shift ;;
     --map=*) MAP_OVERRIDE="${1#--map=}" ;;
     --check) CHECK=1 ;;
+    --callers) CALLERS=1 ;;
+    --expired) EXPIRED=1 ;;
     --why)   WHY=1 ;;
     --map-only) MAP_ONLY=1 ;;
     --changed) [ $# -ge 2 ] || { echo "test-impact: --changed needs a path" >&2; exit 2; }
             CHANGED_FILE="$2"; shift ;;
     --changed=*) CHANGED_FILE="${1#--changed=}" ;;
-    -h|--help) sed -n '2,51p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
     -*)     echo "test-impact: unknown flag $1" >&2; exit 2 ;;
     *)      if [ -z "$CMD" ]; then CMD="$1"; else ARGS+=("$1"); fi ;;
   esac
@@ -189,6 +201,14 @@ done
 # elsewhere would let `select --check` read as a check that passed.
 if [ "$CHECK" = 1 ] && [ "$CMD" != orphans ]; then
   echo "test-impact: --check is only for 'orphans' (got '${CMD:-<none>}')" >&2; exit 2
+fi
+# BH-10666: --callers and --expired belong to `orphans`, --expired to
+# --callers alone (the expired list is not a check).
+if { [ "$CALLERS" = 1 ] || [ "$EXPIRED" = 1 ]; } && [ "$CMD" != orphans ]; then
+  echo "test-impact: --callers and --expired are only for 'orphans' (got '${CMD:-<none>}')" >&2; exit 2
+fi
+if [ "$EXPIRED" = 1 ] && { [ "$CALLERS" = 0 ] || [ "$CHECK" = 1 ]; }; then
+  echo "test-impact: --expired needs --callers and does not take --check" >&2; exit 2
 fi
 # The same for the three select-only flags: `map --why` printing an ordinary
 # map would read as a map that had been explained.
@@ -1938,6 +1958,80 @@ ti_orphans_check() {
   return 0
 }
 
+# ── orphans --callers (BH-10666) ────────────────────────────────────────────
+# The other orphan question: a bin/ script that no PRODUCTION file reaches
+# (bin/ catalog/ config/ fly/ prompts/ rules/ .github/ worker/ mcp/ cron/;
+# tests/ and docs/ never count). The rule lives in one place,
+# bin/lib/orphans-callers.py, and its header is the spelling. A script leaves
+# the list three ways: a production caller, `# OPERATOR-TOOL: <who, when>` in
+# its first 30 lines, or a move to bin/oneoff/ with `# EXPIRES: <YYYY-MM-DD>`.
+# TI_TODAY (YYYY-MM-DD) pins the clock for the EXPIRES rule; empty = today, UTC.
+TI_CALLERS_PY="$SELF_DIR/lib/orphans-callers.py"
+
+# ti_callers_at <root> [--expired] — the rows for that tree. Output goes to a
+# file first, so a failed run prints nothing and is rc 2: never an empty list.
+ti_callers_at() {
+  local root="$1"; shift
+  command -v python3 >/dev/null 2>&1 || { echo "test-impact: python3 is missing" >&2; return 2; }
+  python3 -I "$TI_CALLERS_PY" --root "$root" --today "${TI_TODAY:-}" "$@" > "$TI_TMP/callers.out" || return 2
+  cat "$TI_TMP/callers.out"
+}
+
+# ti_callers_check — rc 0 when this diff adds no caller-orphan and no
+# bin/oneoff/ EXPIRES date is before its commit date or more than
+# ORPHANS_ONEOFF_MAX_DAYS (fallback in bin/lib/orphans-callers.py) after it; rc 1 with each finding and the three fixes on stderr;
+# rc 2 when the question could not be asked. Same base as ti_orphans_check.
+# An `expired:` row is never NEW here: expiry is the hotspot-split-ticket
+# lane's job (bin/lib/oneoff-expire.sh), not a PR's.
+ti_callers_check() {
+  local base tree="$TI_TMP/callers-basetree" new span bad=0 max
+  git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || {
+    echo "test-impact: $ROOT is not a git checkout — there is no base to compare against" >&2; return 2; }
+  base=$(ti_orphans_base_ref) || return 2
+  rm -rf "$tree"; mkdir -p "$tree" || return 2
+  git -C "$ROOT" archive "$base" 2>/dev/null | tar -x -C "$tree" 2>/dev/null || {
+    echo "test-impact: could not extract the tree at $base" >&2; return 2; }
+  # A base with no bin/ yet (a first commit) has no subjects, not an error.
+  mkdir -p "$tree/bin" || return 2
+  ti_callers_at "$tree" > "$TI_TMP/callers.base" || {
+    echo "test-impact: the caller report of the base ($base) could not be computed" >&2; return 2; }
+  ti_callers_at "$ROOT" > "$TI_TMP/callers.head" || {
+    echo "test-impact: the caller report could not be computed" >&2; return 2; }
+  python3 -I "$TI_CALLERS_PY" --root "$ROOT" --today "${TI_TODAY:-}" --span-check --base "$base" \
+    > "$TI_TMP/callers.span" || {
+    echo "test-impact: the bin/oneoff/ EXPIRES check could not be computed" >&2; return 2; }
+  new=$(awk -F'\t' 'NR == FNR { seen[$1] = 1; next } $2 !~ /^expired:/ && !($1 in seen)' \
+    "$TI_TMP/callers.base" "$TI_TMP/callers.head")
+  span=$(cat "$TI_TMP/callers.span")
+  # The limit the module applied (knob ORPHANS_ONEOFF_MAX_DAYS, else its one
+  # fallback MAX_DAYS_FALLBACK): no second copy of the default here.
+  max=$(python3 -I "$TI_CALLERS_PY" --root "$ROOT" --print-max-days) || {
+    echo "test-impact: the bin/oneoff/ EXPIRES limit could not be read" >&2; return 2; }
+  if [ -n "$new" ]; then
+    echo "test-impact: this diff adds $(printf '%s\n' "$new" | grep -c .) bin/ script(s) that no production file reaches:" >&2
+    printf '%s\n' "$new" | sed 's/^/test-impact:   /' >&2
+    bad=1
+  fi
+  if [ -n "$span" ]; then
+    echo "test-impact: bin/oneoff/ EXPIRES before the commit date or more than $max days after it:" >&2
+    printf '%s\n' "$span" | awk -F'\t' '{ printf "test-impact:   %s  EXPIRES %s, committed %s: %s days\n", $1, $2, $3, $4 }' >&2
+    bad=1
+  fi
+  if [ "$bad" = 1 ]; then
+    cat >&2 <<EOF
+test-impact: fix it one of three ways:
+test-impact:   1. name the script from production code: a cron/lanes/*.cron line, the "script" of a
+test-impact:      catalog/lanes.d/<lane>.json, or a caller in bin/ (tests/ and docs/ do not count);
+test-impact:   2. add '# OPERATOR-TOOL: <who runs it and when>' in its first 30 lines;
+test-impact:   3. move it to bin/oneoff/ with '# EXPIRES: <YYYY-MM-DD>', 0 to $max days after its commit date.
+test-impact: Base: $base
+EOF
+    return 1
+  fi
+  printf 'test-impact: no new caller-orphans against %.12s (%d live)\n' "$base" "$(grep -c . <"$TI_TMP/callers.head")"
+  return 0
+}
+
 # ── the corpus-wide coverage audit (BH-1203 review B1) ──────────────────────
 # THE CASE THAT WOULD HAVE CAUGHT B1 IN ONE PASS. Case B guards ONE library with
 # a hand-listed divergence, and eight suites were being dropped beside it. This
@@ -2110,7 +2204,11 @@ case "$CMD" in
   ci-select)
     ti_emit ti_ci_select ;;
   orphans)
-    if [ "$CHECK" = 1 ]; then ti_orphans_check
+    if [ "$CALLERS" = 1 ]; then
+      if [ "$CHECK" = 1 ]; then ti_callers_check
+      elif [ "$EXPIRED" = 1 ]; then ti_emit ti_callers_at "$ROOT" --expired
+      else ti_emit ti_callers_at "$ROOT"; fi
+    elif [ "$CHECK" = 1 ]; then ti_orphans_check
     elif [ -n "$OUT" ]; then ti_orphans > "$OUT"
     else ti_orphans; fi ;;
   audit)
@@ -2133,7 +2231,7 @@ case "$CMD" in
     fi
     if [ -n "$OUT" ]; then cp "$TI_TMP/regression.out" "$OUT"; else cat "$TI_TMP/regression.out"; fi ;;
   ""|help)
-    sed -n '2,51p' "$0"; exit 0 ;;
+    sed -n '2,59p' "$0"; exit 0 ;;
   *)
     echo "test-impact: unknown command '$CMD' (map, select, ci-select, orphans, audit, always, always-why, inputs, regression)" >&2; exit 2 ;;
 esac

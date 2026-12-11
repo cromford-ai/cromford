@@ -129,8 +129,6 @@ bin/lib/pr-snapshot-refs.sh	1
 bin/lib/pr-snapshot.sh	3
 bin/lib/pr-terminal.sh	2
 bin/lib/pre-arm-preview.sh	1
-bin/lib/prebuild-repro/stop.sh	1
-bin/lib/prebuild-repro/thread.sh	3
 bin/lib/prr-shadow.d/dequeue-watch.sh	1
 bin/lib/prr-shadow.d/merge-conductor.sh	2
 bin/lib/prr-shadow.d/wake-loop.sh	1
@@ -164,8 +162,6 @@ bin/lib/ticket-ownership.sh	3
 bin/lib/tracker/github-issues.sh	6
 bin/lib/triage-hotfix-lib.sh	1
 bin/lib/triage-state-pr.sh	1
-bin/lib/triage-state.sh	1
-bin/lib/trigger-actor.sh	3
 bin/lib/unblock/collectors/infra.sh	1
 bin/lib/unblock/collectors/lifecycle.sh	1
 bin/lib/unblock/collectors/queue.sh	7

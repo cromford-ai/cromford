@@ -21,7 +21,7 @@ import { matchRoute } from '../../src/lib/router.js';
 // W9  file-done: filed needs a link per slice; approved needs an error
 // W10 tenant: approve / reject / issues with another project -> 404, 0 rows changed
 // W11 EXPLAIN QUERY PLAN at seeded volume: every hot read uses its index
-// W12 route order: /waves/issues wins over a later GET /api/roadmap/waves/:id row
+// W12 route order: /waves/issues wins over the roadmap-waves GET /api/roadmap/waves/:id row
 // W13 links/stale: NULL first, then oldest; fresh rows out; limit capped
 // W14 links/state: bad state 400; every row of the issue updated; unknown 404
 
@@ -364,14 +364,16 @@ test('W11 EXPLAIN QUERY PLAN over 5,000 links and 500 waves: every hot read uses
   }
 });
 
-test('W12 route order: GET /api/roadmap/waves/issues resolves to this family ahead of a later :id row', () => {
+test('W12 route order: GET /api/roadmap/waves/issues resolves to this family ahead of the roadmap-waves :id row', async () => {
   assert.ok(R, 'src/routes/roadmap-wave-file.js loads');
-  const later = ['GET', /^\/api\/roadmap\/waves\/([^/]+)$/, () => null];
-  const hit = matchRoute([...ROUTES, later], 'GET', '/api/roadmap/waves/issues');
+  const RW = await import('../../src/routes/roadmap-waves.js');
+  const hit = matchRoute(ROUTES, 'GET', '/api/roadmap/waves/issues');
   assert.ok(hit);
   assert.ok(R.routes.includes(hit.entry), 'the issues route of roadmap-wave-file.js answers');
-  const other = matchRoute([...ROUTES, later], 'GET', '/api/roadmap/waves/w-123');
-  assert.equal(other && other.entry, later, 'any other id still reaches the later row');
+  const other = matchRoute(ROUTES, 'GET', '/api/roadmap/waves/w-123');
+  assert.ok(other, 'GET /api/roadmap/waves/w-123 is routed');
+  assert.ok(!R.routes.includes(other.entry), 'no wave-file row answers another id');
+  assert.ok(RW.routes.includes(other.entry), 'the roadmap-waves family answers any other id');
 });
 
 test('W13 links/stale: never-seen first, then oldest; fresh links out; limit capped by issue_sync_batch', async (t) => {

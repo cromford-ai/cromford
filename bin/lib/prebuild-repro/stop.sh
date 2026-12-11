@@ -86,13 +86,16 @@ _prs_posted() {
     # shellcheck disable=SC1091
     command -v gh_rest >/dev/null 2>&1 || { [ -r "$h/bin/lib/gh-rest.sh" ] && . "$h/bin/lib/gh-rest.sh" 2>/dev/null; }
     command -v gh_rest >/dev/null 2>&1 || return 1
+    # The pages come through the GitHub adapter; no adapter is "not there".
+    # shellcheck source=bin/lib/tracker/github-issues.sh
+    declare -F trk_gh_comments_form >/dev/null || . "${BASH_SOURCE[0]%/*}/../tracker/github-issues.sh" 2>/dev/null || return 1
     # Ours = the marker AND one of the harness Apps as the author (N2): a
     # client quoting our comment carries the marker too, and that is not a
     # delivery. No allowlist = nothing is found = post, today's behaviour.
     apps=$(command -v harness_self_apps_json >/dev/null 2>&1 && harness_self_apps_json); [ -n "$apps" ] || apps='[]'
     t=$(mktemp "${TMPDIR:-/tmp}/repro-seen.XXXXXX") || return 1
     for page in 1 2 3 4 5; do
-      rc=0; gh_rest GET "repos/$slug/issues/$n/comments" -F per_page=100 -F page="$page" > "$t" 2>/dev/null || rc=$?
+      rc=0; TRK_SLUG="$slug" trk_gh_comments_form "$n" "$page" > "$t" 2>/dev/null || rc=$?
       if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$t" >/dev/null 2>&1; then rm -f "$t"; return 1; fi
       jq -e --arg m "$m" --argjson apps "$apps" "${HARNESS_SELF_JQ_DEF:-def hs_ours(\$a): false;}"'
           any(.[]; ((.body // "") | tostring | contains($m)) and hs_ours($apps))' "$t" >/dev/null 2>&1 && { rm -f "$t"; return 0; }
@@ -124,12 +127,20 @@ _prs_log() {
   return 0
 }
 
+# _prs_seam — load the tracker seam (bin/lib/tracker.sh) in the caller's
+# shell. rc 1 when it is not there: the caller reads an empty board prefix.
+_prs_seam() {
+  # shellcheck source=bin/lib/tracker.sh
+  declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/../tracker.sh" 2>/dev/null
+  declare -F tracker_board_prefix >/dev/null
+}
+
 # _prs_send_app <project> <ticket-id> <html> — rc 0 only on a comment object; turn after it.
 _prs_send_app() {
   local h prod prefix token resp
   h=$(_prs_root); [ -n "$h" ] || return 1
   prod=$("$h/bin/fleet-conf.sh" "$1" prod 2>/dev/null) || prod=""
-  prefix=$("$h/bin/fleet-conf.sh" "$1" board_prefix 2>/dev/null) || prefix=""
+  prefix=""; _prs_seam && prefix=$(HARNESS="$h" tracker_board_prefix "$1" 2>/dev/null) || prefix=""
   [ -n "$prod" ] && [ "$prod" != - ] && [ -n "$prefix" ] && [ -n "$2" ] || return 1
   token=$("$h/bin/internal-token-for.sh" "$1" 2>/dev/null) || token=""
   [ -n "$token" ] || return 1
@@ -158,11 +169,16 @@ _prs_send_gh() {
   bf=$(mktemp "${TMPDIR:-/tmp}/repro-stop.XXXXXX") || return 1
   out=$(mktemp "${TMPDIR:-/tmp}/repro-stop.XXXXXX") || { rm -f "$bf"; return 1; }
   printf '%s' "$4" > "$bf"
-  # Only through gh_rest: no gh-rest.sh on the box is a failed send (rc 11 and
-  # the ALERT), never a bare `gh api` the fleet gh-identity ratchet cannot see.
+  # Only through gh_rest and the GitHub adapter (trk_gh_comment_raw, the same
+  # `-F body=@<file>` POST): no gh-rest.sh, no tracker seam or no adapter on
+  # the box is a failed send (rc 11 and the ALERT), never a bare `gh api` the
+  # fleet gh-identity ratchet cannot see.
   # shellcheck disable=SC1091
-  if [ -r "$h/bin/lib/gh-rest.sh" ] && . "$h/bin/lib/gh-rest.sh" 2>/dev/null && command -v gh_rest >/dev/null 2>&1; then
-    gh_rest POST "repos/$slug/issues/$n/comments" -F "body=@$bf" > "$out" 2>/dev/null || true
+  if [ -r "$h/bin/lib/gh-rest.sh" ] && . "$h/bin/lib/gh-rest.sh" 2>/dev/null && command -v gh_rest >/dev/null 2>&1 \
+     && _prs_seam && declare -F _trk_logw >/dev/null \
+     && { declare -F trk_gh_comment_raw >/dev/null || . "${BASH_SOURCE[0]%/*}/../tracker/github-issues.sh" 2>/dev/null; } \
+     && declare -F trk_gh_comment_raw >/dev/null; then
+    TRK_SLUG="$slug" trk_gh_comment_raw "$n" "$bf" > "$out" 2>/dev/null || true
   fi
   jq -e '.id != null' "$out" >/dev/null 2>&1 && rc=0
   rm -f "$bf" "$out"
@@ -211,7 +227,8 @@ pr_stop() {
 
   # 4. Send — unless this is a retry and the earlier post is already on the
   # ticket (delivered, never confirmed): then it is delivered, so record it.
-  prefix=$("$h/bin/fleet-conf.sh" "$project" board_prefix 2>/dev/null) || prefix=""
+  # The board prefix through the tracker seam; no seam is an empty prefix.
+  prefix=""; _prs_seam && prefix=$(HARNESS="$h" tracker_board_prefix "$project" 2>/dev/null) || prefix=""
   mark=$(_prs_mark "$lkey")
   if [ "$retry" = 1 ] && _prs_posted "$project" "$ticket" "$key" "$mark" "$prefix"; then
     "$h/bin/jobs-client.sh" ledger-put repro_gate "$lkey" "$v" >/dev/null 2>&1 \

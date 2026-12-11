@@ -241,6 +241,56 @@ trk_gh_hold_search_raw() {
   GH_REASON="${GH_REASON:-}" gh_rest GET "search/issues?q=repo:$TRK_SLUG+is:issue+is:open+label:ai-build+HOLD+in:comments&sort=updated&order=asc&per_page=100"
 }
 
+# BH-11619: four thread reads for the prebuild-repro, trigger-actor and
+# plan-blocked libs. Each sends the request its caller sent before, in the same
+# argument form and query order, so the ETag cache key and the gh-rest ledger
+# path do not change. The caller's GH_REASON passes through (unset logs as
+# `none`). rc as gh_rest; 1 and no call on a bad slug or argument. Never in a
+# `$( )` subshell, so GH_REST_STATUS stays set for the caller.
+
+# trk_gh_comments_form <n> [<page>] — one raw page (per_page=100) of issue
+# <n>'s comments, sent as form args (bin/lib/prebuild-repro/thread.sh and
+# stop.sh). With no page, no page arg is sent (GitHub's page 1). Page 1..9999.
+trk_gh_comments_form() {
+  _trk_gh_ok "${1:-}" || return 1
+  if [ "$#" -lt 2 ]; then
+    GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/comments" -F per_page=100
+    return
+  fi
+  [[ "${2:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/comments" -F per_page=100 -F page="$2"
+}
+
+# trk_gh_events_page <n> <page> — one raw page (per_page=100) of issue <n>'s
+# events (bin/lib/trigger-actor.sh ta_gh_trigger). GitHub only: the jira and
+# linear adapters have no event list. Page 1..9999.
+trk_gh_events_page() {
+  _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/events?per_page=100&page=$2"
+}
+
+# trk_gh_comments_page_since <n> <since> <page> — one raw page (per_page=100)
+# of issue <n>'s comments made or edited at or after <since>, in the query
+# order of bin/lib/trigger-actor.sh _ta_rearm_at (per_page, since, page;
+# trk_gh_comments_since_page sends since first, a different ETag key). The
+# since is a timestamp (a fraction or an offset is kept); the page is 1..9999.
+trk_gh_comments_page_since() {
+  _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[0-9][0-9TZ:.+-]*$ ]] \
+    && [[ "${3:-}" =~ ^[1-9][0-9]{0,3}$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?per_page=100&since=$2&page=$3"
+}
+
+# trk_gh_comments_since_field <n> <since> <jq filter> — one value from one
+# page (per_page=100) of issue <n>'s comments made or edited at or after
+# <since> (bin/lib/plan-blocked.sh _pb_answers_since). rc as _gh_rest_field
+# (0 with the value, 44 absent, 75 unreadable); 1 and no call on a bad slug,
+# number or since, an empty filter, or no _gh_rest_field.
+trk_gh_comments_since_field() {
+  declare -F _gh_rest_field >/dev/null || return 1
+  _trk_gh_ok "${1:-}" && [[ "${2:-}" =~ ^[0-9][0-9TZ:.+-]*$ ]] && [ -n "${3:-}" ] || return 1
+  GH_REASON="${GH_REASON:-}" _gh_rest_field "repos/$TRK_SLUG/issues/$1/comments?since=$2&per_page=100" "$3"
+}
+
 # trk_gh_search_issues <q> — one raw page (per_page=100) of GET search/issues
 # for the query <q>, exactly as gh_rest answers it, and gh_rest's own rc
 # (bin/lib/epic-blocker.sh's "Part of #N" / "epic #N" child search, BH-9513).

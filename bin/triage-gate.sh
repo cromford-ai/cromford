@@ -777,6 +777,29 @@ buildable_gate() {
   fi
   # <<< inapp deps buildable
 
+  # >>> video check (BH-10112, docs/VIDEO-CONTEXT.md)
+  # The board's videoCheck, read from the ticket fetched above (no new call).
+  # processing waits; needs_confirmation blocks only when the settings row
+  # video.needs_confirmation_blocks.<project> is 1 (no row reads 0); problem is
+  # buildable and rides the signal digest and the build's video note. Any other
+  # value, or no field, falls through to today's checks.
+  local vck
+  vck=$(printf '%s' "$raw" | jq -r '(.videoCheck? // .ticket.videoCheck? // "") | tostring | ascii_downcase' 2>/dev/null) || vck=""
+  case "$vck" in
+    processing) echo "BLOCKED video-processing"; return 0 ;;
+    needs_confirmation)
+      if ! declare -F vc_knob >/dev/null 2>&1; then
+        for _P in "$(dirname "$0")/lib/video-context.sh" "$HARNESS/bin/lib/video-context.sh"; do
+          # shellcheck source=/dev/null
+          [ -r "$_P" ] && { . "$_P"; break; }
+        done
+      fi
+      if declare -F vc_knob >/dev/null 2>&1 && [ "$(vc_knob needs_confirmation_blocks "$PROJECT")" = 1 ]; then
+        echo "BLOCKED video-needs-confirmation"; return 0
+      fi ;;
+  esac
+  # <<< video check
+
   local w v
   w=$(printf '%s' "$raw" | jq -r '(.waitingOn? // .waiting_on? // .ticket.waitingOn? // .ticket.waiting_on? // "") | ascii_downcase' 2>/dev/null) || w=""
   v=$(printf '%s' "$raw" | jq -r '(.triageVerdict? // .triage_verdict? // .ticket.triageVerdict? // .ticket.triage_verdict? // "") | ascii_downcase' 2>/dev/null) || v=""

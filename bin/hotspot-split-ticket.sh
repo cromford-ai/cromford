@@ -7,6 +7,12 @@
 # One run, for this deployment's repo (HARNESS_REPO, bin/lib/deployment.sh):
 #   1. Dedupe lock locks/hotspot-split-ticket.lock: held = `skip: already
 #      running`, exit 0.
+#   1b. BH-10666: the weekly bin/oneoff/ expiry step, oneoff_expire_run
+#      (bin/lib/oneoff-expire.sh). It opens at most 1 PR that deletes each
+#      expired bin/oneoff/ script and its suite, and makes no GitHub call when
+#      no script is expired. Its own summary line
+#      `oneoff-expire repo=… expired=… pr=… dry_run=…` and its own alert id
+#      (oneoff-expire); it never stops the steps below.
 #   2. Threshold: settings row hotspots.split_threshold. No row = 10. A value
 #      that is not a whole number in 1..10000 STOPS the run (never clamped).
 #   3. Max age: settings row hotspots.split_max_age_days. No row = 14. A value
@@ -50,7 +56,8 @@
 #     over=<n> listed=<n> gone=<n> recorded=<n> filed=<n> reused=<n>
 #     written=<n> failed=<n> dry_run=<0|1>[ stopped=<why>]
 #
-# Registry: catalog/lanes.d/hotspot-split-ticket.json (no knobs).
+# Registry: catalog/lanes.d/hotspot-split-ticket.json; knobs of step 1b in
+# catalog/lanes.d/hotspot-split-ticket.knobs.d/.
 # OFF: flags/lane-off-hotspot-split-ticket (bin/harness-ctl.sh off hotspot-split-ticket).
 # Doc: docs/notes/2026-10-15-BH-6739-hotspot-split-ticket.md.
 set -uo pipefail
@@ -86,6 +93,8 @@ lane_env_apply hotspot-split-ticket
 [ -r "$H/bin/lib/gh-repo-token.sh" ] && . "$H/bin/lib/gh-repo-token.sh"
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "$H/bin/lib/gh-app-auth.sh" ] && . "$H/bin/lib/gh-app-auth.sh"
+# shellcheck source=bin/lib/oneoff-expire.sh
+. "$H/bin/lib/oneoff-expire.sh" || exit 0
 
 exec 9>"$H/locks/$LANE.lock"
 if ! flock -n 9; then log "skip: already running"; exit 0; fi
@@ -94,6 +103,9 @@ SLUG="$HARNESS_REPO"
 PROJECT="${SLUG#*/}"
 W=$(mktemp -d "${TMPDIR:-/tmp}/$LANE.XXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
+
+# ── 1b. bin/oneoff/ expiry (BH-10666) ────────────────────────────────────────
+oneoff_expire_run "$SLUG" "$H" "$DRY"
 
 REF=-; THR=-; ROWS=0; OVER=0; LISTED=0; GONE=0; RECORDED=0; FILED=0; REUSED=0; WRITTEN=0; NFAIL=0; FAILED_PATHS=""
 alert() { [ "$DRY" = 1 ] || "$H/bin/lane-alert.sh" "$@" >/dev/null 2>&1 || true; }

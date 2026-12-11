@@ -126,7 +126,8 @@ ps_work_s() {
 # ps_cap_keep_plan <brief-file> -> rc 0 when this build is the re-offer of a
 # capped round whose plan was done and published (BH-11442): the brief is
 # there, it says `- plan published for the next machine: yes`, the cap was not
-# at the plan stage, and POOL_CAP_KEEP_PLAN (row
+# at the plan stage (`- capped at stage: <s>,`, or the gate-only retry's
+# `- stopped at stage: gate (`, BH-11665), and POOL_CAP_KEEP_PLAN (row
 # lane.fly-pool.<p>.pool_cap_keep_plan; 1 is its documented fallback) is 1.
 # The preplan adopt block (config/rb-plan.d/1000-preplan-adopt.txt) then keeps
 # that plan when main only moved in its planned files, so the split execute
@@ -136,6 +137,9 @@ ps_cap_keep_plan() {
   { [ -n "$f" ] && [ -s "$f" ]; } || return 1
   grep -qx -- '- plan published for the next machine: yes' "$f" 2>/dev/null || return 1
   st=$(sed -n 's/^- capped at stage: \([^,]*\),.*/\1/p' "$f" 2>/dev/null | head -1)
+  # BH-11665: the gate-only retry brief (ps_gate_handoff) says `- stopped at
+  # stage: gate (`. Its plan was done, so a gate re-offer keeps it too.
+  [ -n "$st" ] || { grep -q '^- stopped at stage: gate (' "$f" 2>/dev/null && st=gate; }
   { [ -n "$st" ] && [ "$st" != plan ]; } || return 1
   [ "$(ps_knob POOL_CAP_KEEP_PLAN 1)" = 1 ]
 }

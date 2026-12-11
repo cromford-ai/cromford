@@ -1,0 +1,9 @@
+# BH-7243.3 (BH-7266): start, claim, release and result of a roadmap wave, plus the
+# two reads, key-named (BH-5788). bh-7243-roadmap-wave-file.txt sorts before this file
+# ('-' < 's'), so /waves/issues and the five wave-file POSTs match before the :id row.
+POST /api/roadmap/waves
+POST /api/roadmap/waves/claim
+POST /api/roadmap/waves/release
+POST /api/roadmap/waves/result
+GET /api/roadmap/waves
+GET re:/^\/api\/roadmap\/waves\/([^/]+)$/

@@ -98,7 +98,7 @@ jq -e '.default == 300 and .min == 60 and .max == 3600 and .zero_means == null' 
 # and the processes of its scratch tree, and ends red.
 WD_S="${SESSION_IDLE_TEST_CASE_MAX_S:-240}"
 ( while [ -d "$T" ] && kill -0 "$$" 2>/dev/null; do
-    sleep 5  # determinism: ok the poll interval of the watchdog, not a wait for another step
+    sleep 1  # determinism: ok the poll interval of the watchdog, not a wait for another step
     c=$(cat "$T/case" 2>/dev/null) || continue
     [ -n "$c" ] || continue
     [ $(( $(date +%s) - ${c%% *} )) -lt "$WD_S" ] && continue

@@ -1,4 +1,4 @@
-MECHANICAL GATES ran before you, on the diff itself. Their findings are ground truth about WHAT CHANGED (they are diff counts, not opinions) — treat them as evidence to adjudicate, never as a verdict already reached:${GATES_NOTE}
+${SP_REVIEW_VIDEO}MECHANICAL GATES ran before you, on the diff itself. Their findings are ground truth about WHAT CHANGED (they are diff counts, not opinions) — treat them as evidence to adjudicate, never as a verdict already reached:${GATES_NOTE}
 
 SPEC ARTIFACT, NOT CODE: this diff also carries ${SPEC_DIR}/ — this build's own plan.md (plus requirements.md when the plan stage wrote one), committed so the PR shows the spec beside the code. SKIP those files as a review target: they are ticket prose, so the iron laws do not apply to their lines (a client sentence quoting a native dialog, a model name, or VERCEL_URL inside the plan is not a violation), they are neither test evidence nor scope creep, and they are byte-identical to the plan you are already reviewing AGAINST. Judge the code against the spec; never judge the spec.
 

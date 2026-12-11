@@ -923,6 +923,9 @@ SP_REVIEW_NH_FIELD=$(nh_prompt_field_note 2>/dev/null)
 SP_REVIEW_DL_FIELD=$(dl_prompt_field_note 2>/dev/null)
 SP_REVIEW_NH_RELEASE=$(nh_prompt_release_note "${NH_SLUG:-}" "${NH_ISSUE:-}" 2>/dev/null)
 SP_REVIEW_RL=$(rl_prompt_note "$PROJECT" 2>/dev/null)
+# BH-10112: every client video point and the done|partial|missing rule. Empty
+# with no $BUILD/video-context.json (same bytes).
+SP_REVIEW_VIDEO=$({ command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null; } && vpp_render review "$BUILD/video-context.json" "$BUILD/plan.md")
 sp_render review REVIEW_PROMPT || {
   echo "$(STAMP) [$PROJECT/$KEY] BUILD_REFUSED prompt template missing (review): no prompts/stages/review.md on $(hostname) — no review session spent" >> "$BUILD/pipeline.log"
   RESULT "BUILD_REFUSED prompt template missing (review)"

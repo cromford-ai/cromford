@@ -20,14 +20,20 @@ pr_fetch_thread() {
   # The root is HARNESS, then H (BH-2613); bin/prebuild-repro.sh owns the
   # /root/harness default. No root is "cannot fetch" (rc 3), never a path
   # built from an empty root.
+  # The prefix comes from the tracker seam (bin/lib/tracker.sh); no seam is
+  # rc 3, the same as no fleet-conf.
   local p="${1:-}" tid="${2:-}" key="${3:-}" h="${HARNESS:-${H:-}}" prefix
   [ -n "$h" ] && [ -n "$p" ] && [ -x "$h/bin/fleet-conf.sh" ] || return 3
-  prefix=$("$h/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null) || return 3
+  # shellcheck source=bin/lib/tracker.sh
+  declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/../tracker.sh" 2>/dev/null || return 3
+  prefix=$(HARNESS="$h" tracker_board_prefix "$p" 2>/dev/null) || return 3
   [ -n "$prefix" ] || return 3
   if [ "$prefix" = - ]; then _prt_gh "$h" "$p" "$tid" "$key"; else _prt_app "$h" "$p" "$tid" "$prefix"; fi
 }
 
-# _prt_gh <harness> <project> <ticket-id> <key> — a GitHub-Issues board.
+# _prt_gh <harness> <project> <ticket-id> <key> — a GitHub-Issues board. The
+# reads go through the GitHub adapter (bin/lib/tracker/github-issues.sh); no
+# adapter is rc 1, the same as no gh_rest.
 _prt_gh() {
   local h="$1" p="$2" n="$3" key="$4" slug d rc total last trunc ours apps
   slug=$("$h/bin/fleet-conf.sh" "$p" repo 2>/dev/null) || slug=""
@@ -36,14 +42,16 @@ _prt_gh() {
   # shellcheck disable=SC1091
   command -v gh_rest >/dev/null 2>&1 || { [ -r "$h/bin/lib/gh-rest.sh" ] && . "$h/bin/lib/gh-rest.sh" 2>/dev/null; }
   command -v gh_rest >/dev/null 2>&1 || return 1
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_comments_form >/dev/null || . "${BASH_SOURCE[0]%/*}/../tracker/github-issues.sh" 2>/dev/null || return 1
   # shellcheck disable=SC1091
   command -v harness_pr_spellings >/dev/null 2>&1 || { [ -r "$h/bin/lib/gh-pr-list.sh" ] && . "$h/bin/lib/gh-pr-list.sh" 2>/dev/null; }
   # shellcheck disable=SC1091
   command -v harness_self_apps_json >/dev/null 2>&1 || { [ -r "$h/bin/lib/harness-self.sh" ] && . "$h/bin/lib/harness-self.sh" 2>/dev/null; }
   d=$(mktemp -d "${TMPDIR:-/tmp}/repro-thread.XXXXXX") || return 1
-  rc=0; gh_rest GET "repos/$slug/issues/$n" > "$d/i" 2>/dev/null || rc=$?
+  rc=0; TRK_SLUG="$slug" trk_gh_issue_raw "$n" > "$d/i" 2>/dev/null || rc=$?
   if [ "$rc" != 0 ] || ! jq -e 'type == "object"' "$d/i" >/dev/null 2>&1; then rm -rf "$d"; return 1; fi
-  rc=0; gh_rest GET "repos/$slug/issues/$n/comments" -F per_page=100 > "$d/c1" 2>/dev/null || rc=$?
+  rc=0; TRK_SLUG="$slug" trk_gh_comments_form "$n" > "$d/c1" 2>/dev/null || rc=$?
   if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$d/c1" >/dev/null 2>&1; then rm -rf "$d"; return 1; fi
   # Past 100 comments, page 1 alone would freeze pr_ledger_key (it keys on the
   # newest comment), so the page holding the newest one is read and merged too.
@@ -55,7 +63,7 @@ _prt_gh() {
     [ "$(jq 'length' "$d/c1")" -ge 100 ] && trunc=true
   elif [ "$total" -gt 100 ]; then
     trunc=true; last=$(( (total + 99) / 100 ))
-    rc=0; gh_rest GET "repos/$slug/issues/$n/comments" -F per_page=100 -F page="$last" > "$d/c2" 2>/dev/null || rc=$?
+    rc=0; TRK_SLUG="$slug" trk_gh_comments_form "$n" "$last" > "$d/c2" 2>/dev/null || rc=$?
     if [ "$rc" != 0 ] || ! jq -e 'type == "array"' "$d/c2" >/dev/null 2>&1; then rm -rf "$d"; return 1; fi
   fi
   apps=$(command -v harness_self_apps_json >/dev/null 2>&1 && harness_self_apps_json); [ -n "$apps" ] || apps='[]'

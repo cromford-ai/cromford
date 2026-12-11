@@ -274,6 +274,8 @@ for s in fleet-conf.sh project-of.sh decision-log.sh; do ln -sf "$DIR/bin/$s" "$
 for s in triage-shards-lib.sh triage-trigger-facts.sh trigger-actor.sh harness-self.sh; do
   [ -f "$DIR/bin/lib/$s" ] && cp "$DIR/bin/lib/$s" "$IH/bin/lib/$s"
 done
+# The tracker seam trigger-actor.sh reads the board prefix and the GitHub events through (BH-11619).
+mkdir -p "$IH/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$IH/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$IH/bin/lib/tracker/" # scratch-closure-allow: the same hand-copied triage tree as above; only the two seam files the lib sources
 printf '#!/bin/sh\necho box-project-5-1\n' > "$IH/bin/box-name.sh"; chmod +x "$IH/bin/box-name.sh"
 
 cat > "$IH/bin/triage-gate.sh" <<STUB

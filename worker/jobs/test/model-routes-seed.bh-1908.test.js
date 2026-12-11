@@ -181,6 +181,10 @@ const SEEDED_AS_COPY = {
   // claude rung 0 the same way unblock.judge does
   // (schema.d/202611281530-bh-9958-flow-agent-seeds.sql).
   'flow.diagnose': 'stage.execute',
+  // TEST-CHANGE (BH-10112): video.points, the video point-list call's route
+  // (bin/lib/video-context.sh), copies plan's claude rung 0 the same way
+  // (schema.d/*-bh-10112-video-knobs.sql).
+  'video.points': 'plan',
 };
 // TEST-CHANGE (BH-4065): archie-research.xsearch copies grok.default's GROK
 // rung 0 (Archie's direct xAI X search runs on the grok runner), so it is

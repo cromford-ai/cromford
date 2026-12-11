@@ -42,7 +42,7 @@
 //     redact(text) -> text. Every outcome and recorded action goes through it.
 //     sleep(ms) -> a promise. The approval wait; injected by the tests.
 //
-//   gate(page, desc, act) -> { outcome, terminal }. In order:
+//   gate(page, desc, act, validate) -> { outcome, terminal }. In order:
 //     1. the run is stopped (an earlier terminal outcome): refused, act not called.
 //     2. a payment page whose host is not allow-listed: refused, in every mode,
 //        for every action. The run stops.
@@ -53,6 +53,12 @@
 //        waitS. Only 'approve' runs act(), once. Then the after-shot, and the
 //        write is recorded. An act() that throws is recorded `unknown` and is
 //        never retried: a retry can write twice.
+//        BH-10531 (item 12): between the approval and act() the gate reads the
+//        page again. The URL must equal the URL at the ask, validate() (when
+//        given) must answer true, and a payment page must still be on an
+//        allow-listed host. Else the run stops, act() is not called and no
+//        write is recorded. validate() -> boolean or a promise of one; a
+//        throw is a false. The agent's validate compares the pinned control.
 //   desc.action names the action in the request and the outcome; the default
 //   is `click <desc.name or desc.tag>`.
 //   Outcomes:
@@ -64,6 +70,8 @@
 //     `stopped: write <n> cancelled; nothing written`                 terminal true
 //     `stopped: no approval for write <n> in <s>s; nothing written`   terminal true
 //     `stopped: approval failed for write <n> (<why>); nothing written` terminal true
+//     `stopped: page changed after approval of write <n> (<what>); nothing written` terminal true
+//        <what> is `url`, `control` or `payment page (<host>)`
 //     `error: write <n> failed (<message>); not retried`              terminal true
 //
 //   writes() -> [{ n, action, before, after, status: 'done' | 'unknown' }].
@@ -210,7 +218,23 @@ export function createWriteGate({ mode = 'read', project = '', site = '', issue 
     try { const p = await snap(page, name); return p && existsSync(p) ? p : null; } catch { return null; }
   }
 
-  async function gate(page, desc, act) {
+  // After the approval: why the page no longer matches the ask, or ''.
+  async function changedSince(page, url, validate) {
+    let now = '';
+    try { now = String(page.url()); } catch { now = ''; }
+    if (now !== url) return 'url';
+    if (typeof validate === 'function') {
+      let same = false;
+      try { same = (await validate()) === true; } catch { same = false; }
+      if (!same) return 'control';
+    }
+    let pay = '';
+    try { pay = await paymentReason(page); } catch { return 'payment check failed'; }
+    if (pay !== '' && !allowed.includes(hostOf(page))) return `payment page (${hostOf(page)})`;
+    return '';
+  }
+
+  async function gate(page, desc, act, validate) {
     if (stopped) return out('refused: run stopped', true);
     if (await paymentReason(page) !== '') {
       const host = hostOf(page);
@@ -224,6 +248,8 @@ export function createWriteGate({ mode = 'read', project = '', site = '', issue 
     n += 1;
     const k = n;
     const action = redact((desc && desc.action) || `click ${(desc && (desc.name || desc.tag)) || 'control'}`);
+    let askedUrl = '';
+    try { askedUrl = String(page.url()); } catch { askedUrl = ''; }
     const before = await shot(page, `before-${k}`);
     if (!before) return out(`stopped: no screenshot for write ${k}; nothing written`, true);
     const ctl = new AbortController();
@@ -245,6 +271,8 @@ export function createWriteGate({ mode = 'read', project = '', site = '', issue 
       const why = typeof answer === 'string' && answer.startsWith('error: ') ? answer.slice(7) : 'unexpected answer';
       return out(`stopped: approval failed for write ${k} (${why}); nothing written`, true);
     }
+    const changed = await changedSince(page, askedUrl, validate);
+    if (changed) return out(`stopped: page changed after approval of write ${k} (${changed}); nothing written`, true);
     try {
       await act();
     } catch (e) {

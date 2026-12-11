@@ -220,11 +220,15 @@ _ts_refs_keep() {
 # Each REST body lands in a per-process temp: a fixed name shared with a
 # concurrent shard would let one ref's body be read as another's, and a wrong
 # CLOSED / MERGED is final. With _TS_FETCH_LOG set, every "<n> <state>" looked
-# up is also appended there.
+# up is also appended there. The read goes through the GitHub adapter
+# (bin/lib/tracker/github-issues.sh); no adapter stops the loop, as no gh_rest does.
 _ts_fetch_refs() {
   local n st body
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_issue_raw >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null
   for n in $(cat "$1" 2>/dev/null); do
-    [ "$nf" -lt "$max" ] && [ -n "$slug" ] && command -v gh_rest >/dev/null 2>&1 || break
+    [ "$nf" -lt "$max" ] && [ -n "$slug" ] && command -v gh_rest >/dev/null 2>&1 \
+      && declare -F trk_gh_issue_raw >/dev/null || break
     case "$(jq -r --arg n "$n" '.[$n] // ""' "$refs" 2>/dev/null)" in CLOSED|MERGED|MISSING) continue ;; esac
     st=""
     # BH-9555.5 seam: a ref the PR record serves costs no read and no fetch cap.
@@ -233,7 +237,7 @@ _ts_fetch_refs() {
     else
       nf=$((nf+1))
       body=$(mktemp "$d/ref.XXXXXX" 2>/dev/null) || break
-      gh_rest GET "repos/$slug/issues/$n" > "$body" 2>/dev/null
+      TRK_SLUG="$slug" trk_gh_issue_raw "$n" > "$body" 2>/dev/null
       case $? in   # the REST contract: 0 body, 44 absent, 75 no answer (bin/lib/gh-rest.sh)
         0) st=$(jq -r 'if (.pull_request.merged_at // null) != null then "MERGED" else ((.state // "") | ascii_upcase) end' "$body" 2>/dev/null) ;;
         44) st=MISSING ;;

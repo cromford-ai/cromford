@@ -71,21 +71,33 @@ async function expectedBoxes(env) {
   }
 }
 
-// Alert with damping: fire if never alerted or REALERT_MIN elapsed. Returns
-// whether it fired so callers can pair a recovery notice via clearAlert.
-async function maybeAlert(env, key, text) {
+// Damping: due if never alerted or REALERT_MIN elapsed since `alerted:<key>`.
+async function alertDue(env, key) {
   const last = await env.KV.get(`alerted:${key}`);
-  if (last && now() - Number(last) < REALERT_MIN * 60000) return false;
-  await env.KV.put(`alerted:${key}`, String(now()));
-  await tg(env, text);
-  return true;
+  return !(last && now() - Number(last) < REALERT_MIN * 60000);
 }
+// Alert with damping. The key is written only after Telegram answered 2xx
+// (BH-10531 item 7): a failed send (non-2xx or a throw) leaves no key, so the
+// next tick tries again instead of remembering a page nobody got. Returns
+// whether the alert landed.
+async function maybeAlert(env, key, text) {
+  if (!(await alertDue(env, key))) return false;
+  let ok = false;
+  try { ok = await tg(env, text); } catch { ok = false; }
+  if (ok) await env.KV.put(`alerted:${key}`, String(now()));
+  return ok;
+}
+// Deletes the key only after the recovery notice landed, so a failed notice
+// is retried next tick. With no recovery text the key goes at once.
 async function clearAlert(env, key, recoveryText) {
   const was = await env.KV.get(`alerted:${key}`);
-  if (was) {
-    await env.KV.delete(`alerted:${key}`);
-    if (recoveryText) await tg(env, recoveryText);
+  if (!was) return;
+  if (recoveryText) {
+    let ok = false;
+    try { ok = await tg(env, recoveryText); } catch { ok = false; }
+    if (!ok) return;
   }
+  await env.KV.delete(`alerted:${key}`);
 }
 
 export default {
@@ -313,15 +325,19 @@ export default {
       const hubFresh = now() - JSON.parse(hubPing).ts < PING_STALE_MIN * 60000;
       const stAge = now() - JSON.parse(st).ts;
       if (hubFresh && stAge > STATUS_STALE_MIN * 60000) {
-        const fired = await maybeAlert(env, "hub-lanes",
+        await maybeAlert(env, "hub-lanes",
           `🚨 WATCHDOG: hub box is alive but pushed no fleet status for ${min(stAge)} min — harness lanes look dead (check Claude auth / cron on the hub).`);
-        if (fired) {
-          // Self-heal first: queue a medic wake for the hub's command poller.
+        // Self-heal: queue a medic wake for the hub's command poller. It damps
+        // on its own key, not on the page, so it does not wait on Telegram and
+        // a Telegram outage does not queue one medic per tick.
+        if (await alertDue(env, "hub-lanes-medic")) {
+          await env.KV.put("alerted:hub-lanes-medic", String(now()));
           const id = `${now()}-medic`;
           await env.KV.put(`cmd:${id}`, JSON.stringify({ id, ts: now(), type: "medic", arg: "lanes-stale" }), { expirationTtl: 86400 });
         }
       } else if (stAge <= STATUS_STALE_MIN * 60000) {
         await clearAlert(env, "hub-lanes", `✅ WATCHDOG: hub fleet status flowing again.`);
+        await clearAlert(env, "hub-lanes-medic", null);
       }
       // 2b. Wedged build lane: a queued job aging while its pool is enabled
       //     means spawns are failing silently (the 08-12 project-3 churn signature).

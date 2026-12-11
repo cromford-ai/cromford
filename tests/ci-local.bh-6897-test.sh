@@ -79,7 +79,7 @@ names_of() { # <job id>
 awk -F'\t' '$3 !~ /^uses / {print $3}' "$T/l1.tsv" > "$T/l1.got"
 [ "$(grep -c . "$T/l1.want")" -ge 20 ] && ok || bad "L1: the awk read found only $(grep -c . "$T/l1.want") named steps"
 diff "$T/l1.want" "$T/l1.got" > "$T/l1.diff" && ok || bad "L1: the plan's named steps differ from the workflow's: $(head -10 "$T/l1.diff")"
-awk -F'\t' -v j="$LINT_JOB" '$2 == j' "$T/l1.tsv" | grep -q $'\tuses actions/checkout@v4\tskip\tuses: actions/checkout@v4$' && ok \
+awk -F'\t' -v j="$LINT_JOB" '$2 == j' "$T/l1.tsv" | grep -qE $'\tuses actions/checkout@[^\t]*\tskip\tuses: actions/checkout@[^\t]*$' && ok \
   || bad "L1: actions/checkout is not 'skip uses:' in the lint job"
 grep -q $'\tthe suite durations fast-lints reads (BH-5518)\trun\t' "$T/l1.tsv" && ok || bad "L1: the durations step does not run"
 grep -q $'\tTest determinism lint\tno clock or dice in the test suite (warn-only)\trun\t' "$T/l1.tsv" && ok \

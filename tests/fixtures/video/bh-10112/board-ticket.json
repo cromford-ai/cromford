@@ -1,0 +1,45 @@
+{
+  "ticket": {
+    "id": "t-fixture-10112",
+    "key": "FX-1",
+    "title": "Fixture ticket with two videos",
+    "status": "todo",
+    "videoCheck": "needs_confirmation",
+    "videos": [
+      {
+        "id": "vid-fixture-a",
+        "status": "ready",
+        "transcript": [
+          {"atSec": 0, "text": "This is the members screen."},
+          {"atSec": 12.5, "text": "The name column must sort."},
+          {"atSec": 31, "text": "The total at the bottom is wrong."}
+        ],
+        "frames": [
+          {"pathname": "/files/frames/a-0.jpg", "atSec": 0},
+          {"url": "https://board.example/files/frames/a-12.jpg", "atSec": 12.5}
+        ],
+        "points": [
+          {"id": "p1", "atSec": 2, "text": "Members list shows the join date.", "kind": "look"},
+          {"id": "p2", "atSec": 12.5, "text": "Clicking Name sorts the list.", "kind": "behavior"},
+          {"id": "p3", "atSec": 31, "text": "The total equals the sum of the rows.", "kind": "data"}
+        ],
+        "listVersion": 2,
+        "confirmed": false,
+        "corrections": [{"pointId": "p3", "text": "Sum only active members."}]
+      },
+      {
+        "id": "vid-fixture-b",
+        "status": "ready",
+        "transcript": "Change the button copy to Save.",
+        "frames": [{"pathname": "/files/frames/b-0.jpg", "atSec": 0}],
+        "points": [
+          {"id": "p1", "atSec": 4, "text": "The button says Save.", "kind": "copy"}
+        ],
+        "listVersion": 1,
+        "confirmed": true,
+        "corrections": []
+      }
+    ]
+  },
+  "comments": []
+}

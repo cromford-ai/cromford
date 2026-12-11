@@ -334,15 +334,15 @@ function participantApproveBody(sent) {
 }
 
 // Verdicts are cached per cookie for a minute so a 15s-refreshing jobs view
-// does not double every poll into two worker calls. Module scope on a Pages
-// isolate is best-effort by nature: a cold isolate simply re-checks.
+// does not double every poll into two worker calls. Reads only (BH-10531): a
+// write passes `fresh` and probes again, the answer refreshing the entry.
 const seen = new Map();
 const TTL_MS = 60000;
 
-async function signedIn(cookie) {
+async function signedIn(cookie, fresh) {
   if (!cookie) return false;
   const now = Date.now();
-  const hit = seen.get(cookie);
+  const hit = fresh ? null : seen.get(cookie);
   if (hit && now - hit.at < TTL_MS) return hit.ok;
   let ok = false;
   try {
@@ -373,7 +373,7 @@ export async function onRequest(context) {
   }
 
   const cookie = request.headers.get('cookie') || '';
-  if (!(await signedIn(cookie))) {
+  if (!(await signedIn(cookie, request.method !== 'GET' && request.method !== 'HEAD'))) {
     // The same shape src/api.js already treats as "not signed in".
     return new Response(JSON.stringify({ error: 'unauthorized' }), {
       status: 403, headers: { 'content-type': 'application/json' }

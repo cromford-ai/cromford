@@ -1,0 +1,13 @@
+{
+  "env": "ORPHANS_ONEOFF_MAX_DAYS",
+  "read_in": "bin/lib/orphans-callers.py",
+  "type": "int",
+  "default": 30,
+  "min": 1,
+  "max": 365,
+  "unit": "days",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-10666. The most days a bin/oneoff/ script's '# EXPIRES: <YYYY-MM-DD>' may be after its commit date. Its only reader is bin/test-impact.sh orphans --callers --check (and bin/fast-lints.sh --callers-check), which reads the env var; the limit is printed by bin/lib/orphans-callers.py --print-max-days. WHERE A SET ROW TAKES EFFECT: only in a process that runs with this lane's env (lane_env_apply hotspot-split-ticket) and runs that check, and that lane today does not run it. The PR lint and CI read no settings rows and always use the code fallback 30 (MAX_DAYS_FALLBACK in bin/lib/orphans-callers.py, the one copy). So setting this row does NOT change the CI limit; to change that, change MAX_DAYS_FALLBACK in a PR. A value that is not a whole number in 1..365 makes the check rc 2, never a clamp."
+}

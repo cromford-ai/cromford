@@ -36,8 +36,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -237,6 +237,7 @@ tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:218
 tests/roadmap-issue-sync.bh-7243-test.sh:generic-api-key:175
 tests/roadmap-render.bh-7243-test.sh:generic-api-key:263
+tests/roadmap-shape.bh-7243-test.sh:generic-api-key:261
 tests/run-build-linear-stub-test.sh:generic-api-key:47
 tests/run-build-linear-stub-test.sh:generic-api-key:161
 tests/run-decompose-fresh-token-test.sh:generic-api-key:55
@@ -258,6 +259,7 @@ tests/staff-inspector-lever.bh-9419-test.sh:generic-api-key:244
 tests/state-backup-lowpri.bh-6173-test.sh:generic-api-key:120
 tests/state-restore-extract.bh-9267-test.sh:generic-api-key:48
 tests/state-restore-extract.bh-9267-test.sh:generic-api-key:300
+tests/state-restore-standby-name.bh-10531-test.sh:generic-api-key:137
 tests/state-restore-standby.bh-401-test.sh:generic-api-key:50
 tests/ticket-status-comment.bh-9503-test.sh:generic-api-key:228
 tests/tracker-contract-test.sh:generic-api-key:21

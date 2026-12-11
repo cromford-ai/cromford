@@ -34,8 +34,22 @@ Exit 0 when it judged; 2 on a bad argument or a plan that will not read.
 --approvals: one `<login>\t<comment line>` row per line, already filtered to
 operators by the caller. An approval line is `approve owed: <id>` or
 `owed <id> approved` (case-insensitive).
+
+VIDEO POINTS MODE (BH-10112), a separate entry with its own arguments:
+  plan-validate.py --video-points <video-context.json> --plan-file <plan.md>
+Reads every `.videos[].points[].id` of the context and the plan's
+`## Video points` table (heading level 2-4, outside fences). A row is
+`| <id> | <mapping> | ...`. A mapping is a task id the plan defines (`T4`,
+`T4, T6`, `Task 4`), `not in this ticket: <where>` or
+`overridden by the written spec: <quote>`. Output, one line each:
+  VPMISS  <id>          a point with no row
+  VPBAD   <id> <cell>   a row with an empty or unknown mapping
+  VPDUP   <id>          an id with two rows (the last row wins)
+  VPOK    <n>           every one of the n points maps
+Exit 0 all map, 1 a miss or a bad row, 2 an input that will not read.
 """
 import argparse
+import json
 import os
 import re
 import shlex
@@ -723,5 +737,116 @@ def main():
     return 0
 
 
+VP_HEAD_RE = re.compile(r"^(#{2,4})\s+video points\b", re.I)
+VP_TASK_RE = re.compile(r"^\s*(?:#{1,6}\s+|(?:[-*]|\d+[.)])\s+)?(?:\*\*)?(task\s*\d+|t\d+)\b", re.I)
+VP_REASON_RE = re.compile(r"^(not in this ticket|overridden by the written spec)\s*:\s*(.*)$", re.I)
+VP_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+
+
+def vp_task_ids(plan_text):
+    """Every task id the plan defines in a heading or a list label, as T<n>."""
+    ids = set()
+    fence = False
+    for ln in plan_text.splitlines():
+        if VP_FENCE_RE.match(ln):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        m = VP_TASK_RE.match(ln)
+        if m:
+            ids.add("T" + re.sub(r"\D", "", m.group(1)))
+    return ids
+
+
+def vp_rows(plan_text):
+    """[(id, mapping)] from the Video points section, outside fences."""
+    rows = []
+    inside = 0
+    fence = False
+    for ln in plan_text.splitlines():
+        if VP_FENCE_RE.match(ln):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        h = re.match(r"^(#+)\s", ln)
+        if h:
+            if inside and len(h.group(1)) <= inside:
+                inside = 0
+            m = VP_HEAD_RE.match(ln)
+            if m:
+                inside = len(m.group(1))
+            continue
+        if not inside or not ln.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+        if not cells or re.match(r"^:?-{2,}:?$", cells[0]) or cells[0].lower() in ("id", "point", "point id"):
+            continue
+        rows.append((cells[0].strip("`* "), cells[1] if len(cells) > 1 else ""))
+    return rows
+
+
+def vp_mapping_ok(cell, tasks):
+    c = cell.strip().strip("`*").strip()
+    if not c:
+        return False
+    m = VP_REASON_RE.match(c)
+    if m:
+        return bool(m.group(2).strip())
+    named = [re.sub(r"\s+", "", t) for t in re.split(r"[,;/]|\band\b", c) if t.strip()]
+    if not named:
+        return False
+    for t in named:
+        tm = re.match(r"^(?:task|t)(\d+)(?:\.\d+)*\.?$", t, re.I)
+        if not tm or ("T" + tm.group(1)) not in tasks:
+            return False
+    return True
+
+
+def video_points_main(argv):
+    ap = argparse.ArgumentParser(prog="plan-validate.py --video-points")
+    ap.add_argument("--video-points", required=True)
+    ap.add_argument("--plan-file", required=True)
+    a = ap.parse_args(argv)
+    try:
+        with open(a.video_points, encoding="utf-8") as fh:
+            ctx = json.load(fh)
+        ids = [str(p.get("id")) for v in ctx.get("videos") or [] for p in v.get("points") or []
+               if isinstance(p, dict) and p.get("id")]
+    except (OSError, ValueError, AttributeError, TypeError):
+        print("plan-validate: the video context does not read", file=sys.stderr)
+        return 2
+    try:
+        with open(a.plan_file, encoding="utf-8", errors="replace") as fh:
+            plan = fh.read().replace("\r", "")
+    except OSError:
+        print("plan-validate: the plan does not read", file=sys.stderr)
+        return 2
+    ids = list(dict.fromkeys(ids))
+    tasks = vp_task_ids(plan)
+    mapped = {}
+    seen = {}
+    for rid, cell in vp_rows(plan):
+        seen[rid] = seen.get(rid, 0) + 1
+        mapped[rid] = cell
+    bad = 0
+    for rid in ids:
+        if seen.get(rid, 0) > 1:
+            print("VPDUP %s" % rid)
+        if rid not in mapped:
+            print("VPMISS %s" % rid)
+            bad += 1
+        elif not vp_mapping_ok(mapped[rid], tasks):
+            print("VPBAD %s %s" % (rid, clip(mapped[rid], 120) or "(empty)"))
+            bad += 1
+    if bad:
+        return 1
+    print("VPOK %d" % len(ids))
+    return 0
+
+
 if __name__ == "__main__":
+    if "--video-points" in sys.argv[1:]:
+        sys.exit(video_points_main(sys.argv[1:]))
     sys.exit(main())

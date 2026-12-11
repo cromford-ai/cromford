@@ -68,7 +68,6 @@ field 1 aborts the hook entirely.
 | `health:hungmachine:<machine-id>` | `health-hungmachine.sh` | Fly reports the machine `destroyed`, `stopped`, or `purged` → **0** |
 | `health:stalepr:<project>` | `health-stalepr.sh` | every PR the line names is `CLOSED` or `MERGED` on GitHub → **0** |
 | `health:uncommented:<project>:<n>` | `health-uncommented.sh` | every uncommented result is a terminal end state → **10** |
-| `hb-unreach:<box>:<hour>` | `hb-unreach.sh` | the box answers a second ssh probe 15s later → **0** |
 
 ### Aged-out families: `uncommented` and `emptyurl`
 

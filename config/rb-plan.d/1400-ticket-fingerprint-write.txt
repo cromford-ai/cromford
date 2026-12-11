@@ -37,6 +37,14 @@ if command -v psr_branch_note >/dev/null 2>&1 \
   fi
 fi
 # <<< replan on branch (BH-9672)
+# >>> video context (BH-10112; tests/video-lane.bh-10112-test.sh drives this block)
+# The client's video, read before the plan prompt renders: bin/lib/rb/video.sh
+# writes $BUILD/video-context.json when the ticket has a video, and one
+# `video:` line in pipeline.log. It never stops the build. A box without the
+# lib plans as before.
+command -v rbv_prepare >/dev/null 2>&1 || . "$HARNESS/bin/lib/rb/video.sh" 2>/dev/null
+command -v rbv_prepare >/dev/null 2>&1 && rbv_prepare
+# <<< video context
 # BH-7970: sp_render (bin/lib/stage-prompt.sh). A box without the lib refuses the stage below; it never sends an empty prompt.
 . "$HARNESS/bin/lib/stage-prompt.sh" 2>/dev/null || sp_render() { echo "stage-prompt: bin/lib/stage-prompt.sh not loaded" >&2; return 1; }
 # >>> plan prompt (tests/run-build-test-home.bh-580-test.sh drives this block)
@@ -72,6 +80,9 @@ SP_PLAN_PFM=$(command -v pfm_plan_rule >/dev/null 2>&1 && pfm_plan_rule)
 SP_PLAN_PT=$(command -v pt_plan_rule >/dev/null 2>&1 && pt_plan_rule "$PT_BODY" "$PT_TITLE" "$PT_LABELS")
 SP_PLAN_VL=$(command -v vl_plan_rule >/dev/null 2>&1 && vl_plan_rule)
 SP_PLAN_SIZE_SCOPE=$(bin/size-scope.sh --rules)
+# BH-10112: the client's video points (bin/lib/video-points-prompt.sh). Empty
+# with no $BUILD/video-context.json, so a ticket with no video gets the same bytes.
+SP_PLAN_VIDEO=$({ command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null; } && vpp_render plan "$BUILD/video-context.json")
 sp_render plan SP_PROMPT_PLAN || {
   echo "$(STAMP) [$PROJECT/$KEY] BUILD_REFUSED prompt template missing (plan): no prompts/stages/plan.md on $(hostname) — no plan session spent" >> "$BUILD/pipeline.log"
   RESULT "BUILD_REFUSED prompt template missing (plan)"

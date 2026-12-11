@@ -103,8 +103,17 @@ OUT_JSON=$(printf '%s' "$RAW" | jq --argjson n "$LAST" --arg since "$SINCE" '
   # An allowlist rebuild drops whatever nobody thought of; a denylist of heavy
   # fields drops only what was named. Same reasoning as the omission marker:
   # what is removed has to be a decision, not a side effect.
+  # BH-10112: the attachments of a comment keep their metadata (name, type, id,
+  # url), so a video attached in a comment is seen; the heavy bytes (base64
+  # data, thumbnail) are still dropped. No attachments key: none is added.
   def trim_one:
-    del(.html, .bodyHtml, .renderedBody, .attachments, .reactions, .rawPayload);
+    del(.html, .bodyHtml, .renderedBody, .reactions, .rawPayload)
+    | if has("attachments") then
+        .attachments = [ (.attachments | if type == "array" then .[] else empty end)
+          | select(type == "object")
+          | {name: (.name // .fileName // .filename), type: (.type // .mimeType // .contentType),
+             id, url: (.url // .pathname)} ]
+      else . end;
   # THE CHANGED SET SURVIVES STRUCTURALLY, not by the agent noticing a marker.
   #
   # last-N satisfied "a client answer always arrives whole" only because a new
@@ -124,13 +133,13 @@ OUT_JSON=$(printf '%s' "$RAW" | jq --argjson n "$LAST" --arg since "$SINCE" '
       ( [ $c[0] ]
         + [ { _omitted: (($c | length) - (([ $c[] | select(is_new) ] | length) + 1)),
               _note: "earlier comments omitted — re-fetch with --full if the decision turns on them",
-              _narrowed: "kept comments have html/bodyHtml/renderedBody/attachments/reactions/rawPayload removed; all other fields (author object, mentions, isInternal) are intact",
+              _narrowed: "kept comments have html/bodyHtml/renderedBody/reactions/rawPayload removed and attachments narrowed to name/type/id/url; all other fields (author object, mentions, isInternal) are intact",
               _window: "every comment newer than the last consumed tick is present in full" } ]
         + [ $c[] | select(is_new) ] )
     else [ $c[0] ]
          + [ { _omitted: (($c | length) - $n - 1),
                _note: "earlier comments omitted — re-fetch this ticket with --full if the decision turns on them",
-               _narrowed: "kept comments have html/bodyHtml/renderedBody/attachments/reactions/rawPayload removed; all other fields (author object, mentions, isInternal) are intact" } ]
+               _narrowed: "kept comments have html/bodyHtml/renderedBody/reactions/rawPayload removed and attachments narrowed to name/type/id/url; all other fields (author object, mentions, isInternal) are intact" } ]
          + ($c[-$n:])
     end;
   def rebuild($c): trim_list($c) | map(if has("_omitted") then . else trim_one end);

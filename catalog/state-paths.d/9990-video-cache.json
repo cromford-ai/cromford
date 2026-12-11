@@ -1,0 +1,3 @@
+[
+    {"path": "video-cache", "class": "cache", "authority": "the client video reader bin/lib/video-context.sh (BH-10112)", "note": "state/video-cache/<sha256 of the video key>/: the downloaded media, the transcript (transcript.json), the stills, the point-list steps (psteps/in-<i>, prompt-<i>.txt, raw-<i>.txt, out-<i>.json), points.json and context.json of one video. Each file is written through a temp file and a rename. vc_prune removes a directory older than video.cache_retention_days. Losing it costs one new download, transcript and point-list call per video. Machine-local, never carried"}
+]

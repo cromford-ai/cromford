@@ -33,6 +33,22 @@ literal matches only an exact entry. The log carries host:port only — never a
 request line, a header or a body. At most 500 DENY lines per process, then one
 DENY-CAPPED line; the END counters stay exact.
 
+Caps and framing (BH-10531.4). `serve` reads four knobs from its env, each a
+settings row `lib.egress-proxy.<env lowercased>` that bin/lib/egress.sh applies
+with `lib_env_apply egress-proxy` into the proxy process only:
+  EGRESS_PROXY_BODY_MAX        plain-HTTP request body bytes; a chunked body
+                               counts its decoded bytes. Over it: 413.
+  EGRESS_PROXY_MAX_CONNECTIONS client connections at once. Over it: 503.
+  EGRESS_PROXY_READ_TIMEOUT_S  deadline for one request head or body. Past it: 408.
+  EGRESS_PROXY_STREAM_IDLE_S   idle limit of a tunnel or a response stream.
+A value that is not a positive int falls back to the default and logs one
+`WARN knob-invalid <name>` line. A request line whose version is not HTTP/1.0
+or HTTP/1.1, Content-Length with Transfer-Encoding, two Content-Length headers,
+a CONNECT with a body header, or a Host header that is not the target gets
+400. A chunked body is forwarded de-chunked with a Content-Length. `inner` with
+no setpriv on PATH logs one `WARN capability-drop-unavailable` line and runs
+the command anyway (the FENCE_ENV doctrine: the fence never refuses a call).
+
 Python 3 stdlib only.
 """
 import argparse
@@ -53,6 +69,13 @@ PROXY_PORT = 3128
 CATCH_PORTS = (80, 443)
 HEAD_MAX = 16384
 CONNECT_TIMEOUT_S = 10
+# Knob fallbacks. Each is the documented fallback of its settings row; the
+# registry entry is catalog/lanes.d/_lib.egress-proxy.json.
+BODY_MAX_DEFAULT = 1048576        # row lib.egress-proxy.egress_proxy_body_max
+MAX_CONNECTIONS_DEFAULT = 64      # row lib.egress-proxy.egress_proxy_max_connections
+READ_TIMEOUT_S_DEFAULT = 15       # row lib.egress-proxy.egress_proxy_read_timeout_s
+STREAM_IDLE_S_DEFAULT = 120       # row lib.egress-proxy.egress_proxy_stream_idle_s
+VERSIONS = ('HTTP/1.0', 'HTTP/1.1')
 
 
 def now():
@@ -89,6 +112,24 @@ class Log:
         elif not self.capped:
             self.capped = True
             self.write(f'DENY-CAPPED after {DENY_LOG_CAP} lines; the END counts stay exact')
+
+
+def knob(name, fallback, log):
+    """A positive int from env `name`; else `fallback`. A set value that is not
+    a positive int logs one `WARN knob-invalid <name>` line."""
+    raw = os.environ.get(name, '')
+    if raw == '':
+        return fallback
+    if re.fullmatch(r'[0-9]{1,12}', raw.strip()) and int(raw) > 0:
+        return int(raw)
+    log.write(f'WARN knob-invalid {safe(name, 60)}')
+    return fallback
+
+
+class HttpError(Exception):
+    def __init__(self, code, why):
+        super().__init__(why)
+        self.code, self.why = code, why
 
 
 # --- the allowlist ------------------------------------------------------------
@@ -162,6 +203,40 @@ class Proxy:
         self.entries, self.log = entries, log
         self.allow = 0
         self.deny = 0
+        self.active = 0
+        self.body_max = knob('EGRESS_PROXY_BODY_MAX', BODY_MAX_DEFAULT, log)
+        self.max_conn = knob('EGRESS_PROXY_MAX_CONNECTIONS', MAX_CONNECTIONS_DEFAULT, log)
+        self.read_s = knob('EGRESS_PROXY_READ_TIMEOUT_S', READ_TIMEOUT_S_DEFAULT, log)
+        self.idle_s = knob('EGRESS_PROXY_STREAM_IDLE_S', STREAM_IDLE_S_DEFAULT, log)
+
+    async def read(self, coro):
+        """One head or body read under the read deadline; past it, 408."""
+        try:
+            return await asyncio.wait_for(coro, self.read_s)
+        except asyncio.TimeoutError:
+            raise HttpError(408, 'Request Timeout')
+
+    async def chunked(self, reader):
+        """Read a chunked body; returns the decoded bytes. The cap counts the
+        decoded bytes, never the wire bytes."""
+        body = bytearray()
+        while True:
+            line = await self.read(reader.readuntil(b'\r\n'))
+            size = line[:-2].split(b';', 1)[0].strip()
+            if not re.fullmatch(rb'[0-9a-fA-F]{1,16}', size):
+                raise HttpError(400, 'Bad Request')
+            n = int(size, 16)
+            if n == 0:
+                break
+            if len(body) + n > self.body_max:
+                raise HttpError(413, 'Payload Too Large')
+            body += await self.read(reader.readexactly(n))
+            if await self.read(reader.readexactly(2)) != b'\r\n':
+                raise HttpError(400, 'Bad Request')
+        while True:  # trailers, dropped
+            line = await self.read(reader.readuntil(b'\r\n'))
+            if line == b'\r\n':
+                return bytes(body)
 
     async def refuse(self, writer, host, port, stage):
         self.deny += 1
@@ -188,11 +263,25 @@ class Proxy:
                                       CONNECT_TIMEOUT_S)
 
     async def handle(self, reader, writer):
+        if self.active >= self.max_conn:
+            try:
+                await self.bad(writer, 503, 'Service Unavailable')
+            finally:
+                try:
+                    writer.close()
+                except OSError:
+                    pass
+            return
+        self.active += 1
         try:
             await self._handle(reader, writer)
-        except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError):
+        except HttpError as e:
+            await self.bad(writer, e.code, e.why)
+        except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError,
+                asyncio.TimeoutError):
             pass
         finally:
+            self.active -= 1
             try:
                 writer.close()
             except OSError:
@@ -202,7 +291,7 @@ class Proxy:
         stage = self.log.stage
         while True:
             try:
-                head = await reader.readuntil(b'\r\n\r\n')
+                head = await self.read(reader.readuntil(b'\r\n\r\n'))
             except asyncio.IncompleteReadError:
                 return
             if len(head) > HEAD_MAX:
@@ -212,7 +301,17 @@ class Proxy:
             if len(parts) != 3:
                 return await self.bad(writer, 400, 'Bad Request')
             method, target, version = parts
+            if version not in VERSIONS:
+                return await self.bad(writer, 400, 'Bad Request')
+            headers = [h for h in lines[1:] if h]
+            low = [h.split(':', 1)[0].strip().lower() for h in headers]
+            if 'content-length' in low and 'transfer-encoding' in low:
+                return await self.bad(writer, 400, 'Bad Request')
+            if low.count('content-length') > 1 or low.count('host') > 1:
+                return await self.bad(writer, 400, 'Bad Request')
             if method.upper() == 'CONNECT':
+                if 'content-length' in low or 'transfer-encoding' in low:
+                    return await self.bad(writer, 400, 'Bad Request')
                 hp = split_hostport(target, 443)
                 if hp is None:
                     return await self.bad(writer, 400, 'Bad Request')
@@ -227,7 +326,7 @@ class Proxy:
                     return await self.bad(writer, 502, 'Bad Gateway')
                 writer.write(b'HTTP/1.1 200 Connection Established\r\n\r\n')
                 await writer.drain()
-                await pipe_both(reader, writer, ur, uw)
+                await pipe_both(reader, writer, ur, uw, self.idle_s)
                 return
             m = re.match(r'^http://([^/?#]+)(.*)$', target, re.I)
             if not m:
@@ -238,18 +337,29 @@ class Proxy:
             host, port = hp
             if not allowed(host, port, self.entries):
                 return await self.refuse(writer, host, port, stage)
-            headers = [h for h in lines[1:] if h]
-            low = [h.split(':', 1)[0].strip().lower() for h in headers]
-            if 'transfer-encoding' in low:
-                return await self.bad(writer, 501, 'Not Implemented')
-            length = 0
+            # Host binding: the Host header, when sent, must name the target.
+            authority = m.group(1)
             for name, h in zip(low, headers):
-                if name == 'content-length':
-                    v = h.split(':', 1)[1].strip()
-                    if not v.isdigit():
+                if name == 'host':
+                    hh = split_hostport(h.split(':', 1)[1].strip(), 80)
+                    if hh is None or hh[0].lower().rstrip('.') != host.lower().rstrip('.') or hh[1] != port:
                         return await self.bad(writer, 400, 'Bad Request')
-                    length = int(v)
-            body = await reader.readexactly(length) if length else b''
+            te = [h.split(':', 1)[1].strip().lower() for n, h in zip(low, headers) if n == 'transfer-encoding']
+            if te and te != ['chunked']:
+                return await self.bad(writer, 501, 'Not Implemented')
+            if te:
+                body = await self.chunked(reader)
+            else:
+                length = 0
+                for name, h in zip(low, headers):
+                    if name == 'content-length':
+                        v = h.split(':', 1)[1].strip()
+                        if not re.fullmatch(r'[0-9]{1,19}', v):
+                            return await self.bad(writer, 400, 'Bad Request')
+                        length = int(v)
+                if length > self.body_max:
+                    return await self.bad(writer, 413, 'Payload Too Large')
+                body = await self.read(reader.readexactly(length)) if length else b''
             self.allow += 1
             try:
                 ur, uw = await self.upstream(host, port)
@@ -260,26 +370,45 @@ class Proxy:
             # its response: the NEXT request line on this client connection is
             # read and checked again here, never passed through blind.
             keep = [h for n, h in zip(low, headers)
-                    if n not in ('connection', 'proxy-connection', 'keep-alive', 'proxy-authorization')]
+                    if n not in ('connection', 'proxy-connection', 'keep-alive', 'proxy-authorization',
+                                 'transfer-encoding', 'content-length', 'host')]
+            keep.insert(0, f'Host: {authority}')
+            if te or 'content-length' in low:
+                keep.append(f'Content-Length: {len(body)}')
             path = m.group(2) or '/'
             req = f'{method} {path} {version}\r\n' + ''.join(h + '\r\n' for h in keep) + 'Connection: close\r\n\r\n'
-            uw.write(req.encode('latin-1') + body)
-            await uw.drain()
-            while True:
-                d = await ur.read(65536)
-                if not d:
-                    break
-                writer.write(d)
-                await writer.drain()
-            uw.close()
+            try:
+                uw.write(req.encode('latin-1') + body)
+                await uw.drain()
+                while True:
+                    try:
+                        d = await asyncio.wait_for(ur.read(65536), self.idle_s)
+                    except asyncio.TimeoutError:
+                        return
+                    if not d:
+                        break
+                    writer.write(d)
+                    await writer.drain()
+            finally:
+                uw.close()
 
 
-async def pipe(reader, writer):
+async def pipe(reader, writer, idle_s=None, last=None):
+    """Copy reader to writer. With idle_s, stop when NEITHER direction of the
+    pair moved a byte for idle_s seconds (`last` is the shared stamp)."""
+    loop = asyncio.get_running_loop()
     try:
         while True:
-            d = await reader.read(65536)
+            try:
+                d = await asyncio.wait_for(reader.read(65536), idle_s)
+            except asyncio.TimeoutError:
+                if last is not None and loop.time() - last[0] < idle_s:
+                    continue
+                break
             if not d:
                 break
+            if last is not None:
+                last[0] = loop.time()
             writer.write(d)
             await writer.drain()
     except (OSError, asyncio.IncompleteReadError):
@@ -292,8 +421,9 @@ async def pipe(reader, writer):
             pass
 
 
-async def pipe_both(r1, w1, r2, w2):
-    await asyncio.gather(pipe(r1, w2), pipe(r2, w1))
+async def pipe_both(r1, w1, r2, w2, idle_s=None):
+    last = [asyncio.get_running_loop().time()] if idle_s else None
+    await asyncio.gather(pipe(r1, w2, idle_s, last), pipe(r2, w1, idle_s, last))
     for w in (w1, w2):
         try:
             w.close()
@@ -470,6 +600,10 @@ async def run_inner(a, cmd):
         cmd = [setpriv, '--inh-caps=-sys_admin,-net_admin',
                '--bounding-set=-sys_admin,-net_admin', '--'] + cmd
         caps = 'dropped'
+    else:
+        # The run keeps going with the caps kept (the fence never refuses a call);
+        # the line says so once per call.
+        log.write('WARN capability-drop-unavailable')
     log.write(f'INNER direct_log={direct_log} caps={caps}')
 
     try:

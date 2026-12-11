@@ -59,6 +59,13 @@ tests/generated-not-tracked.bh-5518-test.sh
 # (push runs 43215964570, 43411675307, 45403416838; nightly 45350302739).
 tests/tracker-direct-calls-ratchet.bh-7919-test.sh
 #
+# BH-11668: tests/fixed-sleep-guard.bh-10689-test.sh C1 scans every tests/*.sh
+# through `cd "$REPO" && scan tests/*.sh`. A relative glob after a cd matches
+# neither FINDRE nor GLOBRE, so a diff that adds a fixed sleep to one suite did
+# not select the guard: #11609 merged `sleep 5` and main went red on C1
+# (queue run 48689402308 ejected #10524). The scan is 1 awk pass.
+tests/fixed-sleep-guard.bh-10689-test.sh
+#
 # BH-4551: the detector now reads only text that runs, and only an unscoped
 # `git … ls-files` (no pathspec, or `.`). The suites below were in the set at
 # c84de0d and the narrowed detector no longer sees them. They are pinned here so

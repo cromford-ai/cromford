@@ -249,8 +249,9 @@ else bad "B7: fly/bake-pin.sh missing"; fi
 # B8. Review F1: the pnpm store and node_modules must cross into final in ONE
 # COPY. The store moves under /opt/warm in the SAME RUN as the install (a
 # rename keeps the hardlinks; a later layer would copy-up and break them), and
-# the final stage checks the links with bake_warm_links.
-INSTALL_RUN=$(awk '/^RUN --mount=type=secret,id=gh_token/{f=1} f{print} f && !/\\$/{exit}' "$DF")
+# the final stage checks the links with bake_warm_links. The install RUN is the
+# RUN block that runs warm-bake.sh (BH-10531 moved it out of the gh_token RUN).
+INSTALL_RUN=$(awk '/^RUN /{f=1; b=""} f{b=b $0 "\n"} f && !/\\$/{f=0; if (b ~ /warm-bake\.sh \/opt\/warm\/repo/) {printf "%s", b; exit}}' "$DF")
 grep -q 'warm-bake.sh /opt/warm/repo' <<<"$INSTALL_RUN" && grep -q 'mv /root/.local/share/pnpm /opt/warm/pnpm-home' <<<"$INSTALL_RUN" \
   && grep -q 'ln -s /opt/warm/pnpm-home /root/.local/share/pnpm' <<<"$INSTALL_RUN" && ok \
   || bad "B8: the pnpm home must move under /opt/warm in the install RUN itself"

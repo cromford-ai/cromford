@@ -70,6 +70,14 @@
 //     recorded `unknown`, never retried, and the run stops. A write click on
 //     another host than the gate's site is refused (`this run writes on <site>
 //     only`). A type is never a write.
+//   - a write click pins the control to an element handle
+//     before the ask and clicks that handle. The gate re-checks the page after
+//     the Approve: the URL, validate() (the control's HTML, its form action
+//     and method, and the form fields, each equal to the pin) and the payment
+//     state. A change stops the run with nothing written.
+//
+// The decide child runs in its own process group. The group is killed when the
+// run stops (finish) and on SIGTERM, SIGINT and SIGHUP.
 //
 // THE GUARDS ARE IN THIS TOOL LAYER, NOT IN THE PROMPT:
 //   - every main-frame navigation (a goto, a click, a script) is checked
@@ -187,6 +195,14 @@ let page = null;
 // The step modules, loaded on the first sign_in or type_otp (steps()).
 let lib = null;
 let finished = false;
+// The running decide child (its pid is its process group), or null.
+let decideChild = null;
+
+function killDecide() {
+  const c = decideChild;
+  decideChild = null;
+  if (c && c.pid) { try { process.kill(-c.pid, "SIGKILL"); } catch { /* already gone */ } }
+}
 
 function oneLine(s, n = 200) { return String(s ?? "").replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, n); }
 function pad(n) { return String(n).padStart(2, "0"); }
@@ -211,6 +227,7 @@ function scrub(x) {
 async function finish(status, extra = {}) {
   if (finished) return;
   finished = true;
+  killDecide();
   let finalUrl = "";
   try { finalUrl = page ? page.url() : ""; } catch { /* the page is gone */ }
   const res = scrub({
@@ -443,6 +460,7 @@ function runDecide(obsPath, actPath, timeoutS) {
         stdio: ["ignore", "pipe", "pipe"], detached: true,
       });
     } catch (e) { resolve({ code: 127, killed, out: e.message }); return; }
+    decideChild = child;
     const keep = (d) => { if (out.length < 4096) out += d; };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
@@ -450,8 +468,9 @@ function runDecide(obsPath, actPath, timeoutS) {
       killed = true;
       try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
     }, (timeoutS + DECIDE_GRACE_S) * 1000);
-    child.on("error", (e) => { clearTimeout(timer); resolve({ code: 127, killed, out: e.message }); });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code: code ?? 137, killed, out }); });
+    const done = () => { clearTimeout(timer); if (decideChild === child) decideChild = null; };
+    child.on("error", (e) => { done(); resolve({ code: 127, killed, out: e.message }); });
+    child.on("close", (code) => { done(); resolve({ code: code ?? 137, killed, out }); });
   });
 }
 
@@ -572,6 +591,32 @@ async function vaultStep(kind, remainingMs) {
   return r.terminal ? stop(r.outcome) : scrubText(r.outcome);
 }
 
+// pinWrite(el) — the element handle of a write control and its validate():
+// true only while the URL, the control's HTML, its form action and method and
+// the form fields (name, type, value) equal what they were at the pin. Null
+// when the control cannot be pinned. The values stay in memory; none is logged.
+async function pinWrite(el) {
+  let handle = null;
+  try { handle = await el.loc.elementHandle({ timeout: ACT_MS }); } catch { handle = null; }
+  if (!handle) return null;
+  const snap = () => handle.evaluate((e) => {
+    const f = e.form || e.closest("form");
+    return JSON.stringify({
+      connected: e.isConnected, html: e.outerHTML,
+      action: f ? String(f.action || "") : "", method: f ? String(f.method || "") : "",
+      fields: f ? Array.from(f.elements).map((x) => [x.name || "", x.type || "", x.value === undefined ? "" : String(x.value)]) : [],
+    });
+  });
+  let url0 = "";
+  let snap0 = "";
+  try { url0 = page.url(); snap0 = await snap(); } catch { return null; }
+  if (!JSON.parse(snap0).connected) return null;
+  const validate = async () => {
+    try { return page.url() === url0 && (await snap()) === snap0; } catch { return false; }
+  };
+  return { handle, validate };
+}
+
 // writeGate() — the write gate of this run, built at the first click or type
 // with the page host as its site. A gate that cannot be built (a bad
 // WEB_TASK_WRITE_WAIT_S) stops the run: { error }.
@@ -595,13 +640,14 @@ function writeGate() {
   return { gate: st.gate };
 }
 
-// gated(desc, run) — run() through the write gate; the outcome text. A
-// terminal gate outcome is put in st.stop (without its own `stopped: `), and
+// gated(desc, run, validate) — run() through the write gate; the outcome
+// text. validate (a write click only) is pinWrite's re-check after approval.
+// A terminal gate outcome is put in st.stop (without its own `stopped: `), and
 // main() ends the run on it.
-async function gated(desc, run) {
+async function gated(desc, run, validate) {
   const g = writeGate();
   if (g.error) { st.stop = g.error; return g.error; }
-  const r = await g.gate.gate(page, desc, run);
+  const r = await g.gate.gate(page, desc, run, validate);
   if (r.outcome === READ_ONLY_REFUSAL) {
     refuse({ kind: "control", label: desc.label });
     return `refused: '${desc.label}' reads as a submit or write control (read-only run)`;
@@ -624,7 +670,8 @@ async function click(el, label, remainingMs) {
   return refused ? "refused: a request was blocked" : `ok: clicked '${label}'`;
 }
 
-// writeClick(el) — one approved write click, inside the approved-write
+// writeClick(el) — one approved write click on the pinned handle (el.handle,
+// else the locator), inside the approved-write
 // window. It throws when the click fails or any request is refused or aborted
 // while the window is open, so the gate records the write `unknown` and never
 // retries it. After a write navigation it goes to the landing URL, so the next
@@ -637,7 +684,7 @@ async function writeClick(el, remainingMs) {
   let err = "";
   try {
     await page.evaluate(() => { window.__wtSubmitOpen = true; });
-    await el.loc.click({ timeout: Math.max(1000, Math.min(ACT_MS, remainingMs)) });
+    await (el.handle || el.loc).click({ timeout: Math.max(1000, Math.min(ACT_MS, remainingMs)) });
     await settle(remainingMs);
   } catch (e) {
     err = oneLine(e && e.message, 120);
@@ -697,7 +744,14 @@ async function act(a, remainingMs, textTotal) {
         try { host = new URL(page.url()).hostname.toLowerCase().replace(/\.+$/, ""); } catch { host = ""; }
         if (host !== st.writeSite) return `refused: this run writes on ${st.writeSite} only`;
       }
-      return gated({ ...el.desc, label: a.label, action: `click '${a.label}'` }, () => (write ? writeClick(el, remainingMs) : click(el, a.label, remainingMs)));
+      let validate;
+      if (write && MODE === "write") {
+        const pin = await pinWrite(el);
+        if (!pin) return `error: the control '${a.label}' could not be pinned for the write`;
+        el.handle = pin.handle;
+        validate = pin.validate;
+      }
+      return gated({ ...el.desc, label: a.label, action: `click '${a.label}'` }, () => (write ? writeClick(el, remainingMs) : click(el, a.label, remainingMs)), validate);
     }
     if (!el.desc.editable) return `invalid: '${a.label}' is not a text field`;
     const text = sanitizeTyped(a.text);
@@ -804,5 +858,13 @@ async function main() {
     else if (cur !== "about:blank" && st.lastGood) await page.goto(st.lastGood, { waitUntil: "domcontentloaded", timeout: SHOT_MS }).catch(() => {});
   }
 }
+
+// A stop signal kills the decide child group, then ends the run. A signal
+// that comes while finish() already runs exits at once.
+for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(sig, () => {
+  killDecide();
+  if (finished) process.exit(1);
+  finish("error", { reason: `stopped by ${sig}` });
+});
 
 main().catch((e) => finish("error", { reason: `agent crashed: ${oneLine(e && e.message, 150)}` }));

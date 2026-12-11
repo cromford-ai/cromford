@@ -1,0 +1,54 @@
+{
+  "libs": [
+    {
+      "id": "lane-run-inputs",
+      "file": "bin/lib/lane-run-inputs.sh",
+      "note": "BH-10531.8 (item 11 of the BH-10531 outside audit). The caps _lri_members applies when it lists a lane snapshot or a write-back archive: one python3 -I pass over the tar headers as a gzip stream, nothing extracted. An archive over any cap, or with a link, device, fifo, sparse member, control char or bad checksum, is refused (rc 1): lri_fetch answers rc 2, lri_apply_pending counts the write-back rejected. Each knob is read as ${VAR:-fallback} at call time, and a value that is not a whole number >= 1 is the fallback. _lri_members calls lib_env_apply lane-run-inputs when bin/lib/lane-gate.sh is loaded, so a settings row lib.lane-run-inputs.<env lowercased> wins over the env. Note: docs/notes/2026-11-28-BH-10531.8-lane-run-inputs-ack.md.",
+      "knobs": [
+        {
+          "env": "LRI_ARCHIVE_EXPANDED_MAX",
+          "type": "int",
+          "default": 134217728,
+          "min": 1,
+          "max": 4294967296,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "note": "The most member data bytes one archive may hold, all regular members summed (declared sizes, headers not counted). 128 MiB is 4 times the lane_snapshot.max_bytes default (32 MiB compressed). Read as ${LRI_ARCHIVE_EXPANDED_MAX:-134217728}."
+        },
+        {
+          "env": "LRI_ARCHIVE_MEMBERS_MAX",
+          "type": "int",
+          "default": 32768,
+          "min": 1,
+          "max": 1048576,
+          "zero_means": null,
+          "required": false,
+          "note": "The most members (files and dirs) one archive may list. Read as ${LRI_ARCHIVE_MEMBERS_MAX:-32768}."
+        },
+        {
+          "env": "LRI_ARCHIVE_EXT_HEADER_MAX",
+          "type": "int",
+          "default": 65536,
+          "min": 512,
+          "max": 1048576,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "note": "The most extended-header bytes (pax x and g, GNU L long names, each with its 512-byte header block, padded) before one member. Read as ${LRI_ARCHIVE_EXT_HEADER_MAX:-65536}."
+        },
+        {
+          "env": "LRI_ARCHIVE_NAME_MAX",
+          "type": "int",
+          "default": 1024,
+          "min": 1,
+          "max": 4096,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "note": "The longest member name, in bytes. Read as ${LRI_ARCHIVE_NAME_MAX:-1024}."
+        }
+      ]
+    }
+  ]
+}

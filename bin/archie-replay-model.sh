@@ -20,7 +20,8 @@
 #   3. the attempt is written (failed, attempts+1) BEFORE the call; a failed
 #      write is no call.
 #   4. ONE agent-call: stage archie-replay, lane archie-learn, capped by
-#      AGENT_CALL_BUDGET_USD_ARCHIE_REPLAY=ARCHIE_REPLAY_MAX_USD (default 0.05).
+#      AGENT_CALL_BUDGET_USD_ARCHIE_REPLAY=ARCHIE_REPLAY_MAX_USD (default 0.05),
+#      with AGENT_CALL_NO_TOOLS=1 (BH-10531).
 #      rc 74-79 billed nothing, so the attempt is handed back. Another failure
 #      stays counted. A non-blank reply is `ok`, a blank one `empty`.
 set -uo pipefail
@@ -87,8 +88,10 @@ write_led failed "$ATT" || { echo "archie-replay-model: the attempt could not be
 RAW=$(mktemp "${TMPDIR:-/tmp}/archie-replay.XXXXXX") || exit 1
 # Archie runs this from inside an orchestrator turn, whose env names that turn's
 # own guard family and ticket; this call is its own work, so those are reset.
+# AGENT_CALL_NO_TOOLS=1 (BH-10531): a replay reads the prompt and answers text;
+# it gets no tool, no MCP server and no settings source.
 env -u AGENT_CALL_TICKET -u AGENT_CALL_PR -u AGENT_CALL_GUARD_FORCE \
-  AGENT_CALL_LANE=archie-learn AGENT_CALL_FP="archie-replay:$SHA" AGENT_CALL_GUARD_STAGE=archie-replay \
+  AGENT_CALL_NO_TOOLS=1 AGENT_CALL_LANE=archie-learn AGENT_CALL_FP="archie-replay:$SHA" AGENT_CALL_GUARD_STAGE=archie-replay \
   AGENT_CALL_BUDGET_USD_ARCHIE_REPLAY="$USD" "$H/bin/agent-call.sh" archie-replay fleet "$MODEL" 180 "$RAW" "@$PF" >/dev/null 2>&1
 RC=$?
 TEXT=$(cat "$RAW" 2>/dev/null); rm -f "$RAW"

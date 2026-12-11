@@ -53,7 +53,12 @@
 #   lri_apply_pending <lane> <project>                           (hub)
 #       applies the unapplied write-backs in id order and acks them. Prints
 #       `applied=<n> conflicts=<c> rejected=<r>`; rc 1 = the list or the ack
-#       failed (what was applied stays applied; a re-apply is a no-op).
+#       failed, the lock was busy, or a write of a write-back failed (a copy,
+#       an rm, the @row merge or its lock, the log bytes, logs-through). That
+#       write-back and every later one stay unacked and applied-through does
+#       not move past them; what was applied stays applied and a re-apply is
+#       a no-op (BH-10531.8). Each copy, logs-through and applied-through is
+#       written as a temp file plus `mv -fT`.
 #
 # Formats. A snapshot is a deterministic tar.gz of the ro allow-list (sorted
 # names, owner 0, gzip -n, mtimes kept: the lane sorts records with `ls -td`).
@@ -109,8 +114,9 @@
 # (33554432), lane_snapshot.builds_days (30) and lane_snapshot.file_max
 # (262144, at most LRI_PART_BYTES) are the knobs; the numbers in brackets are
 # the code fallbacks. _lri_setting reads a row of 0 as missing, so none of
-# them can be set to 0. The root is ${HARNESS:-${H:-}}. Defines
-# functions only. Nothing runs on source.
+# them can be set to 0. The archive caps of _lri_members are env knobs with
+# rows lib.lane-run-inputs.<env lowercased> (BH-10531.8). The root is
+# ${HARNESS:-${H:-}}. Defines functions only. Nothing runs on source.
 
 LRI_PART_BYTES=1000000
 LRI_B64_MAX=1400000
@@ -468,7 +474,7 @@ _lri_rows_apply() {
       { print }
       END { if (!first) while ((getline l < newf) > 0) print l }
     ' "$src" > "$f.tmp.$$" || { rm -f "$f.tmp.$$"; exit 2; }
-    mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; exit 2; }
+    mv -fT "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; exit 2; }
   )
 }
 
@@ -688,14 +694,142 @@ _lri_skips_log() {
   return 0
 }
 
-# _lri_members <archive> — prints `<type> TAB <name>` per member, or rc 1 when
-# the archive does not list. GNU tar's verbose listing starts with the type
-# letter; the name list comes from the plain listing, in the same order.
+# _lri_cap <value> <fallback> — <value> when it is a whole number >= 1, else
+# <fallback>.
+_lri_cap() {
+  if [[ ${1:-} =~ ^[0-9]{1,15}$ ]] && [ "$((10#$1))" -ge 1 ]; then printf '%s' "$((10#$1))"; else printf '%s' "$2"; fi
+}
+
+# _lri_members <archive> — prints `<type> TAB <name>` per member, in archive
+# order, or rc 1 and nothing (BH-10531.8). One python3 -I pass reads the tar
+# headers as a gzip stream and skips the data: nothing is extracted. The type
+# is `-` (regular) or `d` (dir); every other member type refuses the archive
+# (a symlink, a hardlink, a device, a fifo, a GNU sparse member, a pax
+# GNU.sparse key or linkpath). It also refuses: a bad header checksum, a name
+# with a control char or over LRI_ARCHIVE_NAME_MAX (1024) bytes, more than
+# LRI_ARCHIVE_MEMBERS_MAX (32768) members, member data over
+# LRI_ARCHIVE_EXPANDED_MAX (134217728) bytes in all, and extended headers
+# (pax x/g, GNU L, each with its 512-byte header) over
+# LRI_ARCHIVE_EXT_HEADER_MAX (65536) bytes for one member. The knobs are read
+# as ${VAR:-fallback} at call time (a value that is not a whole number >= 1 is
+# the fallback) and reach python as argv. Their settings rows are
+# lib.lane-run-inputs.<env lowercased> (catalog/lanes.d/_lib.lane-run-inputs.json),
+# applied by lib_env_apply when bin/lib/lane-gate.sh is loaded.
 _lri_members() {
-  local names types
-  names=$(tar -tzf "$1" 2>/dev/null) || return 1
-  types=$(tar -tvzf "$1" 2>/dev/null | cut -c1) || return 1
-  paste <(printf '%s\n' "$types") <(printf '%s\n' "$names") | awk -F'\t' 'NF == 2 && $2 != ""'
+  local em mm xm nm
+  if command -v lib_env_apply >/dev/null 2>&1; then lib_env_apply lane-run-inputs >/dev/null 2>&1 || :; fi
+  em=$(_lri_cap "${LRI_ARCHIVE_EXPANDED_MAX:-134217728}" 134217728)
+  mm=$(_lri_cap "${LRI_ARCHIVE_MEMBERS_MAX:-32768}" 32768)
+  xm=$(_lri_cap "${LRI_ARCHIVE_EXT_HEADER_MAX:-65536}" 65536)
+  nm=$(_lri_cap "${LRI_ARCHIVE_NAME_MAX:-1024}" 1024)
+  [ -f "${1:-}" ] || return 1
+  python3 -I - "$1" "$em" "$mm" "$xm" "$nm" 2>/dev/null <<'PY'
+import gzip, sys
+path = sys.argv[1]
+emax, mmax, xmax, nmax = (int(a) for a in sys.argv[2:6])
+class Refuse(Exception):
+    pass
+def refuse():
+    raise Refuse()
+def octal(b):
+    if b and b[0] & 0x80:
+        refuse()
+    s = b.replace(b"\0", b" ").strip()
+    if not s:
+        return 0
+    if any(c not in b"01234567" for c in s):
+        refuse()
+    return int(s, 8)
+def read(f, n):
+    b = f.read(n)
+    if len(b) != n:
+        refuse()
+    return b
+def skip(f, n):
+    while n > 0:
+        b = f.read(min(n, 65536))
+        if not b:
+            refuse()
+        n -= len(b)
+def pax(data):
+    keys, i = {}, 0
+    while i < len(data):
+        sp = data.index(b" ", i)
+        n = int(data[i:sp])
+        if n <= sp - i or i + n > len(data) or data[i + n - 1:i + n] != b"\n":
+            refuse()
+        k, eq, v = data[sp + 1:i + n - 1].partition(b"=")
+        if not eq:
+            refuse()
+        keys[k] = v
+        i += n
+    return keys
+out, members, expanded = [], 0, 0
+xbytes, xname, lname, xsize = 0, None, None, None
+try:
+    with gzip.open(path, "rb") as f:
+        while True:
+            h = f.read(512)
+            if not h or h == b"\0" * 512:
+                break
+            if len(h) != 512:
+                refuse()
+            if octal(h[148:156]) != sum(h[:148]) + 256 + sum(h[156:]):
+                refuse()
+            t, size = h[156:157], octal(h[124:136])
+            padded = (size + 511) // 512 * 512
+            if t in (b"x", b"g", b"L"):
+                xbytes += 512 + padded
+                if xbytes > xmax:
+                    refuse()
+                data = read(f, padded)[:size]
+                if t == b"L":
+                    lname = data.split(b"\0", 1)[0]
+                elif t == b"g":
+                    # A global header binds every later member: no link,
+                    # sparse, name or size key there at all.
+                    keys = pax(data)
+                    if any(k.startswith(b"GNU.sparse") for k in keys) or keys.keys() & {b"linkpath", b"path", b"size"}:
+                        refuse()
+                elif t == b"x":
+                    keys = pax(data)
+                    if any(k.startswith(b"GNU.sparse") for k in keys) or b"linkpath" in keys:
+                        refuse()
+                    if b"path" in keys:
+                        xname = keys[b"path"]
+                    if b"size" in keys:
+                        xsize = int(keys[b"size"])
+                continue
+            if t in (b"0", b"\0"):
+                typ = "-"
+            elif t == b"5":
+                typ = "d"
+            else:
+                refuse()
+            name = xname if xname is not None else lname
+            if name is None:
+                name = h[0:100].split(b"\0", 1)[0]
+                prefix = h[345:500].split(b"\0", 1)[0]
+                if h[257:263] == b"ustar\0" and prefix:
+                    name = prefix + b"/" + name
+            if xsize is not None:
+                size = xsize
+            xbytes, xname, lname, xsize = 0, None, None, None
+            members += 1
+            if members > mmax or not name or len(name) > nmax:
+                refuse()
+            if any(c < 0x20 or c == 0x7F for c in name):
+                refuse()
+            if typ == "-":
+                expanded += size
+                if expanded > emax:
+                    refuse()
+            out.append(typ.encode() + b"\t" + name + b"\n")
+            skip(f, (size + 511) // 512 * 512)
+except Exception:
+    sys.exit(1)
+sys.stdout.buffer.write(b"".join(out))
+PY
 }
 
 # _lri_validate <project> <archive> snapshot|writeback — rc 0 when every member
@@ -975,14 +1109,37 @@ _lri_visited_merge() {
   _lri_row "$p" || return 1
   [ -n "$LRI_ROW" ] || return 0
   root=$(_lri_root); f="$root/$LRI_ROW"
-  mkdir -p "$(dirname "$f")" "$root/locks" 2>/dev/null
+  mkdir -p "$(dirname "$f")" "$root/locks" 2>/dev/null || return 1
+  # rc 1 when the lock cannot be opened or taken, or a write fails (BH-10531.8):
+  # the hub apply then leaves the write-back unacked. The temp file goes.
   (
-    exec 9>"$root/locks/$LRI_ROWLOCK.lock" || exit 1
-    flock -w 5 9 2>/dev/null || true
-    [ -f "$f" ] || : > "$f"
-    { awk -F'\t' -v p="$p" '$1 != p && NF' "$f"; awk -F'\t' -v p="$p" '$1 == p' "$rowf" | tail -n 1; } > "$f.tmp.$$" \
-      && mv -f "$f.tmp.$$" "$f"
+    { exec 9>"$root/locks/$LRI_ROWLOCK.lock"; } 2>/dev/null || exit 1
+    flock -w 5 9 2>/dev/null || exit 1
+    { [ -f "$f" ] || : > "$f"; } 2>/dev/null || exit 1
+    if { awk -F'\t' -v p="$p" '$1 != p && NF' "$f" > "$f.tmp.$$" \
+         && awk -F'\t' -v p="$p" '$1 == p' "$rowf" | tail -n 1 >> "$f.tmp.$$" \
+         && mv -fT "$f.tmp.$$" "$f"; } 2>/dev/null; then
+      exit 0
+    fi
+    rm -f "$f.tmp.$$" 2>/dev/null; exit 1
   )
+}
+
+# _lri_put <src> <dst> — copies <src> to <dst> as <dst>.tmp.<pid> plus
+# `mv -fT`, so <dst> is the old copy or the new one, never part of one, and a
+# directory at <dst> is an error, not a target. rc 1 on any failure, with the
+# temp file removed.
+_lri_put() {
+  local t="$2.tmp.$$"
+  { mkdir -p "$(dirname "$2")" && cp -p "$1" "$t" && mv -fT "$t" "$2"; } 2>/dev/null && return 0
+  rm -f "$t" 2>/dev/null; return 1
+}
+
+# _lri_put_text <text> <dst> — one line into <dst>, the _lri_put way.
+_lri_put_text() {
+  local t="$2.tmp.$$"
+  { mkdir -p "$(dirname "$2")" && printf '%s\n' "$1" > "$t" && mv -fT "$t" "$2"; } 2>/dev/null && return 0
+  rm -f "$t" 2>/dev/null; return 1
 }
 
 # _lri_manifest <members-file> — relpath TAB sha256 for every regular file the
@@ -1118,7 +1275,7 @@ lri_apply_pending() {
 }
 
 _lri_apply_locked() {
-  local lane="$1" p="$2" root st api tmp list id sha applied=0 conflicts=0 rejected=0 through="" rej=() rc=0 x rel base cur line logs_through busy=0
+  local lane="$1" p="$2" root st api tmp list id sha applied=0 conflicts=0 rejected=0 through="" rej=() rc=0 x rel base cur line logs_through stop=0
   _lri_rows "$p" || return 1
   root=$(_lri_root); st=$(_lri_state "$lane" "$p"); api="/api/lane-snapshots/$lane/$p"
   logs_through=$(cat "$st/logs-through" 2>/dev/null); case "$logs_through" in ''|*[!0-9]*) logs_through=0 ;; esac
@@ -1149,35 +1306,41 @@ _lri_apply_locked() {
         # file lock stops here unacked; the next tick re-applies it.
         if _lri_rows_ere "$rel"; then
           _lri_rows_apply "$rel" "$LRI_RE" "$base" "$x/$rel"
-          case $? in 0) ;; 1) conflicts=$((conflicts + 1)) ;; *) busy=1; break ;; esac
+          case $? in 0) ;; 1) conflicts=$((conflicts + 1)) ;; *) stop=1; break ;; esac
           continue
         fi
+        # A failed copy or rm stops here unacked too (BH-10531.8): the item is
+        # acked only after every write of it landed. A re-apply of the files
+        # that did land is a no-op.
         cur=$(_lri_sha "$root/$rel"); cur="${cur:--}"
         if [ -f "$x/$rel" ]; then
           [ "$cur" = "$(_lri_sha "$x/$rel")" ] && continue
-          if [ "$cur" = "$base" ]; then mkdir -p "$root/$(dirname "$rel")" && cp -p "$x/$rel" "$root/$rel"
+          if [ "$cur" = "$base" ]; then _lri_put "$x/$rel" "$root/$rel" || { stop=1; break; }
           else conflicts=$((conflicts + 1)); fi
         else
           [ "$cur" = - ] && continue
-          if [ "$cur" = "$base" ]; then rm -f "$root/$rel"; else conflicts=$((conflicts + 1)); fi
+          if [ "$cur" = "$base" ]; then rm -f "$root/$rel" 2>/dev/null || { stop=1; break; }
+          else conflicts=$((conflicts + 1)); fi
         fi
       done < "$x/.lri/base.tsv"
     fi
-    [ "$busy" = 0 ] || { rc=1; break; }
-    [ -s "$x/.lri/visited.tsv" ] && _lri_visited_merge "$p" "$x/.lri/visited.tsv"
+    [ "$stop" = 0 ] || { rc=1; break; }
+    if [ -s "$x/.lri/visited.tsv" ]; then _lri_visited_merge "$p" "$x/.lri/visited.tsv" || { rc=1; break; }; fi
     # The log bytes are not idempotent: logs-through records the newest id
     # whose bytes are in the hub log, so a re-apply after a failed ack skips
-    # them. The hub caps them too; a machine is not trusted to.
+    # them. The hub caps them too; a machine is not trusted to. A failed log
+    # or logs-through write stops the item unacked.
     if [ -s "$x/.lri/log-append" ] && [ "$id" -gt "$logs_through" ]; then
-      mkdir -p "$root/logs"; tail -c "$LRI_LOG_APPEND_MAX" "$x/.lri/log-append" >> "$root/logs/$lane.log"
-      logs_through="$id"; echo "$id" > "$st/logs-through"
+      { mkdir -p "$root/logs" && tail -c "$LRI_LOG_APPEND_MAX" "$x/.lri/log-append" >> "$root/logs/$lane.log"; } 2>/dev/null \
+        && _lri_put_text "$id" "$st/logs-through" || { rc=1; break; }
+      logs_through="$id"
     fi
     applied=$((applied + 1)); through="$id"
     rm -rf "$x"
   done <<<"$list"
   if [ -n "$through" ]; then
     if _jobs_req POST "$api/writebacks/ack" "$(jq -nc --argjson t "$through" '{through:$t, rejected:($ARGS.positional | map(tonumber))}' --args "${rej[@]}")" > /dev/null; then
-      echo "$through" > "$st/applied-through"
+      _lri_put_text "$through" "$st/applied-through" || rc=1
     else
       rc=1
     fi

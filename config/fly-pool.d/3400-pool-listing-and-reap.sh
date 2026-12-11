@@ -727,6 +727,13 @@ for MF in "$POOL"/*.json; do
     # relay does not run, because there is no result to hand anyone and a
     # close-out sweep has nothing to close.
     if [ "${RLINE#BUILD_DEFERRED}" != "$RLINE" ]; then
+      # BH-11665: the call guard refused EXECUTE at its ceiling. A requeue only
+      # buys a new plan machine that is refused again, so the key is parked
+      # (fragment 3370). Before any deferral bookkeeping: nothing advances.
+      if command -v pool_cg_refused_park >/dev/null 2>&1 && pool_cg_refused_park; then
+        next_job_or_destroy
+        continue
+      fi
       # A CLAIM REFUSED BY THE DB NEVER RAN (BH-1279). "BUILD_DEFERRED REFUSED
       # <scope> :: <reason>" is job_open's rc=9 shape (bin/lib/jobs/jobs.sh) —
       # a phase-6 concurrency rule, a pause flag, or a stale retry (job-retry's

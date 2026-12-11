@@ -68,15 +68,14 @@ bin/lib/mc/review-block-park.sh
 bin/lib/mc/settle.sh
 bin/lib/mrb-act.sh
 bin/lib/needs-human/release.sh
-bin/lib/plan-blocked.sh
 bin/lib/pool-push-rejected.sh
 bin/lib/pr-dep-gate.sh
 bin/lib/pr-owner/stale.sh
 bin/lib/pr-owner/superseded.sh
 bin/lib/pr-self-check-validate.sh
 bin/lib/pr-self-check.sh
+# in-app board arm (ticket GET, comment POST, /turn POST) remains; its GitHub reads, GitHub POST and board_prefix reads moved to the tracker seam (BH-11619)
 bin/lib/prebuild-repro/stop.sh
-bin/lib/prebuild-repro/thread.sh
 bin/lib/queue-flake-fix.sh
 bin/lib/queue-risk.sh
 bin/lib/rb-full-ci-label.sh
@@ -109,9 +108,7 @@ bin/lib/ticket-hold-cmd.sh
 bin/lib/ticket-ownership.sh
 bin/lib/triage-hotfix-lib.sh
 bin/lib/triage-shards-lib.sh
-bin/lib/triage-state.sh
 bin/lib/triage-throttle.sh
-bin/lib/trigger-actor.sh
 bin/lib/unblock/act.sh
 bin/lib/unblock/override.sh
 bin/lib/untriaged-board-read.sh

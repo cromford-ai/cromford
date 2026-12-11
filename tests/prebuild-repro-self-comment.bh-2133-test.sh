@@ -50,6 +50,9 @@ mkh() {
   cp -p "$DIR/bin/lib/prebuild-repro.sh" "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/gh-rest.sh" \
         "$DIR/bin/lib/harness-self.sh" "$h/bin/lib/"
   cp -rp "$DIR/bin/lib/prebuild-repro" "$h/bin/lib/"
+  # The tracker seam the prebuild-repro libs read the board prefix and the GitHub thread through (BH-11619).
+  # scratch-closure-allow: the same hand-copied repro tree as above; only the two seam files the libs source
+  mkdir -p "$h/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$h/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$h/bin/lib/tracker/"
   printf '%s\n' 'pr_fetch_thread() { printf "%s" "$THREAD_JSON"; }' > "$h/bin/lib/prebuild-repro/thread.sh"
   printf 'QA_CLERK_SECRET_KEY=sk_test_fake\nQA_TEST_USER_ID=user_fake\n' > "$h/env/p.env"
   printf '%s\n' "${GLOBAL_ENV:-}" > "$h/env/global.env"

@@ -88,6 +88,12 @@ _ta_deps() {
     # shellcheck source=bin/lib/lane-switch.sh
     [ -r "$r/bin/lib/lane-switch.sh" ] && . "$r/bin/lib/lane-switch.sh" 2>/dev/null || true
   fi
+  # The tracker seam (the board prefix) and its GitHub adapter (the events,
+  # comments and issue reads), beside this lib (BH-11619).
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_events_page >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null || true
+  # shellcheck source=bin/lib/tracker.sh
+  declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null || true
   return 0
 }
 
@@ -173,7 +179,9 @@ ta_decide() {
 # `id<TAB>login<TAB>type<TAB>app_slug<TAB>created_at`, or an empty <out>.
 #   rc 0 read (empty <out> = no such event), rc 2 unverifiable (PROJECT_2_NOTE says
 #   why: a page that was not rc 0, or the page cap reached on a full page),
-#   rc 3 no GitHub here (no gh, or gh_rest refused the arguments).
+#   rc 3 no GitHub here (no gh, or the GitHub adapter refused the arguments:
+#   its rc 1, or gh_rest's rc 75 with reason bad-args). The pages come through
+#   the adapter (trk_gh_events_page); no adapter is rc 2.
 # A read that needed retries says so in PROJECT_2_READ_NOTE (`events page 1 retried 1`),
 # kept apart from PROJECT_2_NOTE, which ta_gate's ignore line reads as its own reason.
 # Each page is read through a FILE inside a subshell that arms the identity,
@@ -185,6 +193,9 @@ ta_gh_trigger() {
   : > "$out"
   command -v gh >/dev/null 2>&1 || { PROJECT_2_NOTE="no gh on this box"; return 3; }
   command -v gh_rest >/dev/null 2>&1 || { PROJECT_2_NOTE="gh-rest lib missing"; return 2; }
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_events_page >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null
+  declare -F trk_gh_events_page >/dev/null || { PROJECT_2_NOTE="tracker adapter missing"; return 2; }
   pf="$out.page"; hits="$out.hits"; : > "$hits"; PROJECT_2_READ_NOTE=""
   retries=$(_ta_retries)
   while [ "$pg" -le "$PROJECT_2_EVENT_PAGES" ]; do
@@ -192,7 +203,7 @@ ta_gh_trigger() {
     while :; do
       rc=0
       ( command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$slug" >/dev/null 2>&1
-        r=0; gh_rest GET "repos/$slug/issues/$n/events?per_page=100&page=$pg" > "$pf" 2>/dev/null || r=$?
+        r=0; TRK_SLUG="$slug" trk_gh_events_page "$n" "$pg" > "$pf" 2>/dev/null || r=$?
         printf '%s' "${GH_REST_REASON:-}" > "$pf.reason"; printf '%s' "${GH_REST_STATUS:-}" > "$pf.status"; exit "$r" ) || rc=$?
       [ "$rc" = 75 ] && [ "$tries" -lt "$retries" ] || break
       case "$(cat "$pf.reason" 2>/dev/null)" in ''|network|empty|cache-miss) ;; *) break ;; esac
@@ -200,8 +211,8 @@ ta_gh_trigger() {
       sleep "$(_ta_backoff "$tries")"
     done
     if [ "$rc" != 0 ]; then
-      if [ "$rc" = 75 ] && [ "$(cat "$pf.reason" 2>/dev/null)" = bad-args ]; then
-        PROJECT_2_NOTE="gh_rest refused repos/$slug/issues/$n"; rm -f "$pf" "$pf.reason" "$pf.status" "$hits"; return 3
+      if [ "$rc" = 1 ] || { [ "$rc" = 75 ] && [ "$(cat "$pf.reason" 2>/dev/null)" = bad-args ]; }; then
+        PROJECT_2_NOTE="the GitHub adapter refused $slug#$n"; rm -f "$pf" "$pf.reason" "$pf.status" "$hits"; return 3
       fi
       if [ "$rc" = 75 ] && [ "$(cat "$pf.status" 2>/dev/null)" = 401 ]; then
         PROJECT_2_NOTE="token-401 events page $pg (GitHub answered 401: this machine's token is dead, not the ticket)"
@@ -244,17 +255,21 @@ PROJECT_2_REARM_NEG_RE='(?i:(?<![A-Za-z])(not|never|don\x27?t|do\s+not|until|unl
 # body is a re-arm, newest first, as `id<TAB>login<TAB>type<TAB>app_slug`.
 # Who may re-arm is ta_decide's answer on the author, asked by ta_gate.
 #   rc 0 read (empty <out> = none), rc 2 not read (PROJECT_2_REARM_NOTE says why).
-# Read in the identity-arming subshell shape of ta_gh_trigger, one try a page.
+# Read in the identity-arming subshell shape of ta_gh_trigger, one try a page,
+# through the GitHub adapter (trk_gh_comments_page_since); no adapter is rc 2.
 _ta_rearm_at() {
   local slug="$1" n="$2" since="$3" out="$4" pg=1 rc cnt pf hits
   : > "$out"; PROJECT_2_REARM_NOTE=""
   [ -n "$since" ] || { PROJECT_2_REARM_NOTE="the label event has no created_at"; return 2; }
   command -v gh_rest >/dev/null 2>&1 || { PROJECT_2_REARM_NOTE="gh-rest lib missing"; return 2; }
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_comments_page_since >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null
+  declare -F trk_gh_comments_page_since >/dev/null || { PROJECT_2_REARM_NOTE="tracker adapter missing"; return 2; }
   pf="$out.page"; hits="$out.hits"; : > "$hits"
   while [ "$pg" -le "$PROJECT_2_EVENT_PAGES" ]; do
     rc=0
     ( command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$slug" >/dev/null 2>&1
-      r=0; gh_rest GET "repos/$slug/issues/$n/comments?per_page=100&since=$since&page=$pg" > "$pf" 2>/dev/null || r=$?
+      r=0; TRK_SLUG="$slug" trk_gh_comments_page_since "$n" "$since" "$pg" > "$pf" 2>/dev/null || r=$?
       printf '%s' "${GH_REST_REASON:-}" > "$pf.reason"; exit "$r" ) || rc=$?
     if [ "$rc" != 0 ]; then
       PROJECT_2_REARM_NOTE="comments page $pg rc=$rc $(cat "$pf.reason" 2>/dev/null)"
@@ -402,7 +417,7 @@ _ta_post() {
     # failed or odd read keeps the plain text. No capital re-arm word here.
     if [ "$actor" = 'github-actions[bot]' ] \
        && ( command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$where" >/dev/null 2>&1
-            gh_rest GET "repos/$where/issues/$t" 2>/dev/null ) \
+            TRK_SLUG="$where" trk_gh_issue_raw "$t" 2>/dev/null ) \
           | jq -e '(.body // "") | tostring | test("<!-- harness-nightly-red(:| -->)")' >/dev/null 2>&1; then
       printf '%s\n' "This one came from the nightly red lane, which labelled it as \`github-actions[bot]\` because the harness App token was missing on that run (BH-8272). A person on the trigger list can take \`ai-build\` off and put it back to start the build now." >> "$f" || return 1
     fi
@@ -475,7 +490,10 @@ ta_gate() {
   if lane_switch trigger-actor-off; then PROJECT_2_LINE="allow switched-off (lane_switch trigger-actor-off)"; return 0; fi
   ta_allowlist "$p"
   if [ "$PROJECT_2_ROW" = unreadable ]; then PROJECT_2_LINE="allowlist row trigger.actors.$p unreadable${PROJECT_2_NOTE:+: $PROJECT_2_NOTE}"; return 2; fi
-  bp=$("$r/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null) || bp=""
+  # The board kind through the tracker seam. No seam is unverifiable (never
+  # allow); a fleet-conf refusal or an empty answer stays no-board.
+  declare -F tracker_board_prefix >/dev/null || { PROJECT_2_LINE="tracker seam missing, the board kind cannot be read"; return 2; }
+  bp=$(HARNESS="$r" tracker_board_prefix "$p" 2>/dev/null) || bp=""
   f="$b/trigger-actor.tsv"
   if [ "$bp" = - ]; then
     [ -n "${HARNESS_SELF_JQ_DEF:-}" ] || { PROJECT_2_LINE="harness-self lib missing, the harness's own identity cannot be told"; return 2; }
@@ -518,7 +536,7 @@ ta_gate() {
     dec=$(ta_decide "$p" board "$uid" "$name" "" "" "$self")
     actor="${name:-$uid}"; src=board; where="$bp"
   else
-    PROJECT_2_LINE="allow no-board (no board_prefix for $p)"; return 0
+    PROJECT_2_LINE="allow no-board (no board prefix for $p)"; return 0
   fi
   why="${dec#* }"
   case "$dec" in

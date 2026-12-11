@@ -566,7 +566,12 @@ pool_stage_reoffer() {
       say "$word $KEY: the queue file was not written (queue_row_job_file failed) — the row is requeued"
     fi
     say "$word $KEY on $MID: $why — requeued, attempt $ATT, deferrals ${DEFC:-0} and deaths ${DTHS:-0} unchanged"
-    [ -z "${PCF_DIRECTIVE:-}" ] || say "CAP FORWARD $KEY: no new work since the round before — the head goes to the gate stage, no execute round offered"
+    # BH-11665: the line says what the next machine does (pcf_handover_due).
+    case "${PCF_DIRECTIVE:-}" in
+      '') ;;
+      *" lenses="*) say "CAP FORWARD $KEY: no new work since the round before — the next machine adopts the plan and goes to the gate; EXECUTE runs only when the branch has no diff, its work differs from the capped round's, or the plan is written again for a newer comment" ;;
+      *) say "CAP FORWARD $KEY: no new work since the round before — the next machine adopts the plan and skips EXECUTE when its head has the capped tree; else EXECUTE runs" ;;
+    esac
     "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$P" --arg k "$KEY" --arg r "$(head -c 120 "$LOCAL/RESULT")" --arg s "pool_$(printf '%s' "$word" | tr '[:upper:]' '[:lower:]')" '{kind:"build",project:$p,ticket_key:$k,stage:$s,detail:$r}')" >/dev/null 2>&1 || true
   else
     say "$word $KEY on $MID: abandoned by an operator, not requeued"

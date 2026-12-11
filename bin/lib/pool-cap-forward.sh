@@ -277,24 +277,47 @@ pcf_lens_passed() {
   printf '%s\n' "${out:-none}"
 }
 
+# _pcf_gate_same_work <brief-file> <tree> -> `yes` when the brief's
+# `- gate-retry:` line (pcf_gate_parse) names <tree> and a known work id that
+# equals pcf_work_id "$BASE" on HEAD (cwd). Else `no` (BH-11665).
+_pcf_gate_same_work() {
+  local g gt gw w
+  g=$(pcf_gate_parse "${1:-}" 2>/dev/null) || { echo no; return 0; }
+  gt=$(printf '%s' "$g" | cut -d' ' -f3); gw=$(printf '%s' "$g" | cut -d' ' -f4)
+  { [ "$gt" = "${2:-}" ] && [ "$gw" != unknown ]; } || { echo no; return 0; }
+  w=$(pcf_work_id "${BASE:-main}")
+  [ "$w" = "$gw" ] && echo yes || echo no
+}
+
 # pcf_handover_due <brief-file> -> rc 0 when the next machine skips EXECUTE:
 # line 1 of the brief is `cap-forward: gate tree=<40-hex>` (BH-11583: with an
 # optional ` lenses=<l>` after it), HEAD's tree (cwd,
 # the build's worktree) is that tree, the branch carries a diff against $BASE,
-# and $BUILD/replan-on-branch does not exist. A brief with no directive is
+# and $BUILD/replan-on-branch does not exist. A gate directive (with
+# ` lenses=`) on another tree also skips when the work is the same
+# (_pcf_gate_same_work, BH-11665: the base moved). A brief with no directive is
 # today's path: rc 1 and no log line. A directive that does not hold: rc 1 and
 # one log line with the reason, and EXECUTE runs as today.
 pcf_handover_due() {
-  local f="${1:-}" l1 t tree why="" drc
+  local f="${1:-}" l1 t gl tree why="" drc
   [ -n "$f" ] && [ -s "$f" ] || return 1
   l1=$(head -1 "$f" 2>/dev/null)
   [[ "$l1" =~ ^cap-forward:\ gate\ tree=([0-9a-f]{40})(\ lenses=(none|(review|security|refute)(,(review|security|refute))*))?$ ]] || return 1
-  t="${BASH_REMATCH[1]}"
+  t="${BASH_REMATCH[1]}"; gl="${BASH_REMATCH[2]:-}"
   tree=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)
   git diff --quiet "${BASE:-}"...HEAD 2>/dev/null; drc=$?
-  if [ "$tree" != "$t" ]; then why="the adopted head tree ${tree:0:12} is not the capped tree ${t:0:12}"
-  elif [ "$drc" != 1 ]; then why="the branch carries no diff against ${BASE:-?} (git rc $drc)"
+  if [ "$drc" != 1 ]; then why="the branch carries no diff against ${BASE:-?} (git rc $drc)"
   elif [ -e "${BUILD:-/nonexistent}/replan-on-branch" ]; then why="the plan was written again on the branch (replan-on-branch)"
+  elif [ "$tree" != "$t" ]; then
+    why="the adopted head tree ${tree:0:12} is not the capped tree ${t:0:12}"
+    # BH-11665: a gate re-offer (the directive carries ` lenses=`) whose base
+    # moved still goes to the gate when the work is the same: the brief's own
+    # `- gate-retry:` line names the directive tree, and its work id is this
+    # head's. New work, an unknown work id or no such line: EXECUTE runs.
+    if [ -n "$gl" ] && [ "$(_pcf_gate_same_work "$f" "$t")" = yes ]; then
+      _pcf_log "EXECUTE skipped: gate re-offer (BH-11665) — $why, the work is the same; the gate and every lens run on this head"
+      return 0
+    fi
   fi
   if [ -n "$why" ]; then
     _pcf_log "EXECUTE runs: gate hand-over refused (BH-9778) — $why"

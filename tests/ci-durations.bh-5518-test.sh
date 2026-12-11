@@ -259,10 +259,10 @@ case "$S" in *"if:"*) bad "CD-7 the plan's fetch must run on every plan run (no 
   && ok "CD-7 plan fetches before bin/ci-plan.sh" || bad "CD-7 the plan's fetch must come before bin/ci-plan.sh"
 has "$S" 'GH_TOKEN: ${{ github.token }}' "plan fetch reads with the job token"
 S=$(step_of "$PLAN" 'name: ci-durations')
-has "$S" 'actions/upload-artifact@v4' "plan uploads ci-durations"
+has "$S" 'actions/upload-artifact@' "plan uploads ci-durations"   # SHA-pinned since BH-10531 item 13
 has "$S" "if: steps.plan.outputs.corpus == '1'" "plan uploads only on a corpus run"
 S=$(step_of "$SHARDJ" 'name: ci-durations')
-has "$S" 'actions/download-artifact@v4' "tests-shard downloads ci-durations"
+has "$S" 'actions/download-artifact@' "tests-shard downloads ci-durations"
 case "$S" in *continue-on-error*) bad "CD-7 the shard download must not continue on error" ;; *) [ -n "$S" ] && ok "CD-7 the shard download is hard" || bad "CD-7 no shard download step" ;; esac
 has "$SHARDJ" 'no ci-durations from the plan job' "tests-shard guards a missing file"
 S=$(step_of "$SHARDJ" 'bin/test-trace-safety.sh --gate')
@@ -271,7 +271,7 @@ grep -qxF '          SUITE_DURATIONS_FILE: ${{ runner.temp }}/ci-durations/ci-du
 has "$S" '--timings "$RUNNER_TEMP/timings/shard-$SHARD.tsv"' "the traced step writes timings"
 S=$(step_of "$SHARDJ" 'name: suite-timings-${{ matrix.shard }}')
 has "$S" 'if: always()' "the timings upload runs always"
-has "$S" 'actions/upload-artifact@v4' "tests-shard uploads suite-timings"
+has "$S" 'actions/upload-artifact@' "tests-shard uploads suite-timings"
 for p in 'pattern: suite-timings-*' 'bin/ci-durations.sh merge' 'name: ci-durations-next'; do
   S=$(step_of "$DEC" "$p")
   has "$S" 'continue-on-error: true' "decisions '$p' cannot turn the check red"

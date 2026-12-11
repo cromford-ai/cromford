@@ -100,6 +100,13 @@
 #      held: one log line `held filing <fp12> waits: contract <why>`, no
 #      digest line, no state write; a later tick files it when the gate
 #      allows. The summary line carries contract_level=<l>.
+#      POLICY RE-CHECK (BH-10531), on a held filing the contract allows: decide
+#      runs again on the CURRENT level, cap and NEVER list with the saved
+#      action (no model call). refuse, or no saved action = one digest line
+#      verdict=refuse, outcome digested, held file removed; allow files with
+#      mode auto, ask with mode ask. No level or cap on the roster row, or a
+#      decide that fails = one log line `held filing <fp12> waits: policy
+#      unreadable`, and the file stays held.
 #  12. The outcome goes to state/staff/<agent>/acted/<fp>.json first, then to
 #      POST /api/staff/findings/record.
 #  13. One summary line in logs/staff.log per tick that had work.
@@ -486,6 +493,9 @@ hold() {
     || log "cannot write the held filing for ${1:0:12}; the next tick asks the model again"
   HELD=$((HELD+1))
 }
+# unhold <fp>: remove the held filing of <fp>. It is the one place that
+# deletes a held file (filed, digested, or unreadable).
+unhold() { rm -f "$STATE/held/$1.json"; }
 
 # contract_allows (BH-9187): rc 0 = the filing may go. rc 1 = it may not, and
 # CONTRACT_REFUSAL says why: `level` when the level is not file or act,
@@ -524,15 +534,42 @@ contract_gate() {
 while IFS= read -r fp; do
   hf="$STATE/held/$fp.json"
   r=$(jq -c '.row // empty' "$hf" 2>/dev/null)
-  if [ -z "$r" ]; then log "held filing ${fp:0:12} unreadable; removed, the next tick asks the model"; rm -f "$hf"; continue; fi
+  if [ -z "$r" ]; then log "held filing ${fp:0:12} unreadable; removed, the next tick asks the model"; unhold "$fp"; continue; fi
   # BH-9187: a held filing the contract stops STAYS held. No digest line, no
   # acted file, no GitHub call: the held file is the record, and a later tick
   # files it when the level is file or act and the day cap has room.
   if ! contract_allows; then
     log "held filing ${fp:0:12} waits: contract $CONTRACT_REFUSAL"
-    HELD=$((HELD+1))
-  elif file_issue "$r"; then
-    finish "$fp" filed "$(jq -r .class "$hf")" "$(jq -r .ftitle "$hf")" "$ISSUE_URL" "$(jq -r .mode "$hf")" && rm -f "$hf"
+    HELD=$((HELD+1)); continue
+  fi
+  # BH-10531: the policy may have changed since the hold (NEVER list, level,
+  # cap). Re-run decide on the CURRENT policy, with no model call. A missing
+  # action or `refuse` is digested; allow files as auto, ask as ask. A policy
+  # that cannot be read keeps the file held.
+  haction=$(jq -r '.action // "" | strings' <<<"$r")
+  hverdict=refuse
+  if [ -n "$haction" ]; then
+    hverdict=""
+    if [ -n "$LEVEL" ] && [ -n "$CAP" ]; then
+      hverdict=$(jq -cn --arg l "$LEVEL" --arg c "$CAP" --argjson n "$NEVER" --argjson r "$r" \
+        '{level: $l, cap: $c, never: $n, decisions: [{fingerprint: $r.fingerprint, action: $r.action}]}' \
+        | node "$SELF/staff-core.mjs" decide 2>/dev/null \
+        | jq -r '.items[0].verdict // "" | select(. == "allow" or . == "ask" or . == "refuse")' 2>/dev/null)
+    fi
+    if [ -z "$hverdict" ]; then
+      log "held filing ${fp:0:12} waits: policy unreadable (level=$LEVEL cap=$CAP, or decide failed)"
+      HELD=$((HELD+1)); continue
+    fi
+  fi
+  if [ "$hverdict" = refuse ]; then
+    digest refuse "$haction" "$fp" "$(jq -r .ftitle "$hf")" "$(jq -r '.url // ""' <<<"$r")"
+    finish "$fp" digested "$(jq -r .class "$hf")" "$(jq -r .ftitle "$hf")" && unhold "$fp"
+    DIGESTED=$((DIGESTED+1))
+    continue
+  fi
+  [ "$hverdict" = allow ] && hmode=auto || hmode=ask
+  if file_issue "$r"; then
+    finish "$fp" filed "$(jq -r .class "$hf")" "$(jq -r .ftitle "$hf")" "$ISSUE_URL" "$hmode" && unhold "$fp"
     FILED=$((FILED+1)); FILED_TODAY=$((FILED_TODAY+1))
   else
     HELD=$((HELD+1))
@@ -584,7 +621,9 @@ pf="$TMPD/prompt.md"; raw="$TMPD/answer"
   jq -sc '.' "$TMPD/todo"; } > "$pf"
 callfp=$({ jq -r .fingerprint "$TMPD/todo"; jq -r '"note:\(.id)"' "$TMPD/notes"; } | sort | sha256sum | cut -c1-64)
 # agent-call's _budget_for reads AGENT_CALL_BUDGET_USD_<STAGE>: STAFF_TICK.
-env AGENT_CALL_LANE=staff STAFF_AGENT="$AGENT" AGENT_CALL_FP="staff:$AGENT:$callfp" AGENT_CALL_BUDGET_USD_STAFF_TICK="$USD" \
+# AGENT_CALL_NO_TOOLS=1 (BH-10531): the tick reads text and answers JSON; it
+# gets no tool, no MCP server and no settings source.
+env AGENT_CALL_NO_TOOLS=1 AGENT_CALL_LANE=staff STAFF_AGENT="$AGENT" AGENT_CALL_FP="staff:$AGENT:$callfp" AGENT_CALL_BUDGET_USD_STAFF_TICK="$USD" \
   COST_RUN_ID="staff-tick:$TICK_KEY" "$H/bin/agent-call.sh" staff-tick fleet "$model" 300 "$raw" "@$pf" >/dev/null 2>&1
 rc=$?
 CALLS=1; MODEL_RC=$rc

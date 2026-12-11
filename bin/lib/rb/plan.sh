@@ -1604,6 +1604,14 @@ if command -v psr_branch_note >/dev/null 2>&1 \
   fi
 fi
 # <<< replan on branch (BH-9672)
+# >>> video context (BH-10112; tests/video-lane.bh-10112-test.sh drives this block)
+# The client's video, read before the plan prompt renders: bin/lib/rb/video.sh
+# writes $BUILD/video-context.json when the ticket has a video, and one
+# `video:` line in pipeline.log. It never stops the build. A box without the
+# lib plans as before.
+command -v rbv_prepare >/dev/null 2>&1 || . "$HARNESS/bin/lib/rb/video.sh" 2>/dev/null
+command -v rbv_prepare >/dev/null 2>&1 && rbv_prepare
+# <<< video context
 # BH-7970: sp_render (bin/lib/stage-prompt.sh). A box without the lib refuses the stage below; it never sends an empty prompt.
 . "$HARNESS/bin/lib/stage-prompt.sh" 2>/dev/null || sp_render() { echo "stage-prompt: bin/lib/stage-prompt.sh not loaded" >&2; return 1; }
 # >>> plan prompt (tests/run-build-test-home.bh-580-test.sh drives this block)
@@ -1639,6 +1647,9 @@ SP_PLAN_PFM=$(command -v pfm_plan_rule >/dev/null 2>&1 && pfm_plan_rule)
 SP_PLAN_PT=$(command -v pt_plan_rule >/dev/null 2>&1 && pt_plan_rule "$PT_BODY" "$PT_TITLE" "$PT_LABELS")
 SP_PLAN_VL=$(command -v vl_plan_rule >/dev/null 2>&1 && vl_plan_rule)
 SP_PLAN_SIZE_SCOPE=$(bin/size-scope.sh --rules)
+# BH-10112: the client's video points (bin/lib/video-points-prompt.sh). Empty
+# with no $BUILD/video-context.json, so a ticket with no video gets the same bytes.
+SP_PLAN_VIDEO=$({ command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null; } && vpp_render plan "$BUILD/video-context.json")
 sp_render plan SP_PROMPT_PLAN || {
   echo "$(STAMP) [$PROJECT/$KEY] BUILD_REFUSED prompt template missing (plan): no prompts/stages/plan.md on $(hostname) — no plan session spent" >> "$BUILD/pipeline.log"
   RESULT "BUILD_REFUSED prompt template missing (plan)"
@@ -1805,8 +1816,9 @@ fi
 # PLAN_GATE_HOTSPOTS: the hotlist the render above wrote (absent = unread).
 # The gate reports a hotspot the plan names outside `## Shared files`; it never
 # changes PG_RC (plan-contract §11).
+# PLAN_GATE_VIDEO (BH-10112): the build's video-context.json; absent = no check.
 command -v psl_run >/dev/null 2>&1 || . "$HARNESS/bin/lib/plan-step-limit.sh" 2>/dev/null || psl_run() { while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done; shift; "$@"; }  # BH-9778 plan step limits
-PG_RUN() { if command -v psl_run >/dev/null 2>&1; then set -- psl_run plan-gate --; else set --; fi; "$@" env PLAN_GATE_PERF="${PLAN_GATE_PERF:-0}" PLAN_GATE_HOTSPOTS="$BUILD/hotspots.txt" PLAN_GATE_TICKET="$BUILD/ticket-meta.json" "$HARNESS/bin/plan-gate.sh" "$BUILD/plan.md" > "$BUILD/plan-gate.txt" 2>&1; }
+PG_RUN() { if command -v psl_run >/dev/null 2>&1; then set -- psl_run plan-gate --; else set --; fi; "$@" env PLAN_GATE_PERF="${PLAN_GATE_PERF:-0}" PLAN_GATE_HOTSPOTS="$BUILD/hotspots.txt" PLAN_GATE_TICKET="$BUILD/ticket-meta.json" PLAN_GATE_VIDEO="$BUILD/video-context.json" "$HARNESS/bin/plan-gate.sh" "$BUILD/plan.md" > "$BUILD/plan-gate.txt" 2>&1; }
 PG_RUN; PG_RC=$?
 if [ "$PG_RC" = 2 ]; then
   # ONE repair pass, exactly as before — the plan's substance is usually fine
@@ -1816,7 +1828,7 @@ if [ "$PG_RC" = 2 ]; then
   case "${PLAN_GATE_MAX_LIST:-}" in ''|*[!0-9]*) PG_MAX=8 ;; *) PG_MAX=$PLAN_GATE_MAX_LIST ;; esac
   PG_LIST=$(sed -n 's/^  UNTRACED: //p' "$BUILD/plan-gate.txt" | head -n "$PG_MAX" | tr '\n' ';' | sed 's/;$//')
   echo "$(STAMP) [$PROJECT/$KEY] plan gate: untraced tasks — one repair pass ($PG_LIST)" >> "$BUILD/pipeline.log"
-  CC plan "$PLAN_MODEL" 600 "$BUILD/plan-repair-run.txt" "Repair the plan at $BUILD/plan.md IN PLACE (rewrite the file; change nothing about its scope, approach or size line). EVERY task must carry BOTH lines, each on its own line: 'VALIDATE: <the exact command or observable check that proves this task is done>' and 'SATISFIES: <the ticket acceptance criterion it delivers>'. These task blocks are missing one of them right now: $PG_LIST. If a task satisfies nothing the ticket asked for, delete it. Keep the '## Acceptance tests' and '## QA screens' sections, the final SIZE line and any 'SLICE:' line exactly as they are.$(command -v pfm_repair_note >/dev/null 2>&1 && pfm_repair_note "$BUILD/plan-gate.txt")$(command -v pt_repair_note >/dev/null 2>&1 && pt_repair_note "$BUILD/plan-gate.txt")$(command -v st_repair_note >/dev/null 2>&1 && st_repair_note "$BUILD/plan-gate.txt")$(command -v cr_repair_note >/dev/null 2>&1 && cr_repair_note "$BUILD/plan-gate.txt")$( . "$HARNESS/bin/lib/plan-verify-budget.sh" 2>/dev/null && pvb_repair_note "$BUILD/plan-gate.txt")"
+  CC plan "$PLAN_MODEL" 600 "$BUILD/plan-repair-run.txt" "Repair the plan at $BUILD/plan.md IN PLACE (rewrite the file; change nothing about its scope, approach or size line). EVERY task must carry BOTH lines, each on its own line: 'VALIDATE: <the exact command or observable check that proves this task is done>' and 'SATISFIES: <the ticket acceptance criterion it delivers>'. These task blocks are missing one of them right now: $PG_LIST. If a task satisfies nothing the ticket asked for, delete it. Keep the '## Acceptance tests' and '## QA screens' sections, the final SIZE line and any 'SLICE:' line exactly as they are.$(command -v pfm_repair_note >/dev/null 2>&1 && pfm_repair_note "$BUILD/plan-gate.txt")$(command -v pt_repair_note >/dev/null 2>&1 && pt_repair_note "$BUILD/plan-gate.txt")$(command -v st_repair_note >/dev/null 2>&1 && st_repair_note "$BUILD/plan-gate.txt")$(command -v cr_repair_note >/dev/null 2>&1 && cr_repair_note "$BUILD/plan-gate.txt")$( . "$HARNESS/bin/lib/plan-verify-budget.sh" 2>/dev/null && pvb_repair_note "$BUILD/plan-gate.txt")$( . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null && vpp_repair_note "$BUILD/plan-gate.txt")"
   PG_RUN; PG_RC=$?
   [ "$PG_RC" = 2 ] || echo "$(STAMP) [$PROJECT/$KEY] plan gate: repaired, every task now carries both lines" >> "$BUILD/pipeline.log"
 fi

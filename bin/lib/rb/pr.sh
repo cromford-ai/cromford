@@ -1558,6 +1558,16 @@ PR_BODY_FOR() { # PR_BODY_FOR <evidence-section>
   if command -v psc_test_change_section >/dev/null 2>&1; then
     TEST_CHANGE_SECTION=$(psc_test_change_section "$BUILD/plan.md" "origin/${BASE:-main}")
   fi
+  # BH-10112: the client's video points with a built / not built column, read
+  # from the builder's $BUILD/video-points-built.tsv. Empty with no
+  # $BUILD/video-context.json, so a body with no video is byte-identical.
+  local VIDEO_SECTION=""
+  if [ -s "${BUILD:-}/video-context.json" ]; then
+    command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null
+    command -v vpp_render >/dev/null 2>&1 \
+      && VIDEO_SECTION=$(vpp_render pr "$BUILD/video-context.json" "$BUILD/plan.md" "$BUILD/video-points-built.tsv")
+    [ -n "$VIDEO_SECTION" ] && VIDEO_SECTION="$VIDEO_SECTION"$'\n\n'
+  fi
   printf '%sTicket %s — %s
 %s%s
 ## What
@@ -1589,7 +1599,7 @@ Full manifest (per-input digests): `%s/context.json` on the build box.
 %s
 🤖 Generated with [Claude Code](https://claude.com/claude-code)' \
     "$HOTFIX_PREFIX" "$KEY" "$EB_SUBJECT" "${CLOSES_LINE:+$CLOSES_LINE
-}" "$STACK_SECTION" "$WHAT_LIST" "$WHY_EXCERPT" "$VERIFY_LINE" "$SPEC_LINE" "${ASSUMPTIONS_SECTION}${PREPR_SECTION:-}${REPRO_SECTION:-}${SPEC_CHANGES_SECTION:-}${FILES_SECTION:-}${PROJECT_21_SECTION:-}${NOTMET_SECTION:-}${NH_PR_SECTION:-}${CALLERS_SECTION:-}${TEST_CHANGE_SECTION:-}" "$(basename "$BUILD")" "$PLAN_MODEL" "$EXECUTE_MODEL" "$REVIEW_MODEL" "${EI_PR_VERDICT:-APPROVE}" "$MERGE_NOTE" "$MIG_SECTION" "$COST_LINE" \
+}" "$STACK_SECTION" "$WHAT_LIST" "$WHY_EXCERPT" "$VERIFY_LINE" "$SPEC_LINE" "${ASSUMPTIONS_SECTION}${PREPR_SECTION:-}${REPRO_SECTION:-}${SPEC_CHANGES_SECTION:-}${FILES_SECTION:-}${PROJECT_21_SECTION:-}${NOTMET_SECTION:-}${NH_PR_SECTION:-}${CALLERS_SECTION:-}${TEST_CHANGE_SECTION:-}${VIDEO_SECTION:-}" "$(basename "$BUILD")" "$PLAN_MODEL" "$EXECUTE_MODEL" "$REVIEW_MODEL" "${EI_PR_VERDICT:-APPROVE}" "$MERGE_NOTE" "$MIG_SECTION" "$COST_LINE" \
     "$CTX_SIG" "$CTX_SIG" "$CTX_COMMIT" "$(hostname)" "$CTX_SYNC" "$CTX_FRESH" "$BUILD" "$1" \
     | "$_KW"
 }
@@ -2123,6 +2133,9 @@ SLUG=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com
 # BH-7970: the QA prompt text lives in prompts/stages/qa.md; its slots are
 # ${BRANCH}, ${SP_PREVIEW_URL} and ${BUILD}. Same signature, same bytes.
 . "$HARNESS/bin/lib/stage-prompt.sh" 2>/dev/null || sp_render() { echo "stage-prompt: bin/lib/stage-prompt.sh not loaded" >&2; return 1; }
+# BH-10112: the client's look points with their stills. Empty with no
+# $BUILD/video-context.json or no look point (same bytes).
+SP_QA_VIDEO=$({ command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null; } && vpp_render qa "$BUILD/video-context.json" "$BUILD/plan.md")
 QA_PROMPT_FOR() { local SP_PREVIEW_URL=$1; sp_render qa; }
 # >>> preview-qa mode (BH-3438): catalog/preview-qa.conf names the projects whose
 # previews cannot sign anyone in. Their QA drives signed out instead of spending

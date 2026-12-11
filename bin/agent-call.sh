@@ -3171,7 +3171,13 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           # tools there is nothing to permit, and if the ban ever failed to take
           # effect the safe failure is a call that stalls on a permission prompt
           # rather than one that silently acts with the hub's credentials.
-          ARGS=(-p --tools "" --model "$cm" --output-format json
+          # BH-10531: and no MCP server and no settings source. MCP tools are
+          # not built-ins, so `--tools ""` alone keeps the box's servers, and a
+          # settings source can add hooks and permissions. `--setting-sources`
+          # takes an EMPTY value here: one argv element, never word-split.
+          ARGS=(-p --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}'
+                --setting-sources ""
+                --model "$cm" --output-format json
                 --max-budget-usd "$(_budget_for "$STAGE" "$PROJECT" "$runner")")
         elif [ -n "$TOOLS_ALLOW" ]; then
           # The allowlist (BH-4065): only these built-ins, and no MCP server.
@@ -3241,14 +3247,18 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         local SP_ACTIVE="" SP_SETTINGS="" SP_TTL="" _SP_CDIR=""; local -a SP_ARGS=() SP_ENV=()
         _SP_CDIR=$( eval "$ACCT_EXPORTS" 2>/dev/null; printf '%s' "${CLAUDE_CONFIG_DIR:-}" )
         session_profile_build "$STAGE" "$PWD" "$_SP_CDIR"
-        # Under the allowlist the profile's MCP pair is dropped: its servers
-        # are the ones the allowlist's empty set exists to keep out.
-        if [ -n "$TOOLS_ALLOW" ] && [ "${#SP_ARGS[@]}" -gt 0 ]; then
+        # Under a tool fence (allowlist or NO_TOOLS) the profile's MCP pair is
+        # dropped: its servers are the ones the fence's empty set exists to
+        # keep out. Under NO_TOOLS its --setting-sources pair is dropped too
+        # (BH-10531): the base argv already passes the empty one.
+        if [ "$TOOL_FENCED" = 1 ] && [ "${#SP_ARGS[@]}" -gt 0 ]; then
           local -a _spk=(); local _i
           for ((_i = 0; _i < ${#SP_ARGS[@]}; _i++)); do
             case "${SP_ARGS[$_i]}" in
               --strict-mcp-config) ;;
               --mcp-config) _i=$((_i + 1)) ;;
+              --setting-sources)
+                if [ "$NO_TOOLS" = 1 ]; then _i=$((_i + 1)); else _spk+=("${SP_ARGS[$_i]}"); fi ;;
               *) _spk+=("${SP_ARGS[$_i]}") ;;
             esac
           done

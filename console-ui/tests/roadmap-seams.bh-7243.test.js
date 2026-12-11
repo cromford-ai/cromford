@@ -8,11 +8,12 @@ import { h } from 'preact';
 // S2 RoadmapScreen renders the list view by default and the board view with
 //    ?view=board. The list, index and idea views (BH-7243.1) and the board
 //    (BH-7243.2) are built and render without "Not built yet"; the wave
-//    placeholder still says it
+//    screen (BH-7243.3) first renders its skeleton, not the placeholder
 // S3 the IDEAS tab is lit on /roadmap*; NAV has no new slot
 // S4 api.roadmapIdeas / api.roadmapAddIdea call the coord proxy paths
-// S5 /ideas still routes to the old screens; WaveSelectBar and WaveActions
-//    render nothing
+// S5 /ideas still routes to the old screens; WaveSelectBar with nothing
+//    selected renders a disabled FLESH OUT A WAVE button; WaveActions renders
+//    nothing
 
 globalThis.window = globalThis.window || {
   location: { pathname: '/roadmap', search: '' },
@@ -55,7 +56,7 @@ test('S1 the 4 roadmap paths route to their screens', () => {
   }
 });
 
-test('S2 RoadmapScreen picks the list or the board view; the wave placeholder says Not built yet', () => {
+test('S2 RoadmapScreen picks the list or the board view; the wave screen first renders its skeleton', () => {
   window.location.search = '';
   const listHtml = render(h(RS.RoadmapScreen, { project: 'cromford' }));
   // BH-7243.1 built the list: its first render is the ADD IDEA form, not the placeholder.
@@ -76,8 +77,8 @@ test('S2 RoadmapScreen picks the list or the board view; the wave placeholder sa
   assert.doesNotMatch(idea, /Not built yet/);
   assert.match(idea, /BACK TO cromford/);
   const wave = render(h(RS.RoadmapWaveScreen, { project: 'cromford', id: 'w1' }));
-  assert.match(wave, /Not built yet/);
-  assert.match(wave, /BH-7243\.3/);
+  assert.match(wave, /data-testid="roadmap-wave-skeleton"/);
+  assert.doesNotMatch(wave, /Not built yet/);
 });
 
 test('S3 the IDEAS tab is lit on /roadmap*, and NAV has no new slot', () => {
@@ -110,11 +111,12 @@ test('S4 api.roadmapIdeas and api.roadmapAddIdea call the coord proxy', async ()
   assert.equal(JSON.parse(seen[2].body).title, 'T');
 });
 
-test('S5 /ideas still routes to the old screens; WaveSelectBar and WaveActions render nothing', () => {
+test('S5 /ideas still routes to the old screens; WaveSelectBar with nothing selected is a disabled button; WaveActions renders nothing', () => {
   assert.equal(routeOf('/ideas').C, IdeasScreen);
   assert.equal(routeOf('/ideas/x/y').C, IdeaScreen);
   assert.equal(typeof WaveSelectBar, 'function');
   assert.equal(typeof WaveActions, 'function');
-  assert.equal(render(h(WaveSelectBar, { project: 'cromford', selected: [] })), '');
+  const bar = render(h(WaveSelectBar, { project: 'cromford', selected: [] }));
+  assert.match(bar, /<button[^>]*\bdisabled\b[^>]*>FLESH OUT A WAVE<\/button>/);
   assert.equal(render(h(WaveActions, { project: 'cromford', wave: { id: 'w1' } })), '');
 });

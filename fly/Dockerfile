@@ -180,13 +180,25 @@ ARG WARM_BUST=""
 COPY warm-bake.sh /opt/fly-boot/warm-bake.sh
 RUN chmod +x /opt/fly-boot/warm-bake.sh
 COPY warm-env/ /opt/warm-env/
+# BH-10531 item 4: the token never goes in the clone URL or a trace line.
+# `set +x` comes before the token read; the clone sends it as a per-command
+# http extraheader (written nowhere on disk), and the origin URL stays bare.
+# warm-bake.sh runs the project's own code, so it gets the NEXT RUN, which
+# mounts no secret. The pnpm move stays in that RUN, the same RUN as the
+# install (see "ONE HOME FOR THE PNPM STORE" above).
 RUN --mount=type=secret,id=gh_token set -eux; \
     echo "warm bake: ${WARM_REPO_SLUG:-disabled} bust=${WARM_BUST:-none}"; \
     mkdir -p /opt/warm; \
     if [ -n "$WARM_REPO_SLUG" ]; then \
+      set +x; \
       TOKEN="$(cat /run/secrets/gh_token)"; \
-      set +x; git clone --depth 50 "https://x-access-token:${TOKEN}@github.com/${WARM_REPO_SLUG}.git" /opt/warm/repo; set -x; \
-      git -C /opt/warm/repo remote set-url origin "https://github.com/${WARM_REPO_SLUG}.git"; \
+      AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"; \
+      git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH}" \
+        clone --depth 50 "https://github.com/${WARM_REPO_SLUG}.git" /opt/warm/repo; \
+      unset TOKEN AUTH; set -x; \
+    fi
+RUN set -eux; \
+    if [ -n "$WARM_REPO_SLUG" ]; then \
       bash /opt/fly-boot/warm-bake.sh /opt/warm/repo; \
       if [ -d /root/.local/share/pnpm ]; then \
         mv /root/.local/share/pnpm /opt/warm/pnpm-home; \

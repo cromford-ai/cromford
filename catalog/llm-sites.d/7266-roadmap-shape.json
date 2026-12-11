@@ -1,0 +1,20 @@
+[
+    {
+        "id": "roadmap-shape",
+        "script": "bin/roadmap-shape.sh",
+        "marker": "\"$AGENT_CALL\" roadmap-shape",
+        "kind": "agent-call",
+        "lane": "roadmap-shape",
+        "stage": "roadmap-shape",
+        "project": "per-project",
+        "runners": [
+            "ladder"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "roadmap_waves UNIQUE ux_roadmap_waves_fp (project, input_fp): the claim (POST /api/roadmap/waves/claim) is a CAS requested -> shaping before the call, and the lane reads GET /api/roadmap/waves?input_fp=<ideas fp>:<spec fp> BEFORE lane_model and the call; a stored draft or empty answer of the same ideas over the same spec is copied with 0 calls. agent-call rc 74..79 releases the claim and bills nothing. AGENT_CALL_FP is roadmap-wave:<wave id>:<spec fp 12>, COST_RUN_ID roadmap-shape:<wave id> (BH-7266)",
+        "deterministic_candidate": null,
+        "note": "BH-7266 (BH-7243.3): a hub lane, one no-tools call per requested roadmap wave, model from the plan role's route (lane_model ROADMAP_SHAPE_MODEL plan <project>). Spend counts against the roadmap-shape lane caps. Every input rides inside an UNTRUSTED INPUT fence after prompts/roadmap-wave.md. No route: the wave is released, no call."
+    }
+]

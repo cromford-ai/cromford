@@ -166,9 +166,21 @@ def inapp(doc):
         names.append(c.get("authorName"))
         out.append([str(c.get("id", "")), [low(n) for n in names],
                     [c.get("body"), c.get("content"), c.get("text")]])
-    return {"kind": "inapp", "title": t.get("title"), "description": t.get("description"),
-            "body": t.get("body"), "status": t.get("status"), "priority": t.get("priority"),
-            "attachments": attachment_ids(t.get("attachments")), "comments": out}
+    sig = {"kind": "inapp", "title": t.get("title"), "description": t.get("description"),
+           "body": t.get("body"), "status": t.get("status"), "priority": t.get("priority"),
+           "attachments": attachment_ids(t.get("attachments")), "comments": out}
+    # BH-10112: the board's videoCheck and each video's reason. Absent, null
+    # or "none" adds no key, so every digest without video data is unchanged.
+    vck = low(t.get("videoCheck"))
+    if vck and vck != "none":
+        reasons = []
+        for v in t.get("videos") or []:
+            if isinstance(v, dict):
+                r = v.get("statusReason") or v.get("reason") or v.get("error")
+                if r:
+                    reasons.append(str(r))
+        sig["video"] = {"check": vck, "reasons": reasons}
+    return sig
 
 
 def gh(doc):

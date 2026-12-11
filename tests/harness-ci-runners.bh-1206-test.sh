@@ -127,8 +127,8 @@ $STRAY"; fi
 
 # setup-node keeps working on a self-hosted runner and the ticket says it stays.
 case "$(cat "$WF")" in
-  *"actions/setup-node@v4"*) ok ;;
-  *) bad "A: actions/setup-node@v4 disappeared — it works on self-hosted and was meant to stay" ;;
+  *"actions/setup-node@"*) ok ;;
+  *) bad "A: actions/setup-node disappeared — it works on self-hosted and was meant to stay" ;;
 esac
 
 # ── B. the presence helper, RUN ─────────────────────────────────────────────
@@ -293,7 +293,7 @@ else bad "C: only $APT apt-get install line(s) found — the guard check graded 
 for J in tests-shard; do
   B=$(job_block "$J")
   case "$B" in
-    *"actions/setup-node@v4"*) ok ;;
+    *"actions/setup-node@"*) ok ;;
     *) bad "C: '$J' must pin node with actions/setup-node — the image ships 20 and a suite needs >= 22.6" ;;
   esac
   V=$(printf '%s\n' "$B" | sed -n "s|^ *node-version: '\\([0-9][0-9]*\\)'|\\1|p" | head -1)

@@ -78,6 +78,9 @@ mkdir -p "$H/bin/lib/jobs" "$H/state" "$H/logs" "$H/locks" "$H/flags" "$H/env" "
 for s in triage-gate.sh fleet-conf.sh triage-signal.py triage-state.py; do cp "$DIR/bin/$s" "$H/bin/$s"; done
 cp "$DIR"/bin/lib/*.sh "$H/bin/lib/"
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
+# BH-11619: _ts_fetch_refs reads a ref through bin/lib/tracker/github-issues.sh.
+scratch_install_closure bin/lib/tracker/github-issues.sh "$H" >/dev/null \
+  || bad "the tracker adapter closure could not be installed"
 cp "$DIR/catalog/lanes.json" "$H/catalog/lanes.json"
 chmod +x "$H/bin/"*.sh
 : > "$H/env/global.env"

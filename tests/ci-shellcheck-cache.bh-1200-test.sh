@@ -79,7 +79,7 @@ $STRAY"; fi
   # self-hosted runner the homes are wiped between jobs (docs/CI-RUNNERS.md), so
   # persistence is actions/cache, not a directory on the machine.
   case "$CODE" in
-    *"actions/cache@v"*) ok ;;
+    *"actions/cache@"*) ok ;;   # a full commit SHA with a # vX.Y.Z comment since BH-10531 item 13
     *) bad "A: no actions/cache step — every run would start with an empty cache and lint all 367 files" ;;
   esac
 

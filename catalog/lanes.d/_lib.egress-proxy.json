@@ -1,0 +1,54 @@
+{
+  "libs": [
+    {
+      "id": "egress-proxy",
+      "file": "bin/egress-proxy.py",
+      "note": "BH-10531.4 (item 5 of the BH-10531 outside audit). The caps of the egress allowlist proxy `serve` (bin/egress-proxy.py, BH-4492). bin/lib/egress.sh runs `lib_env_apply egress-proxy` inside the subshell that execs the proxy, so the 4 values reach the proxy process only and never the stage env. The proxy reads each as a positive int; any other value falls back to the default here and logs one `WARN knob-invalid <name>` line in the build's egress.log. Note: docs/notes/2026-11-28-BH-10531.4-egress-proxy-caps.md.",
+      "knobs": [
+        {
+          "env": "EGRESS_PROXY_BODY_MAX",
+          "type": "int",
+          "default": 1048576,
+          "min": 1,
+          "max": 1073741824,
+          "unit": "bytes",
+          "zero_means": null,
+          "required": false,
+          "note": "Plain-HTTP request body bytes the proxy reads and forwards. A chunked body counts its decoded bytes. Over it the client gets 413 and nothing goes upstream. A CONNECT tunnel (https) is not counted. Fallback BODY_MAX_DEFAULT in bin/egress-proxy.py."
+        },
+        {
+          "env": "EGRESS_PROXY_MAX_CONNECTIONS",
+          "type": "int",
+          "default": 64,
+          "min": 1,
+          "max": 4096,
+          "zero_means": null,
+          "required": false,
+          "note": "Client connections one proxy serves at once (one proxy per stage call). Over it a new connection gets 503 and is closed. Fallback MAX_CONNECTIONS_DEFAULT in bin/egress-proxy.py."
+        },
+        {
+          "env": "EGRESS_PROXY_READ_TIMEOUT_S",
+          "type": "int",
+          "default": 15,
+          "min": 1,
+          "max": 600,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "note": "Deadline for one request head, one body or one chunk line from the client. Past it the client gets 408. Fallback READ_TIMEOUT_S_DEFAULT in bin/egress-proxy.py."
+        },
+        {
+          "env": "EGRESS_PROXY_STREAM_IDLE_S",
+          "type": "int",
+          "default": 120,
+          "min": 1,
+          "max": 7200,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "note": "A CONNECT tunnel or a plain-HTTP response stream with no byte in either direction for this long is closed. Fallback STREAM_IDLE_S_DEFAULT in bin/egress-proxy.py."
+        }
+      ]
+    }
+  ]
+}

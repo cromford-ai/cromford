@@ -1,0 +1,13 @@
+{
+  "env": "ONEOFF_EXPIRE_ENABLED",
+  "read_in": "bin/lib/oneoff-expire.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "settable": true,
+  "note": "BH-10666. 1 = step 1b of bin/hotspot-split-ticket.sh (bin/lib/oneoff-expire.sh) opens at most 1 PR a week that deletes each expired bin/oneoff/ script and its suite; with 0 expired scripts it makes no GitHub call. 0 = the step logs 'oneoff-expire: off' and does nothing. Any other value is one log line and the step does not run. Read as ${ONEOFF_EXPIRE_ENABLED:-1}."
+}

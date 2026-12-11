@@ -111,6 +111,9 @@ command -v ep_reap >/dev/null 2>&1 || . "$HARNESS/bin/lib/exec-procs.sh" 2>/dev/
 rm -f "$BUILD/oom-procs.txt"
 # >>> execute prompt (tests/run-build-test-home.bh-580-test.sh drives this block)
 # BH-7970: the prompt text lives in prompts/stages/execute.md.
+# BH-10112: the client's video points the plan maps to a task, with stills and
+# transcript lines. Empty with no $BUILD/video-context.json (same bytes).
+SP_EXEC_VIDEO=$({ command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null; } && vpp_render execute "$BUILD/video-context.json" "$BUILD/plan.md")
 sp_render execute SP_PROMPT_EXECUTE || {
   echo "$(STAMP) [$PROJECT/$KEY] BUILD_REFUSED prompt template missing (execute): no prompts/stages/execute.md on $(hostname) — no execute session spent" >> "$BUILD/pipeline.log"
   RESULT "BUILD_REFUSED prompt template missing (execute)"

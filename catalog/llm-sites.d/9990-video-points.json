@@ -1,0 +1,20 @@
+[
+    {
+        "id": "video-points",
+        "script": "bin/lib/video-context.sh",
+        "marker": "AGENT_CALL_NO_TOOLS=1 \"$r/bin/agent-call.sh\" video-points \"$p\"",
+        "kind": "agent-call",
+        "lane": "fly-pool",
+        "stage": "video-points",
+        "project": "$p",
+        "runners": [
+            "ladder"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "the video cache state/video-cache/<sha256(video key)>: a cached context.json or points.json makes no call, and a step whose psteps/out-<i>.json exists is not called again, so one video is paid for once on a box",
+        "deterministic_candidate": null,
+        "note": "BH-10112: bin/lib/rb/plan.sh calls rbv_prepare (bin/lib/rb/video.sh), which runs bin/ticket-video-context.sh before the plan stage. _vc_points makes one no-tools call per transcript step of at most video.points_step_chars characters on model route video.points, timeout video.points_timeout_s. video.cost_alert_usd raises an alert only, never a stop."
+    }
+]

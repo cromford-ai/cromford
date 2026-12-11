@@ -1,0 +1,604 @@
+# shellcheck shell=bash
+# bin/lib/video-context.sh — a ticket's video context (BH-10112). Sourced only.
+# docs/VIDEO-CONTEXT.md has the format, the knobs and the alerts.
+#
+# One format, one writer. vc_normalize turns a board's ticket answer into the
+# block below; vc_fallback makes the same block on this box when the board has
+# no video fields and the ticket links a Loom, a YouTube video or an upload.
+#
+#   {source: "board"|"fallback"|"none", videoCheck, listConfirmed, note,
+#    videos: [{n, id, status, statusReason, transcript, lines: [{atSec, text}],
+#              frames: [{file, url, atSec}], points: [{id, boardId, atSec, text, kind}],
+#              listVersion, confirmed, corrections: []}]}
+#
+# Point ids are always V<n>-P<k> (video n, point k), so a plan maps one id to
+# one point however the board numbers its own points (boardId keeps that).
+# The root is ${HARNESS:-${H:-}} and nothing else (D43): an empty root refuses.
+
+# vc_knob <name> [project] — one knob: env VIDEO_<NAME> (the project env file is
+# sourced by every caller), then settings row video.<name>.<project>, then
+# video.<name>, then the code fallback below. Each fallback equals its seed row
+# in worker/jobs/schema.d/202612110736-bh-10112-video-knobs.sql.
+vc_knob() {
+  local name="${1:-}" p="${2:-}" envn v k rc def
+  case "$name" in
+    scene_threshold)          def=0.30 ;;  # settings row video.scene_threshold
+    min_gap_s)                def=2 ;;     # settings row video.min_gap_s
+    time_floor_s)             def=30 ;;    # settings row video.time_floor_s
+    step_s)                   def=600 ;;   # settings row video.step_s
+    points_step_chars)        def=40000 ;; # settings row video.points_step_chars
+    download_timeout_s)       def=900 ;;   # settings row video.download_timeout_s
+    transcript_timeout_s)     def=900 ;;   # settings row video.transcript_timeout_s
+    points_timeout_s)         def=600 ;;   # settings row video.points_timeout_s
+    context_window_s)         def=15 ;;    # settings row video.context_window_s
+    cache_retention_days)     def=30 ;;    # settings row video.cache_retention_days
+    board_timeout_s)          def=30 ;;    # settings row video.board_timeout_s
+    cost_alert_usd)           def=5 ;;     # settings row video.cost_alert_usd
+    needs_confirmation_blocks) def=0 ;;    # settings row video.needs_confirmation_blocks.<project> (no seed row: none reads 0)
+    *) return 1 ;;
+  esac
+  envn="VIDEO_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
+  v="${!envn:-}"
+  if [ -z "$v" ] && command -v setting_get >/dev/null 2>&1; then
+    for k in ${p:+"video.$name.$p"} "video.$name"; do
+      [ "${#k}" -le 64 ] || continue
+      rc=0; v=$(setting_get "$k" 2>/dev/null) || rc=$?
+      [ "$rc" = 0 ] && [ -n "$v" ] && break
+      v=""
+      [ "$rc" = 2 ] || break
+    done
+  fi
+  [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] || v="$def"
+  printf '%s' "$v"
+}
+
+# vc_empty [note] — the block for a ticket with no video data.
+vc_empty() {
+  jq -nc --arg n "${1:-no video data from this board}" \
+    '{source:"none", videoCheck:"none", listConfirmed:false, note:$n, videos:[]}'
+}
+
+# vc_normalize <answer-file> [base] — the board answer as the block, on stdout.
+# Any answer that is not a JSON object with videoCheck or videos is the empty
+# block. A pathname frame is resolved against <base>. Always rc 0.
+vc_normalize() {
+  local f="${1:-}" base="${2:-}" out
+  out=$(jq -c --arg base "$base" '
+    def kind: (tostring | ascii_downcase) as $k
+      | if ($k | IN("look","behavior","data","copy","other")) then $k else "other" end;
+    def num: if type == "number" then . elif type == "string" then (tonumber? // 0) else 0 end;
+    def lines: if type == "array" then
+        [ .[] | if type == "object" then {atSec: ((.atSec // .start // 0) | num), text: ((.text // .transcript // "") | tostring)}
+                else {atSec: 0, text: tostring} end ]
+      elif type == "string" and . != "" then [{atSec: 0, text: .}]
+      else [] end;
+    def absurl: if . == null or . == "" then null
+      elif test("^https?://") then .
+      elif startswith("/") and $base != "" then $base + .
+      else . end;
+    if type != "object" then null else
+    (.ticket // .) as $t
+    | if (($t | type) != "object") or (($t.videoCheck // null) == null and (($t.videos // null) | type) != "array") then null
+      else
+        ($t.videos // [] | if type == "array" then . else [] end) as $v
+        | {source: "board",
+           videoCheck: (($t.videoCheck // "none") | tostring | ascii_downcase),
+           videos: [ $v | to_entries[] | (.key + 1) as $n | .value | select(type == "object") | {
+             n: $n,
+             id: ((.id // ("video-" + ($n | tostring))) | tostring),
+             status: ((.status // "ready") | tostring | ascii_downcase),
+             statusReason: ((.statusReason // .reason // .error // "") | tostring),
+             lines: ((.transcript // []) | lines),
+             frames: [ (.frames // [])[]? | select(type == "object")
+                       | {file: null, url: ((.url // .pathname) | absurl), atSec: ((.atSec // 0) | num)} ],
+             points: [ (.points // []) | to_entries[] | (.key + 1) as $k | .value | select(type == "object") | {
+                       id: ("V\($n)-P\($k)"), boardId: ((.id // $k) | tostring),
+                       atSec: ((.atSec // 0) | num), text: ((.text // "") | tostring), kind: ((.kind // "other") | kind)} ],
+             listVersion: (.listVersion // null),
+             confirmed: (.confirmed == true),
+             corrections: ((.corrections // []) | if type == "array" then . else [] end)
+           } | .transcript = ([.lines[].text] | join(" ")) ] }
+        | .listConfirmed = ((.videos | length) > 0 and all(.videos[]; .confirmed))
+        | .note = (if (.videos | length) == 0 then "videoCheck=\(.videoCheck), no videos in the answer" else "" end)
+      end
+    end' "$f" 2>/dev/null) || out=""
+  if [ -z "$out" ] || [ "$out" = null ]; then vc_empty; else printf '%s\n' "$out"; fi
+}
+
+# vc_fetch_stills <block-file> <build> [token] — download each frame url to
+# <build>/video/<n>/still-<atSec>.jpg and set .file. A frame that fails keeps
+# its url and file:null; that is not an error. Rewrites the block file.
+vc_fetch_stills() {
+  local bf="${1:-}" build="${2:-}" tok="${3:-}" rows n idx url at dst out tmp tmo
+  [ -s "$bf" ] && [ -n "$build" ] || return 0
+  tmo=$(vc_knob board_timeout_s); tmo="${tmo%%.*}"
+  rows=$(jq -r '.videos[] | .n as $n | .frames | to_entries[] | [$n, .key, (.value.url // ""), .value.atSec] | @tsv' "$bf" 2>/dev/null) || return 0
+  tmp="$bf.stills.$$"; cp "$bf" "$tmp" || return 0
+  while IFS=$'\t' read -r n idx url at; do
+    [ -n "$n" ] && [ -n "$url" ] || continue
+    case "$url" in http://*|https://*) ;; *) continue ;; esac
+    mkdir -p "$build/video/$n" || continue
+    dst="$build/video/$n/still-$at.jpg"
+    # The token rides in a curl config on stdin, never in argv.
+    if { printf 'header = "User-Agent: curl/8"\n'; [ -n "$tok" ] && printf 'header = "Authorization: Bearer %s"\n' "$tok"; } \
+         | curl -sS -f -m "$tmo" -K - -o "$dst.part" -- "$url" 2>/dev/null \
+       && [ -s "$dst.part" ] && mv -f "$dst.part" "$dst"; then
+      out=$(jq -c --argjson n "$n" --argjson i "$idx" --arg f "$dst" \
+        '(.videos[] | select(.n == $n) | .frames[$i].file) = $f' "$tmp") && printf '%s\n' "$out" > "$tmp"
+    else
+      rm -f "$dst.part"
+    fi
+  done <<<"$rows"
+  mv -f "$tmp" "$bf"
+}
+
+# ---- the fallback (BH-10112 T3, T10) ----------------------------------------
+# The context made on this box when the board gives no video fields. Each step
+# writes its own file in state/video-cache/<sha256 of the source key>/ (temp +
+# rename), so a rerun resumes at the step that failed and a finished video is
+# a cache hit: 0 downloads, 0 transcript calls, 0 model calls.
+
+_vc_root() { printf '%s' "${HARNESS:-${H:-}}"; }
+_vc_lib() { printf '%s' "${BASH_SOURCE[0]%/*}"; }
+_vc_sha() { printf '%s' "$1" | sha256sum | cut -c1-64; }
+_vc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# vc_log <line> — one line in logs/video-context.log. The line starts with its
+# verb (download, transcript, stills, points, cache-hit, problem, video-cache:)
+# so a reader counts a verb with ^<verb>; the time is the last field.
+vc_log() {
+  local r; r=$(_vc_root); [ -n "$r" ] || return 0
+  mkdir -p "$r/logs" 2>/dev/null
+  printf '%s at %s\n' "$*" "$(_vc_now)" >> "$r/logs/video-context.log" 2>/dev/null
+  return 0
+}
+
+# _vc_alert_id <project> <key> <reason> — video.<project>.<sha12>.<reason>.
+_vc_alert_id() {
+  printf 'video.%s.%s.%s' "$1" "$(_vc_sha "$2" | cut -c1-12)" "$(printf '%s' "$3" | tr -c 'A-Za-z0-9_.-' '-')"
+}
+
+# vc_alert <project> <ticket> <key> <reason> [detail] — one warn alert per video
+# and reason. The --id holds the condition open, so a repeat is not sent again.
+vc_alert() {
+  local p="$1" t="$2" k="$3" reason="$4" detail="${5:-}" r
+  r=$(_vc_root)
+  vc_log "problem $k $reason${detail:+: $detail}"
+  [ -x "$r/bin/lane-alert.sh" ] || return 0
+  "$r/bin/lane-alert.sh" --severity warn --id "$(_vc_alert_id "$p" "$k" "$reason")" video \
+    "$p $t: $reason for $k${detail:+ ($detail)}" >/dev/null 2>&1 || true
+}
+
+# vc_alert_resolve <project> <ticket> <key> — close every video alert of this
+# source that is open (a later success). An id with no state file is skipped.
+vc_alert_resolve() {
+  local p="$1" t="$2" k="$3" r reason id
+  r=$(_vc_root)
+  [ -x "$r/bin/lane-alert.sh" ] || return 0
+  for reason in download tool-missing:ffmpeg tool-missing:yt-dlp transcript transcript-deepgram stills points no-model prompt-missing; do
+    id=$(_vc_alert_id "$p" "$k" "$reason")
+    [ -f "$r/state/alerts/$id.json" ] || continue
+    "$r/bin/lane-alert.sh" --resolve --id "$id" video "$p $t: $reason for $k works again" >/dev/null 2>&1 || true
+  done
+}
+
+# vc_scan_links <answer-file> — one `key<TAB>kind<TAB>url` line per video the
+# ticket links or attaches, first seen first, no key twice. Read: the title,
+# the body, the description, every comment body and every attachment (ticket
+# and comment). Skipped: fenced code blocks, and comments by a bot (our own
+# comments quote links). Keys: loom:<id>, youtube:<id>, upload:<attachment id>,
+# ghasset:<uuid>; never a signed URL.
+vc_scan_links() {
+  python3 -I - "${1:-}" <<'PY'
+import json, re, sys, hashlib
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    sys.exit(0)
+if not isinstance(doc, dict):
+    sys.exit(0)
+t = doc.get("ticket") if isinstance(doc.get("ticket"), dict) else doc
+comments = None
+for c in (doc.get("comments"), t.get("comments"), (doc.get("data") or {}).get("comments") if isinstance(doc.get("data"), dict) else None):
+    if isinstance(c, list):
+        comments = c
+        break
+comments = comments or []
+B = r"(?:^|(?<=[^A-Za-z0-9.\-]))"
+PATS = [
+    ("loom", re.compile(B + r"(?:https?://)?(?:www\.)?loom\.com/(?:share|embed)/([A-Za-z0-9]{3,})")),
+    ("youtube", re.compile(B + r"(?:https?://)?(?:www\.|m\.)?youtube\.com/watch\?(?:[^\s#]*&)?v=([A-Za-z0-9_-]{6,})")),
+    ("youtube", re.compile(B + r"(?:https?://)?(?:www\.|m\.)?youtube\.com/shorts/([A-Za-z0-9_-]{6,})")),
+    ("youtube", re.compile(B + r"(?:https?://)?youtu\.be/([A-Za-z0-9_-]{6,})")),
+    ("ghasset", re.compile(B + r"(?:https?://)?github\.com/user-attachments/assets/([0-9a-fA-F-]{36})")),
+]
+URLS = {"loom": "https://www.loom.com/share/%s", "youtube": "https://www.youtube.com/watch?v=%s",
+        "ghasset": "https://github.com/user-attachments/assets/%s"}
+VEXT = re.compile(r"\.(mp4|mov|webm|mkv)$", re.I)
+seen = set()
+def emit(key, kind, url):
+    if key in seen:
+        return
+    seen.add(key)
+    print("%s\t%s\t%s" % (key, kind, url))
+def unfence(s):
+    out, fence = [], False
+    for ln in s.splitlines():
+        if re.match(r"^\s*(```|~~~)", ln):
+            fence = not fence
+            continue
+        if not fence:
+            out.append(ln)
+    return "\n".join(out)
+def scan_text(s):
+    if not isinstance(s, str) or not s:
+        return
+    s = unfence(s)
+    hits = []
+    for kind, rx in PATS:
+        for m in rx.finditer(s):
+            hits.append((m.start(), kind, m.group(1)))
+    for _, kind, vid in sorted(hits):
+        emit("%s:%s" % (kind, vid), kind, URLS[kind] % vid)
+def scan_att(atts):
+    if not isinstance(atts, list):
+        return
+    for a in atts:
+        if not isinstance(a, dict):
+            continue
+        typ = str(a.get("type") or a.get("mimeType") or a.get("contentType") or "").lower()
+        name = str(a.get("name") or a.get("fileName") or a.get("filename") or "")
+        url = a.get("url") or a.get("pathname") or ""
+        if not (typ.startswith("video/") or VEXT.search(name)) or not url:
+            continue
+        aid = a.get("id") or hashlib.sha256(str(url).split("?")[0].encode()).hexdigest()[:16]
+        emit("upload:%s" % aid, "upload", url)
+def is_bot(c):
+    for u in (c.get("user"), c.get("author")):
+        if isinstance(u, dict):
+            if str(u.get("type") or "").lower() == "bot" or str(u.get("login") or "").endswith("[bot]"):
+                return True
+    return False
+for f in ("title", "body", "description"):
+    scan_text(t.get(f))
+scan_att(t.get("attachments"))
+if t is not doc:
+    scan_att(doc.get("attachments"))
+for c in comments:
+    if not isinstance(c, dict) or is_bot(c):
+        continue
+    scan_text(c.get("body"))
+    scan_att(c.get("attachments"))
+PY
+}
+
+# vc_prune — remove cache dirs older than video.cache_retention_days; one line.
+vc_prune() {
+  local r days n=0 d
+  r=$(_vc_root); [ -n "$r" ] || return 0
+  days=$(vc_knob cache_retention_days)
+  days="${days%%.*}"
+  if [ -d "$r/state/video-cache" ]; then
+    while IFS= read -r d; do
+      [ -n "$d" ] || continue
+      rm -rf -- "$d" && n=$((n+1))
+    done < <(find "$r/state/video-cache" -mindepth 1 -maxdepth 1 -type d -mtime +"$days" 2>/dev/null)
+  fi
+  vc_log "video-cache: pruned $n dirs older than $days days"
+}
+
+# _vc_put <file> — stdin to <file> through a temp file and a rename.
+_vc_put() { cat > "$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"; }
+
+# _vc_duration <ffmpeg> <media> — the duration in seconds, from ffmpeg's header.
+_vc_duration() {
+  "$1" -nostdin -hide_banner -i "$2" 2>&1 | sed -n 's/.*Duration: \([0-9]*\):\([0-9]*\):\([0-9.]*\).*/\1 \2 \3/p' \
+    | head -n 1 | awk '{printf "%.2f", $1*3600 + $2*60 + $3}'
+}
+
+# _vc_download <kind> <url> <out> <timeout>
+_vc_download() {
+  local kind="$1" url="$2" out="$3" tmo="$4" tok="" rc
+  case "$kind" in
+    loom|youtube)
+      # shellcheck source=vendor/ytdlp.sh
+      . "$(_vc_lib)/vendor/ytdlp.sh" || return 1
+      ytdlp_fetch "$url" "$out" "$tmo"; rc=$?
+      [ "$rc" = 3 ] && return 3
+      return "$rc" ;;
+    ghasset)
+      command -v gh >/dev/null 2>&1 && tok=$(gh auth token 2>/dev/null)
+      [ -n "$tok" ] || return 1
+      printf 'header = "Authorization: token %s"\n' "$tok" \
+        | curl -sS -f -L -m "$tmo" -K - -o "$out.part" -- "$url" 2>/dev/null && mv -f "$out.part" "$out" ;;
+    upload)
+      case "$url" in /*) url="${VC_BOARD_BASE:-}$url" ;; esac
+      case "$url" in https://*|http://*) ;; *) return 1 ;; esac
+      if [ -n "${VC_BOARD_TOKEN:-}" ]; then
+        printf 'header = "Authorization: Bearer %s"\n' "$VC_BOARD_TOKEN" \
+          | curl -sS -f -L -m "$tmo" -K - -o "$out.part" -- "$url" 2>/dev/null && mv -f "$out.part" "$out"
+      else
+        curl -sS -f -L -m "$tmo" -o "$out.part" -- "$url" 2>/dev/null && mv -f "$out.part" "$out"
+      fi ;;
+    *) return 1 ;;
+  esac
+}
+
+# _vc_transcribe_step <wav> <offset> <timeout> — `atSec<TAB>text` lines with the
+# offset added. Deepgram when DEEPGRAM_API_KEY is set (VC_DG_FAILED=1 after one
+# failure in this video, so a failed vendor is not asked again per step), else
+# bin/transcribe.sh --segments. rc 1 when every path failed; sets VC_DG_ALERT=1
+# on a Deepgram failure.
+_vc_transcribe_step() {
+  local wav="$1" off="$2" tmo="$3" r out rc=1
+  r=$(_vc_root)
+  if [ -n "${DEEPGRAM_API_KEY:-}" ] && [ "${VC_DG_FAILED:-0}" = 0 ]; then
+    # shellcheck source=vendor/deepgram.sh
+    if . "$(_vc_lib)/vendor/deepgram.sh" && out=$(deepgram_transcribe DEEPGRAM_API_KEY "$wav" "$tmo" 2>/dev/null); then
+      rc=0
+    else
+      VC_DG_FAILED=1; VC_DG_ALERT=1
+    fi
+  fi
+  if [ "$rc" != 0 ] && [ -x "$r/bin/transcribe.sh" ]; then
+    out=$(timeout "$tmo" "$r/bin/transcribe.sh" --segments "$wav" 2>/dev/null) && rc=0
+  fi
+  [ "$rc" = 0 ] || return 1
+  awk -F'\t' -v o="$off" 'NF >= 2 && $2 != "" { printf "%s\t%s\n", $1 + o, $2 }' <<<"$out"
+}
+
+# _vc_stills <ffmpeg> <media> <duration> <dir> — the still times, one per
+# line: 0, each scene cut at least video.min_gap_s after the last kept still,
+# and one still per video.time_floor_s gap with no cut. Writes
+# <dir>/still-<t>.jpg for each and prints `t<TAB>file` lines. rc 1 on a failure.
+_vc_stills() {
+  local ff="$1" media="$2" dur="$3" dir="$4" thr gap floor cuts times t f
+  thr=$(vc_knob scene_threshold "$VC_PROJECT"); gap=$(vc_knob min_gap_s "$VC_PROJECT"); floor=$(vc_knob time_floor_s "$VC_PROJECT")
+  cuts=$("$ff" -nostdin -hide_banner -nostats -i "$media" -an -vf "select='gt(scene,$thr)',showinfo" -f null - 2>&1 \
+         | grep -o 'pts_time:[0-9.]*' | cut -d: -f2) || cuts=""
+  times=$(printf '%s\n' "$cuts" | awk -v gap="$gap" -v floor="$floor" -v dur="$dur" '
+    BEGIN { n = 0; t[n++] = 0 }
+    $1 != "" { c = $1 + 0; if (c - t[n-1] >= gap && c < dur) t[n++] = c }
+    END {
+      last = 0
+      for (i = 0; i < n; i++) {
+        while (floor > 0 && t[i] - last > floor) { last += floor; printf "%.1f\n", last }
+        printf "%.1f\n", t[i]; last = t[i]
+      }
+      while (floor > 0 && dur - last > floor) { last += floor; printf "%.1f\n", last }
+    }')
+  mkdir -p "$dir" || return 1
+  # -nostdin on every ffmpeg here: without it ffmpeg reads this loop's stdin
+  # and eats the rest of the times (the second still became "still-.0.jpg").
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    f="$dir/still-$t.jpg"
+    if [ ! -s "$f" ]; then
+      "$ff" -nostdin -hide_banner -loglevel error -ss "$t" -i "$media" -frames:v 1 -q:v 3 -y "$f.tmp.jpg" 2>/dev/null \
+        && [ -s "$f.tmp.jpg" ] && mv -f "$f.tmp.jpg" "$f" || { rm -f "$f.tmp.jpg"; return 1; }
+    fi
+    printf '%s\t%s\n' "$t" "$f"
+  done <<<"$times"
+}
+
+# _vc_points_prompt <key> <step> <of> <lines-file> — the prompt of one call.
+_vc_points_prompt() {
+  local key="$1" step="$2" of="$3" lf="$4" r
+  r=$(_vc_root)
+  # shellcheck source=untrusted-input.sh
+  . "$(_vc_lib)/untrusted-input.sh" 2>/dev/null || return 1
+  cat "$r/prompts/video-points.md" || return 1
+  printf '\n\n%s\n\n' "$(ui_notice)"
+  printf 'Video: %s. Transcript step %s of %s. Each line is `[<seconds>s] <words>`.\n\n' "$key" "$step" "$of"
+  awk -F'\t' '{ printf "[%ss] %s\n", $1, $2 }' "$lf" | ui_wrap ticket-thread
+}
+
+# _vc_points <project> <key> <cache> — one model call per transcript step of at
+# most video.points_step_chars characters; writes <cache>/points.json (the
+# merged list, in order). rc 0 done, 1 a failed call, 3 no model, 4 no prompt.
+_vc_points() {
+  local p="$1" key="$2" c="$3" r model tmo maxc steps i of rc pf before after cost lim
+  r=$(_vc_root)
+  [ -s "$c/points.json" ] && return 0
+  [ -r "$r/prompts/video-points.md" ] || return 4
+  # shellcheck source=lane-model.sh
+  . "$(_vc_lib)/lane-model.sh" 2>/dev/null || return 3
+  model=$(lane_model VIDEO_POINTS_MODEL video.points "$p" 2>/dev/null) && [ -n "$model" ] || return 3
+  tmo=$(vc_knob points_timeout_s "$p"); tmo="${tmo%%.*}"
+  maxc=$(vc_knob points_step_chars "$p"); maxc="${maxc%%.*}"
+  mkdir -p "$c/psteps" || return 1
+  rm -f "$c/psteps/in-"*
+  # Pack whole transcript lines into steps of at most maxc characters of text;
+  # a line longer than a step goes alone. No line is cut or dropped.
+  jq -r '.[] | [.atSec, .text] | @tsv' "$c/transcript.json" | awk -F'\t' -v max="$maxc" -v d="$c/psteps" '
+    BEGIN { s = 1; n = 0 }
+    { l = length($2) + 1; if (n > 0 && n + l > max) { s++; n = 0 } ; n += l; print > (d "/in-" s) }
+    END { if (NR == 0) print "0\t(no speech in this video)" > (d "/in-1") }'
+  steps=$(find "$c/psteps" -maxdepth 1 -name 'in-*' | wc -l)
+  of="$steps"
+  [ -f "$r/logs/cost.csv" ] && before=$(wc -l < "$r/logs/cost.csv") || before=0
+  for i in $(seq 1 "$steps"); do
+    [ -s "$c/psteps/out-$i.json" ] && continue
+    pf="$c/psteps/prompt-$i.txt"
+    _vc_points_prompt "$key" "$i" "$of" "$c/psteps/in-$i" > "$pf" || return 4
+    vc_log "points $key step $i of $of"
+    rc=0
+    # No tools: the call reads only the prompt, and the transcript in it is
+    # client text (untrusted), so the session must not be able to act.
+    AGENT_CALL_LANE=fly-pool AGENT_CALL_NO_TOOLS=1 "$r/bin/agent-call.sh" video-points "$p" "$model" "$tmo" "$c/psteps/raw-$i.txt" "@$pf" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 0 ] || return 1
+    python3 -I - "$c/psteps/raw-$i.txt" <<'PY' | _vc_put "$c/psteps/out-$i.json" || return 1
+import json, sys
+s = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+a, b = s.find("["), s.rfind("]")
+if a < 0 or b < a:
+    sys.exit(1)
+pts = json.loads(s[a:b + 1])
+if not isinstance(pts, list):
+    sys.exit(1)
+kinds = {"look", "behavior", "data", "copy", "other"}
+out = []
+for x in pts:
+    if not isinstance(x, dict) or not str(x.get("text") or "").strip():
+        continue
+    try:
+        at = float(x.get("atSec") or 0)
+    except (TypeError, ValueError):
+        at = 0.0
+    k = str(x.get("kind") or "other").lower()
+    out.append({"atSec": at, "text": str(x["text"]).strip(), "kind": k if k in kinds else "other"})
+print(json.dumps(out))
+PY
+    [ -s "$c/psteps/out-$i.json" ] || return 1
+  done
+  # The merge: every step's list in step order.
+  for i in $(seq 1 "$steps"); do cat "$c/psteps/out-$i.json"; done | jq -cs 'add // []' | _vc_put "$c/points.json" || return 1
+  # The cost alert: alert only, never a stop (video.cost_alert_usd).
+  if [ -f "$r/logs/cost.csv" ]; then
+    after=$(wc -l < "$r/logs/cost.csv")
+    cost=$(tail -n +"$((before + 1))" "$r/logs/cost.csv" | awk -F, -v p="$p" '$3 == p && $4 == "video-points" { s += $13 } END { printf "%.4f", s + 0 }')
+    lim=$(vc_knob cost_alert_usd "$p")
+    if [ "$after" -gt "$before" ] && awk -v a="$cost" -v b="$lim" 'BEGIN { exit !(a > b) }'; then
+      vc_alert "$p" "${VC_TICKET:-?}" "$key" points-cost "points cost \$$cost over \$$lim"
+    fi
+  fi
+  return 0
+}
+
+# _vc_one <project> <ticket> <n> <key> <kind> <url> <build> — the context of one
+# video, made or read from the cache, as one video object on stdout. Its
+# stills are copied to <build>/video/<n>/.
+_vc_one() {
+  local p="$1" t="$2" n="$3" key="$4" kind="$5" url="$6" build="$7"
+  local r c ff dur status=ready reason="" tmo step i nsteps rc media hdr
+  r=$(_vc_root)
+  c="$r/state/video-cache/$(_vc_sha "$key")"
+  mkdir -p "$c" || return 1
+  touch "$c"
+  if [ -s "$c/context.json" ]; then
+    vc_log "cache-hit $key"
+  else
+    VC_DG_FAILED=0; VC_DG_ALERT=0
+    ff="${VC_FFMPEG:-ffmpeg}"
+    media="$c/media"
+    if ! command -v "$ff" >/dev/null 2>&1; then
+      status=problem; reason="tool-missing:ffmpeg"; vc_alert "$p" "$t" "$key" "$reason"
+    fi
+    # 1. download
+    if [ "$status" = ready ] && [ ! -s "$media" ]; then
+      tmo=$(vc_knob download_timeout_s "$p"); tmo="${tmo%%.*}"
+      vc_log "download $key"
+      rc=0; _vc_download "$kind" "$url" "$media" "$tmo" || rc=$?
+      if [ "$rc" = 3 ]; then
+        status=problem; reason="tool-missing:yt-dlp"; vc_alert "$p" "$t" "$key" "$reason"
+      elif [ "$rc" != 0 ] || [ ! -s "$media" ]; then
+        status=problem; reason=download; vc_alert "$p" "$t" "$key" download "rc $rc"
+      fi
+    fi
+    if [ "$status" = ready ]; then
+      dur=$(_vc_duration "$ff" "$media")
+      [ -n "$dur" ] || { status=problem; reason=probe; vc_alert "$p" "$t" "$key" probe "no duration"; }
+    fi
+    # 2. transcript, in steps of video.step_s; every step, nothing dropped.
+    if [ "$status" = ready ] && [ ! -s "$c/transcript.json" ]; then
+      step=$(vc_knob step_s "$p"); step="${step%%.*}"; [ "$step" -ge 1 ] 2>/dev/null || step=600
+      tmo=$(vc_knob transcript_timeout_s "$p"); tmo="${tmo%%.*}"
+      nsteps=$(awk -v d="$dur" -v s="$step" 'BEGIN { n = int(d / s); if (n * s < d) n++; if (n < 1) n = 1; print n }')
+      # ffmpeg -i with no output exits 1, so read its header into a variable
+      # (a pipe into grep fails under the caller's pipefail).
+      hdr=$("$ff" -nostdin -hide_banner -i "$media" 2>&1)
+      if [[ $hdr != *"Audio:"* ]]; then
+        : | _vc_put "$c/tr-all.tsv"
+      else
+        for i in $(seq 0 $((nsteps - 1))); do
+          [ -f "$c/tr-$i.tsv" ] && continue
+          vc_log "transcript $key step $((i + 1)) of $nsteps"
+          # Not a pipe: _vc_transcribe_step sets VC_DG_FAILED and VC_DG_ALERT
+          # in this shell (a pipe would run it in a subshell and lose them).
+          if "$ff" -nostdin -hide_banner -loglevel error -ss "$((i * step))" -t "$step" -i "$media" -vn -ac 1 -ar 16000 -y "$c/step-$i.wav" 2>/dev/null \
+             && _vc_transcribe_step "$c/step-$i.wav" "$((i * step))" "$tmo" > "$c/tr-$i.tsv.tmp.$$" \
+             && mv -f "$c/tr-$i.tsv.tmp.$$" "$c/tr-$i.tsv"; then
+            rm -f "$c/step-$i.wav"
+          else
+            rm -f "$c/tr-$i.tsv" "$c/tr-$i.tsv.tmp.$$" "$c/step-$i.wav"
+            status=problem; reason=transcript
+            break
+          fi
+        done
+        [ "${VC_DG_ALERT:-0}" = 1 ] && vc_alert "$p" "$t" "$key" transcript-deepgram
+        [ "$status" = ready ] || vc_alert "$p" "$t" "$key" transcript
+        [ "$status" = ready ] && for i in $(seq 0 $((nsteps - 1))); do cat "$c/tr-$i.tsv"; done | _vc_put "$c/tr-all.tsv"
+      fi
+      if [ "$status" = ready ]; then
+        jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {atSec: (.[0] | tonumber), text: (.[1:] | join(" "))}]' \
+          "$c/tr-all.tsv" | _vc_put "$c/transcript.json"
+      fi
+    fi
+    # 3. stills
+    if [ "$status" = ready ] && [ ! -s "$c/frames.json" ]; then
+      vc_log "stills $key"
+      if _vc_stills "$ff" "$media" "$dur" "$c/stills" > "$c/frames.tsv"; then
+        jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {atSec: (.[0] | tonumber), file: ("stills/" + (.[1] | split("/") | last))}]' \
+          "$c/frames.tsv" | _vc_put "$c/frames.json"
+      else
+        status=problem; reason=stills; vc_alert "$p" "$t" "$key" stills
+      fi
+    fi
+    # 4. points
+    if [ "$status" = ready ]; then
+      rc=0; VC_TICKET="$t" _vc_points "$p" "$key" "$c" || rc=$?
+      case "$rc" in
+        0) ;;
+        3) status=problem; reason=no-model; vc_alert "$p" "$t" "$key" no-model "no route for video.points" ;;
+        4) status=problem; reason=prompt-missing; vc_alert "$p" "$t" "$key" prompt-missing ;;
+        *) status=problem; reason=points; vc_alert "$p" "$t" "$key" points ;;
+      esac
+    fi
+    if [ "$status" = ready ]; then
+      jq -n -c --arg key "$key" --arg kind "$kind" --arg url "$url" --arg dur "$dur" \
+        --slurpfile lines "$c/transcript.json" --slurpfile frames "$c/frames.json" --slurpfile points "$c/points.json" \
+        '{key: $key, kind: $kind, url: $url, durationSec: ($dur | tonumber), lines: $lines[0], frames: $frames[0], points: $points[0]}' \
+        | _vc_put "$c/context.json"
+      vc_alert_resolve "$p" "$t" "$key"
+    fi
+  fi
+  if [ -s "$c/context.json" ]; then
+    mkdir -p "$build/video/$n"
+    cp -p "$c"/stills/still-*.jpg "$build/video/$n/" 2>/dev/null
+    jq -c --argjson n "$n" --arg b "$build/video/$n" '
+      {n: $n, id: .key, source: .url, status: "ready", statusReason: "", lines: .lines,
+       transcript: ([.lines[].text] | join(" ")),
+       frames: [.frames[] | {file: ($b + "/" + (.file | split("/") | last)), url: null, atSec: .atSec}],
+       points: [.points | to_entries[] | {id: "V\($n)-P\(.key + 1)", boardId: null, atSec: .value.atSec, text: .value.text, kind: .value.kind}],
+       listVersion: null, confirmed: false, corrections: []}' "$c/context.json"
+  else
+    jq -n -c --argjson n "$n" --arg key "$key" --arg url "$url" --arg reason "$reason" \
+      '{n: $n, id: $key, source: $url, status: "problem", statusReason: $reason, lines: [], transcript: "",
+        frames: [], points: [], listVersion: null, confirmed: false, corrections: []}'
+  fi
+}
+
+# vc_fallback <project> <ticket> <answer-file> <build> — the block for a ticket
+# with no board video fields, made on this box. No link: the empty block.
+# Always rc 0 with one block on stdout.
+vc_fallback() {
+  local p="$1" t="$2" ans="$3" build="$4" links n=0 key kind url vids=""
+  VC_PROJECT="$p"
+  [ -n "$(_vc_root)" ] || { vc_empty; return 0; }
+  vc_prune
+  links=$(vc_scan_links "$ans")
+  [ -n "$links" ] || { vc_empty; return 0; }
+  while IFS=$'\t' read -r key kind url; do
+    [ -n "$key" ] || continue
+    n=$((n + 1))
+    vids+="$(_vc_one "$p" "$t" "$n" "$key" "$kind" "$url" "$build")"$'\n'
+  done <<<"$links"
+  printf '%s' "$vids" | jq -s -c '
+    {source: "fallback",
+     videoCheck: (if any(.[]; .status == "problem") then "problem" else "ready" end),
+     listConfirmed: false,
+     note: (if any(.[]; .status == "problem")
+            then "the context of \([.[] | select(.status == "problem")] | length) of \(length) videos has a problem: \([.[] | select(.status == "problem") | .statusReason] | unique | join(", "))"
+            else "list not confirmed: made on this box from the video, no person confirmed it" end),
+     videos: .}'
+}

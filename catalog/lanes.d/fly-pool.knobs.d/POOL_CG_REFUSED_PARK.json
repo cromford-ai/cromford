@@ -1,0 +1,11 @@
+{
+  "env": "POOL_CG_REFUSED_PARK",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-11665. 1: a pool build that ends `BUILD_DEFERRED execute refused by the call-guard: AGENT_CALL_REFUSED call-guard repeat execute paid=<n>/<m> fp=<fp>` parks its key at the reap: the queue row is closed FAILED with the reason `call-guard park`, nothing is requeued (so no plan machine is paid for again), deferrals and the per-key spawn cap are not changed, and one alert per key tells a person to reset the guard and requeue. 0 = off: the refusal is requeued as an ordinary deferral, as before BH-11665. Per-project row `lane.fly-pool.<project>.pool_cg_refused_park`."
+}

@@ -57,7 +57,8 @@
 # that id nor that name. A box whose own name is the listed hub name IS that
 # hub, and refuses too. Every run past those checks then writes the watermark with its
 # real exit code and reports {of, snapshot, ok} to the watchdog's
-# /api/standby/<self> (fail-open: a failed POST never changes the exit code),
+# /api/standby/<self> (fail-open: a failed POST never changes the exit code;
+# `of` is the hub name from standby-of when it is [a-z0-9-]+, else <box>),
 # then {box, of, snapshot, ok} to the hub's /api/hub/standby/heartbeat through
 # bin/standby-heartbeat.sh (BH-2640), fail-open the same way.
 #
@@ -295,7 +296,12 @@ standby_finish() { # $1 = the rc the run is exiting with
   elif ! wd=$(watchdog_url state-restore "$H"); then
     echo "standby report skipped: WATCHDOG_URL not configured"
   else
-    body=$(jq -nc --arg of "$BOX" --arg s "$TS" --argjson rc "$rc" '{of: $of, snapshot: $s, ok: ($rc == 0)}')
+    # `of` is the hub's NAME when state/standby-of lists a valid one: the
+    # watchdog matches it to the lease holder, a box name (BH-10531). <box> is
+    # the bucket id; the watermark above keeps it.
+    local REPORT_OF="$BOX"
+    [[ "${SB_NAME:-}" =~ ^[a-z0-9-]+$ ]] && REPORT_OF="$SB_NAME"
+    body=$(jq -nc --arg of "$REPORT_OF" --arg s "$TS" --argjson rc "$rc" '{of: $of, snapshot: $s, ok: ($rc == 0)}')
     watchdog_curl "$s" -fsS -m 10 -X POST -H 'content-type: application/json' --data "$body" \
       "$wd/api/standby/$self" >/dev/null 2>&1 \
       || echo "standby report failed (fail-open)"

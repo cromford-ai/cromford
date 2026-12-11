@@ -111,15 +111,19 @@ _pb_last_epoch() {
 
 # _pb_answers_since <repo> <num> <epoch> — prints how many HUMAN comments on
 # the issue were created or edited after <epoch>. Callers: pb_notice and
-# bin/lib/defer-after-stop.sh.
-# rc non-zero when the thread could not be read.
+# bin/lib/defer-after-stop.sh. The read goes through the GitHub adapter
+# (bin/lib/tracker/github-issues.sh trk_gh_comments_since_field).
+# rc non-zero when the thread could not be read (no adapter is rc 75).
 _pb_answers_since() {
   local repo="$1" num="$2" ep="$3" since def apps
   since=$(date -u -d "@$ep" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) || return 75
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_comments_since_field >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null
+  declare -F trk_gh_comments_since_field >/dev/null || return 75
   [ -n "${HARNESS_SELF_JQ_DEF:-}" ] || . "${BASH_SOURCE[0]%/*}/harness-self.sh" 2>/dev/null
   def="${HARNESS_SELF_JQ_DEF:-def hs_ours(\$apps): false;}"
   apps='[]'; command -v harness_self_apps_json >/dev/null 2>&1 && apps=$(harness_self_apps_json)
-  _gh_rest_field "repos/$repo/issues/$num/comments?since=$since&per_page=100" "$def"'
+  TRK_SLUG="$repo" trk_gh_comments_since_field "$num" "$since" "$def"'
     def ts: (. // "") | tostring | sub("\\.[0-9]+"; "") | (try fromdateiso8601 catch 0);
     if type != "array" then error("not an array") else . end
     | [ .[] | select(((.user.type // "") | tostring | ascii_downcase) != "bot" and (hs_ours('"${apps:-[]}"') | not))
@@ -151,7 +155,10 @@ pb_notice() {
   command -v bd_closed_out >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/builder-direct.sh" 2>/dev/null
   command -v bd_note >/dev/null 2>&1 || return 4
   bd_closed_out "$line" && return 4
-  bp=$("$h/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null) || bp=""
+  # The board prefix through the tracker seam; no seam is rc 4 (not this lane's).
+  # shellcheck source=bin/lib/tracker.sh
+  declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null
+  bp=""; declare -F tracker_board_prefix >/dev/null && bp=$(HARNESS="$h" tracker_board_prefix "$p" 2>/dev/null) || bp=""
   [ "$bp" = "-" ] || return 4
   repo=$("$h/bin/fleet-conf.sh" "$p" repo 2>/dev/null) || repo=""
   # The issue is the ticket id on a GitHub-Issues board (a decompose child's key

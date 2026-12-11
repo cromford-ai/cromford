@@ -1,0 +1,132 @@
+{
+  "id": "roadmap-shape",
+  "name": "Roadmap shape (draft a requested roadmap wave with one model call)",
+  "scope": "hub",
+  "script": "bin/roadmap-shape.sh",
+  "cadence": "*/5 * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-roadmap-shape",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "ROADMAP_SHAPE_TIMEOUT_S",
+      "type": "int",
+      "default": 1200,
+      "min": 60,
+      "max": 1500,
+      "unit": "seconds",
+      "zero_means": null,
+      "note": "BH-7266: the timeout bin/roadmap-shape.sh passes to bin/agent-call.sh for its one model call. Read with lane_knob; outside 60..1500 is one warn line in logs/roadmap-shape.log and the default. The max stays under the 30 minute floor of the worker setting roadmap.wave_shape_stale_min, so a live call is never claimed again.",
+      "settable": true
+    },
+    {
+      "env": "ROADMAP_SHAPE_FILE_CUT_BYTES",
+      "type": "int",
+      "default": 61440,
+      "min": 4096,
+      "max": 262144,
+      "unit": "bytes",
+      "zero_means": null,
+      "note": "BH-7266: each spec file (CLAUDE.md, docs/PRD*.md, docs/ROADMAP.html) is cut at this many bytes in the bin/roadmap-shape.sh prompt. Outside 4096..262144 is one warn line and the default.",
+      "settable": true
+    },
+    {
+      "env": "ROADMAP_SHAPE_PRD_FILES",
+      "type": "int",
+      "default": 3,
+      "min": 0,
+      "max": 10,
+      "zero_means": "off",
+      "note": "BH-7266: the most docs/PRD*.md files (sorted by name) bin/roadmap-shape.sh reads for one wave. 0 means no docs/PRD*.md file is read. Outside 0..10 is one warn line and the default.",
+      "settable": true
+    },
+    {
+      "env": "ROADMAP_SHAPE_ISSUE_PAGES",
+      "type": "int",
+      "default": 3,
+      "min": 0,
+      "max": 10,
+      "zero_means": "off",
+      "note": "BH-7266: the most pages of 100 open issues bin/roadmap-shape.sh reads for their titles. 0 means no open issue title is read. Outside 0..10 is one warn line and the default.",
+      "settable": true
+    },
+    {
+      "env": "ROADMAP_SHAPE_TITLES_MAX",
+      "type": "int",
+      "default": 300,
+      "min": 0,
+      "max": 1000,
+      "zero_means": "off",
+      "note": "BH-7266: the most open issue titles bin/roadmap-shape.sh puts in the prompt. 0 means no issue title goes into the prompt. Outside 0..1000 is one warn line and the default.",
+      "settable": true
+    },
+    {
+      "env": "ROADMAP_SHAPE_MODEL",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "BH-7266: a box override of the model, read by lane_model before the plan role's model route. Empty means the route decides. NOT settable from the control plane; only env/global.env on the box moves it.",
+      "settable": false
+    },
+    {
+      "env": "ROADMAP_SHAPE_AGENT_CALL",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "BH-7266: the agent-call seam bin/roadmap-shape.sh runs; empty is bin/agent-call.sh. A test points it at a stub. NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "JOBS_BOX",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "Read by bin/roadmap-shape.sh as ${JOBS_BOX:-}: the box name the jobs client sets (bin/lib/jobs/req.sh), sent as the claim box. An identity, not a knob. NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "LLM_LANE_ENABLED",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "zero_means": "off",
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "0 makes this lane call no model at all. bin/lib/llm-gate.sh refuses BEFORE the vendor call and writes a zero-cost row_source=refused row, so the stop is visible in the ledger rather than being a lane that went quiet.",
+      "settable": true
+    },
+    {
+      "env": "LLM_RUNNER_ALLOWED",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "Comma/space list of the ONLY ladder rungs this lane may reach. Empty is every rung, i.e. today's ladder unchanged. A rung outside the list is refused before the call.",
+      "settable": true
+    },
+    {
+      "env": "LLM_USD_CAP_DAY",
+      "type": "float",
+      "default": 0,
+      "min": 0,
+      "max": 10000,
+      "unit": "usd",
+      "zero_means": "unlimited",
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "Dollars this lane may spend in the current UTC day, summed from D1 cost_rows through GET /api/metrics/llm-spend, never from the box's own logs/cost.csv.",
+      "settable": true
+    }
+  ],
+  "stats": {
+    "cost_stage": "roadmap-shape",
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/roadmap-shape.log"
+  }
+}

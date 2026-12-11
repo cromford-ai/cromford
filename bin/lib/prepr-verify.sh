@@ -24,6 +24,13 @@
 #   run_build.verify.fix_rounds     0..3,     fallback 1
 #   run_build.verify.fix_timeout_s  60..7200, fallback 1800
 #   run_build.verify.cnr_retries    0..3,     fallback 1
+# THE SOFT ENV MISS (BH-11665). run_build.verify.soft_cnr_to_ci[.<project>]
+# (seed worker/jobs/schema.d/202612110139-bh-11665-soft-cnr-to-ci.sql; read
+# with pv_knob_on, so a row that cannot be read is on). When on, a suite record
+# whose last HARNESS_EXIT is the sp_build_post shape `could-not-run: <ENV>[,
+# <ENV>...] (suite rc N)` (the box lacks an env var that repo CI has) gets no
+# clean-state retry and no gate hand-off: the PR opens with a could-not-run
+# section, and repo CI runs the suite. Never written as a pass. 0 = as before.
 # ROLLBACK: set a stop row to 0. That stop then behaves as before this ticket.
 # shellcheck shell=bash
 
@@ -79,6 +86,22 @@ pv_suite_class() {
       elif [ "$v" -ge 124 ]; then echo cnr
       else echo red; fi ;;
   esac
+}
+
+# pv_soft_cnr <file> — rc 0 when the LAST `HARNESS_EXIT:` line of a suite
+# record is the soft env miss sp_build_post writes (bin/lib/suite-preflight.sh):
+# `could-not-run: <NAME>[, <NAME>...] (suite rc <n>)`, every NAME an env var
+# name and none of them node_modules. Sets PV_SOFT_ITEMS to the list. Every
+# other record (ENOSPC, HARNESS_PG, HARNESS_STALL, locale, a bare could-not-run,
+# an exit code) is rc 1.
+pv_soft_cnr() {
+  local v
+  PV_SOFT_ITEMS=""
+  [ -r "${1:-}" ] || return 1
+  v=$(sed -n 's/^HARNESS_EXIT: //p' "$1" 2>/dev/null | tail -1 | tr -d '\r')
+  [[ "$v" =~ ^could-not-run:\ ([A-Z_][A-Z0-9_]*(,\ [A-Z_][A-Z0-9_]*)*)\ \(suite\ rc\ [0-9]+\)$ ]] || return 1
+  PV_SOFT_ITEMS="${BASH_REMATCH[1]}"
+  return 0
 }
 
 # pv_cause <file> — the box fault a could-not-run record names, on one line.
@@ -174,7 +197,9 @@ _pv_run() {
   HARNESS_SUITE_RUN "$base.txt" prepr
   PV_RUNS=$((PV_RUNS+1))
   PV_CLASS=$(pv_suite_class "$PV_FILE")
-  while [ "$PV_CLASS" = cnr ] && [ "$n" -lt "$PV_CNR_MAX" ] && [ "$PV_STOP_CNR" = 1 ]; do
+  # BH-11665: a soft env miss gets no retry; a clean state cannot set an env var.
+  while [ "$PV_CLASS" = cnr ] && [ "$n" -lt "$PV_CNR_MAX" ] && [ "$PV_STOP_CNR" = 1 ] \
+        && ! { [ "${PV_SOFT_ON:-0}" = 1 ] && pv_soft_cnr "$PV_FILE"; }; do
     n=$((n+1))
     echo "$(STAMP) [$PROJECT/$KEY] prepr-verify: suite could-not-run ($(pv_cause "$PV_FILE")) — retry $n/$PV_CNR_MAX on a clean state (BH-9434)" >> "$BUILD/pipeline.log"
     pv_clean_state
@@ -206,8 +231,9 @@ _pv_cnr() {
 # rc 0 = go on to the push and the PR; 3 = deferred; 6 = blocked.
 pv_block() {
   local h0 rounds tmo done=0 pre gd s12 m12 reused why
-  PV_STOP_RED=1; PV_STOP_CNR=1; PV_RUNS=0
+  PV_STOP_RED=1; PV_STOP_CNR=1; PV_RUNS=0; PV_SOFT_ON=1
   pv_knob_on stop_on_red || PV_STOP_RED=0
+  pv_knob_on soft_cnr_to_ci || PV_SOFT_ON=0   # fallback on: row run_build.verify.soft_cnr_to_ci
   pv_knob_on stop_on_could_not_run || PV_STOP_CNR=0
   if [ "$PV_STOP_RED" = 0 ] && [ "$PV_STOP_CNR" = 0 ]; then
     echo "$(STAMP) [$PROJECT/$KEY] prepr-verify: off (stop_on_red=0, stop_on_could_not_run=0)" >> "$BUILD/pipeline.log"
@@ -277,6 +303,13 @@ pv_block() {
   fi
   # 4. Still could-not-run.
   if [ "$PV_CLASS" = cnr ] && [ "$PV_STOP_CNR" = 1 ]; then
+    # BH-11665: the box lacks an env var that repo CI has. Another machine has
+    # the same lack, so the PR opens and CI runs the suite. Not a pass.
+    if [ "$PV_SOFT_ON" = 1 ] && pv_soft_cnr "$PV_FILE"; then
+      echo "$(STAMP) [$PROJECT/$KEY] prepr-verify: suite could-not-run on this box ($PV_SOFT_ITEMS) — the PR opens and repo CI runs the suite (BH-11665)" >> "$BUILD/pipeline.log"
+      PREPR_SECTION="${PREPR_SECTION:-}"$'\n## Pre-PR verify: could-not-run on the build box (CI decides)\n\n'"The builder gate could not run on this box: the box lacks $PV_SOFT_ITEMS (\`$(basename "$PV_FILE")\`, $PV_RUNS run). A retry cannot set an env var, so the PR opens and the repo CI runs the suite with its own environment. This is not a pass. Row run_build.verify.soft_cnr_to_ci."$'\n'
+      return 0
+    fi
     _pv_cnr "builder gate" "$PV_RUNS" "$(pv_cause "$PV_FILE")" "$PV_FILE"
     return 3
   fi

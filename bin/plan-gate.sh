@@ -90,7 +90,10 @@
 #         with no failing status line as "  NOTE: <name> check returned rc 2
 #         with no finding; not counted", on rc 2 PLAN_REFUSED_BY: <names>
 #         (trace failure-modes spec-trace coverage shared-contracts
-#         outcome-replay verify-budget), and last
+#         outcome-replay verify-budget video-points), with PLAN_GATE_VIDEO (BH-10112): one
+#         "UNTRACED: video point — <id>: <unmapped|bad mapping>" line per
+#         offender and PLAN_VIDEO_POINTS: ok (<n> points) | miss | unread (no
+#         line when unset or unreadable), and last
 #         PLAN_TRACE: ok | untraced | unavailable
 #
 # exit 0  every task block carries both lines
@@ -126,6 +129,7 @@ pg_why() {
     grep -qx 'PLAN_CONTRACTS: unlisted' "$g" && names="$names shared-contracts"
     grep -qx 'PLAN_OUTCOME_REPLAY: missing' "$g" && names="$names outcome-replay"
     grep -qx 'PLAN_VERIFY_BUDGET: over' "$g" && names="$names verify-budget"
+    grep -qx 'PLAN_VIDEO_POINTS: miss' "$g" && names="$names video-points"
   fi
   for n in $names; do
     case "$n" in
@@ -137,7 +141,7 @@ pg_why() {
           # A task label may hold " — " itself; the reason after the LAST one is
           # what the parser appended. Side-check lines carry their own prefix.
           c="$u of $t task(s) still untraced ($(sed -n 's/^  UNTRACED: //p' "$g" \
-            | grep -Ev '^(the whole plan|failure modes|spec trace|coverage|shared contract|outcome replay|verify budget) — ' \
+            | grep -Ev '^(the whole plan|failure modes|spec trace|coverage|shared contract|outcome replay|verify budget|video point) — ' \
             | sed 's/^\(.*\) — .*$/\1/' | head -n "$MAXLIST" | awk '{ s = s (NR > 1 ? ", " : "") $0 } END { printf "%s", s }'))"
         fi ;;
       failure-modes) c="the failure modes are still incomplete ($(_pg_items "$g" 'failure modes' 's/:.*//' ', '))" ;;
@@ -148,6 +152,7 @@ pg_why() {
         [ -n "$c" ] || c="the coverage table is still short" ;;
       shared-contracts) c="shared contracts still unlisted ($(_pg_items "$g" 'shared contract' 's/:.*//' ', '))" ;;
       outcome-replay) c="the outcome replay is still missing ($(_pg_items "$g" 'outcome replay' 's/^//' '; '))" ;;
+      video-points) c="video points still unmapped ($(_pg_items "$g" 'video point' 's/:.*//' ', '))" ;;
       verify-budget) c="the Verify list is still over budget ($(grep -c '^  UNTRACED: verify budget — ' "$g") hit(s))" ;;
       *) c="the $n check refused" ;;
     esac
@@ -373,6 +378,25 @@ fi
 PVB_LIB="$(cd "$(dirname "$0")" && pwd)/lib/plan-verify-budget.sh"
 if [ -r "$PVB_LIB" ] && . "$PVB_LIB"; then
   pg_side verify-budget "PLAN_VERIFY_BUDGET: over" pvb_plan_check "$PLAN"
+fi
+
+# ---- the video points (BH-10112, docs/VIDEO-CONTEXT.md) -----------------------
+# PLAN_GATE_VIDEO=<video-context.json> (bin/lib/rb/plan.sh PG_RUN sets it when
+# the build has one): every point of the client's video maps to a task, or says
+# `not in this ticket: <where>` or `overridden by the written spec: <quote>`,
+# under `## Video points`. A miss refuses the plan (rc 2, the same repair pass).
+# Unset or unreadable: no line, and the output is what it was.
+if [ -n "${PLAN_GATE_VIDEO:-}" ] && [ -r "$PLAN_GATE_VIDEO" ] && [ -f "$PLAN_GATE_VIDEO" ]; then
+  VP_OUT=$(python3 -I "$(cd "$(dirname "$0")" && pwd)/lib/plan-validate.py" --video-points "$PLAN_GATE_VIDEO" --plan-file "$PLAN" 2>/dev/null); VP_RC=$?
+  case "$VP_RC" in
+    0) echo "PLAN_VIDEO_POINTS: ok ($(sed -n 's/^VPOK //p' <<<"$VP_OUT" | tail -1) points)" ;;
+    1) sed -n -e 's/^VPMISS \([^ ]*\).*/  UNTRACED: video point — \1: unmapped/p' \
+              -e 's/^VPBAD \([^ ]*\).*/  UNTRACED: video point — \1: bad mapping/p' <<<"$VP_OUT"
+       echo "PLAN_VIDEO_POINTS: miss"
+       PG_REFUSED="${PG_REFUSED:+$PG_REFUSED }video-points"
+       [ "$RC" = 0 ] && RC=2 ;;
+    *) echo "PLAN_VIDEO_POINTS: unread" ;;
+  esac
 fi
 
 # ---- the tables looked at (BH-9925, prompts/iron-laws.d/20261124-schema-shape.md)

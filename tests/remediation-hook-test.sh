@@ -272,19 +272,6 @@ touch "$T/h/builds/x-os-A/COMMENTED"
 RC=$(run_h health-uncommented 'health:uncommented:x-os:0')
 pages "$RC" && ok || bad "uncommented: nothing left to judge must page, not suppress"
 
-# -- hb-unreach: reachable on re-probe -> 0, still down -> non-zero
-printf '#!/bin/bash\nexit "$(cat '"$T"'/SSHRC)"\n' > "$T/fakebin2/ssh"; chmod +x "$T/fakebin2/ssh"
-printf '#!/bin/bash\nshift; exec "$@"\n' > "$T/fakebin2/timeout"; chmod +x "$T/fakebin2/timeout"
-export REM_REPROBE_SLEEP=0   # the handler's 15s pause, collapsed for the suite
-echo 0 > "$T/SSHRC"
-RC=$(run_h hb-unreach 'hb-unreach:box-small:2026082519')
-[ "$RC" -eq 0 ] && ok || bad "hb-unreach: a box that answers the re-probe should exit 0"
-echo 255 > "$T/SSHRC"
-RC=$(run_h hb-unreach 'hb-unreach:box-small:2026082519')
-pages "$RC" && ok || bad "hb-unreach: a box still down on re-probe must page"
-RC=$(run_h hb-unreach 'hb-unreach')
-pages "$RC" && ok || bad "hb-unreach: an akey with no box must page"
-
 # ---------- 13. the real harness was never touched ---------------------------
 [ "$Q0" = "$(snap "$REALQ")" ] && ok || bad "THIS TEST WROTE THE REAL QUARANTINE FILE ($REALQ)"
 [ "$A0" = "$(snap "$REALA")" ] && ok || bad "THIS TEST WROTE THE REAL ALERTS.log ($REALA)"

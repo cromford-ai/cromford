@@ -8,7 +8,7 @@
 # This script is the one source of truth for that set, derived from data, so a
 # new fast always-suite joins it with no workflow edit.
 #
-# Contract (four verbs):
+# Contract (five verbs):
 #   --list [--max-s N]
 #       `bin/test-impact.sh always`, joined with catalog/ci-suite-durations.tsv
 #       (<suite>\t<seconds>\t<run id>; FAST_LINTS_DURATIONS overrides the path;
@@ -67,13 +67,22 @@
 #       base (BH-5542): leakcheck.py's rules over each added line as the
 #       sanitized mirror sees it. Its report goes to stderr, so stdout stays
 #       the SKIP/RUN answer.
+#   --callers-check [--base REF]
+#       BH-10666. Runs `TI_BASE=<merge-base> bin/test-impact.sh orphans
+#       --callers --check`, the merge base being `git merge-base REF HEAD`
+#       (REF default origin/main), and passes its rc through. Red when the
+#       branch adds a bin/ script that no production file reaches and that
+#       has no `# OPERATOR-TOOL:` line, or a bin/oneoff/ script whose
+#       `# EXPIRES:` date is too far out; the findings and the 3 fixes are on
+#       stderr. The green line is on stdout.
 #
 # rc:
 #   0  --list answered (n may be 0 at a tight --max-s; the stderr line says so);
 #      --run all green; --assert-budget read the file (within or over: the
 #      verdict is the note, never the rc); --share-precheck SKIP or RUN
 #   1  --run: a suite was red, or (no --set) an added GitHub GET has no
-#      GH_REASON= (BH-10632). (--assert-budget never: over budget and a slow
+#      GH_REASON= (BH-10632). --callers-check: the branch adds a
+#      caller-orphan or a too-long EXPIRES. (--assert-budget never: over budget and a slow
 #      suite are notes, rc 0 — BH-5292)
 #      --share-precheck: a share-mirror leak in the lines this branch adds
 #      (BH-5542; each hit and its fix on stderr, stdout empty)
@@ -83,7 +92,8 @@
 #      unwritable DIR; --assert-budget TIMINGS missing, empty or malformed;
 #      --share-precheck with no merge base, a failed diff, an unreadable
 #      mapping.py or a share diff check that could not answer (diffcheck.py
-#      rc 2). None of these is ever a pass.
+#      rc 2); --callers-check with no merge base or a check that could not
+#      answer. None of these is ever a pass.
 #
 # Knobs (fly-pool lane, catalog/lanes.d/fly-pool.json): a settings row
 # (lane_knob fly-pool), else env, else the registry default. A value that is
@@ -97,6 +107,7 @@
 #   HARNESS_TEST_SANDBOX=1 bin/fast-lints.sh --run --out /tmp/fl
 #   bin/fast-lints.sh --assert-budget /tmp/fl/timings.tsv
 #   bin/fast-lints.sh --share-precheck --base origin/main
+#   bin/fast-lints.sh --callers-check --base origin/main
 set -uo pipefail
 # --share-precheck imports bin/share/mapping.py: no __pycache__ in the checkout.
 export PYTHONDONTWRITEBYTECODE=1
@@ -110,6 +121,7 @@ usage: fast-lints.sh --list [--max-s N]
        fast-lints.sh --run [--out DIR] [--skip-suites FILE] [--max-s N] [--set DIR] [--base REF]
        fast-lints.sh --assert-budget TIMINGS [--budget-s N]
        fast-lints.sh --share-precheck [--base REF]
+       fast-lints.sh --callers-check [--base REF]
 EOF
   exit 2
 }
@@ -140,7 +152,7 @@ MAX="" BUDGET_ARG="" TIMINGS="" OUT="" SKIPF="" SETD="" BASE=origin/main
 while [ $# -gt 0 ]; do
   opt=$1
   case "$VERB:$opt" in
-    --list:--max-s|--run:--max-s|--run:--out|--run:--skip-suites|--run:--set|--run:--base|--assert-budget:--budget-s|--share-precheck:--base)
+    --list:--max-s|--run:--max-s|--run:--out|--run:--skip-suites|--run:--set|--run:--base|--assert-budget:--budget-s|--share-precheck:--base|--callers-check:--base)
       [ $# -ge 2 ] || bad "$opt needs a value"
       case "$opt" in
         --max-s) posint "$2" || bad "--max-s must be a whole number >= 1, got '$2'"; MAX=$((10#$2)) ;;
@@ -160,7 +172,7 @@ while [ $# -gt 0 ]; do
 done
 
 case "$VERB" in
-  --list|--run|--share-precheck) ;;
+  --list|--run|--share-precheck|--callers-check) ;;
   --assert-budget) [ -n "$TIMINGS" ] || bad "--assert-budget needs TIMINGS" ;;
   *) bad "unknown verb '$VERB'" ;;
 esac
@@ -273,6 +285,15 @@ if [ "$VERB" = --assert-budget ]; then
   fi
   [ "$out" = 0 ] && echo "fast-lints: ${sum}s within the ${BUDGET}s budget ($n suites)"
   exit 0
+fi
+
+# ── --callers-check (BH-10666) ─────────────────────────────────────────────
+if [ "$VERB" = --callers-check ]; then
+  fork=$(git -C "$ROOT" merge-base "$BASE" HEAD 2>/dev/null) || {
+    echo "fast-lints: no merge base between $BASE and HEAD" >&2; exit 2; }
+  TI_BASE="$fork" "$ROOT/bin/test-impact.sh" orphans --callers --check
+  rc=$?
+  case "$rc" in 0|1) exit "$rc" ;; *) exit 2 ;; esac
 fi
 
 # ── --share-precheck ───────────────────────────────────────────────────────

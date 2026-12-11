@@ -1,0 +1,12 @@
+# @hub-lanes
+
+# ── ROADMAP-SHAPE LANE (BH-7266, BH-7243.3) ────────────────────────────────
+# Every 5 minutes it claims one requested roadmap wave (POST
+# /api/roadmap/waves/claim), reads the repo's CLAUDE.md, PRD files,
+# docs/ROADMAP.html and open issue titles through GitHub REST, and makes ONE
+# model call (bin/agent-call.sh stage roadmap-shape, the plan role's model
+# route) to draft the wave's slices. The same ideas over the same spec copy
+# the stored draft with no call. It files nothing; a person approves the draft.
+# Cost counts against the roadmap-shape lane's LLM caps. flock -n dedupes.
+# Off: flags/lane-off-roadmap-shape, or bin/harness-ctl.sh off roadmap-shape.
+*/5 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/roadmap-shape.sh >/dev/null 2>&1
