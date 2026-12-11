@@ -147,12 +147,14 @@ cache() {
 reset() {
   : > "$T/curl.txt"; : > "$T/h/logs/ALERTS.log"; rm -rf "$T/h/state/alerts" "$T/h/state/lane-gate" "$T/h/flags"/alerted-lane-gate-*
 }
-# la [VAR=VAL ...] -- lane-alert args; no jobs-client in $T/h, so the worker is "down"
+# la [VAR=VAL ...] -- lane-alert args; no jobs-client in $T/h, so the worker is "down".
+# ALERT_CRITICAL_BATCH_S=0: the DM is sent inline, not batched (BH-9448), so the
+# chat it reads is the one this call resolved.
 la() {
   local envs=()
   while [ $# -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
   env -u LANE_ALERT_DM_CHAT PATH="$T/fakebin:$PATH" HARNESS="$T/h" ORCHESTRATOR="$T/orc" CURL_SINK="$T/curl.txt" \
-    LANE_REGISTRY="$REG" LANE_GATE_NOW="$NOW" ETC_HARNESS_ENV="$T/no-such-etc" "${envs[@]}" bash "$DIR/bin/lane-alert.sh" "$@"
+    LANE_REGISTRY="$REG" LANE_GATE_NOW="$NOW" ETC_HARNESS_ENV="$T/no-such-etc" ALERT_CRITICAL_BATCH_S=0 "${envs[@]}" bash "$DIR/bin/lane-alert.sh" "$@"
 }
 echo 'TELEGRAM_BOT_TOKEN=tok123' > "$T/h/env/global.env"
 touch "$T/orc/flags/monitor-off"

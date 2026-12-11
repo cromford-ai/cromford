@@ -224,7 +224,7 @@ while command -v ecb_write >/dev/null 2>&1; do
   [ -f "$BUILD/execute-run.txt.ctxkill" ] && EX_SID=""
   # The kill marker belongs to the call that ended; the next call starts clean.
   [ -f "$BUILD/execute-run.txt.ctxkill" ] && mv -f "$BUILD/execute-run.txt.ctxkill" "$BUILD/execute-run.txt.ctxkill.$EX_CALLS" 2>/dev/null
-  echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume $((EX_CALLS + 1))/$EX_MAX: call $EX_CALLS ended rc $EX_RC — continue from checkpoint $EX_CK${EX_SID:+ with --resume $EX_SID}" >> "$BUILD/pipeline.log"
+  echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume $((EX_CALLS + 1))/$EX_MAX: call $EX_CALLS ended rc $EX_RC$([ -f "$BUILD/execute-run.txt.idle" ] && echo " on a session idle stop ($(head -1 "$BUILD/execute-run.txt.idle" | head -c 160))") — continue from checkpoint $EX_CK${EX_SID:+ with --resume $EX_SID}" >> "$BUILD/pipeline.log"
   CKPT_START
   EX_RC=0
   rm -f "$BUILD/oom-procs.txt"

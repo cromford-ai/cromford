@@ -31,7 +31,9 @@ printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CURL_SINK"\n' > "$T/fakebin/curl"
 echo 'TELEGRAM_BOT_TOKEN=tok123' > "$T/env/global.env"
 la() { # la [args...]
   : > "$T/beats.txt"; : > "$T/curl.txt"; : > "$T/logs/ALERTS.log"
-  ( export PATH="$T/fakebin:$PATH" HARNESS="$T" ORCHESTRATOR="$T/orc" BEAT_SINK="$T/beats.txt" CURL_SINK="$T/curl.txt"
+  # ALERT_CRITICAL_BATCH_S=0: the --critical DM goes inline, not through the
+  # BH-9448 batch (tests/lane-alert-critical-batch.bh-9448-test.sh pins that).
+  ( export PATH="$T/fakebin:$PATH" HARNESS="$T" ORCHESTRATOR="$T/orc" BEAT_SINK="$T/beats.txt" CURL_SINK="$T/curl.txt" ALERT_CRITICAL_BATCH_S=0
     "$DIR/bin/lane-alert.sh" "$@"; echo "rc=$?" )
 }
 

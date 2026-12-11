@@ -1,0 +1,11 @@
+{
+  "env": "MC_PQ_RESTAMP_STUCK_S",
+  "read_in": "bin/merge-conductor.d/bh-11635-restamp-stuck.sh",
+  "type": "int",
+  "default": 21600,
+  "min": 0,
+  "max": 604800,
+  "unit": "s",
+  "zero_means": "off",
+  "note": "BH-11635: a READY row that waits for its restamp rebase (mc_pq_restamp_rebase, a prequeue-restamp ready-why) on one head for this many seconds raises one warn RESTAMP_STUCK alert per (PR, head). Alert only: the row is not changed. 0 = off."
+}

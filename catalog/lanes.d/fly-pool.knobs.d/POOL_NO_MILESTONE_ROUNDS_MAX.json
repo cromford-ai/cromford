@@ -1,0 +1,12 @@
+{
+  "env": "POOL_NO_MILESTONE_ROUNDS_MAX",
+  "type": "int",
+  "default": 2,
+  "min": 0,
+  "max": 10,
+  "unit": "rounds",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/fly-pool.sh",
+  "note": "BH-11583. The number of capped rounds in a row with no STRONG milestone (a step commit, a completed test file, a plan, a review verdict; read from the round's milestones.tsv ledger of bin/lib/stage-progress.sh, which the reap brings to the hub) at which the hub parks the key: the queue row is closed FAILED with the reason `no-milestone park`, nothing is requeued and one alert says so. A park is a record of no progress, never a pass. A round with a strong milestone starts the count again. A round with no ledger, an unreadable ledger or the ledger of another round is unknown and is never counted. A gate round is not counted (POOL_GATE_RETRY_MAX owns it). It is a count of rounds, not a time limit. A value above POOL_CAP_SIG_KEEP + 1 is read as POOL_CAP_SIG_KEEP + 1, because the file keeps no longer run. 0 = off. Row: lane.fly-pool.<project>.pool_no_milestone_rounds_max."
+}

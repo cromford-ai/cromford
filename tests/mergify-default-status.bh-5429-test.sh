@@ -28,7 +28,11 @@ BH="$DIR/config/mergify/repos/cromford.conf"
 # ============================================================================
 # M1. The key renders in the default queue's queue_conditions, and only there.
 # ============================================================================
-{ cat "$BH"; echo default_status_check=prequeue-verdict; } > "$T/m1.conf"
+# TEST-CHANGE (BH-11265): the committed conf now carries the key itself, so a
+# second copy is a "duplicate" refusal. Strip that one line first: M1 still
+# proves the renderer on a conf that sets the key once; M2 proves the conf.
+grep -vxF default_status_check=prequeue-verdict "$BH" > "$T/bh-nokey.conf"
+{ cat "$T/bh-nokey.conf"; echo default_status_check=prequeue-verdict; } > "$T/m1.conf"
 out=$("$MT" render "$T/m1.conf" 2>"$T/m1.err"); rc=$?
 [ "$rc" = 0 ] && ok || bad "M1 render rc 0 (rc $rc: $(cat "$T/m1.err"))"
 [ "$(grep -cxF '      - "check-success=prequeue-verdict"' <<<"$out")" = 1 ] && ok \
@@ -52,7 +56,7 @@ ql=$(grep -n 'check-success=prequeue-verdict' <<<"$out" | cut -d: -f1)
 ll=$(grep -n '"-check-failure=harness-verdict"' <<<"$out" | tail -1 | cut -d: -f1)
 [ -n "$ql" ] && [ -n "$ll" ] && [ "$ql" = $((ll + 1)) ] && ok || bad "M1 right after the default queue's last queue check (lead-verdict line ${ll:-none}, prequeue-verdict line ${ql:-none})"
 # Repeatable: two keys, two lines, in conf order.
-{ cat "$BH"; echo default_status_check=prequeue-verdict; echo default_status_check=other-status; } > "$T/m1b.conf"
+{ cat "$T/bh-nokey.conf"; echo default_status_check=prequeue-verdict; echo default_status_check=other-status; } > "$T/m1b.conf"
 out=$("$MT" render "$T/m1b.conf" 2>/dev/null)
 [ "$(grep -A1 'check-success=prequeue-verdict' <<<"$out" | tail -1)" = '      - "check-success=other-status"' ] && ok \
   || bad "M1 a second key renders on the next line ($(grep -A1 prequeue-verdict <<<"$out"))"

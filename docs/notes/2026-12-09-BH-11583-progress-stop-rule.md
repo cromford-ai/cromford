@@ -75,3 +75,94 @@ A count of the execute run per start tree of a resumed branch is not built:
 owner's approval.
 
 Suite: `tests/gate-only-retry.bh-11583-test.sh`.
+
+## Slice 2b: the no-milestone park and the session idle stop
+
+### Hub park after N capped rounds with no strong milestone
+
+A key whose rounds each ended at the stall window with no strong milestone
+was offered again without a bound of its own. Now the reap brings the round's
+ledger (`milestones.tsv`, added to `POOL_RECORD_FILES` and to the ssh pull
+list) to the hub. `pool_cap_forward` counts the round's strong milestones
+(step, tests, plan, review; `work` is weak and is not counted) and writes the
+count as the 10th field of the key's cap-sigs row, and the ledger's cksum as
+the 11th. A round with an unknown count keeps the 7-field row.
+
+- After `lane.fly-pool.<project>.pool_no_milestone_rounds_max` capped rounds in
+  a row with a count of 0 (knob `POOL_NO_MILESTONE_ROUNDS_MAX`, fallback 2,
+  0 = off), the key is parked the way the gate-retry park does it: queue row
+  FAILED with `no-milestone park: …`, nothing requeued, 1 `NO-MILESTONE PARK`
+  alert. A park is never a pass.
+- Unknown is never zero. A round with no ledger, a ledger that is not the
+  ledger's shape, a ledger with no `base` row, or the ledger of an earlier
+  round of the key has the count `-`. It is offered again and it ends the run.
+- A gate round is not counted (`POOL_GATE_RETRY_MAX` owns it).
+- Look for `ROUND MILESTONES <KEY>: stage=… strong=…` in `logs/fly-pool.log`.
+
+### The park marker (review note 1 of #11604)
+
+After a gate-retry park the old rows stayed in the cap-sigs file, so the
+first could-not-run after a person's requeue parked at once. Each park (both
+kinds) now appends one marker row with stage `park`. It ends every run that
+the park rules count, and `pcf_decide` does not read it. The round after a
+requeue is try 1 again.
+
+### The session idle stop (bin/lib/execute-no-progress.sh, context_meter)
+
+A session of any stage that the context meter reads is stopped when it shows
+no activity for a rolling window. Activity is a change of one of: the
+session's context tokens, its message count, the worktree snapshot, the bytes
+of the suite progress side files (`HARNESS_SUITE_PROGRESS_FILE` and each
+`*.progress` in the build dir). A poll that cannot read the transcript or the
+worktree is activity.
+
+- Row `lib.execute-no-progress.session_idle_stop_s` (knob
+  `SESSION_IDLE_STOP_S`, fallback 2400, 0 = off). It is a window on no
+  activity, not a limit on total time.
+- The floor: the effective window is never under
+  max(`run_build.verify.suite_stall_s`, `run_build.verify.suite_stall_cpu_only_s`),
+  each read with its project override, plus the margin row
+  `lib.execute-no-progress.session_idle_floor_margin_s` (knob
+  `SESSION_IDLE_FLOOR_MARGIN_S`, fallback 300, range 60..3600). A row value
+  under the floor is raised to the floor, with 1 line in
+  `logs/claude-cost.log`. With the fallbacks the floor is 2,100 s, so the
+  default 2,400 s is the value that runs. project-6-os
+  (`suite_stall_cpu_only_s` 7200) has the floor 7,500 s, and that is its
+  window.
+- One source for the stall rows: `setting_get` of the jobs client, the reader
+  `sgp_run` uses (`sgp_int`), with the same order (project row, then fleet
+  row, then fallback). When the reader is not loaded or a read ends in an
+  outage, the floor is not known: the stop is OFF for that call and 1 line in
+  `logs/claude-cost.log` says so. A doubt is never a stop.
+- The idle check, with its worktree snapshot, runs on each N-th meter poll:
+  row `lib.execute-no-progress.session_idle_check_polls` (knob
+  `SESSION_IDLE_CHECK_POLLS`, fallback 4, range 1..40). Measured on a checkout
+  of 16,251 tracked files with 171 changed files: 1.1 to 1.2 s per snapshot.
+  With the poll of 15 s the check runs each 60 s.
+- The job event of an idle stop is `SESSION_IDLE_STOP`, and the phase note
+  starts with that word. It is not `BUDGET_STOP`, which the worker's retry
+  rule reads as terminal.
+- The stop: marker `$OUT.idle`, then TERM. agent-call ends the call rc 143 as a
+  policy stop (no model escalation, no vendor failover).
+- The caller: `CC()` checkpoints and calls the same stage again. A second idle
+  stop in a row with the same tree and no new strong milestone returns the rc
+  to the stage. The execute run uses its BH-9123 relaunch loop (rc 143).
+- Not built: a session of a runner the meter does not read (not claude, or a
+  lane with no context ceiling) gets no idle stop.
+- A limit to know: a command that the session runs directly (not through
+  `sgp_run`), writes only git-ignored files and gives no progress file shows
+  no activity. The session is stopped after the idle window. This is the same
+  rule the suite runner has: CPU work with no result line is allowed for
+  `suite_stall_cpu_only_s`, and the idle window is above it. CPU time is not
+  in the fingerprint.
+- The ledger is one file per build dir. The no-milestone count reads the whole
+  file. A build dir that is resumed with the rows of an earlier round is not
+  counted as 0, so the error is toward no park.
+- A limit `pool_no_milestone_rounds_max` above `POOL_CAP_SIG_KEEP` + 1 is read
+  as `POOL_CAP_SIG_KEEP` + 1.
+- `CC()` deletes `$out.idle` before each call it makes, so a marker of an
+  earlier call starts no checkpoint and no second call. A second call that is
+  refused before a session starts (rc 74) gives the stage that rc.
+
+Suites: `tests/no-milestone-park.bh-11583-test.sh`,
+`tests/session-idle-stop.bh-11583-test.sh`.

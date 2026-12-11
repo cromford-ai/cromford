@@ -370,7 +370,7 @@ for MF in "$POOL"/*.json; do
                merged-review2.md harness-suite-fix.txt \
                qa.md e2e.md evidence.md changed-files.txt \
                reviewed-sha headbound-outcome headbound-review.md headbound-review-run.txt harness-suite-head.txt \
-               pipeline.log cost.csv validate.txt red.txt green.txt mutation-check.txt context.json gh-stderr.log brief.md context-pack.md \
+               pipeline.log cost.csv validate.txt red.txt green.txt mutation-check.txt context.json gh-stderr.log brief.md context-pack.md milestones.tsv \
                execute-transcript.md stop-reason.txt ticket-meta.json gate.txt gate-run.tail.txt; do
         T=$(mktemp); if mexec "$MID" "base64 -w0 $RB/$A 2>/dev/null" > "$T" && [ -s "$T" ]; then base64 -d "$T" > "$LOCAL/$A" 2>/dev/null; fi; rm -f "$T"
       done

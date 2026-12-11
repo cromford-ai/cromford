@@ -115,9 +115,11 @@ job_is_now() {
 # shellcheck source=bin/lib/sg-prime-relay.sh
 . "$HARNESS/bin/lib/sg-prime-relay.sh" 2>/dev/null \
   || . "$(dirname "${BASH_SOURCE[0]}")/lib/sg-prime-relay.sh" 2>/dev/null || true
-# Hotfix files first, then dispatched keys, then the rest, order preserved
-# within each group — so the emergency takes the machine the tick can afford,
-# a reused machine takes the emergency job, and a dispatch goes next.
+# The walk order: hotfix rows, merge-unblock rows, dispatched keys, keys with
+# progress, then new keys, order preserved within each group — so the
+# emergency takes the machine the tick can afford, a reused machine takes the
+# emergency job, a dispatch goes next, and a key with progress keeps its slot
+# before a new key starts (BH-11633, docs/BUILD-CONCURRENCY.md "Hotfix lane").
 hotfix_first() {
   local f
   # Hotfix rows stay first: the SPAWN walk `break`s on the first non-hot row
@@ -138,6 +140,22 @@ hotfix_first() {
   local rest=()
   for f in "$@"; do case "${f##*/}" in RB-*|RR-*|LR-*|CP-*|OG-*|FXR-*-*) continue ;; esac; job_is_hot "$f" || job_is_now "$f" || rest+=("$f"); done
   [ "${#rest[@]}" -gt 0 ] || return 0
+  # BH-11633 (#11583 item 6): keys with progress go before new keys. A key
+  # with progress is a row whose job file has stage "execute": pool_stage_reoffer
+  # re-offered it after a published plan. They keep their input (age) order; the
+  # new keys go on through pur_order and the rotation. The grep is a cheap
+  # prefilter, jq decides. An order rule, not a limit: no knob (BH-7945).
+  # No jq = no row counts as progress = the old order.
+  if command -v jq >/dev/null 2>&1; then
+    local fresh=()
+    for f in "${rest[@]}"; do
+      if grep -q '"stage" *: *"execute"' "$f" 2>/dev/null && jq -e '.stage == "execute"' "$f" >/dev/null 2>&1; then
+        printf '%s\n' "$f"
+      else fresh+=("$f"); fi
+    done
+    [ "${#fresh[@]}" -gt 0 ] || return 0
+    rest=("${fresh[@]}")
+  fi
   # BH-8742: then rotated to the row the last budget stop left (pool_walk_rotate,
   # optional for the same reason as pur_order).
   { if [ "${#rest[@]}" -gt 1 ] && command -v pur_order >/dev/null 2>&1; then pur_order "${rest[@]}"

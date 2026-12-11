@@ -205,6 +205,12 @@ GL=$(grep '^- gate-retry: ' "$V/build/brief.md" 2>/dev/null)
 [[ "$GL" =~ step=builder_gate\ cause=HARNESS_PG:_could-not-start_DATABASE_URL_\(suite_rc_124\)\ tree= ]] && ok || bad "V1d: the line names the host cause: '$GL'"
 [ "$(grep -c . "$HC/alerts")" = 1 ] && has "$HC/alerts" "BOX FAULT on" && has "$HC/alerts" "gate-only retry, no PR" && ok \
   || bad "V1e: exactly 1 BOX FAULT alert that says gate-only retry: $(cat "$HC/alerts")"
+# Review note 3 of #11604: the alert has one id per project and host, so two
+# gate-only tries on one host are one alert to the alert state machine.
+ID1=$(sed -nE 's/^--id (box-fault-gate-project-5-[A-Za-z0-9._-]+) --project project-5 .*/\1/p' "$HC/alerts" | head -1)
+mrepo "$T/v1b"; pvb "$T/v1b" 1
+ID2=$(sed -nE 's/^--id (box-fault-gate-project-5-[A-Za-z0-9._-]+) --project project-5 .*/\1/p' "$HC/alerts" | head -1)
+[ -n "$ID1" ] && [ "$ID1" = "$ID2" ] && ok || bad "V1f: the BOX FAULT alert of 2 tries on one host carries 1 id box-fault-gate-<project>-<host>: '$ID1' / '$ID2' ($(cat "$HC/alerts"))"
 mrepo "$T/v2"; V2="$T/v2"
 pvb "$V2" 0; RC=$?
 [ "$RC" = 3 ] && [[ "$(cat "$V2/build/RESULT" 2>/dev/null)" =~ ^BUILD_DEFERRED\ prepr-verify\ could-not-run:\ builder\ gate\ on ]] && [ ! -e "$V2/build/brief.md" ] && ok \

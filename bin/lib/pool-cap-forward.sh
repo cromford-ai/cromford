@@ -68,7 +68,7 @@ pcf_parse() {
 pcf_decide() {
   local stage="${1:-}" cap="${2:-}" tree="${3:-}" prog="${4:-}" sf="${5:-}" on="${6:-1}" r act why
   r=$(awk -F'\t' -v s="$stage" -v c="$cap" -v t="$tree" '
-        NF >= 7 { last = $4; if ($2 == s && $3 == c && $4 == t) { rep++; if ($7 == 1) al = 1 } }
+        NF >= 7 && $2 != "park" { last = $4; if ($2 == s && $3 == c && $4 == t) { rep++; if ($7 == 1) al = 1 } }
         END { printf "%d %d %d\n", rep, al, (last == t) }' "$sf" 2>/dev/null) || r="0 0 0"
   [ -n "$r" ] || r="0 0 0"
   local rep al same alert=0
@@ -171,6 +171,60 @@ pcf_gate_decide() {
               print n + 0 }' "$sf" 2>/dev/null)
   [[ "$n" =~ ^[0-9]+$ ]] || n=0
   if [ $(( n + 1 )) -ge "$max" ]; then printf 'park %s\n' "$(( n + 1 ))"; else printf 'forward %s\n' "$(( n + 1 ))"; fi
+}
+
+# ── THE PARK MARKER AND THE NO-MILESTONE PARK (BH-11583, slice 2b) ────────────
+# pcf_park_row <now> <cap> <tree> -> the marker row the hub appends to the
+# key's cap-sigs file after a park (stage `park`). It ENDS every run of rounds
+# that the park rules count: when a person requeues the ticket, the round
+# after it is try 1 again and goes forward. Without it the old rows stayed
+# and the requeue parked at once. pcf_decide does not read a marker row.
+pcf_park_row() {
+  printf '%s\tpark\t%s\t%s\tnone\t0\t0\t-\t-\t-\t-\n' "${1:-0}" "${2:-0}" "${3:-}"
+}
+
+# pcf_ledger_strong <milestones.tsv> <sig-file> -> "<strong> <ledger-id>"
+# The round's ledger is bin/lib/stage-progress.sh's $BUILD/milestones.tsv
+# (`<clock> TAB <stage> TAB <kind> TAB <value>`), which the reap brings to the
+# hub build dir (POOL_RECORD_FILES). <strong> is the number of STRONG
+# milestones of the round: step, tests, plan, review. work is weak and base is
+# the baseline; they are not counted. <ledger-id> is the file's cksum.
+# UNKNOWN IS NEVER ZERO. The answer is `- -` when the file is not there or
+# not readable, has no `base` row (stp_scan did not run in that build dir), has
+# a row that is not the ledger's shape, or is the ledger an earlier round of
+# this key already gave (its id is the 11th field of a row in <sig-file>).
+pcf_ledger_strong() {
+  local lf="${1:-}" sf="${2:-}" n id
+  { [ -n "$lf" ] && [ -f "$lf" ] && [ -r "$lf" ]; } || { echo "- -"; return 0; }
+  n=$(awk -F'\t' '
+        /^[[:space:]]*$/ { next }
+        NF < 3 || $1 !~ /^[0-9]+$/ || $3 !~ /^(base|step|work|tests|plan|review)$/ { bad = 1; exit }
+        $3 == "base" { b++ }
+        $3 == "step" || $3 == "tests" || $3 == "plan" || $3 == "review" { s++ }
+        END { if (bad || b < 1) print "-"; else print s + 0 }' "$lf" 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] || { echo "- -"; return 0; }
+  id=$(cksum < "$lf" 2>/dev/null | tr ' ' '-')
+  [[ "$id" =~ ^[0-9]+-[0-9]+$ ]] || { echo "- -"; return 0; }
+  if [ -n "$sf" ] && [ -f "$sf" ] && awk -F'\t' -v i="$id" 'NF >= 11 && $11 == i { f = 1 } END { exit !f }' "$sf" 2>/dev/null; then
+    echo "- -"; return 0
+  fi
+  printf '%s %s\n' "$n" "$id"
+}
+
+# pcf_nm_decide <strong> <sig-file> <max-rounds> -> "<park|offer> <n>"
+# <sig-file> holds the key's EARLIER rounds; the 10th field of a row is that
+# round's strong milestone count (`-` = unknown; a gate round and a park marker
+# have `-`). <n> is 1 plus the unbroken run of rows at the end of the file
+# with a count of 0, when this round's count is 0 too; else 0. park when
+# <max-rounds> is 1 or more and <n> reached it. 0 = the rule is off.
+pcf_nm_decide() {
+  local st="${1:-}" sf="${2:-}" max="${3:-2}" n
+  [[ "$max" =~ ^[0-9]+$ ]] || max=2
+  [ "$st" = 0 ] || { echo "offer 0"; return 0; }
+  n=$(awk -F'\t' 'NF >= 7 { v[++k] = (NF >= 10) ? $10 : "-" }
+        END { n = 0; for (i = k; i >= 1; i--) { if (v[i] != "0") break; n++ } print n + 0 }' "$sf" 2>/dev/null)
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  if [ "$max" -ge 1 ] && [ $(( n + 1 )) -ge "$max" ]; then printf 'park %s\n' "$(( n + 1 ))"; else printf 'offer %s\n' "$(( n + 1 ))"; fi
 }
 
 # _pcf_clean -> rc 0 when the worktree (cwd) has no change outside

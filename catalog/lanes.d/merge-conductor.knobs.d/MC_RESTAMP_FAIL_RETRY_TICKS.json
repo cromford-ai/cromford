@@ -1,0 +1,11 @@
+{
+  "env": "MC_RESTAMP_FAIL_RETRY_TICKS",
+  "read_in": "bin/lib/mc-prequeue.d/restamp.sh",
+  "type": "int",
+  "default": 12,
+  "min": 0,
+  "max": 1000,
+  "unit": "ticks",
+  "zero_means": "off",
+  "note": "BH-11635: after a terminal schema restamp failure (restampfail), the held answer `restamp failed earlier for this head` stays for this many conductor ticks on one (PR, head, main's newest stamp). Then the marks are cleared, one SCHEMA_RESTAMP retry line is logged and the restamp runs again. 0 = never retry: the hold stays until the head or main's newest stamp changes."
+}

@@ -6,6 +6,8 @@
 # marker state/client-approval/<project>/<pr>-<head>.json, status done|sent).
 # The conductor fragment bin/merge-conductor.d/bh-9900-client-approval-take.sh
 # spawns it detached, at most once per head per client_approval_board.poll_s.
+# bin/client-approval-notify.sh (BH-11645) runs it with CA_TAKE_NOTIFY=1 when
+# the board's approval.decided notify arrives: that run ignores poll_s only.
 #
 # THE BOX ASSERTS NOTHING. It sends POST /api/client-approvals {repo, pr,
 # head_sha} to the jobs worker. The WORKER reads the board itself
@@ -73,6 +75,11 @@ flock -n 7 || exit 0
 RETRY_MAX=$(ca_knob retry_max "$CA_RETRY_MAX_DEFAULT")
 RECHECK_S=$(ca_knob absent_recheck_s "$CA_ABSENT_RECHECK_S_DEFAULT")
 POLL_S=$(ca_knob poll_s "$CA_POLL_S_DEFAULT")
+# BH-11645: a run from bin/client-approval-notify.sh (the board's
+# approval.decided notify) sets CA_TAKE_NOTIFY=1 and ignores poll_s for this
+# one run. The terminal takes and absent_recheck_s still hold.
+DUE_POLL_S="$POLL_S"
+[ "${CA_TAKE_NOTIFY:-0}" = 1 ] && DUE_POLL_S=0
 REASON_MAX=$(ca_knob hold_reason_max_chars "$CA_HOLD_REASON_MAX_DEFAULT")
 NAME_MAX=$(ca_knob approver_name_max "$CA_APPROVER_NAME_MAX_DEFAULT")
 KEEP_D=$(ca_knob marker_keep_d "$CA_MARKER_KEEP_D_DEFAULT")
@@ -87,7 +94,8 @@ finish() {
 
 MARK=$(ca_mark_file "$PROJ" "$PR" "$HEAD") || { ca_log "$KEY no harness root: no marker path, no take"; exit 0; }
 M=$(ca_mark_read "$MARK") || finish
-ca_take_due "$M" "$POLL_S" "$RECHECK_S" || finish
+ca_take_due "$M" "$DUE_POLL_S" "$RECHECK_S" || finish
+[ "${CA_TAKE_NOTIFY:-0}" = 1 ] && ca_log "$SLUG#$PR@${HEAD:0:8} take (notify)"
 mget() { printf '%s' "$M" | jq -r "$1 // empty | tostring"; }
 mset() { M=$(printf '%s' "$M" | jq -c "$@") || return 1; }
 save() { ca_mark_write "$MARK" "$M" || ca_log "$KEY marker write failed ($MARK)"; }

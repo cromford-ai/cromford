@@ -43,9 +43,14 @@ jq -e '(.queue_rules[] | select(.name == "solo")) as $s
   && ok || bad "M1 a solo queue with batch_size 1, 0 s, 0 retries: $(jq -c '[.queue_rules[]? | {name, batch_size, batch_max_wait_time, max_checks_retries}]' "$T/bh.json" 2>/dev/null)"
 jq -e "$NORM"'(.queue_rules[] | select(.name == "solo") | .queue_conditions | norm) | index("label=queue-solo") != null' "$T/bh.json" >/dev/null 2>&1 \
   && ok || bad "M1 solo's queue_conditions carry label=queue-solo"
+# TEST-CHANGE (BH-11265): the default queue alone requires the pre-queue
+# status `check-success=prequeue-verdict` (BH-5441 renders it there only, and
+# the ticket keeps solo's rules). That one name is exempt, and solo must NOT
+# carry it; every other default condition is still required.
 jq -e "$NORM"'((.queue_rules[] | select(.name == "solo") | .queue_conditions | norm) - ["label=queue-solo"])
-       == (.queue_rules[] | select(.name == "default") | .queue_conditions | norm)' "$T/bh.json" >/dev/null 2>&1 \
-  && ok || bad "M1 solo's queue_conditions are default's plus the label, nothing loosened"
+       == ((.queue_rules[] | select(.name == "default") | .queue_conditions | norm) - ["check-success=prequeue-verdict"])
+       and ((.queue_rules[] | select(.name == "solo") | .queue_conditions | norm) | index("check-success=prequeue-verdict") == null)' "$T/bh.json" >/dev/null 2>&1 \
+  && ok || bad "M1 solo's queue_conditions are default's plus the label, nothing loosened (prequeue-verdict is default-only)"
 jq -e "$NORM"'(.queue_rules[] | select(.name == "solo") | .merge_conditions | norm) == (.queue_rules[] | select(.name == "default") | .merge_conditions | norm)' "$T/bh.json" >/dev/null 2>&1 \
   && ok || bad "M1 solo's merge_conditions equal default's"
 jq -e '(.queue_rules[] | select(.name == "solo") | .checks_timeout) == (.queue_rules[] | select(.name == "default") | .checks_timeout)

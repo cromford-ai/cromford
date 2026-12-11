@@ -36,6 +36,8 @@ mc_pq_restamp_rebase() {
   [ "${PQ_RESTAMP_LAND:-0}" = 1 ] || return 1
   if command -v mc_pool_rebase_enabled >/dev/null 2>&1 && mc_pool_rebase_enabled "$P"; then return 1; fi
   local erc why="stale schema stamp on ${HEAD:0:8}"
+  # BH-11635: one RESTAMP_STUCK alert when this head waits 6 h here (alert only).
+  command -v mc_pq_restamp_stuck >/dev/null 2>&1 && mc_pq_restamp_stuck "$KEY" "$HEAD"
   # Another lane owns the PR (a live Mergify hold, a migration apply lane), or
   # a read failed: no rebase this tick. The gate logs its own line.
   if ! mc_rebase_gate restamp; then

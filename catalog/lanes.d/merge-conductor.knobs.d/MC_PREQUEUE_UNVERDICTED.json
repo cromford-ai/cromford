@@ -1,0 +1,11 @@
+{
+  "env": "MC_PREQUEUE_UNVERDICTED",
+  "read_in": "bin/merge-conductor.d/bh-11265-prequeue-unverdicted.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11265: 1 = on a repo whose config/mergify/repos/<repo>.conf sets default_status_check=prequeue-verdict, a head that carries merge-queue with no Mergify queued/checking label, no fix-main-red/solo/flake-fix label and no prequeue-verdict status loses the label once per (PR, head), with one PR comment that names the missing step; the READY arm then gates and re-queues it. 0 = off: no label removal and no comment (the Mergify queue condition stays). Per project: lane.merge-conductor.<project>.mc_prequeue_unverdicted."
+}

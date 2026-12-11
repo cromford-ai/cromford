@@ -686,6 +686,175 @@ mc_hold_tick_end() {
   return 0
 }
 
+# --- Critical page rules (BH-9448) -------------------------------------------
+# THE GRACE TABLE. A BLOCKED_HUMAN reason that a lane clears by itself does not
+# page inside its window. One JSON object keyed by reason PREFIX:
+#   {"<prefix>":{"grace_s":<seconds>,"owner":"<lane that clears it>"},...}
+# Source, read once per process into MC_PAGE_GRACE_JSON_CACHE: the settings row
+# mc.page_grace, then env MC_PAGE_GRACE_JSON, then the code fallback below
+# (seeded as that row by worker/jobs/schema.d/202611110312-bh-9448-*.sql).
+# MC_PROV_AUTO_SECS stays the env fallback of the provenance row only.
+mc_page_grace_fallback() {
+  local p="${MC_PROV_AUTO_SECS:-3600}"
+  case "$p" in ''|*[!0-9]*) p=3600 ;; esac
+  printf '{"provenance":{"grace_s":%s,"owner":"merge-conductor"},"hotfix-migration-hold":{"grace_s":3600,"owner":"merge-conductor"},"review-block":{"grace_s":86400,"owner":"blocked-resolver"},"head-not-reapproved":{"grace_s":3600,"owner":"blocked-resolver"}}' "$p"
+}
+# mc_page_grace_load — fills MC_PAGE_GRACE_JSON_CACHE once. An unparseable row
+#   is one conductor log line, then the env value or the fallback.
+mc_page_grace_load() {
+  [ -n "${MC_PAGE_GRACE_JSON_CACHE:-}" ] && return 0
+  local v="" rc=1
+  if command -v setting_get >/dev/null 2>&1; then
+    v=$(setting_get mc.page_grace 2>/dev/null); rc=$?
+  fi
+  if [ "$rc" -eq 0 ] && [ -n "$v" ]; then
+    if jq -e 'type == "object"' <<<"$v" >/dev/null 2>&1; then
+      MC_PAGE_GRACE_JSON_CACHE="$v"; return 0
+    fi
+    mc_log "mc.page_grace row is not valid JSON — the conductor uses the env value or the code table"
+  fi
+  v="${MC_PAGE_GRACE_JSON:-}"
+  if [ -n "$v" ] && jq -e 'type == "object"' <<<"$v" >/dev/null 2>&1; then
+    MC_PAGE_GRACE_JSON_CACHE="$v"; return 0
+  fi
+  MC_PAGE_GRACE_JSON_CACHE=$(mc_page_grace_fallback)
+}
+# mc_page_grace_row <reason> -> "<grace_s>\t<owner>\t<prefix>" for the longest
+#   key that is a prefix of <reason>; rc 1 when none. A row whose grace_s is not
+#   a whole number is ignored (fail toward paging).
+mc_page_grace_row() {
+  local why="${1:-}"
+  [ -n "$why" ] || return 1
+  mc_page_grace_load
+  jq -r --arg w "$why" '
+    to_entries
+    | map(.key as $k | select((.value | type) == "object"
+                 and ((.value.grace_s | type) == "number" or ((.value.grace_s | type) == "string" and (.value.grace_s | test("^[0-9]+$"))))
+                 and ($k | length) > 0 and ($w | startswith($k))))
+    | sort_by(.key | length) | last // empty
+    | "\(.value.grace_s | tonumber | floor)\t\(.value.owner // "unknown")\t\(.key)"' \
+    <<<"$MC_PAGE_GRACE_JSON_CACHE" 2>/dev/null | grep . || return 1
+}
+# mc_page_grace_hold <key> <reason> <head> <age-secs> -> rc 0 and prints
+#   "<grace_s>\t<owner>\t<prefix>\t<what is happening>" when the hold is inside
+#   its window; rc 1 = page. grace 0 pages at once. `provenance` also needs
+#   mc_prov_autoresolving (actions armed, re-review not failed or stale), run
+#   with the row's window as its MC_PROV_AUTO_SECS.
+mc_page_grace_hold() {
+  local key="$1" why="$2" head="$3" age="$4" r g owner pfx text
+  r=$(mc_page_grace_row "$why") || return 1
+  IFS=$'\t' read -r g owner pfx <<<"$r"
+  case "$g" in ''|*[!0-9]*|0) return 1 ;; esac
+  case "$age" in ''|*[!0-9]*) return 1 ;; esac
+  if [ "$pfx" = provenance ]; then
+    text=$(MC_PROV_AUTO_SECS="$g" mc_prov_autoresolving "$key" "$why" "$head" "$age") || return 1
+  else
+    [ "$age" -lt "$g" ] || return 1
+    text="$owner clears $pfx by itself inside its grace window"
+  fi
+  printf '%s\t%s\t%s\t%s' "$g" "$owner" "$pfx" "$text"
+}
+
+# mc_resolver_summary <key> [url] — what bin/blocked-resolver.sh recorded for
+#   this PR: "<n> fix rounds, <m> rebuilds, last: <action> <outcome|open> <at>",
+#   or "no rung recorded for this PR". The record is
+#   state/blocked-resolver/<project>/<file>.json, and the file name is the
+#   resolver's cap key (br_cap_key, bin/lib/br/record.sh): br_rkey of
+#   "<project>-<ticket-key>" when the PR has a ticket key, which every factory
+#   PR (ticket/<key> branch) has, else br_rkey of the PR key. The conductor
+#   does not read the branch, so it looks in this order, all local reads:
+#   1. <rkey>.json (a PR with no ticket key);
+#   2. the resolver's ticket-key cache <rkey>.tkey -> <project>-<key>.json;
+#   3. the build record that opened the PR (mc_record_for, ticket-meta.json
+#      .key) -> <project>-<key>.json in each project directory;
+#   4. any record whose rung_pr is this PR's url (the last counted rung ran on it).
+mc_resolver_summary() {
+  local rk url="${2:-}" st="$MC_H/state/blocked-resolver" rsf rsd p k rec="" out
+  local -a cand=()
+  rk="${1//[^A-Za-z0-9._-]/-}"
+  for rsf in "$st/"*/"$rk.json"; do cand+=("$rsf"); done
+  for rsf in "$st/"*/"$rk.tkey"; do
+    [ -s "$rsf" ] || continue
+    rsd=$(dirname "$rsf"); p=$(basename "$rsd"); k=$(head -1 "$rsf" 2>/dev/null)
+    [ -n "$k" ] && cand+=("$rsd/$(_mc_rs_rkey "$p-$k").json")
+  done
+  if [ -n "$url" ] && command -v mc_record_for >/dev/null 2>&1 && rec=$(mc_record_for "$url" 2>/dev/null) \
+     && [ -s "$rec/ticket-meta.json" ]; then
+    k=$(jq -r '(.key // .ticket_key // "")' "$rec/ticket-meta.json" 2>/dev/null)
+    if [ -n "$k" ]; then
+      for rsd in "$st/"*/; do
+        rsd="${rsd%/}"; p=$(basename "$rsd")
+        cand+=("$rsd/$(_mc_rs_rkey "$p-$k").json")
+      done
+    fi
+  fi
+  if [ -n "$url" ]; then
+    for rsf in "$st/"*/*.json; do
+      [ -s "$rsf" ] && jq -e --arg u "$url" '.rung_pr == $u' "$rsf" >/dev/null 2>&1 && cand+=("$rsf")
+    done
+  fi
+  for rsf in "${cand[@]}"; do
+    [ -s "$rsf" ] || continue
+    out=$(jq -r '
+      "\(.fixrounds // 0) fix rounds, \(.rebuilds // 0) rebuilds, last: "
+      + (if ((.attempts // []) | length) == 0 then "no attempt"
+         else "\(.attempts[-1].action // "-") \(if (.outcome // "") == "" then "open" else .outcome end) \(.attempts[-1].at // "-")" end)' \
+      "$rsf" 2>/dev/null) && [ -n "$out" ] && { printf '%s' "$out"; return 0; }
+  done
+  printf 'no rung recorded for this PR'
+}
+# _mc_rs_rkey <s> — br_rkey's rule (bin/lib/br/record.sh), which the conductor does not source.
+_mc_rs_rkey() { printf '%s' "${1//[^A-Za-z0-9._-]/-}"; }
+
+# THE REPEAT CAP. A critical page for the same PR, state and reason word goes
+# out at most once per mc.page_repeat_h hours (settings row, env
+# MC_PAGE_REPEAT_H, fallback 24). Ledger: one file per PR,
+# state/mc-page-repeat/<id>, "<state>\t<reason-word>\t<epoch>": its own first
+# segment, classed box-local in catalog/state-paths.d/9448-mc-page-repeat.json.
+mc_page_reason_word() { local w="${1:-}"; w="${w%%[ :(]*}"; printf '%s' "${w:--}"; }
+mc_page_repeat_h() {
+  local v=""
+  command -v setting_get >/dev/null 2>&1 && v=$(setting_get mc.page_repeat_h 2>/dev/null)
+  v=$(printf '%s' "$v" | tr -d '[:space:]')
+  case "$v" in ''|*[!0-9]*|0) v="${MC_PAGE_REPEAT_H:-}" ;; esac
+  # Code fallback for the settings row mc.page_repeat_h.
+  case "$v" in ''|*[!0-9]*|0) v=24 ;; esac
+  printf '%s' "$v"
+}
+mc_page_repeat_file() { printf '%s/state/mc-page-repeat/%s' "$MC_H" "$(mc_handoff_id "$1")"; }
+# mc_page_repeat_age_h <key> — hours since the last stamped page (rounded down).
+mc_page_repeat_age_h() {
+  local at; at=$(cut -f3 "$(mc_page_repeat_file "$1")" 2>/dev/null)
+  case "$at" in ''|*[!0-9]*) printf '?'; return 0 ;; esac
+  printf '%s' $(( ( $(mc_now) - at ) / 3600 ))
+}
+# mc_page_repeat_ok <key> <state> <reason> -> rc 1 when the same state and
+#   reason word paged less than mc.page_repeat_h hours ago; rc 0 = page.
+mc_page_repeat_ok() {
+  local f s w at cap
+  f=$(mc_page_repeat_file "$1")
+  [ -r "$f" ] || return 0
+  IFS=$'\t' read -r s w at < "$f" || return 0
+  [ "$s" = "$2" ] && [ "$w" = "$(mc_page_reason_word "$3")" ] || return 0
+  case "$at" in ''|*[!0-9]*) return 0 ;; esac
+  cap=$(mc_page_repeat_h)
+  [ $(( $(mc_now) - at )) -ge $(( cap * 3600 )) ]
+}
+# mc_page_repeat_stamp <key> <state> <reason> — after a sent page. Files older
+#   than 7 x mc.page_repeat_h are removed here, so the ledger stays bounded.
+#   Own variable names: the state-files scanner gives a variable every value
+#   this file assigns to it, so the ledger never shares a name with a temp path.
+mc_page_repeat_stamp() {
+  local prd prf prt cap
+  prd="$MC_H/state/mc-page-repeat"; prf="$prd/$(mc_handoff_id "$1")"
+  mkdir -p "$prd" 2>/dev/null || return 0
+  prt=$(mktemp "$prd/.stamp.XXXXXX" 2>/dev/null) || return 0
+  printf '%s\t%s\t%s\n' "$2" "$(mc_page_reason_word "$3")" "$(mc_now)" > "$prt" && mv -f "$prt" "$prf" || rm -f "$prt"
+  cap=$(mc_page_repeat_h)
+  find "$prd" -maxdepth 1 -type f -mmin +$(( cap * 60 * 7 )) -delete 2>/dev/null
+  return 0
+}
+
 # mc_budget_check <key> <state> <since-epoch> <url> <detail>
 #   One alert per (PR, state entry): the row's `alerted` field holds
 #   "<STATE>@<since>". BLOCKED_HUMAN pages at once and again once per UTC day
@@ -712,12 +881,16 @@ mc_budget_check() {
   # headbound_review provenance branch), so every one of these paged
   # "BLOCKED_HUMAN — 0m in BLOCKED_HUMAN: provenance" and then merged on its
   # own minutes later. While the actions flag is on and the hold is younger
-  # than MC_PROV_AUTO_SECS the row logs `auto-resolving` and keeps a marker
+  # than its mc.page_grace window (BH-9448; MC_PROV_AUTO_SECS is the env
+  # fallback for that row) the row logs `auto-resolving` and keeps a marker
   # that is NOT the day mark, so the moment the window runs out (a read that
   # never came back, CI that never went green) it pages exactly as before.
   # Observe-only (flag off, kill switch on) still pages at once: nobody is
   # buying the read.
   local auto
+  # Read the grace table ONCE per process, in this shell: the hold below runs
+  # in a $(...) subshell, which could not keep the cache.
+  mc_page_grace_load
   # AND NEITHER IS A ROW GITHUB IS REFUSING ON THE PUSH IDENTITY (BH-988). The
   # read that classified it already sent one alert naming the identity and the
   # base; a second page 30 minutes later says the same thing in weaker words.
@@ -766,10 +939,14 @@ mc_budget_check() {
       [ "$alerted" = "$mark" ] && return 0
       mc_log "$key $((age/60))m in $st ($why) — claimed by bin/blocked-resolver.sh, not re-paged (last resolver rung $(( (cnow - a_at) / 60 ))m ago; re-pages once after $((repage/3600))h without one): $url"
     fi
-  elif [ "$st" = BLOCKED_HUMAN ] && auto=$(mc_prov_autoresolving "$key" "$why" "$(cut -f4 <<<"$row")" "$age"); then
+  elif [ "$st" = BLOCKED_HUMAN ] && auto=$(mc_page_grace_hold "$key" "$why" "$(cut -f4 <<<"$row")" "$age"); then
+    # THE GRACE TABLE (BH-9448): provenance is one row of mc.page_grace now.
+    # auto = "<grace_s>\t<owner>\t<prefix>\t<what is happening>".
     mark="$st@$since@auto"
     [ "$alerted" = "$mark" ] && return 0
-    mc_log "$key $((age/60))m in BLOCKED_HUMAN (provenance) — auto-resolving, not paged: $auto; pages after $((${MC_PROV_AUTO_SECS:-3600}/60))m if it has not cleared: $url"
+    local g_s g_owner g_key g_text
+    IFS=$'\t' read -r g_s g_owner g_key g_text <<<"$auto"
+    mc_log "$key $((age/60))m in BLOCKED_HUMAN ($g_key) — auto-resolving, not paged (owner $g_owner): $g_text; pages after $((g_s/60))m if it has not cleared: $url"
   else
     pagenow=1
   fi
@@ -811,7 +988,25 @@ mc_budget_check() {
         return 0
       fi
     fi
-    mc_alert "$key" "$(mc_state_display "$st" "$why")" "$line" "$crit" "$statenote"
+    # A REVIEW-BLOCK PAGE IS A DECISION, NOT A STATUS (BH-9448): it says what
+    # bin/blocked-resolver.sh did with the PR before the grace ran out.
+    case "$why" in review-block*) line="$line — resolver: $(mc_resolver_summary "$key" "$url")" ;; esac
+    # THE REPEAT CAP (BH-9448): one critical page per PR, state and reason word
+    # per mc.page_repeat_h hours. A claimed park keeps the BH-3630 ledger above.
+    # The suppressed page still spends its mark below, so it is not re-tried.
+    local rpt="" rsup=""
+    if [ -n "$crit" ] && [ -z "$claimfirst" ] && [ -z "$claimstale" ]; then
+      if mc_page_repeat_ok "$key" "$st" "$why"; then rpt=1
+      else
+        rsup=1
+        mc_log "$key $((age/60))m in $st ($(mc_page_reason_word "$why")) — repeat page suppressed (last page $(mc_page_repeat_age_h "$key")h ago, cap $(mc_page_repeat_h)h): $url"
+      fi
+    fi
+    if [ -z "$rsup" ]; then
+      mc_alert "$key" "$(mc_state_display "$st" "$why")" "$line" "$crit" "$statenote"
+      # Stamped AFTER the send: a lost stamp costs one extra page, never a lost one.
+      [ -n "$rpt" ] && mc_page_repeat_stamp "$key" "$st" "$why"
+    fi
     [ -n "$claimfirst" ] && mc_resolver_claim_mark "$key" paged
     [ -n "$claimstale" ] && mc_resolver_claim_mark "$key" stale
   fi

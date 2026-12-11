@@ -1,0 +1,9 @@
+
+# ── CRITICAL BATCH FLUSH (BH-9448) ──────────────────────────────────────────
+# Every minute, on EVERY box: send this box's critical spool
+# (state/critical-spool/, written by bin/lane-alert.sh --critical while the
+# monitor is off) once its oldest line is alert.critical_batch_s old, as ONE
+# digest. An empty spool exits at once. Same flock as the inline flush in
+# lane-alert.sh, so the two never double-send. Not behind the hub lease: each
+# box sends only its own spool. tests/lane-alert-critical-batch.bh-9448-test.sh.
+* * * * * /root/harness/bin/alert-critical-flush.sh >> /root/harness/logs/alert-digest.log 2>&1

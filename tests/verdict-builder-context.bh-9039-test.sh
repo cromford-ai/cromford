@@ -387,6 +387,10 @@ ok = True
 for c in (str(x) for x in q["queue_conditions"]):
     if "verdict" not in c:
         continue
+    # TEST-CHANGE (BH-11265): the pre-queue gate's status is not the review
+    # clearance vs_clear_row models; the default queue's one such line is skipped.
+    if re.sub(r"\s+", "", c) == "check-success=prequeue-verdict":
+        continue
     m = re.fullmatch(r"check-success~=(.*)", c)
     if m:
         ok = ok and any(re.search(m.group(1), x) for x in succ); continue

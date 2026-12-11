@@ -35,6 +35,9 @@
 # branch, pool mode, an sr_plan / sr_apply refusal, a push refusal) writes the
 # attempts line `restampfail <key> <head> <newest stamp at main>`, one log line
 # and one warn mc_alert, and the next tick holds again with no git and no line.
+# The held answer names the failure reason (`restampfailwhy`). After
+# MC_RESTAMP_FAIL_RETRY_TICKS ticks the marks are cleared, one SCHEMA_RESTAMP
+# retry line is logged and the restamp runs again (BH-11635; knob 0 = never).
 # A new head or a newer fragment on main is a new key. A busy lock, a failed
 # fetch, no clone and a HOLD are not terminal: one log line a head, asked again.
 #   <key> SCHEMA_RESTAMP <pushed|held|refused> head=<h12> new=<n12|-> main=<m12>
@@ -82,11 +85,60 @@ _pq_rs_held() {
 }
 
 # _pq_rs_fail <key> <head> <main> <top> <result> <n> <reason> — terminal.
+#   The reason rides in `restampfailwhy <key> <head> <top> <reason>` (BH-11635),
+#   one line with no control characters, so the said answer can name it.
 _pq_rs_fail() {
   mc_attempt_put "restampfail $1 $2 ${4:--}"
+  mc_attempt_put "restampfailwhy $1 $2 ${4:--} $(printf '%s' "$7" | tr -s '[:cntrl:][:space:]' ' ')"
   _pq_rs_line "$1" "${5/heldterm/held}" "$2" - "$3" "$6" "$7"
   mc_alert "$1" SCHEMA_RESTAMP "head ${2:0:12} has a schema fragment stamped before main's newest (${4:--}) and the conductor could not restamp it: $7. It is held out of the queue. Rename the fragment to the current UTC minute (git mv) and push, or set MC_SCHEMA_RESTAMP=0 to queue it as it is."
   printf 'held %s\n' "$7"
+}
+
+# _pq_rs_failwhy <key> <head> <top> — the reason the last terminal answer for
+#   this (PR, head, main's newest) recorded. Nothing when none was recorded.
+_pq_rs_failwhy() {
+  local f
+  declare -F mc_attempt_lines >/dev/null || return 0
+  f=$(mktemp "${TMPDIR:-/tmp}/pq-restamp-why.XXXXXX") || return 0
+  mc_attempt_lines restampfailwhy "$1" "$f"
+  awk -v h="$2" -v t="$3" '$3 == h && $4 == t { l = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ ?/, "", l); w = l } END { if (w != "") print w }' "$f" 2>/dev/null
+  rm -f "$f"
+}
+
+# _pq_rs_said <key> <head> <top> <main> — a terminal answer was given for this
+#   (PR, head, main's newest stamp). Each tick that asks again writes one line
+#   `restampsaid <key> <head> <top> <tick>` (BH-11635).
+#   rc 0  still held: _PQ_RS_WHY is the recorded reason, _PQ_RS_LEFT the ticks
+#         left (a number), `never` (knob 0) or `unknown` (no line reader).
+#   rc 1  MC_RESTAMP_FAIL_RETRY_TICKS ticks have asked: the restampfail,
+#         restampfailwhy and restampsaid lines of this (head, top) are cleared,
+#         one SCHEMA_RESTAMP retry line is logged, and the restamp runs again.
+#   Knob MC_RESTAMP_FAIL_RETRY_TICKS (row catalog/lanes.d/merge-conductor.knobs.d/
+#   MC_RESTAMP_FAIL_RETRY_TICKS.json): the code fallback is 12; 0 = never retry.
+_pq_rs_said() {
+  local key="$1" head="$2" top="$3" main="$4" max="${MC_RESTAMP_FAIL_RETRY_TICKS:-12}" tick f n line
+  case "$max" in ''|*[!0-9]*) max=12 ;; esac
+  _PQ_RS_WHY=$(_pq_rs_failwhy "$key" "$head" "$top")
+  [ -n "$_PQ_RS_WHY" ] || _PQ_RS_WHY="reason not recorded"
+  _PQ_RS_LEFT=never
+  [ "$max" = 0 ] && return 0
+  _PQ_RS_LEFT=unknown
+  declare -F mc_attempt_lines >/dev/null && declare -F mc_attempt_clear >/dev/null || return 0
+  tick="${MC_TICK_ID:-$(date -u +%s)}"; tick="${tick//[^A-Za-z0-9._:-]/_}"
+  line="restampsaid $key $head $top $tick"
+  mc_attempt_has "$line" 2>/dev/null || mc_attempt_put "$line"
+  f=$(mktemp "${TMPDIR:-/tmp}/pq-restamp-said.XXXXXX") || return 0
+  mc_attempt_lines "restampsaid|restampfailwhy" "$key" "$f"
+  n=$(awk -v h="$head" -v t="$top" '$1 == "restampsaid" && $3 == h && $4 == t { c++ } END { print c + 0 }' "$f" 2>/dev/null)
+  if [ "${n:-0}" -lt "$max" ]; then _PQ_RS_LEFT=$((max - ${n:-0})); rm -f "$f"; return 0; fi
+  while IFS= read -r line; do
+    mc_attempt_clear "${line%% *}" "$key" "${line#* * }"
+  done < <(awk -v h="$head" -v t="$top" '$3 == h && $4 == t' "$f" 2>/dev/null)
+  rm -f "$f"
+  mc_attempt_clear restampfail "$key" "$head $top"
+  _pq_rs_line "$key" retry "$head" - "$main" 0 "held $n ticks after: $_PQ_RS_WHY; the restamp runs again"
+  return 1
 }
 
 # _pq_rs_run <slug> <head> <main> — the git half, under the git lock. Sets
@@ -106,7 +158,11 @@ _pq_rs_run() {
   [ "$rc" = 0 ] && [ -z "$plan" ] && { _PQ_RS=none; return 0; }
   _PQ_RS_PAIRS="$plan"
   # A terminal answer for this (PR, head, main's newest) was already given.
-  if mc_attempt_has "restampfail ${KEY:-$slug} $head ${_PQ_RS_TOP:--}" 2>/dev/null; then _PQ_RS=said; return 0; fi
+  # It ends after MC_RESTAMP_FAIL_RETRY_TICKS ticks (_pq_rs_said rc 1, BH-11635).
+  if mc_attempt_has "restampfail ${KEY:-$slug} $head ${_PQ_RS_TOP:--}" 2>/dev/null \
+     && _pq_rs_said "${KEY:-$slug}" "$head" "${_PQ_RS_TOP:--}" "$main"; then
+    _PQ_RS=said; return 0
+  fi
   [ "$rc" = 0 ] || { _PQ_RS="refused-0 sr_plan refused: ${why:-rc $rc}"; return 0; }
   n=$(grep -c . <<<"$plan")
   [ -n "${BR:-}" ] || { _PQ_RS="heldterm-$n no branch name for this PR"; return 0; }
@@ -201,7 +257,13 @@ pq_restamp() {
   if [ "$rc" = 99 ]; then _pq_rs_held "$key" "$head" "$main" "the git lock for ${P:-?} was busy"; return 0; fi
   case "${_PQ_RS:-}" in
     none) echo none ;;
-    said) printf 'held %s\n' "restamp failed earlier for this head and main's newest stamp ${_PQ_RS_TOP:--}" ;;
+    said)
+      case "${_PQ_RS_LEFT:-unknown}" in
+        never) n="never asked again (MC_RESTAMP_FAIL_RETRY_TICKS=0)" ;;
+        unknown) n="asked again when main's newest stamp changes" ;;
+        *) n="asked again in $_PQ_RS_LEFT tick(s)" ;;
+      esac
+      printf 'held %s\n' "restamp failed earlier for this head and main's newest stamp ${_PQ_RS_TOP:--}: ${_PQ_RS_WHY:-reason not recorded}; $n" ;;
     pushed\ *)
       read -r _ new n <<<"$_PQ_RS"
       _pq_rs_line "$key" pushed "$head" "$new" "$main" "$n" "renamed $n stale schema fragment(s) past main's newest ${_PQ_RS_TOP:--}"

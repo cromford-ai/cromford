@@ -1,0 +1,11 @@
+{
+  "env": "MC_NOREQ_WAIT",
+  "read_in": "bin/lib/mc-dirty-rebase.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-11635: 1 = a Mergify 'Waiting for queue conditions to match' check is not a hold for mc_rebase_gate when no queue request exists for the head (no merge-queue/queued/checking label, no autoenqueue `asked` tick mark, no autoenqueue ledger row other than failed-*). The gate writes the norequnheld mark, and the hub and pool push-time reads let the push go while Mergify still only waits. An unreadable ledger and a running batch stay a hold. 0 = off: the BH-8021 hold as before, byte for byte."
+}

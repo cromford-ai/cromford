@@ -90,6 +90,9 @@ $prompt" ;;
   # BH-5839: AGENT_CALL_STEER=1 makes this call a step boundary for the ticket
   # page's notes. Only CC() sets it, because only CC() stops on a steer-hold.
   local _rc=0
+  # BH-11583: a marker an earlier call on this outfile left is not this call's.
+  # An outfile under /dev (a caller that drops the output) has no marker file.
+  case "$out" in /dev/*) ;; *) rm -f "$out.idle" ;; esac
   AGENT_CALL_STEER=1 AGENT_CALL_LANE=fly-pool AGENT_CALL_ARTIFACT_KIND="$_ak" AGENT_CALL_ARTIFACT_FILE="$_af" AGENT_CALL_FP="$_fp" \
     "$HARNESS/bin/agent-call.sh" "$stage" "$PROJECT" "$model" "$to" "$out" "$prompt" || _rc=$?
   if [ -n "${BUILD:-}" ] && [ -f "$BUILD/BUDGET_STOP" ]; then
@@ -101,6 +104,46 @@ $prompt" ;;
   if [ -n "${BUILD:-}" ] && command -v ps_cap_due >/dev/null 2>&1 && ps_cap_due && ps_cap_fire "$stage"; then
     exit 3
   fi
+  # BH-11583: THE SESSION IDLE STOP. agent-call's meter ended the session
+  # because it showed no activity for the idle window ($out.idle). That is not
+  # a verdict on the stage. The work so far is checkpointed and the SAME stage
+  # is called again. A second idle stop in a row with the same tree and no new
+  # strong milestone is no progress: the stage gets the rc (its own
+  # could-not-run path). No count limits this: progress does. The execute run
+  # is not handled here: its BH-9123 relaunch loop takes the rc 143.
+  local _it="" _im="" _it2 _im2 _in=0
+  while [ "$stage" != execute ] && [ -n "${BUILD:-}" ] && [ -f "$out.idle" ]; do
+    # The checkpoint first: the tree that is compared is then the saved one.
+    declare -F CKPT_RUN >/dev/null && CKPT_ON && CKPT_RUN "idle-stop-$stage" || true
+    _it2="$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) $(git status --porcelain 2>/dev/null | cksum)"
+    _im2=$(awk -F'\t' 'NF >= 3 && ($3 == "step" || $3 == "tests" || $3 == "plan" || $3 == "review") { n++ } END { print n + 0 }' "$BUILD/milestones.tsv" 2>/dev/null); _im2=${_im2:-0}
+    if [ "$_in" -ge 1 ] && [ "$_it2" = "$_it" ] && [ "$_im2" = "$_im" ]; then
+      echo "$(STAMP) [$PROJECT/${KEY:-}] $stage SESSION IDLE again with the same tree and no new strong milestone ($(head -1 "$out.idle" | head -c 200)) — no further call, the stage gets rc $_rc" >> "$BUILD/pipeline.log"
+      break
+    fi
+    _it="$_it2"; _im="$_im2"; _in=$((_in + 1))
+    echo "$(STAMP) [$PROJECT/${KEY:-}] $stage SESSION IDLE stop ($(head -1 "$out.idle" | head -c 200)) — checkpoint saved, the same stage is called again (call $((_in + 1)))" >> "$BUILD/pipeline.log"
+    # The checks the first call gets: a deferred build buys no call, and the
+    # call ends at the machine soft cap. The marker is read; it goes before
+    # the call, so a call that never starts a session cannot bring it back.
+    if [ -s "$BUILD/BUDGET_DEFER" ]; then
+      RESULT "BUILD_DEFERRED $(head -1 "$BUILD/BUDGET_DEFER")"
+      exit 3
+    fi
+    command -v tw_check_build >/dev/null 2>&1 && tw_check_build "$PROJECT" "${KEY:-}" "$BUILD" 0 >/dev/null || true
+    command -v ps_cap_clamp >/dev/null 2>&1 && to=$(ps_cap_clamp "$to")
+    case "$out" in /dev/*) ;; *) rm -f "$out.idle" ;; esac
+    _rc=0
+    # agent-call-tools: the same build stage call as the one above, made again after a session idle stop
+    AGENT_CALL_STEER=1 AGENT_CALL_LANE=fly-pool AGENT_CALL_ARTIFACT_KIND="$_ak" AGENT_CALL_ARTIFACT_FILE="$_af" AGENT_CALL_FP="$_fp" \
+      "$HARNESS/bin/agent-call.sh" "$stage" "$PROJECT" "$model" "$to" "$out" "$prompt" || _rc=$?
+    if [ -f "$BUILD/BUDGET_STOP" ]; then
+      BB budget_stop "" BUDGET_STOP "" false "$(head -c 1200 "$BUILD/BUDGET_STOP")"
+      RESULT "BUILD_REFUSED BUDGET_STOP $(head -1 "$BUILD/BUDGET_STOP")"
+      exit 3
+    fi
+    if command -v ps_cap_due >/dev/null 2>&1 && ps_cap_due && ps_cap_fire "$stage"; then exit 3; fi
+  done
   # BH-4489: a day budget cap (stage-day / project-day) refused the call, or a
   # day cap could not be read inside the build (fail closed). Neither is
   # terminal: the day resets, the worker comes back. The build defers. Nothing

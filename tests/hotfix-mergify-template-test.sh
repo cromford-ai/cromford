@@ -84,13 +84,17 @@ assert_config() {
   # exclusion `-label=merge-queue-paused`. It is not a gate: it takes a PR out
   # of the queue while main is red, and the hotfix queue is the one queue that
   # must stay open then. The next check pins that hotfix does NOT carry it.
-  jq -e "$q"'((.queue_rules[]|select(.name=="hotfix")|.queue_conditions|norm)) as $h | ((.queue_rules[]|select(.name=="default")|.queue_conditions|norm)) as $d | ($d - $h - ["-label=merge-queue-paused"]) == []' "$J" >/dev/null 2>&1 \
-    && ok || bad "$L: hotfix.queue_conditions must contain every condition the default queue requires — missing $(jq -c "$q"'((.queue_rules[]|select(.name=="default")|.queue_conditions|norm)) - ((.queue_rules[]|select(.name=="hotfix")|.queue_conditions|norm)) - ["-label=merge-queue-paused"]' "$J" 2>/dev/null)"
+  # TEST-CHANGE (BH-11265): a second exemption, the pre-queue STATUS
+  # `check-success=prequeue-verdict`, which BH-5441 renders in the default
+  # queue only: the fix-main-red override enters hotfix with no pre-queue
+  # verdict by design (docs/MERGIFY.md). A5 below exempts the same one name.
+  jq -e "$q"'((.queue_rules[]|select(.name=="hotfix")|.queue_conditions|norm)) as $h | ((.queue_rules[]|select(.name=="default")|.queue_conditions|norm)) as $d | ($d - $h - ["-label=merge-queue-paused", "check-success=prequeue-verdict"]) == []' "$J" >/dev/null 2>&1 \
+    && ok || bad "$L: hotfix.queue_conditions must contain every condition the default queue requires — missing $(jq -c "$q"'((.queue_rules[]|select(.name=="default")|.queue_conditions|norm)) - ((.queue_rules[]|select(.name=="hotfix")|.queue_conditions|norm)) - ["-label=merge-queue-paused", "check-success=prequeue-verdict"]' "$J" 2>/dev/null)"
   jq -e "$q"'(.queue_rules[]|select(.name=="hotfix")|(.queue_conditions + .merge_conditions)|norm) | index("-label=merge-queue-paused") == null' "$J" >/dev/null 2>&1 \
     && ok || bad "$L: the hotfix queue must not exclude the main-red breaker's pause label (BH-8706)"
   # A5: the SAME required check. A hotfix queue keyed on a check name that does
   # not exist merges nothing and pages when its budget runs out.
-  jq -e "$q"'[.queue_rules[] | select(.name=="hotfix" or .name=="default") | (.queue_conditions|norm) | map(select(startswith("check-success=")))] | length == 2 and (.[0] == .[1])' "$J" >/dev/null 2>&1 \
+  jq -e "$q"'[.queue_rules[] | select(.name=="hotfix" or .name=="default") | (.queue_conditions|norm) | map(select(startswith("check-success=") and . != "check-success=prequeue-verdict"))] | length == 2 and (.[0] == .[1])' "$J" >/dev/null 2>&1 \
     && ok || bad "$L: both queues must require the same check-success name (got $(jq -c '[.queue_rules[]|select(.name=="hotfix" or .name=="default")|.queue_conditions|map(select(startswith("check-success")))]' "$J" 2>/dev/null))"
   # A6: and merge on the same terms.
   jq -e "$q"'((.queue_rules[]|select(.name=="hotfix")|.merge_conditions|norm|sort)) == ((.queue_rules[]|select(.name=="default")|.merge_conditions|norm|sort))' "$J" >/dev/null 2>&1 \

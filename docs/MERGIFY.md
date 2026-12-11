@@ -353,7 +353,27 @@ enqueue step (`_ae_required_checks`), and the stuck-batch pass
 the queue checks. It never goes in the hotfix queue or in a `merge_conditions`.
 The renderer refuses the same values as `status_check`, and it refuses a name
 that is also a `check=`, `queue_check=` or `status_check=` line (rc 2). A conf
-without the key renders byte for byte as before. No conf sets it today.
+without the key renders byte for byte as before. cromford.conf sets
+`default_status_check=prequeue-verdict` (BH-11265): its default queue admits
+no head without `prequeue-verdict` = success, whatever actor adds
+`merge-queue`. A path that adds the label itself (the Mac path) must first
+publish that status on the head (for example `vs_publish` with
+`LEAD_VERDICT_CONTEXT=prequeue-verdict`), beside its `lead-verdict` or
+`harness-verdict` success.
+
+**The unverdicted label (BH-11265).** `pq_unverdicted`
+(`bin/merge-conductor.d/bh-11265-prequeue-unverdicted.sh`, called from the conductor's
+`mergify)` arm after `mc_nhv_unqueue`) acts on a repo whose conf has that key.
+A head with `merge-queue`, no Mergify `queued`/`checking` label, no
+`fix-main-red`, `queue-solo` or `queue-flake-fix` label and no
+`prequeue-verdict` status loses the label once per (PR, head), with one PR
+comment that names the missing step. The row then falls to the READY arm,
+which runs `pq_gate`, publishes the status and adds the label back. A head
+with the status in any state is left alone. Log lines: `PQ_UNVERDICTED <key>
+<head> label off, comment=<posted|failed>`; with merges off, one `WOULD
+unqueue` line. Knob: `lane.merge-conductor[.<project>].mc_prequeue_unverdicted`
+(default 1, 0 = off). `lr_ci_required` (bin/lead-review.sh) skips the name, as
+it skips `lead-verdict`.
 
 **`status_check_any` (BH-9039).** `status_check_any=<a>|<b>[|...]` (one line,
 2 or more `[A-Za-z0-9_-]+` names) renders in every queue's `queue_conditions`,
@@ -379,9 +399,11 @@ main-red fix only.
 then publishes `success` with the description `gate off` on every head it is
 asked about, so the default queue still admits it.
 
-**The flip.** The condition is not live. If `default_status_check` is set in
-the same merge that adds the publisher, Mergify dequeues every queued head that
-has no status yet. The flip is a separate PR. Do these steps in order:
+**The flip.** Done for cromford by BH-11265 (step 5: the archie-fm-queue
+heads wait, and `pq_unverdicted` sends them through `pq_gate`). For another
+repo: if `default_status_check` is set in the same merge that adds the
+publisher, Mergify dequeues every queued head that has no status yet. Do these
+steps in order:
 
 1. Merge the PR that adds the publisher (BH-5441).
 2. Wait one conductor tick. A head the conductor gates after the merge gets its

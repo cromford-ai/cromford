@@ -1586,6 +1586,8 @@ mc_rebase() {
     case "$mqrc" in
       0) if mc_dirty_lib_load && mc_dirty_push_ok "$slug" "$url" "$head"; then
            mc_log "$url rebase: PUSH_DIRTY_UNHELD $mqwhy on ${head:0:8} — DIRTY, Mergify only waits on its queue conditions; ${new:0:8} is pushed (BH-9438 item 6)"
+         elif mc_dirty_lib_load && mc_noreq_push_ok "$slug" "$url" "$head" "$project"; then
+           mc_log "$url rebase: PUSH_NOREQ_UNHELD $mqwhy on ${head:0:8} — no queue request, Mergify only waits on its queue conditions; ${new:0:8} is pushed (BH-11635)"
          else
            mc_log "$url rebase: SKIP_PUSH mergify-queue: $mqwhy on ${head:0:8} — the rebase result ${new:0:8} is dropped, nothing pushed (BH-8021)"
            mc_rebase_cleanup "$repo" "$wt" "$cloned"
@@ -4642,6 +4644,10 @@ mc_rebase_gate() {
          # (bin/lib/mc-dirty-rebase.sh); it goes on to the migration hold check.
          if mc_dirty_lib_load && mc_dirty_unheld "$what" "$why"; then
            MC_RBG_WHY=""
+         # BH-11635: a queue-conditions wait with no queue request for this
+         # head is not a hold either (bin/lib/mc-dirty-rebase.sh).
+         elif command -v mc_noreq_unheld >/dev/null 2>&1 && mc_noreq_unheld "$what" "$why"; then
+           MC_RBG_WHY=""
          else
            MC_RBG_WHY=mergify-queue; mark="rbgate $KEY $HEAD $MC_RBG_WHY"
            mc_attempt_has "$mark" 2>/dev/null \
@@ -4684,7 +4690,12 @@ mc_pool_rebase_meta_extra() {
   [ "$prov" = mergify ] && mq=true
   # BH-9438 item 6: the gate let a DIRTY PR through that Mergify only waits on.
   # `dirty` tells the machine to push unless a running batch appeared.
-  [ "$mq" = true ] && mc_attempt_has "dirtyunheld $slug#$num $head" 2>/dev/null && mq='"dirty"'
+  # BH-11635: `noreq` when the gate let a PR through that Mergify only waits
+  # on with no queue request for this head; the machine reads it like `dirty`.
+  if [ "$mq" = true ]; then
+    if mc_attempt_has "dirtyunheld $slug#$num $head" 2>/dev/null; then mq='"dirty"'
+    elif mc_attempt_has "norequnheld $slug#$num $head" 2>/dev/null; then mq='"noreq"'; fi
+  fi
   # Fail closed (BH-8035): a hold that cannot be read is a hold, so the
   # machine pushes nothing and the next tick asks the gate again.
   mc_rebase_mig_lane "$p" "$slug" "$num" "$slug#$num" "$head" 2>/dev/null
@@ -4693,7 +4704,7 @@ mc_pool_rebase_meta_extra() {
     2) hold="migration-apply-lane: unreadable: $MMH_DETAIL" ;;
   esac
   jq -nc --argjson m "$mq" --arg h "$hold" \
-    '(if $m == true then {mergify:true} elif $m == "dirty" then {mergify:"dirty"} else {} end) + (if $h == "" then {} else {hold:$h} end)' 2>/dev/null || printf '{}'
+    '(if $m == true then {mergify:true} elif $m == "dirty" then {mergify:"dirty"} elif $m == "noreq" then {mergify:"noreq"} else {} end) + (if $h == "" then {} else {hold:$h} end)' 2>/dev/null || printf '{}'
 }
 
 # land_rebase_arm — moved verbatim from bin/merge-conductor.sh (BH-477 / BH-685); same name, same body.

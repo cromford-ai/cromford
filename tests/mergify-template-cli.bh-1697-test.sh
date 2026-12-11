@@ -47,7 +47,10 @@ usage_rc "--check with an arg" --check a
 # tests/mergify-flake-fix-queue.bh-7279-test.sh pins it).
 # status_check_any joined it on 2026-11-04 (BH-9039, lead-verdict or
 # harness-verdict; tests/verdict-builder-context.bh-9039-test.sh pins it).
-known="slug check queue_check status_check status_check_any merge_method batch_size batch_max_wait_time checks_timeout max_parallel_checks max_checks_retries base override queue_mode scope_default_capacity batch_failure_attempts solo_label flake_fix_label"
+# default_status_check joined this list on 2026-12-10 (BH-11265: the conf now
+# sets it for the pre-queue verdict; the key is from BH-5441 and
+# tests/mergify-default-status.bh-5429-test.sh pins it).
+known="slug check queue_check status_check status_check_any default_status_check merge_method batch_size batch_max_wait_time checks_timeout max_parallel_checks max_checks_retries base override queue_mode scope_default_capacity batch_failure_attempts solo_label flake_fix_label"
 conf_ok() {  # conf_ok <file> -> prints problems, one per line
   awk -v known="$known" '
     BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) K[k[i]] = 1 }

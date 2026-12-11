@@ -1,0 +1,12 @@
+{
+  "env": "SESSION_IDLE_STOP_S",
+  "type": "int",
+  "default": 2400,
+  "min": 0,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/execute-no-progress.sh",
+  "note": "BH-11583. The session idle stop, for a session of any stage that the context meter reads: when the session's context tokens, its message count, its worktree and the suite progress side files all stay the same for this many seconds, the meter writes $OUT.idle and stops the session (rc 143, policy stop, no model escalation, no vendor failover). The caller checkpoints and calls the stage again. It is a rolling window on no activity, not a limit on total time. A poll that cannot read the transcript or the worktree counts as activity. The effective window is always above the suite stall windows: the floor is max(run_build.verify.suite_stall_s, run_build.verify.suite_stall_cpu_only_s), each read with its project override, plus the row lib.execute-no-progress.session_idle_floor_margin_s. A value under the floor is raised to the floor, with one log line. The stall rows are read with setting_get, the reader the suite runner uses; when they cannot be read (no reader, or an outage) the stop is off for that call, with one log line. With the fallbacks the floor is 2100, so the default 2400 is the value that runs. 0 = off. Read by bin/lib/execute-no-progress.sh as ${SESSION_IDLE_STOP_S:-2400}."
+}

@@ -1,0 +1,3 @@
+[
+    {"path": "mc-page-repeat", "class": "box-local", "authority": "the merge conductor's critical page repeat cap ledger (BH-9448)", "note": "state/mc-page-repeat/<handoff id>: one line \"<state>\\t<reason-word>\\t<epoch>\" per PR, overwritten (tmp+mv) after each sent critical page by bin/lib/mc/log.sh mc_page_repeat_stamp and read by mc_page_repeat_ok. Files older than 7 x mc.page_repeat_h are pruned by the stamp. A lost file costs one extra page, never a lost one. Machine-local (the conductor's box), never carried"}
+]

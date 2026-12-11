@@ -23,10 +23,22 @@
 # lane.fly-pool.<p>.pool_cap_forward, 1 = on, 0 = offer as today and still
 # record and alert), POOL_CAP_SIG_KEEP (8) and POOL_CAP_SIG_RETAIN_DAYS (14).
 # The literals below are the documented fallbacks of those rows.
+#
+# BH-11583, slice 2b. A third argument names the round's milestone ledger
+# (milestones.tsv in the hub build dir). A row gets a 10th field (the
+# round's STRONG milestone count) and an 11th (the ledger's id) when the count
+# is known; an unknown round keeps the 7-field row.
+# POOL_NO_MILESTONE_ROUNDS_MAX capped rounds in a row with a count of 0 park
+# the key the way the gate-retry park does (row
+# lane.fly-pool.<p>.pool_no_milestone_rounds_max, fallback 2, 0 = off). A
+# round with no ledger, an unreadable one or another round's is unknown and
+# never counts as 0. A gate round is not counted here (the gate-retry rule owns
+# it). Each park appends a marker row (pcf_park_row), so the round after a
+# person's requeue is counted from 1 again.
 pool_cap_forward() {
-  local rl="${1:-}" bf="${2:-}" sig stage cap tree prog after sf keep days on now cut dec act alert why n hrs csd csf cst swept
+  local rl="${1:-}" bf="${2:-}" lf="${3:-}" nstrong=- nid=- nmax nact=offer nrun=0 sig stage cap tree prog after sf keep days on now cut dec act alert why n hrs csd csf cst swept
   local gl="" gstep=gate gcause=unknown gtree="" gwork=unknown gid="" gdone=0 gtot=unknown glens=none gmax gact="" gtry=1 gextra=""
-  PCF_DIRECTIVE=""; PCF_ACTION=offer; PCF_PARK_WHY=""
+  PCF_DIRECTIVE=""; PCF_ACTION=offer; PCF_PARK_WHY=""; PCF_PARK_KIND=gate-retry
   command -v pcf_parse >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || return 0
   sig=$(pcf_parse "$bf") || return 0
   read -r stage cap tree prog <<< "$sig"
@@ -63,7 +75,17 @@ pool_cap_forward() {
     gid="$gwork"; [ "$gid" != unknown ] || gid="$tree"
     gmax="${POOL_GATE_RETRY_MAX:-2}"; [[ "$gmax" =~ ^[0-9]+$ ]] && [ "$gmax" -ge 1 ] && [ "$gmax" -le 5 ] || gmax=2
     read -r gact gtry <<< "$(pcf_gate_decide "$gid" "$gdone" "$csf" "$gmax")"
-    gextra=$'\t'"$gdone"$'\t'"$gid"
+    gextra=$'\t'"$gdone"$'\t'"$gid"$'\t-\t-'
+  else
+    read -r nstrong nid <<< "$(pcf_ledger_strong "$lf" "$csf")"
+    nmax="${POOL_NO_MILESTONE_ROUNDS_MAX:-2}"; [[ "$nmax" =~ ^[0-9]+$ ]] && [ "$nmax" -le 10 ] || nmax=2
+    # The file keeps $keep rows (POOL_CAP_SIG_KEEP), so a run is at most
+    # keep + 1 rounds: a larger limit could never park.
+    [ "$nmax" -le $(( keep + 1 )) ] || nmax=$(( keep + 1 ))
+    read -r nact nrun <<< "$(pcf_nm_decide "$nstrong" "$csf" "$nmax")"
+    # An unknown round keeps the 7-field row of BH-9778: pcf_nm_decide reads a
+    # row with no 10th field as unknown.
+    [ "${nstrong:--}" = - ] || gextra=$'\t-\t-\t'"$nstrong"$'\t'"${nid:--}"
   fi
   # The row goes in before the decision is acted on: a crash after this line
   # still counts the round.
@@ -93,9 +115,19 @@ pool_cap_forward() {
     elif [ "$act" = forward ]; then
       PCF_DIRECTIVE="cap-forward: gate tree=$tree lenses=$glens"
     fi
+    [ "$PCF_ACTION" != park ] || pcf_park_row "$now" "$cap" "$tree" >> "$csf"
     say "GATE RETRY $KEY: try $gtry of $gmax with no new progress, tree=${tree:0:12} files=$gdone/$gtot cause=$gcause lenses=$glens — ${PCF_ACTION}"
   fi
-  say "CAP SIGNATURE $KEY: stage=$stage cap=${cap}s tree=${tree:0:12} progress=$prog — $act ($why)"
+  if [ "$nact" = park ]; then
+    # The same park as the gate-retry one: never a pass, never a finding.
+    PCF_ACTION=park; PCF_DIRECTIVE=""; PCF_PARK_KIND=no-milestone
+    PCF_PARK_WHY="no-milestone park: $nrun capped rounds in a row with no strong milestone (no step commit, no completed test file, no plan, no review verdict) — last stage=$stage window=${cap}s tree=${tree:0:12}"
+    HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" --id "pool-no-milestone-park-$P-$KEY" --project "$P" \
+      "[pool/$P] $KEY: NO-MILESTONE PARK — $nrun capped rounds in a row ended with no strong milestone (no step commit, no completed test file, no plan, no review verdict): last stage=$stage window=${cap}s tree=${tree:0:12}. This is a record that the rounds made no progress, not a finding against the code, and not a pass. The branch is pushed and nothing is requeued: no further paid round starts until a person reads the build's brief and log and requeues the ticket. Row lane.fly-pool.$P.pool_no_milestone_rounds_max (now $nmax, 0 = off)."
+    pcf_park_row "$now" "$cap" "$tree" >> "$csf"
+  fi
+  [ "$stage" = gate ] || say "ROUND MILESTONES $KEY: stage=$stage strong=$nstrong — $([ "$nstrong" = - ] && echo "unknown (no ledger of this round), not counted" || echo "round $nrun of $nmax with none") — $nact"
+  say "CAP SIGNATURE $KEY: stage=$stage cap=${cap}s tree=${tree:0:12} progress=$prog — $PCF_ACTION ($why)"
   return 0
 }
 # <<< pool cap forward

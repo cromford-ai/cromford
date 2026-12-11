@@ -1,0 +1,15 @@
+# tests/mc/expected-map.d/BH-9448.tsv — 2026-11-11: the critical page rules in
+# mc_budget_check (grace table, resolver summary, repeat cap); origin=lib
+# because all are new module functions.
+log	mc_page_grace_fallback	lib
+log	mc_page_grace_load	lib
+log	mc_page_grace_row	lib
+log	mc_page_grace_hold	lib
+log	mc_resolver_summary	lib
+log	mc_page_reason_word	lib
+log	mc_page_repeat_h	lib
+log	mc_page_repeat_file	lib
+log	mc_page_repeat_age_h	lib
+log	mc_page_repeat_ok	lib
+log	mc_page_repeat_stamp	lib
+log	_mc_rs_rkey	lib

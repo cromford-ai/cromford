@@ -55,13 +55,17 @@ S=$(tojson "$T/serial.yml"); P=$(tojson "$T/par.yml")
 # C1: queue_rules identical, so the entry and draft checks are what they were.
 [ "$(jq -c .queue_rules <<<"$S")" = "$(jq -c .queue_rules <<<"$P")" ] && ok \
   || bad "C1 queue_rules must be identical between the serial and parallel renders"
-QC=$(jq -r '.queue_rules[] | select(.name == "default") | [.queue_conditions[] | select(startswith("check-success="))] | length' <<<"$P")
+# TEST-CHANGE (BH-11265): the default queue also requires the commit STATUS
+# `check-success=prequeue-verdict` (the pre-queue gate), not a CI check. It is
+# counted on its own (PV = 1); QC still counts the 3 fast checks.
+QC=$(jq -r '.queue_rules[] | select(.name == "default") | [.queue_conditions[] | select(startswith("check-success=") and . != "check-success=prequeue-verdict")] | length' <<<"$P")
+PV=$(jq -r '.queue_rules[] | select(.name == "default") | [.queue_conditions[] | select(. == "check-success=prequeue-verdict")] | length' <<<"$P")
 MC=$(jq -r '.queue_rules[] | select(.name == "default") | [.merge_conditions[] | select(startswith("check-success="))] | length' <<<"$P")
 # TEST-CHANGE (BH-9039): the verdict status is now the status_check_any regex
 # `check-success~=^(lead-verdict|harness-verdict)$`, not a `check-success=` line.
 # 3 fast checks + that one regex to enter; 7 on the draft.
 RX=$(jq -r '.queue_rules[] | select(.name == "default") | [.queue_conditions[] | select(startswith("check-success~="))] | length' <<<"$P")
-[ "$QC" = 3 ] && [ "$RX" = 1 ] && [ "$MC" = 7 ] && ok || bad "C1 default enters on 3 checks + the verdict regex and merges on 7 (got $QC + $RX / $MC)"
+[ "$QC" = 3 ] && [ "$RX" = 1 ] && [ "$PV" = 1 ] && [ "$MC" = 7 ] && ok || bad "C1 default enters on 3 checks + the verdict regex + prequeue-verdict and merges on 7 (got $QC + $RX + $PV / $MC)"
 
 # C2: the speculative-check ceiling is unchanged.
 [ "$(jq -r .merge_queue.max_parallel_checks <<<"$S")" = "$(jq -r .merge_queue.max_parallel_checks <<<"$P")" ] \

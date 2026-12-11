@@ -523,14 +523,27 @@ for D in hold flagged no-path; do
   merged_41 && bad "4c($D): a held proof must never merge (merge calls: $(cat "$T/merge-calls.txt"))" || ok
   grep -q -- "issues/41/labels" "$T/label-adds.txt" \
     && bad "4d($D): a held proof must never be enqueued (label adds: $(cat "$T/label-adds.txt"))" || ok
-  # It PAGES, in the same tick: BLOCKED_HUMAN's budget is 0 and nothing owns it.
-  grep -q "example-org/mgfy-os#41" "$ALERTS" && ok \
-    || bad "4e($D): the park must page at once (ALERTS: $(cat "$ALERTS"))"
+  # TEST-CHANGE (BH-9448): the page of this park follows the grace table row
+  # `hotfix-migration-hold` (settings row mc.page_grace, 3600 s in the code
+  # table). Inside the window the tick writes no page and ONE conductor log
+  # line that names the owner and the minute the page comes. With grace 0 in
+  # the row the park pages in the same tick, as it did before (4e-now below).
+  grep -q "example-org/mgfy-os#41" "$ALERTS" 2>/dev/null \
+    && bad "4e($D): inside the grace window the park must not page (ALERTS: $(cat "$ALERTS"))" || ok
+  [ "$(grep -c 'example-org/mgfy-os#41 .* in BLOCKED_HUMAN (hotfix-migration-hold) — auto-resolving, not paged' "$CLOG" 2>/dev/null)" = 1 ] && ok \
+    || bad "4e($D): the held page must leave exactly one auto-resolving log line (log: $(grep 'mgfy-os#41' "$CLOG" 2>/dev/null | tail -3))"
   mc_resolver_owns "$(reason_of 'example-org/mgfy-os#41')" \
     && bad "4f($D): bin/blocked-resolver.sh must NOT own this park" || ok
   # No close/reopen: the CI kick and the stuck re-kick have no business here.
   grep -qE "pr (close|reopen)" "$T/gh-calls.txt" \
     && bad "4g($D): a held hotfix must not be closed or reopened" || ok
+  # 4e-now: grace 0 in the table -> the same park PAGES in the same tick.
+  # A first park has no page-repeat row; the row of the pass before is cleared.
+  reset_fixture hotfix; rm -rf "$T/h/state/mc-page-repeat"
+  set_comments 41 "$(proof_body "$FP_GOOD" "$D")"
+  MC_PAGE_GRACE_JSON='{"hotfix-migration-hold":{"grace_s":0,"owner":"merge-conductor"}}' MC_PR_PARALLEL=1 run_tick
+  [ "$(state_of 'example-org/mgfy-os#41')" = BLOCKED_HUMAN ] && grep -q "example-org/mgfy-os#41" "$ALERTS" && ok \
+    || bad "4e-now($D): with grace 0 the park must page at once (ALERTS: $(cat "$ALERTS" 2>/dev/null))"
 done
 # The hold is not sticky: the moment the stage posts an accepted proof, the next
 # tick releases the PR to its merge path. Nothing has to be un-parked by hand.

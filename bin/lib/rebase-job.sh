@@ -409,11 +409,14 @@ _rebase_job_body() {
   # repo. A read that fails pushes as before, the same as the hub path.
   # `dirty` (BH-9438 item 6): the hub gate let a DIRTY PR through that Mergify
   # only waits on. The push goes unless a running batch appeared meanwhile.
+  # `noreq` (BH-11635) is read the same way: the hub gate saw no queue request
+  # for this head. This machine cannot read labels or the ledger, so only the
+  # check list is read again.
   local mqwhy mqrc
-  case "${REBASE_JOB_MERGIFY:-}" in true|dirty) mqrc=go ;; *) mqrc="" ;; esac
+  case "${REBASE_JOB_MERGIFY:-}" in true|dirty|noreq) mqrc=go ;; *) mqrc="" ;; esac
   if [ "$mqrc" = go ] && [ "$base" = main ] && type mc_mergify_holds >/dev/null 2>&1; then
     mqwhy=$(mc_mergify_holds "$2" "${REBASE_JOB_URL:-}" "$head" 2>/dev/null); mqrc=$?
-    if [ "$mqrc" = 0 ] && [ "$REBASE_JOB_MERGIFY" = dirty ]; then
+    if [ "$mqrc" = 0 ] && { [ "$REBASE_JOB_MERGIFY" = dirty ] || [ "$REBASE_JOB_MERGIFY" = noreq ]; }; then
       if ! type mc_mergify_waiting_only >/dev/null 2>&1; then
         # shellcheck source=bin/lib/mc-dirty-rebase.sh
         . "$(dirname "${BASH_SOURCE[0]}")/mc-dirty-rebase.sh" 2>/dev/null \

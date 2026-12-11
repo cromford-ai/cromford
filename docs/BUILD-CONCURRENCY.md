@@ -826,7 +826,11 @@ the next still ships — just late, with nothing anywhere saying why.
   never spends the `PREPLAN_AHEAD` budget and is never dropped by it.
 - **Built first.** `bin/fly-pool.sh` launches hotfix queue files before plain
   ones, a reused machine takes a hotfix job first, and `bin/fly-dispatch.sh`'s
-  one-job-per-project pick prefers one.
+  one-job-per-project pick prefers one. The pool walk order is: hotfix rows,
+  merge-unblock rows (RB/RR/LR/CP/OG/FXR), dispatched keys, keys with progress
+  (job file `stage:"execute"`, from `pool_stage_reoffer`), then new keys. The
+  spawn budget (the pool's WIP rule) is spent in that order, so a key with
+  progress keeps its slot before a new key starts (BH-11633).
 - **One row past the cap.** A hotfix takes a free budget slot when the pool has
   one. Only when the pool is at cap does it exceed the cap, by **one machine per
   queued hotfix**, and never as a suspension of the cap: the exemption adds no

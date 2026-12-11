@@ -194,7 +194,9 @@ _pv_cnr() {
   command -v ps_gate_handoff >/dev/null 2>&1 || . "${HARNESS:-${H:-}}/bin/lib/pool-stage.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/pool-stage.sh" 2>/dev/null || true
   if [ "${BUILDER_EXEC:-}" = 1 ] && command -v ps_gate_handoff >/dev/null 2>&1 && ps_gate_handoff "$1" "$2" "$3" "${4:-}"; then
     local host; host=$(hostname 2>/dev/null || echo unknown)
-    [ -x "${HARNESS:-}/bin/alert-line.sh" ] && "$HARNESS/bin/alert-line.sh" --project "$PROJECT" \
+    # One id per project and host (BH-11583, review note 3 of #11604): each
+    # gate-only try of a ticket on one faulty host is the same alert, not a new one.
+    [ -x "${HARNESS:-}/bin/alert-line.sh" ] && "$HARNESS/bin/alert-line.sh" --id "box-fault-gate-$PROJECT-$(printf '%s' "$host" | tr -c 'A-Za-z0-9._-' '_')" --project "$PROJECT" \
       "[$PROJECT/$KEY] BOX FAULT on $host: $1 could-not-run $2 time(s) ($3) — gate-only retry, no PR (prepr-verify)"
     return 3
   fi

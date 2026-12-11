@@ -338,6 +338,29 @@ line, so a row keyed on the condition shows the latest list in place.
   list `#N,#N…` to one `#N`). The explicit row is never resolved by that pass,
   and a legacy row never counts as its subject's newest row.
 
+## Critical batch while the monitor is off (BH-9448)
+
+With `--critical` and the monitor off, `bin/lane-alert.sh` no longer sends the
+DM inline. `bin/lib/critical-batch.sh` writes it to
+`state/critical-spool/pending/<id>.json` and sends the spool when its oldest
+line is `alert.critical_batch_s` seconds old (settings row, env
+`ALERT_CRITICAL_BATCH_S`, fallback 300; 0 sends inline). The flush runs after
+each spooled line and every minute from the `alert-critical-flush` lane
+(`bin/alert-critical-flush.sh`, every box). One line is sent with today's
+text. Two or more are one message that starts `N items need you`, with two
+lines per item: `[lane] <first 160 chars>`, then its first link and its answer
+line. If the full texts fit in `alert.telegram_max_chars` (fallback 3800),
+they ride in the same message. If they do not, the digest alone is the one
+message. Only a digest that is itself over the limit is followed by each full
+text as its own message. A `<lane>/<alert-id>` that matches a glob of
+`alert.critical_immediate` is sent at once. The globs match the lane and the
+alert id, not the body: a new alert that must never wait (a secret leak, a
+spend breaker) must put a matching word in its `--id` or lane. The ALERTS.log line and the
+beat are written before the spool, as before, and the state machine still
+decides first: a suppressed repeat is not spooled. A `sent/<id>@<at>` marker
+stops a second send after a killed tick. Note:
+[`notes/2026-11-11-BH-9448-critical-pages.md`](notes/2026-11-11-BH-9448-critical-pages.md).
+
 ## Fail open
 
 The noise filter is allowed to cost a duplicate page. It is never allowed to

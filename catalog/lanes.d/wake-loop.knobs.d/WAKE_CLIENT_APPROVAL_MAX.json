@@ -1,0 +1,12 @@
+{
+  "env": "WAKE_CLIENT_APPROVAL_MAX",
+  "read_in": "bin/lib/wake-class-client-approval.sh",
+  "type": "int",
+  "default": 5,
+  "min": 0,
+  "max": 50,
+  "unit": "launches",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-11645: settings row lane.wake-loop.wake_client_approval_max. The most bin/client-approval-notify.sh runs that the client-approval wake class starts in one drain, one per (project, ticket key) of a board approval.decided notify. A ticket over the cap gets one held line, and the conductor poll (bh-9900 fragment) covers it. 0 = no notify starts. A value that is not a number is 5. Read by wc_client_approval_dispatch as ${WAKE_CLIENT_APPROVAL_MAX:-5}."
+}

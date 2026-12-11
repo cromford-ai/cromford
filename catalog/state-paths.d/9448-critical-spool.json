@@ -1,0 +1,3 @@
+[
+    {"path": "critical-spool", "class": "box-local", "authority": "the critical DM batch's spool while the monitor is off (BH-9448)", "note": "state/critical-spool/{pending,inflight}/<id>.json ({id,lane,body,at}, tmp+mv) and sent/<id>@<at> markers: bin/lib/critical-batch.sh, written by bin/lane-alert.sh --critical and sent by bin/alert-critical-flush.sh. Lines leave on the flush; markers are pruned after 2 alert.critical_batch_s windows. The ALERTS.log line and the beat are the record; this is only the DM queue. Machine-local, never carried"}
+]

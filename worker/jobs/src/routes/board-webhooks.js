@@ -17,7 +17,9 @@
 //   3. body over bodyCapOf(env) (lib/webhook-receiver.js): 413
 //   4. bad signature (over "<delivery>.<raw>"): 401, nothing read or written
 //   5. not a JSON object: 202 ignored
-//   6. change not created|comment|verdict|status|archive|deps: 202 ignored
+//   6. change not created|comment|verdict|status|archive|deps|approval.decided:
+//      202 ignored (approval.decided, BH-11645: the client decided an approval
+//      request on the board, BH-9887 scope 3)
 //   7. bad board or ticket_key: 400 (ticket_key is what bin/wake-loop.sh
 //      key_add keeps: no '#', no space)
 //   8. ONE settings SELECT: the route row, webhook.board.max_age_s,
@@ -28,7 +30,9 @@
 //  12. X-Board-Delivery missing or malformed: 400
 //  13. ONE env.DB.batch: the delivery row (vendor 'board'), then the wake row
 //      only WHERE changes() = 1, so a redelivery in any minute writes no second
-//      wake and "delivery recorded, no wake" never commits. kind issue, key =
+//      wake and "delivery recorded, no wake" never commits. kind issue (kind
+//      client-approval for approval.decided, BH-11645: the hub's wake loop
+//      hands it to bin/client-approval-notify.sh and no triage starts), key =
 //      ticket_key, event board.<change>. A throw is 500 and commits nothing.
 //      Then a bounded prune of old delivery ids (LIMIT 100), as webhooks.js does.
 
@@ -37,7 +41,9 @@ import { WAKE_REPO_RE, hmacSha256Hex, hexEqual } from "../lib/core.js";
 import { bodyCapOf, readCappedBody } from "../lib/webhook-receiver.js";
 
 const VENDOR = "board";
-const CHANGES = new Set(["created", "comment", "verdict", "status", "archive", "deps"]);
+const CHANGES = new Set(["created", "comment", "verdict", "status", "archive", "deps", "approval.decided"]);
+// The wake kind per change; every change not named here is kind issue.
+const KIND_OF = { "approval.decided": "client-approval" };
 const BOARD_RE = /^[a-z0-9._-]{1,64}$/;
 const TICKET_RE = /^[A-Za-z0-9._-]{1,48}$/;
 const DELIVERY_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -118,22 +124,23 @@ export const routes = [
 
       const minute = t.slice(0, 16) + ":00Z";
       const ev = `board.${p.change}`;
+      const kind = KIND_OF[p.change] || "issue";
       let d, w;
       try {
         [d, w] = await env.DB.batch([
           env.DB.prepare("INSERT OR IGNORE INTO webhook_deliveries (vendor, delivery_id, at) VALUES (?1, ?2, ?3)")
             .bind(VENDOR, deliveryId, t),
           env.DB.prepare(`INSERT INTO wakes (repo, kind, key, event, minute, at)
-             SELECT ?1, 'issue', ?2, ?3, ?4, ?5 WHERE changes() = 1
+             SELECT ?1, ?6, ?2, ?3, ?4, ?5 WHERE changes() = 1
              ON CONFLICT(repo, kind, key, minute) DO NOTHING`)
-            .bind(cfg.repo, p.ticket_key, ev, minute, t),
+            .bind(cfg.repo, p.ticket_key, ev, minute, t, kind),
         ]);
       } catch (e) {
         return json(500, { error: "wake not recorded", detail: String((e && e.message) || e).slice(0, 200) });
       }
       const pruned = await pruneDeliveries(env, t, cfg.keepS);
       const out = {
-        ok: true, vendor: VENDOR, wake: { repo: cfg.repo, kind: "issue", key: p.ticket_key, event: ev, minute, at: t },
+        ok: true, vendor: VENDOR, wake: { repo: cfg.repo, kind, key: p.ticket_key, event: ev, minute, at: t },
         duplicate: changesOf(d) === 0 || changesOf(w) === 0, as_of: t,
       };
       if (!pruned) out.pruned = false;

@@ -1630,7 +1630,7 @@ _ctx_declared_row() { # _ctx_declared_row <stage> [project] [runner] — rc 0 + 
 # ceiling_tokens; cumulative compares the session total instead. A peak that
 # cannot be read never kills (fail-open, as above). On execute and fix in a
 # build dir, the C1 checkpoint brief (ecb_write) is written BEFORE the TERM.
-context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-start-fp np-start-epoch np-min np-pct] [model] [np-base-tokens]
+context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-start-fp np-start-epoch np-min np-pct] [model] [np-base-tokens] [idle-window-s]
   local pid="$1" sid="$2" cap="$3" cwd="$4" line in cr msgs tot said=""
   local nps="${5:-}" npt="${6:-}" npmin="${7:-0}" nppct="${8:-0}" npnow npchg npv
   # BH-11155: the session's context tokens before a --resume leg. The
@@ -1638,6 +1638,14 @@ context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-s
   # the declared kill keep the whole-session total.
   local npb="${10:-0}" nptot
   case "$npb" in ''|*[!0-9]*) npb=0 ;; esac
+  # BH-11583: the session idle window in seconds (arg 11; 0 or empty = off).
+  local idw="${11:-0}" idl="" idt="" idf ids ids0="${5:-}" idwr=0 idnow
+  case "$idw" in ''|*[!0-9]*) idw=0 ;; esac
+  command -v np_idle_decide >/dev/null 2>&1 || idw=0
+  # Fallback 4: the row lib.execute-no-progress.session_idle_check_polls (1..40), read by np_knobs.
+  local idk=0 idrun=0 idev="${_NP_IDLE_EVERY:-4}"
+  case "$idev" in ''|*[!0-9]*) idev=4 ;; *) { [ "$idev" -ge 1 ] && [ "$idev" -le 40 ]; } || idev=4 ;; esac
+  idt=$(_np_now 2>/dev/null); case "$idt" in ''|*[!0-9]*) idt="" ;; esac
   local errf="$OUT.ctxmeter.err" pk dmode=off dunit=peak dcl="" dval dsaid="" ecb build
   # ALERT ONLY BY DEFAULT (BH-9536). kmode=alert: a crossing writes one line
   # (ctx_over_alert) and never signals the session. kmode=kill: the BH-653 stop.
@@ -1726,8 +1734,38 @@ context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-s
         break
       fi
     fi
+    # THE SESSION IDLE STOP (BH-11583, bin/lib/execute-no-progress.sh). The
+    # fingerprint is the session's context tokens, its message count, the
+    # worktree snapshot and the size of the suite progress side files. A poll
+    # that cannot read one of them is activity. No change for the window: the
+    # marker, then the TERM. It is a rolling window, not a limit on total time.
+    # One worktree snapshot serves this rule and the no-progress rule. The
+    # idle check, and its snapshot, run on every idev-th poll (row
+    # lib.execute-no-progress.session_idle_check_polls, fallback 4): the
+    # snapshot is about 1 s on a large repo, and the window is tens of minutes.
+    ids=""; idk=$(( idk + 1 )); idrun=0
+    [ "$idw" -gt 0 ] && [ $(( idk % idev )) = 0 ] && idrun=1
+    { [ "$idrun" = 1 ] || [ -n "$nps" ]; } && ids=$(np_snapshot "$cwd" 2>/dev/null)
+    if [ "$idrun" = 1 ]; then
+      idnow=$(_np_now 2>/dev/null); case "$idnow" in ''|*[!0-9]*) idnow="" ;; esac
+      idf=""
+      [ -n "$tot" ] && [ -n "$ids" ] && idf="$tot|${msgs:-0}|$ids|$(np_idle_side "$OUT" 2>/dev/null)"
+      [ -n "$ids0" ] || ids0="$ids"
+      [ -n "$ids" ] && [ "$ids" != "$ids0" ] && idwr=1
+      if [ -z "$idf" ] || [ -z "$idnow" ] || [ "$idf" != "$idl" ] || [ -z "$idt" ]; then
+        idl="$idf"; idt="$idnow"
+      else
+        case "$(np_idle_decide "$(( idnow - idt ))" "$idw" 2>/dev/null)" in
+          stop*)
+            printf 'rule=idle idle_s=%s window=%s total=%s calls=%s wrote=%s session=%s\n' \
+              "$(( idnow - idt ))" "$idw" "$tot" "${msgs:-0}" "$idwr" "$sid" > "$OUT.idle"
+            kill -TERM "$pid" 2>/dev/null
+            break ;;
+        esac
+      fi
+    fi
     [ -n "$nps" ] || continue
-    npchg=1; [ "$(np_snapshot "$cwd" 2>/dev/null)" = "$nps" ] && npchg=0
+    npchg=1; [ "$ids" = "$nps" ] && npchg=0
     npnow=$(_np_now 2>/dev/null)
     case "$npnow$npt" in ''|*[!0-9]*) npnow=""; ;; *) npnow=$(( npnow - npt )) ;; esac
     nptot="$tot"
@@ -2470,6 +2508,14 @@ ac_cost_row_write() {
     read -r _np < "$OUT.noprogress" || true
     for _nkv in $_np; do case "$_nkv" in rule=*) _nr="${_nkv#*=}" ;; elapsed_s=*) _ne="${_nkv#*=}" ;; esac; done
     _RN="${_RN:+$_RN;}no-progress:rule=${_nr:-?}:elapsed_s=${_ne:-?}"
+    ROW_SRC=killed
+  fi
+  # Same for a session the idle stop ended (BH-11583), from $OUT.idle alone.
+  if [ "$runner" = claude ] && [ -f "$OUT.idle" ]; then
+    local _idl="" _ikv _iis="" _iw=""
+    read -r _idl < "$OUT.idle" || true
+    for _ikv in $_idl; do case "$_ikv" in idle_s=*) _iis="${_ikv#*=}" ;; window=*) _iw="${_ikv#*=}" ;; esac; done
+    _RN="${_RN:+$_RN;}session-idle:idle_s=${_iis:-?}:window=${_iw:-?}"
     ROW_SRC=killed
   fi
   # Same for a session the build tripwire stopped (BH-3481): the first word of
@@ -3386,8 +3432,8 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # try can never be read as a kill on the opus one. The same is true of
         # the cliff marker, which is per-model: the fable rung may have a cliff
         # where the opus rung has none (BH-1384).
-        rm -f "$OUT.ctxkill" "$OUT.cliffcap" "$OUT.tripwire" "$OUT.noprogress"
-        local _DCL="" _CAP="" _CPID="" _MPID="" _CTXF="" _CTXWHY="" _CL="" _LPID="" _NPS="" _NPT="" _NP_MIN="" _NP_PCT=""
+        rm -f "$OUT.ctxkill" "$OUT.cliffcap" "$OUT.tripwire" "$OUT.noprogress" "$OUT.idle"
+        local _DCL="" _CAP="" _CPID="" _MPID="" _CTXF="" _CTXWHY="" _CL="" _LPID="" _NPS="" _NPT="" _NP_MIN="" _NP_PCT="" _NP_IDLE_S=0 _NP_IDLE_NOTE=""
         _CAP=$(_ctx_kill_ceiling "$STAGE" "$PROJECT" "$runner" "$cm")
         # BH-9124: a lane armed only by its declared ceiling is metered too.
         [ "${CONTEXT_KILL_DECLARED:-1}" != 0 ] && _DCL=$(_ctx_declared_row "$STAGE" "$PROJECT" "$runner")
@@ -3433,6 +3479,17 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         if [ -n "$_CAP" ] && np_armed "$STAGE" "$PWD"; then
           _NPS=$(np_snapshot "$PWD" 2>/dev/null) && _NPT=$(date -u +%s) || _NPS=""
         fi
+        # BH-11583: the session idle stop, on every stage whose session the
+        # meter reads and whose cwd is a git worktree. np_idle_armed sets the
+        # effective window; one line says so when the row's value was raised.
+        if { [ -n "$_CAP" ] || [ -n "$_DCL" ]; } && command -v np_idle_armed >/dev/null 2>&1 && np_idle_armed "$PWD"; then
+          [ -z "$_NP_IDLE_NOTE" ] || echo "$(STAMP) [$PROJECT] $STAGE: $_NP_IDLE_NOTE" >> "$HARNESS/logs/claude-cost.log"
+        else
+          # A doubt about the floor (the settings rows could not be read) turns
+          # the stop off for this call, and one line says so.
+          [ "${_NP_IDLE_S:-0}" != 0 ] || [ -z "${_NP_IDLE_NOTE:-}" ] || echo "$(STAMP) [$PROJECT] $STAGE: $_NP_IDLE_NOTE" >> "$HARNESS/logs/claude-cost.log"
+          _NP_IDLE_S=0
+        fi
         if [ -n "$_CAP" ] || [ -n "$_DCL" ] || [ -n "$_CL" ]; then
           # Same invocation, backgrounded so the meter can watch it. $! is the
           # pipeline's last element — the subshell, which execs into timeout, so
@@ -3441,7 +3498,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err" &
           _CPID=$!
           if [ -n "$_CAP" ] || [ -n "$_DCL" ]; then
-            context_meter "$_CPID" "$SESSION_ID" "$_CAP" "$PWD" "$_NPS" "$_NPT" "${_NP_MIN:-0}" "${_NP_PCT:-0}" "$cm" "$(rsb_tokens "$RESUME_BASE_LINE")" &
+            context_meter "$_CPID" "$SESSION_ID" "$_CAP" "$PWD" "$_NPS" "$_NPT" "${_NP_MIN:-0}" "${_NP_PCT:-0}" "$cm" "$(rsb_tokens "$RESUME_BASE_LINE")" "${_NP_IDLE_S:-0}" &
             _MPID=$!
           fi
           # The live meter needs a session to read, like the context meter.
@@ -3537,6 +3594,18 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           printf '\nNO PROGRESS: %s/%s session stopped by the harness: no file changed in the worktree (%s) — output above is TRUNCATED\n' \
             "$STAGE" "$PROJECT" "$_NP" >> "$OUT"
           echo "$(STAMP) [$PROJECT] $STAGE claude: $cm no-progress stop ($_NP) — policy stop, no model escalation and no vendor failover" >> "$HARNESS/logs/failovers.log"
+          break
+        fi
+        # THE SESSION IDLE STOP (BH-11583): the same policy stop, for a session
+        # of any stage with no activity for the idle window. The caller (the
+        # execute relaunch loop, or CC() for the other stages) checkpoints and
+        # calls the stage again: the marker tells it why the session ended.
+        if [ -f "$OUT.idle" ]; then
+          [ "$RC" -eq 0 ] && RC=143
+          local _ID=""; read -r _ID < "$OUT.idle" || true
+          printf '\nSESSION IDLE: %s/%s session stopped by the harness: no activity for the idle window (%s) — output above is TRUNCATED\n' \
+            "$STAGE" "$PROJECT" "$_ID" >> "$OUT"
+          echo "$(STAMP) [$PROJECT] $STAGE claude: $cm session idle stop ($_ID) — policy stop, no model escalation and no vendor failover" >> "$HARNESS/logs/failovers.log"
           break
         fi
         # THE BUILD TRIPWIRE (BH-3481) stops a session the same way, checked
@@ -4122,6 +4191,8 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # only: that branch clears the marker before every attempt.
   NP_STOP=""
   [ "$runner" = claude ] && [ -f "$OUT.noprogress" ] && { NP_STOP=1; BUDGET_STOP=1; }
+  # A SESSION IDLE stop (BH-11583) is the same kind of policy stop.
+  [ "$runner" = claude ] && [ -f "$OUT.idle" ] && { NP_STOP=idle; BUDGET_STOP=1; }
   # An EXTERNAL KILL is not a vendor failure (2026-08-27, after the false hub
   # "CLAUDE AUTH DOWN"): rc 137/143 is SIGKILL/SIGTERM — the OS, an operator or a
   # parent turn ending killed us. The vendor never answered, so there is nothing
@@ -4232,7 +4303,13 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   if [ -n "${JOB_ID:-}" ] && command -v job_update >/dev/null 2>&1; then
     command -v job_heartbeat >/dev/null 2>&1 && job_heartbeat "$JOB_ID" "$STAGE/$runner done" >/dev/null 2>&1
     [ -n "$_SPEND" ] && job_update "$JOB_ID" "stage=$STAGE" "spend_delta=$_SPEND"
-    [ -n "${BUDGET_STOP:-}" ] && job_event "$JOB_ID" "$STAGE" BUDGET_STOP "$runner rc=$RC cost \$${USD:-?}"
+    # A session idle stop (BH-11583) has its own word: the stage is called
+    # again, so it is not the terminal BUDGET_STOP the worker's retry rule reads.
+    if [ "${NP_STOP:-}" = idle ]; then
+      job_event "$JOB_ID" "$STAGE" SESSION_IDLE_STOP "$runner rc=$RC cost \$${USD:-?} $(head -1 "$OUT.idle" 2>/dev/null | head -c 160)"
+    elif [ -n "${BUDGET_STOP:-}" ]; then
+      job_event "$JOB_ID" "$STAGE" BUDGET_STOP "$runner rc=$RC cost \$${USD:-?}"
+    fi
     true
   fi
   # --- The conversation itself (2026-08-29) ------------------------------------
@@ -4921,7 +4998,8 @@ _phase_finish() {
   # budget bound" are different events with different responses, and telling
   # them apart after the fact used to mean grepping one box's ALERTS log.
   [ -n "${KILL_STOP:-}" ]   && note="KILL_STOP $note"
-  [ -n "${BUDGET_STOP:-}" ] && note="BUDGET_STOP $note"
+  if [ "${NP_STOP:-}" = idle ]; then note="SESSION_IDLE_STOP $note"   # BH-11583: not a terminal marker
+  elif [ -n "${BUDGET_STOP:-}" ]; then note="BUDGET_STOP $note"; fi
   # --- Phase 7: record the stage's declared artifact BEFORE closing the phase --
   # The caller (bin/run-build.sh) declares what this stage is supposed to leave
   # behind; this script does not know what a plan or a verdict IS, and does not
@@ -5072,6 +5150,8 @@ elif [ "$RC" -ne 0 ] && [ -n "${BUDGET_STOP:-}" ]; then
     else
       echo "$(STAMP) [$PROJECT] $STAGE CONTEXT KILL: ${PHASE_RUNNER:-$RUNNER} stopped at its lane context ceiling — stage fails by policy; lower fallback/survival lanes NOT engaged. Ceilings live in catalog/context-budgets.json (context_kill_tokens)." >> "$HARNESS/logs/failovers.log"
     fi
+  elif [ "${NP_STOP:-}" = idle ]; then
+    echo "$(STAMP) [$PROJECT] $STAGE SESSION IDLE: ${PHASE_RUNNER:-$RUNNER} stopped with no activity for the idle window ($(head -1 "$OUT.idle" 2>/dev/null)) — stage stops by policy; lower fallback/survival lanes NOT engaged. Row: lib.execute-no-progress.session_idle_stop_s." >> "$HARNESS/logs/failovers.log"
   elif [ -n "${NP_STOP:-}" ]; then
     # The build's RESULT line (bin/lib/rb/execute.sh) is the record a person
     # reads; this is the ladder's.

@@ -1,0 +1,12 @@
+{
+  "env": "SESSION_IDLE_CHECK_POLLS",
+  "type": "int",
+  "default": 4,
+  "min": 1,
+  "max": 40,
+  "unit": "polls",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/lib/execute-no-progress.sh",
+  "note": "BH-11583. The context meter makes the session idle check, with its worktree snapshot (git status and one stat per changed file), on each N-th poll (the poll interval is CONTEXT_KILL_POLL_S, 15 seconds). Measured on a checkout of 16,251 tracked files with 171 changed files: 1.1 to 1.2 seconds per snapshot. With 4 the check runs each 60 seconds. A value outside 1..40 is read as 4. Read by bin/lib/execute-no-progress.sh as ${SESSION_IDLE_CHECK_POLLS:-4}."
+}

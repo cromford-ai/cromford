@@ -1,0 +1,34 @@
+{
+  "id": "alert-critical-flush",
+  "name": "Critical DM batch flush (per-box spool)",
+  "scope": "box",
+  "script": "bin/alert-critical-flush.sh",
+  "cadence": "* * * * *",
+  "boxes": [
+    "project-4",
+    "hub",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-10",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-alert-critical-flush",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/alert-digest.log"
+  },
+  "note": "BH-9448: sends THIS box's critical spool (state/critical-spool/, written by bin/lane-alert.sh --critical while the monitor is off) once its oldest line is alert.critical_batch_s old (settings row, fallback 300), as one digest. An empty spool exits at once. The knobs are settings rows read by bin/lib/critical-batch.sh, not lane knobs. The switch stops this lane only: lane-alert.sh still flushes a due spool on the next --critical line. tests/lane-alert-critical-batch.bh-9448-test.sh."
+}

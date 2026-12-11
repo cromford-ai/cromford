@@ -48,6 +48,10 @@
 # default in catalog/lanes.d/_lib.lane-alert.json — and when nothing answers
 # no DM is sent and ONE ALERTS line says so. Plain text, chunked, no markup. The
 # DM rides the SAME state machine: a suppressed repeat does not DM either.
+# The DM is batched (BH-9448): it waits alert.critical_batch_s in
+# state/critical-spool and lines in one window go as one digest, unless the
+# line is in an alert.critical_immediate class (bin/lib/critical-batch.sh,
+# bin/alert-critical-flush.sh, docs/ALERTS-STATE-MACHINE.md).
 #
 # The orchestrator's own copy (/root/orchestrator/bin/lane-alert.sh, outside
 # this repo) execs this file once bin/harness-sync.sh has installed it.
@@ -212,6 +216,15 @@ if [ -n "$CRITICAL" ] && monitor_off; then
       echo "$(STAMP) [orchestrator/$L] --critical but LANE_ALERT_DM_CHAT did not resolve — no DM sent" >> "$H/logs/ALERTS.log"
     fi
     exit 0
+  fi
+  # THE BATCH (BH-9448): the DM waits in state/critical-spool for
+  # alert.critical_batch_s, so lines in one window leave as ONE digest
+  # (bin/lib/critical-batch.sh). An immediate class, a window of 0 or a lib
+  # that cannot load or spool sends inline below, exactly as before.
+  CB="$BIN/lib/critical-batch.sh"
+  if [ -r "$CB" ] && . "$CB" 2>/dev/null && command -v cb_route >/dev/null 2>&1; then
+    CB_TOK="$TOK"; CB_CHAT="$CHAT"
+    cb_route "${ID:-$(printf '%s' "$BODY" | cksum | cut -d' ' -f1)}" "$L" "$BODY" && exit 0
   fi
   MSG="CRITICAL $BODY"$'\n'"(monitor is off; DM sent directly by lane-alert.sh --critical)"
   while [ -n "$MSG" ]; do

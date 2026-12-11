@@ -417,8 +417,8 @@ lr_verify_cmd() {
 # "CI green on a head" through the one definition below)
 # lr_ci_required <mergify-file> — the check names the repo's merge queue asks of
 #   a PR: every `check-success = "<name>"` under a `queue_conditions:` block, one
-#   per line, sorted. `lead-verdict` is left out: it is the status this very
-#   review publishes, so it is never there before it. The caller hands it the
+#   per line, sorted. Left out: `lead-verdict` (this review publishes it) and
+#   `prequeue-verdict` (BH-11265, the gate after it). The caller hands it the
 #   BASE branch's .mergify.yml, never the PR's own, so a PR cannot drop a name
 #   to make its own skip fire. No file, or no name in it, is rc 1 (the caller
 #   then runs the suite), and so is a file using a YAML anchor, alias, merge key
@@ -437,7 +437,7 @@ lr_ci_required() {
     /^[ \t]*queue_conditions:[ \t]*$/ { q = 1; qi = ind; next }
     q && /check-success[ \t]*=/ {
       s = $0; sub(/.*check-success[ \t]*=[ \t]*/, "", s); sub(/[ \t]*$/, "", s)
-      gsub(/^["\047]|["\047]$/, "", s); if (s != "" && s != "lead-verdict") print s }' "$f" | sort -u)
+      gsub(/^["\047]|["\047]$/, "", s); if (s != "" && s != "lead-verdict" && s != "prequeue-verdict") print s }' "$f" | sort -u)
   [ -n "$names" ] || return 1
   printf '%s\n' "$names"
 }

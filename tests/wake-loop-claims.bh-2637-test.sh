@@ -137,7 +137,9 @@ case_C() { # the claim body carries exactly this box's repos, lowercased
     || { echo "C project-3 claim body: $b"; return 1; }
   fresh; wakes; run_as box-hub; b=$(claim_body)
   # TEST-CHANGE (BH-4057): the hub also claims every repo's lead-land rows, because only the hub lands.
-  [ "$(jq -c .repos <<<"$b")" = '["example-org/project-1"]' ] && [ "$(jq -c .kinds_all_repos <<<"$b")" = '["pr","checks","lead-land"]' ] \
+  # TEST-CHANGE (BH-11645): and, through the default-on wake class client-approval, every repo's
+  # client-approval rows (the board's approval.decided notify). The body is still pinned exactly.
+  [ "$(jq -c .repos <<<"$b")" = '["example-org/project-1"]' ] && [ "$(jq -c .kinds_all_repos <<<"$b")" = '["pr","checks","lead-land","client-approval"]' ] \
     || { echo "C hub claim body: $b"; return 1; }
   fresh; wakes; WAKE_CLAIM_LIMIT=7 run_as box-project-3-1; b=$(claim_body)
   [ "$(jq -c .limit <<<"$b")" = 7 ] || { echo "C WAKE_CLAIM_LIMIT=7 body: $b"; return 1; }

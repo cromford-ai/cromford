@@ -342,6 +342,11 @@ class_on() {
 # than replaying in a burst when it is armed.
 [ "$IS_HUB" = 1 ] && class_on queue && ALL_KINDS="${ALL_KINDS:+$ALL_KINDS,}queue"
 # <<< queue wakes (BH-4059)
+# >>> client-approval wakes (BH-11645)
+# The armed hub claims every repo's `client-approval` rows (the board's
+# approval.decided notify): the C0 markers and the conductor live on the hub.
+[ "$IS_HUB" = 1 ] && class_on client-approval && ALL_KINDS="${ALL_KINDS:+$ALL_KINDS,}client-approval"
+# <<< client-approval wakes (BH-11645)
 
 exec 9>"$H/locks/wake-loop.lock"
 flock -n 9 || exit 0
@@ -1117,6 +1122,18 @@ drain() {
              continue ;;
     esac
     # <<< queue wakes (BH-4059)
+    # >>> client-approval wakes (BH-11645). Acked on every box, never an issue
+    # key (no triage start) and never `unknown kind`. On the armed hub, for a
+    # fleet repo whose event starts are on, the class collects the ticket key.
+    case "$kind" in
+      client-approval)
+        if [ "$IS_HUB" = 1 ] && class_on client-approval && command -v wc_client_approval_row >/dev/null 2>&1 \
+           && project=$(repo_project "$repo") && es_on "$project"; then
+          wc_client_approval_row "$project" "$kind" "$key" "$event" "$repo" "$id" || true
+        fi
+        continue ;;
+    esac
+    # <<< client-approval wakes (BH-11645)
     # THE HOOK IS ORG-WIDE ON PURPOSE (one hook, no per-repo bookkeeping to keep
     # in sync with fleet.conf), so deliveries for repos the fleet does not run
     # are the NORMAL case rather than an error. Named ONCE PER REPO PER DRAIN

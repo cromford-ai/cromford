@@ -25,7 +25,12 @@
         # the head and la_decide rc 1, our label comes off once per (PR, head)
         # and the row falls through to the gate, which makes it
         # NEEDS_HUMAN_VERDICT in this same tick.
-        [ "$MC_INQUEUE" = 1 ] && mc_nhv_unqueue "$SLUG" "$KEY" "$URL" "$NUM" "$HEAD" "${RAWLBL:-}" "$MERGES" && MC_INQUEUE=0 ;;
+        [ "$MC_INQUEUE" = 1 ] && mc_nhv_unqueue "$SLUG" "$KEY" "$URL" "$NUM" "$HEAD" "${RAWLBL:-}" "$MERGES" && MC_INQUEUE=0
+        # NO PRE-QUEUE VERDICT ON A LABELLED HEAD (BH-11265). Whatever MC_INQUEUE
+        # says: a head labelled by any actor with no prequeue-verdict status
+        # loses our label once per (PR, head), with one comment, and falls to
+        # the READY arm, where pq_gate publishes the status and re-adds it.
+        command -v pq_unverdicted >/dev/null 2>&1 && pq_unverdicted "$SLUG" "$KEY" "$URL" "$NUM" "$HEAD" "${RAWLBL:-}" "$MERGES" && MC_INQUEUE=0 ;;
     esac
   fi
   # ---- the NATIVE queue's ejection witness now lives here (BH-784) ----------

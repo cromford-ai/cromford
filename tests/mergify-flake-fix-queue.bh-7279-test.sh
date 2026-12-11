@@ -46,8 +46,12 @@ for J in "$T/bh.json" "$T/committed.json"; do
   jq -e '(.queue_rules[] | select(.name == "flake-fix")) as $s
          | $s.batch_size == 1 and $s.batch_max_wait_time == "0 s" and $s.max_checks_retries == 0' "$J" >/dev/null 2>&1 \
     && ok || bad "G1 $L: a flake-fix queue with batch_size 1, 0 s, 0 retries: $(jq -c '[.queue_rules[]? | {name, batch_size, batch_max_wait_time, max_checks_retries}]' "$J" 2>/dev/null)"
+  # TEST-CHANGE (BH-11265): `check-success=prequeue-verdict` is default-only
+  # (the ticket keeps flake-fix's rules); that one name is exempt, and
+  # flake-fix must NOT carry it.
   jq -e "$NORM"'((.queue_rules[] | select(.name == "flake-fix") | .queue_conditions | norm) - ["label=queue-flake-fix"])
-         == (.queue_rules[] | select(.name == "default") | .queue_conditions | norm)
+         == ((.queue_rules[] | select(.name == "default") | .queue_conditions | norm) - ["check-success=prequeue-verdict"])
+         and ((.queue_rules[] | select(.name == "flake-fix") | .queue_conditions | norm) | index("check-success=prequeue-verdict") == null)
          and ((.queue_rules[] | select(.name == "flake-fix") | .queue_conditions | norm) | index("label=queue-flake-fix") != null)' "$J" >/dev/null 2>&1 \
     && ok || bad "G1 $L: flake-fix's queue_conditions are default's plus label=queue-flake-fix, nothing loosened"
   jq -e "$NORM"'(.queue_rules[] | select(.name == "flake-fix") | .merge_conditions | norm) == (.queue_rules[] | select(.name == "default") | .merge_conditions | norm)' "$J" >/dev/null 2>&1 \

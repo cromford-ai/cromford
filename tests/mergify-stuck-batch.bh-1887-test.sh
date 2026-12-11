@@ -244,16 +244,27 @@ pass
 # §1f: the repo's own .mergify.yml (quoted names with spaces, an em dash, two
 # queues repeating the same list) parses to its seven distinct names.
 reset_case; cp "$DIR/.mergify.yml" "$T/mergify.yml"
+# TEST-CHANGE (BH-11265): the default queue now also names the STATUS
+# prequeue-verdict. In prod mc_mergify_required_checks skips it through
+# qsc_list (bin/lib/queue-status-contexts.sh, beside bin/lib/mc/ on every
+# box); this scratch tree has no copy, so the suite sources the lib here, the
+# same lib the reader loads, and asserts the status is not a required name.
+# shellcheck source=bin/lib/queue-status-contexts.sh
+. "$DIR/bin/lib/queue-status-contexts.sh" || exit 1
 REQ=$(mc_mergify_required_checks "$SLUG"); rc=$?
 # BH-3348: minus lead-verdict, a commit status on the PR head that a batch
 # draft never carries (mc_mergify_required_checks skips it).
 # TEST-CHANGE (#11278): the synced render writes `"check-success=<name>"`; the
 # hand file wrote `check-success = "<name>"`. WANT reads both shapes.
-WANT=$(sed -n '/^queue_rules:/,/^[a-z_]*:/p' "$DIR/.mergify.yml" | sed -nE 's/^ *- (check-success = "(.*)"|"check-success=(.*)")$/\2\3/p' | grep -vx lead-verdict | awk '!s[$0]++')
+# TEST-CHANGE (BH-11265): with the synced shape WANT also read the STATUS
+# prequeue-verdict, so WANT drops every status context the reader skips
+# (qsc_list: lead-verdict and prequeue-verdict), not lead-verdict alone.
+WANT=$(sed -n '/^queue_rules:/,/^[a-z_]*:/p' "$DIR/.mergify.yml" | sed -nE 's/^ *- (check-success = "(.*)"|"check-success=(.*)")$/\2\3/p' | grep -vxF "$(qsc_list)" | awk '!s[$0]++')
 [ "$rc" = 0 ] && [ -n "$WANT" ] && [ "$REQ" = "$WANT" ] && ok \
   || bad "§1f: the repo's .mergify.yml parses to its required names (rc=$rc, got: $REQ; want: $WANT)"
 [ "$(grep -c . <<<"$REQ")" = 7 ] && ok || bad "§1f: seven names (got: $(grep -c . <<<"$REQ"))"
 grep -qx "Mission Control SPA — unit tests + build" <<<"$REQ" && ok || bad "§1f: a name with an em dash survives intact"
+grep -qx prequeue-verdict <<<"$REQ" && bad "§1f: the prequeue-verdict status is not a required check name (got: $REQ)" || ok
 
 # ============================================================================
 # §2. only the OLDEST open batch draft alerts

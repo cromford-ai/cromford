@@ -91,9 +91,13 @@ L=$(gate AGENT_CALL_LANE=prebuild-repro bash -c '. "$LIB"; llm_gate_lane_id exec
 [ "$L" = prebuild-repro ] && ok || bad "4: a named prebuild-repro call resolved '$L'"
 grep -Eq 'export[[:space:]].*AGENT_CALL_LANE|^[[:space:]]*AGENT_CALL_LANE=[^[:space:]]*[[:space:]]*(;|#|$)' "$DIR/bin/lib/rb/plan.sh" \
   && bad "4: bin/lib/rb/plan.sh exports or sets AGENT_CALL_LANE outside a command prefix" || ok
+# BH-11583: the build stage is called again after a session idle stop, so the
+# name is there more than once. The rule stays: at least one, and EVERY line
+# that holds it is an agent-call prefix (it also holds AGENT_CALL_ARTIFACT_KIND=).
 N=$(grep -c 'AGENT_CALL_LANE=fly-pool' "$DIR/bin/lib/rb/plan.sh")
-[ "$N" = 1 ] && grep 'AGENT_CALL_LANE=fly-pool' "$DIR/bin/lib/rb/plan.sh" | grep -q 'AGENT_CALL_ARTIFACT_KIND=' \
-  && ok || bad "4: AGENT_CALL_LANE=fly-pool is not exactly once, on the agent-call prefix ($N)"
+NP=$(grep 'AGENT_CALL_LANE=fly-pool' "$DIR/bin/lib/rb/plan.sh" | grep -c 'AGENT_CALL_ARTIFACT_KIND=')
+[ "$N" -ge 1 ] && [ "$N" = "$NP" ] \
+  && ok || bad "4: AGENT_CALL_LANE=fly-pool must be on an agent-call prefix on every line that holds it ($NP of $N)"
 
 echo "llm-build-lane.bh-2578: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

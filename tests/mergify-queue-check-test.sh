@@ -87,8 +87,13 @@ OUT=$("$MT" --check 2>&1); RC=$?
 # (BH-9039): that status is now the status_check_any regex
 # `check-success~=^(lead-verdict|harness-verdict)$`, which q() prints as the
 # regex; tests/verdict-builder-context.bh-9039-test.sh pins it.
-[ "$(q "$DIR/.mergify.yml" default queue_conditions | grep -vxF -e '"lead-verdict"' -e '^(lead-verdict|harness-verdict)$' | wc -l | tr -d ' ')" = 3 ] && ok \
+# TEST-CHANGE (BH-11265): the default queue also names the pre-queue STATUS
+# `prequeue-verdict` (not a CI check); it is excluded from the count and
+# required on its own line.
+[ "$(q "$DIR/.mergify.yml" default queue_conditions | grep -vxF -e '"lead-verdict"' -e '^(lead-verdict|harness-verdict)$' -e prequeue-verdict | wc -l | tr -d ' ')" = 3 ] && ok \
   || bad "K5: cromford queues a PR on the three fast checks: $(q "$DIR/.mergify.yml" default queue_conditions | tr '\n' ',')"
+q "$DIR/.mergify.yml" default queue_conditions | grep -qxF prequeue-verdict && ok \
+  || bad "K5: cromford's default queue requires prequeue-verdict: $(q "$DIR/.mergify.yml" default queue_conditions | tr '\n' ',')"
 
 echo "mergify-queue-check: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

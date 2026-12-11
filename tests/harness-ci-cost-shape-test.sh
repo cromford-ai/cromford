@@ -157,6 +157,11 @@ for r in rules:
     # not a CI job; it gates admission (queue) and never the batch draft (merge).
     ok() if VERDICT in qc and VERDICT not in mc else bad(f"S6: {qn} must require {VERDICT} in queue_conditions only: {sorted(qc)} / {sorted(mc)}")
     qc = qc - {VERDICT}
+    # TEST-CHANGE (BH-11265): the default queue also requires the commit STATUS
+    # prequeue-verdict (the pre-queue gate, default queue only), not a CI job.
+    if qn == "default":
+        ok() if "prequeue-verdict" in qc and "prequeue-verdict" not in mc else bad(f"S6: default must require prequeue-verdict in queue_conditions only: {sorted(qc)}")
+    qc = qc - {"prequeue-verdict"}
     ok() if qc == FAST else bad(f"S6: {qn}.queue_conditions must be exactly the fast checks (an ordinary PR never runs the corpus, so asking for it there stalls every PR): {sorted(qc)}")
     ok() if mc == ALL7 else bad(f"S6: {qn}.merge_conditions must be all seven checks (the batch draft runs them): {sorted(mc)}")
     ok() if qc != mc else bad(f"S6: {qn} queue and merge checks are the same list — Mergify could then check a PR in place and never run the corpus")

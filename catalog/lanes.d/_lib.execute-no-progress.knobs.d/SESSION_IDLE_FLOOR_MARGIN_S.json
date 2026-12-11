@@ -1,0 +1,12 @@
+{
+  "env": "SESSION_IDLE_FLOOR_MARGIN_S",
+  "type": "int",
+  "default": 300,
+  "min": 60,
+  "max": 3600,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/lib/execute-no-progress.sh",
+  "note": "BH-11583. The margin of the session idle floor. The effective session idle window (knob SESSION_IDLE_STOP_S) is never under max(run_build.verify.suite_stall_s, run_build.verify.suite_stall_cpu_only_s) plus this many seconds, so a session is not stopped while a suite run it waits on is still inside its own stall rule. A value outside 60..3600 is read as 300. Read by bin/lib/execute-no-progress.sh as ${SESSION_IDLE_FLOOR_MARGIN_S:-300}."
+}
