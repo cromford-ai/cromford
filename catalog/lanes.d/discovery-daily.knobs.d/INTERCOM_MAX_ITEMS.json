@@ -1,0 +1,11 @@
+{
+  "env": "INTERCOM_MAX_ITEMS",
+  "type": "int",
+  "default": 50,
+  "min": 1,
+  "max": 150,
+  "zero_means": null,
+  "read_in": "bin/lib/discovery/intercom.sh",
+  "note": "BH-9796: the Intercom search page size and the cut of the merged conversation and ticket list (150 is the Intercom page cap). Read in bin/lib/discovery/intercom.sh _dd_ic_knobs; 50 is the code fallback.",
+  "settable": true
+}

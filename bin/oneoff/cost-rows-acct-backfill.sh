@@ -1,5 +1,6 @@
 #!/bin/bash
-# bin/cost-rows-acct-backfill.sh [--accounts-dir <dir>] [--out <file.sql>]
+# bin/oneoff/cost-rows-acct-backfill.sh [--accounts-dir <dir>] [--out <file.sql>]
+# EXPIRES: 2027-01-08
 #
 # BH-3986 one-shot, DRY-RUN ONLY: prints the SQL that rewrites historic
 # cost_rows whose auth_account is `acct:<name>` to that account's canonical
@@ -10,7 +11,7 @@
 #
 # It sends nothing and has no --apply. A human reviews the file and applies it
 # from the hub, where the registry lives:
-#   bin/cost-rows-acct-backfill.sh --out /tmp/acct-backfill.sql
+#   bin/oneoff/cost-rows-acct-backfill.sh --out /tmp/acct-backfill.sql
 #   wrangler d1 execute harness-jobs --remote --file=/tmp/acct-backfill.sql
 # Runbook: docs/notes/2026-10-03-BH-3986-cost-row-attribution.md.
 #
@@ -37,13 +38,13 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --accounts-dir) DIR="${2:-}"; shift 2 || { echo "--accounts-dir needs a value" >&2; exit 2; } ;;
     --out)          OUTF="${2:-}"; shift 2 || { echo "--out needs a value" >&2; exit 2; } ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 if [ -z "$DIR" ]; then
   # shellcheck source=/dev/null
-  . "$(dirname "$0")/lib/env-path.sh" 2>/dev/null || . "$HARNESS/bin/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "$HARNESS/env"; }
+  . "$(dirname "$0")/../lib/env-path.sh" 2>/dev/null || . "$HARNESS/bin/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "$HARNESS/env"; }
   DIR="$(harness_env_dir "$HARNESS")/accounts.d"
 fi
 [ -d "$DIR" ] && [ -r "$DIR" ] || { echo "accounts dir not readable: $DIR" >&2; exit 2; }

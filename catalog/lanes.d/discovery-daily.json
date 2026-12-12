@@ -20,7 +20,7 @@
       "default": "",
       "zero_means": null,
       "read_in": "bin/lib/discovery-daily.sh",
-      "note": "BH-9795: comma list of the discovery sources this project reads (part 1: sentry). Each name needs bin/lib/discovery/<name>.sh. Empty = the lane does nothing for the project and the missed-run check skips it. Read in bin/lib/discovery-daily.sh as ${DISCOVERY_SOURCES:-}. Set it per project with bin/discovery-setup.sh. Checked before use: with the spaces removed the whole value must match ^[a-z0-9,-]*$ (else one log line and no source is read), and each name must match ^[a-z0-9-]+$ and have bin/lib/discovery/<name>.sh (else one log line and that name is skipped).",
+      "note": "BH-9795: comma list of the discovery sources this project reads (sentry, intercom). Each name needs bin/lib/discovery/<name>.sh. Empty = the lane does nothing for the project and the missed-run check skips it. Read in bin/lib/discovery-daily.sh as ${DISCOVERY_SOURCES:-}. Set it per project with bin/discovery-setup.sh. Checked before use: with the spaces removed the whole value must match ^[a-z0-9,-]*$ (else one log line and no source is read), and each name must match ^[a-z0-9-]+$ and have bin/lib/discovery/<name>.sh (else one log line and that name is skipped).",
       "settable": true
     },
     {

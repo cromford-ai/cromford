@@ -396,6 +396,24 @@ if [ -n "$ALSO_IN" ]; then
 fi
 [ -s "$TMP/why" ] || [ -s "$TMP/also.keep" ] || die2 "the selection came back empty (${REASON:-no reason given})"
 
+# SELECTION SIZE (BH-11460): the size line, the lead-review NOTE and the
+# tripwire, all in bin/lib/selection-size.sh. Report only: nothing here changes
+# the selection or the rc. The knobs are fly-pool rows; each literal below is
+# the documented fallback of its row.
+SEL_LINE=""; SEL_NOTE=""
+if [ -s "$TMP/why" ] && . "$SELF_DIR/lib/selection-size.sh" 2>/dev/null && command -v ss_line >/dev/null 2>&1; then
+  SEL_TOTAL=$(sed -n 's/^impact: [0-9]* of \([0-9]*\) suites.*/\1/p' <<<"$REASON")
+  SEL_FILES=$(git -C "$ROOT" diff --name-only "$FORK..$HEAD_REF" 2>/dev/null | grep -c .)
+  SEL_LINE=$(ss_line "$TMP/why" "${SEL_TOTAL:-?}")
+  echo "impact-gate: selection: $SEL_LINE"
+  SEL_N=$(ss_selected "$TMP/why")
+  SEL_NOTE=$(ss_note "$SEL_N" "$SEL_FILES" "$(gate_knob SELECTION_NOTE_SUITES 100)" "$(gate_knob SELECTION_NOTE_FILES 10)") || SEL_NOTE=""
+  [ -z "$SEL_NOTE" ] || echo "impact-gate: $SEL_NOTE"
+  ss_tripwire "$TMP/why" "$PROJECT_SLUG" "$(gate_knob SELECTION_TRIPWIRE_SUITES 300)" | sed 's/^/impact-gate: /'
+else
+  [ ! -s "$TMP/why" ] || echo "impact-gate: selection-size: off (lib failed)"
+fi
+
 # >>> topred tier (BH-9583)
 # TOPRED. The suites that turned the most builds of this repo GATE_RED in the
 # last D days (GET /api/gate-red/top, worker/jobs/src/routes/gate-red-rank.js,
@@ -983,6 +1001,8 @@ if [ -n "$TABLE_OUT" ]; then
     if [ "$FM" = 1 ]; then FM_TAIL=" Ran on HEAD merged with main ${FM_SHA:0:8}: $FM_M."
     elif [ "$FRESH_ON" = 1 ]; then FM_TAIL=" Fresh main: off ($FM_WHY)."; fi
     echo "${REASON#impact: }. Left to CI: $L by the cap, $B by the budget.$([ "$BN" -gt 0 ] && printf ' Left to the nightly run only (nightly tier, no batch runs them): %s.' "$BN")$([ "$SR_R" -gt 0 ] && printf ' Reused from the suite ledger (not re-run here): %s.' "$SR_R")$([ "$SR_D" -gt 0 ] && printf ' Red in the suite ledger (not run here): %s.' "$SR_D")$FM_TAIL"
+    [ -z "$SEL_LINE" ] || echo "Selection: $SEL_LINE."
+    [ -z "$SEL_NOTE" ] || echo "$SEL_NOTE"
     echo
     echo "| suite | why |"
     echo "|---|---|"

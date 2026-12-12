@@ -1,0 +1,11 @@
+{
+  "env": "INTERCOM_TIMEOUT_S",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "max": 60,
+  "zero_means": null,
+  "read_in": "bin/lib/discovery/intercom.sh",
+  "note": "BH-9796: curl -m seconds of each Intercom request. Read in bin/lib/discovery/intercom.sh _dd_ic_knobs; 10 is the code fallback.",
+  "settable": true
+}

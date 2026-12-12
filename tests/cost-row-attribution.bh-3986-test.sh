@@ -15,13 +15,13 @@
 #   AC2  field 6 is the served model and `requested_model=` rides in the note
 #        (field 24): grok fall-through, call-guard and tripwire refusals with a
 #        grok primary, no token for claude, an honest route miss.
-#   AC3  bin/cost-rows-acct-backfill.sh, the dry-run SQL a human applies.
+#   (AC3, the backfill SQL printer, moved with the script to bin/oneoff/ and to
+#   tests/cost-rows-acct-backfill.bh-11692-test.sh in BH-11692.)
 #   AC4  a box whose sync has not landed the new cost-row.sh: both writers
 #        still write the row the old rule wrote, never abort after the call.
 #
-# Everything DRIVES the real bin/agent-call.sh / bin/claude-cost.sh /
-# bin/cost-rows-acct-backfill.sh against fake CLIs and reads the artifacts
-# (logs/cost.csv, the emitted SQL applied to a scratch SQLite). The pinned and
+# Everything DRIVES the real bin/agent-call.sh / bin/claude-cost.sh against
+# fake CLIs and reads the artifacts (logs/cost.csv). The pinned and
 # no-acct-note negatives also call the lib function, which is what both
 # writers call.
 # Run from anywhere: tests/cost-row-attribution.bh-3986-test.sh (exit 0 = pass)
@@ -345,64 +345,5 @@ grep -qx 'pin=own:project-3/pinned' <<<"$LIBSTUB" && grep -qx 'def=unknown/none'
 cmp -s <(sed -n '/^command -v cost_row_auth_account /,/^command -v cost_row_model_note /p' "$DIR/bin/agent-call.sh") \
        <(sed -n '/^command -v cost_row_auth_account /,/^command -v cost_row_model_note /p' "$DIR/bin/claude-cost.sh") \
   && ok || bad "AC4 agent-call.sh and claude-cost.sh carry different stale-lib stubs"
-
-# ============================================================================
-# AC3 — the backfill generator, dry-run only
-# ============================================================================
-BF="$DIR/bin/cost-rows-acct-backfill.sh"
-if [ ! -x "$BF" ]; then
-  bad "AC3 bin/cost-rows-acct-backfill.sh is missing or not executable"
-else
-  SQL=$(bash "$BF" --accounts-dir "$T/env/accounts.d" 2>"$T/bf.err"); brc=$?
-  [ "$brc" = 0 ] && ok || bad "AC3(a) rc $brc: $(cat "$T/bf.err")"
-  [ "$(grep -c '^UPDATE cost_rows' <<<"$SQL")" = 2 ] && ok || bad "AC3(a) want exactly 2 UPDATE blocks: $SQL"
-  grep -qF "SET auth_account = 'max1@example.com'" <<<"$SQL" && grep -qF "SET auth_account = 'max5@example.com'" <<<"$SQL" \
-    && ok || bad "AC3(a) max1/max5 targets missing: $SQL"
-  grep -qF "raw = REPLACE(raw, ',acct:max1,', ',max1@example.com,')" <<<"$SQL" && ok || bad "AC3(a) the raw REPLACE clause is missing: $SQL"
-  grep -qF "before_max1" <<<"$SQL" && grep -qF "after_max1" <<<"$SQL" && ok || bad "AC3(a) before_/after_ SELECTs missing"
-  grep -q max9 <<<"$SQL" && bad "AC3(a) an unlabelled account got a block: $SQL" || ok
-  grep -q tok-max1-fixture <<<"$SQL" && bad "AC3(e) the fixture token is in the SQL" || ok
-  # (b) quoting and refusal
-  mkdir -p "$T/bfq" "$T/bfc" "$T/bfe"
-  printf 'ACCOUNT_NAME=max2\nACCOUNT_LABEL=o'"'"'neil@x.test\n' > "$T/bfq/max2.env"
-  SQLQ=$(bash "$BF" --accounts-dir "$T/bfq" 2>/dev/null)
-  grep -qF "'o''neil@x.test'" <<<"$SQLQ" && ok || bad "AC3(b) a quote in the label must be doubled: $SQLQ"
-  printf 'ACCOUNT_NAME=max3\nACCOUNT_LABEL=a,b@x.test\n' > "$T/bfc/max3.env"
-  SQLC=$(bash "$BF" --accounts-dir "$T/bfc" 2>/dev/null); crc=$?
-  [ "$crc" = 2 ] && [ -z "$SQLC" ] && ok || bad "AC3(b) a comma label must be rc 2 with no SQL (rc $crc): $SQLC"
-  # (c) nothing to emit
-  bash "$BF" --accounts-dir "$T/bfe" >"$T/bfe.out" 2>&1; erc=$?
-  [ "$erc" = 1 ] && grep -qi 'no account' "$T/bfe.out" && ok || bad "AC3(c) an empty dir must be rc 1 with a message (rc $erc): $(cat "$T/bfe.out")"
-  # --out writes the same SQL to a file
-  bash "$BF" --accounts-dir "$T/env/accounts.d" --out "$T/bf.sql" >/dev/null 2>&1
-  [ "$(cat "$T/bf.sql" 2>/dev/null)" = "$SQL" ] && ok || bad "AC3 --out did not write the printed SQL"
-  # (d) apply it to a scratch table built from the worker's own schema
-  if command -v python3 >/dev/null && python3 -c 'import sqlite3' 2>/dev/null; then
-    DOUT=$(python3 - "$DIR/worker/jobs/schema.sql" "$T/bf.sql" <<'PY'
-import sqlite3, sys
-db = sqlite3.connect(':memory:')
-db.executescript(open(sys.argv[1]).read())
-def line(acct, i):
-    return ','.join(['2026-10-01T00:00:0%dZ' % i, 'orgo-desktop', 'p', 'triage', 'claude', 'm', '0', '1',
-                     '1', '1', '0', '0', '0.01', 'subscription', 'fp', acct, 's', 'transcript', '', '', '', '', '', 'acct=max1', '', ''])
-rows = [('acct:max1', 1), ('acct:max1', 2), ('acct:max1', 3), ('max1@example.com', 4), ('acct:max10', 5)]
-for a, i in rows:
-    db.execute("INSERT INTO cost_rows (box,row_hash,line_no,auth_account,raw,inserted_at) VALUES ('b',?,?,?,?,'2026-10-01T00:00:00Z')", ('h%d' % i, i, a, line(a, i)))
-sql = open(sys.argv[2]).read()
-db.executescript(sql)
-left = db.execute("SELECT COUNT(*) FROM cost_rows WHERE auth_account='acct:max1'").fetchone()[0]
-same = db.execute("SELECT COUNT(DISTINCT auth_account), COUNT(*) FROM cost_rows WHERE row_hash IN ('h1','h2','h3','h4')").fetchone()
-raw_ok = all(r.split(',')[15] == a for a, r in db.execute("SELECT auth_account, raw FROM cost_rows"))
-ten = db.execute("SELECT auth_account FROM cost_rows WHERE row_hash='h5'").fetchone()[0]
-before = db.total_changes
-db.executescript(sql)
-print('left=%d distinct=%d n=%d raw=%s ten=%s rerun=%d' % (left, same[0], same[1], raw_ok, ten, db.total_changes - before))
-PY
-)
-    [ "$DOUT" = "left=0 distinct=1 n=4 raw=True ten=acct:max10 rerun=0" ] && ok || bad "AC3(d) applied SQL result: $DOUT"
-  else
-    echo "AC3(d) skipped: no python3 sqlite3 module on this box"
-  fi
-fi
 
 echo "cost-row-attribution.bh-3986: $PASS pass, $FAIL fail"; [ "$FAIL" -eq 0 ]

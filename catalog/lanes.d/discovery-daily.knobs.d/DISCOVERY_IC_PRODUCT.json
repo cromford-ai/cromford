@@ -1,0 +1,10 @@
+{
+  "env": "DISCOVERY_IC_PRODUCT",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/lib/discovery-daily.sh",
+  "note": "BH-9796: the product key of this project for the Intercom product split: project-6-os (the project-6 OS web app) or project-5 (the project-5 scan and desktop app). An Intercom item the model puts in the other product only becomes noise other-product. Empty or any other value: the intercom source is not-configured and makes no request (fail closed). Read in bin/lib/discovery-daily.sh dd_knobs as DD_IC_PRODUCT. The name is DISCOVERY_IC_PRODUCT, not the ticket wording DISCOVERY_INTERCOM_PRODUCT: lane.discovery-daily.<project>.discovery_intercom_product is 67 characters for the longest fleet slug and PUT /api/settings refuses anything over 64; this knob must stay per project.",
+  "settable": true
+}

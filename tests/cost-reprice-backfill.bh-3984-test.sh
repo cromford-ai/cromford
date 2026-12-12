@@ -1,6 +1,6 @@
 #!/bin/bash
 # tests/cost-reprice-backfill.bh-3984-test.sh — BH-3984: the one-off, human-run
-# bin/cost-reprice-backfill.sh reprices historic grok rows and blank rows with
+# bin/oneoff/cost-reprice-backfill.sh reprices historic grok rows and blank rows with
 # tokens from cost_price_tokens, and only ever writes a SQL file.
 #
 # DRIVEN, NOT GREPPED. The real script, through the real bin/jobs-client.sh and
@@ -31,7 +31,7 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 missing — skipping"; exi
 command -v curl >/dev/null 2>&1 || { echo "curl missing — skipping"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "jq missing — skipping"; exit 0; }
 
-BF="$DIR/bin/cost-reprice-backfill.sh"
+BF="$DIR/bin/oneoff/cost-reprice-backfill.sh"
 mkdir -p "$T/h/logs" "$T/h/env" "$T/h/flags" "$T/h/state"
 : > "$T/h/env/global.env"
 cat > "$T/prices.json" <<'EOF'

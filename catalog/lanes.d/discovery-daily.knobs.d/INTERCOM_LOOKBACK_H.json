@@ -1,0 +1,11 @@
+{
+  "env": "INTERCOM_LOOKBACK_H",
+  "type": "int",
+  "default": 24,
+  "min": 1,
+  "max": 336,
+  "zero_means": null,
+  "read_in": "bin/lib/discovery/intercom.sh",
+  "note": "BH-9796: hours of the Intercom search window (updated_at > now - this). Read in bin/lib/discovery/intercom.sh _dd_ic_knobs; 24 is the code fallback.",
+  "settable": true
+}

@@ -2,6 +2,7 @@
 # bin/machine-enroll.sh — BH-5348: enroll a machine outside the pool as a
 # participant (worker/jobs/src/routes/participants.js), check its status, and,
 # from the console side, approve, deny or revoke it.
+# OPERATOR-TOOL: a machine owner (request/status/revoke) and the console lead (approve/deny), by hand, per docs/add-your-own-machine.md.
 #
 # THE PARTICIPANT TOKEN. `request` generates 32 random bytes (64 hex) into
 # HARNESS_PARTICIPANT_TOKEN_FILE (default

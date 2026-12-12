@@ -1,16 +1,18 @@
 #!/bin/bash
 # tests/determinism-lint-bin-batch1.bh-6652-test.sh — BH-6652 (C1 of #6109):
-# the 17 bin/ files of batch 1 hold no race-sigpipe-echo hit, and the rewritten
+# the 16 bin/ files of batch 1 hold no race-sigpipe-echo hit, and the rewritten
 # lib checks still read a true match as a match when the input is bigger than
 # one pipe buffer. bin/ is not in the rule's scope until C6, so this suite
 # builds that scope line into a temp conf and lints these files only.
+# bin/cost-rows-acct-backfill.sh moved to bin/oneoff/ (BH-11692) and its lint
+# case is in tests/cost-rows-acct-backfill.bh-11692-test.sh.
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "  PASS $1"; }
 no() { FAIL=$((FAIL+1)); echo "  FAIL $1"; }
 
-FILES="bin/cost-caps-seed.sh bin/cost-rows-acct-backfill.sh bin/disk-clean.sh
+FILES="bin/cost-caps-seed.sh bin/disk-clean.sh
 bin/env-diff.sh bin/file-health-ticket.sh bin/fix-round-claim.sh
 bin/fleet-status-push.sh bin/fly-dispatch.sh bin/fly-pool.sh
 bin/fly-results-ingest.sh bin/guardrail-promote.sh bin/harness-ctl.sh

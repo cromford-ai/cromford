@@ -1,0 +1,22 @@
+# catalog/suite-hubs.txt — the hub scripts (BH-11460). A suite that runs or
+# sources one of these is selected by every change to every library the hub
+# loads. tests/suite-hub-load-ratchet.bh-11460-test.sh fails a NEW suite that
+# loads a hub with no `# hub-load: <reason>` line; rule D74 in
+# prompts/build-discipline.d/ says why. One repo-relative path per line, sorted.
+#
+# Seed, measured 2026-12-05 (suites that name the script):
+#   grep -oE "bin/[A-Za-z0-9._-]+\.sh" tests/*.sh tests/mc/*.sh | sort -u \
+#     | awk -F: '{print $2}' | sort | uniq -c | sort -rn
+# the 5 most named (jobs-client 1,375, fleet-conf 1,163, agent-call 684,
+# lane-alert 630, beat 613), the 2 plan hubs that load bin/lib/additive-overlap.sh
+# (plan-overlap 20, plan-sibling 10) and the 2 the ticket names
+# (merge-conductor 363, fly-pool 283).
+bin/agent-call.sh
+bin/beat.sh
+bin/fleet-conf.sh
+bin/fly-pool.sh
+bin/jobs-client.sh
+bin/lane-alert.sh
+bin/merge-conductor.sh
+bin/plan-overlap.sh
+bin/plan-sibling.sh

@@ -7,7 +7,7 @@
 #
 # THE RUN, in this order (the steps after 5 are dd_run in bin/lib/discovery-daily.sh):
 #   1. the project must be a fleet.conf name ([a-z0-9-]+), else usage, rc 2;
-#   2. env load, lane_gate_or_exit discovery-daily <project> (flags/all-off,
+#   2. env load (global.env, then env/<project>.env), lane_gate_or_exit discovery-daily <project> (flags/all-off,
 #      flags/lane-off-discovery-daily, the D1 pause rows), then
 #      lane_env_apply discovery-daily <project>. Nothing leaves this box before
 #      the gate;
@@ -35,27 +35,31 @@ awk -v p="$DD_P" 'NF && $1 !~ /^#/ && $1 == p {f=1} END {exit !f}' "$DD_FLEET" 2
 HENV=$(harness_env_dir "$H")
 # shellcheck disable=SC1091
 [ -r "$HENV/global.env" ] && { set -a; . "$HENV/global.env" 2>/dev/null; set +a; }
-# BH-9820: env/<project>.env, after global.env. The lane takes ONE name from it,
-# DISCOVERY_SENTRY_TOKEN (the project's own Sentry token; the adapter falls back
-# to SENTRY_API_TOKEN). The file is NOT sourced: the last
-# `[export ]DISCOVERY_SENTRY_TOKEN=<v>` line is parsed, one pair of matching
-# outer quotes is dropped, and the value is used as text (no eval, no
-# expansion). Every other line is ignored. The value is never logged.
-dd_project_token() { # dd_project_token <file>: prints the value, rc 1 = no line
-  local f=$1 line v
+# BH-9820, BH-9796: env/<project>.env, after global.env. The lane takes TWO
+# names from it: DISCOVERY_SENTRY_TOKEN (the project's own Sentry token; the
+# adapter falls back to SENTRY_API_TOKEN) and DISCOVERY_INTERCOM_TOKEN (the
+# Intercom source's secret). The file is NOT sourced: the last
+# `[export ]NAME=<v>` line is parsed, one pair of matching outer quotes is
+# dropped, and the value is used as text (no eval, no expansion). Every other
+# line is ignored. The value is never logged.
+dd_project_token() { # dd_project_token <file> [name]: prints the value, rc 1 = no line
+  local f=$1 n=${2:-DISCOVERY_SENTRY_TOKEN} line v
+  case $n in DISCOVERY_SENTRY_TOKEN|DISCOVERY_INTERCOM_TOKEN) ;; *) return 1 ;; esac
   [ -r "$f" ] || return 1
-  line=$(grep -E '^[[:space:]]*(export[[:space:]]+)?DISCOVERY_SENTRY_TOKEN=' "$f" 2>/dev/null | tail -n 1)
+  line=$(grep -E "^[[:space:]]*(export[[:space:]]+)?$n=" "$f" 2>/dev/null | tail -n 1)
   [ -n "$line" ] || return 1
-  v=${line#*DISCOVERY_SENTRY_TOKEN=}
+  v=${line#*"$n"=}
   v=${v%$'\r'}
   if [[ $v =~ ^\"(.*)\"[[:space:]]*$ ]] || [[ $v =~ ^\'(.*)\'[[:space:]]*$ ]]; then v=${BASH_REMATCH[1]}
   else v=${v%%[[:space:]]#*}; v=${v%"${v##*[![:space:]]}"}; fi
   printf '%s' "$v"
 }
-if DD_PTOK=$(dd_project_token "$HENV/$DD_P.env") && [ -n "$DD_PTOK" ]; then
-  export DISCOVERY_SENTRY_TOKEN="$DD_PTOK"
-fi
-unset DD_PTOK
+for DD_PNAME in DISCOVERY_SENTRY_TOKEN DISCOVERY_INTERCOM_TOKEN; do
+  if DD_PTOK=$(dd_project_token "$HENV/$DD_P.env" "$DD_PNAME") && [ -n "$DD_PTOK" ]; then
+    export "$DD_PNAME=$DD_PTOK"
+  fi
+done
+unset DD_PTOK DD_PNAME
 
 # shellcheck disable=SC1091
 {

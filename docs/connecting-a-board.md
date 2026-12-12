@@ -56,6 +56,17 @@ The allowlist is a hard guard. With no write row, nothing is written. Before
 every write the adapter reads the issue back and refuses unless Jira answers
 with the same key in the same project.
 
+What does not work on Jira yet:
+
+- Cromford does not yet file decompose or rollout children on Jira. A
+  decompose on a Jira project files nothing and says so.
+- Linking a PR is a comment: Jira has no PR link on the issue through this
+  adapter.
+
+`bin/tracker-parity.sh` drives every tracker verb on Jira and Linear against
+offline stubs. Its table is in
+[tracker-jira.md](verification-map/tracker-jira.md#parity-with-linear-bh-7925).
+
 ### Set up Jira
 
 1. Create a scoped API token in your Atlassian account, with scopes that read
@@ -75,6 +86,9 @@ with the same key in the same project.
    ```bash
    bin/jobs-client.sh setting-set tracker_jira.<project>.status_map "todo=To Do;in_progress=In Progress;review=In Review;done=Done"
    ```
+
+   If your project has no In Review column, map `review` to `In Progress`:
+   `todo=To Do;in_progress=In Progress;review=In Progress;done=Done`.
 
 3. On the box that runs the project, put `JIRA_BASE`, `JIRA_EMAIL`
    and `JIRA_API_TOKEN` in `/etc/harness/env/<project>.env`. `JIRA_SITE` is
@@ -125,6 +139,8 @@ Source: [bin/lib/tracker/linear.sh](../bin/lib/tracker/linear.sh).
   is an error.
 - **States:** mapped by Linear's state type (unstarted, started, completed,
   canceled). Review is the state named "In Review".
+- Cromford does not yet file decompose or rollout children on Linear. A
+  decompose on a Linear project files nothing and says so.
 
 ### Set up Linear
 

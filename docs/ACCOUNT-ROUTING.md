@@ -394,7 +394,7 @@ The `model` column is the model that served the row (a ladder fallback, the
 grok or codex rung's own model, or, on a pre-call refusal, the model the
 primary runner's rung would have used). When that is not the model the caller
 asked for, the note ends with `requested_model=<asked>`. Rows written before
-BH-3986 say `acct:<name>`; `bin/cost-rows-acct-backfill.sh` prints the
+BH-3986 say `acct:<name>`; `bin/oneoff/cost-rows-acct-backfill.sh` (expires 2027-01-08) prints the
 human-run SQL that rewrites them (runbook:
 `docs/notes/2026-10-03-BH-3986-cost-row-attribution.md`).
 

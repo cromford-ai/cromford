@@ -66,6 +66,14 @@ tests/tracker-direct-calls-ratchet.bh-7919-test.sh
 # (queue run 48689402308 ejected #10524). The scan is 1 awk pass.
 tests/fixed-sleep-guard.bh-10689-test.sh
 #
+# BH-11460: tests/suite-hub-load-ratchet.bh-11460-test.sh R1 scans every suite
+# under tests/ through its shl_scan function (`cd "$tree" && find tests ...`
+# on "$SRC"), which no signal reads as a whole-tree walk. A NEW suite that
+# sources or runs a hub script did not select it, so that PR went green and
+# the next queue run on main went red on R1: #11488 was ejected 8 times for
+# suites other PRs had merged. The scan is 1 find and 1 awk pass.
+tests/suite-hub-load-ratchet.bh-11460-test.sh
+#
 # BH-4551: the detector now reads only text that runs, and only an unscoped
 # `git … ls-files` (no pathspec, or `.`). The suites below were in the set at
 # c84de0d and the narrowed detector no longer sees them. They are pinned here so

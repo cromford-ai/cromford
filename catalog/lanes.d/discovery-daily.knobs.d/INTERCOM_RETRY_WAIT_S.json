@@ -1,0 +1,11 @@
+{
+  "env": "INTERCOM_RETRY_WAIT_S",
+  "type": "int",
+  "default": 2,
+  "min": 0,
+  "max": 30,
+  "zero_means": null,
+  "read_in": "bin/lib/discovery/intercom.sh",
+  "note": "BH-9796: seconds times the attempt number to wait before the next Intercom attempt (2 then 4 by default). Read in bin/lib/discovery/intercom.sh _dd_ic_knobs; 2 is the code fallback.",
+  "settable": true
+}

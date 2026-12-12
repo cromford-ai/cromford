@@ -1,0 +1,12 @@
+{
+  "env": "DISCOVERY_CAND_BODY_CHARS",
+  "type": "int",
+  "default": 600,
+  "min": 100,
+  "max": 4000,
+  "zero_means": null,
+  "read_in": "bin/lib/discovery-daily.sh",
+  "note": "BH-9796: the characters of each candidate ticket body offered to the model for an Intercom item. Read in bin/lib/discovery-daily.sh dd_knobs; 600 is the code fallback. LANE-WIDE: lane.discovery-daily.<project>.discovery_cand_body_chars is 66 characters for the longest fleet slug and PUT /api/settings refuses anything over 64, so this one has no per-project row.",
+  "settable": true,
+  "project_scoped": false
+}

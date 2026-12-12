@@ -159,10 +159,13 @@ check "F-SENTRY rate-limited search: rc 1, no create, the error is the seam's li
   'case "$S" in "rc=1 num= url= action= err=trk-file: acme/harness-lin search was rate-limited; nothing filed") true ;; *) false ;; esac && [ "$(l7923_count TrkCreate)" = 0 ]'
 
 # ── F-DD: dd_act (decision ticket) ──────────────────────────────────────────────
+# TEST-CHANGE (BH-9796): the item's source is sentry, a source with an adapter.
+# dd_act now runs the source scrub on the model text and fails closed for a
+# source that has no adapter, so "posthog" (no adapter) files nothing.
 DH="$T/dd"; env_for "$DH"; mkdir -p "$DH/sttmp"
-DET=$(jq -nc '{source: "posthog", id: "55", url: "https://example.com/e/55", count: 9, count_24h: 3,
+DET=$(jq -nc '{source: "sentry", id: "55", url: "https://example.com/e/55", count: 9, count_24h: 3,
   decision: "ticket", diagnosis: {title: "checkout throws", cause: "a null cart", proposed_fix: "guard it", acceptance_tests: ["cart null test"]}}')
-DM="<!-- discovery: posthog/55 -->"
+DM="<!-- discovery: sentry/55 -->"
 dd_run() {
   ( export HARNESS="$DH" TMPDIR="$T/tmp"
     . "$DIR/bin/lib/discovery-daily.sh" || exit 9
@@ -170,20 +173,20 @@ dd_run() {
     _st_day_capped() { return 1; }
     _st_save() { printf '%s %s\n' "$1" "$2" >> "$DH/ledger"; }
     _st_day_filed_add() { printf 'day %s\n' "$1" >> "$DH/ledger"; }
-    rc=0; dd_act "demo/posthog/55" "$DET" || rc=$?
+    rc=0; dd_act "demo/sentry/55" "$DET" || rc=$?
     printf 'rc=%s out=%s\n' "$rc" "$ST_OUT" ) 2>>"$T/dd.err"
 }
 fresh; rm -f "$DH/ledger"
 S=$(dd_run)
 check "F-DD run 1: one TrkSearch before one TrkCreate, the discovery marker on the issue ($S; $(tail -3 "$T/dd.err" 2>/dev/null))" \
-  '[ "$(l7923_count TrkSearch)" = 1 ] && [ "$(l7923_count TrkCreate)" = 1 ] && searched_then_created && desc_has CRO-1 "$DM" && [ "$(l7923_issue CRO-1 | jq -r .title)" = "Posthog 55: checkout throws" ]'
+  '[ "$(l7923_count TrkSearch)" = 1 ] && [ "$(l7923_count TrkCreate)" = 1 ] && searched_then_created && desc_has CRO-1 "$DM" && [ "$(l7923_issue CRO-1 | jq -r .title)" = "Sentry 55: checkout throws" ]'
 check "F-DD run 1: a Linear key stays diagnosed (skip, no ticketed row), and the log names the seam's error" \
-  '[ "$S" = "rc=0 out=skip" ] && [ ! -s "$DH/ledger" ] && grep -q "demo/posthog/55 create failed (filed CRO-1 on a non-GitHub tracker" "$DH/logs/discovery-daily.log"'
+  '[ "$S" = "rc=0 out=skip" ] && [ ! -s "$DH/ledger" ] && grep -q "demo/sentry/55 create failed (filed CRO-1 on a non-GitHub tracker" "$DH/logs/discovery-daily.log"'
 S=$(dd_run)
 check "F-DD run 2: no new TrkCreate, still one issue ($S)" \
   '[ "$(l7923_count TrkSearch)" = 2 ] && [ "$(l7923_count TrkCreate)" = 1 ] && [ "$(l7923_issue_count)" = 1 ]'
 fresh; rm -f "$DH/ledger"
-l7923_seed CRO-60 "Posthog 55: checkout throws" "same title, no discovery marker"
+l7923_seed CRO-60 "Sentry 55: checkout throws" "same title, no discovery marker"
 S=$(dd_run)
 check "F-DD a title match without the marker is not this item's ticket: one create ($S)" \
   '[ "$(l7923_count TrkCreate)" = 1 ] && [ "$(l7923_issue_count)" = 2 ] && desc_has CRO-1 "$DM"'

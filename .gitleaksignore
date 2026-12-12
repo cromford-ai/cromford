@@ -95,6 +95,7 @@ tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:164
 tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:185
 tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:211
 tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:230
+tests/cost-rows-acct-backfill.bh-11692-test.sh:generic-api-key:35
 tests/data-lane-apply.bh-4920-test.sh:generic-api-key:26
 tests/execute-empty.bh-5911-test.sh:generic-api-key:279
 tests/execute-resume.bh-9123-test.sh:generic-api-key:130
@@ -175,6 +176,7 @@ tests/lib/human-gate-harness.sh:generic-api-key:134
 tests/lib/onboarding-worker.bh-7949.mjs:generic-api-key:32
 tests/lib/otp-worker.bh-7732.mjs:generic-api-key:31
 tests/lib/tracker-jira-stub.sh:generic-api-key:38
+tests/lib/tracker-parity-stub.bh-7925.sh:generic-api-key:123
 tests/load-project-db.bh-5650-test.sh:curl-auth-header:107
 tests/load-project-vercel-preflight.bh-10979-test.sh:generic-api-key:54
 tests/lookback-filers-tracker.bh-11512-test.sh:generic-api-key:44

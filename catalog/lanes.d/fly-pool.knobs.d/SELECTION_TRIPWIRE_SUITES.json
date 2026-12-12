@@ -1,0 +1,11 @@
+{
+  "env": "SELECTION_TRIPWIRE_SUITES",
+  "type": "int",
+  "default": 300,
+  "min": 1,
+  "max": 100000,
+  "unit": "suites",
+  "zero_means": null,
+  "note": "BH-11460: the builder gate sends one warn alert (bin/lib/selection-size.sh ss_tripwire, through bin/alert-line.sh) when one changed file selects more than this many suites. Once per file per ISO week, deduped in the once-ledger (kind selection_tripwire). Alert only: it never changes the gate's rc.",
+  "read_in": "bin/test-impact-gate.sh"
+}

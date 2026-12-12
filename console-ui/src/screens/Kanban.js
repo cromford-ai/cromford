@@ -498,7 +498,7 @@ function Card({ card, column }) {
         <span>${card.project}</span>
         ${card.tier ? html`<span class="tag">${tierLabel(card.tier)}</span>` : null}
         ${card.verdict
-          ? verdictTag(verdictBadge({ verdict: card.verdict, verdictBy: card.verdict_by, verdictState: card.verdict_state }))
+          ? verdictTag(verdictBadge({ verdict: card.verdict, verdictBy: card.verdict_by, verdictState: card.verdict_state, fixRound: card.fix_round }))
           : ownUnreviewed(prNumberFromUrl(card.pr_url) !== null, card.verdict)
             ? html`<span class="tag tag--idle">not reviewed yet</span>`
             : null}

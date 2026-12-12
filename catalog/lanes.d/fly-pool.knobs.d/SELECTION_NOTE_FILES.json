@@ -1,0 +1,11 @@
+{
+  "env": "SELECTION_NOTE_FILES",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "max": 100000,
+  "unit": "files",
+  "zero_means": null,
+  "note": "BH-11460: the file bound of the wide-selection NOTE: the note is written only when the diff has fewer than this many changed files (and the selection is over SELECTION_NOTE_SUITES).",
+  "read_in": "bin/test-impact-gate.sh"
+}

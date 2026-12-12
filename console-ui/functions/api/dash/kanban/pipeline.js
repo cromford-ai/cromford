@@ -53,7 +53,9 @@
 // changes no column and says so (`stage_known: false`).
 
 import { HOLD_LEDGER_KIND, holdFromLedger } from '../../../../src/lib/ticket-hold.js';
-import { openPrUrls, fetchCurrentVerdicts, overlayVerdicts } from '../../../_lib/verdict-overlay.js';
+import {
+  openPrUrls, fetchCurrentVerdicts, overlayVerdicts, hasLeadBlocked, fetchFixRoundState, overlayFixRounds
+} from '../../../_lib/verdict-overlay.js';
 import { fetchStaleCount, overlayStale } from '../../../_lib/stale-overlay.js';
 
 const WORKER = 'https://harness-console.operator.workers.dev';
@@ -471,7 +473,13 @@ export async function onRequest(context) {
   // which closes nothing: the stage row still shows.
   const staged = surfaceStages(marked, await ticketStages(env), { closed: issues ? issues.closed : null, now: Date.now() });
   const verdicted = currentP ? overlayVerdicts(staged, await currentP) : staged;
-  const overlaid = overlayStale(verdicted, await staleP, { now: Date.now() });
+  // BH-10181: a lead or human BLOCK shows its fix-round state. One parallel
+  // wave of reads, only when a card is lead-blocked (it needs the verdict
+  // answer, so it starts here). The stale read is still awaited last.
+  const fixed = hasLeadBlocked(verdicted)
+    ? overlayFixRounds(verdicted, await fetchFixRoundState(env, verdicted))
+    : verdicted;
+  const overlaid = overlayStale(fixed, await staleP, { now: Date.now() });
   out.set('content-type', 'application/json');
   return new Response(JSON.stringify(overlaid), { status: 200, statusText: upstream.statusText, headers: out });
 }

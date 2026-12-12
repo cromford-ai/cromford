@@ -2,12 +2,14 @@
 # tests/render-split-md.bh-10696-test.sh — bin/render-split.sh renders an `md` split: line 1 of
 # each fragment is an `applies:` header the render drops, so prompts/build-discipline.md and
 # prompts/plan-contract.md stay byte-identical to their pre-split files (BH-10696).
-#   M1  the real checkout: --check on both prompts rc 0; each render cmp-equal to the merge base's
-#       file (skipped with a note when the merge base lacks the file)
+#   M1  the real checkout: --check on both prompts rc 0; each render keeps every line of the
+#       merge base's file, in order; a branch may only add lines (BH-11460: a new rule
+#       fragment). Skipped with a note when the merge base lacks the file
 #   M2  a fixture md row renders without the header lines; a txt row in the same registry renders
 #       as before; print and --write agree
 #   M3  every refused header: rc 3, the file named, the render untouched by --write
-#   M4  the sorted **D<n> ids of the render equal the merge base's (none renumbered); every real
+#   M4  the render holds every **D<n> id of the merge base (none renumbered, none removed; a
+#       new id is allowed, BH-11460); every real
 #       fragment has a valid header
 #   M5  merge guard: two branches each add an md fragment, conflicted merge, --theirs: --write
 #       rc 0 with both bodies; a side that hand-edited the render: rc 4
@@ -47,7 +49,12 @@ for p in prompts/build-discipline.md prompts/plan-contract.md; do
   bash "$SCRIPT" --root "$DIR" "$p" > "$T/render.out" 2>"$T/err" || bad "M1: print $p rc!=0 [$(cat "$T/err")]"
   if [ -n "$MB" ] && git -C "$DIR" cat-file -e "$MB:$p" 2>/dev/null; then
     git -C "$DIR" show "$MB:$p" > "$T/base.out"
-    cmp -s "$T/render.out" "$T/base.out" && ok || bad "M1: the render of $p must equal the merge base's file"
+    # BH-11460: a branch may ADD lines (a new rule fragment). It may not drop or
+    # change a line the merge base has: `diff` then prints no `<` line.
+    # The count is read from the output, not from the pipe's exit code (diff is rc 1 on any difference).
+    lost=$(diff "$T/base.out" "$T/render.out" 2>/dev/null | grep -c '^<')
+    [ "${lost:-0}" = 0 ] && ok \
+      || bad "M1: the render of $p must keep every line of the merge base's file (lines may only be added); $lost line(s) dropped or changed"
   else
     echo "M1: note: no merge base copy of $p; the cmp is skipped"
   fi
@@ -60,7 +67,10 @@ N=$(ids "$T/bd.out" | wc -w | tr -d ' ')
 [ "$N" -ge 70 ] && ok || bad "M4: the render must hold at least 70 D ids, got $N"
 if [ -n "$MB" ] && git -C "$DIR" cat-file -e "$MB:prompts/build-discipline.md" 2>/dev/null; then
   git -C "$DIR" show "$MB:prompts/build-discipline.md" > "$T/bd.base"
-  [ "$(ids "$T/bd.out")" = "$(ids "$T/bd.base")" ] && ok || bad "M4: the D ids must equal the merge base's"
+  # BH-11460: every D id of the merge base must still be in the render (none
+  # renumbered, none removed). A new id on top is a new rule, not a renumber.
+  gone=$(comm -23 <(ids "$T/bd.base" | tr ' ' '\n' | sed '/^$/d' | sort) <(ids "$T/bd.out" | tr ' ' '\n' | sed '/^$/d' | sort) | tr '\n' ' ')
+  [ -z "$gone" ] && ok || bad "M4: the render lost D ids the merge base has: $gone"
 fi
 for d in prompts/build-discipline.d prompts/plan-contract.d; do
   badh=0

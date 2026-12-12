@@ -71,6 +71,64 @@ fixtures `tests/fixtures/tracker-jira/`):
 | the eleven contract cases for Jira | `HARNESS_TEST_SANDBOX=1 bash tests/tracker-contract-test.sh` |
 | the sandbox guard | `HARNESS_TEST_SANDBOX=1 bash tests/jira-sandbox-guard-test.sh` |
 | JQL, paging, ADF, transitions, the triage gate | `HARNESS_TEST_SANDBOX=1 bash tests/tracker-jira.bh-4076-test.sh` |
+| the parity table, verb x adapter x rc | `HARNESS_TEST_SANDBOX=1 bash tests/tracker-parity.bh-7925-test.sh` |
+| the fixture recorder and compare | `HARNESS_TEST_SANDBOX=1 bash tests/tracker-jira-record.bh-7925-test.sh` |
+
+**Recording real fixtures** (`bin/tracker-jira-record.sh`, BH-7925): on a box
+with the project's env file, `bin/tracker-jira-record.sh record <project>
+<out-dir> <KEY>...` sends GET requests only, through `_trk_jira_http`, and
+writes `myself.json`, `issue-<KEY>.json`, `comments-<KEY>.json`,
+`transitions-<KEY>.json` and `search-page1.json`, the names the stub serves.
+It refuses to run when the env file has no `JIRA_SITE`. It scrubs every
+account it finds through an `accountId` key or an ADF mention node
+(`attrs.id`, `attrs.text`): the id, the email and the display name become
+`fixture-account-<n>`, `user<n>@example.com` and `Fixture User <n>`, in that
+object and in every string. It drops avatars and replaces the cloud id (any
+letter case) and the site host. It writes nothing when an output still holds
+the token, the credential email, the real cloud id, the real site host, an
+account-id-shaped string or an email address outside `example.com`. `--rename OLD=NEW` rewrites a key.
+`bin/tracker-jira-record.sh compare <recorded-dir> <fixture-dir>` prints
+`MISSING <file> <path>` for each path a hand-written file has and the
+recording lacks. The runbook is
+[2026-11-30-BH-7925-jira-live-proof-runbook.md](../notes/2026-11-30-BH-7925-jira-live-proof-runbook.md).
+
+## Parity with Linear (BH-7925)
+
+`bin/tracker-parity.sh` drives the 11 contract verbs against the offline Jira
+and Linear stubs (`tests/lib/tracker-parity-stub.bh-7925.sh`) and prints the
+rc of each. `--check` fails an rc 3 that has no "`- … Jira has no <verb>`"
+line in [connecting-a-board.md](../connecting-a-board.md), and any other
+non-0 rc. `--doc` proves the table below is the script's output;
+`--write-doc` rewrites it.
+
+<!-- tracker-parity:begin -->
+| verb | jira | linear |
+|---|---|---|
+| list | 0 | 0 |
+| read | 0 | 0 |
+| comment | 0 | 0 |
+| transition | 0 | 0 |
+| label_add | 0 | 0 |
+| label_remove | 0 | 0 |
+| link_pr | 0 | 0 |
+| close_out | 0 | 0 |
+| create | 0 | 0 |
+| search | 0 | 0 |
+| waiting_on | 0 | 0 |
+<!-- tracker-parity:end -->
+
+Findings:
+
+- No verb answers rc 3 on either adapter for a valid input. Both adapters
+  define every verb, and `waiting_on` is one shared function.
+- The rc 3 answers the adapters keep are input errors, not missing verbs: an
+  unknown status alias (`trk_linear_transition`), and on Jira a status no
+  transition leads to (`_trk_jira_pick`).
+- Not a verb, but a gap: a decompose or a rollout on a Jira or Linear project
+  files no children. `bin/lib/file-children.sh` answers `FILE_CHILDREN no
+  child-filing lane for jira|linear`. The lane (`bin/lib/fc-tracker.sh`, slice
+  C2 of BH-7922) was never filed.
+- Jira `link_pr` is a `PR: <url>` comment; Linear `link_pr` is an attachment.
 
 **What a live box shows:** nothing yet. With `TRK_LOG` set, every write is
 logged as `curl -X <M> <path> auth=Basic($JIRA_EMAIL:$JIRA_API_TOKEN)`.
@@ -78,7 +136,9 @@ logged as `curl -X <M> <path> auth=Basic($JIRA_EMAIL:$JIRA_API_TOKEN)`.
 **What usually lies:**
 
 - The fixtures are hand-written to Atlassian's documented v3 shapes, not
-  recorded from a sandbox site; no site or token exists on any box yet.
+  recorded from a sandbox site. `bin/tracker-jira-record.sh` can now record
+  them, but no recording is committed yet: the sandbox env file is on the hub
+  and on `box-small` only (runbook step 1).
 - `link_pr` is a `PR: <url>` comment, not a Jira remote link.
 - Jira tickets have no dependency read in the gate: in-app `Blocked by` text and
   Jira issue links are not checked.

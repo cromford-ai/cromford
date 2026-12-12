@@ -1,6 +1,7 @@
 #!/bin/bash
 # bin/pool-never-wait-seed.sh — write the "never wait" settings rows for the
 # project-6-os and cromford Fly pools (BH-7190). Dry run by default.
+# OPERATOR-TOOL: the hub operator, by hand, to diff the pool "never wait" rows against docs/FLY-POOL.md and --apply them after a settings reset.
 #
 #   bin/pool-never-wait-seed.sh            print PLAN lines, write nothing
 #   bin/pool-never-wait-seed.sh --apply    write the rows that differ

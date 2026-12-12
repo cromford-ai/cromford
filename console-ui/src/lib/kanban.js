@@ -273,6 +273,8 @@ export function pipelineRows(view, externals = []) {
         // (functions/_lib/verdict-overlay.js). null when the overlay did not run.
         verdictBy: (card && card.verdict_by) || null,
         verdictState: (card && card.verdict_state) || null,
+        // BH-10181: the fix-round state of a lead or human BLOCK. null when none is known.
+        fixRound: (card && card.fix_round) || null,
         prUrl: (card && card.pr_url) || null,
         prNumber: prNumberFromUrl(card && card.pr_url),
         ageMin: rowAgeMin(card),

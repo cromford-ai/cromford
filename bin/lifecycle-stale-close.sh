@@ -5,6 +5,7 @@
 # that stay in `pr_open` or `in_queue` after their PR merged or closed. Run by
 # hand, dry run first. The default is a dry run: it writes nothing but its
 # audit row.
+# OPERATOR-TOOL: a person on the box that owns <project>, dry run first, when lifecycle-stuck lists pr_open/in_queue rows whose PR ended.
 #
 # usage: lifecycle-stale-close.sh <project> [--apply] [--fixture <dir>]
 #

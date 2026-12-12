@@ -1727,6 +1727,13 @@ ti_select_from() {
   fi
   if [ "$WHY" = 1 ]; then cat "$TI_TMP/why"
   else cut -f1 "$TI_TMP/why" | LC_ALL=C sort -u; fi
+  # BH-11460: the size and its top cause, for bin/ci-plan.sh's PR mode only
+  # (it sets TI_SIZE_LINE=1). A lib that fails prints nothing.
+  if [ "${TI_SIZE_LINE:-}" = 1 ]; then
+    local _sl
+    _sl=$( . "$SELF_DIR/lib/selection-size.sh" && ss_line "$TI_TMP/why" "$total" 2>/dev/null) \
+      && [ -n "$_sl" ] && printf 'impact-size: %s\n' "$_sl" >&3
+  fi
   printf 'impact: %d of %d suites (%s)\n' "$n" "$total" \
     "${reason:-selected: $(grep -c . <"$changed") changed path(s)}$left_sfx" >&3
 }

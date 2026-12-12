@@ -1,0 +1,11 @@
+{
+  "env": "INTERCOM_CANDIDATES",
+  "type": "int",
+  "default": 5,
+  "min": 0,
+  "max": 10,
+  "zero_means": null,
+  "read_in": "bin/lib/discovery-daily.sh",
+  "note": "BH-9796: open ai-build tickets offered to the model as candidates for an Intercom item (Intercom-named first, then newest; 0 = none). Read in bin/lib/discovery-daily.sh dd_knobs; 5 is the code fallback.",
+  "settable": true
+}

@@ -796,7 +796,8 @@ main_base() {
 # pr_select — a PR head's (or an impact dispatch's) ci-select, sets REASON.
 # A selection that comes back empty is rc 2 below; this only runs it.
 pr_select() {
-  TI_EVENT=pull_request "$IMPACT" ci-select --out "$LIST" 2>"$WHY" \
+  # BH-11460: TI_SIZE_LINE=1 asks for the `impact-size:` line, printed below SUMMARY.
+  TI_SIZE_LINE=1 TI_EVENT=pull_request "$IMPACT" ci-select --out "$LIST" 2>"$WHY" \
     || { echo "ci-plan: bin/test-impact.sh ci-select failed: $(cat "$WHY")" >&2; exit 2; }
   REASON=$(sed -n 's/^impact: [0-9]* of [0-9]* suites (\(.*\))$/\1/p' "$WHY" | tail -1)
   [ -n "$REASON" ] || REASON="selected"
@@ -1165,6 +1166,16 @@ SUMMARY="impact: $COUNT of $TOTAL suites ($REASON) — $N shard(s), mode=$MODE"
 [ -z "$RLINE_REACH" ] || echo "ci-plan: $RLINE_REACH"
 echo "ci-plan: sizing: $SIZING"
 echo "$SUMMARY"
+# BH-11460: the selection size on its own line; SUMMARY keeps its anchored shape
+# (bin/lib/mc-foreign-red.sh reads it). Only PR mode's selector prints one.
+SIZE=$(sed -n 's/^impact-size: //p' "$WHY" 2>/dev/null | tail -1)
+if [ -n "$SIZE" ]; then
+  echo "ci-plan: $SIZE"
+  if [ "${GITHUB_ACTIONS:-}" = true ] || [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    echo "::notice title=ci-plan size::$SIZE"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf 'selection: %s\n' "$SIZE" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
+fi
 # On the run page, not only in the plan log: what the batch ran and why.
 if [ "$BATCH" = 1 ] && { [ "${GITHUB_ACTIONS:-}" = true ] || [ -n "${GITHUB_STEP_SUMMARY:-}" ]; }; then
   echo "::notice title=ci-plan::mode=$MODE count=$COUNT total=$TOTAL n=$N reason=$REASON"

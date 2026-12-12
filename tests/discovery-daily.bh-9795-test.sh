@@ -498,7 +498,7 @@ check "D17 run 2: no set call, 3 unchanged lines ($(sets))" '[ "$(cat "$T/src")"
 reset
 setup --project "$P" --sources sentry
 check "D17 no --repo: no target-repo write" '[ "$(cat "$T/src")" = 0 ] && [ "$(sets)" = 1 ] && ! grep -q TARGET_REPO "$FXT/ctl.log"'
-for badargs in "--project no-such --sources sentry" "--project $P --sources intercom" \
+for badargs in "--project no-such --sources sentry" "--project $P --sources nosuch" \
                "--project $P --sources sentry --sentry-project Bad/Slug" "--project $P --sources sentry --repo not-a-repo" \
                "--project $P --sources sentry --repo example-org/not-in-fleet" "--project $P --sources sentry --repo ../x/y" \
                "--project $P --sources ../x" "--project $P --sources sentry;id"; do

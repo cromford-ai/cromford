@@ -21,13 +21,24 @@
 #   4-8. dd_item per item, most events first: the code filter, the caps, ONE
 #      model call, the rules table (bin/lib/discovery/rules.sh), the act. A
 #      day cap stops the loop: the rest count as capped and come back tomorrow.
+#      An item with count_gate false (the Intercom source, BH-9796) skips the
+#      DISCOVERY_MIN_EVENTS floor. An Intercom item gets the open ai-build
+#      candidates (dd_ai_candidates), its own questions, and the decisions
+#      ticket (labels exactly ["ai-build"]) or idea (labels exactly
+#      ["customer-idea"], never ai-build). Every customer-derived part of an
+#      Intercom title, body or comment (the model's title, cause, proposed fix
+#      and acceptance tests) goes through dd_src_intercom_scrub before it is
+#      posted; the item id, the evidence line and the marker are added after
+#      the scrub and reach the tracker byte for byte (_dd_scrub_text).
 #   9. the run row done {counts, usd}, one log line, one Telegram summary.
 #
 # Ledger kinds (natural keys):
 #   discovery-daily        <project>/<source>/<id>  the item row: retry |
 #                          diagnosed | ticketed | noise | failed. Detail: the
 #                          fetched fields, attempts, last_rc, answers, diagnosis
-#                          (the draft), decision, action, issue, url, reason, why.
+#                          (the draft), decision (ticket | idea | comment <n> |
+#                          noise <why>), action (filed | filed-idea | commented
+#                          | healed), issue, url, reason, why.
 #   discovery-daily-day    <project>/<date>  {filed: [<src>/<id>], calls: n}
 #   discovery-daily-run    <project>/<date>  running | done | failed {counts}
 #   discovery-daily-since  <project>         active {since: <first run date>}
@@ -64,6 +75,16 @@ dd_knobs() {
   DD_CAND_MATCH_CHARS=$(_st_knob_int DISCOVERY_CAND_MATCH_CHARS "${DISCOVERY_CAND_MATCH_CHARS:-60}" 60 10 300)
   DD_TICKET_TITLE_CHARS=$(_st_knob_int DISCOVERY_TICKET_TITLE_CHARS "${DISCOVERY_TICKET_TITLE_CHARS:-120}" 120 40 256)
   DD_ITEM_TITLE_CHARS=$(_st_knob_int DISCOVERY_ITEM_TITLE_CHARS "${DISCOVERY_ITEM_TITLE_CHARS:-300}" 300 40 2000)
+  # INTERCOM_CANDIDATES (BH-9796): the open ai-build tickets an Intercom item is
+  # offered as candidates; 5 is only the fallback of that knob.
+  DD_IC_CANDIDATES=$(_st_knob_int INTERCOM_CANDIDATES "${INTERCOM_CANDIDATES:-5}" 5 0 10)
+  # DISCOVERY_CAND_BODY_CHARS (BH-9796): the cut of each candidate body in an
+  # Intercom prompt; 600 is only the fallback of that knob.
+  DD_CAND_BODY_CHARS=$(_st_knob_int DISCOVERY_CAND_BODY_CHARS "${DISCOVERY_CAND_BODY_CHARS:-600}" 600 100 4000)
+  # DISCOVERY_IC_PRODUCT (BH-9796): the product key of this project for
+  # the Intercom product split (project-6-os | project-5). Empty or another
+  # value: the intercom source is not-configured (fail closed).
+  DD_IC_PRODUCT=$(printf '%s' "${DISCOVERY_IC_PRODUCT:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
   ST_MAX_USD="${DISCOVERY_MAX_USD:-0.50}"
   if ! [[ $ST_MAX_USD =~ ^[0-9]+(\.[0-9]+)?$ ]] || awk -v v="$ST_MAX_USD" 'BEGIN{exit !(v > 5)}'; then
     _st_log "warn: DISCOVERY_MAX_USD=$ST_MAX_USD is outside 0..5; using the default 0.50"
@@ -109,6 +130,19 @@ dd_cost() {
 # _dd_marker <src> <id>
 _dd_marker() { printf '<!-- discovery: %s/%s -->' "$1" "$2"; }
 
+# dd_ai_candidates: up to DD_IC_CANDIDATES open issues of ST_OPEN with the
+# label ai-build, as a JSON array {number, title, body[0:DD_CAND_BODY_CHARS]}.
+# Issues whose title or body names Intercom (any case) come first, then the
+# newest. Free customer text has no stable title to match, so this replaces the
+# title match.
+dd_ai_candidates() {
+  jq -c --argjson n "${DD_IC_CANDIDATES:-5}" --argjson b "${DD_CAND_BODY_CHARS:-600}" '[.[]
+    | select(any((.labels // [])[]; (if type == "object" then .name else . end) == "ai-build"))
+    | {number, title: (.title // ""), body: ((.body // "")[0:$b]),
+       ic: ((((.title // "") + " " + (.body // "")) | ascii_downcase | contains("intercom")) | if . then 0 else 1 end)}]
+    | sort_by(.ic, -.number) | .[0:$n] | map(del(.ic))' "$ST_OPEN"
+}
+
 # _dd_unmark: stdin to stdout with every "<!--" and "-->" removed (BH-9820).
 # The ONE filter for model text on its way into an issue or comment body: the
 # marker heal (dd_item) reads "<!-- discovery: <src>/<id> -->" in open bodies,
@@ -125,11 +159,12 @@ dd_prompt() {
   src=$(jq -r .source <<<"$item"); id=$(jq -r .id <<<"$item"); title=$(jq -r '.title // ""' <<<"$item")
   rm -f "$ST_TMP/detail.json"
   "dd_src_${src}_detail" "$id" "$ST_TMP/detail.json" || true
-  cands=$(st_candidates "${title:0:$DD_CAND_MATCH_CHARS}")
+  if [ "$src" = intercom ]; then cands=$(dd_ai_candidates)
+  else cands=$(st_candidates "${title:0:$DD_CAND_MATCH_CHARS}"); fi
   DD_CANDS=$(jq -c 'map(.number)' <<<"$cands")
   { cat "$(_st_root)/catalog/prompts/discovery-daily.md"
     printf '\n%s\n\n## Questions\n' "$(ui_notice)"
-    dd_rules_questions
+    dd_rules_questions "$src"
     printf '\n## Item\n'
     { printf 'list line:\n%s\n\ndetail:\n' "$item"; head -c "$DD_DETAIL_MAX_BYTES" "$ST_TMP/detail.json" 2>/dev/null; printf '\n'; } | ui_wrap fetched-page
     printf '\n## Candidate open tickets\n'
@@ -148,15 +183,49 @@ _dd_reply() {
   printf '%s\n' "$j"
 }
 
-# _dd_evidence <det>: the evidence lines, built from the FETCH only.
+# _dd_evidence <det>: the evidence lines, built from the FETCH only. An
+# Intercom item names its kind and id and the last update time: no URL, no
+# counts and no customer field.
 _dd_evidence() {
-  jq -r '"Source: \(.source | ascii_upcase[0:1] + .[1:]) issue \(.id) (\(.url))",
-    "Events: \(.count) total, \(.count_24h) in the last 24 h, first seen \(.first_seen // "unknown"), last seen \(.last_seen // "unknown")"' <<<"$1"
+  jq -r 'if .source == "intercom" then
+      "Source: Intercom \(if (.id | tostring | startswith("t")) then "ticket \(.id[1:])" else "conversation \(.id)" end), last update \(.last_seen // "unknown")"
+    else
+      "Source: \(.source | ascii_upcase[0:1] + .[1:]) issue \(.id) (\(.url))",
+      "Events: \(.count) total, \(.count_24h) in the last 24 h, first seen \(.first_seen // "unknown"), last seen \(.last_seen // "unknown")"
+    end' <<<"$1"
+}
+
+# _dd_scrub <src> <id> <file>: the source's scrub on a body or title file, when
+# the adapter has one (dd_src_<src>_scrub), with the item's names file. rc 1 =
+# the scrub failed; the file then holds no source text (the adapter fails closed).
+_dd_scrub() {
+  local fn="dd_src_${1}_scrub" nf="" af
+  af="$(dirname "${BASH_SOURCE[0]}")/discovery/$1.sh"
+  # shellcheck disable=SC1090
+  [ "$(type -t "$fn")" = function ] || { [[ $1 =~ ^[a-z0-9-]+$ ]] && [ -r "$af" ] && . "$af"; } || return 1
+  [ "$(type -t "$fn")" = function ] || return 0
+  [ "$(type -t "dd_src_${1}_names_for")" = function ] && nf=$("dd_src_${1}_names_for" "$2")
+  "$fn" "$3" "$nf"
+}
+
+# _dd_scrub_text <src> <id>: stdin to stdout through _dd_scrub. rc 1 = the
+# scrub failed, and nothing is printed. It runs on the customer-derived parts
+# ONLY (the model's title, cause, proposed fix, acceptance tests), BEFORE the
+# code-built parts are added: the item id, the evidence line and the
+# "<!-- discovery: <src>/<id> -->" marker reach the tracker byte for byte. The
+# phone rule replaces 7 to 15 digits, and a real Intercom id is 15 digits
+# (lead review of PR #9843): scrubbing the finished text erased the id from the
+# title, the evidence line and the dedup marker.
+_dd_scrub_text() {
+  local f="$ST_TMP/part.txt"
+  cat > "$f" || return 1
+  _dd_scrub "$1" "$2" "$f" || return 1
+  cat "$f"
 }
 
 # dd_act <key> <detail>: act on detail.decision. No model call.
 dd_act() {
-  local key=$1 det=$2 dec src id n bf tf labels c24 now srcname rc
+  local key=$1 det=$2 dec src id n bf tf labels c24 now srcname rc cause fix ats dtitle
   dec=$(jq -r '.decision // ""' <<<"$det")
   src=$(jq -r .source <<<"$det"); id=$(jq -r .id <<<"$det")
   now=$(date -u -d "@$ST_NOW" +%FT%TZ)
@@ -167,8 +236,12 @@ dd_act() {
       _dd_log "$key noise: ${dec#noise }"; ST_OUT=noise ;;
     comment\ *)
       n=${dec#comment }; bf="$ST_TMP/comment.md"
-      { printf 'The discovery lane found more events of this problem.\n\n'
-        jq -r '.diagnosis.cause // ""' <<<"$det" | _dd_unmark
+      if ! cause=$(jq -r '.diagnosis.cause // ""' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id"); then
+        _dd_log "$key scrub failed; nothing posted, stays diagnosed"; ST_OUT=skip; return 0
+      fi
+      { if [ "$src" = intercom ]; then printf 'A customer reported this problem again in Intercom.\n\n'
+        else printf 'The discovery lane found more events of this problem.\n\n'; fi
+        printf '%s\n' "$cause"
         printf '\n'; _dd_evidence "$det"
         printf '\n%s\n' "$(_dd_marker "$src" "$id")"
       } | _st_dash > "$bf"
@@ -183,17 +256,26 @@ dd_act() {
         _dd_log "cap DISCOVERY_TICKETS_DAY=$ST_MAX_DAY reached; $key stays diagnosed"; ST_OUT=capped; return 0
       fi
       srcname=$(jq -r '.source | ascii_upcase[0:1] + .[1:]' <<<"$det")
-      tf=$(printf '%s %s: %s' "$srcname" "$id" "$(jq -r '.diagnosis.title' <<<"$det")" | tr '\n' ' ' | _st_dash | cut -c1-"$DD_TICKET_TITLE_CHARS")
+      # The customer-derived parts first, each through _dd_unmark and the scrub.
+      if ! dtitle=$(jq -r '.diagnosis.title | tostring | gsub("\n"; " ")' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id") \
+         || ! cause=$(jq -r '.diagnosis.cause' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id") \
+         || ! fix=$(jq -r '.diagnosis.proposed_fix // ""' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id") \
+         || ! ats=$(jq -r '(.diagnosis.acceptance_tests // []) | if type == "array" then .[] else . end | "- \(.)"' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id"); then
+        _dd_log "$key scrub failed; nothing filed, stays diagnosed"; ST_OUT=skip; return 0
+      fi
+      tf=$(printf '%s %s: %s' "$srcname" "$id" "$dtitle" | tr '\n' ' ' | _st_dash | cut -c1-"$DD_TICKET_TITLE_CHARS")
       bf="$ST_TMP/body.md"
-      { printf '## Scope\n\n'; jq -r '.diagnosis.cause' <<<"$det" | _dd_unmark
-        printf '\nProposed fix: %s\n\n' "$(jq -r '.diagnosis.proposed_fix // ""' <<<"$det" | _dd_unmark)"
+      { printf '## Scope\n\n%s\n' "$cause"
+        printf '\nProposed fix: %s\n\n' "$fix"
         _dd_evidence "$det"
-        printf '\n## Acceptance tests\n\n'; jq -r '(.diagnosis.acceptance_tests // []) | if type == "array" then .[] else . end | "- \(.)"' <<<"$det" | _dd_unmark
+        printf '\n## Acceptance tests\n\n%s\n' "$ats"
         printf '\n## Out of scope\n\nOther errors of this project.\n\n'
         _dd_marker "$src" "$id"; printf '\n'
       } | _st_dash > "$bf"
       c24=$(jq -r '.count_24h // 0 | numbers? // 0 | floor' <<<"$det")
       labels='["ai-build"]'; [ "$c24" -ge "$ST_HOTFIX_24H" ] && labels='["ai-build","hotfix"]'
+      # An Intercom item has no event count: no hotfix rule. The labels are code, never model text.
+      [ "$src" = intercom ] && labels='["ai-build"]'
       if ! _st_create "$tf" "$bf" "$labels" "$(_dd_marker "$src" "$id")"; then
         _dd_log "$key create failed (${ST_FILE_ERR:-HTTP ${GH_REST_STATUS:-000}}); stays diagnosed"; ST_OUT=skip; return 0
       fi
@@ -204,6 +286,38 @@ dd_act() {
       _dd_log "$key filed #$ST_NUM $ST_URL"; ST_OUT=filed
       # The existing "Tracked in" note on the Sentry issue, once.
       [ "$src" = sentry ] && _st_writeback "$key" "$(jq -c --arg i "$id" '. + {sentry_id: $i}' <<<"$det")" "$ST_URL" ;;
+    idea)
+      # BH-9796: a customer feature idea. Labels exactly ["customer-idea"]:
+      # no lane builds it; a person adds ai-build. Ideas count against the
+      # DISCOVERY_TICKETS_DAY cap (each is an issue POST).
+      rc=0; _st_day_capped || rc=$?
+      if [ "$rc" = 2 ]; then ST_STOP=ledger; return 75; fi
+      if [ "$rc" = 0 ]; then
+        _dd_log "cap DISCOVERY_TICKETS_DAY=$ST_MAX_DAY reached; $key stays diagnosed"; ST_OUT=capped; return 0
+      fi
+      srcname=$(jq -r '.source | ascii_upcase[0:1] + .[1:]' <<<"$det")
+      # The customer-derived parts first, each through _dd_unmark and the scrub.
+      if ! dtitle=$(jq -r '.diagnosis.title | tostring | gsub("\n"; " ")' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id") \
+         || ! cause=$(jq -r '.diagnosis.cause' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id") \
+         || ! fix=$(jq -r '.diagnosis.proposed_fix // ""' <<<"$det" | _dd_unmark | _dd_scrub_text "$src" "$id"); then
+        _dd_log "$key scrub failed; nothing filed, stays diagnosed"; ST_OUT=skip; return 0
+      fi
+      tf=$(printf '%s %s: %s' "$srcname" "$id" "$dtitle" | tr '\n' ' ' | _st_dash | cut -c1-"$DD_TICKET_TITLE_CHARS")
+      bf="$ST_TMP/body.md"
+      { printf '## Idea\n\n%s\n' "$cause"
+        printf '\nRequested behavior: %s\n\n' "$fix"
+        _dd_evidence "$det"
+        printf '\nThis is a customer idea. No lane builds it. A person adds `ai-build` to build it.\n\n'
+        _dd_marker "$src" "$id"; printf '\n'
+      } | _st_dash > "$bf"
+      if ! _st_create "$tf" "$bf" '["customer-idea"]' "$(_dd_marker "$src" "$id")"; then
+        _dd_log "$key idea create failed (${ST_FILE_ERR:-HTTP ${GH_REST_STATUS:-000}}); stays diagnosed"; ST_OUT=skip; return 0
+      fi
+      det=$(jq -c --argjson n "$ST_NUM" --arg u "$ST_URL" --arg at "$now" '. + {action: "filed-idea", issue: $n, url: $u, filed_at: $at}' <<<"$det")
+      _st_save "$key" ticketed "$det" \
+        || _dd_log "ledger put ticketed for $key failed; the body marker heals it next run"
+      _st_day_filed_add "$src/$id" || true
+      _dd_log "$key filed idea #$ST_NUM $ST_URL"; ST_OUT=idea ;;
     *)
       _st_put "$key" failed "$det" '{"why":"diagnosis-lost"}' \
         || { _dd_log "ledger put failed for $key failed"; ST_OUT=skip; return 0; }
@@ -213,7 +327,7 @@ dd_act() {
 }
 
 # dd_item <item-json>: ONE item, every rule. Sets ST_OUT to below_min |
-# terminal | healed | capped | filed | commented | noise | failed | skip and
+# terminal | healed | capped | filed | idea | commented | noise | failed | skip and
 # returns 0, or returns 75 with ST_STOP=ledger|open-list (no more calls).
 dd_item() {
   local item=$1 src id cnt key row rc=0 st det n prior hit pf raw fp root arc text dec m
@@ -222,7 +336,8 @@ dd_item() {
   if ! [[ $src =~ ^[a-z0-9-]+$ ]] || ! [[ $id =~ ^[0-9A-Za-z_-]+$ ]]; then _dd_log "skip an item with source '${src:0:20}' id '${id:0:40}'"; return 0; fi
   cnt=$(jq -r '.count // "" | tostring' <<<"$item")
   if ! [[ $cnt =~ ^[0-9]+$ ]]; then _dd_log "skip $src/$id: count '${cnt:0:20}' is not a number"; return 0; fi
-  if [ "$cnt" -lt "$ST_MIN_EVENTS" ]; then ST_OUT=below_min; return 0; fi
+  # count_gate false (an Intercom item: one message is one item) skips the floor.
+  if [ "$(jq -r '.count_gate' <<<"$item")" != false ] && [ "$cnt" -lt "$ST_MIN_EVENTS" ]; then ST_OUT=below_min; return 0; fi
 
   # The ledger, FIRST. An outage is never "no row".
   key="$DD_P/$src/$id"
@@ -292,7 +407,7 @@ dd_item() {
     return 0
   fi
   rc=0; text=$(_dd_reply "$raw") || rc=$?
-  dec=""; [ "$rc" = 0 ] && dec=$(dd_rules_decide "$text" "$DD_CANDS")
+  dec=""; [ "$rc" = 0 ] && dec=$(dd_rules_decide "$text" "$DD_CANDS" "$src" "${DD_IC_PRODUCT:-}")
   if [ "$rc" != 0 ] || [ "${dec%% *}" = invalid ] || [ -z "$dec" ]; then
     local why=bad-reply; [ "$rc" = 1 ] && why=empty-reply
     _st_put "$key" failed "$det" "$(jq -nc --arg w "$why" '{why: $w, last_rc: 0}')" || _dd_log "ledger put failed for $key failed"
@@ -315,7 +430,7 @@ dd_source_list() {
 
 dd_run() {
   local day rc out since dir raw items src pruned usd sum status why text
-  local -A C=([below_min]=0 [terminal]=0 [healed]=0 [filed]=0 [commented]=0 [noise]=0 [failed]=0 [capped]=0 [skip]=0)
+  local -A C=([below_min]=0 [terminal]=0 [healed]=0 [filed]=0 [idea]=0 [commented]=0 [noise]=0 [failed]=0 [capped]=0 [skip]=0)
   day=$(date -u -d "@$ST_NOW" +%F)
   ST_DAY="$DD_P/$day"; ST_CALLED=0; ST_STOP=""; ST_OPEN=""; ST_MODEL=""; ST_RUNNER=""
   DD_CALLS=0; DD_STOP_CAP=0; DD_RUN_ID="discovery-daily:$DD_P:$day"; DD_CANDS='[]'
@@ -391,14 +506,14 @@ dd_run() {
   usd=$(dd_cost "$DD_RUN_ID" "$DD_CALLS")
   local dropped=$((C[below_min] + C[terminal] + C[healed]))
   sum=$(jq -nc --argjson r "$nread" --argjson d "$dropped" --argjson nc "$nc" --argjson c "$DD_CALLS" \
-    --argjson f "${C[filed]}" --argjson cm "${C[commented]}" --argjson no "${C[noise]}" --argjson fa "${C[failed]}" \
+    --argjson f "${C[filed]}" --argjson id "${C[idea]}" --argjson cm "${C[commented]}" --argjson no "${C[noise]}" --argjson fa "${C[failed]}" \
     --argjson ca "${C[capped]}" --argjson le "$lerr" --arg u "$usd" --arg w "$why" \
-    '{read: $r, dropped_code: $d, not_configured: $nc, list_failed: $le, calls: $c, filed: $f, commented: $cm, noise: $no,
+    '{read: $r, dropped_code: $d, not_configured: $nc, list_failed: $le, calls: $c, filed: $f, ideas: $id, commented: $cm, noise: $no,
       failed: $fa, capped: $ca, usd: $u} + (if $w == "" then {} else {why: $w} end)')
   job_ledger_put discovery-daily-run "$DD_P/$day" "$status" "$sum" \
     || _dd_log "ledger put discovery-daily-run/$DD_P/$day $status failed"
-  _dd_log "read=$nread dropped=$dropped not_configured=$nc calls=$DD_CALLS filed=${C[filed]} commented=${C[commented]} noise=${C[noise]} failed=${C[failed]} capped=${C[capped]} usd=$usd status=$status"
-  text="Discovery $DD_P $day: read $nread, dropped by code $dropped, model calls $DD_CALLS, tickets filed ${C[filed]}, comments ${C[commented]}, noise ${C[noise]}, failed ${C[failed]}, capped ${C[capped]}, not configured $nc, cost $( [[ $usd =~ ^[0-9]+(\.[0-9]+)?$ ]] && echo "\$$usd" || echo "$usd")."
+  _dd_log "read=$nread dropped=$dropped not_configured=$nc calls=$DD_CALLS filed=${C[filed]} ideas=${C[idea]} commented=${C[commented]} noise=${C[noise]} failed=${C[failed]} capped=${C[capped]} usd=$usd status=$status"
+  text="Discovery $DD_P $day: read $nread, dropped by code $dropped, model calls $DD_CALLS, tickets filed ${C[filed]}, ideas filed ${C[idea]}, comments ${C[commented]}, noise ${C[noise]}, failed ${C[failed]}, capped ${C[capped]}, not configured $nc, cost $( [[ $usd =~ ^[0-9]+(\.[0-9]+)?$ ]] && echo "\$$usd" || echo "$usd")."
   [ "$status" = done ] || text="$text The run stopped: the $why read failed."
   rc=0; "$(_st_root)/bin/archie-tg-send.sh" "$DD_RUN_ID" "$text" </dev/null >/dev/null 2>&1 || rc=$?
   case "$rc" in
