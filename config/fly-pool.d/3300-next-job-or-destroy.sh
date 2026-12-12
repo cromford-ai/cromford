@@ -520,7 +520,8 @@ pool_stage_reoffer() {
     # is cut to POOL_CAP_BRIEF_BYTES (row lane.fly-pool.<p>.pool_cap_brief_bytes;
     # 1500 is that knob's documented fallback). No brief: re-offered without one.
     local bb="${POOL_CAP_BRIEF_BYTES:-1500}"; [[ "$bb" =~ ^[0-9]+$ ]] || bb=1500
-    brief=$(head -c "$bb" "$LOCAL/brief.md" 2>/dev/null)
+    # BH-11583: `cap-record:` is the hub's line. A machine's brief never gives one.
+    brief=$(sed '/^cap-record:/d' "$LOCAL/brief.md" 2>/dev/null | head -c "$bb")
     why="cap: $(head -1 "$LOCAL/RESULT" | head -c 100)"
     # BH-9778: a round with no new work goes forward (fragment 3350). The
     # directive leads cap_brief, outside the byte cut.

@@ -785,6 +785,15 @@ for RM in "$BUILD"/review-run.txt.runner "$BUILD"/review2-run.txt.runner "$BUILD
   rp_out_is_claude "${RM%.runner}" && continue
   echo "$(STAMP) [$PROJECT/$KEY] review served by $(rp_out_label "${RM%.runner}") — demoted to tier 2 (judge provenance)" >> "$BUILD/pipeline.log"; TIER=2
 done
+# >>> lens restored tier (tests/lens-restore.bh-11583-test.sh runs this block)
+# BH-11583 (slice 2c): a lens artifact restored from another machine's record
+# has no runner marker in this build dir, so the loop above cannot prove its
+# judge. A build with a restored lens never merges at tier 1.
+if [ -s "$BUILD/lens-restored.tsv" ]; then
+  [ "$TIER" = "1" ] && echo "$(STAMP) [$PROJECT/$KEY] a review lens was restored from another machine's record ($(cut -f1 "$BUILD/lens-restored.tsv" | sort -u | paste -sd, -)) — demoted to tier 2 (judge provenance not on this machine)" >> "$BUILD/pipeline.log"
+  TIER=2
+fi
+# <<< lens restored tier
 # >>> automerge pause
 # BH-1285: the tier-1 merge below is a box-side merge writer too, so it honours
 # the console pause rows (flag_active) and the project pause.

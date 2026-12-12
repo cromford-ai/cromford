@@ -97,6 +97,10 @@ command -v dep_verify_on >/dev/null 2>&1 || SAY UNKNOWN "bin/lib/dep-verify-lib.
 # missing lib rather than falling through to a GraphQL call.
 # shellcheck source=bin/lib/gh-rest.sh
 [ -r "$HERE/lib/gh-rest.sh" ] && . "$HERE/lib/gh-rest.sh" 2>/dev/null
+# The child body is read through the GitHub adapter of the tracker contract
+# (trk_gh_issue_raw, the same single GET). Absent, §1 answers UNKNOWN naming it.
+# shellcheck source=bin/lib/tracker/github-issues.sh
+[ -r "$HERE/lib/tracker/github-issues.sh" ] && . "$HERE/lib/tracker/github-issues.sh" 2>/dev/null
 # BH-6977: a definite verdict is also sent as a ticket_edges row. Fail-open,
 # prints nothing; absent, RECORD sends nothing.
 # shellcheck source=bin/lib/ticket-edges.sh
@@ -303,14 +307,20 @@ if [ -z "$BODY" ] || [ ! -r "$BODY" ]; then
   # exists to avoid.
   if ! command -v gh_rest >/dev/null 2>&1; then
     BODY_UNKNOWN="gh lib missing"
+  elif ! declare -F trk_gh_issue_raw >/dev/null; then
+    BODY_UNKNOWN="tracker adapter missing"
   elif command -v _gh_rest_args_ok >/dev/null 2>&1 && ! _gh_rest_args_ok "$REPO"; then
-    # The raw GET below interpolates $REPO into the path, so it misses the shape
-    # check every gh_rest_* helper does for free. Operator-controlled input, so
-    # this guards the sink rather than an attacker.
+    # The GET below interpolates $REPO into the path. The adapter refuses a bad
+    # slug too, but as a failed read; this names it. Operator-controlled input,
+    # so this guards the sink rather than an attacker.
     BODY_UNKNOWN="bad repo slug in fleet.conf"
   else
     BRC=0
-    gh_rest GET "repos/$REPO/issues/$CHILD" > "$TD/child.json" || BRC=$?
+    # In this shell, never in $( ): GH_REST_STATUS and GH_REST_REASON must
+    # survive for the message below. Adapter rc 1 (a slug or number it
+    # refuses, no call) is a failed read: `gh HTTP 000`.
+    GH_REST_STATUS=""; GH_REST_REASON=""
+    TRK_SLUG="$REPO" trk_gh_issue_raw "$CHILD" > "$TD/child.json" || BRC=$?
     if [ "$BRC" != 0 ]; then
       BODY_UNKNOWN="gh HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON}"
     elif ! jq -r '.body // ""' "$TD/child.json" > "$BODY" 2>/dev/null; then

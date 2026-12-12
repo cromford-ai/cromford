@@ -166,6 +166,23 @@ trk_board_transition() {
   return 0
 }
 
+# trk_board_turn <id> <client|team> — POST <base>/tickets/<id>/turn with
+# {"to":"<side>"}: whose court the ticket is in. The board's raw answer is on
+# stdout and curl's rc is the rc. A side that is not exactly client or team is
+# rc 3, and an id or base that _trk_board_ok refuses is rc 1; neither sends.
+# A dry run prints the command and sends nothing (rc 0, no answer), as
+# trk_board_comment. Callers: bin/lib/prebuild-repro/stop.sh (_prs_turn).
+trk_board_turn() {
+  local id="${1:-}" side="${2:-}" req rc=0
+  case "$side" in client|team) ;; *) return 3 ;; esac
+  _trk_board_ok "$id" || return 1
+  req=$(_trk_board_req) || return 1
+  jq -nc --arg s "$side" '{to: $s}' > "$req" 2>/dev/null || { _trk_board_req_done "$req"; return 1; }
+  _trk_board_curl POST "$TRK_BOARD_BASE/tickets/$id/turn" "$req" || rc=$?
+  _trk_board_req_done "$req"
+  return "$rc"
+}
+
 trk_board_label_add()    { return 3; }
 trk_board_label_remove() { return 3; }
 

@@ -399,6 +399,29 @@ v2_bh11155_drop() {
     i=$((i+1))
   done
 }
+# BH-11583 exception (see the THIRD exception note in V2): the guard count key.
+# v2_bh11583_drop: stdin = the call-guard diff lines of agent-call.sh; stdout =
+# the same lines minus the exact unset pair (only whole, once).
+V2_BH11583_M='unset AGENT_CALL_FP AGENT_CALL_GUARD_STAGE AGENT_CALL_TICKET AGENT_CALL_GUARD_FORCE AGENT_CALL_PR'
+V2_BH11583_P='unset AGENT_CALL_FP AGENT_CALL_GUARD_FP AGENT_CALL_GUARD_STAGE AGENT_CALL_TICKET AGENT_CALL_GUARD_FORCE AGENT_CALL_PR'
+v2_bh11583_drop() {
+  local all n_m n_p
+  all=$(cat)
+  n_m=$(printf '%s\n' "$all" | grep -cxF -- "-$V2_BH11583_M" || true)
+  n_p=$(printf '%s\n' "$all" | grep -cxF -- "+$V2_BH11583_P" || true)
+  if [ "$n_m" = 1 ] && [ "$n_p" = 1 ]; then
+    printf '%s\n' "$all" | grep -vxF -- "-$V2_BH11583_M" | grep -vxF -- "+$V2_BH11583_P" || true
+  else
+    printf '%s\n' "$all"
+  fi
+}
+# v2_bh11583_lib_ok <the -/+ diff lines of bin/lib/call-guard.sh>: no line, or
+# exactly the approved lines in tests/fixtures/call-guard-bh11583.diff-lines.txt.
+V2_BH11583_FIX="$DIR/tests/fixtures/call-guard-bh11583.diff-lines.txt"
+v2_bh11583_lib_ok() {
+  [ -z "$1" ] && return 0
+  [ -s "$V2_BH11583_FIX" ] && [ "$1" = "$(cat "$V2_BH11583_FIX")" ]
+}
 [ ! -s "$T/calls/vendor" ] && ok || bad "(V1) 0 vendor calls: [$(cat "$T/calls/vendor")]"
 if git -C "$DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
   # The limit lives in bin/lib/call-guard.sh; bin/agent-call.sh only sources
@@ -424,11 +447,22 @@ if git -C "$DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
   # and the fcc_gate refusal row passes CG_FP="${ROW_FP:-}" to
   # llm_gate_refused_row. v2_bh11155_drop removes only those exact lines (the
   # pair only whole); any other call-guard edit still fails. V4 proves it.
+  #
+  # A THIRD owner-approved exception (TEST-CHANGE, the operator 2026-12-11, BH-11583):
+  # the guard count key. bin/lib/call-guard.sh may differ from origin/main by
+  # exactly the lines in tests/fixtures/call-guard-bh11583.diff-lines.txt (the new
+  # call_guard_count_fp, CG_COUNT_FP at the claim, the REFUSED log line and
+  # call_guard_peek): AGENT_CALL_GUARD_FP is the key the paid calls are counted
+  # on, and with none set the key is the work fingerprint as before. In
+  # bin/agent-call.sh exactly one line pair may change: the unset line also
+  # unsets AGENT_CALL_GUARD_FP. The limit, the window and the refusal are
+  # unchanged. Any other line still fails. V5 proves it both ways.
   v2_cg_lines=$(git -C "$DIR" diff -U0 origin/main -- bin/agent-call.sh 2>/dev/null \
-                | grep -E '^[-+][^-+]' | grep -iE 'call[-_ ]?guard|CG_[A-Z]' | v2_bh11155_drop)
+                | grep -E '^[-+][^-+]' | grep -iE 'call[-_ ]?guard|CG_[A-Z]' | v2_bh11155_drop | v2_bh11583_drop)
   v2_left=$(printf '%s\n' "$v2_cg_lines" | v2_rest)
   v2_new=$(printf '%s\n' "$v2_cg_lines" | sed -n 's/^+//p')
-  [ -z "$(git -C "$DIR" diff origin/main -- bin/lib/call-guard.sh 2>/dev/null)" ] \
+  v2_lib_lines=$(git -C "$DIR" diff -U0 origin/main -- bin/lib/call-guard.sh 2>/dev/null | grep -E '^[-+][^-+]')
+  v2_bh11583_lib_ok "$v2_lib_lines" \
     && [ -z "$v2_left" ] && v2_stubs_safe "$v2_new" && ok \
     || bad "(V2) the call-guard limit changed (bin/lib/call-guard.sh, or a call-guard line of bin/agent-call.sh, differs from origin/main beyond the approved stub alert): [$v2_left]"
 else
@@ -480,6 +514,30 @@ v4_case row-other-fp   fail "+${V2_BH11155_ROW/ROW_FP/OTHER_FP}"
 v4_case row-twice      fail "+$V2_BH11155_ROW" "+$V2_BH11155_ROW"
 v4_case row-indent     fail "+  ${V2_BH11155_ROW}"
 v4_case cg-state-set   fail "+$V2_BH11155_ROW" "-$V2_BH11155_M" "+$V2_BH11155_P" "+    CG_STATE=off"
+
+# V5: the BH-11583 exception on fixtures, both ways.
+v5_fix=$(cat "$V2_BH11583_FIX" 2>/dev/null)
+v2_bh11583_lib_ok "" && ok || bad "(V5 lib-no-change) want pass"
+v2_bh11583_lib_ok "$v5_fix" && ok || bad "(V5 lib-exact) want pass"
+v2_bh11583_lib_ok "$v5_fix
++  CG_MAX=99" && bad "(V5 lib-extra-line) want fail" || ok
+v2_bh11583_lib_ok "$(printf '%s\n' "$v5_fix" | sed '$d')" && bad "(V5 lib-line-missing) want fail" || ok
+v2_bh11583_lib_ok "${v5_fix/call_guard_claim/call_guard_claim_x}" && bad "(V5 lib-line-edit) want fail" || ok
+v5_case() { # v5_case <name> <want: pass|fail> <diff lines…>
+  local name="$1" want="$2" lines left new got=fail
+  shift 2
+  lines=$(printf '%s\n' "$@" | v2_bh11155_drop | v2_bh11583_drop)
+  left=$(printf '%s\n' "$lines" | v2_rest)
+  new=$(printf '%s\n' "$lines" | sed -n 's/^+//p')
+  [ -z "$left" ] && v2_stubs_safe "$new" && got=pass
+  [ "$got" = "$want" ] && ok || bad "(V5 $name) want $want, got $got [left: $left]"
+}
+v5_case unset-pair     pass "-$V2_BH11583_M" "+$V2_BH11583_P"
+v5_case with-bh11155   pass "-$V2_BH11583_M" "+$V2_BH11583_P" "+$V2_BH11155_ROW" "-$V2_BH11155_M" "+$V2_BH11155_P"
+v5_case pair-no-minus  fail "+$V2_BH11583_P"
+v5_case pair-no-plus   fail "-$V2_BH11583_M"
+v5_case pair-twice     fail "-$V2_BH11583_M" "+$V2_BH11583_P" "+$V2_BH11583_P"
+v5_case unset-other    fail "-$V2_BH11583_M" "+${V2_BH11583_P/AGENT_CALL_GUARD_FP/AGENT_CALL_GUARD_FP CG_MAX}"
 
 echo "triage-repeat-refused.bh-9818: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

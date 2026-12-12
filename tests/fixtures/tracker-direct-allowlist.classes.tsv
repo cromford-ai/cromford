@@ -39,7 +39,6 @@ bin/cost-local-brake.sh	pr-surface	L4: search/issues with type:pr counts merged 
 bin/cost-rollup.sh	pr-surface	L4: search/issues with type:pr counts merged PRs
 bin/data-lane-apply.sh	pr-surface	L3: gh_rest issues/$PR/comments reads the data-lane PR thread
 bin/decompose-parent-close.sh	owned-by #7922	L2: board_prefix picks the lane to close the parent ticket; owner rule 4
-bin/dep-verify.sh	owned-by #11619	L5: gh_rest issues/$CHILD reads the child ticket; owner rule 2
 bin/fleet-conf.sh	probe-only	L1: defines the fleet.conf board_prefix field (column 4)
 bin/gh-ledger-report.sh	pr-surface	L4: search/issues with is:pr counts merged PRs
 bin/hotfix-after-deploy.sh	owned-by #7923	L2+L5: board_prefix and gh api issues/$ISSUE reads the ticket state; owner rule 6
@@ -59,7 +58,6 @@ bin/lib/br/discovery.sh	owned-by #7923	L2: board_prefix picks the board or issue
 bin/lib/console-preview.sh	pr-surface	L3: cpv_comments reads issues/$n/comments of the console PR (#11452 lists it)
 bin/lib/console-qa-gate.sh	pr-surface	L3: gh_rest issues/$pr/comments reads the PR QA marker (#11452 lists it)
 bin/lib/data-lane-pending.sh	pr-surface	L3: issues/$num/labels, $num read off the data-lane draft PR URL
-bin/lib/dep-verify-lib.sh	owned-by #11619	L2: board_prefix picks the lane to read the child ticket; owner rule 2
 bin/lib/fc-board.sh	owned-by #7923	L7: curl $BASE/boards/$BOARD_ID/tickets files child tickets; owner rule 6
 bin/lib/fc-issues.sh	owned-by #7923	L5+L6: gh issue create and issues/$ISSUE comments on the parent ticket; owner rule 6
 bin/lib/file-children.sh	owned-by #7922	L2: board_prefix picks the child-filing lane; owner rule 4
@@ -93,7 +91,6 @@ bin/lib/pr-owner/stale.sh	owned-by #7923	L2+L7: board_prefix and curl /boards/$b
 bin/lib/pr-owner/superseded.sh	owned-by #7923	L2+L5+L7: board_prefix, issues/$n and curl /boards/$id/tickets; owner rule 6
 bin/lib/pr-self-check-validate.sh	pr-surface	L3: gh_rest issues/$PSC_PR_N/comments reads the PR thread
 bin/lib/pr-self-check.sh	owned-by #11452	L5: gh_rest issues/$par reads the parent ticket; owner rule 1
-bin/lib/prebuild-repro/stop.sh	owned-by #11619	L7: the in-app board arm (ticket GET, comment POST, /turn POST) remains; slice C1 of #11619
 bin/lib/queue-flake-fix.sh	pr-surface	L3: gh api issues/$num/labels routes the PR to the flake-fix queue
 bin/lib/queue-risk.sh	pr-surface	L3: gh api issues/$num labels and events on the queued PR
 bin/lib/rb-full-ci-label.sh	pr-surface	L3: gh api issues/$num/labels, $num read off the /pull/ URL

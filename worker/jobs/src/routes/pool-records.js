@@ -20,6 +20,14 @@
 //   that record's files.
 //   404 when there is none. 200 {record:{build_dir, machine, posted_at,
 //   files:[{name, body, bytes, skipped}]}}; body is base64, null when skipped.
+// GET /api/pool/records?project=&key=&machine=&build_dir=   (BH-11583)
+//   The exact record of that machine and build dir, reaped or not, with no
+//   since. The next machine of a gate-only retry reads the lens artifacts of
+//   the machine the hub names, after the hub's reap stamped the record. The
+//   build dir names one run, so the reused-machine case of the since read
+//   (G7) cannot give another job's record. Same 2 statements and answer
+//   shape; 404 when the record has no RESULT row (or the retention rule
+//   deleted it); 400 on a bad build_dir.
 // POST /api/pool/records/reaped {project, key, machine, build_dir}
 //   1 statement. 200 {reaped:<rows stamped>}.
 //
@@ -50,6 +58,10 @@ export const RESULT_READ_SQL = `SELECT build_dir, posted_at FROM pool_record_fil
  WHERE project=?1 AND ticket_key=?2 AND machine=?3 AND name='RESULT' AND posted_at>=?4
    AND reaped_at IS NULL
  ORDER BY posted_at DESC LIMIT 1`;
+// The exact read (BH-11583). uq_pool_record_files_file (all 5 columns bound).
+export const EXACT_READ_SQL = `SELECT build_dir, posted_at FROM pool_record_files
+ WHERE project=?1 AND ticket_key=?2 AND machine=?3 AND build_dir=?4 AND name='RESULT'
+ LIMIT 1`;
 // uq_pool_record_files_file.
 export const FILES_READ_SQL = `SELECT name, body, bytes, skipped FROM pool_record_files
  WHERE project=?1 AND ticket_key=?2 AND machine=?3 AND build_dir=?4 ORDER BY name`;
@@ -131,6 +143,15 @@ export const routes = [
       const project = laneName(p.get("project")), key = laneName(p.get("key")), machine = laneName(p.get("machine"));
       const since = p.get("since") || "";
       if (!project || !key || !machine) return json(400, { error: "project, key and machine must match [A-Za-z0-9._-]{1,64}" });
+      if (p.has("build_dir")) {
+        const dir = p.get("build_dir") || "";
+        if (!DIR_RE.test(dir)) return json(400, { error: "build_dir must match [A-Za-z0-9][A-Za-z0-9._-]{0,127}" });
+        const exact = await env.DB.prepare(EXACT_READ_SQL).bind(project, key, machine, dir).first();
+        if (!exact) return json(404, { error: "no build record for this machine and build dir", as_of: t });
+        const xr = (await env.DB.prepare(FILES_READ_SQL).bind(project, key, machine, dir).all()).results || [];
+        const xf = xr.map((r) => ({ name: r.name, body: r.body ?? null, bytes: Number(r.bytes), skipped: Number(r.skipped) }));
+        return json(200, { record: { build_dir: exact.build_dir, machine, posted_at: exact.posted_at, files: xf }, as_of: t });
+      }
       if (!SINCE_RE.test(since)) return json(400, { error: "since is required: YYYY-MM-DDTHH:MM:SSZ" });
       const head = await env.DB.prepare(RESULT_READ_SQL).bind(project, key, machine, since).first();
       if (!head) return json(404, { error: "no build record for this machine since then", as_of: t });

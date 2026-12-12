@@ -166,3 +166,63 @@ worktree is activity.
 
 Suites: `tests/no-milestone-park.bh-11583-test.sh`,
 `tests/session-idle-stop.bh-11583-test.sh`.
+
+## Slice 2c: the lens restore
+
+The gate run row, the account lease renewal and the watchdog alert of slice 2c
+are built by BH-11674 (PR #11696): see
+`2026-12-11-BH-11674-slice-2c-gate-row-lease-alert.md`. This section is part H.
+
+### The lens restore (bin/lib/pool-cap-forward.sh, bin/lib/rb/review.sh)
+
+- Before: the next machine of a gate-only retry ran each review lens again.
+  The directive named the lenses, but the artifacts were not on that machine.
+- The record: `lens-pass.tsv` is file 33 of `POOL_RECORD_FILES`. The worker has
+  an exact read, `GET /api/pool/records?project=&key=&machine=&build_dir=`,
+  that answers the record of that machine and build dir also after the hub's
+  reap stamped it (`EXACT_READ_SQL`, index `uq_pool_record_files_file`). The
+  `since` read is unchanged: a reaped record is never its answer.
+- The hub: when the gate forward names 1 or more lenses AND the reap read the
+  round's result from the pool record, line 2 of `cap_brief` is
+  `cap-record: machine=<machine-id> build=<build-dir>` (`pcf_record_line`).
+  The hub removes each `cap-record:` line from a machine's brief before it
+  writes the queue file, so only the hub writes that line.
+- The next machine: `pcf_lens_restore` runs once before the lens loop. It
+  copies a lens artifact into the build dir only when ALL of these hold:
+  line 1 is the gate directive and names the lens; line 2 is the record line;
+  HEAD's tree is the directive's tree; the worktree is clean; the branch has
+  a diff; the record of exactly that machine and build dir is readable and
+  its RESULT is `CAPPED stage=gate`; the record's `lens-pass.tsv` has the row
+  `<lens> TAB <tree>`; the record holds the artifact with a body; the build
+  dir has no artifact of that lens.
+- No verdict is written. The review stage's resume check reads the restored
+  artifact on this machine (`LENS_APPROVED`, with the level cap and the trace
+  rules) and compares `review-head` with HEAD. A restored artifact that does
+  not approve is not a skip: the lens runs.
+- Any failed condition restores nothing, gives one `LENS RESTORE` log line with
+  the reason, and the lens runs.
+- The suite run before the lenses is not skipped. The gate is the part that is
+  tried again.
+- A build with a restored lens never merges at tier 1: the runner marker of
+  the lens is on the first machine, so the judge cannot be proved here
+  (`lens-restored.tsv`, read in `bin/lib/rb/pr.sh`).
+- Off switch: row `lane.fly-pool.<project>.pool_lens_restore` = 0 (knob
+  `POOL_LENS_RESTORE`, default 1). It needs `pool_record_read` = 1 for the
+  project: with no record, the hub writes no record line.
+- A limit to know: the retention rule deletes a reaped record after
+  `retention.pool_record_files.reaped_days` (1 day). A retry that starts later
+  finds no record and each lens runs.
+- Suites: `tests/lens-restore.bh-11583-test.sh`,
+  `worker/jobs/test/pool-records-exact.bh-11583.test.js`.
+
+### Small corrections
+
+- `rules/topics/23-progress-not-clock.md`: the idle stop works in a stage whose
+  timeout is above the effective window. PLAN and the review lenses (600 to
+  1,200 s) end at their timeout first.
+- The `ROUND MILESTONES` log line of a round with a strong milestone reads
+  `strong=<n>, count reset` (review note 3 of #11609).
+- Not changed in this slice (review note 2 of #11609): an execute relaunch on
+  rc 143 counts toward `EX_MAX` (`AGENT_LEDGER_MAX_ATTEMPTS`, 3). 3 idle stops
+  of an execute run that made progress between them end the stage. Slice 3
+  changes the count to stops with no progress.

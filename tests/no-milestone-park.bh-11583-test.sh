@@ -146,6 +146,8 @@ DSC=$(awk '/^      case "\$rsn" in$/ { f = 1 } f { print } f && /^      esac$/ {
 : > "$H/logs/ALERTS.log"
 reap_cap BH-3 execute "$T1" new base,work; reap_cap BH-3 execute "$T2" new base,step,work keep-sigs
 [ -s "$QD/BH-3.json" ] && [ "$(parks)" = 0 ] && ok || bad "C3: a step milestone in round 2 is progress: offered again: $(log)"
+# Note 3 of the #11609 review: a round with a strong milestone has no run to print.
+has "$H/logs/fly-pool.log" "ROUND MILESTONES BH-3: stage=execute strong=1 — strong=1, count reset — offer" && ok || bad "C3a: the say line of a round with a strong milestone reads 'strong=1, count reset', not 'round 0 of N with none': $(log | grep 'ROUND MILESTONES')"
 reap_cap BH-3 fix "$T3" new base,work keep-sigs
 [ -s "$QD/BH-3.json" ] && [ "$(parks)" = 0 ] && ok || bad "C3b: the round after it with none is round 1 of the count: $(log)"
 reap_cap BH-3 fix "$T1" new base keep-sigs

@@ -1,0 +1,19 @@
++# call_guard_count_fp <prompt-sha> — the key the guard COUNTS paid calls on
++# (BH-11583). AGENT_CALL_GUARD_FP when the caller set one, else the work's
++# fingerprint. The two differ for the execute run of a build on a resumed
++# branch: the ledger row and its checkpoint stay on <KEY>:x<plan hash>
++# (AGENT_CALL_FP, BH-11155), and the count is per start tree
++# (<KEY>:x<plan hash>:t<tree12>), so a round that starts from a new tree is
++# not refused as a repeat and a round on an unchanged tree still is.
++call_guard_count_fp() {
++  local fp="${AGENT_CALL_GUARD_FP:-}"
++  [ -n "$fp" ] || { call_guard_fp "${1:-}"; return 0; }
++  printf '%s' "$fp" | tr -c 'A-Za-z0-9._:@/#+=-' '_' | cut -c1-300
++}
++  CG_COUNT_FP=$(call_guard_count_fp "$psha")
+-  resp=$(JOBS_TIMEOUT="$to" call_guard_claim "$project" "$CG_STAGE" "$CG_FP" "$CG_CALL_ID" "$CG_MAX" "$win" "$runner" "$force" 2>/dev/null); crc=$?
++  resp=$(JOBS_TIMEOUT="$to" call_guard_claim "$project" "$CG_STAGE" "$CG_COUNT_FP" "$CG_CALL_ID" "$CG_MAX" "$win" "$runner" "$force" 2>/dev/null); crc=$?
+-    _cg_log "REFUSED [$project] $CG_STAGE fp=$CG_FP paid=${CG_COUNT:-?}/$CG_MAX in ${win}s runner=$runner — nothing called"
++    _cg_log "REFUSED [$project] $CG_STAGE fp=$CG_FP$([ "$CG_COUNT_FP" = "$CG_FP" ] || printf ' count-key=%s' "$CG_COUNT_FP") paid=${CG_COUNT:-?}/$CG_MAX in ${win}s runner=$runner — nothing called"
+-  max=$(call_guard_max "$st"); fp=$(call_guard_fp "")
++  max=$(call_guard_max "$st"); fp=$(call_guard_count_fp "")

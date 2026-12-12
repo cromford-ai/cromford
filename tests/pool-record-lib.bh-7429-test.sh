@@ -85,9 +85,10 @@ printf 'PR_CREATED https://github.com/o/r/pull/9\nTIER: 2\nBUILD_DIR: /data/harn
 # BH-9065 adds brief.md (the soft-cap brief the reap re-offers with), after gh-stderr.log.
 # BH-9537 adds context-pack.md (a split child's pack), after brief.md.
 # BH-11583 adds milestones.tsv (the round's milestone ledger, read by the hub park rule), after context-pack.md.
-WANT="plan.md review.md security-review.md security-review-run.txt refute-review.md merged-review2.md harness-suite-fix.txt qa.md e2e.md evidence.md changed-files.txt reviewed-sha headbound-outcome headbound-review.md headbound-review-run.txt harness-suite-head.txt pipeline.log cost.csv validate.txt red.txt green.txt mutation-check.txt context.json gh-stderr.log brief.md context-pack.md milestones.tsv execute-transcript.md stop-reason.txt ticket-meta.json gate.txt gate-run.tail.txt"
+# BH-11583 (slice 2c) adds lens-pass.tsv (the machine's own lens pass rows, read by the next machine of a gate-only retry), after milestones.tsv.
+WANT="plan.md review.md security-review.md security-review-run.txt refute-review.md merged-review2.md harness-suite-fix.txt qa.md e2e.md evidence.md changed-files.txt reviewed-sha headbound-outcome headbound-review.md headbound-review-run.txt harness-suite-head.txt pipeline.log cost.csv validate.txt red.txt green.txt mutation-check.txt context.json gh-stderr.log brief.md context-pack.md milestones.tsv lens-pass.tsv execute-transcript.md stop-reason.txt ticket-meta.json gate.txt gate-run.tail.txt"
 [ "${POOL_RECORD_FILES[*]:-}" = "$WANT" ] && ok || bad "L14 POOL_RECORD_FILES drifted: ${POOL_RECORD_FILES[*]:-<unset>}"
-[ "${#POOL_RECORD_FILES[@]}" = 32 ] && ok || bad "L14 count ${#POOL_RECORD_FILES[@]}"
+[ "${#POOL_RECORD_FILES[@]}" = 33 ] && ok || bad "L14 count ${#POOL_RECORD_FILES[@]}"
 # L14b the hub's ssh pull in bin/fly-pool.sh names the same files in the same order
 SSHLIST=$(awk '/^      for A in plan\.md /{f=1} f{print} f&&/; do$/{exit}' "$DIR/bin/fly-pool.sh" \
   | sed -e 's/^      for A in //' -e 's/; do$//' -e 's/\\$//' | tr -s ' \n' ' ' | sed 's/^ //; s/ $//')

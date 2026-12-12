@@ -183,6 +183,19 @@ call_guard_fp() {
   printf '%s' "$fp" | tr -c 'A-Za-z0-9._:@/#+=-' '_' | cut -c1-300
 }
 
+# call_guard_count_fp <prompt-sha> — the key the guard COUNTS paid calls on
+# (BH-11583). AGENT_CALL_GUARD_FP when the caller set one, else the work's
+# fingerprint. The two differ for the execute run of a build on a resumed
+# branch: the ledger row and its checkpoint stay on <KEY>:x<plan hash>
+# (AGENT_CALL_FP, BH-11155), and the count is per start tree
+# (<KEY>:x<plan hash>:t<tree12>), so a round that starts from a new tree is
+# not refused as a repeat and a round on an unchanged tree still is.
+call_guard_count_fp() {
+  local fp="${AGENT_CALL_GUARD_FP:-}"
+  [ -n "$fp" ] || { call_guard_fp "${1:-}"; return 0; }
+  printf '%s' "$fp" | tr -c 'A-Za-z0-9._:@/#+=-' '_' | cut -c1-300
+}
+
 # call_guard_build_fp <key> <base-sha> < material — the build fingerprint (see
 # the header). rc 1 and nothing printed when the key is empty, the material is
 # empty or whitespace, or the sha is not at least 7 lowercase hex characters:
@@ -271,6 +284,7 @@ call_guard_precall() {
   call_guard_enabled "$CG_STAGE" || return 0
   CG_MAX=$(call_guard_max "$CG_STAGE")
   CG_FP=$(call_guard_fp "$psha")
+  CG_COUNT_FP=$(call_guard_count_fp "$psha")
   if ! command -v call_guard_claim >/dev/null 2>&1 || [ -z "${JOBS_URL:-}" ]; then
     CG_STATE=unconfigured
     return 0
@@ -289,7 +303,7 @@ call_guard_precall() {
       force=1
     fi
   fi
-  resp=$(JOBS_TIMEOUT="$to" call_guard_claim "$project" "$CG_STAGE" "$CG_FP" "$CG_CALL_ID" "$CG_MAX" "$win" "$runner" "$force" 2>/dev/null); crc=$?
+  resp=$(JOBS_TIMEOUT="$to" call_guard_claim "$project" "$CG_STAGE" "$CG_COUNT_FP" "$CG_CALL_ID" "$CG_MAX" "$win" "$runner" "$force" 2>/dev/null); crc=$?
   if [ "$crc" = 2 ]; then
     # THE ROUTE IS NOT DEPLOYED on this worker (404 "unknown endpoint"): a box
     # synced ahead of the worker. That is `unconfigured`, not an outage — a
@@ -313,7 +327,7 @@ call_guard_precall() {
     CG_STATE=refused
     CG_TOP=$(printf '%s' "$resp" | jq -r '[.top[]? | "\(.fp) (paid \(.paid), refused \(.refused))"] | join("; ")' 2>/dev/null)
     CG_REASON="call-guard:repeat"
-    _cg_log "REFUSED [$project] $CG_STAGE fp=$CG_FP paid=${CG_COUNT:-?}/$CG_MAX in ${win}s runner=$runner — nothing called"
+    _cg_log "REFUSED [$project] $CG_STAGE fp=$CG_FP$([ "$CG_COUNT_FP" = "$CG_FP" ] || printf ' count-key=%s' "$CG_COUNT_FP") paid=${CG_COUNT:-?}/$CG_MAX in ${win}s runner=$runner — nothing called"
     _cg_once repeat "$project" "$CG_STAGE" \
       "[call-guard] REPEAT CALLS REFUSED [$project] $CG_STAGE: fingerprint $CG_FP already had ${CG_COUNT:-?} paid call(s) in the last $((win / 3600))h (ceiling $CG_MAX), so the call was refused before anything was bought. Top repeat fingerprints: ${CG_TOP:-$CG_FP}. Every later refusal today is in logs/call-guard.log. Knobs: lib.call-guard.call_guard_max_map / call_guard_stages, or CALL_GUARD=0."
     return 1
@@ -341,7 +355,7 @@ call_guard_peek() {
   st=$(call_guard_stage "${1:-}")
   call_guard_enabled "$st" || return 1
   command -v call_guard_list >/dev/null 2>&1 && [ -n "${JOBS_URL:-}" ] || return 1
-  max=$(call_guard_max "$st"); fp=$(call_guard_fp "")
+  max=$(call_guard_max "$st"); fp=$(call_guard_count_fp "")
   win="${CALL_GUARD_WINDOW_S:-86400}"; case "$win" in ''|*[!0-9]*) win=86400 ;; esac
   resp=$(JOBS_TIMEOUT="${CALL_GUARD_TIMEOUT_S:-5}" call_guard_list "${2:-}" "$st" "$(( (win + 3599) / 3600 ))" "$fp" 2>/dev/null) || return 1
   paid=$(printf '%s' "$resp" | jq -r --arg f "$fp" '[.rows[]? | select(.fp == $f) | .paid] | add // 0' 2>/dev/null)

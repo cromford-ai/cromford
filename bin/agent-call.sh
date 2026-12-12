@@ -4968,7 +4968,7 @@ acl_precall "$STAGE" "$PROJECT" "$PROMPT_SHA" || acl_agent_call_exit "$OUT"
 # it is written even when the guard is off for this stage (CG_FP then empty).
 ROW_TICKET="${AGENT_CALL_TICKET:-}"; ROW_PR="${AGENT_CALL_PR:-}"; ROW_FP="${CG_FP:-}"
 [ -z "$ROW_FP" ] && command -v call_guard_fp >/dev/null 2>&1 && ROW_FP=$(call_guard_fp "$PROMPT_SHA")
-unset AGENT_CALL_FP AGENT_CALL_GUARD_STAGE AGENT_CALL_TICKET AGENT_CALL_GUARD_FORCE AGENT_CALL_PR
+unset AGENT_CALL_FP AGENT_CALL_GUARD_FP AGENT_CALL_GUARD_STAGE AGENT_CALL_TICKET AGENT_CALL_GUARD_FORCE AGENT_CALL_PR
 # <<< call-guard
 
 # --- Phase row for this stage (phase 5, docs/DB-COORDINATION-SPEC.md) ---------

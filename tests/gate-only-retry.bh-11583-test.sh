@@ -1,9 +1,12 @@
 #!/bin/bash
 # tests/gate-only-retry.bh-11583-test.sh — BH-11583 slice 2a: a pre-PR gate
-# that could not run on a pool machine is offered again AT THE GATE.
+# that could not run on a pool machine is offered again AT THE GATE, and the
+# execute call guard key names the start tree of a resumed branch.
 #
 # Before: the machine ended BUILD_DEFERRED. The next round bought a new PLAN,
-# a new EXECUTE and each review lens for a tree that was complete.
+# a new EXECUTE and each review lens for a tree that was complete, and the
+# call guard refused the third execute call of one plan also when each round
+# started from a new tree.
 #
 #   P   the gate-retry line: write, parse, malformed lines, the work id.
 #   D   pcf_gate_decide: the park table (same work + no more files = no progress).
@@ -13,7 +16,8 @@
 #       park (queue row FAILED, one alert with cause=, nothing requeued).
 #   N   the next machine: the real rb_execute makes 0 execute calls on the
 #       handed-over tree and 1 on another tree.
-#   G   the call guard files do not differ from origin/main.
+#   B   the execute ledger key: fresh branch as BH-11155, resumed branch with
+#       :t<tree12>, an unchanged tree keeps ONE key over 3 rounds.
 # Run from anywhere: bash tests/gate-only-retry.bh-11583-test.sh   (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
@@ -341,12 +345,54 @@ printf 'changed\n' >> "$N/next/feature.txt"; rbx_git -C "$N/next" commit -qam 'w
 rbx_run "$N/next" "$T/n1-rbx2" "$T/n1-next-brief.md"
 [ "$(cat "$T/n1-rbx2/cc-calls" 2>/dev/null)" = execute ] && ok || bad "N3 (doubt): a head with another tree than the directive runs EXECUTE (1 call): calls=$(cat "$T/n1-rbx2/cc-calls" 2>/dev/null)"
 
-# ══ G: a gate-only retry does not touch the call guard ═════════════════════
-# The retry makes 0 execute calls (N2), so no execute slot is claimed. The
-# guard's own files are not changed by this slice.
-if git -C "$DIR" rev-parse -q --verify origin/main >/dev/null 2>&1; then
-  [ -z "$(git -C "$DIR" diff origin/main -- bin/lib/call-guard.sh)" ] && ok || bad "G1: bin/lib/call-guard.sh must not differ from origin/main in this slice"
-else ok; fi
+# ══ B: the execute call guard key ═══════════════════════════════════════════
+keyof() { sed -n 's/.*EXECUTE ledger key \([^ ]*\) .*/\1/p' "$1/pipeline.log" | tail -1; }
+gkeyof() { sed -n 's/.*EXECUTE call guard key \([^ ]*\) .*/\1/p' "$1/pipeline.log" | tail -1; }
+PH=$(printf '# Plan\n' | sha256sum | cut -c1-16)
+rbx_repo "$T/b1"; BW="$T/b1/wt"
+rbx_run "$BW" "$T/b1-a" ""
+[ "$(keyof "$T/b1-a")" = "BH-7:x$PH" ] && [ -z "$(gkeyof "$T/b1-a")" ] && ok \
+  || bad "B1: a fresh branch keeps the BH-11155 key <KEY>:x<plan hash16> and has no guard key: '$(keyof "$T/b1-a")' '$(gkeyof "$T/b1-a")'"
+printf 'round 1\n' > "$BW/feature.txt"; rbx_git -C "$BW" add -A && rbx_git -C "$BW" commit -qm 'wip: checkpoint cap'
+BT=$(git -C "$BW" rev-parse --short=12 'HEAD^{tree}')
+: > "$T/b-keys"
+for i in 1 2 3; do rbx_run "$BW" "$T/b1-r$i" ""; gkeyof "$T/b1-r$i" >> "$T/b-keys"; done
+[ "$(head -1 "$T/b-keys")" = "BH-7:x$PH:t$BT" ] && ok || bad "B2: a resumed branch counts on the plan key plus the start tree: '$(head -1 "$T/b-keys")' want BH-7:x$PH:t$BT"
+[ "$(keyof "$T/b1-r1")" = "BH-7:x$PH" ] && ok || bad "B2b: the ledger row and its checkpoint stay on the BH-11155 key: '$(keyof "$T/b1-r1")'"
+[ "$(sort -u "$T/b-keys" | grep -c .)" = 1 ] && [ "$(grep -c . "$T/b-keys")" = 3 ] && ok \
+  || bad "B3: 3 rounds that start from the same plan and the same tree use ONE guard key: $(cat "$T/b-keys")"
+printf 'round 2\n' >> "$BW/feature.txt"; rbx_git -C "$BW" commit -qam 'wip: checkpoint cap'
+rbx_run "$BW" "$T/b1-n" ""
+K2=$(gkeyof "$T/b1-n")
+[ "$K2" = "BH-7:x$PH:t$(git -C "$BW" rev-parse --short=12 'HEAD^{tree}')" ] && [ "$K2" != "$(head -1 "$T/b-keys")" ] && ok \
+  || bad "B4: the same plan from a new tree is a new guard key: '$K2'"
+has "$DIR/config/rb-plan.d/0300-defer-top.txt" 'execute:execute-run.txt) _fp="${EXEC_CALL_FP:-$BUILD_CALL_FP}"; _gfp="${EXEC_GUARD_FP:-}" ;;' \
+  && has "$DIR/config/rb-plan.d/0300-defer-top.txt" 'AGENT_CALL_FP="$_fp" AGENT_CALL_GUARD_FP="$_gfp" ' && ok \
+  || bad "B5: CC() must hand EXEC_GUARD_FP to the call as AGENT_CALL_GUARD_FP for the execute run (config/rb-plan.d/0300-defer-top.txt)"
+# The guard itself, with the worker's claim as the seam: it counts per key
+# and refuses at the ceiling. 3 paid calls on one unchanged tree, then refusal.
+CGH="$T/cgh"; mkdir -p "$CGH/logs" "$CGH/flags" "$CGH/state"; : > "$T/cg.claims"
+cg() { # cg <AGENT_CALL_FP> <AGENT_CALL_GUARD_FP> -> "<rc> <state> <CG_FP> <count key the claim got>"
+  ( HARNESS="$CGH"; H="$CGH"; export JOBS_URL=https://jobs.invalid CALL_GUARD_STAGES=execute; unset CALL_GUARD AGENT_CALL_GUARD_FORCE AGENT_CALL_GUARD_STAGE
+    # shellcheck source=/dev/null
+    . "$DIR/bin/lib/call-guard.sh"
+    lane_switch() { return 1; }; _cg_once() { :; }; _cg_log() { :; }; _cg_gh401_arm() { :; }
+    call_guard_claim() { local n; n=$(grep -cxF -- "$3" "$T/cg.claims"); printf '%s\n' "$3" > "$T/cg.last"
+      if [ "$n" -ge "$5" ]; then printf '{"allowed":false,"count":%s}\n' "$n"; else printf '%s\n' "$3" >> "$T/cg.claims"; printf '{"allowed":true,"count":%s}\n' "$((n+1))"; fi; }
+    AGENT_CALL_FP="$1"; AGENT_CALL_GUARD_FP="$2"
+    call_guard_precall execute project-5 claude abcdef; rc=$?
+    echo "$rc $CG_STATE $CG_FP $(cat "$T/cg.last" 2>/dev/null)" )
+}
+G1="BH-7:x$PH:t$BT"
+R=""; for i in 1 2 3; do R="$R$(cg "BH-7:x$PH" "$G1" | cut -d' ' -f1,2);"; done
+[ "$R" = "0 allowed;0 allowed;0 allowed;" ] && ok || bad "B6: 3 execute calls on one plan and one start tree are allowed: $R"
+[ "$(cg "BH-7:x$PH" "$G1")" = "1 refused BH-7:x$PH $G1" ] && ok \
+  || bad "B7: the 4th call on the UNCHANGED tree is refused (the guard still stops at 3); CG_FP stays the ledger key: '$(cg "BH-7:x$PH" "$G1")'"
+[ "$(cg "BH-7:x$PH" "$K2")" = "0 allowed BH-7:x$PH $K2" ] && ok \
+  || bad "B8: the same plan from a new start tree is new work for the guard: '$(cg "BH-7:x$PH" "$K2")'"
+: > "$T/cg.claims"
+R=""; for i in 1 2 3 4; do R="$R$(cg "BH-7:x$PH" "" | cut -d' ' -f1,4);"; done
+[ "$R" = "0 BH-7:x$PH;0 BH-7:x$PH;0 BH-7:x$PH;1 BH-7:x$PH;" ] && ok || bad "B9: with no guard key (a fresh branch) the count is on AGENT_CALL_FP as before: $R"
 
 echo "gate-only-retry.bh-11583: PASS=$PASS FAIL=$FAIL"
 [ "$FAIL" = 0 ]

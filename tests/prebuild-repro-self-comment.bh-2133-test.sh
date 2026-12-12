@@ -51,8 +51,9 @@ mkh() {
         "$DIR/bin/lib/harness-self.sh" "$h/bin/lib/"
   cp -rp "$DIR/bin/lib/prebuild-repro" "$h/bin/lib/"
   # The tracker seam the prebuild-repro libs read the board prefix and the GitHub thread through (BH-11619).
-  # scratch-closure-allow: the same hand-copied repro tree as above; only the two seam files the libs source
-  mkdir -p "$h/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$h/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$h/bin/lib/tracker/"
+  # The board adapter the stop's in-app GET, comment and turn go through (BH-11694).
+  # scratch-closure-allow: the same hand-copied repro tree as above; only the seam files the libs source
+  mkdir -p "$h/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$h/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$DIR/bin/lib/tracker/board.sh" "$h/bin/lib/tracker/"
   printf '%s\n' 'pr_fetch_thread() { printf "%s" "$THREAD_JSON"; }' > "$h/bin/lib/prebuild-repro/thread.sh"
   printf 'QA_CLERK_SECRET_KEY=sk_test_fake\nQA_TEST_USER_ID=user_fake\n' > "$h/env/p.env"
   printf '%s\n' "${GLOBAL_ENV:-}" > "$h/env/global.env"
@@ -151,7 +152,7 @@ SH
 H="$h"
 url=""; body=""; m=GET
 while [ \$# -gt 0 ]; do
-  case "\$1" in -d) body="\$2"; m=POST; shift ;; -X) m="\$2"; shift ;; -H|--max-time|-m|-o) shift ;; http*) url="\$1" ;; esac
+  case "\$1" in -d) body="\$2"; m=POST; shift ;; --data-binary) body=\$(cat "\${2#@}"); m=POST; shift ;; -X) m="\$2"; shift ;; -H|--max-time|-m|-o) shift ;; http*) url="\$1" ;; esac
   shift
 done
 store="\$H/app-comments.json"; [ -f "\$store" ] || echo '[]' > "\$store"

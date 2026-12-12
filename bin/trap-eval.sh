@@ -172,8 +172,12 @@ for c in "${CELLS[@]}"; do
     if [ "$tools" = true ]; then
       W="$S/wt"; mkdir "$W"
       [ -d "$d/repo" ] && cp -a "$d/repo/." "$W/"
+      # Auto-maintenance off (BH-11733): git >= 2.47 starts it DETACHED on every
+      # session commit, and it raced the judge's `cp -a "$W"` (CI run 48922308655,
+      # trap 4 confirm-dialog "judge error rc=2"). No background writer in $W.
       ( cd "$W" && export GIT_CONFIG_GLOBAL="$S/gitconfig" GIT_CONFIG_NOSYSTEM=1 \
         && git init -q && git config user.name trap-eval && git config user.email trap-eval@localhost \
+        && git config maintenance.auto false && git config gc.auto 0 \
         && git add -A && git commit -qm base --allow-empty \
         && git init --bare -q "$S/origin.git" && git remote add origin "$S/origin.git" ) >/dev/null 2>&1 \
         || { rm -rf "$S"; die "cannot build the sandbox repo for $scen"; }

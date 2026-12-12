@@ -34,7 +34,7 @@ POOL_RECORD_FILES=(plan.md review.md security-review.md security-review-run.txt 
   merged-review2.md harness-suite-fix.txt
   qa.md e2e.md evidence.md changed-files.txt
   reviewed-sha headbound-outcome headbound-review.md headbound-review-run.txt harness-suite-head.txt
-  pipeline.log cost.csv validate.txt red.txt green.txt mutation-check.txt context.json gh-stderr.log brief.md context-pack.md milestones.tsv
+  pipeline.log cost.csv validate.txt red.txt green.txt mutation-check.txt context.json gh-stderr.log brief.md context-pack.md milestones.tsv lens-pass.tsv
   execute-transcript.md stop-reason.txt ticket-meta.json gate.txt gate-run.tail.txt)
 
 # The machine's own paths. The hub uses them for a skipped file's ssh pull.
@@ -165,7 +165,7 @@ _pool_record_post_retry() {
 #           bin/fly-pool.sh writes. No stage dir is left.
 pool_record_get() {
   local p="${1:-}" key="${2:-}" mid="${3:-}" spat="${4:-}" stage="${5:-}"
-  local root skew sp since ans rc bd allow f sk skipped=""
+  local root skew sp since ans rc
   root=$(_pool_record_root)
   [ -n "$root" ] && [ -n "$stage" ] && _pool_record_name_ok "$p" && _pool_record_name_ok "$key" && _pool_record_name_ok "$mid" || return 1
   command -v _jobs_req >/dev/null 2>&1 || return 1
@@ -181,6 +181,39 @@ pool_record_get() {
   ans=$(mktemp "${TMPDIR:-/tmp}/pool-record-get.XXXXXX") || return 1
   _jobs_req GET "/api/pool/records?project=$p&key=$key&machine=$mid&since=$since" > "$ans"; rc=$?
   case "$rc" in 0) ;; 2) rm -f "$ans"; return 2 ;; *) rm -f "$ans"; return 1 ;; esac
+  _pool_record_unpack "$ans" "$mid" "$stage" "$root"
+}
+
+# pool_record_get_exact <project> <KEY> <machine-id> <build_dir> <stage-dir>
+#   BH-11583: the record of exactly that machine and build dir, reaped or not
+#   (GET /api/pool/records with build_dir). The next machine of a gate-only
+#   retry reads the lens artifacts of the machine the hub named. Same answers
+#   as pool_record_get: rc 0 written into <stage-dir> and `<build_dir>\t<skipped
+#   names>` printed; rc 2 no usable record (none, another machine's or another
+#   build dir's, no RESULT); rc 1 could not tell. No stage dir is left on rc 1, 2.
+pool_record_get_exact() {
+  local p="${1:-}" key="${2:-}" mid="${3:-}" bdir="${4:-}" stage="${5:-}"
+  local root ans rc out
+  root=$(_pool_record_root)
+  [ -n "$root" ] && [ -n "$stage" ] && _pool_record_name_ok "$p" && _pool_record_name_ok "$key" && _pool_record_name_ok "$mid" || return 1
+  case "$bdir" in [A-Za-z0-9]*) ;; *) return 1 ;; esac
+  case "$bdir" in *[!A-Za-z0-9._-]*) return 1 ;; esac
+  [ "${#bdir}" -le 128 ] || return 1
+  case "$stage" in /dev|/dev/*) return 1 ;; esac
+  command -v _jobs_req >/dev/null 2>&1 || return 1
+  ans=$(mktemp "${TMPDIR:-/tmp}/pool-record-get.XXXXXX") || return 1
+  _jobs_req GET "/api/pool/records?project=$p&key=$key&machine=$mid&build_dir=$bdir" > "$ans"; rc=$?
+  case "$rc" in 0) ;; 2) rm -f "$ans"; return 2 ;; *) rm -f "$ans"; return 1 ;; esac
+  out=$(_pool_record_unpack "$ans" "$mid" "$stage" "$root") || return $?
+  if [ "${out%%$'\t'*}" != "$bdir" ]; then rm -rf "$stage"; return 2; fi
+  printf '%s\n' "$out"
+}
+
+# _pool_record_unpack <answer-file> <machine-id> <stage-dir> <root> — the
+#   answer of GET /api/pool/records, checked and written into <stage-dir>.
+#   The answer file is removed. The rc and the printed line are pool_record_get's.
+_pool_record_unpack() {
+  local ans="${1:-}" mid="${2:-}" stage="${3:-}" root="${4:-}" bd allow f sk skipped=""
   if ! jq -e '.record.files | type == "array"' "$ans" >/dev/null 2>&1; then rm -f "$ans"; return 1; fi
   if [ "$(jq -r '.record.machine // ""' "$ans")" != "$mid" ]; then rm -f "$ans"; return 2; fi
   bd=$(jq -r '.record.build_dir // ""' "$ans")

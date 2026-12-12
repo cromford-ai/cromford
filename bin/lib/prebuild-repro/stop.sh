@@ -107,8 +107,10 @@ _prs_posted() {
   [ -n "$prod" ] && [ "$prod" != - ] && [ -n "$prefix" ] && [ -n "$tid" ] || return 1
   token=$("$h/bin/internal-token-for.sh" "$p" 2>/dev/null) || token=""
   [ -n "$token" ] || return 1
-  resp=$(curl -s --max-time 25 -H "Authorization: Bearer $token" -H "User-Agent: curl/8" \
-    "$prod$prefix/tickets/$tid" 2>/dev/null) || return 1
+  # The one ticket GET through the board adapter; no seam or adapter is "not
+  # there" (rc 1), so the retry posts.
+  resp=$(_prs_board && TRK_BOARD_BASE="$prod$prefix" TRK_BOARD_TOKEN="$token" TRK_BOARD_TOKEN_VAR=INTERNAL_TOKEN \
+    TRK_BOARD_MAX_TIME=25 trk_board_ticket_raw "$tid" 2>/dev/null) || return 1
   # In-app, ours is a comment the board marks internal (the harness posts with
   # the internal token), never a client's.
   printf '%s' "$resp" | jq -e --arg m "$m" \
@@ -135,28 +137,43 @@ _prs_seam() {
   declare -F tracker_board_prefix >/dev/null
 }
 
+# _prs_board — load the seam and the board adapter (bin/lib/tracker/board.sh)
+# in the caller's shell. rc 1 when either is not there: the in-app GET reads
+# "not there", and a comment or turn is not sent.
+_prs_board() {
+  _prs_seam || return 1
+  # shellcheck source=bin/lib/tracker/board.sh
+  declare -F trk_board_turn >/dev/null || . "${BASH_SOURCE[0]%/*}/../tracker/board.sh" 2>/dev/null
+  declare -F trk_board_turn >/dev/null
+}
+
 # _prs_send_app <project> <ticket-id> <html> — rc 0 only on a comment object; turn after it.
+# The comment goes through the board adapter (trk_board_comment, {"body": <html>});
+# no seam or adapter is a failed send.
 _prs_send_app() {
-  local h prod prefix token resp
+  local h prod prefix token resp bf
   h=$(_prs_root); [ -n "$h" ] || return 1
   prod=$("$h/bin/fleet-conf.sh" "$1" prod 2>/dev/null) || prod=""
   prefix=""; _prs_seam && prefix=$(HARNESS="$h" tracker_board_prefix "$1" 2>/dev/null) || prefix=""
   [ -n "$prod" ] && [ "$prod" != - ] && [ -n "$prefix" ] && [ -n "$2" ] || return 1
   token=$("$h/bin/internal-token-for.sh" "$1" 2>/dev/null) || token=""
   [ -n "$token" ] || return 1
-  resp=$(curl -s --max-time 25 -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    -H "User-Agent: curl/8" -X POST -d "$(jq -nc --arg b "$3" '{body:$b}')" \
-    "$prod$prefix/tickets/$2/comments" 2>/dev/null) || resp=""
+  bf=$(mktemp "${TMPDIR:-/tmp}/repro-stop.XXXXXX") || return 1
+  printf '%s' "$3" > "$bf"
+  resp=$(_prs_board && TRK_BOARD_BASE="$prod$prefix" TRK_BOARD_TOKEN="$token" TRK_BOARD_TOKEN_VAR=INTERNAL_TOKEN \
+    TRK_BOARD_MAX_TIME=25 trk_board_comment "$2" "$bf" 2>/dev/null) || resp=""
+  rm -f "$bf"
   printf '%s' "$resp" | jq -e '(.comment // .id // .data) != null' >/dev/null 2>&1 || return 1
   _prs_turn "$prod$prefix" "$2" "$token"
   return 0
 }
 
 # _prs_turn <board-base> <ticket-id> <token> — the one turn to the client, sent
-# only after a comment is known to be on the ticket. Answer in _PRS_TURN.
+# only after a comment is known to be on the ticket. Answer in _PRS_TURN. Sent
+# through the board adapter (trk_board_turn); no seam or adapter is no turn.
 _prs_turn() {
-  _PRS_TURN=$(curl -s --max-time 25 -H "Authorization: Bearer $3" -H "Content-Type: application/json" \
-    -H "User-Agent: curl/8" -X POST -d '{"to":"client"}' "$1/tickets/$2/turn" 2>/dev/null) || _PRS_TURN=""
+  _PRS_TURN=$(_prs_board && TRK_BOARD_BASE="$1" TRK_BOARD_TOKEN="$3" TRK_BOARD_TOKEN_VAR=INTERNAL_TOKEN \
+    TRK_BOARD_MAX_TIME=25 trk_board_turn "$2" client 2>/dev/null) || _PRS_TURN=""
 }
 
 # _prs_send_gh <project> <ticket-id> <key> <markdown> — rc 0 only on a body with an id.

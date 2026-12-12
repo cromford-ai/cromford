@@ -1,0 +1,12 @@
+{
+  "env": "POOL_LENS_RESTORE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "switch",
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/pool-cap-forward.sh",
+  "note": "BH-11583. On the next machine of a gate-only retry, the review stage restores the lens artifacts (review.md, security-review.md, refute-review.md) from the pool record of the machine the hub named in line 2 of cap_brief (`cap-record: machine=<id> build=<dir>`), and a restored lens is skipped by the stage's own resume check. A lens is restored only when the head tree is the directive's tree, the worktree is clean, the record of exactly that machine and build dir is readable and is a gate hand-off, the record's lens-pass.tsv has that machine's own pass row for the tree, and the record holds the artifact. Any doubt restores nothing and the lens runs. A build with a restored lens never merges at tier 1. It needs POOL_RECORD_READ = 1 for the project (the record is the source). 0 = off: each lens runs on each machine, as before. Row: lane.fly-pool.<project>.pool_lens_restore."
+}

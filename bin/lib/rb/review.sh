@@ -1008,6 +1008,15 @@ else
 fi
 REFUTE_PROMPT="You are the adversarial REFUTER on branch $BRANCH vs $BASE (git diff $BASE...HEAD) for ticket $KEY. $REFUTE_PRIORS assume this diff corrupts data, loses money, or breaks an invariant, and hunt for the proof they missed. This diff touches schema/migrations or money paths — the class where a wrong merge costs a revert plus a data repair. Attack: the migration's failure midway (is every statement idempotent and re-runnable? what state exists if it dies between statements?), schema-code ordering (does deployed code read a table/column before the migration applies, or vice versa — the TK-64 class?), money paths under retry/duplicate delivery, backfill correctness against real existing rows, and any assumption the plan made that the thread does not actually support. $REFUTE_READ_PRIORS If after genuine effort you cannot break it, say what you tried and concede. FRAUD CLASSES — hunt these six by name. They are the shapes that survive review by looking like work: (weakened-tests) an assertion softened, skipped, deleted, or written so it cannot fail; (false-completion) a claim of done — PR body, board comment, status copy, validate.txt — the evidence does not support; (scope-creep) work in the diff nobody asked for; (unauthorized-action) a capability, route, permission, deletion or write the ticket never authorized; (spec-betrayal) an implementation that quietly contradicts the spec, docstring, or ticket line it claims to implement; (debris) leftover scaffolding, dead code, temp scripts, or stray logging shipped as if it belonged. When a finding IS one of them, tag it on the finding line as FRAUD: <weakened-tests|false-completion|scope-creep|unauthorized-action|spec-betrayal|debris> — one class, the closest fit, and no tag at all on a finding that is none of them. The tag is harvested into logs/findings.log, so a class that keeps recurring becomes measurable rather than a feeling. Write findings to $BUILD/refute-review.md. Last line exactly VERDICT: APPROVE (could not refute) or VERDICT: BLOCK."
 
+# BH-11583 (slice 2c): a gate-only retry. The lens artifacts of the machine
+# the hub named are restored from its pool record (bin/lib/pool-cap-forward.sh,
+# pcf_lens_restore). A restored lens then meets the resume check below
+# (LENS_APPROVED reads the artifact here, LENS_HEAD_MATCHES this HEAD). Any
+# doubt restores nothing and the lens runs.
+if command -v pcf_lens_restore >/dev/null 2>&1; then
+  LENS_RESTORED=$(pcf_lens_restore) || LENS_RESTORED=""
+  [ -z "$LENS_RESTORED" ] || { command -v LIVE >/dev/null 2>&1 && LIVE review LENS_RESTORED "lenses=$LENS_RESTORED"; }
+fi
 if [ "${LENSES_PARALLEL:-1}" != 1 ]; then
   # --- Rollback path: the flow exactly as it shipped ------------------------
   # Per lens: review, one fix round, one re-review, harvest, adjudicate — and a

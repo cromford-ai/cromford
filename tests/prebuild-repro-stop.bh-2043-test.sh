@@ -43,8 +43,9 @@ mkh() {
   cp -p "$DIR/bin/lib/prebuild-repro.sh" "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/gh-rest.sh" "$h/bin/lib/"
   cp -rp "$DIR/bin/lib/prebuild-repro" "$h/bin/lib/"
   # The tracker seam the prebuild-repro libs read the board prefix and the GitHub thread through (BH-11619).
-  # scratch-closure-allow: the same hand-copied repro tree as above; only the two seam files the libs source
-  mkdir -p "$h/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$h/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$h/bin/lib/tracker/"
+  # The board adapter the stop's in-app GET, comment and turn go through (BH-11694).
+  # scratch-closure-allow: the same hand-copied repro tree as above; only the seam files the libs source
+  mkdir -p "$h/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$h/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$DIR/bin/lib/tracker/board.sh" "$h/bin/lib/tracker/"
   # shellcheck disable=SC2016
   printf '%s\n' 'pr_fetch_thread() { printf "%s" "$THREAD_JSON"; }' > "$h/bin/lib/prebuild-repro/thread.sh"
   # shellcheck disable=SC2016
@@ -92,7 +93,7 @@ SH
 H="$h"
 url=""; body=""
 while [ \$# -gt 0 ]; do
-  case "\$1" in -d) body="\$2"; shift ;; -H|-X|--max-time) shift ;; http*) url="\$1" ;; esac
+  case "\$1" in -d) body="\$2"; shift ;; --data-binary) body=\$(cat "\${2#@}"); shift ;; -H|-X|--max-time) shift ;; http*) url="\$1" ;; esac
   shift
 done
 n=\$(( \$(wc -l < "\$H/curl.log" 2>/dev/null || echo 0) + 1 ))

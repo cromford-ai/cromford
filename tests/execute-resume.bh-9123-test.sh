@@ -290,6 +290,9 @@ grep -q "^3 EXECUTE_EMPTY parked: attempts=1 fp=$FP checkpoint=ticket/fx-1@[0-9a
 # 9c: outside a chain (a new build, no checkpoint on the row) it stays BH-2305's deferral.
 fresh "FX-1:fixture-k3nochain"
 OUT=$(FC_PLAN="0" drive CALL_GUARD_MAX_MAP="execute=1 default=50")
+# BH-11583: the guard counts a resumed branch per start tree, so the new build
+# starts from the same state as the first one (no commit over the base).
+git -C "$WT" reset -q --hard main
 FC="$T/fc-k3next$N"; BUILD="$T/build-k3next$N"; mkdir -p "$FC" "$BUILD"; cp "$T/build$N/plan.md" "$BUILD/"
 OUT=$(FC_PLAN="0" drive CALL_GUARD_MAX_MAP="execute=1 default=50")
 [ "$(calls)" = 0 ] && grep -q '^3 BUILD_DEFERRED execute refused by the call-guard: AGENT_CALL_REFUSED call-guard repeat execute paid=1/1 ' <<<"$OUT" \

@@ -15,10 +15,9 @@
 #   Q1-Q4  _prs_posted, pr_stop's GitHub POST, pr_stop in-app, no seam
 #   B1-B4  _pb_answers_since and pb_notice's prefix
 #   A1-A7  ta_gate, ta_gh_trigger, _ta_rearm_at, _ta_post and their absences
-#   R1-R2  the ratchet awk finds nothing in the four moved libs and only the
-#          _prs_turn line in stop.sh; the allowlist lost the four
-#   R3     the class table lost the four rows; the stop.sh row is owned-by
-#          #11619 with a short reason that names the in-app arm; one row per path
+#   R1-R2  the ratchet awk finds nothing in the four moved libs, nor in stop.sh
+#          since BH-11694 moved its in-app arm; the allowlist lost them
+#   R3     the class table lost their rows; one row per path
 #   X1     no real gh, curl or gh-rest-shim call; no token value on a terminal
 #
 # Zero network: gh_rest and _gh_rest_field are shell doubles; gh, curl and
@@ -443,12 +442,11 @@ for f in $MOVED; do
   eq "R1 direct calls left in $f" "$(tdc_awk "$DIR/$f")" ""
   eq "R2 $f off the allowlist" "$(grep -cxF "$f" "$ALLOW")" 0
 done
-st=$(tdc_awk "$DIR/bin/lib/prebuild-repro/stop.sh")
-eq "R1 stop.sh keeps one direct line" "$(printf '%s\n' "$st" | grep -c .)" 1
-grep -q '/turn"' <<<"$st" && ok || bad "R1 stop.sh's one line must be the _prs_turn POST: $st"
-eq "R2 stop.sh stays listed" "$(grep -cxF bin/lib/prebuild-repro/stop.sh "$ALLOW")" 1
-above=$(grep -xF -B1 bin/lib/prebuild-repro/stop.sh "$ALLOW" | head -1)
-case "$above" in '# in-app board arm (ticket GET, comment POST, /turn POST) remains'*) ok ;; *) bad "R2 the class comment is not directly above stop.sh: '$above'" ;; esac
+# TEST-CHANGE (BH-11694): the in-app arm of stop.sh (ticket GET, comment POST,
+# /turn POST) moved onto the board adapter, so stop.sh has no direct line left
+# and is off the allowlist, as the four libs above.
+eq "R1 direct calls left in bin/lib/prebuild-repro/stop.sh" "$(tdc_awk "$DIR/bin/lib/prebuild-repro/stop.sh")" ""
+eq "R2 stop.sh off the allowlist" "$(grep -cxF bin/lib/prebuild-repro/stop.sh "$ALLOW")" 0
 # R2, the rest of the list: this ticket's own diff only deletes the four and
 # adds the one comment line. Scoped to the PR (D57).
 base=$(git -C "$DIR" merge-base HEAD origin/main 2>/dev/null) || base=""
@@ -468,12 +466,8 @@ fi
 for f in $MOVED; do
   eq "R3 $f has no class row" "$(awk -F'\t' -v p="$f" '$1==p' "$CLASSES" | grep -c .)" 0
 done
-srow=$(awk -F'\t' '$1=="bin/lib/prebuild-repro/stop.sh"' "$CLASSES")
-eq "R3 stop.sh has one class row" "$(printf '%s\n' "$srow" | grep -c .)" 1
-eq "R3 stop.sh class" "$(printf '%s\n' "$srow" | cut -f2)" "owned-by #11619"
-sreason=$(printf '%s\n' "$srow" | cut -f3)
-[ "${#sreason}" -le 120 ] && ok || bad "R3 the stop.sh reason is ${#sreason} characters (max 120)"
-case "$sreason" in *in-app*) ok ;; *) bad "R3 the stop.sh reason does not name the in-app arm: '$sreason'" ;; esac
+# TEST-CHANGE (BH-11694): the stop.sh row left with its allowlist line.
+eq "R3 stop.sh has no class row" "$(awk -F'\t' '$1=="bin/lib/prebuild-repro/stop.sh"' "$CLASSES" | grep -c .)" 0
 npaths=$(grep -cvE '^[[:space:]]*(#|$)' "$ALLOW")
 nrows=$(grep -cvE '^[[:space:]]*(#|$)' "$CLASSES")
 eq "R3 allowlist paths equal class rows" "$nrows" "$npaths"

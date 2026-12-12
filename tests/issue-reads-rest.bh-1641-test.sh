@@ -100,6 +100,8 @@ P="$T/pf"; mkdir -p "$P/bin/lib" "$P/logs" "$P/plans" "$P/catalog" "$P/prompts" 
 cp "$DIR/bin/planned-files-cheap.sh" "$DIR/bin/fleet-conf.sh" "$P/bin/"
 cp "$DIR/bin/lib/lane-switch.sh" "$DIR/bin/lib/lane-gate.sh" "$P/bin/lib/"
 cp "$DIR/bin/lib/preplan-lib.sh" "$DIR/bin/lib/dep-verify-lib.sh" "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$P/bin/lib/"
+# scratch-closure-allow: the same hand-copied planned-files tree; dep_repo_for reads the board prefix through the tracker seam (BH-11694)
+cp "$DIR/bin/lib/tracker.sh" "$P/bin/lib/"
 cp "$DIR/catalog/model-prices.json" "$P/catalog/"
 printf 'proj  o/r   -                 -           0 local -\n' > "$P/fleet.conf"
 echo 'setsid /root/harness/bin/run-build.sh proj <issue-number> AB-<issue-number> > x' > "$P/prompts/proj.md"

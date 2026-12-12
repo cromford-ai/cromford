@@ -109,10 +109,9 @@ _pcf_log() {
 # with no new progress (pcf_gate_decide) and either parks the key or puts
 #   cap-forward: gate tree=<40-hex> lenses=<l>
 # first in cap_brief. The next machine then skips EXECUTE (pcf_handover_due)
-# when its HEAD has that tree. The lenses RUN on that machine: their artifacts
-# (review.md and the others) are not on it. pcf_lens_carried is the check a
-# later lens carry must pass (the directive names the lens, same tree, clean
-# worktree); any doubt means the lens runs.
+# when its HEAD has that tree. A lens is skipped on that machine only after
+# pcf_lens_restore (slice 2c, below) restored its real artifact from the named
+# machine's record; any doubt means the lens runs.
 
 # _pcf_word <text> [max] -> the text as one token: spaces become `_`, any other
 # character outside [A-Za-z0-9_.:()/=-] is dropped, cut to max (80).
@@ -275,6 +274,118 @@ pcf_lens_passed() {
     if awk -F'\t' -v l="$l" -v t="$tree" '$1 == l && $2 == t { f = 1 } END { exit f ? 0 : 1 }' "${BUILD:-/nonexistent}/lens-pass.tsv" 2>/dev/null; then out="${out:+$out,}$l"; fi
   done
   printf '%s\n' "${out:-none}"
+}
+
+# ── THE LENS RESTORE (BH-11583, slice 2c) ────────────────────────────────────
+# The next machine of a gate-only retry ran each review lens again: the lens
+# artifacts were not on it. Now the hub names the record that holds them, in
+# line 2 of cap_brief, under the directive:
+#   cap-record: machine=<machine-id> build=<build-dir>
+# and the next machine restores the REAL artifacts from that record before its
+# lens loop. A restored lens is then skipped by the review stage's own resume
+# check (LENS_APPROVED reads the restored artifact on this machine, and
+# review-head is this HEAD). Nothing here writes a verdict.
+# ANY DOUBT = THE LENS RUNS. A lens is restored only when ALL of these hold:
+#   - line 1 is the gate directive and names the lens; line 2 is the record line;
+#   - HEAD's tree is the directive's tree, the worktree is clean and the branch
+#     has a diff against $BASE;
+#   - the record of exactly that machine and build dir is readable, and its
+#     RESULT is `CAPPED stage=gate`;
+#   - the record's lens-pass.tsv (written by that machine's review stage after
+#     its own verdict read, never by a model's report) has the row
+#     `<lens> TAB <this tree>`;
+#   - the record holds the lens artifact, with a body;
+#   - this build dir has no artifact of that lens yet (its own is never replaced).
+# Off switch: POOL_LENS_RESTORE=0 (knob file catalog/lanes.d/fly-pool.knobs.d/,
+# row lane.fly-pool.<project>.pool_lens_restore).
+
+# _pcf_lens_art <lens> -> the artifact's file name in a build dir.
+_pcf_lens_art() {
+  case "${1:-}" in
+    review) echo review.md ;; security) echo security-review.md ;; refute) echo refute-review.md ;;
+    *) return 1 ;;
+  esac
+}
+
+# pcf_record_line <lenses> <from-record 0|1> <machine-id> <pool_record_get output>
+# -> the hub's record line, or nothing: no lens to carry, the round's result
+# was not read from its pool record, or a name that is not a plain name.
+pcf_record_line() {
+  local l="${1:-none}" fr="${2:-0}" mid="${3:-}" bd="${4:-}"
+  [[ "$l" =~ ^(review|security|refute)(,(review|security|refute))*$ ]] || return 0
+  [ "$fr" = 1 ] || return 0
+  bd="${bd%%$'\t'*}"
+  [[ "$mid" =~ ^[A-Za-z0-9._-]{1,64}$ ]] || return 0
+  [[ "$bd" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || return 0
+  printf 'cap-record: machine=%s build=%s\n' "$mid" "$bd"
+}
+
+# pcf_lens_restore -> rc 0 when 1 or more lens artifacts were restored into
+# $BUILD; prints the restored lenses as a comma list. rc 1 = nothing restored
+# (each lens runs). A brief with no gate directive that names a lens is
+# today's path: rc 1 and no log line. Reads RB_CAP_BRIEF_FILE, BUILD, BASE,
+# PROJECT, KEY; the cwd is the build's worktree.
+pcf_lens_restore() {
+  local f="${RB_CAP_BRIEF_FILE:-}" l1 l2 t ls mid bd tree drc stage rc l art out="" root why
+  [ -n "$f" ] && [ -s "$f" ] || return 1
+  [ -n "${BUILD:-}" ] && [ -d "$BUILD" ] || return 1
+  case "$BUILD" in /dev|/dev/*) return 1 ;; esac
+  l1=$(sed -n 1p "$f" 2>/dev/null); l2=$(sed -n 2p "$f" 2>/dev/null)
+  [[ "$l1" =~ ^cap-forward:\ gate\ tree=([0-9a-f]{40})\ lenses=((review|security|refute)(,(review|security|refute))*)$ ]] || return 1
+  t="${BASH_REMATCH[1]}"; ls="${BASH_REMATCH[2]}"
+  # The fly-pool knob, read as bin/lib/rb/gates.sh reads its knobs on a
+  # machine; only an exact 0 is off, and no resolver is on.
+  local sw=1
+  command -v lane_knob >/dev/null 2>&1 && sw=$(lane_knob fly-pool POOL_LENS_RESTORE "${PROJECT:-}" 2>/dev/null)
+  [ "$sw" != 0 ] || { _pcf_log "LENS RESTORE off (POOL_LENS_RESTORE=0): each lens runs"; return 1; }
+  if ! [[ "$l2" =~ ^cap-record:\ machine=([A-Za-z0-9._-]{1,64})\ build=([A-Za-z0-9][A-Za-z0-9._-]{0,127})$ ]]; then
+    _pcf_log "LENS RESTORE: none — the directive names no record (lenses=$ls): each lens runs"; return 1
+  fi
+  mid="${BASH_REMATCH[1]}"; bd="${BASH_REMATCH[2]}"
+  tree=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || tree=""
+  git diff --quiet "${BASE:-}"...HEAD 2>/dev/null; drc=$?
+  why=""
+  if [ "$tree" != "$t" ]; then why="the head tree ${tree:0:12} is not the directive's tree ${t:0:12}"
+  elif [ "$drc" != 1 ]; then why="the branch carries no diff against ${BASE:-?} (git rc $drc)"
+  elif ! _pcf_clean; then why="the worktree is not clean"
+  fi
+  if [ -n "$why" ]; then _pcf_log "LENS RESTORE: none — $why: each lens runs"; return 1; fi
+  root="${HARNESS:-${H:-}}"
+  command -v pool_record_get_exact >/dev/null 2>&1 || { [ -n "$root" ] && [ -r "$root/bin/lib/pool-record.sh" ] && . "$root/bin/lib/pool-record.sh" 2>/dev/null; }
+  command -v _jobs_req >/dev/null 2>&1 || { [ -n "$root" ] && [ -r "$root/bin/jobs-client.sh" ] && . "$root/bin/jobs-client.sh" 2>/dev/null; }
+  if ! command -v pool_record_get_exact >/dev/null 2>&1; then _pcf_log "LENS RESTORE: none — no record reader on this machine: each lens runs"; return 1; fi
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/lens-restore.XXXXXX") || { _pcf_log "LENS RESTORE: none — no temp dir: each lens runs"; return 1; }
+  rmdir "$stage" 2>/dev/null
+  pool_record_get_exact "${PROJECT:-}" "${KEY:-}" "$mid" "$bd" "$stage" >/dev/null; rc=$?
+  if [ "$rc" != 0 ]; then
+    _pcf_log "LENS RESTORE: none — the record of machine $mid, build $bd is not readable (rc $rc): each lens runs"; return 1
+  fi
+  case "$(head -1 "$stage/RESULT" 2>/dev/null)" in
+    "CAPPED stage=gate"*) ;;
+    *) _pcf_log "LENS RESTORE: none — the record of machine $mid is not a gate hand-off: each lens runs"; rm -rf "$stage"; return 1 ;;
+  esac
+  for l in review security refute; do
+    case ",$ls," in *",$l,"*) ;; *) continue ;; esac
+    art=$(_pcf_lens_art "$l") || continue
+    if ! awk -F'\t' -v l="$l" -v t="$t" '$1 == l && $2 == t { f = 1 } END { exit f ? 0 : 1 }' "$stage/lens-pass.tsv" 2>/dev/null; then
+      _pcf_log "LENS RESTORE $l: no — the record has no pass row of machine $mid for tree ${t:0:12}: the lens runs"; continue
+    fi
+    if [ ! -s "$stage/$art" ]; then _pcf_log "LENS RESTORE $l: no — the record holds no $art: the lens runs"; continue; fi
+    if [ -e "$BUILD/$art" ]; then _pcf_log "LENS RESTORE $l: no — this build dir has its own $art"; continue; fi
+    if cp -f "$stage/$art" "$BUILD/$art" 2>/dev/null; then
+      printf '%s\t%s\t%s\t%s\n' "$l" "$t" "$mid" "$bd" >> "$BUILD/lens-restored.tsv"
+      _pcf_log "LENS RESTORED $l: $art from the record of machine $mid, build $bd, pass row for tree ${t:0:12}"
+      out="${out:+$out,}$l"
+    else
+      rm -f "$BUILD/$art"; _pcf_log "LENS RESTORE $l: no — $art could not be written: the lens runs"
+    fi
+  done
+  rm -rf "$stage"
+  [ -n "$out" ] || return 1
+  # The resume check of the review stage compares review-head with HEAD. The
+  # restored artifacts are for this tree, so this HEAD is the head they cover.
+  git rev-parse HEAD > "$BUILD/review-head" 2>/dev/null || { _pcf_log "LENS RESTORE: review-head could not be written: each lens runs"; return 1; }
+  printf '%s\n' "$out"
 }
 
 # _pcf_gate_same_work <brief-file> <tree> -> `yes` when the brief's

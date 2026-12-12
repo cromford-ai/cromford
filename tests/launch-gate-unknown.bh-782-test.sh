@@ -56,6 +56,10 @@ for f in gh-rest.sh gh-rest-var.sh gh-pr-list.sh preplan-lib.sh dep-verify-lib.s
          hotfix-lib.sh scheduler-conf.sh test-home-lib.sh; do
   cp "$DIR/bin/lib/$f" "$H/bin/lib/"
 done
+# TEST-CHANGE (BH-11694): the board prefix comes through the tracker seam and the
+# child body through the GitHub adapter now, so the tree carries both files.
+# scratch-closure-allow: the same hand-copied launch-gate tree; only the seam and the GitHub adapter dep-verify sources
+mkdir -p "$H/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$H/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$H/bin/lib/tracker/"
 # bin/lib/gh-app-auth.sh and bin/lib/gh-repo-token.sh are deliberately NOT
 # copied: both mint/probe credentials, every caller guards them with
 # `command -v`, and a suite that lets them run would be measuring the token

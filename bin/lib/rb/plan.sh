@@ -312,11 +312,13 @@ $prompt" ;;
   # so a rebuild of the same plan meets the same ledger row: its attempt cap
   # and its checkpoint. No plan.md: EXEC_CALL_FP is empty and the build fp
   # stays the key, as before.
-  local _fp="" _tree=""
+  local _fp="" _tree="" _gfp=""
   if [ -n "${BUILD_CALL_FP:-}${EXEC_CALL_FP:-}" ]; then
     case "$stage:${out##*/}" in
       plan:plan-run.txt) _fp="${BUILD_CALL_FP:-}" ;;
-      execute:execute-run.txt) _fp="${EXEC_CALL_FP:-$BUILD_CALL_FP}" ;;
+      # BH-11583: the guard COUNTS the execute run per start tree of a resumed
+      # branch (EXEC_GUARD_FP); the ledger row and checkpoint stay on _fp.
+      execute:execute-run.txt) _fp="${EXEC_CALL_FP:-$BUILD_CALL_FP}"; _gfp="${EXEC_GUARD_FP:-}" ;;
       execute:execute-step-*-run.txt) [ -n "${BUILD_CALL_FP:-}" ] && _fp="$BUILD_CALL_FP:${out##*/}" ;;
       fix:*) [ -n "${BUILD_CALL_FP:-}" ] && _tree=$(git rev-parse --short=12 'HEAD^{tree}' 2>/dev/null) && [ -n "$_tree" ] \
                && _fp="$BUILD_CALL_FP:${out##*/}:t$_tree" ;;
@@ -357,7 +359,7 @@ $prompt" ;;
   # BH-11583: a marker an earlier call on this outfile left is not this call's.
   # An outfile under /dev (a caller that drops the output) has no marker file.
   case "$out" in /dev/*) ;; *) rm -f "$out.idle" ;; esac
-  AGENT_CALL_STEER=1 AGENT_CALL_LANE=fly-pool AGENT_CALL_ARTIFACT_KIND="$_ak" AGENT_CALL_ARTIFACT_FILE="$_af" AGENT_CALL_FP="$_fp" \
+  AGENT_CALL_STEER=1 AGENT_CALL_LANE=fly-pool AGENT_CALL_ARTIFACT_KIND="$_ak" AGENT_CALL_ARTIFACT_FILE="$_af" AGENT_CALL_FP="$_fp" AGENT_CALL_GUARD_FP="$_gfp" \
     "$HARNESS/bin/agent-call.sh" "$stage" "$PROJECT" "$model" "$to" "$out" "$prompt" || _rc=$?
   if [ -n "${BUILD:-}" ] && [ -f "$BUILD/BUDGET_STOP" ]; then
     BB budget_stop "" BUDGET_STOP "" false "$(head -c 1200 "$BUILD/BUDGET_STOP")"

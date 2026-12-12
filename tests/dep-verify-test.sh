@@ -26,6 +26,10 @@ cp "$DIR/bin/lib/dep-verify-lib.sh" "$DIR/bin/lib/preplan-lib.sh" "$T/bin/lib/"
 # and without the lib beside the script every case would answer "gh lib missing"
 # instead of exercising the verdict it is about.
 cp "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$T/bin/lib/"
+# TEST-CHANGE (BH-11694): the board prefix comes through the tracker seam and the
+# child body through the GitHub adapter now, so the tree carries both files.
+# scratch-closure-allow: the same hand-copied dep-verify tree; only the seam and the GitHub adapter the script and lib source
+mkdir -p "$T/bin/lib/tracker" && cp "$DIR/bin/lib/tracker.sh" "$T/bin/lib/" && cp "$DIR/bin/lib/tracker/github-issues.sh" "$T/bin/lib/tracker/"
 cp "$DIR/bin/fleet-conf.sh" "$T/bin/"
 cat > "$T/fleet.conf" <<'CONF'
 proj  example-org/proj   -                 -           0 local -

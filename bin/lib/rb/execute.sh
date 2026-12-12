@@ -127,10 +127,35 @@ ECB_START_CHECKPOINT=""
 # (which holds the origin/main sha and is empty when the thread signal is
 # missing). A rebuild of the same plan meets the same row: the attempt cap and
 # the checkpoint of the build before it. No plan.md: empty, the build fp path.
-EXEC_CALL_FP=""
+EXEC_CALL_FP=""; EXEC_GUARD_FP=""
 if [ -s "$BUILD/plan.md" ] && [ -n "${KEY:-}" ]; then
   EXEC_CALL_FP="$KEY:x$(sha256sum < "$BUILD/plan.md" | cut -c1-16)"
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE ledger key $EXEC_CALL_FP (ticket + plan hash)" >> "$BUILD/pipeline.log"
+  # BH-11583: on a RESUMED branch (it already carries commits over $BASE) the
+  # call guard COUNTS the execute run on a key that also names the tree the
+  # round starts from (bin/lib/call-guard.sh call_guard_count_fp). A round
+  # that starts from a new tree is new work, so a build that moves forward is
+  # not refused as a repeat of the same plan. A round that starts from the
+  # SAME tree as a round before it meets the same count, so a loop with no
+  # change still stops at the guard's ceiling. The ledger row and its
+  # checkpoint stay on EXEC_CALL_FP (BH-11155). A fresh branch: no guard key,
+  # the count is on EXEC_CALL_FP as before.
+  # The base is origin/$BASE when that ref exists (the same choice as
+  # SCOPE_BASE below): a local $BASE behind origin must not make a fresh
+  # branch look resumed.
+  # Bound for a loop that changes the tree each round (for example a wip
+  # commit with one churned file): the guard does not refuse it, because each
+  # round starts from a new tree. The ledger attempt cap and the BH-11583
+  # no-milestone park stop that loop.
+  EXEC_GUARD_BASE="${BASE:-}"
+  git rev-parse -q --verify "origin/${BASE:-}" >/dev/null 2>&1 && EXEC_GUARD_BASE="origin/$BASE"
+  if [ "$(git rev-list --count "$EXEC_GUARD_BASE..HEAD" 2>/dev/null || echo 0)" -gt 0 ] 2>/dev/null; then
+    EXEC_FP_TREE=$(git rev-parse --short=12 'HEAD^{tree}' 2>/dev/null) || EXEC_FP_TREE=""
+    if [ -n "$EXEC_FP_TREE" ]; then
+      EXEC_GUARD_FP="$EXEC_CALL_FP:t$EXEC_FP_TREE"
+      echo "$(STAMP) [$PROJECT/$KEY] EXECUTE call guard key $EXEC_GUARD_FP (resumed branch: + start tree)" >> "$BUILD/pipeline.log"
+    fi
+  fi
 fi
 if command -v ecb_start_prompt >/dev/null 2>&1 && ecb_start_prompt SP_PROMPT_EXECUTE; then
   echo "$(STAMP) [$PROJECT/$KEY] EXECUTE resume: the ledger row carries checkpoint ${ECB_START_CHECKPOINT:-?} — the session starts from checkpoint-brief.md, not from the plan" >> "$BUILD/pipeline.log"

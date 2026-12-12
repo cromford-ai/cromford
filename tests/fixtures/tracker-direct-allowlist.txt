@@ -17,7 +17,6 @@ bin/cost-local-brake.sh
 bin/cost-rollup.sh
 bin/data-lane-apply.sh
 bin/decompose-parent-close.sh
-bin/dep-verify.sh
 bin/fleet-conf.sh
 # pre-existing on main (gh_rest search/issues for a merged-PR count, not a tracker read); landed by BH-9455 (#9569) with main red on this ratchet since (#9513)
 bin/gh-ledger-report.sh
@@ -39,7 +38,6 @@ bin/lib/br/discovery.sh
 bin/lib/console-preview.sh
 bin/lib/console-qa-gate.sh
 bin/lib/data-lane-pending.sh
-bin/lib/dep-verify-lib.sh
 bin/lib/fc-board.sh
 bin/lib/fc-issues.sh
 bin/lib/file-children.sh
@@ -74,8 +72,6 @@ bin/lib/pr-owner/stale.sh
 bin/lib/pr-owner/superseded.sh
 bin/lib/pr-self-check-validate.sh
 bin/lib/pr-self-check.sh
-# in-app board arm (ticket GET, comment POST, /turn POST) remains; its GitHub reads, GitHub POST and board_prefix reads moved to the tracker seam (BH-11619)
-bin/lib/prebuild-repro/stop.sh
 bin/lib/queue-flake-fix.sh
 bin/lib/queue-risk.sh
 bin/lib/rb-full-ci-label.sh

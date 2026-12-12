@@ -37,7 +37,7 @@
 # person's requeue is counted from 1 again.
 pool_cap_forward() {
   local rl="${1:-}" bf="${2:-}" lf="${3:-}" nstrong=- nid=- nmax nact=offer nrun=0 sig stage cap tree prog after sf keep days on now cut dec act alert why n hrs csd csf cst swept
-  local gl="" gstep=gate gcause=unknown gtree="" gwork=unknown gid="" gdone=0 gtot=unknown glens=none gmax gact="" gtry=1 gextra=""
+  local gl="" gstep=gate gcause=unknown gtree="" gwork=unknown gid="" gdone=0 gtot=unknown glens=none gmax gact="" gtry=1 gextra="" grec=""
   PCF_DIRECTIVE=""; PCF_ACTION=offer; PCF_PARK_WHY=""; PCF_PARK_KIND=gate-retry
   command -v pcf_parse >/dev/null 2>&1 || . "$HARNESS/bin/lib/pool-cap-forward.sh" 2>/dev/null || return 0
   sig=$(pcf_parse "$bf") || return 0
@@ -114,6 +114,11 @@ pool_cap_forward() {
         "[pool/$P] $KEY: GATE-RETRY PARK — the pre-PR gate could not run on $gtry gate-only tries in a row with no new progress: step=$gstep cause=$gcause tree=${tree:0:12} work=${gid:0:16} files=$gdone/$gtot. This is a could-not-run of the gate, not a finding against the code, and not a pass. The branch is pushed and nothing is requeued: no further paid try starts until the cause is fixed (a host or environment fault needs a host fix) and a person requeues the ticket. Row lane.fly-pool.$P.pool_gate_retry_max (now $gmax)."
     elif [ "$act" = forward ]; then
       PCF_DIRECTIVE="cap-forward: gate tree=$tree lenses=$glens"
+      # BH-11583 (slice 2c): the record that holds the lens artifacts, by the
+      # machine and the build dir of THIS round's pool record. Only when the
+      # reap read the result from that record; else no line and each lens runs.
+      grec=$(pcf_record_line "$glens" "${RES_FROM_RECORD:-0}" "${MID:-}" "${RECINFO:-}")
+      [ -z "$grec" ] || PCF_DIRECTIVE="$PCF_DIRECTIVE"$'\n'"$grec"
     fi
     [ "$PCF_ACTION" != park ] || pcf_park_row "$now" "$cap" "$tree" >> "$csf"
     say "GATE RETRY $KEY: try $gtry of $gmax with no new progress, tree=${tree:0:12} files=$gdone/$gtot cause=$gcause lenses=$glens — ${PCF_ACTION}"
@@ -126,7 +131,8 @@ pool_cap_forward() {
       "[pool/$P] $KEY: NO-MILESTONE PARK — $nrun capped rounds in a row ended with no strong milestone (no step commit, no completed test file, no plan, no review verdict): last stage=$stage window=${cap}s tree=${tree:0:12}. This is a record that the rounds made no progress, not a finding against the code, and not a pass. The branch is pushed and nothing is requeued: no further paid round starts until a person reads the build's brief and log and requeues the ticket. Row lane.fly-pool.$P.pool_no_milestone_rounds_max (now $nmax, 0 = off)."
     pcf_park_row "$now" "$cap" "$tree" >> "$csf"
   fi
-  [ "$stage" = gate ] || say "ROUND MILESTONES $KEY: stage=$stage strong=$nstrong — $([ "$nstrong" = - ] && echo "unknown (no ledger of this round), not counted" || echo "round $nrun of $nmax with none") — $nact"
+  # Note 3 of the #11609 review: a round with a strong milestone has no run to print.
+  [ "$stage" = gate ] || say "ROUND MILESTONES $KEY: stage=$stage strong=$nstrong — $(if [ "$nstrong" = - ]; then echo "unknown (no ledger of this round), not counted"; elif [ "$nstrong" != 0 ]; then echo "strong=$nstrong, count reset"; else echo "round $nrun of $nmax with none"; fi) — $nact"
   say "CAP SIGNATURE $KEY: stage=$stage cap=${cap}s tree=${tree:0:12} progress=$prog — $PCF_ACTION ($why)"
   return 0
 }

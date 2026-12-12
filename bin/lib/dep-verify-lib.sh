@@ -110,12 +110,19 @@ dep_cache_file() { [ -n "${1:-}" ] || return 0; printf '%s/state/dep-verify/%s/%
 # (bin/load-project.sh onboards GitHub-Issues boards that way). In-app
 # boards have no Blocked-by convention, so they resolve to nothing and every
 # caller here then does nothing.
+#
+# The board prefix comes through the tracker seam (tracker_board_prefix in
+# bin/lib/tracker.sh, loaded here on first use). No seam beside this lib, or a
+# refusal, is an empty prefix: no repo (rc 1), as a fleet-conf refusal was.
 dep_repo_for() {
   local h="${1:-}" p="${2:-}" r="${GH_ISSUES_REPO:-}" bp
   if [ -z "$r" ]; then
+    # shellcheck source=bin/lib/tracker.sh
+    declare -F tracker_board_prefix >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null
+    bp=""
+    [ -n "$h" ] && declare -F tracker_board_prefix >/dev/null && { bp=$(HARNESS="$h" tracker_board_prefix "$p" 2>/dev/null) || bp=""; }
     # project-5 and project-6 are board-prefix "-" rows too: their literal
     # slugs are gone (BH-4080) and fleet.conf column 2 answers for them.
-    bp=$("$h/bin/fleet-conf.sh" "$p" board_prefix 2>/dev/null || true)
     [ "$bp" = "-" ] && r=$("$h/bin/fleet-conf.sh" "$p" repo 2>/dev/null || true)
   fi
   [ -n "$r" ] || return 1
