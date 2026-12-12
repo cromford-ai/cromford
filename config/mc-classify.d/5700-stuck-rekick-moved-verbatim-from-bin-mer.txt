@@ -56,6 +56,17 @@
 #   the QUEUED arm; a caller that passes 12 gets the old answer there.
 #   Optional arg 16 (BH-9467): <since>, the park's epoch. While SATURATED, a park
 #   younger than MC_SAT_FRESH_PARK_MIN is handed off again; no since = the old answer.
+# mc_hmb_knob — MC_HEADMOVED_BLOCK_HANDOFF (BH-11152): the settings row
+#   lane.merge-conductor.mc_headmoved_block_handoff through lane_knob, else the
+#   env var, else 1 (catalog/lanes.d/merge-conductor.knobs.d/
+#   MC_HEADMOVED_BLOCK_HANDOFF.json). Anything but 0 or 1 reads as 1.
+mc_hmb_knob() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob merge-conductor MC_HEADMOVED_BLOCK_HANDOFF "${P:-}" 2>/dev/null)
+  [ -n "$v" ] || v="${MC_HEADMOVED_BLOCK_HANDOFF:-}"
+  case "$v" in 0|1) printf '%s' "$v" ;; *) printf 1 ;; esac
+}
+
 stuck_rekick() {
   local key="$1" st="$2" why="$3" slug="$4" num="$5" url="$6" head="$7" ms="$8" mg="$9"
   local baseref="${10}" pbase="${11}" ci="${12}" since="${16:-}" fmin age

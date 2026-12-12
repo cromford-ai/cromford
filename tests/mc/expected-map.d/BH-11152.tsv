@@ -1,0 +1,4 @@
+# tests/mc/expected-map.d/BH-11152.tsv — BH-11152: the knob reader for
+# MC_HEADMOVED_BLOCK_HANDOFF in bin/lib/mc/classify.sh; origin=lib because it
+# is a new module function.
+classify	mc_hmb_knob	lib

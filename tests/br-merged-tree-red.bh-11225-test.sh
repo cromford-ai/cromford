@@ -193,7 +193,9 @@ start=$(grep -n '^br_fix_round()' "$BRD" | cut -d: -f1)
 end=$(awk -v s="$start" 'NR > s && /^}/ { print NR; exit }' "$BRD")
 at=$(grep -n 'mtr_round' "$BRD" | cut -d: -f1)
 [ -n "$at" ] && [ "$at" -gt "$start" ] && [ "$at" -lt "$end" ] && ok || bad "D2 the call is inside br_fix_round"
-grep -qF 'br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st" "$reason" "$p")"' "$BRD" && ok || bad "D4 the ladder reads br_fix_cap with the reason, so the rung chosen and the round that runs read one cap"
+# BH-11152: the count is this reason's family ($lfix, brff_used); for a merged-tree-red reason brff_used answers the total.
+grep -qF 'br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$lfix" "$(br_fix_cap "$st" "$reason" "$p")"' "$BRD" && ok || bad "D4 the ladder reads br_fix_cap with the reason, so the rung chosen and the round that runs read one cap"
+grep -qF 'lfix=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && lfix=$(brff_used "$st" "$reason" "$lfix")' "$BRD" && ok || bad "D4b the ladder count starts at the ticket's total and is narrowed only by brff_used"
 for k in BR_MTR_RUNG:1 BR_MTR_HEAD_ATTEMPTS:2 BR_MTR_LINES_BYTES:4000; do
   f="$DIR/catalog/lanes.d/blocked-resolver.knobs.d/${k%%:*}.json"
   [ "$(jq -r '.default' "$f" 2>/dev/null)" = "${k#*:}" ] && ok || bad "D3 knob ${k%%:*} has default ${k#*:}"

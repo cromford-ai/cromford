@@ -179,6 +179,18 @@ br_record() {
   cur=$(printf '%s' "$cur" | jq -c --arg a "$act" --arg w "$why" --arg d "$detail" --arg t "$(STAMP)" --arg u "$purl" \
     '.attempts += [{at:$t,action:$a,reason:$w,detail:$d} + (if $u == "" or $u == "-" then {} else {url:$u} end)] | .updated = $t' 2>/dev/null) || return 1
   [ -n "$bump" ] && cur=$(printf '%s' "$cur" | jq -c --arg b "$bump" '.[$b] = ((.[$b] // 0) + 1)' 2>/dev/null)
+  # A REVIEW FIX ROUND HAS ITS OWN COUNT (BH-11152). `.fixrounds` stays the
+  # total; `.fixrounds_review` counts the review family only, so a conflict
+  # round never spends a review round (bin/blocked-resolver.d/bh-11152-fix-family.sh).
+  # The field starts on the record's first fix round. A record that had fix
+  # rounds before BH-11152 keeps the single count until its next reset.
+  if [ "$bump" = fixrounds ]; then
+    local rvk=0; case "$why" in review-changes-requested|head-not-reapproved) rvk=1 ;; esac
+    cur=$(printf '%s' "$cur" | jq -c --argjson r "$rvk" '
+      if has("fixrounds_review") then .fixrounds_review += $r
+      elif (.fixrounds // 0) <= 1 then .fixrounds_review = $r
+      else . end' 2>/dev/null) || return 1
+  fi
   # THE HEAD OF A COUNTED RUNG (BH-7660). The three per-head counters record
   # the head the rung ran on, for this PR: the caller's head, else the head the
   # rung last read (br_sup_seen). bin/lib/br/headgate.sh compares it with the

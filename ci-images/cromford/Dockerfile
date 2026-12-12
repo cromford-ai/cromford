@@ -31,13 +31,13 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DO_NOT_TRACK=1
 
 # The apt set of bin/run-tests-in-docker.sh's local image, plus age, zstd,
-# openssl and the venv semgrep lives in. awk IS gawk, as in that image and on
+# openssl, ffmpeg (the video suites, BH-11685) and the venv semgrep lives in. awk IS gawk, as in that image and on
 # the CI shards (#5686: mawk parses an `awk -v` value differently).
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
       bash coreutils jq git curl ca-certificates util-linux procps xz-utils \
-      python3 python3-yaml python3-venv rsync gawk age zstd openssl; \
+      python3 python3-yaml python3-venv rsync gawk age zstd openssl ffmpeg; \
     update-alternatives --set awk /usr/bin/gawk; \
     awk --version | head -n1 | grep -q '^GNU Awk'; \
     rm -rf /var/lib/apt/lists/*

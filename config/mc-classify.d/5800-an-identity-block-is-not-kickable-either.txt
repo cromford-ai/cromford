@@ -80,9 +80,4 @@
       mc_vs_ttl_republish "$key" "$st" "$slug" "$num" "$url" "$head" "${13:-}" "${14:-}" "${15:-}" ;;
     READY)
       mc_ready_rekick "$key" "$slug" "$num" "$url" "$head" ;;
-    *)
-      mc_log "$key stuck in $st past its TTL — no deterministic re-kick for this state; the alert is the action" ;;
-  esac
-  return 0
-}
-
+    HEAD_MOVED)

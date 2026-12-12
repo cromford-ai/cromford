@@ -92,7 +92,8 @@ bopg_open_pr_gate() { [ -e "$T/sibling" ] && { say "open PR #12 (ticket/tp-9-r4)
 . "$DIR/bin/lib/comment-mark.sh"
 . "$T/fns.sh"
 for f in "$DIR"/bin/blocked-resolver.d/bh-9437-*.sh "$DIR"/bin/blocked-resolver.d/bh-9029-decline-mark.sh \\
-         "$DIR"/bin/blocked-resolver.d/bh-10248-nothing-new-park.sh "$DIR"/bin/blocked-resolver.d/bh-11149-*.sh; do
+         "$DIR"/bin/blocked-resolver.d/bh-10248-nothing-new-park.sh "$DIR"/bin/blocked-resolver.d/bh-11149-*.sh \\
+         "$DIR"/bin/blocked-resolver.d/bh-11152-fix-family.sh; do
   [ -r "\$f" ] && . "\$f"
 done
 # The suite's stubs win over the fragments' (bopg_open_pr_gate is a fragment too).
@@ -207,6 +208,14 @@ RESET 2
 jq -c '.attempts[-1].detail = "pushed abc1234 to ticket/tp-9"' "$RECF" > "$T/r.json" && cp "$T/r.json" "$RECF"
 ADOPT
 [ "$(n gh)" = 0 ] && grep -q 'fix round ran on box1: pushed abc1234' "$T/say.txt" && ok || bad "C8 a round with no verify reason: the say line only (gh $(n gh))"
+
+# BH-11152 (lead review of 97d1798f3e3c): 2 conflict rounds, then 1 failed review round.
+# The comment gives the review family's count (1 of 2), not the total (3 of 2).
+RESET 2
+jq -c '.fixrounds = 3 | .fixrounds_review = 1 | .attempts[-1].detail = "agent rc=0, verify rc=1 — no verified commit · verify: unit rc 1: FAIL y"' "$RECF" > "$T/r.json" && cp "$T/r.json" "$RECF"
+ADOPT
+[ "$(n gh)" = 1 ] && grep -q 'harness-br-path: round-failed cccccccccccc-r1' "$T/bodies.txt" && grep -q 'Fix round 1 of 2' "$T/bodies.txt" && grep -q 'another fix round can run' "$T/bodies.txt" && ok \
+  || bad "C8 conflict rounds do not count in a review round comment: $(cat "$T/bodies.txt" 2>/dev/null)"
 
 # ── C9: the nothing-new park ──────────────────────────────────────────────
 RESET 2

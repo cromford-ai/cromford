@@ -1,0 +1,10 @@
+{
+  "env": "MC_EJH_RUNS_READ_MAX",
+  "type": "int",
+  "default": 3,
+  "min": 1,
+  "max": 10,
+  "unit": "count",
+  "read_in": "bin/merge-conductor.d/bh-11152-eject-handoff.sh",
+  "note": "BH-11152: how many ticks the queue-dequeued hand-off (mc_ejh_fix_now) tries to read the failing batch run from Mergify's dequeue comments when the read is unreadable (rc 2). On the last try the hand-off goes on without the run, with the check names only. 1 = no retry. Settings row: lane.merge-conductor.mc_ejh_runs_read_max."
+}

@@ -19,6 +19,7 @@
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
+. "$(dirname "$0")/lib/zombie.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -42,18 +43,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A real zombie: the child `sleep 0` exits, and its parent exec's into a
-# `sleep` that never reaps it.
-bash -c 'sleep 0 & echo $! > "$1"; exec "$WF_HOLD" 30' _ "$T/zpid" &
+# A real zombie: the child exits only after its parent has exec'd into a
+# `sleep` that never reaps it (tests/lib/zombie.sh, BH-11735: a child that
+# exited while the parent was still bash was reaped, and setup failed on load).
+make_zombie "$T/zpid" 30
 HOLDER=$!
 Z=""
-for _ in $(seq 100); do
+for _ in $(seq 400); do
   Z=$(cat "$T/zpid" 2>/dev/null)
   [ -n "$Z" ] && [ "$(pstate "$Z")" = Z ] && break
   sleep 0.05
 done
 if [ -z "$Z" ] || [ "$(pstate "$Z")" != Z ]; then
-  echo "FAIL: setup — no zombie after 5s (pid ${Z:-none}, state $(pstate "${Z:-0}"))"; exit 1
+  echo "FAIL: setup — no zombie after 20s (pid ${Z:-none}, state $(pstate "${Z:-0}"))"; exit 1
 fi
 wf_hold 30 & LIVE=$!
 wf_hold 30 & STOPPED=$!; kill -STOP "$STOPPED"

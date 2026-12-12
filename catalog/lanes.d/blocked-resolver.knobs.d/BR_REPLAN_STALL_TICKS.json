@@ -1,0 +1,11 @@
+{
+  "env": "BR_REPLAN_STALL_TICKS",
+  "type": "int",
+  "default": 2,
+  "min": 2,
+  "max": 12,
+  "unit": "ticks",
+  "zero_means": null,
+  "read_in": "bin/blocked-resolver.d/bh-11152-capped-block.sh",
+  "note": "BH-11152: the review re-plan (BH-9437) refused by the same supersede decline (park-moved-on, verdict or green-at-head) on the same head on this many ticks in a row ends ABANDONED with a page, instead of 'retried next tick' for ever, only when the capped-BLOCK waiver's conditions hold (review fix rounds spent, an ALWAYS-BLOCK lead/human BLOCK on the head, BR_CAPPED_BLOCK_WAIVE=1). Any other refused re-plan pages once and the PR stays open. A new head or a new decline kind starts the count again."
+}

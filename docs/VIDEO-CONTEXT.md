@@ -118,9 +118,14 @@ Only the fallback needs ffmpeg and yt-dlp. The board path (the board's
 - A box without a tool gives `status problem`, reason `tool-missing:<tool>`,
   and one alert per video (see `## Alerts`). The build goes on without that
   video's transcript and stills.
-- Fix: install the tool on the box. Slice C1 of #10112 bakes both tools into
-  `fly/Dockerfile` and `bin/bootstrap-machine.sh`. Until C1 merges, a pool box
-  has neither tool.
+- Fix: install the tool on the box. The tools come from these places:
+  - The pool image bakes both in the final stage of `fly/Dockerfile`
+    (blocks `bake-ffmpeg` and `bake-ytdlp`).
+  - `bin/bootstrap-machine.sh` installs both on a box that lacks them.
+  - The yt-dlp version and sha256 pin is in `bin/lib/ytdlp-pin.sh`.
+    The image and the bootstrap read the same pin.
+  - The CI tests-shard job installs ffmpeg when its shard runs a suite that
+    names ffmpeg (guard `bin/ci-tool-present.sh ffmpeg`).
 
 ## Alerts
 

@@ -18,6 +18,9 @@
     # review-block (BH-9260): sticky until the head moves; the conductor's own
     # recheck (mc_rbp_unpark) releases it when that author clears the block.
     review-block*) return 0 ;;
+    # queue-dequeued (BH-11152): sticky until the head moves; the fix round
+    # that answers the batch checks pushes a new head.
+    queue-dequeued*) return 0 ;;
   esac
   return 1
 }

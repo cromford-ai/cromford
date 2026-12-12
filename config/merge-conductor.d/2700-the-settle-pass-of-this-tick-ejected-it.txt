@@ -4,7 +4,7 @@
       # ejection was read from — polling it for a witness seconds later would
       # take that failure for an acknowledgement and stamp the row QUEUED.
       mc_log "$KEY ejected by this same tick on ${HEAD:0:8} — the re-entry waits one tick, so the row says queue-ejected and Mergify's check can move off the failure"
-      STATE=WAIT_CI; WHY="$EJWHY"
+      STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1   # BH-11152: the re-entry decides next tick
     # A HEAD dequeue-watch NAMED THE CULPRIT of its batch (BH-3728; the lane,
     # BH-3719, writes the mark) is not put back: a fix round owns it, and the
     # fixed head is a new sha this mark does not match. Named once per head.
@@ -48,7 +48,7 @@
     # <<< eject culprit
     elif [ "$MERGES" != 1 ]; then
       mc_log "$KEY would REQUEUE $KEY $HEAD (merge mode off) — every check is green at this head, the approval is bound to it and the merge is clean${FR_LINE:+; $FR_LINE}"
-      STATE=WAIT_CI; WHY="$EJWHY"
+      STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1
     # The pre-queue gate before the requeue (BH-6161): the head merged onto
     # current main must pass a run dispatched after its ejection. Before the
     # budget, so a held head spends no requeue unit (the READY arm's order).
@@ -57,9 +57,9 @@
       case "$EC_PQ_WORD" in
         red)    STATE=BLOCKED_HUMAN; WHY="$EC_PQ_WHY" ;;
         rebase) STATE=NEEDS_REBASE;  WHY="prequeue after ejection: $EC_PQ_WHY" ;;
-        *)      STATE=WAIT_CI;       WHY="queue-ejected: $EC_PQ_WHY" ;;
+        *)      STATE=WAIT_CI;       WHY="queue-ejected: $EC_PQ_WHY"; MC_EJH_REQUEUE_DUE=1 ;;
       esac
     elif ! mc_tick_budget_take "$P" requeue "${MC_REQUEUE_CAP:-5}"; then
       mc_log "$KEY REQUEUE_DEFERRED $KEY $HEAD — this project has spent its ${MC_REQUEUE_CAP:-5} re-queues for this tick; re-offered on the next one"
-      STATE=WAIT_CI; WHY="$EJWHY"
+      STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1
     else

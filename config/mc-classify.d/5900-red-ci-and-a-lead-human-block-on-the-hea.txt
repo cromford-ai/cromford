@@ -1,0 +1,66 @@
+      # RED CI AND A LEAD/HUMAN BLOCK ON THE HEAD (BH-11152, project-4 #2542): the
+      # block gate refuses a re-review of this head and CI says the code is
+      # wrong, so nothing here can move it. The resolver's ladder can: a review
+      # fix round, then rebuild-fresh. No comment is posted (hb_post is not
+      # called). Knob row catalog/lanes.d/merge-conductor.knobs.d/
+      # MC_HEADMOVED_BLOCK_HANDOFF.json; 1 is the code fallback, 0 = the old line.
+      if [ "$ci" = red ] && { ! command -v mc_hmb_knob >/dev/null 2>&1 || [ "$(mc_hmb_knob)" = 1 ]; } \
+         && command -v vd_block_line >/dev/null 2>&1 \
+         && vd_block_line "$slug" "$num" "$url" "$head" >/dev/null; then
+        if [ "${ACTIONS:-0}" != 1 ]; then
+          mc_log "$key stuck in HEAD_MOVED past its TTL with CI red and a lead/human BLOCK on ${head:0:8} — would hand it to bin/blocked-resolver.sh as head-not-reapproved (observe mode: nothing written)"
+          return 0
+        fi
+        mc_hb_refuse "$key" "$head"
+        mc_transition "$key" BLOCKED_HUMAN "head-not-reapproved: HEAD_MOVED past its TTL, CI red, lead/human BLOCK on ${head:0:8}" "$head" "${14:-$head}" "$url" BLOCK "$ms" "$(mc_record_for "$url")" >/dev/null
+        mc_log "$key BLOCKED_AGENT head-not-reapproved: HEAD_MOVED past its TTL with CI red and a BLOCK row on ${head:0:8}; the block gate refuses its re-review — handed to bin/blocked-resolver.sh (fix round, then rebuild-fresh): $url"
+      else
+        mc_log "$key stuck in $st past its TTL — no deterministic re-kick for this state; the alert is the action"
+      fi ;;
+    *)
+      mc_log "$key stuck in $st past its TTL — no deterministic re-kick for this state; the alert is the action" ;;
+  esac
+  return 0
+}
+
+# mc_ready_rekick <key> <slug> <num> <url> <head> — the READY arm of
+#   stuck_rekick (BH-6000). #5982 sat in READY past its TTL with "no
+#   deterministic re-kick for this state" on every tick. The STUCK page already
+#   went out once (mc_stuck_check): this adds the move, once per (PR, head):
+#     a recorded HOLD for this head, or one this tick already knows (a red
+#       main, an unread diff) -> no re-kick: the conductor is holding it on
+#       purpose, and a re-kick would only repeat that gate's answer (BH-4596
+#       review F1). A hold is a ready-why note of a kind in the `holds` list,
+#       or, with no note on this head, a MERGE_HELD / HELD-by log line
+#       (mc_ready_why_last). A note of any other kind (prequeue-pending,
+#       queue-held, gh-unread, state-moved, merge-lock, enqueue-failed,
+#       merge-failed, worker-locked, lead-unread) only says what one tick did,
+#       so the row is re-kicked (Fable review of 9fc9454d1, finding 1).
+#     already re-kicked on this head (`readykick` attempt) -> nothing more
+#     observe mode -> a WOULD line, nothing written
+#     else -> stamp `readykick <key> <head>` FIRST, then launch the PR's own
+#       keyed conductor run (kw_conductor: MC_ONLY_PR, its PR lock, setsid),
+#       which runs the READY arm with all its gates and enqueues.
+#   A launch the keyed wake refuses (off, deduped) is logged; the stamp stays,
+#   so the re-kick is never repeated on the same head. Always rc 0.
+mc_ready_rekick() {
+  local key="$1" slug="$2" num="$3" url="$4" head="$5" held="" kind
+  local holds=" main-red dep-hold dep-unread diff-unread ticket-hold lead-held block-gate block-gate-unread budget merges-off lead-unpinned "
+  kind=$(mc_ready_why_kind "$key" "$head")
+  if [ -z "$kind" ]; then held=$(mc_ready_why_last "$key" "$head")
+  elif [[ "$holds" == *" $kind "* ]]; then held=$(mc_ready_why_last "$key" "$head"); held="${held:-$kind}"
+  fi
+  # The holds this tick already knows, before the READY arm writes its note:
+  # stuck_rekick runs ahead of that arm in pr_worker, so on the first tick a
+  # row is past its TTL the note may not exist yet. A red main and an unread
+  # diff are both decided by then (MAIN_RED, DIFF_UNREAD in the worker's scope).
+  [ -z "$held" ] && [ -n "${MAIN_RED:-}" ] && held="main is red (flags/${MAIN_RED})"
+  [ -z "$held" ] && [ "${DIFF_UNREAD:-0}" = 1 ] && held="${DIFF_WHY:-the diff read was UNVERIFIABLE so the iron-law scan NOT run}"
+  if [ -n "$held" ]; then
+    mc_log "$key stuck in READY past its TTL on ${head:0:8} — the conductor holds it on purpose ($held); no re-kick, the alert is the action"; return 0; fi
+  if mc_attempt_has "readykick $key $head" 2>/dev/null; then
+    mc_log "$key stuck in READY past its TTL and ${head:0:8} has already had its one re-kick — the alert is the action"; return 0; fi
+  if [ "${ACTIONS:-0}" != 1 ]; then
+    mc_log "$key stuck in READY past its TTL — would re-kick a keyed conductor run on ${head:0:8} (observe mode: nothing written)"; return 0; fi
+  mc_attempt_put "readykick $key $head"
+  command -v kw_conductor >/dev/null 2>&1 || . "$MC_H/bin/lib/keyed-wake.sh" 2>/dev/null

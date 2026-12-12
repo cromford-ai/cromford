@@ -110,6 +110,9 @@ KNOWN_PUBLIC_CHECKSUMS = {
     # gitleaks 8.30.1, the pin in .github/workflows/harness-ci.yml — release
     # asset gitleaks_8.30.1_linux_x64.tar.gz.
     '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb',
+    # yt-dlp 2026.12.06, the pin in bin/lib/ytdlp-pin.sh — release asset
+    # yt-dlp (the zipapp).
+    '72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d',
     # The published SHA-256 test vectors (FIPS 180-2): sha256 of the empty
     # string and of "abc". Anyone re-hashes them in one command (BH-5558).
     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',

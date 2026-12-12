@@ -4,7 +4,8 @@
 #
 # Sourced by bin/test-impact.sh (hook lines in ti_build_map), never run. It
 # reads the selector's globals: ROOT, TI_TMP, TI_ROOTVAR, TI_AWK_INDEX,
-# TI_AWK_NORM, TI_READ_RE, TI_RUN_RE.
+# TI_AWK_NORM, TI_READ_RE, TI_RUN_RE, and TI_TSO_AWK (the BH-11715 source
+# operands rule, bin/lib/test-impact-source-ops.sh; unset is the identity).
 #
 # The map gives a suite a `<dir>/` row for any rooted token that ends at a
 # directory, and a bin script an edge to a directory for a `source` line with
@@ -330,7 +331,7 @@ tdr_edges() {
     LC_ALL=C sort -u "$edges"; return
   fi
   ( cd "$ROOT" && LC_ALL=C awk -v idxfile="$idx" -v dlfile="$dl" -v edgefile="$edges" \
-      -v cntfile="$TI_TMP/tdr.edges.n" "$TI_AWK_INDEX$TDR_AWK_BIND"'
+      -v cntfile="$TI_TMP/tdr.edges.n" "$TI_AWK_INDEX$TDR_AWK_BIND${TI_TSO_AWK:-function tso_ops(s) { return s \}}"'
       FILENAME == idxfile { FILE_[$0] = 1; adddirs($0); next }
       FILENAME == dlfile  { split($0, f, "\t"); k = f[1] SUBSEP f[3]
                             OCC[k] = OCC[k] " " f[2]; next }
@@ -346,9 +347,12 @@ tdr_edges() {
         print (dropped + 0) > cntfile
       }
       # targets(line, sd) — the edges one source line makes, the rule of
-      # ti_source_edges in bin/test-impact.sh, as " <target>" words.
+      # ti_source_edges in bin/test-impact.sh, as " <target>" words. The
+      # BH-11715 rule first (tso_ops, TI_TSO_AWK set by ti_source_edges): the
+      # error text of a source line gives no edge here either.
       function targets(line, sd,   out, n, w, i, t, j, cand, d) {
         out = ""
+        if (line !~ /shellcheck source=/) line = tso_ops(line)
         gsub(/\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/, " ", line)
         n = split(line, w, /[^A-Za-z0-9._\/@+-]+/)
         for (i = 1; i <= n; i++) {

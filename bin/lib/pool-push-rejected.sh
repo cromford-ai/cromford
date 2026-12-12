@@ -130,11 +130,20 @@ ppr_decide() {
 }
 
 # ppr_lib <name> — load a bin/lib file the open path needs, once.
+# BH-11715: only a name in the literal list below loads, so the selector map
+# reads one edge per file and not one to the whole of bin/lib/. A new
+# `ppr_lib <name>` call adds its name here, or the call returns 1
+# (tests/test-impact-source-ops.bh-11715-test.sh P2 pins every call).
 ppr_lib() {
-  local h="${HARNESS:-${H:-}}"
+  local h="${HARNESS:-${H:-}}" _ppr_f
   [ -n "$h" ] && [ -r "$h/bin/lib/$1" ] || return 1
-  # shellcheck disable=SC1090
-  . "$h/bin/lib/$1"
+  for _ppr_f in gh-pr-create.sh gh-repo-token.sh hold-push.sh merge-conductor-lib.sh migration-renumber.sh ppr-review.sh pr-trailers.sh rb-pr-labels.sh; do
+    [ "$_ppr_f" = "$1" ] || continue
+    # shellcheck disable=SC1090
+    . "$h/bin/lib/$_ppr_f"
+    return
+  done
+  return 1
 }
 
 # ppr_title — "<KEY>: <title>", the shape pr.sh gives a PR.

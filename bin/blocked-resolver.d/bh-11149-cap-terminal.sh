@@ -77,7 +77,7 @@ brct_cap_spent_on() {
   head=$(printf '%s' "${4:-}" | tr 'A-F' 'a-f')
   [ "$reason" = review-changes-requested ] && [ -n "$head" ] || return 1
   printf '%s' "$st" | jq -e --arg h "$head" '[(.review_fix_heads // [])[] | strings | ascii_downcase] | index($h) != null' >/dev/null 2>&1 || return 1
-  n=$(br_num "$st" fixrounds)
+  n=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n")   # BH-11152: this reason's family only
   cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
   case "$cap" in ''|*[!0-9]*) return 1 ;; esac
   [ "$n" -ge "$cap" ]
@@ -104,7 +104,7 @@ brct_adopt_note() {
   say "$p/$rkey [$reason]: fix round ran on $box: ${det:--}"
   [ "$act" = fix-round ] || return 0
   case "$det" in *" · verify: "*) ;; *) return 0 ;; esac
-  n=$(br_num "$st" fixrounds); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
+  n=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n"); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)   # BH-11152: this reason's family only
   brct_round_comment "$p" "$url" "$head" "$n" "$cap" "${det##* · verify: }"
   return 0
 }
@@ -113,7 +113,7 @@ brct_adopt_note() {
 #   re-plan-queued terminal: one comment with the job key, cap_terminal set.
 brct_queued() {
   local p="$1" ck="$2" tkey="$3" url="$4" head="${5:-}" job="$6" reason="$7" how="${8:-}" st n cap vf h12 what
-  st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
+  st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n"); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
   vf=$(printf '%s' "$st" | jq -r '.verify_fail // "none recorded"' 2>/dev/null)
   h12="${head:0:12}"; [ -n "$h12" ] || h12="its last head"
   if [ "$how" = inflight ]; then

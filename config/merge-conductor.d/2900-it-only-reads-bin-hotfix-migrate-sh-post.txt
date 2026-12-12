@@ -1,3 +1,10 @@
+  # It only READS. bin/hotfix-migrate.sh posts the proof; nothing here runs it.
+  # The hold is not sticky either: the row is re-derived every tick, so the tick
+  # after the stage posts an accepted proof takes the ordinary READY path.
+  if [ "$STATE" = READY ] && hotfix_pr_is "${RAWLBL:-}" "${REC:-}"; then
+    HP=$(mc_hotfix_proof "$SLUG" "$NUM" "${RAWLBL:-}" "${REC:-}" "${P:-}")
+    case "$HP" in
+      ok|n/a) ;;
       # A hold is a decision a person made about this SQL, so it parks for a
       # person: the reason is deliberately NOT in mc_resolver_owns, which is
       # what makes it page at once and keeps bin/blocked-resolver.sh's rebuild

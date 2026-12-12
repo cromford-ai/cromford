@@ -237,7 +237,7 @@ gh_rest_comment() { printf '%s %s\n' "\$1" "\$2" >> "$T/gh.txt"; cat "\$3" >> "$
 job_ledger_put() { return 0; }
 . "$DIR/bin/lib/comment-mark.sh"
 . "$T/fns.sh"
-for f in "$DIR"/bin/blocked-resolver.d/bh-11149-*.sh; do [ -r "\$f" ] && . "\$f"; done
+for f in "$DIR"/bin/blocked-resolver.d/bh-11149-*.sh "$DIR"/bin/blocked-resolver.d/bh-11152-fix-family.sh; do [ -r "\$f" ] && . "\$f"; done
 EOF
 RESET() { scratch_rm "$T/st" 2>/dev/null; mkdir -p "$T/st/tproj"; : > "$T/gh.txt"; : > "$T/bodies.txt"; : > "$T/say.txt"
   jq -nc --arg u "$URL" --arg h "$HEAD" '{project:"tproj",rkey:"tproj-TP-9",fixrounds:1,review_fix_heads:[$h],attempts:[
@@ -256,6 +256,14 @@ case "$(jq -r '.verify_fail // ""' "$RECF")" in "typecheck rc 134: FATAL ERROR"*
 grep -q '<!-- harness-br-path: round-failed cccccccccccc-r2 -->' "$T/bodies.txt" && ok || bad "V8 the comment carries its marker line: $(cat "$T/bodies.txt")"
 grep -q 'typecheck rc 134: FATAL ERROR' "$T/bodies.txt" && grep -q 'push a commit to this branch' "$T/bodies.txt" && ok \
   || bad "V8 the comment names the reason and what re-opens the round: $(cat "$T/bodies.txt")"
+# V8c (BH-11152, re-review of 06ef7fee7e46): 2 conflict rounds, then a failed review
+#      round on this path. The comment gives the review family's count, not the total.
+RESET
+jq -c '.fixrounds = 2 | .fixrounds_review = 0 | .review_fix_heads = []' "$RECF" > "$T/r8c.json" && cp "$T/r8c.json" "$RECF"
+( . "$T/drv.sh"; brvp_round_failed tproj tproj-TP-9 review-changes-requested "$URL" "$HEAD" 0 1 "$T/v8.out" "agent rc=0, verify rc=1 — no verified commit" )
+[ "$(jq -r '"\(.fixrounds)/\(.fixrounds_review)"' "$RECF")" = 3/1 ] && ok || bad "V8c the record: total 3, review 1, got $(jq -r '"\(.fixrounds)/\(.fixrounds_review)"' "$RECF")"
+grep -q '<!-- harness-br-path: round-failed cccccccccccc-r1 -->' "$T/bodies.txt" && grep -q 'Fix round 1 of ' "$T/bodies.txt" && ! grep -q 'Fix round 3 of ' "$T/bodies.txt" && ok \
+  || bad "V8c conflict rounds do not count in the review round comment: $(cat "$T/bodies.txt")"
 # V9: on the owning box the hub posts it (br_fix_adopt), the box does not.
 RESET
 ( . "$T/drv.sh"; BR_FIX_HERE=1 brvp_round_failed tproj tproj-TP-9 review-changes-requested "$URL" "$HEAD" 0 1 "$T/v8.out" "agent rc=0, verify rc=1 — no verified commit" )

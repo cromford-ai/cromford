@@ -46,6 +46,7 @@
       mc_log "$KEY not re-queued: a standing CHANGES_REQUESTED (lead/human BLOCK)$([ "$CRRC" = 2 ] && printf ' could not be ruled out (reviews unreadable)') — the block gate owns this row"
     fi
   fi
+  MC_EJH_REQUEUE_DUE=0   # BH-11152: 1 = the arm below means to requeue this head (mc_ejh_apply leaves it)
   if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$CRHOLD" = 0 ] && \
      { mc_ejection_live "$KEY" "$HEAD" \
        || [ -n "$(mc_requeued_mark "$KEY" "$HEAD")" ] \

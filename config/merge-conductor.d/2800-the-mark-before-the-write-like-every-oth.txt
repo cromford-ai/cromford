@@ -14,11 +14,14 @@
         3)   STATE=WAIT_CI; WHY="requeued on ${HEAD:0:8}, awaiting Mergify's witness"
              mc_log "REQUEUE_UNWITNESSED $KEY $HEAD — ${RQERR:-Mergify acknowledged nothing}. The row waits; it is NOT merged directly"
              fr_requeue_note "$SLUG" "$NUM" "$KEY" "$HEAD" ;;
-        *)   STATE=WAIT_CI; WHY="$EJWHY"
+        *)   STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1
              mc_log "REQUEUE_FAILED $KEY $HEAD — ${RQERR:-the requeue was refused}; the row keeps its ejection and a later tick tries again" ;;
       esac
     fi
   fi
+  # A GREEN HEAD THE QUEUE EJECTED FOR FAILING CHECKS goes to the resolver as
+  # queue-dequeued, not to WAIT_CI (BH-11152, the bh-11152-eject-handoff fragment).
+  command -v mc_ejh_apply >/dev/null 2>&1 && mc_ejh_apply
   # A HUMAN PARK ON A GREEN, REVIEWED HEAD SAYS SO ON THE PR (BH-3456). The
   # likely project-5#3414 path: a classifier park the self-enqueue then skips
   # as gate `conductor`, silently. Every tick; mc_hold_comment dedupes.
@@ -57,10 +60,3 @@
   # merge-queue label add and the degraded `gh pr merge` — so a hotfix whose SQL
   # nobody has applied cannot take either exit.
   #
-  # It only READS. bin/hotfix-migrate.sh posts the proof; nothing here runs it.
-  # The hold is not sticky either: the row is re-derived every tick, so the tick
-  # after the stage posts an accepted proof takes the ordinary READY path.
-  if [ "$STATE" = READY ] && hotfix_pr_is "${RAWLBL:-}" "${REC:-}"; then
-    HP=$(mc_hotfix_proof "$SLUG" "$NUM" "${RAWLBL:-}" "${REC:-}" "${P:-}")
-    case "$HP" in
-      ok|n/a) ;;

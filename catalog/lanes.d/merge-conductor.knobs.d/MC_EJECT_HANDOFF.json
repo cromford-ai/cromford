@@ -1,0 +1,11 @@
+{
+  "env": "MC_EJECT_HANDOFF",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "flag",
+  "zero_means": "off",
+  "read_in": "bin/merge-conductor.d/bh-11152-eject-handoff.sh",
+  "note": "BH-11152: 1 = a head the merge queue ejected for failing checks (eject cause `checks` with names) whose own CI is green parks BLOCKED_HUMAN `queue-dequeued: checks (<names>)` and goes to bin/blocked-resolver.sh for a fix round now, instead of WAIT_CI. The settle pass does it on a CHECKS_FAILED dequeue; the open pass does it for a row the re-entry arm left in WAIT_CI. 0 = off: the row goes to WAIT_CI as before. Settings row: lane.merge-conductor.mc_eject_handoff."
+}

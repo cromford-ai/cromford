@@ -169,15 +169,12 @@ br_fix_round() {
   ck=$(br_cap_key "$p" "$rkey" "$tkey")
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" fixround fixrounds "$st")
-  # THE CAP IS THE TICKET'S, not the file's (BH-579): a small conflict buys two
-  # rounds, a contested winner one more. br_one chose this rung from the same
-  # br_fix_cap, so the rung chosen and the rung that runs always agree. THE
-  # REASON RIDES ALONG SINCE BH-872: a review verdict is worth
-  # BR_REVIEW_FIX_ROUNDS rounds whatever the record's conflict shape says, and
-  # every other reason reads exactly the shape-driven cap it read before. A
-  # missing or unusable answer falls back to today's single round rather than to
-  # zero or to unbounded — the same shape br_num uses on every number this lane
-  # reads.
+  command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n")   # BH-11152: this reason's family only
+  # THE CAP IS THE TICKET'S, not the file's (BH-579): a small conflict buys two rounds, a contested winner one more. br_one chose this rung from the
+  # same br_fix_cap, so the rung chosen and the rung that runs always agree. THE REASON RIDES ALONG SINCE BH-872: a review verdict is worth
+  # BR_REVIEW_FIX_ROUNDS rounds whatever the record's conflict shape says, and every other reason reads exactly the shape-driven cap it read before. A
+  # missing or unusable answer falls back to today's single round rather than to zero or to unbounded — the same shape br_num uses on every number
+  # this lane reads.
   cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
   case "$cap" in ''|*[!0-9]*) cap="${MAX_FIXROUNDS:-${BR_MAX_FIXROUNDS:-1}}" ;; esac
   if [ "$n" -ge "$cap" ]; then
@@ -237,6 +234,7 @@ br_fix_round() {
   # A prequeue-red park's raw reason goes onto the record FIRST (BH-4549), so
   # the copy br_fix_remote hands the owning box carries the suites and the sha.
   [ "$(br_ladder_class "$reason")" = prequeue-red ] && br_prequeue_note "$p" "$ck" "$url"
+  if [ "$reason" = queue-dequeued ] && command -v brqd_note >/dev/null 2>&1 && brqd_note "$p" "$ck" "$rkey" "$url"; then st=$(br_load "$p" "$ck"); fi
   if [ "${BR_FIX_HERE:-0}" != 1 ] && { [ -n "${LANE_RUN_ID:-}" ] \
      || { command -v hub_box_builds_here >/dev/null 2>&1 && ! hub_box_builds_here; }; }; then
     br_fix_remote "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$hot"

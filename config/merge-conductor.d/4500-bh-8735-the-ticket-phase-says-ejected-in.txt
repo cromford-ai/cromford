@@ -41,7 +41,11 @@
             [ "${QEU:-1}" = 2 ] || mc_eject_fix_now "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL"
           else
             mc_log "$QKEY ejected from the merge queue on ${QHEAD:0:8} — cause: ${QEWHY:-not read (MC_EJECT_CAUSE=0)} (provider $PROVIDER)"
-            mc_transition "$QKEY" WAIT_CI "queue-ejected${QEWHY:+: $QEWHY}" "$QHEAD" "$QREV" "$QURL" "$QVERDICT" UNKNOWN "$QREC" >/dev/null
+            # BH-11152: Mergify named this PR's own checks (CHECKS_FAILED) on a green
+            # head: the resolver owns it now, not WAIT_CI (bh-11152-eject-handoff).
+            command -v mc_ejh_settle >/dev/null 2>&1 \
+              && mc_ejh_settle "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL" "$QREV" "$QVERDICT" "$QREC" "${QEC:-}" "$([ "$PROVIDER" = mergify ] && printf '%s' "${QDQ:-}")" \
+              || mc_transition "$QKEY" WAIT_CI "queue-ejected${QEWHY:+: $QEWHY}" "$QHEAD" "$QREV" "$QURL" "$QVERDICT" UNKNOWN "$QREC" >/dev/null
           fi ;;
       esac
       exec 9>&-
@@ -56,7 +60,7 @@
     # above reads QUEUED rows only, and the closed pass memos `merged` and moves
     # on. One ETag-cached read per parked-queue row; OPEN, CLOSED or unreadable
     # leaves the row to its owner (the resolver, the closed pass).
-    mapfile -t PROWS < <(awk -F'\t' -v p="$SLUG#" 'index($1,p)==1 && (($2=="BLOCKED_HUMAN" && $7 ~ /^queue-ejected-twice/) || ($2=="WAIT_CI" && $7 ~ /^queue-ejected/))' "$MC_ROWS" 2>/dev/null)
+    mapfile -t PROWS < <(awk -F'\t' -v p="$SLUG#" 'index($1,p)==1 && (($2=="BLOCKED_HUMAN" && ($7 ~ /^queue-ejected-twice/ || $7 ~ /^queue-dequeued:/)) || ($2=="WAIT_CI" && $7 ~ /^queue-ejected/))' "$MC_ROWS" 2>/dev/null)
     for QROW in "${PROWS[@]:-}"; do
       [ -n "$QROW" ] || continue
       IFS=$'\t' read -r QKEY QST QSINCE QHEAD QREV QAL QWHY QURL <<<"$QROW"

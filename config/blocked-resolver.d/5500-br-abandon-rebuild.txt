@@ -178,12 +178,11 @@ $quote"
 br_one() {
   local src="$1" p="$2" rkey="$3" reason="$4" url="$5" rec="$6" tkey="$7"
   local action st slug ck ladder_action=""
-  local class="" held paths="" rowhead="" num="" pslug="" sizef rec_paths bought=0
-  # Set by br_hold_gate when it REFUSED a (re)start — held, or a read this box
-  # could not make. Read at the hand-off release below.
+  local class="" held paths="" rowhead="" num="" pslug="" sizef rec_paths bought=0 lfix
+  # Set by br_hold_gate when it REFUSED a (re)start — held, or a read this box could not make. Read at the hand-off release below.
   BR_HOLD_PARKED=0
-  # Set when a rebuild rung found a build of this ticket already running and
-  # held instead of starting another. Read after the dispatch, below.
+  BR_CAPN_FLOOR=0
+  # Set when a rebuild rung found a build of this ticket already running and held instead of starting another. Read after the dispatch, below.
   BR_REBUILD_WAITING=0
   BR_REBUILD_BOUGHT=0
   BR_XPR_PARKED=0
@@ -464,10 +463,9 @@ br_one() {
     br_reset_token; return 3
   fi
   [ "$action" = none ] && { say "$p/$rkey: reason '$reason' has no ladder entry — left where it is"; br_reset_token; return 0; }
-  # WHAT THIS PARK CONFLICTS ON, AND HOW BIG IT IS (BH-579). The paths come from
-  # the conductor row's RAW reason, which is where the conflicting paths were
-  # written; the size comes from the sidecar mc_rebase left for this PR. Both
-  # are recorded before the rung is chosen, because the rung is chosen from them.
+  # WHAT THIS PARK CONFLICTS ON, AND HOW BIG IT IS (BH-579). The paths come from the conductor row's RAW reason, which is where the conflicting paths
+  # were written; the size comes from the sidecar mc_rebase left for this PR. Both are recorded before the rung is chosen, because the rung is chosen
+  # from them.
   class=$(br_ladder_class "$reason")
   if [ "$src" = conductor ] && [ "$class" = rebase-conflict ]; then
     case "$url" in
@@ -481,14 +479,13 @@ br_one() {
         st=$(br_load "$p" "$ck") ;;
     esac
   fi
-  # THE LADDER RESOLVES TO A RUNG HERE, before anything is logged, so the one
-  # line a reader greps says what is about to RUN rather than the name of the
-  # table it was looked up in. The rung is a pure function of the class and this
-  # TICKET's counters (br_ladder_rung), and every word it answers is one the
-  # dispatch below already had.
+  # THE LADDER RESOLVES TO A RUNG HERE, before anything is logged, so the one line a reader greps says what is about to RUN rather than the name of
+  # the table it was looked up in. The rung is a pure function of the class and this TICKET's counters (br_ladder_rung), and every word it answers is
+  # one the dispatch below already had.
   if [ "$action" = ladder ]; then
-    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st" "$reason" "$p")")
-    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$(br_num "$st" fixrounds)/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
+    lfix=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && lfix=$(brff_used "$st" "$reason" "$lfix")   # BH-11152: this reason's family only
+    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$lfix" "$(br_fix_cap "$st" "$reason" "$p")")
+    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$lfix/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
     # RUNG 1b SITS IN FRONT OF THE LADDER'S ANSWER, never instead of it: the
     # displaced action rides into br_regen_rung and is dispatched by it in this
     # same tick whenever the free merge landed nothing (br_regen_ladder). It
@@ -517,6 +514,7 @@ br_one() {
     # <<< ejected twice: fix round first
     # BH-9282: a declined supersede on a red reviewed head runs its fix round (bh-9282-decline-next).
     if command -v bdn_ladder >/dev/null 2>&1 && bdn_ladder "$url" "$action"; then ladder_action=fix-round; action=fix-round; fi
+    if command -v brqd_ladder >/dev/null 2>&1 && brqd_ladder "$p" "$rkey" "$reason" "$url" "$action" "${rowhead:-}"; then ladder_action=fix-round; action=fix-round; fi
   fi
   # THE SAME PATH, AGAIN, AND THE NEXT RUNG WOULD BE THE REBUILD (BH-579). That
   # is the TK-1529 shape: three rebuilds, one conflict, siblings still moving

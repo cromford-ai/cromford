@@ -4190,6 +4190,7 @@ br_fix_push_note() {
 br_sup_decline() {
   local p="$1" ck="$2" rkey="$3" reason="$4" url="$5" head="$6" kind="$7" why="$8"
   case "$kind" in hold|*-unreadable) BR_HOLD_PARKED=1 ;; esac
+  BR_SUP_LAST_KIND="$kind"; BR_SUP_LAST_HEAD="$head"   # BH-11152: brcb_stall reads the last decline
   # green-at-head leads with the words the ticket asked the log to carry.
   local skip=""; [ "$kind" = green-at-head ] && skip="SKIP green-at-head — "
   say "$p/$rkey [$reason]: ${skip}SUPERSEDE DECLINED ($kind): $why — nothing closed, nothing enqueued, no counter spent; asked again next tick"
@@ -4234,7 +4235,7 @@ br_sup_alert() {
 #   Only for an OPEN PR — the caller has already read its state.
 br_supersede_guard() {
   local p="$1" ck="$2" rkey="$3" reason="$4" url="$5"
-  local slug num cur rc st now judged prev supat settle start="" by="" win h seen=" " line v why lib=""
+  local slug num cur rc st now judged prev supat settle start="" by="" win h seen=" " line v why lib="" waived=0
   slug=$(br_slug_of_url "$url") || return 0
   num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 0
   cur=$(br_pr_field "$url" '.head.sha' "pr head"); rc=$?
@@ -4251,7 +4252,7 @@ br_supersede_guard() {
   # declines; pending, none and an unreadable read fall through to the rest.
   # A QUEUE EJECTION ON A QUEUE-ONLY REPO IS NOT ANSWERED BY THE HEAD (2026-09-24):
   # the head runs the fast checks only, so only a green batch carrying the PR is.
-  if [ "$(br_ladder_class "$reason")" = ci-red ] && command -v mc_ci_state >/dev/null 2>&1 \
+  if [ "$(br_ladder_class "$reason")" = ci-red ] && [ "$reason" != queue-dequeued ] && command -v mc_ci_state >/dev/null 2>&1 \
      && [ "$(mc_ci_state "$slug" "$cur")" = green ] \
      && { [ "$reason" != queue-ejected-twice ] || ! command -v mc_queue_batch_only >/dev/null 2>&1 \
           || ! mc_queue_batch_only "$slug" || [ "$(br_queue_batch "$slug" "$num" | cut -d' ' -f1)" = success ]; }; then
@@ -4261,7 +4262,7 @@ br_supersede_guard() {
   now=$(date -u +%s)
   st=$(br_load "$p" "$ck")
   judged=$(br_judged_head "$slug" "$num"); rc=$?
-  if [ "$rc" = 3 ]; then
+  if [ "$rc" = 3 ] && ! { command -v brcb_waive >/dev/null 2>&1 && brcb_waive "$p" "$ck" "$rkey" "$reason" "$url" "$cur" park-moved-on && waived=1; }; then   # BH-11152
     br_sup_decline "$p" "$ck" "$rkey" "$reason" "$url" "$cur" park-moved-on "the conductor's row for $slug#$num is $(mc_row_field "$slug#$num" 2 2>/dev/null) now, not a park, and no open hand-off names a head — no count of it stands on ${cur:0:12}"
     return 1
   fi
@@ -4319,6 +4320,7 @@ br_supersede_guard() {
       say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") BLOCK (row $(cut -f3 <<<"$line")) stands on ${cur:0:12}, and this lane's fix rounds on that head already answered it (fix-round-noop, or the review fix cap is spent, BH-11149) — the BLOCK does not keep this PR"
       rc=1
     fi
+    [ "$rc" = 0 ] && command -v brcb_block_waive >/dev/null 2>&1 && brcb_block_waive "$line" "$waived" "$p" "$ck" "$rkey" "$reason" "$url" "$cur" && rc=1   # BH-11152
     case "$rc" in
       0) why="a $(cut -f2 <<<"$line")/human $(cut -f1 <<<"$line") verdict (row $(cut -f3 <<<"$line")) stands on ${cur:0:12} — reviewed work is the lead's to throw away"
          br_sup_decline "$p" "$ck" "$rkey" "$reason" "$url" "$cur" verdict "$why"
@@ -5506,15 +5508,12 @@ br_fix_round() {
   ck=$(br_cap_key "$p" "$rkey" "$tkey")
   st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" fixround fixrounds "$st")
-  # THE CAP IS THE TICKET'S, not the file's (BH-579): a small conflict buys two
-  # rounds, a contested winner one more. br_one chose this rung from the same
-  # br_fix_cap, so the rung chosen and the rung that runs always agree. THE
-  # REASON RIDES ALONG SINCE BH-872: a review verdict is worth
-  # BR_REVIEW_FIX_ROUNDS rounds whatever the record's conflict shape says, and
-  # every other reason reads exactly the shape-driven cap it read before. A
-  # missing or unusable answer falls back to today's single round rather than to
-  # zero or to unbounded — the same shape br_num uses on every number this lane
-  # reads.
+  command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n")   # BH-11152: this reason's family only
+  # THE CAP IS THE TICKET'S, not the file's (BH-579): a small conflict buys two rounds, a contested winner one more. br_one chose this rung from the
+  # same br_fix_cap, so the rung chosen and the rung that runs always agree. THE REASON RIDES ALONG SINCE BH-872: a review verdict is worth
+  # BR_REVIEW_FIX_ROUNDS rounds whatever the record's conflict shape says, and every other reason reads exactly the shape-driven cap it read before. A
+  # missing or unusable answer falls back to today's single round rather than to zero or to unbounded — the same shape br_num uses on every number
+  # this lane reads.
   cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
   case "$cap" in ''|*[!0-9]*) cap="${MAX_FIXROUNDS:-${BR_MAX_FIXROUNDS:-1}}" ;; esac
   if [ "$n" -ge "$cap" ]; then
@@ -5574,6 +5573,7 @@ br_fix_round() {
   # A prequeue-red park's raw reason goes onto the record FIRST (BH-4549), so
   # the copy br_fix_remote hands the owning box carries the suites and the sha.
   [ "$(br_ladder_class "$reason")" = prequeue-red ] && br_prequeue_note "$p" "$ck" "$url"
+  if [ "$reason" = queue-dequeued ] && command -v brqd_note >/dev/null 2>&1 && brqd_note "$p" "$ck" "$rkey" "$url"; then st=$(br_load "$p" "$ck"); fi
   if [ "${BR_FIX_HERE:-0}" != 1 ] && { [ -n "${LANE_RUN_ID:-}" ] \
      || { command -v hub_box_builds_here >/dev/null 2>&1 && ! hub_box_builds_here; }; }; then
     br_fix_remote "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$hot"
@@ -7215,12 +7215,11 @@ $quote"
 br_one() {
   local src="$1" p="$2" rkey="$3" reason="$4" url="$5" rec="$6" tkey="$7"
   local action st slug ck ladder_action=""
-  local class="" held paths="" rowhead="" num="" pslug="" sizef rec_paths bought=0
-  # Set by br_hold_gate when it REFUSED a (re)start — held, or a read this box
-  # could not make. Read at the hand-off release below.
+  local class="" held paths="" rowhead="" num="" pslug="" sizef rec_paths bought=0 lfix
+  # Set by br_hold_gate when it REFUSED a (re)start — held, or a read this box could not make. Read at the hand-off release below.
   BR_HOLD_PARKED=0
-  # Set when a rebuild rung found a build of this ticket already running and
-  # held instead of starting another. Read after the dispatch, below.
+  BR_CAPN_FLOOR=0
+  # Set when a rebuild rung found a build of this ticket already running and held instead of starting another. Read after the dispatch, below.
   BR_REBUILD_WAITING=0
   BR_REBUILD_BOUGHT=0
   BR_XPR_PARKED=0
@@ -7501,10 +7500,9 @@ br_one() {
     br_reset_token; return 3
   fi
   [ "$action" = none ] && { say "$p/$rkey: reason '$reason' has no ladder entry — left where it is"; br_reset_token; return 0; }
-  # WHAT THIS PARK CONFLICTS ON, AND HOW BIG IT IS (BH-579). The paths come from
-  # the conductor row's RAW reason, which is where the conflicting paths were
-  # written; the size comes from the sidecar mc_rebase left for this PR. Both
-  # are recorded before the rung is chosen, because the rung is chosen from them.
+  # WHAT THIS PARK CONFLICTS ON, AND HOW BIG IT IS (BH-579). The paths come from the conductor row's RAW reason, which is where the conflicting paths
+  # were written; the size comes from the sidecar mc_rebase left for this PR. Both are recorded before the rung is chosen, because the rung is chosen
+  # from them.
   class=$(br_ladder_class "$reason")
   if [ "$src" = conductor ] && [ "$class" = rebase-conflict ]; then
     case "$url" in
@@ -7518,14 +7516,13 @@ br_one() {
         st=$(br_load "$p" "$ck") ;;
     esac
   fi
-  # THE LADDER RESOLVES TO A RUNG HERE, before anything is logged, so the one
-  # line a reader greps says what is about to RUN rather than the name of the
-  # table it was looked up in. The rung is a pure function of the class and this
-  # TICKET's counters (br_ladder_rung), and every word it answers is one the
-  # dispatch below already had.
+  # THE LADDER RESOLVES TO A RUNG HERE, before anything is logged, so the one line a reader greps says what is about to RUN rather than the name of
+  # the table it was looked up in. The rung is a pure function of the class and this TICKET's counters (br_ladder_rung), and every word it answers is
+  # one the dispatch below already had.
   if [ "$action" = ladder ]; then
-    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$(br_num "$st" fixrounds)" "$(br_fix_cap "$st" "$reason" "$p")")
-    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$(br_num "$st" fixrounds)/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
+    lfix=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && lfix=$(brff_used "$st" "$reason" "$lfix")   # BH-11152: this reason's family only
+    action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$lfix" "$(br_fix_cap "$st" "$reason" "$p")")
+    say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$lfix/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
     # RUNG 1b SITS IN FRONT OF THE LADDER'S ANSWER, never instead of it: the
     # displaced action rides into br_regen_rung and is dispatched by it in this
     # same tick whenever the free merge landed nothing (br_regen_ladder). It
@@ -7554,6 +7551,7 @@ br_one() {
     # <<< ejected twice: fix round first
     # BH-9282: a declined supersede on a red reviewed head runs its fix round (bh-9282-decline-next).
     if command -v bdn_ladder >/dev/null 2>&1 && bdn_ladder "$url" "$action"; then ladder_action=fix-round; action=fix-round; fi
+    if command -v brqd_ladder >/dev/null 2>&1 && brqd_ladder "$p" "$rkey" "$reason" "$url" "$action" "${rowhead:-}"; then ladder_action=fix-round; action=fix-round; fi
   fi
   # THE SAME PATH, AGAIN, AND THE NEXT RUNG WOULD BE THE REBUILD (BH-579). That
   # is the TK-1529 shape: three rebuilds, one conflict, siblings still moving

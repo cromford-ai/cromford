@@ -149,6 +149,7 @@ br_fix_push_note() {
 br_sup_decline() {
   local p="$1" ck="$2" rkey="$3" reason="$4" url="$5" head="$6" kind="$7" why="$8"
   case "$kind" in hold|*-unreadable) BR_HOLD_PARKED=1 ;; esac
+  BR_SUP_LAST_KIND="$kind"; BR_SUP_LAST_HEAD="$head"   # BH-11152: brcb_stall reads the last decline
   # green-at-head leads with the words the ticket asked the log to carry.
   local skip=""; [ "$kind" = green-at-head ] && skip="SKIP green-at-head — "
   say "$p/$rkey [$reason]: ${skip}SUPERSEDE DECLINED ($kind): $why — nothing closed, nothing enqueued, no counter spent; asked again next tick"
@@ -193,7 +194,7 @@ br_sup_alert() {
 #   Only for an OPEN PR — the caller has already read its state.
 br_supersede_guard() {
   local p="$1" ck="$2" rkey="$3" reason="$4" url="$5"
-  local slug num cur rc st now judged prev supat settle start="" by="" win h seen=" " line v why lib=""
+  local slug num cur rc st now judged prev supat settle start="" by="" win h seen=" " line v why lib="" waived=0
   slug=$(br_slug_of_url "$url") || return 0
   num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 0
   cur=$(br_pr_field "$url" '.head.sha' "pr head"); rc=$?
@@ -210,7 +211,7 @@ br_supersede_guard() {
   # declines; pending, none and an unreadable read fall through to the rest.
   # A QUEUE EJECTION ON A QUEUE-ONLY REPO IS NOT ANSWERED BY THE HEAD (2026-09-24):
   # the head runs the fast checks only, so only a green batch carrying the PR is.
-  if [ "$(br_ladder_class "$reason")" = ci-red ] && command -v mc_ci_state >/dev/null 2>&1 \
+  if [ "$(br_ladder_class "$reason")" = ci-red ] && [ "$reason" != queue-dequeued ] && command -v mc_ci_state >/dev/null 2>&1 \
      && [ "$(mc_ci_state "$slug" "$cur")" = green ] \
      && { [ "$reason" != queue-ejected-twice ] || ! command -v mc_queue_batch_only >/dev/null 2>&1 \
           || ! mc_queue_batch_only "$slug" || [ "$(br_queue_batch "$slug" "$num" | cut -d' ' -f1)" = success ]; }; then
@@ -220,7 +221,7 @@ br_supersede_guard() {
   now=$(date -u +%s)
   st=$(br_load "$p" "$ck")
   judged=$(br_judged_head "$slug" "$num"); rc=$?
-  if [ "$rc" = 3 ]; then
+  if [ "$rc" = 3 ] && ! { command -v brcb_waive >/dev/null 2>&1 && brcb_waive "$p" "$ck" "$rkey" "$reason" "$url" "$cur" park-moved-on && waived=1; }; then   # BH-11152
     br_sup_decline "$p" "$ck" "$rkey" "$reason" "$url" "$cur" park-moved-on "the conductor's row for $slug#$num is $(mc_row_field "$slug#$num" 2 2>/dev/null) now, not a park, and no open hand-off names a head — no count of it stands on ${cur:0:12}"
     return 1
   fi
@@ -278,6 +279,7 @@ br_supersede_guard() {
       say "$p/$rkey [$reason]: a $(cut -f2 <<<"$line") BLOCK (row $(cut -f3 <<<"$line")) stands on ${cur:0:12}, and this lane's fix rounds on that head already answered it (fix-round-noop, or the review fix cap is spent, BH-11149) — the BLOCK does not keep this PR"
       rc=1
     fi
+    [ "$rc" = 0 ] && command -v brcb_block_waive >/dev/null 2>&1 && brcb_block_waive "$line" "$waived" "$p" "$ck" "$rkey" "$reason" "$url" "$cur" && rc=1   # BH-11152
     case "$rc" in
       0) why="a $(cut -f2 <<<"$line")/human $(cut -f1 <<<"$line") verdict (row $(cut -f3 <<<"$line")) stands on ${cur:0:12} — reviewed work is the lead's to throw away"
          br_sup_decline "$p" "$ck" "$rkey" "$reason" "$url" "$cur" verdict "$why"

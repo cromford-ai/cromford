@@ -94,6 +94,7 @@ $hist"
     say "$p/$rkey [$reason]: review re-plan note NOT in the DB — only hub/pool builds will see it"
   fi
   before=$(br_jobs_count "$st")
+  BR_SUP_LAST_KIND=""; BR_SUP_LAST_HEAD=""   # BH-11152: brcb_stall reads only this call's decline
   br_rebuild_fresh "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
   st=$(br_load "$p" "$ck"); after=$(br_jobs_count "$st")
   case "$before" in ''|null) before=0 ;; esac
@@ -107,6 +108,8 @@ $hist"
     command -v brct_queued >/dev/null 2>&1 && brct_queued "$p" "$ck" "$tkey" "$url" "$head" "$(printf '%s' "$st" | jq -r '(.rebuild_jobs // [])[-1].id // "?"' 2>/dev/null)" "$reason"   # BH-11149: the PR is told the job key
   elif [ "$(printf '%s' "$st" | jq -r '.outcome // ""' 2>/dev/null)" = ABANDONED ]; then
     say "$p/$rkey [$reason]: review re-plan not bought — the rebuild ladder of this ticket is spent and the rebuild rung abandoned it (BH-9437)"
+  elif command -v brcb_stall >/dev/null 2>&1 && brcb_stall "$p" "$ck" "$rkey" "$reason" "$url" "$rec" "$tkey"; then
+    :   # BH-11152: the same refused decision on BR_REPLAN_STALL_TICKS ticks ended ABANDONED
   else
     say "$p/$rkey [$reason]: review re-plan not bought this tick (the rebuild rung held or deferred it) — the note stays, nothing counted, retried next tick (BH-9437)"
     command -v brct_held >/dev/null 2>&1 && brct_held "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" "$ck" "$head"   # BH-11149: a held re-plan gets a comment, then a terminal

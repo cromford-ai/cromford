@@ -176,6 +176,14 @@ command -v unzip >/dev/null || apt-get install -y unzip
 command -v rsync >/dev/null || apt-get install -y rsync
 # Newer Orgo images ship without cron (box-project-2-1, 2026-07-24).
 command -v crontab >/dev/null || apt-get install -y cron
+# >>> fallback locale (BH-11717)
+# The CI fallback locale of bin/lib/ci-env.sh: without it every builder gate on
+# this box ends could-not-run and every build is BUILD_DEFERRED with no PR
+# (TK-109, orgo-desktop). locale-ensure.sh reads the name from ci-env.sh and
+# never changes the system LANG. Not fatal: the hourly box-self-report check
+# reports the box (BOX FAULT alert) while the locale is missing.
+"$HERE/locale-ensure.sh" || echo "WARN: the CI fallback locale is not installed; run bin/locale-ensure.sh by hand"
+# <<< fallback locale
 # OS security updates from the first boot (BH-6742): security pockets only,
 # no reboot, no service restart. bin/update-runners.sh repeats it daily.
 "$HERE/security-updates-ensure.sh" || true
@@ -265,6 +273,17 @@ if . "$HERE/lib/gitleaks-pin.sh" 2>/dev/null; then
   gitleaks_pin_ensure /usr/local/bin || echo "WARN: the pinned gitleaks could not be installed; builds on this box fail their leak gate until it is"
 else
   echo "WARN: bin/lib/gitleaks-pin.sh not found; gitleaks not installed"
+fi
+# ffmpeg and yt-dlp (BH-11685): the video fallback (bin/lib/video-context.sh)
+# needs both; without them a video ticket records tool-missing:<tool>. yt-dlp is
+# the pinned, sha256-checked release from bin/lib/ytdlp-pin.sh, the same pin
+# fly/Dockerfile bakes. A failure warns and bootstrap goes on.
+command -v ffmpeg >/dev/null || apt-get install -y -q --no-install-recommends ffmpeg >/dev/null || echo "WARN: ffmpeg could not be installed; video tickets on this box record tool-missing:ffmpeg"
+# shellcheck source=bin/lib/ytdlp-pin.sh
+if . "$HERE/lib/ytdlp-pin.sh" 2>/dev/null; then
+  ytdlp_pin_ensure /usr/local/bin || echo "WARN: the pinned yt-dlp could not be installed; video tickets on this box record tool-missing:yt-dlp"
+else
+  echo "WARN: bin/lib/ytdlp-pin.sh not found; yt-dlp not installed (tool-missing:yt-dlp)"
 fi
 
 # CodeGraph (2026-07-29, the operator): local semantic code index + MCP tools for every

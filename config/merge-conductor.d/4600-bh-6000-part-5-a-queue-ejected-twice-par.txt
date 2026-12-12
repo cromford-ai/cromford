@@ -14,6 +14,8 @@
             QEU=1; command -v mc_eu_requeue >/dev/null 2>&1 && { mc_eu_requeue "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL"; QEU=$?; }
             [ "$QEU" = 1 ] && mc_eject_fix_now "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL"
           fi ;;
+        # BH-11152: a queue-dequeued hand-off whose runs read failed is asked again.
+        queue-dequeued:*) command -v mc_ejh_fix_now >/dev/null 2>&1 && mc_ejh_fix_now "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL" ;;
         esac
       fi
       exec 9>&-

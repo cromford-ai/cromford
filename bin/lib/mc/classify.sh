@@ -1229,6 +1229,9 @@ mc_resolver_owns() {
     # review-block (BH-9260): a machine review BLOCK on a READY head
     # (bin/lib/mc/review-block-park.sh); the next move is the fix round.
     review-block*) return 0 ;;
+    # queue-dequeued (BH-11152): a green head the queue ejected for failing checks
+    # (bin/merge-conductor.d/bh-11152-eject-handoff.sh); next move: the resolver's fix round.
+    queue-dequeued*) return 0 ;;
   esac
   return 1
 }
@@ -1878,6 +1881,9 @@ mc_handoff_owns() {
     # review-block (BH-9260): sticky until the head moves; the conductor's own
     # recheck (mc_rbp_unpark) releases it when that author clears the block.
     review-block*) return 0 ;;
+    # queue-dequeued (BH-11152): sticky until the head moves; the fix round
+    # that answers the batch checks pushes a new head.
+    queue-dequeued*) return 0 ;;
   esac
   return 1
 }
@@ -3858,6 +3864,17 @@ ci_absent_escalate() {
 #   the QUEUED arm; a caller that passes 12 gets the old answer there.
 #   Optional arg 16 (BH-9467): <since>, the park's epoch. While SATURATED, a park
 #   younger than MC_SAT_FRESH_PARK_MIN is handed off again; no since = the old answer.
+# mc_hmb_knob — MC_HEADMOVED_BLOCK_HANDOFF (BH-11152): the settings row
+#   lane.merge-conductor.mc_headmoved_block_handoff through lane_knob, else the
+#   env var, else 1 (catalog/lanes.d/merge-conductor.knobs.d/
+#   MC_HEADMOVED_BLOCK_HANDOFF.json). Anything but 0 or 1 reads as 1.
+mc_hmb_knob() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob merge-conductor MC_HEADMOVED_BLOCK_HANDOFF "${P:-}" 2>/dev/null)
+  [ -n "$v" ] || v="${MC_HEADMOVED_BLOCK_HANDOFF:-}"
+  case "$v" in 0|1) printf '%s' "$v" ;; *) printf 1 ;; esac
+}
+
 stuck_rekick() {
   local key="$1" st="$2" why="$3" slug="$4" num="$5" url="$6" head="$7" ms="$8" mg="$9"
   local baseref="${10}" pbase="${11}" ci="${12}" since="${16:-}" fmin age
@@ -3947,6 +3964,26 @@ stuck_rekick() {
       mc_vs_ttl_republish "$key" "$st" "$slug" "$num" "$url" "$head" "${13:-}" "${14:-}" "${15:-}" ;;
     READY)
       mc_ready_rekick "$key" "$slug" "$num" "$url" "$head" ;;
+    HEAD_MOVED)
+      # RED CI AND A LEAD/HUMAN BLOCK ON THE HEAD (BH-11152, project-4 #2542): the
+      # block gate refuses a re-review of this head and CI says the code is
+      # wrong, so nothing here can move it. The resolver's ladder can: a review
+      # fix round, then rebuild-fresh. No comment is posted (hb_post is not
+      # called). Knob row catalog/lanes.d/merge-conductor.knobs.d/
+      # MC_HEADMOVED_BLOCK_HANDOFF.json; 1 is the code fallback, 0 = the old line.
+      if [ "$ci" = red ] && { ! command -v mc_hmb_knob >/dev/null 2>&1 || [ "$(mc_hmb_knob)" = 1 ]; } \
+         && command -v vd_block_line >/dev/null 2>&1 \
+         && vd_block_line "$slug" "$num" "$url" "$head" >/dev/null; then
+        if [ "${ACTIONS:-0}" != 1 ]; then
+          mc_log "$key stuck in HEAD_MOVED past its TTL with CI red and a lead/human BLOCK on ${head:0:8} — would hand it to bin/blocked-resolver.sh as head-not-reapproved (observe mode: nothing written)"
+          return 0
+        fi
+        mc_hb_refuse "$key" "$head"
+        mc_transition "$key" BLOCKED_HUMAN "head-not-reapproved: HEAD_MOVED past its TTL, CI red, lead/human BLOCK on ${head:0:8}" "$head" "${14:-$head}" "$url" BLOCK "$ms" "$(mc_record_for "$url")" >/dev/null
+        mc_log "$key BLOCKED_AGENT head-not-reapproved: HEAD_MOVED past its TTL with CI red and a BLOCK row on ${head:0:8}; the block gate refuses its re-review — handed to bin/blocked-resolver.sh (fix round, then rebuild-fresh): $url"
+      else
+        mc_log "$key stuck in $st past its TTL — no deterministic re-kick for this state; the alert is the action"
+      fi ;;
     *)
       mc_log "$key stuck in $st past its TTL — no deterministic re-kick for this state; the alert is the action" ;;
   esac

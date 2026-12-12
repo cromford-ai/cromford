@@ -180,7 +180,8 @@ brvp_round_failed() {
   # On the owning box the hub posts it when it adopts the round (brct_adopt_note).
   [ "${BR_FIX_HERE:-0}" = 1 ] && return 0
   command -v brct_round_comment >/dev/null 2>&1 || return 0
-  st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
+  st=$(br_load "$p" "$ck"); n=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n")   # BH-11152: this reason's family only
+  cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null)
   brct_round_comment "$p" "$url" "$head" "$n" "$cap" "$why"
   return 0
 }

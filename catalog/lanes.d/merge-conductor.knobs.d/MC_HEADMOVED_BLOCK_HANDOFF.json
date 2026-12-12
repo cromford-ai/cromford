@@ -1,0 +1,11 @@
+{
+  "env": "MC_HEADMOVED_BLOCK_HANDOFF",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "flag",
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/classify.sh",
+  "note": "BH-11152: 1 = stuck_rekick hands a HEAD_MOVED row past its TTL with red CI and a lead/human BLOCK verdict row on its head to bin/blocked-resolver.sh as head-not-reapproved (BLOCKED_HUMAN, no PR comment). 0 = off: the old 'no deterministic re-kick; the alert is the action' line. Settings row: lane.merge-conductor.mc_headmoved_block_handoff."
+}

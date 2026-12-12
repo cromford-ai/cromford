@@ -443,14 +443,19 @@ file_children() {
     [ "$prefix" = "-" ] && lane=issues
   fi
   FC_PARENT="$parent"; FC_BUILD="$build"; FC_SPEC="$spec"; FC_KIND="$kind"; FC_LANE="$lane"
-  mod="fc-$lane.sh"
-  if [ -r "$dir/$mod" ]; then
-    # shellcheck source=/dev/null
-    . "$dir/$mod"
-  elif [ -n "$harness" ] && [ -r "$harness/bin/lib/$mod" ]; then
-    # shellcheck source=/dev/null
-    . "$harness/bin/lib/$mod"
-  fi
+  # BH-11715: the modules by a literal list, so the selector map reads one edge
+  # per module and not one to the whole of bin/lib/. lane is board or issues
+  # here (the other adapters returned above); a new lane adds its fc-<lane>.sh.
+  for mod in fc-board.sh fc-issues.sh; do
+    [ "$mod" = "fc-$lane.sh" ] || continue
+    if [ -r "$dir/$mod" ]; then
+      # shellcheck source=/dev/null
+      . "$dir/$mod"
+    elif [ -n "$harness" ] && [ -r "$harness/bin/lib/$mod" ]; then
+      # shellcheck source=/dev/null
+      . "$harness/bin/lib/$mod"
+    fi
+  done
   fn="fc_file_$lane"
   if declare -F "$fn" >/dev/null 2>&1; then "$fn"; return $?; fi
   fc_log "$build" "FILE_CHILDREN_UNIMPLEMENTED $lane"

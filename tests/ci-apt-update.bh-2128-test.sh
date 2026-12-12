@@ -117,7 +117,7 @@ S=$(steps)
 RAW=$(grep -nE '^[^#]*apt-get[^#]*update' "$WF")
 [ -z "$RAW" ] && ok || bad "B1: no workflow line may run apt-get update directly (found: $RAW)"
 SITES=$(printf '%s\n' "$S" | awk -F'\t' '$3 == "bin/ci-apt-update.sh"' | wc -l | tr -d ' ')
-[ "$SITES" = 3 ] && ok || bad "B1: expected exactly 3 'bin/ci-apt-update.sh' call sites (got $SITES)"
+[ "$SITES" = 4 ] && ok || bad "B1: expected exactly 4 'bin/ci-apt-update.sh' call sites (got $SITES)"
 # Each call site is followed, on the next line of the same step, by the
 # apt-get install it refreshes the index for.
 BAD1=$(printf '%s\n' "$S" | awk -F'\t' '
@@ -143,9 +143,11 @@ while IFS=$'\t' read -r J N; do
   grep -q 'apt-get' <<< "$(printf '%s\n' "$S" | awk -F'\t' -v j="$J" -v n="$N" '$1 == j && $2 == n')" \
     && bad "B2: $J step $N runs the corpus AND apt-get — an apt failure there reads as a test failure" || ok
 done <<< "$CORPUS"
-# tests-shard: the age/zstd/rsync infra step comes before the suite step. (Three
-# helper call sites since the CI cost cut, 2026-09-24: the traced shard job is
-# the only corpus job, so PyYAML is installed once, not once per lane.)
+# tests-shard: the age/zstd/rsync and ffmpeg infra steps come before the suite
+# step. (Three helper call sites since the CI cost cut, 2026-09-24: the traced
+# shard job is the only corpus job, so PyYAML is installed once, not once per
+# lane. Four since BH-11685: the guarded ffmpeg install is its own infra step,
+# so a shard that needs no ffmpeg never installs it.)
 AGE=$(printf '%s\n' "$S" | awk -F'\t' '$1 == "tests-shard" && $3 ~ /apt-get install/ && $3 ~ / age / { print $2; exit }')
 RSY=$(printf '%s\n' "$S" | awk -F'\t' '$1 == "tests-shard" && $3 ~ /apt-get install/ && $3 ~ / rsync / { print $2; exit }')
 SUITE=$(printf '%s\n' "$S" | awk -F'\t' '$1 == "tests-shard" && $3 ~ /bin\/test-trace-safety\.sh --gate/ { print $2; exit }')
@@ -154,6 +156,13 @@ if [ -n "$AGE" ] && [ -n "$RSY" ] && [ -n "$SUITE" ]; then
     || bad "B2: tests-shard must install age/zstd (step $AGE) and rsync (step $RSY) BEFORE the suite (step $SUITE)"
 else
   bad "B2: tests-shard is missing the age/zstd install ($AGE), rsync install ($RSY) or suite step ($SUITE)"
+fi
+FFM=$(printf '%s\n' "$S" | awk -F'\t' '$1 == "tests-shard" && $3 ~ /apt-get install/ && $3 ~ / ffmpeg/ { print $2; exit }')
+if [ -n "$FFM" ] && [ -n "$SUITE" ]; then
+  [ "$FFM" -lt "$SUITE" ] && ok \
+    || bad "B2: tests-shard must install ffmpeg (step $FFM) BEFORE the suite (step $SUITE)"
+else
+  bad "B2: tests-shard is missing the ffmpeg install step ($FFM) or the suite step ($SUITE)"
 fi
 
 # B3: the reader actually saw the steps it judged.

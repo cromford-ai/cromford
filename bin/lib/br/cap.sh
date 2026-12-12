@@ -281,7 +281,7 @@ br_cap_notes() {
     br_quiet cap-notes 2>/dev/null || true
     return 0
   fi
-  n=$(br_num "$st" fixrounds); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null); case "$cap" in ''|*[!0-9]*) cap="?" ;; esac
+  n=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && n=$(brff_used "$st" "$reason" "$n"); cap=$(br_fix_cap "$st" "$reason" "$p" 2>/dev/null); case "$cap" in ''|*[!0-9]*) cap="?" ;; esac
   if [ "$OBSERVE" = 1 ]; then
     say "$p/$rkey [$reason]: WOULD request a notes-only lead re-review of ${head:0:12} (fix cap $n/$cap, no ALWAYS-BLOCK finding stands) and merge with notes — observe mode"
     return 0

@@ -30,6 +30,8 @@
 #   bin/test-impact.sh regression [--changed <f>]
 #                                          the batch-fail regression rows
 #                                          (BH-6838), or the ones <f> touches
+#   bin/test-impact.sh edges               the closed source edges of the map,
+#                                          `<script>\t<target>` (BH-11715)
 #
 # Flags: --root <dir> (default: this checkout), --out <file> (default: stdout),
 #        --map <file> (use this map instead of building one — tests only),
@@ -190,7 +192,7 @@ while [ $# -gt 0 ]; do
     --changed) [ $# -ge 2 ] || { echo "test-impact: --changed needs a path" >&2; exit 2; }
             CHANGED_FILE="$2"; shift ;;
     --changed=*) CHANGED_FILE="${1#--changed=}" ;;
-    -h|--help) sed -n '2,59p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,61p' "$0"; exit 0 ;;
     -*)     echo "test-impact: unknown flag $1" >&2; exit 2 ;;
     *)      if [ -z "$CMD" ]; then CMD="$1"; else ARGS+=("$1"); fi ;;
   esac
@@ -465,9 +467,18 @@ function asdir(p)  { if (p in DIR_) return p; if (((p "/")) in DIR_) return p "/
 # and a change to any module selects every suite that reaches the loader.
 ti_source_edges() {
   local idx="$1" dl="${2:-}"
+  # BH-11715: only the source commands of a line give edges
+  # (bin/lib/test-impact-source-ops.sh). TI_TSO_AWK is the awk text the edge
+  # pass of the dir-rows lib (tdr_edges) reads too, so both read one rule.
+  TI_TSO_AWK='function tso_ops(s) { return s }'
+  if . "$SELF_DIR/lib/test-impact-source-ops.sh" 2>/dev/null; then
+    tso_enabled && TI_TSO_AWK="$TSO_AWK"
+  else
+    echo "source-ops: fallback (lib failed)" >&2
+  fi
   ( cd "$ROOT" && grep -REHn '^[[:space:]]*(\.|source)[[:space:]]|shellcheck source=|mm_load[[:space:]]+"?\$\{BASH_SOURCE' \
       --include='*.sh' --include='*.bash' bin cron fly checks guardrails 2>/dev/null ) |
-  awk -F: -v idxfile="$idx" -v DL_="$dl" "$TI_AWK_INDEX"'
+  awk -F: -v idxfile="$idx" -v DL_="$dl" "$TI_AWK_INDEX$TI_TSO_AWK"'
     FILENAME == idxfile { FILE_[$0] = 1; adddirs($0); next }
     {
       script = $1
@@ -477,6 +488,7 @@ ti_source_edges() {
       if (line !~ /^[[:space:]]*#/ && line ~ /mm_load[[:space:]]+"?\$\{BASH_SOURCE\[0\]%\/\*\}"?/) {
         print script "\t" sd; next
       }
+      if (line !~ /shellcheck source=/) line = tso_ops(line)
       gsub(/\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/, " ", line)
       n = split(line, w, /[^A-Za-z0-9._\/@+-]+/)
       for (i = 1; i <= n; i++) {
@@ -981,6 +993,34 @@ ti_treedir_rows() {
   return 0
 }
 
+# ti_edges_closed <idx> <dl_s> — the source edges ($TI_TMP/edges) and their
+# closure ($TI_TMP/closed), after the BH-8050 narrowing and the BH-11715 rule.
+# <dl_s> is the suite dir-lines record the caller opened: empty when the
+# dir-rows lib failed or is off, and then the edges are not narrowed either.
+# The one code path of ti_build_map and the `edges` verb.
+ti_edges_closed() {
+  local idx="$1" dl_s="${2:-}" edges="$TI_TMP/edges" closed="$TI_TMP/closed" dl_e=""
+  if [ -n "$dl_s" ]; then dl_e="$TI_TMP/dirlines.edges"; : > "$dl_e"; fi
+  ti_source_edges "$idx" "$dl_e" > "$edges"
+  if [ -n "$dl_e" ]; then
+    { tdr_edges "$idx" "$edges" > "$edges.n" && mv "$edges.n" "$edges"; } || echo "dir-rows: fallback (edges: lib failed)" >&2
+  fi
+  ti_closure "$edges" > "$closed"
+}
+
+# ti_edges — the `edges` verb (BH-11715): `<script>\t<target>`, the closed
+# source edges of the map, sorted. Needs no suite. A tree with no files is rc 2.
+ti_edges() {
+  local idx="$TI_TMP/index" dl_s=""
+  ti_files > "$idx" || return 2
+  [ -s "$idx" ] || { echo "test-impact: $ROOT holds no files — refusing to print the edges of nothing" >&2; return 2; }
+  if ! . "$SELF_DIR/lib/test-impact-dir-rows.sh"; then echo "dir-rows: fallback (lib failed)" >&2
+  elif tdr_enabled; then dl_s="$TI_TMP/dirlines.suites"; : > "$dl_s"
+  fi
+  ti_edges_closed "$idx" "$dl_s" || return 2
+  LC_ALL=C sort -u "$TI_TMP/closed"
+}
+
 # ── the map ─────────────────────────────────────────────────────────────────
 ti_build_map() {
   local idx="$TI_TMP/index" edges="$TI_TMP/edges" closed="$TI_TMP/closed"
@@ -997,15 +1037,11 @@ ti_build_map() {
   # BH-8050: the directory rows and edges that are not scans are narrowed to
   # their files (bin/lib/test-impact-dir-rows.sh). The scans record which line
   # made each directory row only when it is on. A failure leaves today's rows.
-  local dl_e="" dl_s=""
+  local dl_s=""
   if ! . "$SELF_DIR/lib/test-impact-dir-rows.sh"; then echo "dir-rows: fallback (lib failed)" >&2
-  elif tdr_enabled; then dl_e="$TI_TMP/dirlines.edges"; dl_s="$TI_TMP/dirlines.suites"; : > "$dl_e"; : > "$dl_s"
+  elif tdr_enabled; then dl_s="$TI_TMP/dirlines.suites"; : > "$dl_s"
   fi
-  ti_source_edges "$idx" "$dl_e" > "$edges"
-  if [ -n "$dl_e" ]; then
-    { tdr_edges "$idx" "$edges" > "$edges.n" && mv "$edges.n" "$edges"; } || echo "dir-rows: fallback (edges: lib failed)" >&2
-  fi
-  ti_closure "$edges" > "$closed"
+  ti_edges_closed "$idx" "$dl_s"
 
   ti_rootvars "${_files[@]}" > "$TI_TMP/rootvars"
 
@@ -1521,7 +1557,7 @@ ti_inputs() {
   # which is stronger than "this diff can reach it", and a narrowed map would
   # move every fingerprint in the suite ledger at once. The same for the
   # BH-8098 always narrowing: today's detector, so its `*` rows stay.
-  TI_ALWAYS_NARROW=0 TI_DIR_ROWS=0 ti_build_map > "$map" || return 2
+  TI_ALWAYS_NARROW=0 TI_DIR_ROWS=0 TI_SOURCE_OPS=0 ti_build_map > "$map" || return 2
   [ -s "$map" ] || { echo "test-impact: the map came back empty" >&2; return 2; }
   ti_files > "$files" || return 2
   local scripts=() p
@@ -2226,6 +2262,8 @@ case "$CMD" in
     if [ -n "$OUT" ]; then ti_always_why > "$OUT"; else ti_always_why; fi ;;
   inputs)
     if [ -n "$OUT" ]; then ti_inputs > "$OUT"; else ti_inputs; fi ;;
+  edges)
+    if [ -n "$OUT" ]; then ti_edges > "$OUT"; else ti_edges; fi ;;
   regression)
     # BH-6838: the rows, or the rows a --changed list touches. An unreadable
     # fragment or --changed list is rc 2, never a short answer.
@@ -2238,7 +2276,7 @@ case "$CMD" in
     fi
     if [ -n "$OUT" ]; then cp "$TI_TMP/regression.out" "$OUT"; else cat "$TI_TMP/regression.out"; fi ;;
   ""|help)
-    sed -n '2,59p' "$0"; exit 0 ;;
+    sed -n '2,61p' "$0"; exit 0 ;;
   *)
-    echo "test-impact: unknown command '$CMD' (map, select, ci-select, orphans, audit, always, always-why, inputs, regression)" >&2; exit 2 ;;
+    echo "test-impact: unknown command '$CMD' (map, select, ci-select, orphans, audit, always, always-why, inputs, regression, edges)" >&2; exit 2 ;;
 esac

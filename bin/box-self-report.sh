@@ -72,6 +72,10 @@ fi
 mkdir -p "$HARNESS/locks" "$HARNESS/logs"
 exec 9>"$HARNESS/locks/box-self-report.lock"
 flock -n 9 || exit 0
+# The CI fallback locale (BH-11717): a box without it logs one BOX FAULT line
+# here and raises one alert per UTC day (bin/locale-ensure.sh --check), so the
+# fault is seen before a build spends a full run on it. Report only, no install.
+[ -x "$HARNESS/bin/locale-ensure.sh" ] && timeout "${BOX_SELF_REPORT_TIMEOUT:-30}" "$HARNESS/bin/locale-ensure.sh" --check >> "$LOG" 2>&1 9>&-
 OUT=$(timeout "${BOX_SELF_REPORT_TIMEOUT:-30}" "$0" --report 9>&- 2>/dev/null); RC=$?
 if [ "$RC" -ne 0 ]; then
   echo "$(STAMP) box-self-report: failed rc=$RC, no confirmed write${OUT:+ ($(printf '%s' "$OUT" | tr '\n' ' ' | head -c 200))}" >> "$LOG"

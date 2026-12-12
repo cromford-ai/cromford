@@ -1,0 +1,11 @@
+{
+  "env": "BR_CAPPED_BLOCK_WAIVE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "flag",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11152-capped-block.sh",
+  "note": "BH-11152: 1 = br_supersede_guard does not decline the rebuild (park-moved-on, or a lead/human BLOCK on the head) when the review fix rounds are spent and that BLOCK is an ALWAYS-BLOCK finding: the BLOCK is the reason to rebuild, so rebuild-fresh runs on the same tick (ABANDONED at the rebuild cap). 0 = the guard declines as before, and the BR_REPLAN_STALL_TICKS bound pages but never abandons."
+}

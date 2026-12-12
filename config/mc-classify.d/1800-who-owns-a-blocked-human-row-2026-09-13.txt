@@ -24,6 +24,9 @@ mc_resolver_owns() {
     # review-block (BH-9260): a machine review BLOCK on a READY head
     # (bin/lib/mc/review-block-park.sh); the next move is the fix round.
     review-block*) return 0 ;;
+    # queue-dequeued (BH-11152): a green head the queue ejected for failing checks
+    # (bin/merge-conductor.d/bh-11152-eject-handoff.sh); next move: the resolver's fix round.
+    queue-dequeued*) return 0 ;;
   esac
   return 1
 }

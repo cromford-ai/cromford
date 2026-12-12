@@ -44,8 +44,9 @@ if [ -f "$HENV/global.env" ]; then set -a; # shellcheck disable=SC1091
   . "$HENV/global.env"; set +a; fi
 # Again below the env load: global.env re-assigns the names it carries (BH-1165).
 command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    board-conformance
-for _l in board-creds.sh board-conformance/common.sh board-conformance/board.sh \
-  board-conformance/origin.sh board-conformance/writes.sh board-conformance/report.sh; do
+# One line, no `\` (BH-11715): the selector map binds _l only to a literal list
+# on one line, and then reads one edge per lib, not one to the whole of bin/lib/.
+for _l in board-creds.sh board-conformance/common.sh board-conformance/board.sh board-conformance/origin.sh board-conformance/writes.sh board-conformance/report.sh; do
   # shellcheck source=/dev/null
   . "$H/bin/lib/$_l" || { echo "board-conformance: cannot load bin/lib/$_l" >&2; exit 2; }
 done

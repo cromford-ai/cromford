@@ -1784,6 +1784,7 @@ pr_worker() {
       mc_log "$KEY not re-queued: a standing CHANGES_REQUESTED (lead/human BLOCK)$([ "$CRRC" = 2 ] && printf ' could not be ruled out (reviews unreadable)') — the block gate owns this row"
     fi
   fi
+  MC_EJH_REQUEUE_DUE=0   # BH-11152: 1 = the arm below means to requeue this head (mc_ejh_apply leaves it)
   if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$CRHOLD" = 0 ] && \
      { mc_ejection_live "$KEY" "$HEAD" \
        || [ -n "$(mc_requeued_mark "$KEY" "$HEAD")" ] \
@@ -1810,7 +1811,7 @@ pr_worker() {
       # ejection was read from — polling it for a witness seconds later would
       # take that failure for an acknowledgement and stamp the row QUEUED.
       mc_log "$KEY ejected by this same tick on ${HEAD:0:8} — the re-entry waits one tick, so the row says queue-ejected and Mergify's check can move off the failure"
-      STATE=WAIT_CI; WHY="$EJWHY"
+      STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1   # BH-11152: the re-entry decides next tick
     # A HEAD dequeue-watch NAMED THE CULPRIT of its batch (BH-3728; the lane,
     # BH-3719, writes the mark) is not put back: a fix round owns it, and the
     # fixed head is a new sha this mark does not match. Named once per head.
@@ -1854,7 +1855,7 @@ pr_worker() {
     # <<< eject culprit
     elif [ "$MERGES" != 1 ]; then
       mc_log "$KEY would REQUEUE $KEY $HEAD (merge mode off) — every check is green at this head, the approval is bound to it and the merge is clean${FR_LINE:+; $FR_LINE}"
-      STATE=WAIT_CI; WHY="$EJWHY"
+      STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1
     # The pre-queue gate before the requeue (BH-6161): the head merged onto
     # current main must pass a run dispatched after its ejection. Before the
     # budget, so a held head spends no requeue unit (the READY arm's order).
@@ -1863,11 +1864,11 @@ pr_worker() {
       case "$EC_PQ_WORD" in
         red)    STATE=BLOCKED_HUMAN; WHY="$EC_PQ_WHY" ;;
         rebase) STATE=NEEDS_REBASE;  WHY="prequeue after ejection: $EC_PQ_WHY" ;;
-        *)      STATE=WAIT_CI;       WHY="queue-ejected: $EC_PQ_WHY" ;;
+        *)      STATE=WAIT_CI;       WHY="queue-ejected: $EC_PQ_WHY"; MC_EJH_REQUEUE_DUE=1 ;;
       esac
     elif ! mc_tick_budget_take "$P" requeue "${MC_REQUEUE_CAP:-5}"; then
       mc_log "$KEY REQUEUE_DEFERRED $KEY $HEAD — this project has spent its ${MC_REQUEUE_CAP:-5} re-queues for this tick; re-offered on the next one"
-      STATE=WAIT_CI; WHY="$EJWHY"
+      STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1
     else
       # The mark BEFORE the write, like every other attempt in this lane: a
       # requeue we tried and could not finish must not be tried again every five
@@ -1885,11 +1886,14 @@ pr_worker() {
         3)   STATE=WAIT_CI; WHY="requeued on ${HEAD:0:8}, awaiting Mergify's witness"
              mc_log "REQUEUE_UNWITNESSED $KEY $HEAD — ${RQERR:-Mergify acknowledged nothing}. The row waits; it is NOT merged directly"
              fr_requeue_note "$SLUG" "$NUM" "$KEY" "$HEAD" ;;
-        *)   STATE=WAIT_CI; WHY="$EJWHY"
+        *)   STATE=WAIT_CI; WHY="$EJWHY"; MC_EJH_REQUEUE_DUE=1
              mc_log "REQUEUE_FAILED $KEY $HEAD — ${RQERR:-the requeue was refused}; the row keeps its ejection and a later tick tries again" ;;
       esac
     fi
   fi
+  # A GREEN HEAD THE QUEUE EJECTED FOR FAILING CHECKS goes to the resolver as
+  # queue-dequeued, not to WAIT_CI (BH-11152, the bh-11152-eject-handoff fragment).
+  command -v mc_ejh_apply >/dev/null 2>&1 && mc_ejh_apply
   # A HUMAN PARK ON A GREEN, REVIEWED HEAD SAYS SO ON THE PR (BH-3456). The
   # likely project-5#3414 path: a classifier park the self-enqueue then skips
   # as gate `conductor`, silently. Every tick; mc_hold_comment dedupes.
@@ -3155,7 +3159,11 @@ tick_project() {
             [ "${QEU:-1}" = 2 ] || mc_eject_fix_now "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL"
           else
             mc_log "$QKEY ejected from the merge queue on ${QHEAD:0:8} — cause: ${QEWHY:-not read (MC_EJECT_CAUSE=0)} (provider $PROVIDER)"
-            mc_transition "$QKEY" WAIT_CI "queue-ejected${QEWHY:+: $QEWHY}" "$QHEAD" "$QREV" "$QURL" "$QVERDICT" UNKNOWN "$QREC" >/dev/null
+            # BH-11152: Mergify named this PR's own checks (CHECKS_FAILED) on a green
+            # head: the resolver owns it now, not WAIT_CI (bh-11152-eject-handoff).
+            command -v mc_ejh_settle >/dev/null 2>&1 \
+              && mc_ejh_settle "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL" "$QREV" "$QVERDICT" "$QREC" "${QEC:-}" "$([ "$PROVIDER" = mergify ] && printf '%s' "${QDQ:-}")" \
+              || mc_transition "$QKEY" WAIT_CI "queue-ejected${QEWHY:+: $QEWHY}" "$QHEAD" "$QREV" "$QURL" "$QVERDICT" UNKNOWN "$QREC" >/dev/null
           fi ;;
       esac
       exec 9>&-
@@ -3170,7 +3178,7 @@ tick_project() {
     # above reads QUEUED rows only, and the closed pass memos `merged` and moves
     # on. One ETag-cached read per parked-queue row; OPEN, CLOSED or unreadable
     # leaves the row to its owner (the resolver, the closed pass).
-    mapfile -t PROWS < <(awk -F'\t' -v p="$SLUG#" 'index($1,p)==1 && (($2=="BLOCKED_HUMAN" && $7 ~ /^queue-ejected-twice/) || ($2=="WAIT_CI" && $7 ~ /^queue-ejected/))' "$MC_ROWS" 2>/dev/null)
+    mapfile -t PROWS < <(awk -F'\t' -v p="$SLUG#" 'index($1,p)==1 && (($2=="BLOCKED_HUMAN" && ($7 ~ /^queue-ejected-twice/ || $7 ~ /^queue-dequeued:/)) || ($2=="WAIT_CI" && $7 ~ /^queue-ejected/))' "$MC_ROWS" 2>/dev/null)
     for QROW in "${PROWS[@]:-}"; do
       [ -n "$QROW" ] || continue
       IFS=$'\t' read -r QKEY QST QSINCE QHEAD QREV QAL QWHY QURL <<<"$QROW"
@@ -3203,6 +3211,8 @@ tick_project() {
             QEU=1; command -v mc_eu_requeue >/dev/null 2>&1 && { mc_eu_requeue "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL"; QEU=$?; }
             [ "$QEU" = 1 ] && mc_eject_fix_now "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL"
           fi ;;
+        # BH-11152: a queue-dequeued hand-off whose runs read failed is asked again.
+        queue-dequeued:*) command -v mc_ejh_fix_now >/dev/null 2>&1 && mc_ejh_fix_now "$P" "$SLUG" "$QKEY" "$QHEAD" "$QURL" ;;
         esac
       fi
       exec 9>&-

@@ -214,6 +214,10 @@ br_reason_of() {
     conflict-unresolvable*)      echo conflict-unresolvable ;;
     rebase-gate-red*)            echo rebase-gate-red ;;
     queue-ejected-twice*)        echo queue-ejected-twice ;;
+    # BH-11152: the conductor parks a green head the queue ejected for failing
+    # checks as `queue-dequeued: checks (<names>)`; the dequeue-watch lane's
+    # reason of the same name has the same ladder (ci-red, one fix round).
+    queue-dequeued*)             echo queue-dequeued ;;
     merge-failed-twice*)         echo merge-failed-twice ;;
     queue-enqueue-failed-twice*) echo queue-enqueue-failed-twice ;;
     no-verdict*)                 echo no-verdict ;;

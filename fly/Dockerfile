@@ -392,6 +392,32 @@ RUN set -eux; . /opt/fly-boot/bake-pin.sh; \
     bake_verify gitleaks "$GITLEAKS_VERSION" gitleaks version
 # <<< bake-gitleaks
 
+# --- ffmpeg: duration, scene cuts and stills for the video fallback ----------
+# bin/lib/video-context.sh (#10112) ends `tool-missing:ffmpeg` without it.
+# Final stage, never base: base feeds warm, and a base change rebakes warm.
+# >>> bake-ffmpeg
+RUN set -eux; apt-get update; \
+    apt-get install -y --no-install-recommends ffmpeg; \
+    rm -rf /var/lib/apt/lists/*; \
+    ffmpeg -hide_banner -version | head -1
+# <<< bake-ffmpeg
+
+# --- yt-dlp: Loom and YouTube downloads for the video fallback (pinned) ------
+# The pin is bin/lib/ytdlp-pin.sh's, literal here because the build context is
+# fly/; tests/fly-image-video-tools.bh-11685-test.sh (D3) fails when the two
+# differ. The asset is checked against the pin's sha256 before it is installed.
+# >>> bake-ytdlp
+ARG YTDLP_VERSION=2026.12.06
+ARG YTDLP_SHA256=72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d
+RUN set -eux; . /opt/fly-boot/bake-pin.sh; \
+    curl -fsSL -o /tmp/yt-dlp \
+      "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp"; \
+    echo "${YTDLP_SHA256}  /tmp/yt-dlp" | sha256sum -c -; \
+    install -m 755 /tmp/yt-dlp /usr/local/bin/yt-dlp; \
+    rm -f /tmp/yt-dlp; \
+    bake_verify yt-dlp "$YTDLP_VERSION" yt-dlp --version
+# <<< bake-ytdlp
+
 # --- throwaway Postgres for the harness suite run (pinned, BH-5962) ----------
 # bin/lib/pg-test.sh starts it for a project with the fly-pool knob
 # POOL_TEST_POSTGRES=1. The artifact is the versioned npm tarball of
