@@ -289,8 +289,10 @@ grep -qx 'compare on' "$T/tpl.log" && ok || bad "S1 a preset env reaches the tem
 grep -qx 'compare off' "$T/tpl.log" && ok || bad "S2 no env, no worker: the template sees off (rc $RC): $(cat "$T/tpl.log") $(cat "$T/sync.out")"
 grep -q 'IN_SYNC' "$T/sync.out" && ok || bad "S2 the stub comparator answered (sanity): $(cat "$T/sync.out" "$T/sync.err")"
 # S3: the row through the root's jobs client (a stub setting_get) reaches the
-# template; a row of `on` is on, no row is off.
-mkdir -p "$SH/bin"
+# template; a row of `on` is on, no row is off. BH-8978: the sync renders a
+# row of `on` only with a usable MERGIFY_CI_KEY, so the `on` case carries a
+# fixture key, and HARNESS_ENV_DIR is an empty sandbox dir (no real env read).
+mkdir -p "$SH/bin" "$SH/env"
 for row in on missing; do
   if [ "$row" = on ]; then
     printf 'setting_get() { [ "$1" = queue_partition.lanes ] && { printf on; return 0; }; return 2; }\n' > "$SH/bin/jobs-client.sh"
@@ -298,7 +300,8 @@ for row in on missing; do
     printf 'setting_get() { return 2; }\n' > "$SH/bin/jobs-client.sh"
   fi
   : > "$T/tpl.log"
-  ( unset MERGIFY_QUEUE_LANES; sync_check )
+  ( unset MERGIFY_QUEUE_LANES MERGIFY_CI_KEY; export HARNESS_ENV_DIR="$SH/env"
+    [ "$row" = on ] && export MERGIFY_CI_KEY=fixture-key-10987; sync_check )
   want=on; [ "$row" = missing ] && want=off
   grep -qx "compare $want" "$T/tpl.log" && ok || bad "S3 row '$row': the template sees $want: $(cat "$T/tpl.log")"
 done

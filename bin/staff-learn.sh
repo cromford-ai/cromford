@@ -3,6 +3,7 @@
 # agent's skills. It runs the unchanged bin/archie-learn.sh on the agent's own
 # skills tree, so a staff skill changes the way Archie's do: every replay of
 # the skill must pass first.
+# OPERATOR-TOOL: an operator or Archie, by hand, to edit or correct a staff agent skill through the replay gate
 #
 #   staff-learn.sh edit    <agent> <skill> <new SKILL.md> [--case <dir>]... --why <text>
 #   staff-learn.sh correct <agent> <skill> <new SKILL.md> --case <dir> [--case <dir>]... --why <text>

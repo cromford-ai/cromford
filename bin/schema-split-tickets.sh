@@ -3,6 +3,7 @@
 # bin/schema-split-tickets.sh — file one "Split or generate <path>" ticket per
 # project whose schema is one hot file (BH-11260, slice C3 of BH-9925 scope 6).
 # Operator-run, no cron line. Idempotent: a second run files nothing.
+# OPERATOR-TOOL: an operator, by hand, to file the schema-split tickets for a project
 #
 # usage: schema-split-tickets.sh [--dry-run] <project>|--all
 #

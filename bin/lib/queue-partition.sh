@@ -51,12 +51,17 @@
 #   lane red (<l> <p>% of <n>)  BH-10987: one of its scopes is a red lane
 #                          (bin/lib/queue-lane-red.sh), effective parallel only
 #
-# THE LANES SWITCH (BH-10987). A queue_mode=parallel conf is parallel only when
-# the settings row queue_partition.lanes is `on` (qp_lanes). With the row off,
-# missing or unreadable, qp_enqueue_step treats the conf as serial, so the
-# fail-closed hold below never fires and a missing MERGIFY_CI_KEY cannot stop
-# the queue. bin/mergify-sync.sh reads the same row for the render, so the
-# live .mergify.yml and this reader agree.
+# THE LIVE MODE (BH-8978). qp_enqueue_step takes the queue mode from the root's
+# .mergify.yml, the file Mergify runs (_qp_live_mode): `merge_queue.mode:
+# parallel` is parallel, any other merge_queue: block is serial. So a row of
+# `on` with a serial live file (the flip PR not merged yet) never holds, and a
+# parallel live file with the row `off` still holds a scopeless PR.
+# THE LANES SWITCH (BH-10987) is the fallback when that file has no
+# merge_queue: key (or is missing): a queue_mode=parallel conf is parallel only
+# when the settings row queue_partition.lanes is `on` (qp_lanes). With the row
+# off, missing or unreadable, the conf counts as serial. bin/mergify-sync.sh
+# reads the same row for the render, and renders lanes on only with a usable
+# MERGIFY_CI_KEY (qp_key_why), so a hub with no key never flips the file.
 #
 # The map is built from $HARNESS, the conductor's own checkout of main, so a file
 # a PR adds is unknown to it and goes serial. That over-serialises, which is safe.
@@ -274,6 +279,34 @@ qp_scopes_json() {
   jq -nc '{scopes: $ARGS.positional, all_scopes: false}' --args "${names[@]}"
 }
 
+# qp_key_why [key] — is the key (default $MERGIFY_CI_KEY) usable? rc 0 and no
+# output when it is; rc 1 and `MERGIFY_CI_KEY not set` or `MERGIFY_CI_KEY is
+# malformed` when not. It never prints the key. bin/mergify-sync.sh uses it too.
+qp_key_why() {
+  local k
+  if [ "$#" -gt 0 ]; then k="$1"; else k="${MERGIFY_CI_KEY:-}"; fi
+  case "$k" in
+    '') printf 'MERGIFY_CI_KEY not set'; return 1 ;;
+    *[!A-Za-z0-9._~+/=-]*) printf 'MERGIFY_CI_KEY is malformed'; return 1 ;;
+  esac
+  return 0
+}
+
+# _qp_live_mode <root> — merge_queue.mode of <root>/.mergify.yml: prints
+# `parallel` when the top-level merge_queue: block has `mode: parallel` (quoted
+# or not; a comment line does not count), `serial` for any other merge_queue:
+# block, and nothing for no file, an unreadable file or no merge_queue: key.
+_qp_live_mode() {
+  local f="${1:-}/.mergify.yml"
+  [ -n "${1:-}" ] && [ -r "$f" ] || return 0
+  awk '
+    /^merge_queue:[[:space:]]*(#.*)?$/ { seen = 1; inb = 1; next }
+    /^[^[:space:]#]/ { inb = 0; next }
+    inb && /^[[:space:]]+mode:[[:space:]]*("parallel"|\047parallel\047|parallel)[[:space:]]*(#.*)?$/ { par = 1 }
+    END { if (seen) print (par ? "parallel" : "serial") }' "$f" 2>/dev/null
+  return 0
+}
+
 # _qp_scope_name <raw> — the sanitised scope name. Over 100 chars the name is 91
 # chars, `_` and 8 hex of the raw name's sha256, so two long paths with the same
 # prefix never collapse into one scope by truncation (BH direct lanes, D8).
@@ -294,10 +327,7 @@ _qp_scope_name() {
 qp_upload() {
   local slug="$1" sha="$2" json="$3" num="${4:-}" led="" sum code
   QP_UPLOAD_WHY=""
-  case "${MERGIFY_CI_KEY:-}" in
-    '') QP_UPLOAD_WHY="MERGIFY_CI_KEY not set"; return 2 ;;
-    *[!A-Za-z0-9._~+/=-]*) QP_UPLOAD_WHY="MERGIFY_CI_KEY is malformed"; return 2 ;;
-  esac
+  QP_UPLOAD_WHY=$(qp_key_why) || return 2
   sum=$(printf '%s' "$json" | sha256sum 2>/dev/null | cut -d' ' -f1)
   if [ -n "$num" ] && [ -n "${MC_STATE_DIR:-}" ]; then
     led="$MC_STATE_DIR/queue-partition/${slug//\//_}_$num"
@@ -353,30 +383,45 @@ qp_lanes() {
 # AND carries a queue_mode= line: the impact map is the harness's own tree, so
 # only the harness repo opts in (project-5's conf has no queue_mode).
 #   rc 0  go on to the label;  rc 3  hold, NOT labelled, stdout the reason.
-# EFFECTIVE MODE (BH-10987): a queue_mode=parallel conf counts as parallel only
-# when qp_lanes is `on`; otherwise every branch below is the serial one.
+# EFFECTIVE MODE (BH-8978): the root's .mergify.yml decides when it has a
+# merge_queue: key (_qp_live_mode). Without one, the BH-10987 rule: a
+# queue_mode=parallel conf counts as parallel only when qp_lanes is `on`;
+# otherwise every branch below is the serial one.
 # FAIL-CLOSED: on an effective parallel queue, a PR whose scopes were not
 # uploaded (failed PUT, no key, mode shadow or off) is held, so a scopeless PR
 # can never enter a parallel queue whatever the mode row says. On a serial conf
-# the queue does not read scopes, so a failed upload is one log line.
+# the queue does not read scopes, so a failed upload is one log line. Each hold
+# also writes one `... the queue is parallel, not labelled` log line, which
+# bin/queue-scopes-evidence.sh reads as failed.
 qp_enqueue_step() {
-  local slug="$1" num="$2" head="$3" root conf qmode mode pj files imp lane k reason json hit meta urc=0
+  local slug="$1" num="$2" head="$3" root conf qmode live mode pj files imp lane k reason json hit meta urc=0
   root=$(_qp_root); [ -n "$root" ] || return 0
   conf="$root/config/mergify/repos/${slug#*/}.conf"
   [ -r "$conf" ] && grep -qx "slug=$slug" "$conf" 2>/dev/null || return 0
   qmode=$(sed -n 's/^queue_mode=\([a-z]*\)[[:space:]]*$/\1/p' "$conf" | tail -1)
   [ -n "$qmode" ] || return 0
-  [ "$qmode" = parallel ] && [ "$(qp_lanes)" != on ] && qmode=serial
+  live=$(_qp_live_mode "$root")
+  if [ -n "$live" ]; then
+    qmode=$live
+  elif [ "$qmode" = parallel ] && [ "$(qp_lanes)" != on ]; then
+    qmode=serial
+  fi
   mode=$(qp_mode)
   if [ "$mode" = off ]; then
-    [ "$qmode" = parallel ] && { printf 'queue scopes could not be uploaded on %s (partition mode off on a parallel queue) — not labelled' "${head:0:12}"; return 3; }
+    if [ "$qmode" = parallel ]; then
+      _qp_log "PARTITION $slug#$num: scopes not uploaded on ${head:0:12} (partition mode off); the queue is parallel, not labelled"
+      printf 'queue scopes could not be uploaded on %s (partition mode off on a parallel queue) — not labelled' "${head:0:12}"; return 3
+    fi
     return 0
   fi
   files=$(mktemp "${TMPDIR:-/tmp}/qp-files.XXXXXX") || files=""
   imp=$(mktemp "${TMPDIR:-/tmp}/qp-impact.XXXXXX") || imp=""
   if [ -z "$files" ] || [ -z "$imp" ]; then
     rm -f "$files" "$imp"
-    [ "$qmode" = parallel ] && { printf 'queue scopes could not be uploaded on %s (no temp file) — not labelled' "${head:0:12}"; return 3; }
+    if [ "$qmode" = parallel ]; then
+      _qp_log "PARTITION $slug#$num: scopes not uploaded on ${head:0:12} (no temp file); the queue is parallel, not labelled"
+      printf 'queue scopes could not be uploaded on %s (no temp file) — not labelled' "${head:0:12}"; return 3
+    fi
     return 0
   fi
   # The PR's title, head ref and labels (train, fix-main-red). An unreadable PR
@@ -429,6 +474,7 @@ qp_enqueue_step() {
     return 0
   fi
   if [ "$qmode" = parallel ]; then
+    _qp_log "PARTITION $slug#$num: scopes not uploaded on ${head:0:12} ($QP_UPLOAD_WHY); the queue is parallel, not labelled"
     printf 'queue scopes could not be uploaded on %s (%s) — not labelled' "${head:0:12}" "$QP_UPLOAD_WHY"
     return 3
   fi

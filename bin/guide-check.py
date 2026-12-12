@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# OPERATOR-TOOL: an operator, by hand, after a docs/guide.md edit; CI runs it through tests/cromford-guide.bh-4084-test.sh
 """bin/guide-check.py — the install guide's own checks.
 
 The guide is docs/guide.md plus every page it links, in that order. This reads

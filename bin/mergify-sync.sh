@@ -63,7 +63,29 @@ STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 [ -r "$H/bin/jobs-client.sh" ] && { . "$H/bin/jobs-client.sh" 2>/dev/null || true; }
 # shellcheck source=bin/lib/queue-partition.sh
 [ -r "$HERE/lib/queue-partition.sh" ] && { . "$HERE/lib/queue-partition.sh" 2>/dev/null || true; }
-MERGIFY_QUEUE_LANES="${MERGIFY_QUEUE_LANES:-$(command -v qp_lanes >/dev/null 2>&1 && qp_lanes || echo off)}"
+# BH-8978 (#5373 Scope 2): a row of `on` renders the lanes only with a usable
+# MERGIFY_CI_KEY. Without one, apply would open the parallel flip PR, and every
+# PR the conductor enqueues after it merges is held. The key comes from the env,
+# else from the last MERGIFY_CI_KEY= line of global.env in the harness env dir,
+# PARSED, NEVER SOURCED and never printed. A preset MERGIFY_QUEUE_LANES (the
+# test seam) is not gated. LANES_WHY carries the reason for the LANES_HELD line.
+# shellcheck source=bin/lib/env-path.sh
+[ -r "$HERE/lib/env-path.sh" ] && { . "$HERE/lib/env-path.sh" 2>/dev/null || true; }
+LANES_WHY=""
+if [ -z "${MERGIFY_QUEUE_LANES:-}" ]; then
+  MERGIFY_QUEUE_LANES=$(command -v qp_lanes >/dev/null 2>&1 && qp_lanes || echo off)
+  if [ "$MERGIFY_QUEUE_LANES" = on ]; then
+    _lk="${MERGIFY_CI_KEY:-}"
+    if [ -z "$_lk" ] && command -v harness_env_dir >/dev/null 2>&1; then
+      _ge="$(harness_env_dir "$H")/global.env"
+      [ -r "$_ge" ] && _lk=$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}MERGIFY_CI_KEY=//p' "$_ge" 2>/dev/null | tail -1 \
+        | sed 's/[[:space:]]*$//; s/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/')
+    fi
+    LANES_WHY=$(qp_key_why "$_lk") || MERGIFY_QUEUE_LANES=off
+    [ "$MERGIFY_QUEUE_LANES" = on ] && LANES_WHY=""
+    unset _lk _ge
+  fi
+fi
 export MERGIFY_QUEUE_LANES
 
 usage() { echo "usage: mergify-sync.sh [check|apply] [owner/repo…]" >&2; exit 2; }
@@ -74,6 +96,21 @@ case "${1:-}" in
   *) usage ;;
 esac
 mkdir -p "$H/logs" 2>/dev/null
+# mark_day <marker> — the per-day dedup marker under $MARKS, written only after
+# the alert line landed. The one marker writer: alert_once and LANES_HELD use it.
+mark_day() { mkdir -p "$MARKS" 2>/dev/null && : > "$1"; }
+# BH-8978: the lanes fallback, one line per run and one ALERTS line per UTC day
+# (marker $MARKS/lanes-key.<YYYYMMDD>, through bin/alert-line.sh).
+if [ -n "$LANES_WHY" ]; then
+  _lh="$(STAMP) LANES_HELD queue_partition.lanes=on but $LANES_WHY: the template renders the serial queue (lanes off)"
+  printf '%s\n' "$_lh"; printf '%s\n' "$_lh" >> "$LOG" 2>/dev/null
+  _lm="$MARKS/lanes-key.$(date -u +%Y%m%d)"
+  if [ ! -e "$_lm" ]; then
+    HARNESS="$H" "$HERE/alert-line.sh" --id mergify-sync-lanes-key \
+      "[mergify-sync] LANES_HELD: $LANES_WHY. NEEDS_HUMAN: mint MERGIFY_CI_KEY (Mergify dashboard -> API keys) and set it in global.env on the hub, then run bin/mergify-sync.sh apply on the harness repo" >/dev/null 2>&1 \
+      && mark_day "$_lm"
+  fi
+fi
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/mergify-sync.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT
 
@@ -125,7 +162,7 @@ alert_once() { # alert_once <slug> — check mode only
     *) line="$OUT; re-run bin/mergify-sync.sh check once it clears" ;;
   esac
   if printf '%s [mergify-sync] %s %s\n' "$(STAMP)" "$slug" "$line" 2>/dev/null >> "$ALERTS"; then
-    mkdir -p "$MARKS" 2>/dev/null && : > "$m"
+    mark_day "$m"
   fi
 }
 

@@ -2,6 +2,7 @@
 # bin/closure-sweep.sh — convert a test suite's hand-copied bin/lib list to
 # scratch_install_closure (tests/lib/scratch.sh), one suite at a time, and only
 # when a before/after run of the suite proves nothing changed.
+# OPERATOR-TOOL: an operator, by hand, to convert a test suite's hand-copied bin/lib list to scratch_install_closure
 #
 # A hand list (cp "$DIR/bin/lib/a.sh" "$H/bin/lib/") breaks in the merge queue
 # the day the lane sources one more lib. The scratch-closure lint

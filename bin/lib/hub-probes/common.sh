@@ -92,6 +92,8 @@ hp_run() {
   hp_validate "$@" || return 2
   local dir stem fn
   dir=$(dirname "${BASH_SOURCE[0]}")
+  # Each stem below is a file of this directory: app-status-write.sh app-permissions.sh
+  # app-installation-repos.sh d1-count.sh tracker-test.sh repo-detect.sh ready-facts.sh repo-create.sh.
   case "$1" in
     app-status-write)       stem=app-status-write;       fn=hp_probe_app_status_write ;;
     app-permissions)        stem=app-permissions;        fn=hp_probe_app_permissions ;;

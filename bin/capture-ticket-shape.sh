@@ -1,6 +1,7 @@
 #!/bin/bash
 # bin/capture-ticket-shape.sh <project> — print the STRUCTURE of one ticket
 # payload for this project's board. Keys and types only. No values, ever.
+# OPERATOR-TOOL: an operator, by hand, when wiring a project's board to the board-fetch trimmer
 #
 # WHY THIS EXISTS. board-fetch.sh trims comment threads at fetch time and FAILS
 # OPEN on any shape it does not recognise — an unknown shape costs tokens

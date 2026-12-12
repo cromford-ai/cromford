@@ -1,5 +1,6 @@
 #!/bin/bash
 # bin/stuckqueue-why.sh — BH-9863: name the gate that holds each queued key.
+# OPERATOR-TOOL: an operator, by hand, to name the gate that holds a queued key
 #
 #   bin/stuckqueue-why.sh <project> <KEY>...
 #

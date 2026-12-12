@@ -132,6 +132,7 @@ dph_job_file() {
 # _dph_c2 — source the C2 libs (#7348: cost rows, result rows, token
 # rotation) when this tree has them. Their functions are then called behind
 # declare -F; absent, the runner says so and goes on.
+# Files: bin/lib/docker-pool-reap.sh and bin/lib/docker-pool-token.sh.
 _dph_c2() {
   local f
   for f in reap token; do

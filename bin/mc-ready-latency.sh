@@ -1,5 +1,6 @@
 #!/bin/bash
 # bin/mc-ready-latency.sh — how long a READY PR waited to be enqueued (BH-5521).
+# OPERATOR-TOOL: an operator, by hand, to measure READY-to-enqueue latency of the merge conductor
 #
 #   bin/mc-ready-latency.sh [--since <YYYY-MM-DD[THH:MM]>] [--until <...>]
 #                           [--repo <owner/repo>] [--max <n>] [--target-s <s>] [--no-github]

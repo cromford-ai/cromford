@@ -1,6 +1,7 @@
 #!/bin/bash
 # bin/pr-attribution.sh — who built each merged PR of a repo: the harness, a
 # merge train, an operator, or a human (BH-4016, child of BH-3987).
+# OPERATOR-TOOL: an operator, by hand, to see who built each merged PR of a repo
 #
 #   usage:  pr-attribution.sh <owner/repo|project> [YYYY-MM-DD] [--json]
 #

@@ -1,6 +1,7 @@
 #!/bin/bash
 # bin/mergify-queue-time.sh — how long the last N merged PRs of a repo sat in the
 # merge queue, read over GitHub REST (BH-1673.3). Operator-invoked; no cron lane.
+# OPERATOR-TOOL: an operator, by hand, to measure merge-queue wait of the last N PRs
 #
 #   bin/mergify-queue-time.sh <owner/repo> [--last N]      N defaults to 20
 #

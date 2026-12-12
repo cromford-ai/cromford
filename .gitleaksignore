@@ -36,8 +36,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -232,8 +232,10 @@ tests/prompt-render.bh-7971-test.sh:generic-api-key:32
 tests/prompt-resolve.bh-7940-test.sh:generic-api-key:32
 tests/qa-wiring-check.bh-6254-test.sh:stripe-access-token:112
 tests/qa-wiring-check.bh-6254-test.sh:generic-api-key:148
+tests/queue-key-flip.bh-8978-test.sh:generic-api-key:32
 tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:247
-tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:364
+tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:304
+tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:367
 tests/queue-partition.bh-4979-test.sh:generic-api-key:196
 tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:218

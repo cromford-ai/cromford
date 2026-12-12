@@ -1,6 +1,7 @@
 #!/bin/bash
 # bin/settings-jq-sample.sh — how many jq processes read the settings cache, and
 # their CPU seconds per hour, over a short window (BH-7717).
+# OPERATOR-TOOL: an operator, by hand, to measure jq reads of the settings cache
 #
 #   bin/settings-jq-sample.sh [--seconds N] [--interval-ms M] [--proc-root DIR]
 #

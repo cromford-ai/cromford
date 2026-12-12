@@ -1,6 +1,7 @@
 #!/bin/bash
 # bin/lib/runner-codex.sh — run one stage prompt file on the codex lane of
 # bin/agent-call.sh (BH-7967, parent BH-7937 decision 6).
+# OPERATOR-TOOL: an operator, by hand, to run one stage prompt file on the codex lane
 #
 # Usage: bin/lib/runner-codex.sh <prompt-file> <stage> <project> <timeout-sec> <outfile>
 #

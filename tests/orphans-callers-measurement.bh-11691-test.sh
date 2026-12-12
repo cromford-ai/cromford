@@ -5,7 +5,8 @@
 # is decided: deleted with its suite, or marked OPERATOR-TOOL with a reason.
 #
 #   S1  the REAL report on this checkout: rc 0, no C1-pattern row
-#   S2  near misses left for C2/C3 are still reported (when they still exist)
+#   S2  near misses left for C2/C3 are still reported, until a later slice
+#       decides them (deleted, or kept with an OPERATOR-TOOL reason)
 #   S3  the six kept scripts carry `# OPERATOR-TOOL: <reason>` and are not rows
 #   S4  the three deleted scripts and their suite are gone, and no production
 #       file names them
@@ -42,7 +43,10 @@ fi
 for s in bin/mc-ready-latency.sh bin/cost-reprice-backfill.sh; do
   if [ ! -e "$DIR/$s" ]; then ok "S2: $s gone (a later slice decided it)"; continue; fi
   if grep -qxF "$s	no-caller" <<<"$REPORT"; then ok "S2: $s still reported no-caller"
-  else bad "S2: $s exists but is not reported no-caller (C1 touched a C2/C3 script?)"; fi
+  # TEST-CHANGE (BH-11693): a later slice may also decide the script by keeping
+  # it as an operator tool. That is a decision too, so it is not C1 reaching out.
+  elif grep -qE '^# OPERATOR-TOOL: .{20,}' < <(head -n 30 "$DIR/$s"); then ok "S2: $s kept as an operator tool with a reason (a later slice decided it)"
+  else bad "S2: $s exists but is not reported no-caller and has no OPERATOR-TOOL reason (C1 touched a C2/C3 script?)"; fi
 done
 
 # ── S3: the six kept scripts are operator tools with a reason ────────────────
