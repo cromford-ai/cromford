@@ -43,6 +43,16 @@
 #   <key> SCHEMA_RESTAMP <pushed|held|refused> head=<h12> new=<n12|-> main=<m12>
 #     renames=<n> reason=<text>
 #
+# A copy that lost a commit (BH-11723). sr_plan runs with the ambient
+# credential helper cleared, so only the conductor's GIT_ASKPASS answers. When
+# its refusal names a commit missing from the copy (gmc_sha,
+# bin/lib/git-missing-commit.sh), the hook writes `gitrepair <key> <head> <sha>`,
+# fetches that one commit (gmc_fetch, bounded by MC_GIT_REPAIR_FETCH_SECS) and
+# asks sr_plan again; a later tick with the line does not fetch again. One line:
+#   <key> GIT_REPAIR <fetched|failed> repo=<path> commit=<sha12> reason=<text>
+# If sr_plan still refuses, the terminal path above raises one GIT_OBJECT_MISSING
+# alert that names the copy and the commit, in place of the SCHEMA_RESTAMP one.
+#
 # The PR body (BH-7120). After a confirmed push, _pq_rs_body reads the PR body
 # once (gh_rest GET) and rewrites the old fragment basenames to the new ones
 # with sr_text_rewrite, so a `## Files outside the plan` reason line names the
@@ -91,6 +101,12 @@ _pq_rs_fail() {
   mc_attempt_put "restampfail $1 $2 ${4:--}"
   mc_attempt_put "restampfailwhy $1 $2 ${4:--} $(printf '%s' "$7" | tr -s '[:cntrl:][:space:]' ' ')"
   _pq_rs_line "$1" "${5/heldterm/held}" "$2" - "$3" "$6" "$7"
+  local miss=""
+  declare -F gmc_sha >/dev/null && miss=$(gmc_sha "$7")
+  if [ -n "$miss" ]; then
+    mc_alert "$1" GIT_OBJECT_MISSING "the git copy ${MC_FUNNEL_WT:-?} lacks commit ${miss:0:12}, which its commit-graph names; one on-demand fetch did not restore it (${_PQ_RS_FETCHWHY:-no fetch this tick}). PR head ${2:0:12} is held out of the queue. Repair: bin/git-copy-check.sh --repair."
+    printf 'held %s\n' "$7"; return 0
+  fi
   mc_alert "$1" SCHEMA_RESTAMP "head ${2:0:12} has a schema fragment stamped before main's newest (${4:--}) and the conductor could not restamp it: $7. It is held out of the queue. Rename the fragment to the current UTC minute (git mv) and push, or set MC_SCHEMA_RESTAMP=0 to queue it as it is."
   printf 'held %s\n' "$7"
 }
@@ -141,19 +157,50 @@ _pq_rs_said() {
   return 1
 }
 
+# _pq_rs_plan <repo> <main> <head> <errfile> — sr_plan with only the
+#   conductor's credential (BH-11723): the ambient credential.helper list is
+#   cleared through GIT_CONFIG_COUNT, so an on-demand fetch inside it is
+#   answered by the GIT_ASKPASS that mc_funnel_repo armed. Sets plan, rc and
+#   why (the first stderr line) in the caller (_pq_rs_run's locals).
+_pq_rs_plan() {
+  plan=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0='' sr_plan "$1" "$2" "$3" 2>"$4") || rc=$?
+  why=$(head -n 1 "$4" 2>/dev/null)
+}
+
+# _pq_rs_fetch_secs -> the bound of the repair fetch, in seconds. The lane knob
+#   MC_GIT_REPAIR_FETCH_SECS (row catalog/lanes.d/merge-conductor.knobs.d/
+#   MC_GIT_REPAIR_FETCH_SECS.json), else the env, else 60 (the code fallback).
+_pq_rs_fetch_secs() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob merge-conductor MC_GIT_REPAIR_FETCH_SECS "${P:-}" 2>/dev/null)
+  [ -n "$v" ] || v="${MC_GIT_REPAIR_FETCH_SECS:-60}"
+  case "$v" in ''|*[!0-9]*|0) v=60 ;; esac
+  printf '%s' "$v"
+}
+
 # _pq_rs_run <slug> <head> <main> — the git half, under the git lock. Sets
 #   _PQ_RS (the answer) and _PQ_RS_TOP. Never pushes on a stale read.
 _pq_rs_run() {
-  local slug="$1" head="$2" main="$3" repo="$MC_FUNNEL_WT" plan rc=0 wt new n prc=0 remote_sha err why
-  _PQ_RS=""; _PQ_RS_TOP=""; _PQ_RS_PAIRS=""
+  local slug="$1" head="$2" main="$3" repo="$MC_FUNNEL_WT" plan rc=0 wt new n prc=0 remote_sha err why miss fwhy res
+  _PQ_RS=""; _PQ_RS_TOP=""; _PQ_RS_PAIRS=""; _PQ_RS_FETCHWHY=""
   if ! git -C "$repo" -c credential.helper= fetch -q origin main "$head" >/dev/null 2>&1; then
     _PQ_RS="transient the fetch of main and ${head:0:12} failed"; return 0
   fi
   git -C "$repo" cat-file -e "$main^{commit}" 2>/dev/null || main=$(git -C "$repo" rev-parse --verify --quiet origin/main 2>/dev/null)
   [ -n "$main" ] || { _PQ_RS="transient origin/main does not resolve after the fetch"; return 0; }
   err=$(mktemp "${TMPDIR:-/tmp}/pq-restamp-err.XXXXXX") || { _PQ_RS="transient cannot make a temp file"; return 0; }
-  plan=$(sr_plan "$repo" "$main" "$head" 2>"$err") || rc=$?
-  why=$(head -n 1 "$err" 2>/dev/null); rm -f "$err"
+  _pq_rs_plan "$repo" "$main" "$head" "$err"
+  # BH-11723: the copy lost a commit its commit-graph names. Fetch that one
+  # commit one time per (PR, head, commit), then ask sr_plan again.
+  miss=""; [ "$rc" = 2 ] && declare -F gmc_sha >/dev/null && miss=$(gmc_sha "$why")
+  if [ -n "$miss" ] && ! mc_attempt_has "gitrepair ${KEY:-$slug} $head $miss" 2>/dev/null; then
+    mc_attempt_put "gitrepair ${KEY:-$slug} $head $miss"
+    if fwhy=$(gmc_fetch "$repo" "$miss" "$(_pq_rs_fetch_secs)"); then res=fetched; else res=failed; fi
+    mc_log "${KEY:-$slug} GIT_REPAIR $res repo=$repo commit=${miss:0:12} reason=$fwhy"
+    _PQ_RS_FETCHWHY="$fwhy"
+    rc=0; _pq_rs_plan "$repo" "$main" "$head" "$err"
+  fi
+  rm -f "$err"
   _PQ_RS_TOP=$(sr_top "$repo" "$main")
   [ "$rc" = 0 ] && [ -z "$plan" ] && { _PQ_RS=none; return 0; }
   _PQ_RS_PAIRS="$plan"
@@ -237,6 +284,7 @@ pq_restamp_wanted() {
   [ "${ACTIONS:-0}" = 1 ] || return 1
   command -v sr_plan >/dev/null 2>&1 || { [ -r "$_pq_rs_dir/../schema-restamp.sh" ] && . "$_pq_rs_dir/../schema-restamp.sh"; }
   command -v sr_plan >/dev/null 2>&1 || return 1
+  declare -F gmc_fetch >/dev/null || { [ -r "$_pq_rs_dir/../git-missing-commit.sh" ] && . "$_pq_rs_dir/../git-missing-commit.sh"; }
   # Cheapest first, with no credential, lock or fetch: a repo the conductor has
   # no clone of, or whose clone's origin/main has no stamp fragment, cannot have
   # a stale one. Every repo without worker/*/schema.d stops here.

@@ -23,7 +23,9 @@
 #     order holds. NNNN fragments are never renamed. The clock is the UTC
 #     minute; SR_NOW_EPOCH overrides it (the test seam). rc 2 and one stderr
 #     line when it cannot tell, or when a new name already exists at main or at
-#     the head, or equals another fragment's old name.
+#     the head, or equals another fragment's old name. When the merge-base read
+#     fails because a commit is missing from the copy, the line ends
+#     `: commit <sha> is missing from the object database` (BH-11723). No fetch.
 #   sr_top <git-dir> <main-ref>
 #     the 12-digit stamp of the newest stamp fragment at <main-ref> over every
 #     worker, or nothing.
@@ -71,6 +73,9 @@
 # another identity.
 # shellcheck source=bin/lib/git-identity.sh
 . "$(dirname "${BASH_SOURCE[0]}")/git-identity.sh" 2>/dev/null || true
+# BH-11723: gmc_sha reads git's missing-commit line for sr_plan's refusal.
+# shellcheck source=bin/lib/git-missing-commit.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-missing-commit.sh" 2>/dev/null || true
 
 # The rules pack's stamp form (rp_schema_fragment_name), the same regex.
 SR_STAMP_RE='^(20[2-9][0-9])(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])([01][0-9]|2[0-3])[0-5][0-9]-[a-z]+-[0-9]+-[a-z0-9][a-z0-9_-]*\.sql$'
@@ -110,12 +115,25 @@ sr_top() {
 }
 
 sr_plan() {
-  local g="${1:-}" main head mb added tops d top s stale start i old new olds out="" line
+  local g="${1:-}" main head mb added tops d top s stale start i old new olds out="" line errf miss
   local -a dirs=() frags=()
   [ -n "$g" ] || return 2
   main=$(_sr_sha "$g" "${2:-}") || { _sr_say "main ref '${2:-}' does not resolve"; return 2; }
   head=$(_sr_sha "$g" "${3:-}") || { _sr_say "head ref '${3:-}' does not resolve"; return 2; }
-  mb=$(git -C "$g" merge-base "$main" "$head" 2>/dev/null) || { _sr_say "no merge-base of ${main:0:12} and ${head:0:12}"; return 2; }
+  errf=$(mktemp "${TMPDIR:-/tmp}/sr-mb.XXXXXX") || { _sr_say "cannot make a temp file"; return 2; }
+  if ! mb=$(git -C "$g" merge-base "$main" "$head" 2>"$errf"); then
+    # BH-11723: a copy that lost a commit its commit-graph names fails here.
+    # The line names that commit, so the caller can fetch it (gmc_sha).
+    miss=""; declare -F gmc_sha >/dev/null && miss=$(gmc_sha "$(cat "$errf" 2>/dev/null)")
+    rm -f "$errf"
+    if [ -n "$miss" ]; then
+      _sr_say "no merge-base of ${main:0:12} and ${head:0:12}: commit $miss is missing from the object database"
+    else
+      _sr_say "no merge-base of ${main:0:12} and ${head:0:12}"
+    fi
+    return 2
+  fi
+  rm -f "$errf"
   added=$(git -C "$g" diff --no-renames --name-only --diff-filter=A "$mb" "$head" -- 'worker/*/schema.d/*' 2>/dev/null) \
     || { _sr_say "the PR's added fragments could not be listed"; return 2; }
   added=$(while IFS= read -r line; do

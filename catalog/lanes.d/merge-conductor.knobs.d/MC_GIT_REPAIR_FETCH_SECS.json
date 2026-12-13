@@ -1,0 +1,10 @@
+{
+  "env": "MC_GIT_REPAIR_FETCH_SECS",
+  "read_in": "bin/lib/mc-prequeue.d/restamp.sh",
+  "type": "int",
+  "default": 60,
+  "min": 5,
+  "max": 600,
+  "unit": "seconds",
+  "note": "BH-11723: the bound of the one on-demand fetch of a commit that the conductor's git copy lost while its commit-graph still names it (gmc_fetch, bin/lib/git-missing-commit.sh). The restamp step fetches that commit once per (PR, head, commit) and asks sr_plan again; a fetch past this bound is failed and the PR is held with one GIT_OBJECT_MISSING alert. bin/git-copy-check.sh --repair reads the same env. The same 60 s as the code fallback of MC_MERGE_TREE_FETCH_SECS (bin/lib/mc/rebase.sh)."
+}
