@@ -8,10 +8,11 @@
 #       and exits 0; on an ordinary PR it calls the lint once with
 #       `--warn-only --changed HEAD^1` and prints each `(fail)` finding as a ::warning:: line.
 #   E2  the two report steps of the lint job (`what this PR changes about the
-#       files a box installs`, `PR body sections`) are true on an ordinary PR
-#       and false on a merge-queue batch, evaluated by bin/ci-local-plan.py's
-#       expression evaluator. Every other lint step `if` is unchanged by this
-#       ticket (they carry no merge-queue exclusion).
+#       files a box installs`, `PR body sections`) and the new-test soak step
+#       (BH-11757: a batch does not re-soak) are true on an ordinary PR and
+#       false on a merge-queue batch, evaluated by bin/ci-local-plan.py's
+#       expression evaluator. Every other lint step `if` carries no
+#       merge-queue exclusion.
 #   E3  publish-cromford.yml has no push trigger, keeps workflow_dispatch, and
 #       has four daily cron lines.
 #   E4  tests/tracker-direct-calls-ratchet.bh-7919-test.sh is in the always set
@@ -19,7 +20,7 @@
 #       and the PR fast-lints run it; no regression row for it.
 # Mutations (each turns this suite red): drop the `push:*` arm of the case
 # (E1 push calls the lint); drop `--changed HEAD^1` (E1 argv); drop the
-# startsWith clause from either report step (E2); put `push:` back in
+# startsWith clause from either report step or the new-test soak step (E2); put `push:` back in
 # publish-cromford.yml (E3); delete the always line (E4).
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/ci-each-check-once.bh-10006-test.sh
 set -uo pipefail
@@ -82,7 +83,7 @@ det pull_request ticket/bh-1-x; rc=$?
 grep -q '^::warning::determinism (strict in the nightly run): tests/x-test.sh:3: ' "$T/det.out" && ok \
   || bad "E1 a (fail) finding must become a ::warning:: line: $(cat "$T/det.out")"
 
-# ── E2. the report steps skip a merge-queue batch ───────────────────────────
+# ── E2. the report steps and the soak step skip a merge-queue batch ─────────
 python3 - "$WF" "$DIR/bin/ci-local-plan.py" > "$T/e2.out" 2>&1 <<'PY'
 import importlib.util, sys, yaml
 wf, plan = sys.argv[1:3]
@@ -90,7 +91,8 @@ spec = importlib.util.spec_from_file_location("clp", plan)
 clp = importlib.util.module_from_spec(spec); spec.loader.exec_module(clp)
 steps = ((yaml.safe_load(open(wf)).get("jobs") or {}).get("lint") or {}).get("steps") or []
 by = {s.get("name"): s for s in steps}
-want = ["what this PR changes about the files a box installs", "PR body sections (BH-5790, report only)"]
+want = ["what this PR changes about the files a box installs", "PR body sections (BH-5790, report only)",
+        "new-test soak (BH-11757)"]
 def ev(cond, head):
     return clp.eval_if(cond, clp.Ctx({"event_name": "pull_request", "base_ref": "main", "head_ref": head}, "Harness CI"))
 for n in want:
@@ -102,7 +104,7 @@ for n in want:
     print("OK" if not ev(c, "mergify/merge-queue/abc") else "BAD %r is true on a merge-queue batch: %r" % (n, c))
 for n, s in by.items():
     if n not in want and "mergify/merge-queue/" in str(s.get("if", "")):
-        print("BAD lint step %r also skips a batch; only the two report steps may" % n)
+        print("BAD lint step %r also skips a batch; only the two report steps and the new-test soak step may" % n)
 PY
 while IFS= read -r l; do
   case "$l" in OK) ok ;; *) bad "E2 $l" ;; esac
