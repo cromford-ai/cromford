@@ -515,6 +515,9 @@ mc_transition() {
     # hand-off, no fix-now. The next tick sees the old row and transitions again.
     mc_row_put "$key" "$new" "$since" "$head" "$rev" "$alerted" "$why" "$url" \
       || { rc=$?; mc_log "$key row write refused (rc $rc) — no ledger/hand-off/gate write this tick"; printf '%s' "$since"; return "$rc"; }
+    # BH-11755: a PR that repeats one state change on one head raises one alert
+    # (mc_stl_note, bin/merge-conductor.d/bh-11755-bound-approve.sh). Never changes this transition.
+    command -v mc_stl_note >/dev/null 2>&1 && mc_stl_note "$key" "${prev:--}" "$new" "$head" "$url"
     mc_ledger_put "$key" "$new" "$(date -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$since")" \
       "$head" "$rev" "$v" "$ms" "$why" "${rec:--}" "$url" "$alerted"
     # THE HAND-OFF IS RECORDED WHERE THE PARK IS MADE, so every one of the seven

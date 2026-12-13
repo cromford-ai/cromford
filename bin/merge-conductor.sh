@@ -826,6 +826,7 @@ pr_worker() {
      && mc_lead_ready "$KEY" "$SLUG" "$NUM" "$HEAD" "$VERDICT" "$REVIEWED" "$HEADBOUND"; then
     VERDICT=APPROVE; REVIEWED="$HEAD"
   fi
+  if command -v mc_bva_bound >/dev/null 2>&1 && mc_bva_bound; then VERDICT=APPROVE; REVIEWED="$HEAD"; fi
   mc_step ci-read
   # THE CHECK-RUN READ IS MEMOISED ACROSS TICKS (BH-1486), on terminal answers
   # only. The fingerprint is computed BEFORE the read on purpose: everything

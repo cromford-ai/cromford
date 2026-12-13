@@ -1,0 +1,12 @@
+{
+  "env": "SAME_TRANSITION_MAX",
+  "read_in": "bin/merge-conductor.d/bh-11755-bound-approve.sh",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 100,
+  "unit": "transitions",
+  "zero_means": "off",
+  "note": "BH-11755: when one PR makes the same state transition (from, to) this many times on one head, the conductor sends ONE SAME_TRANSITION_LOOP alert that names the PR, and no more alerts for that (PR, head). It never changes the transition. 0 = off (no state file, no alert). A value that is not a whole number 0..100 is the code fallback 3. Settings row: lane.merge-conductor.same_transition_max.",
+  "settable": true
+}

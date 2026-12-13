@@ -3281,7 +3281,7 @@ hb_approve_bind() {
     mc_log "$key re-review APPROVE consumed on a provenance hold — ${head:0:8} has now been read by claude, so the non-primary provenance of the build's own review no longer parks it; classifying normally"
     return 0
   fi
-  mc_transition "$key" WAIT_REVIEW "${12:-re-approved ${head:0:8}; reclassify next tick}" "$head" "$head" "$url" APPROVE "$mstate" "$rec" >/dev/null
+  mc_attempt_put "bvapprove $key $head"; mc_transition "$key" WAIT_REVIEW "${12:-re-approved ${head:0:8}; reclassify next tick}" "$head" "$head" "$url" APPROVE "$mstate" "$rec" >/dev/null
   return 1
 }
 
