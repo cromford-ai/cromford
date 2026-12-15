@@ -1008,4 +1008,12 @@ fi
 GATES_NOTE="$GATES_NOTE"$'\n'"$CHECKS_NOTE"
 STAGE_END checks "$T_CHECKS"
 
+# --- SCHEMA CHECK (BH-9928, docs/SCHEMA-CHECK.md) -----------------------------
+# A checkout with .schema-check/config.json runs bin/schema-check (ratchet vs
+# $BASE). Never blocking here: a RED note is [BLOCK red-build] in the review.
+SCG_NOTE="SCHEMA CHECK: could not run (bin/lib/schema-check-gate.sh missing) — nothing was checked; do not read this as passed." SCG_RC=lib-missing
+. "$HARNESS/bin/lib/schema-check-gate.sh" 2>/dev/null && scg_gate_note . "$BASE"
+GATES_NOTE="$GATES_NOTE"$'\n'"$SCG_NOTE"
+echo "$(STAMP) [$PROJECT/$KEY] SCHEMA-CHECK rc=$SCG_RC" >> "$BUILD/pipeline.log"
+
 } # end rb_execute_gates

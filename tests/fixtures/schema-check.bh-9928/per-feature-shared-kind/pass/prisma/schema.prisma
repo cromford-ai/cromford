@@ -1,0 +1,17 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Invoice {
+  id Int @id @default(autoincrement())
+}
+
+model InvoiceAudit {
+  id     Int    @id @default(autoincrement())
+  action String
+}

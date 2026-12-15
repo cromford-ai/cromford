@@ -1,0 +1,21 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Task {
+  id         Int      @id @default(autoincrement())
+  title      String
+  isPrimary  Boolean  @default(false)
+  status     String
+  statusText String
+  createdAt  DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@unique([isPrimary])
+  @@index([statusText])
+}

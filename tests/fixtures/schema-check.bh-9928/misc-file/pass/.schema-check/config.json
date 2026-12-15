@@ -1,0 +1,7 @@
+{
+  "source": "prisma",
+  "prisma": "prisma/schema",
+  "code": [
+    "src"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "source": "sql",
+  "migrations": [
+    "migrations"
+  ],
+  "code": [
+    "src"
+  ]
+}

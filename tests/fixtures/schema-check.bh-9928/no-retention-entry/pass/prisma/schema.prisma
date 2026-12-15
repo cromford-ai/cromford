@@ -1,0 +1,25 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model JobRun {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+}
+
+model EmailEvent {
+  id   Int    @id @default(autoincrement())
+  kind String
+
+  @@map("email_events")
+}
+
+model Runbook {
+  id    Int    @id @default(autoincrement())
+  title String
+}

@@ -1,0 +1,1296 @@
+#!/usr/bin/env python3
+"""bin/schema-check — one deterministic schema check for every project (BH-9928).
+
+No model, no network: it reads files and local git only. Input is a project
+checkout: a Prisma schema (one file or a folder of them) or SQL migrations that
+are the complete schema, plus the source tree. It runs 12 rules, drops the
+findings the project's baseline or allow list already holds, and prints one
+line per finding:
+
+    schema-check: <rule-id>: <model>: <file>:<line>: <what> — fix: <fix>
+
+then one summary line `SCHEMA_CHECK: clean|red|could-not-run (...)`.
+
+Usage:
+    bin/schema-check [--root DIR] [--config PATH] [--base REF]
+                     [--write-baseline] [--only RULE[,RULE]] [--list-rules]
+
+Exit 0 clean, 1 findings, 2 could not run (never a pass).
+
+The registry is the project's own `.schema-check/config.json` (keys in
+DEFAULTS below, unknown key = exit 2). Next to it: `baseline.tsv` (today's
+violations, `rule<TAB>key`; it only shrinks, `--base REF` fails a branch that
+adds a row) and `allow.tsv` (`rule<TAB>key<TAB>owner<TAB>reason`). The rules
+and formats are in docs/SCHEMA-CHECK.md.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+# Every default is the documented fallback of the config key with the same
+# name in the project's .schema-check/config.json; the config is the knob.
+DEFAULTS = {
+    "source": None,            # config key `source`: prisma | sql (required)
+    "prisma": None,            # config key `prisma`: a .prisma file or a folder
+    "migrations": [],          # config key `migrations`: dirs of *.sql
+    "code": ["."],             # config key `code`: dirs the code index reads
+    "code_exclude": ["node_modules", ".git", ".next", "dist", "build", "coverage"],
+    "code_ext": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".sql", ".py"],
+    "retention_registry": [],  # config key `retention_registry`: files
+    "growing_words": ["log", "run", "event", "snapshot", "mirror"],
+    "kind_words": {            # config key `kind_words`: kind -> word patterns
+        "audit": ["audit"],
+        "change_log": ["change log", "changelog", "history"],
+        "run_log": ["run log", "run"],
+        "once_ledger": ["once", "dedup", "idempotency"],
+    },
+    "shared_tables": {},       # config key `shared_tables`: kind -> model name
+    "config_tables": [],       # config key `config_tables`: model names
+    "settings_table": None,    # config key `settings_table`: model name
+    "flag_column_regex": r"^(is|has)[A-Z_]|(^|_)(status|state|flag|enabled|active|archived|deleted)$|(Status|State|Flag)$",
+    "misc_file_names": ["misc", "other"],
+    "limits": {                # config key `limits`
+        "wide_table_fields": 40,     # limits.wide_table_fields
+        "area_file_models": 25,      # limits.area_file_models
+        "side_table_own_fields": 5,  # limits.side_table_own_fields
+        "step_group_min": 3,         # limits.step_group_min
+        "settings_kv_max_fields": 5, # limits.settings_kv_max_fields
+    },
+}
+KINDS = ("audit", "change_log", "run_log", "once_ledger")
+LOG_KINDS = ("audit", "change_log", "run_log")
+
+FIX = {
+    "no-reader-or-writer": "write and read the model in code in the same PR, or drop the model",
+    "prefix-duplicate-index": "drop this index; the longer index or unique on the same table already serves its queries",
+    "flag-only-index": "index the flag together with the column the query filters or sorts by, or use a partial index",
+    "no-retention-entry": "add the table to the retention registry with its window and its cleanup job",
+    "per-feature-shared-kind": "write these rows to the project's shared table of that kind, with a feature or kind column",
+    "audit-cascade": "use onDelete: SetNull or Restrict; audit and log rows must outlive their subject",
+    "wide-table-field": "put the field in an area side table, or add an `area:` note to the field",
+    "setting-as-column": "store the setting as a row in the shared settings table",
+    "step-as-columns": "store one row per step in a child table (step, sentAt, ...)",
+    "one-to-one-side-table": "put these fields on the parent model",
+    "clone-suffix": "add the columns to the base model, or name the new model for what it holds",
+    "misc-file": "move the model to an area schema file of 25 models or fewer",
+}
+META_FIX = {
+    "allow-invalid": "give the row 4 TAB fields (rule, key, owner, reason) and a known rule id",
+    "baseline-invalid": "remove the row, or regenerate the baseline with --write-baseline",
+    "baseline-grew": "fix the violation, or add an allow.tsv row with an owner and a reason; the baseline only shrinks",
+}
+
+
+class CouldNotRun(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- data model
+class Field:
+    def __init__(self, name, ftype, line, file):
+        self.name, self.type, self.line, self.file = name, ftype, line, file
+        self.optional = False
+        self.is_list = False
+        self.is_id = False
+        self.unique = False
+        self.column = name
+        self.comment = ""
+        self.rel_fields = None      # prisma owning side: [fk field names]
+        self.on_delete = None
+        self.relation = False       # set after all models are known
+
+
+class Relation:
+    def __init__(self, name, target, fk, owning, on_delete, line, file):
+        self.name, self.target, self.fk, self.owning = name, target, fk, owning
+        self.on_delete, self.line, self.file = on_delete, line, file
+
+
+class Index:
+    def __init__(self, cols, unique, primary, name, line, file, partial=False):
+        self.cols, self.unique, self.primary = tuple(cols), unique, primary
+        self.name, self.line, self.file, self.partial = name, line, file, partial
+
+
+class Model:
+    def __init__(self, name, line, file, view=False):
+        self.name, self.line, self.file, self.view = name, line, file, view
+        self.table = name
+        self.fields = []
+        self.indexes = []
+        self.relations = []
+        self.order = 0              # position in its file
+
+    def field(self, name):
+        for f in self.fields:
+            if f.name == name:
+                return f
+        return None
+
+    def field_by_column(self, col):
+        lc = col.lower()
+        for f in self.fields:
+            if f.column.lower() == lc or f.name.lower() == lc:
+                return f
+        return None
+
+    def scalars(self):
+        return [f for f in self.fields if not f.relation]
+
+
+# ---------------------------------------------------------------- words
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+
+
+def words(name):
+    return [w.lower() for w in _WORD.findall(name)]
+
+
+def word_in(ws, vocab):
+    for w in ws:
+        for cand in (w, w[:-1] if w.endswith("s") else None, w[:-2] if w.endswith("es") else None):
+            if cand and cand in vocab:
+                return cand
+    return None
+
+
+def has_pattern(ws, pattern):
+    pw = pattern.lower().split()
+    n = len(pw)
+    folded = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in ws]
+    for seq in (ws, folded):
+        for i in range(len(seq) - n + 1):
+            if seq[i:i + n] == pw:
+                return True
+    return False
+
+
+# ---------------------------------------------------------------- prisma
+_P_BLOCK = re.compile(r"^\s*(model|enum|view|type|generator|datasource)\s+(\w+)\s*\{")
+_P_FIELD = re.compile(r"^\s*(\w+)\s+([\w.]+)(\[\])?(\?)?(.*)$")
+_P_BATTR = re.compile(r"^\s*@@(\w+)\s*\((.*)\)\s*$")
+
+
+def _split_comment(line):
+    """(code, trailing // comment) with // inside a string kept."""
+    q = None
+    for i, ch in enumerate(line):
+        if q:
+            if ch == q:
+                q = None
+        elif ch in "\"'":
+            q = ch
+        elif line.startswith("//", i):
+            return line[:i], line[i + 2:]
+    return line, ""
+
+
+def _bracket_list(text):
+    m = re.search(r"\[([^\]]*)\]", text)
+    if not m:
+        return []
+    out = []
+    for part in m.group(1).split(","):
+        part = re.sub(r"\(.*", "", part).strip()
+        if part:
+            out.append(part)
+    return out
+
+
+def parse_prisma(paths, root):
+    models, enums = [], set()
+    for path in paths:
+        rel = os.path.relpath(path, root)
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().split("\n")
+        cur, kind, doc, order = None, None, [], 0
+        for n, raw in enumerate(lines, 1):
+            if cur is None and kind is None:
+                m = _P_BLOCK.match(raw)
+                if m:
+                    kind = m.group(1)
+                    if kind in ("model", "view"):
+                        cur = Model(m.group(2), n, rel, view=(kind == "view"))
+                        cur.order = order
+                        order += 1
+                        models.append(cur)
+                    elif kind == "enum":
+                        enums.add(m.group(2))
+                    doc = []
+                continue
+            if raw.strip() == "}":
+                cur, kind, doc = None, None, []
+                continue
+            if cur is None:
+                continue
+            s = raw.strip()
+            if s.startswith("///"):
+                doc.append(s[3:])
+                continue
+            code, trail = _split_comment(raw)
+            if not code.strip():
+                if not s.startswith("//"):
+                    doc = []
+                continue
+            m = _P_BATTR.match(code)
+            if m:
+                attr, args = m.group(1), m.group(2)
+                if attr in ("index", "unique", "id"):
+                    cols = _bracket_list(args)
+                    if cols:
+                        nm = re.search(r"(?:map|name)\s*:\s*\"([^\"]+)\"", args)
+                        cur.indexes.append(Index(cols, attr != "index", attr == "id",
+                                                 nm.group(1) if nm else None, n, rel))
+                elif attr == "map":
+                    mm = re.search(r"\"([^\"]+)\"", args)
+                    if mm:
+                        cur.table = mm.group(1)
+                doc = []
+                continue
+            if code.strip().startswith("@@"):
+                doc = []
+                continue
+            m = _P_FIELD.match(code)
+            if not m:
+                doc = []
+                continue
+            f = Field(m.group(1), m.group(2), n, rel)
+            f.is_list = bool(m.group(3))
+            f.optional = bool(m.group(4))
+            attrs = m.group(5)
+            f.comment = " ".join(doc + [trail])
+            doc = []
+            if re.search(r"@id\b", attrs):
+                f.is_id = True
+                cur.indexes.append(Index([f.name], True, True, None, n, rel))
+            if re.search(r"@unique\b", attrs):
+                f.unique = True
+                cur.indexes.append(Index([f.name], True, False, None, n, rel))
+            mm = re.search(r"@map\(\s*\"([^\"]+)\"", attrs)
+            if mm:
+                f.column = mm.group(1)
+            rm = re.search(r"@relation\((.*)\)", attrs)
+            if rm:
+                fm = re.search(r"fields\s*:\s*\[([^\]]*)\]", rm.group(1))
+                if fm:
+                    f.rel_fields = [x.strip() for x in fm.group(1).split(",") if x.strip()]
+                od = re.search(r"onDelete\s*:\s*(\w+)", rm.group(1))
+                if od:
+                    f.on_delete = od.group(1)
+            cur.fields.append(f)
+    names = {m.name for m in models}
+    for m in models:
+        for f in m.fields:
+            if f.type in names:
+                f.relation = True
+                m.relations.append(Relation(f.name, f.type, f.rel_fields or [],
+                                            bool(f.rel_fields), f.on_delete, f.line, f.file))
+    return models
+
+
+# ---------------------------------------------------------------- sql
+_IDENT = r'(?:"[^"]+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][\w$]*)'
+_QIDENT = _IDENT + r'(?:\s*\.\s*' + _IDENT + r')?'
+
+
+def norm_ident(s):
+    s = s.strip()
+    parts = re.findall(_IDENT, s)
+    last = parts[-1] if parts else s
+    if last[:1] in "\"`[":
+        last = last[1:-1]
+    return last
+
+
+def sql_statements(text):
+    """[(statement text, start line, {line: comment})], comments blanked."""
+    out, buf, comments = [], [], {}
+    i, n, line, start = 0, len(text), 1, None
+    while i < n:
+        ch = text[i]
+        if text.startswith("--", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            comments[line] = comments.get(line, "") + " " + text[i + 2:j]
+            buf.append(" " * (j - i))
+            i = j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            chunk = text[i:j]
+            buf.append(re.sub(r"[^\n]", " ", chunk))
+            line += chunk.count("\n")
+            i = j
+            continue
+        if ch in "'\"`[" or ch == "$":
+            if ch == "$":
+                m = re.match(r"\$(\w*)\$", text[i:i + 64])
+                if not m:
+                    buf.append(ch)
+                    i += 1
+                    continue
+                tag = m.group(0)
+                j = text.find(tag, i + len(tag))
+                j = n if j < 0 else j + len(tag)
+            else:
+                close = "]" if ch == "[" else ch
+                j = i + 1
+                while j < n:
+                    if text[j] == close:
+                        if close == "'" and j + 1 < n and text[j + 1] == "'":
+                            j += 2
+                            continue
+                        break
+                    j += 1
+                j = min(j + 1, n)
+            chunk = text[i:j]
+            if start is None:
+                start = line
+            buf.append(chunk)
+            line += chunk.count("\n")
+            i = j
+            continue
+        if ch == ";":
+            stmt = "".join(buf)
+            if stmt.strip():
+                out.append((stmt, start or line))
+            buf, start = [], None
+            i += 1
+            continue
+        if ch == "\n":
+            line += 1
+        elif start is None and not ch.isspace():
+            start = line
+        buf.append(ch)
+        i += 1
+    stmt = "".join(buf)
+    if stmt.strip():
+        out.append((stmt, start or line))
+    return out, comments
+
+
+def _split_top(body, base_off):
+    """Split on commas at paren depth 0: [(part, offset in statement)]."""
+    parts, depth, cur_start = [], 0, 0
+    q = None
+    for i, ch in enumerate(body):
+        if q:
+            if ch == q:
+                q = None
+            continue
+        if ch in "'\"`":
+            q = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append((body[cur_start:i], base_off + cur_start))
+            cur_start = i + 1
+    parts.append((body[cur_start:], base_off + cur_start))
+    return parts
+
+
+def _paren_body(stmt, open_at):
+    depth = 0
+    for i in range(open_at, len(stmt)):
+        if stmt[i] == "(":
+            depth += 1
+        elif stmt[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return stmt[open_at + 1:i], i
+    return stmt[open_at + 1:], len(stmt)
+
+
+def _cols(text):
+    out = []
+    for part, _ in _split_top(text, 0):
+        part = part.strip()
+        if not part:
+            continue
+        if part.startswith("(") or re.match(r"\w+\s*\(", part):
+            out.append(re.sub(r"\s+", "", part).lower())
+            continue
+        m = re.match(_IDENT, part)
+        if m:
+            out.append(norm_ident(m.group(0)))
+    return out
+
+
+_RE_CT = re.compile(r"^\s*CREATE\s+(?:(?:TEMP|TEMPORARY|UNLOGGED)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(" + _QIDENT + r")\s*\(", re.I)
+_RE_CI = re.compile(r"^\s*CREATE\s+(UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(" + _QIDENT + r")?\s*ON\s+(?:ONLY\s+)?(" + _QIDENT + r")\s*(?:USING\s+\w+\s*)?\(", re.I)
+_RE_AT = re.compile(r"^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(" + _QIDENT + r")\s+(.*)$", re.I | re.S)
+_RE_DT = re.compile(r"^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(" + _QIDENT + r")", re.I)
+_RE_DI = re.compile(r"^\s*DROP\s+INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+EXISTS\s+)?(" + _QIDENT + r")", re.I)
+_RE_REF = re.compile(r"\bREFERENCES\s+(" + _QIDENT + r")", re.I)
+_RE_ONDEL = re.compile(r"\bON\s+DELETE\s+(CASCADE|SET\s+NULL|SET\s+DEFAULT|RESTRICT|NO\s+ACTION)", re.I)
+_TABLE_CONSTRAINT = re.compile(r"^\s*(CONSTRAINT\s+" + _IDENT + r"\s+)?(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY|CHECK|EXCLUDE)\b", re.I)
+
+
+class SqlSchema:
+    def __init__(self):
+        self.tables = {}           # lower name -> Model
+        self.indexes = {}          # lower index name -> (lower table, Index)
+        self.anon = 0
+
+    def _line(self, stmt, start, off):
+        return start + stmt[:off].count("\n")
+
+    def _column(self, model, part, off, stmt, start, rel, comments):
+        m = re.match(r"\s*(" + _IDENT + r")\s*(" + _IDENT + r")?", part)
+        if not m:
+            return
+        line = self._line(stmt, start, off + len(part) - len(part.lstrip()))
+        f = Field(norm_ident(m.group(1)), (m.group(2) or "").strip("\"`[]").lower(), line, rel)
+        f.comment = comments.get(line, "")
+        rest = part[m.end():]
+        if re.search(r"\bPRIMARY\s+KEY\b", rest, re.I):
+            f.is_id = True
+            model.indexes.append(Index([f.name], True, True, None, line, rel))
+        if re.search(r"\bUNIQUE\b", rest, re.I):
+            f.unique = True
+            model.indexes.append(Index([f.name], True, False, None, line, rel))
+        rf = _RE_REF.search(rest)
+        model.fields = [x for x in model.fields if x.name.lower() != f.name.lower()] + [f]
+        if rf:
+            od = _RE_ONDEL.search(rest)
+            model.relations.append(Relation(f.name, norm_ident(rf.group(1)), [f.name], True,
+                                            od.group(1) if od else None, line, rel))
+
+    def _constraint(self, model, part, off, stmt, start, rel):
+        line = self._line(stmt, start, off + len(part) - len(part.lstrip()))
+        body = re.sub(r"^\s*CONSTRAINT\s+" + _IDENT + r"\s+", "", part, flags=re.I)
+        m = re.match(r"\s*(PRIMARY\s+KEY|UNIQUE|FOREIGN\s+KEY)\s*(?:" + _IDENT + r"\s*)?\(", body, re.I)
+        if not m:
+            return
+        inner, end = _paren_body(body, m.end() - 1)
+        cols = _cols(inner)
+        kw = re.sub(r"\s+", " ", m.group(1).upper())
+        if kw == "PRIMARY KEY":
+            for c in cols:
+                f = model.field_by_column(c)
+                if f and len(cols) == 1:
+                    f.is_id = True
+            model.indexes.append(Index(cols, True, True, None, line, rel))
+        elif kw == "UNIQUE":
+            model.indexes.append(Index(cols, True, False, None, line, rel))
+        else:
+            rest = body[end + 1:]
+            rf = _RE_REF.search(rest)
+            if rf:
+                od = _RE_ONDEL.search(rest)
+                model.relations.append(Relation(",".join(cols), norm_ident(rf.group(1)), cols, True,
+                                                od.group(1) if od else None, line, rel))
+
+    def apply(self, stmt, start, rel, comments, tables=True):
+        m = _RE_CT.match(stmt) if tables else None
+        if m:
+            name = norm_ident(m.group(1))
+            model = Model(name, start, rel)
+            body, _ = _paren_body(stmt, m.end() - 1)
+            for part, off in _split_top(body, m.end()):
+                if not part.strip():
+                    continue
+                if _TABLE_CONSTRAINT.match(part):
+                    self._constraint(model, part, off, stmt, start, rel)
+                else:
+                    self._column(model, part, off, stmt, start, rel, comments)
+            self.tables[name.lower()] = model
+            return
+        m = _RE_CI.match(stmt)
+        if m:
+            inner, end = _paren_body(stmt, m.end() - 1)
+            iname = norm_ident(m.group(2)) if m.group(2) else None
+            tname = norm_ident(m.group(3))
+            partial = bool(re.search(r"\bWHERE\b", stmt[end:], re.I))
+            idx = Index(_cols(inner), bool(m.group(1)), False, iname, start, rel, partial)
+            if not iname:
+                self.anon += 1
+                iname = "#anon%d" % self.anon
+            self.indexes[iname.lower()] = (tname.lower(), idx)
+            return
+        m = _RE_DI.match(stmt)
+        if m:
+            self.indexes.pop(norm_ident(m.group(1)).lower(), None)
+            return
+        if not tables:
+            return
+        m = _RE_DT.match(stmt)
+        if m:
+            t = norm_ident(m.group(1)).lower()
+            self.tables.pop(t, None)
+            self.indexes = {k: v for k, v in self.indexes.items() if v[0] != t}
+            return
+        m = _RE_AT.match(stmt)
+        if m:
+            t = norm_ident(m.group(1)).lower()
+            model = self.tables.get(t)
+            if model is None:
+                return
+            rest_off = m.start(2)
+            for part, off in _split_top(m.group(2), rest_off):
+                p = part.strip()
+                rn = re.match(r"RENAME\s+TO\s+(" + _QIDENT + r")", p, re.I)
+                if rn:
+                    new = norm_ident(rn.group(1))
+                    self.tables.pop(t, None)
+                    model.name = model.table = new
+                    self.tables[new.lower()] = model
+                    for k, (tt, ix) in list(self.indexes.items()):
+                        if tt == t:
+                            self.indexes[k] = (new.lower(), ix)
+                    t = new.lower()
+                    continue
+                rc = re.match(r"RENAME\s+(?:COLUMN\s+)?(" + _IDENT + r")\s+TO\s+(" + _IDENT + r")", p, re.I)
+                if rc:
+                    f = model.field_by_column(norm_ident(rc.group(1)))
+                    if f:
+                        f.name = f.column = norm_ident(rc.group(2))
+                    continue
+                dc = re.match(r"DROP\s+(?:COLUMN\s+)?(?:IF\s+EXISTS\s+)?(" + _IDENT + r")", p, re.I)
+                if dc and not re.match(r"DROP\s+(CONSTRAINT|INDEX|PRIMARY|FOREIGN)\b", p, re.I):
+                    c = norm_ident(dc.group(1)).lower()
+                    model.fields = [f for f in model.fields if f.name.lower() != c]
+                    continue
+                ad = re.match(r"ADD\s+", p, re.I)
+                if not ad:
+                    continue
+                lead = len(part) - len(part.lstrip())
+                sub = p[ad.end():]
+                sub_off = off + lead + ad.end()
+                if _TABLE_CONSTRAINT.match(sub):
+                    self._constraint(model, sub, sub_off, stmt, start, rel)
+                else:
+                    cm = re.match(r"COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?", sub, re.I)
+                    if cm:
+                        sub, sub_off = sub[cm.end():], sub_off + cm.end()
+                    self._column(model, sub, sub_off, stmt, start, rel, comments)
+
+    def models(self):
+        out = []
+        for t, model in self.tables.items():
+            out.append(model)
+        for _, (t, idx) in sorted(self.indexes.items()):
+            model = self.tables.get(t)
+            if model is not None:
+                model.indexes.append(idx)
+        return out
+
+
+def sql_files(dirs, root):
+    out = []
+    for d in dirs:
+        p = os.path.join(root, d)
+        if not os.path.isdir(p):
+            raise CouldNotRun("migrations dir %s does not exist" % d)
+        for dp, dn, fn in os.walk(p):
+            for f in fn:
+                if f.endswith(".sql"):
+                    out.append(os.path.join(dp, f))
+    return sorted(out, key=lambda x: os.path.relpath(x, root).encode())
+
+
+def run_sql(files, root, schema, tables=True):
+    for path in files:
+        rel = os.path.relpath(path, root)
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            stmts, comments = sql_statements(fh.read())
+        for stmt, start in stmts:
+            schema.apply(stmt, start, rel, comments, tables)
+
+
+# ---------------------------------------------------------------- code index
+_READ_M = "findMany|findFirst|findUnique|findFirstOrThrow|findUniqueOrThrow|count|aggregate|groupBy"
+_WRITE_M = "create|createMany|createManyAndReturn|update|updateMany|upsert"
+_CODE_RE = re.compile(
+    r"(?P<acc>\.\s*(?P<acc_name>[A-Za-z_]\w*)\s*\.\s*(?P<acc_m>" + _READ_M + "|" + _WRITE_M + r")\s*\()"
+    r"|(?P<sb>\.from\(\s*['\"`](?P<sb_name>[\w.]+)['\"`]\s*\)\s*\.\s*(?P<sb_m>select|insert|upsert|update)\b)"
+    r"|(?P<ky>\b(?P<ky_m>selectFrom|insertInto|updateTable)\(\s*['\"`](?P<ky_name>[\w.]+)['\"`])"
+    r"|(?P<ins>\b(?i:insert)\s+(?:(?i:or)\s+\w+\s+)?(?i:into)\s+(?P<ins_name>" + _QIDENT + r"))"
+    r"|(?P<upd>\b(?i:update)\s+(?P<upd_name>" + _QIDENT + r")\s+(?i:set)\b)"
+    r"|(?P<rd>\b(?i:from|join)\s+(?P<rd_name>" + _QIDENT + r"))"
+    r"|(?P<inc>\b(?:include|select)\s*:\s*\{)"
+    r"|(?P<nw>\b(?P<nw_name>\w+)\s*:\s*\{\s*(?:create|createMany|connectOrCreate|upsert)\b)"
+)
+_KEY_RE = re.compile(r"\b(\w+)\s*:")
+
+
+def _brace_block(text, at):
+    depth = 0
+    for i in range(at, min(len(text), at + 20000)):
+        c = text[i]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[at:i]
+    return text[at:at + 20000]
+
+
+def code_index(cfg, root, models):
+    reads, writes = {}, {}
+    acc, names, relmap = {}, {}, {}
+    for m in models:
+        acc[m.name[:1].lower() + m.name[1:]] = m.name
+        names[m.name.lower()] = m.name
+        names[m.table.lower()] = m.name
+        for r in m.relations:
+            relmap.setdefault(r.name, set()).add(r.target)
+    tgt_name = {m.name.lower(): m.name for m in models}
+    tgt_name.update({m.table.lower(): m.name for m in models})
+    relmap = {k: {tgt_name.get(t.lower(), t) for t in v} for k, v in relmap.items()}
+
+    def hit(d, name):
+        if name:
+            d[name] = d.get(name, 0) + 1
+
+    exclude = set(cfg["code_exclude"])
+    exts = tuple(cfg["code_ext"])
+    files = 0
+    for d in cfg["code"]:
+        base = os.path.join(root, d)
+        if not os.path.isdir(base):
+            raise CouldNotRun("code dir %s does not exist" % d)
+        for dp, dn, fn in os.walk(base):
+            dn[:] = sorted(x for x in dn if x not in exclude)
+            for f in sorted(fn):
+                if not f.endswith(exts):
+                    continue
+                try:
+                    with open(os.path.join(dp, f), encoding="utf-8", errors="replace") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                files += 1
+                for mt in _CODE_RE.finditer(text):
+                    g = mt.lastgroup
+                    if g == "acc":
+                        n = acc.get(mt.group("acc_name"))
+                        hit(reads if re.fullmatch(_READ_M, mt.group("acc_m")) else writes, n)
+                    elif g == "sb":
+                        n = names.get(norm_ident(mt.group("sb_name")).lower())
+                        hit(reads if mt.group("sb_m") == "select" else writes, n)
+                    elif g == "ky":
+                        n = names.get(norm_ident(mt.group("ky_name")).lower())
+                        hit(reads if mt.group("ky_m") == "selectFrom" else writes, n)
+                    elif g == "ins":
+                        hit(writes, names.get(norm_ident(mt.group("ins_name")).lower()))
+                    elif g == "upd":
+                        hit(writes, names.get(norm_ident(mt.group("upd_name")).lower()))
+                    elif g == "rd":
+                        hit(reads, names.get(norm_ident(mt.group("rd_name")).lower()))
+                    elif g == "inc":
+                        block = _brace_block(text, mt.end() - 1)
+                        for k in _KEY_RE.findall(block):
+                            for t in relmap.get(k, ()):
+                                hit(reads, t)
+                    elif g == "nw":
+                        for t in relmap.get(mt.group("nw_name"), ()):
+                            hit(writes, t)
+    return reads, writes, files
+
+
+# ---------------------------------------------------------------- rules
+class Finding:
+    def __init__(self, rule, key, model, file, line, what, fix=None):
+        self.rule, self.key, self.model = rule, key, model
+        self.file, self.line, self.what = file, line, what
+        self.fix = fix or FIX.get(rule) or META_FIX.get(rule, "")
+
+    def text(self):
+        return "schema-check: %s: %s: %s:%d: %s — fix: %s" % (
+            self.rule, self.model, self.file, self.line, self.what, self.fix)
+
+
+def _kind_of(m, cfg):
+    ws = words(m.name)
+    out = []
+    for k in KINDS:
+        if any(has_pattern(ws, p) for p in cfg["kind_words"].get(k, [])):
+            out.append(k)
+    return out
+
+
+def _is_log_model(m, cfg):
+    return bool(set(_kind_of(m, cfg)) & set(LOG_KINDS)) or word_in(words(m.name), {"log"}) is not None
+
+
+def r_no_reader_or_writer(ctx):
+    out = []
+    for m in ctx.models:
+        r, w = ctx.reads.get(m.name, 0), ctx.writes.get(m.name, 0)
+        if m.view:
+            w = 1
+        if r and w:
+            continue
+        what = "no reader and no writer in code" if not r and not w else (
+            "no reader in code (%d write site(s))" % w if not r else "no writer in code (%d read site(s))" % r)
+        out.append(Finding("no-reader-or-writer", m.name, m.name, m.file, m.line, what))
+    return out
+
+
+def r_prefix_duplicate_index(ctx):
+    out = []
+    for m in ctx.models:
+        idx = [i for i in m.indexes if not i.partial and i.cols]
+        for a_pos, a in enumerate(idx):
+            if a.unique or a.primary:
+                continue
+            for b_pos, b in enumerate(idx):
+                if b is a:
+                    continue
+                if len(b.cols) > len(a.cols) and b.cols[:len(a.cols)] == a.cols:
+                    pass
+                elif b.cols == a.cols and (b.unique or b.primary or b_pos < a_pos):
+                    pass
+                else:
+                    continue
+                kind = "primary key" if b.primary else ("unique" if b.unique else "index")
+                how = "duplicates" if b.cols == a.cols else "is a left prefix of"
+                out.append(Finding("prefix-duplicate-index", "%s(%s)" % (m.name, ",".join(a.cols)), m.name,
+                                   a.file, a.line, "index (%s) %s the %s (%s) on the same table"
+                                   % (", ".join(a.cols), how, kind, ", ".join(b.cols))))
+                break
+    return out
+
+
+def r_flag_only_index(ctx):
+    out = []
+    rx = ctx.flag_re
+    for m in ctx.models:
+        for i in m.indexes:
+            if i.unique or i.primary or i.partial or len(i.cols) != 1:
+                continue
+            col = i.cols[0]
+            f = m.field(col) or m.field_by_column(col)
+            name = f.name if f else col
+            boolean = f is not None and f.type.lower() in ("boolean", "bool")
+            if boolean or rx.search(name):
+                out.append(Finding("flag-only-index", "%s(%s)" % (m.name, name), m.name, i.file, i.line,
+                                   "single-column index on the %s column %s"
+                                   % ("boolean" if boolean else "flag", name)))
+    return out
+
+
+def r_no_retention_entry(ctx):
+    if not ctx.cfg["retention_registry"]:
+        ctx.notes.append("no-retention-entry off: no retention_registry in the config")
+        return []
+    out = []
+    grow = set(w.lower() for w in ctx.cfg["growing_words"])
+    for m in ctx.models:
+        if m.view:
+            continue
+        w = word_in(words(m.name), grow)
+        if not w:
+            continue
+        hit = False
+        for nm in {m.name, m.table}:
+            if re.search(r"(?<![A-Za-z0-9_])" + re.escape(nm) + r"(?![A-Za-z0-9_])", ctx.registry):
+                hit = True
+        if not hit:
+            out.append(Finding("no-retention-entry", m.name, m.name, m.file, m.line,
+                               "growing table (word '%s') with no entry in the retention registry" % w))
+    return out
+
+
+def r_per_feature_shared_kind(ctx):
+    out = []
+    shared = ctx.cfg["shared_tables"]
+    for m in ctx.models:
+        for k in _kind_of(m, ctx.cfg):
+            s = shared.get(k)
+            if not s or s not in ctx.by_name or s == m.name:
+                continue
+            out.append(Finding("per-feature-shared-kind", m.name, m.name, m.file, m.line,
+                               "a per-feature %s table while the shared %s table %s exists" % (k, k, s)))
+            break
+    return out
+
+
+def r_audit_cascade(ctx):
+    out = []
+    for m in ctx.models:
+        if not _is_log_model(m, ctx.cfg):
+            continue
+        for r in m.relations:
+            if r.owning and r.on_delete and r.on_delete.lower() == "cascade":
+                out.append(Finding("audit-cascade", "%s.%s" % (m.name, r.name), m.name, r.file, r.line,
+                                   "log row %s.%s cascade-deletes with its subject %s" % (m.name, r.name, r.target)))
+    return out
+
+
+def r_wide_table_field(ctx):
+    out = []
+    lim = ctx.cfg["limits"]["wide_table_fields"]
+    for m in ctx.models:
+        sc = m.scalars()
+        if len(sc) <= lim:
+            continue
+        for f in sc:
+            if f.is_id or "area:" in f.comment:
+                continue
+            out.append(Finding("wide-table-field", "%s.%s" % (m.name, f.name), m.name, f.file, f.line,
+                               "field %s on a model with %d scalar fields (limit %d) has no area note"
+                               % (f.name, len(sc), lim)))
+    return out
+
+
+def _fk_names(m):
+    s = set()
+    for r in m.relations:
+        s.update(r.fk)
+    return s
+
+
+def r_setting_as_column(ctx):
+    out = []
+    cfg = ctx.cfg
+    conf = set(cfg["config_tables"])
+    st = cfg["settings_table"]
+    for m in ctx.models:
+        if m.name in conf or m.table in conf:
+            fks = _fk_names(m)
+            for f in m.scalars():
+                if f.is_id or f.name in fks:
+                    continue
+                out.append(Finding("setting-as-column", "%s.%s" % (m.name, f.name), m.name, f.file, f.line,
+                                   "column %s on the configuration table %s" % (f.name, m.name)))
+            continue
+        if not st or st not in ctx.by_name or st == m.name:
+            continue
+        ws = words(m.name)
+        named = word_in(ws, {"setting", "config", "configuration", "preference"})
+        kv = m.field("key") is not None and m.field("value") is not None and len(m.scalars()) <= ctx.cfg["limits"]["settings_kv_max_fields"]
+        if named or kv:
+            out.append(Finding("setting-as-column", m.name, m.name, m.file, m.line,
+                               "a separate settings table while the shared settings table %s exists" % st))
+    return out
+
+
+_STEP = {"day", "step", "week", "touch", "stage", "phase", "month", "round", "attempt", "reminder", "wave"}
+_ORD = {"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"}
+
+
+def _step_prefix(name):
+    ws = words(name)
+    for i in range(len(ws) - 1):
+        a, b = ws[i], ws[i + 1]
+        if (a in _STEP and b.isdigit()) or (a in _ORD and not b.isdigit()):
+            if len(ws) > i + 2:
+                head = ws[:i + 2]
+                return head[0] + "".join(x[:1].upper() + x[1:] for x in head[1:])
+            return None
+    return None
+
+
+def r_step_as_columns(ctx):
+    out = []
+    lim = ctx.cfg["limits"]["step_group_min"]
+    for m in ctx.models:
+        if _is_log_model(m, ctx.cfg):
+            continue
+        groups = {}
+        for f in m.scalars():
+            p = _step_prefix(f.name)
+            if p:
+                groups.setdefault(p, []).append(f)
+        for p, fs in sorted(groups.items()):
+            if len(fs) >= lim:
+                out.append(Finding("step-as-columns", "%s.%s*" % (m.name, p), m.name, fs[0].file, fs[0].line,
+                                   "%d fields share the step prefix %s (%s)"
+                                   % (len(fs), p, ", ".join(f.name for f in fs))))
+    return out
+
+
+def r_one_to_one_side_table(ctx):
+    out = []
+    lim = ctx.cfg["limits"]["side_table_own_fields"]
+    for m in ctx.models:
+        if len(m.relations) != 1:
+            continue
+        r = m.relations[0]
+        if not r.owning or not r.fk:
+            continue
+        fk = tuple(r.fk)
+        uniq = any(i.unique and set(i.cols) == set(fk) and len(i.cols) == len(fk) for i in m.indexes)
+        if not uniq and len(fk) == 1:
+            f = m.field(fk[0]) or m.field_by_column(fk[0])
+            uniq = bool(f and (f.unique or f.is_id))
+        if not uniq:
+            continue
+        own = [f for f in m.scalars() if not f.is_id and f.name not in fk
+               and f.name.lower() not in ("createdat", "updatedat", "created_at", "updated_at")]
+        if len(own) < lim:
+            out.append(Finding("one-to-one-side-table", m.name, m.name, m.file, m.line,
+                               "one-to-one side table of %s with %d own field(s) (limit %d)"
+                               % (r.target, len(own), lim)))
+    return out
+
+
+_CLONE = re.compile(r"_ext\d*|Ext\d*|_v\d+|V\d+|_new|New|_\d+|\d+")
+
+
+def r_clone_suffix(ctx):
+    out = []
+    lower = {}
+    for m in ctx.models:
+        lower.setdefault(m.name.lower(), m.name)
+    for m in ctx.models:
+        n = m.name
+        for i in range(1, len(n)):
+            base, suf = n[:i], n[i:]
+            if not _CLONE.fullmatch(suf):
+                continue
+            b = lower.get(base.lower())
+            if b and b != n:
+                out.append(Finding("clone-suffix", m.name, m.name, m.file, m.line,
+                                   "%s is %s plus the suffix %s" % (n, b, suf)))
+                break
+    return out
+
+
+def r_misc_file(ctx):
+    if ctx.cfg["source"] == "sql":
+        ctx.notes.append("misc-file off: sql mode has no schema files")
+        return []
+    out = []
+    misc = set(x.lower() for x in ctx.cfg["misc_file_names"])
+    lim = ctx.cfg["limits"]["area_file_models"]
+    if not ctx.prisma_folder:
+        ctx.notes.append("misc-file: the model-count part is off for a single-file schema (it judges area files of a folder)")
+    for m in ctx.models:
+        stem = os.path.splitext(os.path.basename(m.file))[0].lower()
+        if stem in misc:
+            what = "model %s is in the catch-all schema file %s" % (m.name, m.file)
+        elif ctx.prisma_folder and m.order >= lim:
+            what = "model %s is model %d in the area file %s (limit %d)" % (m.name, m.order + 1, m.file, lim)
+        else:
+            continue
+        out.append(Finding("misc-file", "%s:%s" % (m.file, m.name), m.name, m.file, m.line, what))
+    return out
+
+
+RULES = {
+    "no-reader-or-writer": r_no_reader_or_writer,
+    "prefix-duplicate-index": r_prefix_duplicate_index,
+    "flag-only-index": r_flag_only_index,
+    "no-retention-entry": r_no_retention_entry,
+    "per-feature-shared-kind": r_per_feature_shared_kind,
+    "audit-cascade": r_audit_cascade,
+    "wide-table-field": r_wide_table_field,
+    "setting-as-column": r_setting_as_column,
+    "step-as-columns": r_step_as_columns,
+    "one-to-one-side-table": r_one_to_one_side_table,
+    "clone-suffix": r_clone_suffix,
+    "misc-file": r_misc_file,
+}
+
+
+# ---------------------------------------------------------------- config
+def load_config(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except FileNotFoundError:
+        raise CouldNotRun("no config at %s" % path)
+    except (OSError, ValueError) as e:
+        raise CouldNotRun("bad config %s: %s" % (path, e))
+    if not isinstance(raw, dict):
+        raise CouldNotRun("bad config %s: not a JSON object" % path)
+    cfg = json.loads(json.dumps(DEFAULTS))
+    for k, v in raw.items():
+        if k not in DEFAULTS:
+            raise CouldNotRun("unknown config key '%s' in %s" % (k, path))
+        if k == "limits":
+            if not isinstance(v, dict):
+                raise CouldNotRun("config key 'limits' must be an object")
+            for lk, lv in v.items():
+                if lk not in DEFAULTS["limits"]:
+                    raise CouldNotRun("unknown config key 'limits.%s' in %s" % (lk, path))
+                if not isinstance(lv, int) or isinstance(lv, bool) or lv < 1:
+                    raise CouldNotRun("config key 'limits.%s' must be a positive integer" % lk)
+                cfg["limits"][lk] = lv
+        elif k == "kind_words":
+            if not isinstance(v, dict):
+                raise CouldNotRun("config key 'kind_words' must be an object")
+            for kk, kv in v.items():
+                if kk not in KINDS:
+                    raise CouldNotRun("unknown config key 'kind_words.%s' in %s" % (kk, path))
+                if not isinstance(kv, list) or not all(isinstance(x, str) for x in kv):
+                    raise CouldNotRun("config key 'kind_words.%s' must be a list of strings" % kk)
+                cfg["kind_words"][kk] = kv
+        elif k == "shared_tables":
+            if not isinstance(v, dict):
+                raise CouldNotRun("config key 'shared_tables' must be an object")
+            for kk in v:
+                if kk not in KINDS:
+                    raise CouldNotRun("unknown config key 'shared_tables.%s' in %s" % (kk, path))
+            cfg[k] = v
+        elif isinstance(DEFAULTS[k], list):
+            if isinstance(v, str):
+                v = [v]
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise CouldNotRun("config key '%s' must be a list of strings" % k)
+            cfg[k] = v
+        else:
+            if v is not None and not isinstance(v, str):
+                raise CouldNotRun("config key '%s' must be a string" % k)
+            cfg[k] = v
+    if cfg["source"] not in ("prisma", "sql"):
+        raise CouldNotRun("config key 'source' must be prisma or sql")
+    if cfg["source"] == "prisma" and not cfg["prisma"]:
+        raise CouldNotRun("source is prisma but the config has no 'prisma' path")
+    if cfg["source"] == "sql" and not cfg["migrations"]:
+        raise CouldNotRun("source is sql but the config has no 'migrations' dirs")
+    try:
+        re.compile(cfg["flag_column_regex"])
+    except re.error as e:
+        raise CouldNotRun("config key 'flag_column_regex' does not compile: %s" % e)
+    return cfg
+
+
+# ---------------------------------------------------------------- baseline / allow
+def read_tsv(text):
+    rows = []
+    for n, line in enumerate(text.split("\n"), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        rows.append((n, line.split("\t")))
+    return rows
+
+
+def _git(root, *args):
+    return subprocess.run(["git", "-C", root] + list(args), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, universal_newlines=True)
+
+
+class Ctx:
+    pass
+
+
+def build(root, cfg):
+    ctx = Ctx()
+    ctx.cfg, ctx.notes = cfg, []
+    ctx.prisma_folder = False
+    if cfg["source"] == "prisma":
+        p = os.path.join(root, cfg["prisma"])
+        if os.path.isdir(p):
+            ctx.prisma_folder = True
+            paths = []
+            for dp, dn, fn in os.walk(p):
+                dn[:] = [x for x in dn if x != "migrations"]
+                paths += [os.path.join(dp, f) for f in fn if f.endswith(".prisma")]
+            paths.sort(key=lambda x: os.path.relpath(x, root).encode())
+        elif os.path.isfile(p):
+            paths = [p]
+        else:
+            raise CouldNotRun("prisma path %s does not exist" % cfg["prisma"])
+        models = parse_prisma(paths, root)
+        if cfg["migrations"]:
+            sch = SqlSchema()
+            run_sql(sql_files(cfg["migrations"], root), root, sch, tables=False)
+            by_table = {}
+            for m in models:
+                by_table[m.table.lower()] = m
+                by_table.setdefault(m.name.lower(), m)
+            for _, (t, idx) in sorted(sch.indexes.items()):
+                m = by_table.get(t)
+                if m is None:
+                    continue
+                cols = []
+                for c in idx.cols:
+                    f = m.field_by_column(c)
+                    cols.append(f.name if f else c)
+                idx.cols = tuple(cols)
+                if any(i.cols == idx.cols and i.unique == idx.unique for i in m.indexes):
+                    continue
+                m.indexes.append(idx)
+    else:
+        sch = SqlSchema()
+        run_sql(sql_files(cfg["migrations"], root), root, sch)
+        models = sch.models()
+        for m in models:
+            for r in m.relations:
+                t = sch.tables.get(r.target.lower())
+                if t is not None:
+                    r.target = t.name
+    if not models:
+        raise CouldNotRun("0 models parsed from the schema")
+    ctx.models = models
+    ctx.by_name = {m.name: m for m in models}
+    ctx.flag_re = re.compile(cfg["flag_column_regex"])
+    reg = []
+    for f in cfg["retention_registry"]:
+        p = os.path.join(root, f)
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                reg.append(fh.read())
+        except OSError:
+            raise CouldNotRun("retention_registry file %s is not readable" % f)
+    ctx.registry = "\n".join(reg)
+    ctx.reads, ctx.writes, ctx.code_files = code_index(cfg, root, models)
+    return ctx
+
+
+def main(argv):
+    t0 = time.monotonic()
+    ap = argparse.ArgumentParser(prog="schema-check", description=__doc__.split("\n")[0])
+    ap.add_argument("--root", default=".")
+    ap.add_argument("--config")
+    ap.add_argument("--base")
+    ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument("--only")
+    ap.add_argument("--list-rules", action="store_true")
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:
+        if e.code:
+            print("SCHEMA_CHECK: could-not-run (bad arguments)")
+            return 2
+        return 0
+    if a.list_rules:
+        for r in RULES:
+            print(r)
+        return 0
+    try:
+        return run(a, t0)
+    except CouldNotRun as e:
+        print("SCHEMA_CHECK: could-not-run (%s)" % e)
+        return 2
+
+
+def run(a, t0):
+    root = os.path.abspath(a.root)
+    if not os.path.isdir(root):
+        raise CouldNotRun("root %s is not a directory" % a.root)
+    cfg_path = os.path.abspath(a.config) if a.config else os.path.join(root, ".schema-check", "config.json")
+    cfg = load_config(cfg_path)
+    only = list(RULES)
+    if a.only:
+        only = [x.strip() for x in a.only.split(",") if x.strip()]
+        for x in only:
+            if x not in RULES:
+                raise CouldNotRun("unknown rule '%s' in --only" % x)
+    if a.write_baseline and a.only:
+        raise CouldNotRun("--write-baseline writes every rule; it does not take --only")
+    ctx = build(root, cfg)
+    found = []
+    for rid in RULES:
+        if rid in only:
+            found += RULES[rid](ctx)
+    # one finding per (rule, key): the first by file and line
+    found.sort(key=lambda f: (f.file, f.line, f.rule, f.key))
+    seen, uniq = set(), []
+    for f in found:
+        if (f.rule, f.key) not in seen:
+            seen.add((f.rule, f.key))
+            uniq.append(f)
+    found = uniq
+    sc_dir = os.path.dirname(cfg_path)
+    base_path = os.path.join(sc_dir, "baseline.tsv")
+    allow_path = os.path.join(sc_dir, "allow.tsv")
+    rel_base = os.path.relpath(base_path, root)
+    rel_allow = os.path.relpath(allow_path, root)
+    meta = []
+    allow = set()
+    if os.path.exists(allow_path):
+        with open(allow_path, encoding="utf-8") as fh:
+            for n, cols in read_tsv(fh.read()):
+                if len(cols) != 4 or not all(c.strip() for c in cols):
+                    meta.append(Finding("allow-invalid", "%s:%d" % (rel_allow, n), "-", rel_allow, n,
+                                        "allow row has %d field(s), want 4 non-empty (rule, key, owner, reason)" % len(cols)))
+                elif cols[0] not in RULES:
+                    meta.append(Finding("allow-invalid", "%s:%d" % (rel_allow, n), "-", rel_allow, n,
+                                        "allow row names the unknown rule '%s'" % cols[0]))
+                else:
+                    allow.add((cols[0], cols[1]))
+    if a.write_baseline:
+        rows = sorted({"%s\t%s" % (f.rule, f.key) for f in found if (f.rule, f.key) not in allow},
+                      key=lambda s: s.encode())
+        os.makedirs(sc_dir, exist_ok=True)
+        tmp = base_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("# .schema-check/baseline.tsv: today's schema-check violations, rule<TAB>key.\n"
+                     "# Written by bin/schema-check --write-baseline. It only shrinks: a PR that adds a row fails.\n")
+            for r in rows:
+                fh.write(r + "\n")
+        os.replace(tmp, base_path)
+        for n in meta:
+            print(n.text())
+        print("SCHEMA_CHECK: baseline written (%d row(s) to %s, %.2fs)" % (len(rows), rel_base, time.monotonic() - t0))
+        return 1 if meta else 0
+    baseline, base_lines = set(), {}
+    if os.path.exists(base_path):
+        with open(base_path, encoding="utf-8") as fh:
+            for n, cols in read_tsv(fh.read()):
+                if len(cols) != 2 or cols[0] not in RULES or not cols[1]:
+                    meta.append(Finding("baseline-invalid", "%s:%d" % (rel_base, n), "-", rel_base, n,
+                                        "baseline row is not rule<TAB>key with a known rule id"))
+                else:
+                    baseline.add((cols[0], cols[1]))
+                    base_lines.setdefault((cols[0], cols[1]), n)
+    if a.base:
+        meta += ratchet(root, a.base, cfg_path, rel_base, base_lines, ctx)
+    live = {(f.rule, f.key) for f in found}
+    for rk in sorted(baseline - live, key=lambda x: (x[0] + "\t" + x[1]).encode()):
+        if rk[0] in only:
+            ctx.notes.append("fixed, remove from baseline: %s %s" % rk)
+    shown = [f for f in found if (f.rule, f.key) not in baseline and (f.rule, f.key) not in allow]
+    shown = meta + shown
+    shown.sort(key=lambda f: (f.file, f.line, f.rule, f.key))
+    for n in ctx.notes:
+        print("schema-check: note: %s" % n)
+    for f in shown:
+        print(f.text())
+    nidx = sum(len(m.indexes) for m in ctx.models)
+    secs = time.monotonic() - t0
+    stats = "%d models, %d indexes, %d code files, %.2fs" % (len(ctx.models), nidx, ctx.code_files, secs)
+    if not shown:
+        print("SCHEMA_CHECK: clean (%s)" % stats)
+        return 0
+    counts = {}
+    for f in shown:
+        counts[f.rule] = counts.get(f.rule, 0) + 1
+    print("SCHEMA_CHECK: red %d finding(s) — %s (%s)" % (
+        len(shown), " ".join("%s(x%d)" % (k, counts[k]) for k in sorted(counts)), stats))
+    return 1
+
+
+def ratchet(root, ref, cfg_path, rel_base, base_lines, ctx):
+    if _git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}").returncode != 0:
+        raise CouldNotRun("--base %s is not a commit in %s" % (ref, root))
+    top = _git(root, "rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        raise CouldNotRun("--base needs a git checkout at %s" % root)
+    top = os.path.realpath(top.stdout.strip())
+    rel_cfg_git = os.path.relpath(os.path.realpath(cfg_path), top)
+    rel_base_git = os.path.relpath(os.path.realpath(os.path.join(os.path.dirname(cfg_path), "baseline.tsv")), top)
+    if _git(root, "cat-file", "-e", "%s:%s" % (ref, rel_cfg_git)).returncode != 0:
+        ctx.notes.append("ratchet off: %s has no %s (first adoption)" % (ref, rel_cfg_git))
+        return []
+    old = set()
+    if _git(root, "cat-file", "-e", "%s:%s" % (ref, rel_base_git)).returncode == 0:
+        r = _git(root, "show", "%s:%s" % (ref, rel_base_git))
+        if r.returncode != 0:
+            raise CouldNotRun("git show %s:%s failed: %s" % (ref, rel_base_git, r.stderr.strip()))
+        for _, cols in read_tsv(r.stdout):
+            if len(cols) == 2:
+                old.add((cols[0], cols[1]))
+    out = []
+    for rk, n in sorted(base_lines.items(), key=lambda x: x[1]):
+        if rk not in old:
+            out.append(Finding("baseline-grew", "%s\t%s" % rk, "-", rel_base, n,
+                               "baseline row '%s %s' is not in the baseline at %s" % (rk[0], rk[1], ref)))
+    return out
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

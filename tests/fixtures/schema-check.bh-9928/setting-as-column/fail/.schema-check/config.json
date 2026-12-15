@@ -1,0 +1,11 @@
+{
+  "source": "prisma",
+  "prisma": "prisma/schema.prisma",
+  "code": [
+    "src"
+  ],
+  "config_tables": [
+    "AppConfig"
+  ],
+  "settings_table": "Setting"
+}

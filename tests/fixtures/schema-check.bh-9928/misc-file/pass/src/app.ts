@@ -1,0 +1,57 @@
+// fixture code (BH-9928): every model is written and read once.
+import { prisma } from "./db";
+
+export async function touchAll() {
+  await prisma.miscThing.create({ data: {} });
+  await prisma.miscThing.findMany();
+  await prisma.bill01.create({ data: {} });
+  await prisma.bill01.findMany();
+  await prisma.bill02.create({ data: {} });
+  await prisma.bill02.findMany();
+  await prisma.bill03.create({ data: {} });
+  await prisma.bill03.findMany();
+  await prisma.bill04.create({ data: {} });
+  await prisma.bill04.findMany();
+  await prisma.bill05.create({ data: {} });
+  await prisma.bill05.findMany();
+  await prisma.bill06.create({ data: {} });
+  await prisma.bill06.findMany();
+  await prisma.bill07.create({ data: {} });
+  await prisma.bill07.findMany();
+  await prisma.bill08.create({ data: {} });
+  await prisma.bill08.findMany();
+  await prisma.bill09.create({ data: {} });
+  await prisma.bill09.findMany();
+  await prisma.bill10.create({ data: {} });
+  await prisma.bill10.findMany();
+  await prisma.bill11.create({ data: {} });
+  await prisma.bill11.findMany();
+  await prisma.bill12.create({ data: {} });
+  await prisma.bill12.findMany();
+  await prisma.bill13.create({ data: {} });
+  await prisma.bill13.findMany();
+  await prisma.bill14.create({ data: {} });
+  await prisma.bill14.findMany();
+  await prisma.bill15.create({ data: {} });
+  await prisma.bill15.findMany();
+  await prisma.bill16.create({ data: {} });
+  await prisma.bill16.findMany();
+  await prisma.bill17.create({ data: {} });
+  await prisma.bill17.findMany();
+  await prisma.bill18.create({ data: {} });
+  await prisma.bill18.findMany();
+  await prisma.bill19.create({ data: {} });
+  await prisma.bill19.findMany();
+  await prisma.bill20.create({ data: {} });
+  await prisma.bill20.findMany();
+  await prisma.bill21.create({ data: {} });
+  await prisma.bill21.findMany();
+  await prisma.bill22.create({ data: {} });
+  await prisma.bill22.findMany();
+  await prisma.bill23.create({ data: {} });
+  await prisma.bill23.findMany();
+  await prisma.bill24.create({ data: {} });
+  await prisma.bill24.findMany();
+  await prisma.bill25.create({ data: {} });
+  await prisma.bill25.findMany();
+}

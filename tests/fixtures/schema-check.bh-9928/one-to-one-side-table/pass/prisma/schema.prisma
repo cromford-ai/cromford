@@ -1,0 +1,33 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id      Int          @id @default(autoincrement())
+  name    String
+  extras  UserExtra[]
+  profile UserProfile?
+}
+
+model UserExtra {
+  id     Int    @id @default(autoincrement())
+  userId Int
+  user   User   @relation(fields: [userId], references: [id])
+  color  String
+}
+
+model UserProfile {
+  id       Int    @id @default(autoincrement())
+  userId   Int    @unique
+  user     User   @relation(fields: [userId], references: [id])
+  bio      String
+  avatar   String
+  timezone String
+  locale   String
+  pronouns String
+}

@@ -1,0 +1,10 @@
+{
+  "source": "prisma",
+  "prisma": "prisma/schema.prisma",
+  "code": [
+    "src"
+  ],
+  "shared_tables": {
+    "audit": "AuditLog"
+  }
+}

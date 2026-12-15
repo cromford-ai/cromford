@@ -197,8 +197,10 @@ gitc() { git -C "$R" -c user.email=t@example.com -c user.name=t "$@"; }
 gitc init -q; gitc add -A; gitc commit -qm base
 BASE=$(git -C "$R" rev-parse HEAD)
 
-# map <label> [env...] — the real map, stderr kept.
-map() { local l="$1"; shift; env "$@" "$TI" --root "$R" map > "$T/$l.map" 2> "$T/$l.err"; echo $? > "$T/$l.rc"; }
+# map <label> [env...] — the real map, stderr kept. TI_DIR_SCOPE=0 (BH-11743):
+# this suite pins the file-wide BOUND rule, the rollback path; the default
+# scope rule is pinned by tests/test-impact-dir-scope.bh-11743-test.sh.
+map() { local l="$1"; shift; env TI_DIR_SCOPE=0 "$@" "$TI" --root "$R" map > "$T/$l.map" 2> "$T/$l.err"; echo $? > "$T/$l.rc"; }
 row()   { grep -qxF "tests/$2-test.sh	$3" "$T/$1.map"; }
 yes_row() { row "$1" "$2" "$3" && ok || bad "$4: tests/$2-test.sh must have the row '$3' ($(grep "^tests/$2-test.sh" "$T/$1.map" | cut -f2 | tr '\n' ' '))"; }
 no_row()  { row "$1" "$2" "$3" && bad "$4: tests/$2-test.sh must NOT have the row '$3' ($(grep "^tests/$2-test.sh" "$T/$1.map" | cut -f2 | tr '\n' ' '))" || ok; }

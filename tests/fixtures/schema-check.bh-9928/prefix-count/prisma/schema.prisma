@@ -1,0 +1,69 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model A {
+  id Int @id @default(autoincrement())
+  a  Int
+  b  Int
+  c  Int
+
+  @@index([a])
+  @@index([a, b])
+  @@index([a, b, c])
+}
+
+model B {
+  id Int @id @default(autoincrement())
+  x  Int
+  y  Int
+
+  @@index([x])
+  @@unique([x, y])
+}
+
+model C {
+  id Int @id @default(autoincrement())
+  p  Int
+  q  Int
+
+  @@index([p, q], map: "C_pq_one")
+  @@index([p, q], map: "C_pq_two")
+}
+
+model D {
+  id Int @id @default(autoincrement())
+
+  @@index([id])
+}
+
+model E {
+  id Int @id @default(autoincrement())
+  m  Int
+  n  Int
+
+  @@index([m])
+  @@index([m, n])
+}
+
+model F {
+  id Int @id @default(autoincrement())
+  s  Int
+  t  Int
+
+  @@index([s, t])
+}
+
+model G {
+  id Int @id @default(autoincrement())
+  u  Int
+  v  Int
+
+  @@unique([u])
+  @@index([u, v])
+}

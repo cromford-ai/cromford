@@ -1,0 +1,91 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Wide {
+  id Int @id @default(autoincrement())
+  /// area: core
+  f01 String
+  /// area: core
+  f02 String
+  /// area: core
+  f03 String
+  /// area: core
+  f04 String
+  /// area: core
+  f05 String
+  /// area: core
+  f06 String
+  /// area: core
+  f07 String
+  /// area: core
+  f08 String
+  /// area: core
+  f09 String
+  /// area: core
+  f10 String
+  /// area: core
+  f11 String
+  /// area: core
+  f12 String
+  /// area: core
+  f13 String
+  /// area: core
+  f14 String
+  /// area: core
+  f15 String
+  /// area: core
+  f16 String
+  /// area: core
+  f17 String
+  /// area: core
+  f18 String
+  /// area: core
+  f19 String
+  /// area: core
+  f20 String
+  /// area: core
+  f21 String
+  /// area: core
+  f22 String
+  /// area: core
+  f23 String
+  /// area: core
+  f24 String
+  /// area: core
+  f25 String
+  /// area: core
+  f26 String
+  /// area: core
+  f27 String
+  /// area: core
+  f28 String
+  /// area: core
+  f29 String
+  /// area: core
+  f30 String
+  /// area: core
+  f31 String
+  /// area: core
+  f32 String
+  /// area: core
+  f33 String
+  /// area: core
+  f34 String
+  /// area: core
+  f35 String
+  /// area: core
+  f36 String
+  /// area: core
+  f37 String
+  /// area: core
+  f38 String
+  /// area: core
+  f39 String
+  extraField String
+}

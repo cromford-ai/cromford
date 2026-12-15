@@ -1,0 +1,25 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AppConfig {
+  id       Int    @id @default(autoincrement())
+  theme    String
+  maxSeats Int
+}
+
+model Setting {
+  id    Int    @id @default(autoincrement())
+  key   String @unique
+  value String
+}
+
+model FeatureSettings {
+  id       Int     @id @default(autoincrement())
+  featureX Boolean
+}

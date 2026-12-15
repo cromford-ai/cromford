@@ -1,0 +1,18 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Lead {
+  id              Int       @id @default(autoincrement())
+  day30Sent       Boolean
+  day30Opened     Boolean
+  day30At         DateTime?
+  secondTouchSent Boolean
+  secondTouchAt   DateTime?
+  secondTouchBy   String?
+}

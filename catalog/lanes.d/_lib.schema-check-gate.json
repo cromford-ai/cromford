@@ -1,0 +1,31 @@
+{
+  "libs": [
+    {
+      "id": "schema-check-gate",
+      "file": "bin/lib/schema-check-gate.sh",
+      "note": "BH-9928: knobs of the schema-check gate in a project build (bin/lib/schema-check-gate.sh, called from rb_execute_gates in bin/lib/rb/execute.sh). Applied there through lib_env_apply schema-check-gate, fail-open. Doc: docs/SCHEMA-CHECK.md.",
+      "knobs": [
+        {
+          "env": "SCHEMA_CHECK_TIMEOUT_S",
+          "type": "int",
+          "default": 120,
+          "min": 10,
+          "max": 900,
+          "zero_means": null,
+          "required": false,
+          "note": "Seconds bin/schema-check may run on a project checkout before the gate stops it and says could not run (rc=124). 120 is 6x the 20 s the ticket sets for the largest schema. Read as ${SCHEMA_CHECK_TIMEOUT_S:-120}; settings row lib.schema-check-gate.schema_check_timeout_s."
+        },
+        {
+          "env": "SCHEMA_CHECK_NOTE_MAX_LINES",
+          "type": "int",
+          "default": 40,
+          "min": 1,
+          "max": 1000,
+          "zero_means": null,
+          "required": false,
+          "note": "Finding lines of a red schema check shown to the reviewer in the gate note. Lines past the cap are counted in one `N more` line; all are in $BUILD/schema-check.txt. Read as ${SCHEMA_CHECK_NOTE_MAX_LINES:-40}; settings row lib.schema-check-gate.schema_check_note_max_lines."
+        }
+      ]
+    }
+  ]
+}

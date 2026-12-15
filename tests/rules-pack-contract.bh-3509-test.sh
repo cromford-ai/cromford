@@ -53,8 +53,9 @@ run() {
 # TEST-CHANGE (BH-9946): and curl-bearer-argv (an added line in bin/ puts no bearer token on argv).
 # TEST-CHANGE (BH-11027): and render-hand-edit (a render changed with none of its fragments).
 # TEST-CHANGE (BH-10657): and estate-limits (a delta builtin over catalog/estate-limits.json).
+# TEST-CHANGE (BH-9928): and schema-check (bin/schema-check's fixture suite).
 # The list still pins every id exactly.
-WANT="agent-call-no-tools agent-push alert-writers changelog-headers checks-tree curl-bearer-argv date-bomb determinism discipline-dupes estate-limits fast-lints-data fixture-hygiene grep-q index-on-create-table jobs-client-modules lanes-knob-delta lib-root marker-reason model-id-delta model-literal name-guard plan-diff-bind project-loop render-hand-edit route-fragments schema-fragment schema-fragment-name scratch-closure split-host-growth switch test-sources tier-wording"
+WANT="agent-call-no-tools agent-push alert-writers changelog-headers checks-tree curl-bearer-argv date-bomb determinism discipline-dupes estate-limits fast-lints-data fixture-hygiene grep-q index-on-create-table jobs-client-modules lanes-knob-delta lib-root marker-reason model-id-delta model-literal name-guard plan-diff-bind project-loop render-hand-edit route-fragments schema-check schema-fragment schema-fragment-name scratch-closure split-host-growth switch test-sources tier-wording"
 run bash "$RP" --list
 LIST_IDS=$(printf '%s\n' "$OUT" | awk 'NF {print $1}' | sort | tr '\n' ' ' | sed 's/ $//')
 CAT_IDS=$( [ -r "$CAT" ] && grep -v '^#' "$CAT" | awk -F'\t' 'NF {print $1}' | sort | tr '\n' ' ' | sed 's/ $//')
@@ -74,7 +75,8 @@ if [ -r "$CAT" ]; then
   # TEST-CHANGE (BH-9946): curl-bearer-argv, 29 -> 30.
   # TEST-CHANGE (BH-10657): estate-limits, 30 -> 31.
   # TEST-CHANGE (BH-11027): render-hand-edit, 31 -> 32.
-  [ "$rows" -eq 32 ] && ok || bad "R0b catalog has $rows rows (want 32)"
+  # TEST-CHANGE (BH-9928): schema-check, 32 -> 33.
+  [ "$rows" -eq 33 ] && ok || bad "R0b catalog has $rows rows (want 33)"
   badnf=$(grep -v '^#' "$CAT" | grep . | awk -F'\t' 'NF!=6 {print $1}')
   [ -z "$badnf" ] && ok || bad "R0b rows without exactly 6 TAB fields: $badnf"
   badval=$(grep -v '^#' "$CAT" | grep . | awk -F'\t' '

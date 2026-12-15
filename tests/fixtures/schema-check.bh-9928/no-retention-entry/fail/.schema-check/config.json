@@ -1,0 +1,10 @@
+{
+  "source": "prisma",
+  "prisma": "prisma/schema.prisma",
+  "code": [
+    "src"
+  ],
+  "retention_registry": [
+    "docs/retention.md"
+  ]
+}

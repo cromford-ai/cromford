@@ -1,0 +1,99 @@
+model Bill01 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill02 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill03 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill04 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill05 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill06 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill07 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill08 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill09 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill10 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill11 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill12 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill13 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill14 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill15 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill16 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill17 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill18 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill19 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill20 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill21 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill22 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill23 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill24 {
+  id Int @id @default(autoincrement())
+}
+
+model Bill25 {
+  id Int @id @default(autoincrement())
+}

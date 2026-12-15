@@ -1,0 +1,135 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Wide {
+  id Int @id @default(autoincrement())
+  /// area: core
+  f01 String
+  /// area: core
+  f02 String
+  /// area: core
+  f03 String
+  /// area: core
+  f04 String
+  /// area: core
+  f05 String
+  /// area: core
+  f06 String
+  /// area: core
+  f07 String
+  /// area: core
+  f08 String
+  /// area: core
+  f09 String
+  /// area: core
+  f10 String
+  /// area: core
+  f11 String
+  /// area: core
+  f12 String
+  /// area: core
+  f13 String
+  /// area: core
+  f14 String
+  /// area: core
+  f15 String
+  /// area: core
+  f16 String
+  /// area: core
+  f17 String
+  /// area: core
+  f18 String
+  /// area: core
+  f19 String
+  /// area: core
+  f20 String
+  /// area: core
+  f21 String
+  /// area: core
+  f22 String
+  /// area: core
+  f23 String
+  /// area: core
+  f24 String
+  /// area: core
+  f25 String
+  /// area: core
+  f26 String
+  /// area: core
+  f27 String
+  /// area: core
+  f28 String
+  /// area: core
+  f29 String
+  /// area: core
+  f30 String
+  /// area: core
+  f31 String
+  /// area: core
+  f32 String
+  /// area: core
+  f33 String
+  /// area: core
+  f34 String
+  /// area: core
+  f35 String
+  /// area: core
+  f36 String
+  /// area: core
+  f37 String
+  /// area: core
+  f38 String
+  /// area: core
+  f39 String
+  /// area: billing
+  extraField String
+}
+
+model Narrow {
+  id Int @id @default(autoincrement())
+  g01 String
+  g02 String
+  g03 String
+  g04 String
+  g05 String
+  g06 String
+  g07 String
+  g08 String
+  g09 String
+  g10 String
+  g11 String
+  g12 String
+  g13 String
+  g14 String
+  g15 String
+  g16 String
+  g17 String
+  g18 String
+  g19 String
+  g20 String
+  g21 String
+  g22 String
+  g23 String
+  g24 String
+  g25 String
+  g26 String
+  g27 String
+  g28 String
+  g29 String
+  g30 String
+  g31 String
+  g32 String
+  g33 String
+  g34 String
+  g35 String
+  g36 String
+  g37 String
+  g38 String
+  g39 String
+}

@@ -1,0 +1,10 @@
+{
+  "source": "prisma",
+  "prisma": "prisma/schema.prisma",
+  "migrations": [
+    "prisma/migrations"
+  ],
+  "code": [
+    "src"
+  ]
+}
