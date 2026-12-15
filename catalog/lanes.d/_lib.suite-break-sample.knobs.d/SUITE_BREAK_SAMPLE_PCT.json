@@ -1,0 +1,13 @@
+{
+  "env": "SUITE_BREAK_SAMPLE_PCT",
+  "read_in": "bin/suite-break-sample.sh",
+  "type": "int",
+  "default": 5,
+  "min": 1,
+  "max": 100,
+  "unit": "percent",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11172. The share of tests/*.sh (the population N) that bin/suite-break-sample.sh samples: ceil(N * pct / 100) suites with a subject. Settings row lib.suite-break-sample[.<project>].suite_break_sample_pct; code fallback SUITE_BREAK_SAMPLE_PCT_DEFAULT=5 (the 5% of #10689). Outside 1..100 the run is rc 2, never clamped."
+}

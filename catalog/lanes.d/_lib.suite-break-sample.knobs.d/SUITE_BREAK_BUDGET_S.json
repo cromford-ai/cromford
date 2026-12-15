@@ -1,0 +1,13 @@
+{
+  "env": "SUITE_BREAK_BUDGET_S",
+  "read_in": "bin/suite-break-sample.sh",
+  "type": "int",
+  "default": 540,
+  "min": 10,
+  "max": 7200,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11172. The wall time of one bin/suite-break-sample.sh run call: past it no new suite starts and the call prints 'incomplete: <k> of <n> not run'; the next call with the same --out resumes. 540 fits one 10-minute foreground tool call (BH-9288). Settings row lib.suite-break-sample[.<project>].suite_break_budget_s; code fallback SUITE_BREAK_BUDGET_S_DEFAULT=540. Outside 10..7200 the run is rc 2, never clamped."
+}

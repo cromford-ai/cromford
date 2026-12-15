@@ -1,0 +1,13 @@
+{
+  "env": "SUITE_BREAK_TABLE_MAX_BYTES",
+  "read_in": "bin/suite-break-sample.sh",
+  "type": "int",
+  "default": 60000,
+  "min": 1000,
+  "max": 400000,
+  "unit": "bytes",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11172. The largest table bin/suite-break-sample.sh table prints; over it the verb prints nothing and exits 4, never a cut table. Settings row lib.suite-break-sample[.<project>].suite_break_table_max_bytes; code fallback SUITE_BREAK_TABLE_MAX_BYTES_DEFAULT=60000. Outside 1000..400000 the run is rc 2, never clamped."
+}

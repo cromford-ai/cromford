@@ -1,0 +1,10 @@
+{
+  "libs": [
+    {
+      "id": "suite-break-sample",
+      "file": "bin/suite-break-sample.sh",
+      "note": "BH-11172 (BH-10689 slice C2). The break-it sample: bin/suite-break-sample.sh picks a seeded SUITE_BREAK_SAMPLE_PCT percent of tests/*.sh minus the suites the C1 pin inventory (bin/source-pin-inventory.sh scan) lists, breaks the bin/ file each suite runs in a snapshot of HEAD, runs the suite as nobody, and records whether it fails (pick, run, table). With --project it applies the settings rows lib.suite-break-sample[.<project>].* through lib_env_apply. The knobs are one file each in _lib.suite-break-sample.knobs.d/.",
+      "knobs": []
+    }
+  ]
+}

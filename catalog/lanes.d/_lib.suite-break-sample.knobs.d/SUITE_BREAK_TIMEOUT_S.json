@@ -1,0 +1,13 @@
+{
+  "env": "SUITE_BREAK_TIMEOUT_S",
+  "read_in": "bin/suite-break-sample.sh",
+  "type": "int",
+  "default": 120,
+  "min": 1,
+  "max": 1800,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "settable": true,
+  "note": "BH-11172. The timeout of one suite run (broken or baseline) in bin/suite-break-sample.sh run; rc 124 is recorded as timeout, never as a pass. Settings row lib.suite-break-sample[.<project>].suite_break_timeout_s; code fallback SUITE_BREAK_TIMEOUT_S_DEFAULT=120. Outside 1..1800 the run is rc 2, never clamped."
+}
