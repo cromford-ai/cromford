@@ -1,0 +1,9 @@
+{
+  "project": "project-6-os",
+  "order": 2,
+  "after": "project-3",
+  "acceptance": [
+    "`clone-suffix` reports `report_choice_ext` and `report_choice_ext2`, and no other `report_choice_*` table. Both rows are in the baseline."
+  ],
+  "note": "The migrations are SQL files in `prisma/sql`. A config of `{\"source\": \"sql\", \"migrations\": [\"prisma/sql\"], \"code\": [\"src\"]}` read this repo on 2026-12-14."
+}

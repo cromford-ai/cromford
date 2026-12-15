@@ -586,7 +586,7 @@ ts_precheck() {
   # A ticket that left the open set takes its cache with it (the thread, its
   # entry stamp, its last read attempt and any launch marker), so the directory
   # is bounded by the board.
-  for f in "$d"/*.raw "$d"/*.entry "$d"/*.tried "$d"/*.enqueued; do
+  for f in "$d"/*.raw "$d"/*.entry "$d"/*.tried "$d"/*.enqueued "$d"/*.turn; do
     [ -e "$f" ] || continue
     key=$(basename "$f"); key="${key%.*}"
     awk -F'\t' -v k="$key" '$1==k && $4=="1" {f=1} END {exit !f}' "$d/entries.tsv" || rm -f "$f"
@@ -742,11 +742,47 @@ ts_precheck() {
     ts_waste_account unrestricted
     _ts_log "triage-state shadow: $n_open open, $n_llm to the model${TS_LLM:+:$TS_LLM}, $n_skip unchanged, $(printf '%s' "$TS_ENQ" | grep -c .) would enqueue$( [ -n "$TS_ENQ" ] && printf ': %s' "$(printf '%s' "$TS_ENQ" | cut -f2 | tr '\n' ' ' | sed 's/ $//')")$rest — shadow: the tick runs as before [gate=${GATE_REASON:-?} reads=$nf cap=$n_cap budget=$n_bud$(ts_waste_bracket)]"
   else
-    TS_SUMMARY="$n_open open, $n_llm to the model${TS_LLM:+:$TS_LLM}, $n_skip unchanged$rest [reads=$nf cap=$n_cap budget=$n_bud]"
+    _TS_SUM_OPEN=$n_open; _TS_SUM_SKIP=$n_skip; _TS_SUM_REST=$rest; _TS_SUM_BR="reads=$nf cap=$n_cap budget=$n_bud"
+    _ts_summary_set "$n_open" "$n_llm" "$n_skip" 0 "$rest" "$_TS_SUM_BR"
   fi
   # Decisions made without the rows are all `llm` — true, and useless: the tick
   # runs exactly as it did, with nothing to enforce.
   [ "$rows_ok" = 1 ] && TS_READY=1
+  return 0
+}
+
+# _ts_summary_set <open> <llm-n> <skip-n> <settled-n> <rest> <bracket> — the
+# one builder of TS_SUMMARY (the enforce line's text). <llm-n> counts only the
+# keys a shard can be bought for; keys settled with no model call
+# (tsv_settle_pass, BH-11776) are `settled-no-call=N`, printed only when N > 0.
+_ts_summary_set() {
+  local st=""
+  [ "${4:-0}" -gt 0 ] 2>/dev/null && st=", settled-no-call=$4"
+  TS_SUMMARY="$1 open, $2 to the model${TS_LLM:+:$TS_LLM}, $3 unchanged$st$5 [$6]"
+}
+
+# _ts_settled_apply "<keys>" — BH-11776: the keys tsv_settle_pass stamped
+# leave this tick's model set. Their decisions.tsv rows `llm ...` become
+# `skip settled-no-call`; TS_LLM / TS_LLM_KEYS are rebuilt from the rows still
+# `llm`; the keys join TS_SKIPSET; TS_SUMMARY counts them apart. A rewrite that
+# fails leaves every variable and the file as they were.
+_ts_settled_apply() {
+  local ks="${1:-}" f tmp n_llm n_set
+  [ -n "${ks// /}" ] || return 0
+  f="$(_ts_dir)/decisions.tsv"
+  [ -r "$f" ] || return 0
+  tmp=$(mktemp "$f.XXXXXX" 2>/dev/null) || return 0
+  if ! awk -F'\t' -v OFS='\t' -v ks="$ks" 'BEGIN { n = split(ks, a, " "); for (i = 1; i <= n; i++) m[a[i]] = 1 }
+       ($1 in m) && $3 == "llm" { $3 = "skip"; $4 = "settled-no-call" } { print }' "$f" > "$tmp" 2>/dev/null; then
+    rm -f "$tmp"; return 0
+  fi
+  mv -f "$tmp" "$f" || { rm -f "$tmp"; return 0; }
+  TS_LLM=$(awk -F'\t' '$3 == "llm" { printf " %s", $2 }' "$f")
+  TS_LLM_KEYS=$(awk -F'\t' '$3 == "llm" { printf " %s", $1 }' "$f")
+  n_llm=$(awk -F'\t' '$3 == "llm"' "$f" | grep -c .)
+  n_set=$(awk -F'\t' '$3 == "skip" && $4 == "settled-no-call"' "$f" | grep -c .)
+  TS_SKIPSET="${TS_SKIPSET:- }$(awk -F'\t' '$3 == "skip" && $4 == "settled-no-call" { printf "%s ", $1 }' "$f")"
+  [ -n "${_TS_SUM_OPEN:-}" ] && _ts_summary_set "$_TS_SUM_OPEN" "$n_llm" "${_TS_SUM_SKIP:-0}" "$n_set" "${_TS_SUM_REST:-}" "${_TS_SUM_BR:-}"
   return 0
 }
 
@@ -997,6 +1033,14 @@ ts_tick() {
     tsv_pass "$(_ts_h)" "${PROJECT:-}" || true
     # BH-10236: a READY in-app ticket of the model set is launched on this pass, with no model call.
     if declare -F tsv_ready_pass >/dev/null; then tsv_ready_pass "$(_ts_h)" "${PROJECT:-}" || true; TS_SKIPSET="${TS_SKIPSET:- }${TSV_READY_KEYS:-}"; fi
+    # BH-11776: a key declined for status=review|in_progress is settled (no model call) and leaves
+    # the model set; a client answer on a waitingOn=client ticket gets one TURN scope line.
+    if declare -F tsv_settle_pass >/dev/null; then
+      TSV_SETTLED_KEYS=""; TSV_TURN_LINES=""
+      tsv_settle_pass "$(_ts_h)" "${PROJECT:-}" || true
+      [ -n "${TSV_SETTLED_KEYS:-}" ] && _ts_settled_apply "$TSV_SETTLED_KEYS"
+      [ -n "${TSV_TURN_LINES:-}" ] && TICK_SCOPE="${TICK_SCOPE:+$TICK_SCOPE$'\n'}$TSV_TURN_LINES"
+    fi
     _ts_ord=$(printf '%s\n' "${TICK_SCOPE:-}" | tsv_order_scope "$(_ts_h)" "${PROJECT:-}") \
       && [ -n "${TICK_SCOPE:-}" ] && [ -n "$_ts_ord" ] && TICK_SCOPE=$_ts_ord
   fi

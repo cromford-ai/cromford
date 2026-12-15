@@ -39,6 +39,12 @@
 #     old ones every pass. Off, no ledger or any error: the input unchanged.
 #   tsv_ran_all <harness> <project>
 #     Mark every listed key run (a full-scope tick's single session).
+#   tsv_settle_pass <harness> <project>
+#     ts_tick, enforce only, after tsv_pass (BH-11776). A key the in-app
+#     attempt declined for status=review|in_progress is settled (its current
+#     input hash stamped, no model call) or, when the client answered on a
+#     waitingOn=client ticket, offered once as a TURN scope line with a warn
+#     alert. Sets TSV_SETTLED_KEYS / TSV_SETTLED_N / TSV_TURN_LINES.
 #
 # FAIL-OPEN: every function returns 0, and a ledger it cannot read or lock
 # leaves the tick exactly as it was before this lib.
@@ -49,6 +55,7 @@
 #   TRIAGE_STARVE_FASTPATH_MAX (10)    TRIAGE_STARVE_FASTPATH_TIMEOUT_S (300)
 #   TRIAGE_STARVE_LOCK_WAIT_S (5)      TRIAGE_STARVE_INAPP_LAUNCH (1, 0 = off)
 #   TRIAGE_READY_NOW (1, 0 = off)      TRIAGE_READY_NOW_MAX (3): tsv_ready_pass
+#   TRIAGE_STARVE_INAPP_SETTLE (1, 0 = off): tsv_settle_pass
 # shellcheck shell=bash
 if [ -n "${TRIAGE_STARVE_LIB:-}" ]; then return 0 2>/dev/null; fi
 TRIAGE_STARVE_LIB=1
@@ -88,6 +95,9 @@ _tsv_knobs() {
   # triage_ready_now_max (fallback 3): tsv_ready_pass, BH-10236.
   _TSV_READY=$(_tsv_int "${TRIAGE_READY_NOW:-1}" 1 0 1)
   _TSV_READY_MAX=$(_tsv_int "${TRIAGE_READY_NOW_MAX:-3}" 3 1 50)
+  # lib.triage-starve[.<p>].triage_starve_inapp_settle (fallback 1, 0 = off):
+  # tsv_settle_pass, BH-11776.
+  _TSV_SETTLE=$(_tsv_int "${TRIAGE_STARVE_INAPP_SETTLE:-1}" 1 0 1)
   return 0
 }
 
@@ -447,5 +457,140 @@ tsv_ran_all() {
   [ -s "$d/starve.tsv" ] || return 0
   _tsv_knobs "$p"
   _tsv_locked "$d" _tsv_set "$d" '{ $5 = now }' -v now="$(_tsv_now)" || true
+  return 0
+}
+
+# tsv_settle_pass <harness> <project> — BH-11776: a key the in-app attempt
+# declined for status=review or status=in_progress stays in the model set on
+# every pass, and nothing acts (project-1, 2026-12-14: TK-389 listed 634
+# passes; `17 to the model`, 0 shards). ts_tick calls this after tsv_pass,
+# enforce only.
+#   THE CANDIDATES (_tsv_settle_cands): decisions.tsv rows `llm changed` or
+#   `llm recheck-due` with a hash, whose starve.tsv outcome (column 7) is
+#   `declined: status=<s>`, <s> review or in_progress (any case), whose
+#   board snapshot status is still <s>, and whose thread is cached
+#   (<key>.raw).
+#   THE RULE (bin/triage-state.py settle-check): TURN when waitingOn=client
+#   and the newest comment is client side; KEEP when a client-side comment is
+#   newest or newer than the verdict, or a read fails; else SETTLE.
+#   SETTLE: one triage_state_put per 200 rows stamps the current hash
+#   (verdict_hash, input_hash, triaged_at, next_recheck_at, last_decision
+#   `skip settled-no-call:status=<s>`). Only a PUT with rc 0 settles its keys:
+#   TSV_SETTLED_KEYS (each followed by a space), TSV_SETTLED_N. ts_tick then
+#   moves them out of the model set (_ts_settled_apply). The next precheck
+#   reads the row like any verdict; a new comment or a status move changes
+#   the hash and lists the key again.
+#   TURN: <key>.turn holds the hash a TURN was offered for, written BEFORE
+#   the line; the same hash is never offered twice. A new one adds
+#   `board starve: TURN <key> "<title>" (...)` to TSV_TURN_LINES (one shard
+#   unit through the normal dispatcher) and joins ONE warn alert per pass
+#   (id triage-turn-<p>, "client answered, turn not flipped").
+#   ONE lane line per pass with a candidate: `TRIAGE-SETTLE settled <n>...;
+#   turn <m>...; kept <k>... (BH-11776: no model call)`.
+# Off (knob 0, passes 0, a GitHub board, a missing file, no python3, no
+# triage_state_put) or any failure: nothing settled, no line. Returns 0.
+_tsv_settle_cands() { # _tsv_settle_cands <dir> — key label hash raw waitingOn status title
+  local d="$1" rows
+  rows=$(awk -F'\t' -v OFS='\t' '
+    FILENAME == ARGV[1] {
+      o = tolower($7)
+      if (o ~ /^declined: status=(review|in_progress)$/) { sub(/^declined: status=/, "", o); st[$1] = o }
+      next }
+    $3 == "llm" && ($4 == "changed" || $4 == "recheck-due") && $5 != "-" && $5 != "" && ($1 in st) && !s[$1]++ {
+      print $1, $2, $5, st[$1] }' "$d/starve.tsv" "$d/decisions.tsv" 2>/dev/null) || return 1
+  [ -n "$rows" ] || return 0
+  jq -r --rawfile rows <(printf '%s\n' "$rows") '
+    [to_entries[] | select(.key != "meta") | .value | if type == "array" then .[] else empty end
+      | select(type == "object" and .id != null) | {key: (.id | tostring), value: .}] | from_entries as $w
+    | $rows | split("\n")[] | select(length > 0) | split("\t") as $r
+    | ($w[$r[0]] // null) as $t | select($t != null)
+    | select(((($t.status // "") | tostring | ascii_downcase) | gsub("[\t\r\n]"; "")) == $r[3])
+    | [$r[0], $r[1], $r[2], (($t.waitingOn // "") | tostring | gsub("[\t\r\n]"; "")), $r[3],
+       (($t.title // "") | tostring | gsub("[\t\r\n]"; " ") | gsub("\""; "") | .[0:120])] | @tsv' "$d/world.json" 2>/dev/null \
+  | while IFS=$'\t' read -r k lab hv w st title; do
+      case "$k" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
+      [ -s "$d/$k.raw" ] || continue
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$lab" "$hv" "$d/$k.raw" "${w:--}" "$st" "$title"
+    done
+}
+
+tsv_settle_pass() {
+  local h="${1:-}" p="${2:-}" d cands out batch rc verb k detail lab hv w st title chunk n_cand
+  local settled_lab="" turn_lab="" kept="" n_set=0 n_turn=0 n_kept=0 alert_txt="" body put_keys put_labs
+  TSV_SETTLED_KEYS=""; TSV_SETTLED_N=0; TSV_TURN_LINES=""
+  [ -n "$h" ] && [ -n "$p" ] || return 0
+  _tsv_knobs "$p"
+  [ "$_TSV_SETTLE" = 1 ] && [ "$_TSV_PASSES" -gt 0 ] || return 0
+  d=$(_tsv_dir "$h" "$p")
+  [ -r "$d/decisions.tsv" ] && [ -r "$d/starve.tsv" ] && [ -r "$d/rows.json" ] && [ -r "$d/world.json" ] || return 0
+  jq -e 'has("issues")' "$d/world.json" >/dev/null 2>&1 && return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  command -v triage_state_put >/dev/null 2>&1 || return 0
+  cands=$(_tsv_settle_cands "$d") || return 0
+  [ -n "$cands" ] || return 0
+  n_cand=$(printf '%s\n' "$cands" | grep -c .)
+  batch=$(mktemp "$d/settle.batch.XXXXXX" 2>/dev/null) || return 0
+  printf '%s\n' "$cands" | cut -f1-6 > "$batch"
+  export PYTHONDONTWRITEBYTECODE=1
+  out=$(python3 "$h/bin/triage-state.py" settle-check --batch "$batch" --rows "$d/rows.json" \
+        --now "$(_tsv_now)" --ttl "$(ts_ttl 2>/dev/null || echo 0)" --defer-ttl "$(ts_defer_ttl 2>/dev/null || echo 7200)" \
+        --nudge "$(ts_nudge 2>/dev/null || echo 0)" --gh 0 2>/dev/null); rc=$?
+  rm -f "$batch"
+  if [ "$rc" != 0 ] || [ "$(printf '%s\n' "$out" | grep -c .)" != "$n_cand" ]; then
+    _tsv_log "$h" "$p" "TRIAGE-SETTLE: settle-check failed (rc $rc) for $n_cand candidate(s) — nothing settled (BH-11776)"
+    return 0
+  fi
+  # SETTLE: the PUT rows, 200 per write; a chunk counts only on rc 0.
+  chunk=""; put_keys=""; put_labs=""
+  _tsv_settle_flush() {
+    [ -n "$chunk" ] || return 0
+    body=$(printf '%s' "$chunk" | jq -sc --arg p "$p" '{project: $p, rows: .}' 2>/dev/null)
+    if [ -n "$body" ] && printf '%s' "$body" > "$d/settle.put.json" 2>/dev/null \
+       && triage_state_put "$d/settle.put.json" >/dev/null 2>&1 </dev/null; then
+      TSV_SETTLED_KEYS="$TSV_SETTLED_KEYS$put_keys"; settled_lab="$settled_lab$put_labs"
+      n_set=$((n_set + $(printf '%s' "$put_keys" | wc -w)))
+    else
+      _tsv_log "$h" "$p" "TRIAGE-SETTLE: put failed for $(printf '%s' "$put_keys" | wc -w | tr -d ' ') key(s):$put_labs — nothing settled, they stay in the model set (BH-11776)"
+    fi
+    rm -f "$d/settle.put.json"
+    chunk=""; put_keys=""; put_labs=""
+  }
+  local i=0
+  while IFS=$'\t' read -r verb k detail; do
+    [ "$verb" = settle ] || continue
+    lab=$(printf '%s\n' "$cands" | awk -F'\t' -v k="$k" '$1 == k { print $2; exit }')
+    chunk="$chunk$detail"$'\n'; put_keys="$put_keys$k "; put_labs="$put_labs ${lab:-$k}"
+    i=$((i+1)); [ $((i % 200)) = 0 ] && _tsv_settle_flush
+  done <<<"$out"
+  _tsv_settle_flush
+  TSV_SETTLED_N=$n_set
+  # TURN and KEEP
+  while IFS=$'\t' read -r verb k detail; do
+    IFS=$'\t' read -r _ lab hv _ w st title <<<"$(printf '%s\n' "$cands" | awk -F'\t' -v k="$k" '$1 == k { print; exit }')"
+    case "$verb" in
+      turn)
+        if [ "$(cat "$d/$k.turn" 2>/dev/null)" = "$hv" ]; then
+          n_kept=$((n_kept+1)); kept="$kept ${lab:-$k}=turn-offered"; continue
+        fi
+        if ! printf '%s\n' "$hv" > "$d/$k.turn" 2>/dev/null; then
+          _tsv_log "$h" "$p" "TRIAGE-SETTLE: could not write $d/$k.turn — no TURN line for ${lab:-$k} (BH-11776)"
+          continue
+        fi
+        TSV_TURN_LINES="$TSV_TURN_LINES${TSV_TURN_LINES:+$'\n'}board starve: TURN $k \"$title\" (client answered, turn not flipped: ${lab:-$k} is status=$st + waitingOn=client and its newest comment is from the client side. Re-read the thread and set the turn per the triage rules.)"
+        n_turn=$((n_turn+1)); turn_lab="$turn_lab ${lab:-$k}"; alert_txt="$alert_txt ${lab:-$k}=status=$st" ;;
+      keep) n_kept=$((n_kept+1)); kept="$kept ${lab:-$k}=${detail// /_}" ;;
+    esac
+  done <<<"$out"
+  if [ "$n_turn" -gt 0 ]; then
+    if [ -x "$h/bin/lane-alert.sh" ] && "$h/bin/lane-alert.sh" --severity warn --id "triage-turn-$p" triage-starve \
+         "[$p] client answered, turn not flipped: $n_turn ticket(s):$alert_txt. Read: logs/$p.log (TRIAGE-SETTLE)." \
+         </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&-; then :
+    else
+      "$h/bin/alert-line.sh" --severity warn --id "triage-turn-$p" --project "$p" \
+        "[$p] client answered, turn not flipped: bin/lane-alert.sh did not run; $n_turn ticket(s):$alert_txt" \
+        </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&-
+    fi
+  fi
+  _tsv_log "$h" "$p" "TRIAGE-SETTLE settled $n_set${settled_lab:+:$settled_lab}; turn $n_turn${turn_lab:+:$turn_lab}; kept $n_kept${kept:+:$kept} (BH-11776: no model call)"
   return 0
 }

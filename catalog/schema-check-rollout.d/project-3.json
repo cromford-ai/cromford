@@ -1,0 +1,7 @@
+{
+  "project": "project-3",
+  "order": 1,
+  "acceptance": [
+    "On the project-3 commit of 2026-11-23, with an empty baseline, `prefix-duplicate-index` reports 61 rows. Put the command and its summary line in the PR body."
+  ]
+}

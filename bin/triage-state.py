@@ -77,6 +77,18 @@ gate (TRIAGE-STATE, docs/TRIAGE-STATE.md). No network, no clock of its own
       the per-ticket sweep: every verdict is due at its next_recheck_at.
       A key whose row carries a `handed-no-decision <marker>` reason equal to
       this tick's hash, inside its backoff, is `skip handed-no-decision`.
+
+  settle-check --batch B --rows R --now EPOCH --ttl S [--defer-ttl S2 --nudge S3 --prefix P --gh 0]
+      BH-11776, bin/lib/triage-starve.sh tsv_settle_pass. B: TSV key, label,
+      hash, raw-path, waitingOn, status (the declined review / in_progress
+      keys). One TSV line per B line: `turn KEY -` (waitingOn=client and the
+      newest comment is client side), `keep KEY <why>` (a client comment is
+      newest or newer than the row's triaged_at, or the thread / row cannot
+      be read), else `settle KEY <json>`: the PUT row that stamps the current
+      hash with no model call (verdict_hash, input_hash, triaged_at,
+      next_recheck_at, last_decision `skip settled-no-call:status=<s>`).
+      Client side = not isInternal, not a system author, not ours
+      (bin/triage-signal.py inapp_ours).
 """
 import argparse
 import hashlib
@@ -1085,6 +1097,136 @@ def cmd_record(a):
                  "unresolved": sorted(unresolved, key=lambda x: int(x) if x.isdigit() else 0)}))
 
 
+# ── settle-check (BH-11776) ──────────────────────────────────────────────────
+# The in-app starvation rescue (bin/lib/triage-starve.sh) declines a key whose
+# board status is review / in_progress, once per listing episode, and nothing
+# else acts: the key stays in the model set on every pass. tsv_settle_pass
+# asks this, for those keys only, whether the key can be SETTLED (stamped with
+# its current input hash, no model call) or is the client's answer a person
+# must read (TURN), or neither (KEEP: it stays as it is).
+SETTLE_STATUSES = ("review", "in_progress")
+
+
+def settle_actors(wrap):
+    """Our own actors for the client-side rule: the SELF_ACTORS and
+    SELF_IDENTITIES the wrapper carries, split on commas (bin/triage-signal.py
+    inapp()) and also on spaces (bin/triage-gate.sh reads SELF_ACTORS as a
+    space-separated word list). The union only ever makes MORE comments ours,
+    which only ever settles a key that a whole-name match would keep."""
+    out = set()
+    for k in ("self_actors", "self_identities"):
+        v = str(wrap.get(k) or "")
+        for x in re.split(r",", v) + re.split(r"[,\s]+", v):
+            x = x.strip().lower()
+            if x:
+                out.add(x)
+    return out
+
+
+def client_side(c, actors, sm):
+    """A comment is client side unless it is a system note (isInternal,
+    author.isSystem, authorType or author.role `system`) or ours
+    (bin/triage-signal.py inapp_ours, the hash's own rule)."""
+    if c.get("isInternal") is True:
+        return False
+    a = c.get("author")
+    if str(c.get("authorType") or "").strip().lower() == "system":
+        return False
+    if isinstance(a, dict) and (a.get("isSystem") is True or str(a.get("role") or "").strip().lower() == "system"):
+        return False
+    return not sm.inapp_ours(c, actors)
+
+
+def settle_one(wrap, row, now, ttl, defer_ttl, nudge, gh, prefix, key, label, h, waiting, status, sm):
+    """-> (verb, detail): ("turn", "-"), ("keep", why) or ("settle", row-json)."""
+    if not isinstance(wrap, dict) or wrap.get("kind") != "inapp" or not isinstance(wrap.get("doc"), dict):
+        return "keep", "raw unreadable"
+    if not isinstance(row, dict):
+        return "keep", "no row"
+    if not row.get("verdict_hash"):
+        return "keep", "no verdict"
+    ta = iso_epoch(row.get("triaged_at"))
+    if ta is None:
+        return "keep", "no triaged_at"
+    doc = wrap["doc"]
+    t = doc
+    for k in ("ticket", "data"):
+        if isinstance(doc.get(k), dict):
+            t = doc[k]
+            break
+    comments = t.get("comments") if isinstance(t.get("comments"), list) else doc.get("comments")
+    if comments is None:
+        comments = []
+    if not isinstance(comments, list):
+        return "keep", "raw unreadable"
+    actors = settle_actors(wrap)
+    dated = []
+    for c in comments:
+        if not isinstance(c, dict):
+            return "keep", "raw unreadable"
+        e = iso_epoch(ts_of(c))
+        if e is None:
+            return "keep", "undated comment"
+        dated.append((e, client_side(c, actors, sm)))
+    # newest last; a tie goes to the client side (never hide a client answer)
+    dated.sort(key=lambda x: (x[0], x[1]))
+    newest_client = bool(dated) and dated[-1][1]
+    if newest_client and str(waiting or "").strip().lower() == "client":
+        return "turn", "-"
+    if newest_client:
+        return "keep", "client comment newest"
+    if any(cl and e > ta for e, cl in dated):
+        return "keep", "client comment after verdict"
+    verdict = row.get("verdict") or "triaged"
+    refs = reason_names_refs(gh, str(row.get("reason") or ""), prefix, key, label)
+    rt = recheck_ttl(verdict, ttl, defer_ttl, refs, nudge, client_turn(verdict, row.get("waiting_on")))
+    if rt is None:
+        rt = defer_ttl
+    out = {"ticket_key": key, "verdict_hash": h, "input_hash": h, "triaged_at": epoch_iso(now),
+           "next_recheck_at": epoch_iso(now + rt),
+           "last_decision": "skip settled-no-call:status=" + str(status or "").strip().lower(),
+           "last_mode": "enforce"}
+    if label and re.fullmatch(r"[A-Za-z0-9._#-]{1,64}", label):
+        out["ticket_label"] = label
+    return "settle", canon(out)
+
+
+def cmd_settle_check(a):
+    """One TSV line per batch line (key label hash raw-path waitingOn status):
+    turn|keep|settle, key, and `-` | the keep reason | the PUT row (JSON). The
+    PUT row carries no verdict, waiting_on or reason: they stay as they are,
+    and the reason is part of the hash."""
+    try:
+        rows = json.load(open(a.rows))
+    except (OSError, ValueError):
+        rows = None
+    by_key = {str(r.get("ticket_key")): r for r in rows if isinstance(r, dict)} if isinstance(rows, list) else {}
+    now, ttl = int(a.now), int(a.ttl)
+    defer_ttl = int(a.defer_ttl) if a.defer_ttl else ttl
+    nudge = int(a.nudge or 0)
+    gh = a.gh == "1"
+    sm = signal_module()
+    for line in open(a.batch):
+        f = line.rstrip("\n").split("\t")
+        if len(f) < 6 or not f[0]:
+            continue
+        key, label, h, path, waiting, status = f[:6]
+        if gh or not isinstance(rows, list):
+            verb, detail = "keep", ("github board" if gh else "rows unreadable")
+        else:
+            try:
+                with open(path) as fh:
+                    wrap = json.load(fh)
+            except (OSError, ValueError):
+                wrap = None
+            try:
+                verb, detail = settle_one(wrap, by_key.get(key), now, ttl, defer_ttl, nudge, gh, a.prefix,
+                                          key, label, h, waiting, status, sm)
+            except (SystemExit, TypeError, AttributeError, KeyError, ValueError):
+                verb, detail = "keep", "raw unreadable"
+        print("\t".join([verb, key, detail]))
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd")
@@ -1145,6 +1287,15 @@ def main():
     r.add_argument("--nudge", default="0")
     r.add_argument("--no-decision-retries", default="0")
     r.add_argument("--nd-backoff", default="")   # empty = --hnd-backoff
+    sc = sub.add_parser("settle-check")
+    sc.add_argument("--batch", required=True)
+    sc.add_argument("--rows", required=True)
+    sc.add_argument("--now", required=True)
+    sc.add_argument("--ttl", required=True)
+    sc.add_argument("--defer-ttl", default="")
+    sc.add_argument("--nudge", default="0")
+    sc.add_argument("--prefix", default="")
+    sc.add_argument("--gh", default="0")
     a = ap.parse_args()
     if a.cmd == "entries":
         cmd_entries(a)
@@ -1156,6 +1307,8 @@ def main():
         cmd_due(a)
     elif a.cmd == "record":
         cmd_record(a)
+    elif a.cmd == "settle-check":
+        cmd_settle_check(a)
     else:
         fail()
 

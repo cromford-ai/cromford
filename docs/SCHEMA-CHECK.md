@@ -223,3 +223,22 @@ Each project PR does these steps:
 6. Put the baseline row counts per rule in the PR body. For project-3, the
    `prefix-duplicate-index` count must be 61 (the 2026-11-23 review). For
    project-6, `clone-suffix` must list the `report_choice_ext*` tables.
+
+An operator files the project tickets for these steps with
+`bin/schema-check-rollout-tickets.sh [--dry-run] <project>|--all`. It files
+one ticket titled `Add the schema check to CI` for each row of
+`catalog/schema-check-rollout.d/<project>.json`. The body is
+`catalog/schema-check-rollout.d/ticket-body.md`, with the cromford sha of
+`bin/schema-check` and the row's acceptance lines. project-3 is the only row
+with no `after`. Each other row has `"after": "project-3"` and prints
+`WAITING project-3` until project-3 has `.schema-check/config.json` on its default
+branch. Run the tool again after the project-3 PR merges. A project that has the
+config already prints `ALREADY_DONE`, and a ticket with the same title prints
+`SKIP`. The tool adds no label: a person starts each build.
+
+Recorded project-6 run (example-org/project-6 at c51906820477, 2026-12-14, config
+`{"source":"sql","migrations":["prisma/sql"],"code":["src"]}`): `clone-suffix`
+reported `report_choice_ext` (`prisma/sql/0023_report_choice_ext.sql:13`) and
+`report_choice_ext2` (`prisma/sql/0423_report_choice_ext2.sql:31`), and no other
+`report_choice_*` table. Summary line: `SCHEMA_CHECK: red 2 finding(s) —
+clone-suffix(x2)`.

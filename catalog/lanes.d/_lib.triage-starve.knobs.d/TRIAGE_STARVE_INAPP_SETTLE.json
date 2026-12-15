@@ -1,0 +1,10 @@
+{
+  "env": "TRIAGE_STARVE_INAPP_SETTLE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off: a declined review/in_progress key stays in the model set, as before BH-11776",
+  "required": false,
+  "note": "BH-11776 switch for tsv_settle_pass. 1 = an in-app key the starvation rescue declined for status=review or status=in_progress is stamped with its current input hash (no model call) and leaves the model set; a client answer on a waitingOn=client ticket gets one TURN scope line and one warn alert. Code fallback 1, read as ${TRIAGE_STARVE_INAPP_SETTLE:-1}; settings row lib.triage-starve[.<project>].triage_starve_inapp_settle."
+}

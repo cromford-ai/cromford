@@ -1,0 +1,5 @@
+{
+  "project": "project-1",
+  "order": 2,
+  "after": "project-3"
+}

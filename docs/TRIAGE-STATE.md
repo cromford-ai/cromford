@@ -502,6 +502,44 @@ What each tick still paid for unchanged input (`paid_unchanged=N`, the cost-row 
   is `declined: spawn failed` and removes the marker. The outcome is
   `launched`. No model call. `TRIAGE_STARVE_INAPP_LAUNCH=0` restores the
   `n/a: in-app board` record.
+- **The settle (BH-11776).** A key the in-app attempt declined for
+  `status=review` or `status=in_progress` stayed in the model set on every
+  pass, and nothing acted (project-1, 2026-12-14: TK-389 listed 634 passes,
+  `17 to the model`, 0 shards). `tsv_settle_pass` runs after `tsv_pass`,
+  enforce only, in-app only. Its candidates are the decisions.tsv rows
+  `llm changed` or `llm recheck-due` with a hash, whose starve.tsv outcome is
+  `declined: status=review|in_progress` (any case), whose board snapshot
+  status is still that status, and whose thread is cached (`<key>.raw`).
+  `bin/triage-state.py settle-check` decides each one. A comment is client
+  side unless it is a system note (`isInternal`, `author.isSystem`,
+  `authorType` or `author.role` = `system`) or ours (`inapp_ours`, the hash's
+  own rule).
+  1. TURN: `waitingOn=client` and the newest comment is client side. The key
+     stays `llm`. It gets one `board starve: TURN <key> "<title>" (client
+     answered, turn not flipped: ...)` scope line (one shard unit through the
+     normal dispatcher) and joins one warn alert per pass (id
+     `triage-turn-<p>`). `<key>.turn` holds the hash it was offered for,
+     written before the line, so one (key, hash) is offered once. The
+     precheck cache sweep removes it when the ticket closes.
+  2. KEEP: a client-side comment is newest, or newer than the row's
+     `triaged_at`, or a read fails (`raw unreadable`, `no row`, `undated
+     comment`). The key stays as it is.
+  3. SETTLE: otherwise. One `triage_state_put` per 200 rows stamps the
+     current input hash (`verdict_hash`, `input_hash`, `triaged_at` = now, a
+     new `next_recheck_at`, `last_decision` `skip settled-no-call:status=<s>`).
+     The verdict, `waiting_on` and `reason` stay. Only a PUT with rc 0 settles
+     its keys. `ts_tick` then rewrites their decisions.tsv rows to
+     `skip settled-no-call`, removes them from `TS_LLM` and adds them to the
+     skip set. The next precheck reads the row like any verdict. Status is in
+     the hash, so a status change or a new comment lists the key again.
+  The enforce line counts only dispatchable keys in `N to the model` and adds
+  `, settled-no-call=N` when N > 0. One lane line per pass with a candidate:
+  `TRIAGE-SETTLE settled <n>[: <labels>]; turn <m>[: <labels>]; kept <k>[:
+  <label>=<why> ...] (BH-11776: no model call)`. A failed PUT logs
+  `TRIAGE-SETTLE: put failed ... — nothing settled`. A GitHub board, no
+  python3 or no `triage_state_put` does nothing.
+  `TRIAGE_STARVE_INAPP_SETTLE=0` (row
+  `lib.triage-starve[.<p>].triage_starve_inapp_settle`) turns it off.
 - **The alert.** One warn `bin/lane-alert.sh` alert per project per pass
   (id `triage-starve-<p>`) names the keys tried and each outcome. A failed
   lane-alert writes one `bin/alert-line.sh` line instead.
@@ -509,7 +547,8 @@ What each tick still paid for unchanged input (`paid_unchanged=N`, the cost-row 
   `lib.triage-starve[.<p>].<knob>`): `TRIAGE_STARVE_PASSES` (3, 0 = off),
   `TRIAGE_STARVE_WINDOW_S` (7200), `TRIAGE_STARVE_FASTPATH_MAX` (10),
   `TRIAGE_STARVE_FASTPATH_TIMEOUT_S` (300), `TRIAGE_STARVE_LOCK_WAIT_S` (5),
-  `TRIAGE_STARVE_INAPP_LAUNCH` (1, 0 = the in-app record is `n/a`).
+  `TRIAGE_STARVE_INAPP_LAUNCH` (1, 0 = the in-app record is `n/a`),
+  `TRIAGE_STARVE_INAPP_SETTLE` (1, 0 = no settle, BH-11776).
 - **Read it.** `grep TRIAGE-STARVE logs/<p>.log`:
   `TRIAGE-STARVE <label> listed <n> passes over <h>h with no triage run — fastpath launched`,
   `... — fastpath declined: <fastpath's own FASTPATH-DECLINED reason>`,
