@@ -3376,3 +3376,27 @@ worklist head whose newest box row is MERGE or MERGE-WITH-NOTES, except on a
 lead_required repo. A box BLOCK is not bound and the lead still reviews that head. Every queue decision line ends `review_source=<word>`. Code:
 `bin/merge-conductor.d/bh-9823-one-verdict.sh`. Note:
 `docs/notes/2026-11-19-bh-9823-one-verdict-per-head.md`.
+
+## 19. Combined type check before the queue (BH-10235, 2026-11-26)
+
+Before the conductor enqueues a project's READY PRs into its Mergify queue, it type-checks
+them together. The tree is main, then the project's QUEUED PRs (the prefix, never held),
+then the READY candidates in queue order (hotfix first, then PR number). One check runs on
+that tree. On a red, `bin/prequeue-combined.sh` bisects in queue order to the first
+candidate that turns it red and finds the PR it collides with. That candidate is held out
+with one PR comment that names the error lines and the other PR; the rest enter. A
+candidate that is red on main alone goes to `BLOCKED_HUMAN` (`combined-typecheck-red: ...`)
+for the blocked-resolver. No LLM call. One detached run per change of the candidate set
+(main + prefix + candidates), never one per tick. A run that cannot happen, or a red that
+main plus the prefix already has, lets every member enter: the queue's full run stays the
+proof, and this step only keeps a known-bad combination out of it.
+
+A head waits for a finished run (`combined-typecheck-pending`) for at most
+`MC_COMBINED_TYPECHECK_TIMEOUT_S` seconds, one run's maximum. After that it proceeds with one
+`COMBINED_TYPECHECK_WAIVED` log line.
+
+Off unless `lane.merge-conductor[.<project>].mc_combined_typecheck` is 1 and
+`catalog/combined-typecheck.d/<project>.json` names the check (seeded on for `project-3`).
+Queue log: one `<slug> COMBINED_TYPECHECK set= main= candidates= prefix= result= runs= secs=
+held=` line per finished set. Code: `bin/merge-conductor.d/bh-10235-combined-typecheck.sh`,
+`bin/prequeue-combined.sh`. Note: `docs/notes/2026-11-26-BH-10235-combined-typecheck.md`.

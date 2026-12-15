@@ -1,0 +1,2 @@
+[{"uuid":"fixture-issue-cro-7","identifier":"CRO-7","title":"Fixture open ticket","description":"An open fixture ticket.","url":"https://linear.app/cro/issue/CRO-7","stateName":"Todo","stateType":"unstarted","labels":["ai-build"],"comments":[],"updatedAt":"2026-12-01T10:00:00.000Z"},
+ {"uuid":"fixture-issue-cro-8","identifier":"CRO-8","title":"Fixture closed ticket","description":"A closed fixture ticket.","url":"https://linear.app/cro/issue/CRO-8","stateName":"Done","stateType":"completed","labels":["ai-build"],"comments":[],"updatedAt":"2026-12-01T10:00:00.000Z"}]

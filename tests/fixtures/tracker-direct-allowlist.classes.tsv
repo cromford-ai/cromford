@@ -34,7 +34,6 @@ bin/board-conformance.sh	probe-only	L1: the conformance probe reads board_prefix
 bin/bootstrap-machine.sh	probe-only	L8: smoke probe issues?per_page=1 proves the token reads the repo
 bin/box-chat.sh	owned-by #7923	L2: reads board_prefix itself for the board context; the contract read is tracker_board_prefix; owner rule 6
 bin/ci-image-rollout.sh	owned-by #7923	L2+L5: board_prefix and gh api POST repos/$repo/issues files a ticket; owner rule 6
-bin/cmd-dispatch-issue.sh	owned-by #11452	L2: board_prefix picks the issues lane for the console command; owner rule 1
 bin/cost-local-brake.sh	pr-surface	L4: search/issues with type:pr counts merged PRs
 bin/cost-rollup.sh	pr-surface	L4: search/issues with type:pr counts merged PRs
 bin/data-lane-apply.sh	pr-surface	L3: gh_rest issues/$PR/comments reads the data-lane PR thread
@@ -46,7 +45,6 @@ bin/hotfix-migrate.sh	pr-surface	L3: gh api issues/$n/comments, $n read off the 
 bin/hotfix-seen.sh	owned-by #7923	L2+L5: board_prefix and the ai-build issues list (tickets); owner rule 6
 bin/launch-fastpath.sh	owned-by #7923	L2+L5: board_prefix and gh_rest issues/$n reads the ticket and its blockers; owner rule 6
 bin/lead-review-land.sh	owned-by #7923	L2: board_prefix = "-" finds the ticket of a lead BLOCK; owner rule 6
-bin/lead-review.sh	owned-by #11452	L5: gh_rest issues/$tn and its comments read the ticket; owner rule 1
 bin/lead-verdict.sh	pr-surface	L3: gh_rest issues/$2/comments posts the protected-path note on the PR
 bin/lib/archie-fm-improve/tickets.sh	owned-by #7923	L5: issues list, comments, timeline and reopen of a ticket; owner rule 6
 bin/lib/archie-fm-queue/enqueue.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
@@ -69,10 +67,8 @@ bin/lib/hold.sh	owned-by #7923	L5: gh api issues/$n and its comments read and wr
 bin/lib/hotfix-lib.sh	owned-by #7923	L2+L5: board_prefix and gh_rest issues/$n/labels on the ticket; owner rule 6
 bin/lib/inapp-deps/core.sh	owned-by #7923	L7: curl $BASE$BP/boards/$bid/tickets reads board tickets; owner rule 6
 bin/lib/inapp-deps/release.sh	owned-by #7923	L2+L7: board_prefix and curl /boards/$bid/tickets; owner rule 6
-bin/lib/issue-comment-cmd.sh	owned-by #11452	L2+L5: board_prefix and gh api issues/$n comments on the ticket; owner rule 1
 bin/lib/issue-record.sh	owned-by #7923	L5: gh_rest issues list and issues/$n read tickets; owner rule 6
 bin/lib/issue-state-lib.sh	owned-by #7923	L5: gh_rest issues/$n, timeline and ai-build label on the ticket; owner rule 6
-bin/lib/lead-gates-selfcheck.sh	owned-by #11452	L5: gh_rest issues/$tn reads the ticket; owner rule 1
 bin/lib/mc-full-label-expiry.sh	pr-surface	L3: gh_rest issues/$n on each batch member PR of the draft
 bin/lib/mc-prequeue.d/dispatch.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
 bin/lib/mc-prequeue.d/red-comment.sh	pr-surface	L3: gh_rest issues/$num/comments posts the prequeue-red note on the PR
@@ -90,7 +86,6 @@ bin/lib/pr-dep-gate.sh	owned-by #7923	L5: gh api issues/$issue body and state of
 bin/lib/pr-owner/stale.sh	owned-by #7923	L2+L7: board_prefix and curl /boards/$bid/tickets; owner rule 6
 bin/lib/pr-owner/superseded.sh	owned-by #7923	L2+L5+L7: board_prefix, issues/$n and curl /boards/$id/tickets; owner rule 6
 bin/lib/pr-self-check-validate.sh	pr-surface	L3: gh_rest issues/$PSC_PR_N/comments reads the PR thread
-bin/lib/pr-self-check.sh	owned-by #11452	L5: gh_rest issues/$par reads the parent ticket; owner rule 1
 bin/lib/queue-flake-fix.sh	pr-surface	L3: gh api issues/$num/labels routes the PR to the flake-fix queue
 bin/lib/queue-risk.sh	pr-surface	L3: gh api issues/$num labels and events on the queued PR
 bin/lib/rb-full-ci-label.sh	pr-surface	L3: gh api issues/$num/labels, $num read off the /pull/ URL
@@ -116,8 +111,6 @@ bin/lib/slice-prs.sh	owned-by #7923	L5: gh_rest issues/$n/timeline reads the tic
 bin/lib/slice-remainder.sh	owned-by #7922	L5: gh_rest issues/$n reads the parent ticket; owner rule 4
 bin/lib/stack-wait.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
 bin/lib/starved-ready.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
-bin/lib/steer-deliver.sh	owned-by #11452	L2+L5: board_prefix and gh api issues/$n/comments on the ticket; owner rule 1
-bin/lib/ticket-hold-cmd.sh	owned-by #11452	L2+L5: board_prefix and gh api issues/$n labels and comments; owner rule 1
 bin/lib/ticket-ownership.sh	owned-by #7923	L2: board_prefix = "-" picks the issues lane for the ticket; owner rule 6
 bin/lib/triage-hotfix-lib.sh	owned-by #7923	L5: gh_rest ai-build issues list (tickets); owner rule 6
 bin/lib/triage-shards-lib.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6

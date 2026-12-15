@@ -4,7 +4,10 @@
 #   S1 every new source parses (node --check, bash -n, jq)
 #   S2 each route seam exports an empty `routes` list and has no
 #      test/route-table.d fragment, so ROUTES does not change
-#   S3 the console seams export nothing and nothing imports them
+#   S3 the console seams export nothing and nothing imports them. BH-8919
+#      filled Board.js, board/list-view.js and board/ticket-actions.js and
+#      routed them, so they left S3 and stay in S1 (UI_SOURCES). members.js
+#      (wave 3) and intake.js (wave 5) stay pinned empty.
 #   S4 the board-intake lane: registered, gated, no cron fragment; its script
 #      exits 0 with its one line, and exits 0 silently under its lane-off flag
 #   S5 the jobs-client verb prints its usage, rc 2, on no subcommand
@@ -31,10 +34,13 @@ ROUTE_SEAMS=(
   "$REPO/worker/jobs/src/routes/hosted-board-intake.js"
   "$REPO/worker/jobs/src/routes/hosted-board-webhooks.js"
 )
-UI_SEAMS=(
+# BH-8919 filled these and wired them into the console: S1 only.
+UI_SOURCES=(
   "$REPO/console-ui/src/screens/Board.js"
   "$REPO/console-ui/src/screens/board/list-view.js"
   "$REPO/console-ui/src/screens/board/ticket-actions.js"
+)
+UI_SEAMS=(
   "$REPO/console-ui/src/screens/board/members.js"
   "$REPO/console-ui/src/screens/board/intake.js"
 )
@@ -46,7 +52,7 @@ SH_SOURCES=(
 LANE="$REPO/catalog/lanes.d/board-intake.json"
 
 # S1
-for f in "${JS_SOURCES[@]}" "${ROUTE_SEAMS[@]}" "${UI_SEAMS[@]}"; do
+for f in "${JS_SOURCES[@]}" "${ROUTE_SEAMS[@]}" "${UI_SOURCES[@]}" "${UI_SEAMS[@]}"; do
   [ -f "$f" ] || { bad "S1 missing $f"; continue; }
   node --check "$f" 2>"$T/err" && ok || bad "S1 node --check $f: $(cat "$T/err")"
 done
@@ -71,7 +77,10 @@ for f in "${UI_SEAMS[@]}"; do
   keys=$(node --input-type=module -e "const m = await import('file://$f'); process.stdout.write(String(Object.keys(m).length));" 2>"$T/err")
   [ "$keys" = 0 ] && ok || bad "S3 $f exports something ($keys) $(cat "$T/err")"
   b=$(basename "$f" .js)
-  hits=$(grep -rlE "from ['\"][^'\"]*(screens/|/)board/$b(\.js)?['\"]|from ['\"][^'\"]*screens/Board(\.js)?['\"]" "$REPO/console-ui/src" 2>/dev/null | grep -v "^$f$" | grep -vc '^$')
+  # Static, side-effect and dynamic imports. Match this seam's own path
+  # only: app.js imports Board.js since BH-8919, and an import of Board.js
+  # is not an import of this seam.
+  hits=$(grep -rlE "(from|import)[[:space:]]*\\(?[[:space:]]*['\"][^'\"]*(screens/|/)?board/$b(\.js)?['\"]" "$REPO/console-ui/src" 2>/dev/null | grep -v "^$f$" | grep -vc '^$')
   [ "$hits" -eq 0 ] && ok || bad "S3 $f is imported somewhere: a seam is not wired in this wave"
 done
 

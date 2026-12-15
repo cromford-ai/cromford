@@ -28,6 +28,16 @@
 [ -r "${BASH_SOURCE[0]%/*}/hold.sh" ] && . "${BASH_SOURCE[0]%/*}/hold.sh"
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "${BASH_SOURCE[0]%/*}/gh-app-auth.sh" ] && . "${BASH_SOURCE[0]%/*}/gh-app-auth.sh"
+# The tracker seam (BH-11452): column 4 through tracker_board_prefix, the
+# GitHub calls through the exact-argv trk_gh_cli_* helpers (same gh argv and
+# stdin as before), and the contract arm for a linear or jira project.
+# Literal paths, so a scratch closure carries them.
+# shellcheck source=bin/lib/tracker.sh
+declare -F tracker_board_prefix >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker/gh-thread.sh
+declare -F trk_gh_cli_issue >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker/gh-thread.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker-cmd.sh
+declare -F tcmd_contract_kind >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker-cmd.sh" 2>/dev/null || true
 
 thc_run() {
   local rc
@@ -41,7 +51,7 @@ thc__err() { head -n 1 "$1" 2>/dev/null | tr -d '\r\t' | cut -c1-200; }
 
 thc__run() {
   local verb="${1:-}" project="${2:-}" payload="${3:-}"
-  local pjs slug bp ticket n reason actor app=0 errf ij had changed=0 note="" res
+  local pjs slug bp ticket n reason actor app=0 errf ij had changed=0 note="" res contract=0
   local text cbody hc verdict why status detail
   case "$verb" in hold|unhold) ;; *) echo "refused: bad verb"; return 3 ;; esac
 
@@ -53,10 +63,14 @@ thc__run() {
   fi
   grep -qxF -- "$project" <<<"$pjs" || { echo "refused: $project is not a GitHub-issues board"; return 3; }
   if ! slug=$("$HARNESS/bin/fleet-conf.sh" "$project" repo 2>/dev/null) \
-     || ! bp=$("$HARNESS/bin/fleet-conf.sh" "$project" board_prefix 2>/dev/null); then
+     || ! bp=$(tracker_board_prefix "$project" 2>/dev/null); then
     echo "ticket hold not changed: fleet-conf $project could not be read; retry"; return 1
   fi
-  if [ "$bp" != "-" ] || [ "$slug" = "-" ] || ! [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+  # A linear or jira project (no board prefix) takes the contract arm
+  # (bin/lib/tracker-cmd.sh) after the payload checks; it never reaches gh.
+  [ "$bp" = "-" ] && declare -F tcmd_contract_kind >/dev/null 2>&1 \
+    && tcmd_contract_kind "$project" && contract=1
+  if [ "$contract" != 1 ] && { [ "$bp" != "-" ] || [ "$slug" = "-" ] || ! [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; }; then
     echo "refused: $project is not a GitHub-issues board"; return 3
   fi
 
@@ -75,12 +89,15 @@ thc__run() {
   [ -n "$reason" ] || reason="no reason given"
   actor=$(jq -r 'if (.actor|type)=="string" then .actor else "" end' <<<"$payload")
   [[ "$actor" =~ ^[A-Za-z0-9._@-]{1,96}$ ]] || actor="console"
+  if [ "$contract" = 1 ]; then
+    tcmd_hold "$verb" "$project" "$ticket" "$reason" "$actor"; return $?
+  fi
 
   command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$slug" || true; }
   case "${GH_TOKEN:-}" in ghs_*) app=1 ;; esac
 
   errf=$(mktemp) || { echo "ticket hold not changed: no temp file"; return 1; }
-  if ! ij=$(gh api "repos/$slug/issues/$n" 2>"$errf") || [ -z "$ij" ]; then
+  if ! ij=$(TRK_SLUG="$slug" trk_gh_cli_issue "$n" 2>"$errf") || [ -z "$ij" ]; then
     echo "ticket hold not changed: issue read failed ($(thc__err "$errf"))"; rm -f "$errf"; return 1
   fi
   if ! jq -e 'type=="object" and has("state")' >/dev/null 2>&1 <<<"$ij"; then
@@ -91,12 +108,12 @@ thc__run() {
   had=$(jq -r '[(.labels // [])[] | if type=="object" then (.name // "") else tostring end] | index("hold") != null' <<<"$ij")
 
   if [ "$verb" = hold ] && [ "$had" != true ]; then
-    if ! jq -nc '{labels:["hold"]}' | gh api -X POST "repos/$slug/issues/$n/labels" --input - >/dev/null 2>"$errf"; then
+    if ! TRK_SLUG="$slug" trk_gh_cli_label_add "$n" hold >/dev/null 2>"$errf"; then
       echo "hold not set: label add failed ($(thc__err "$errf"))"; rm -f "$errf"; return 1
     fi
     changed=1
   elif [ "$verb" = unhold ] && [ "$had" = true ]; then
-    if gh api -X DELETE "repos/$slug/issues/$n/labels/hold" >/dev/null 2>"$errf"; then changed=1
+    if TRK_SLUG="$slug" trk_gh_cli_label_delete "$n" hold >/dev/null 2>"$errf"; then changed=1
     elif ! grep -q 'HTTP 404' "$errf"; then
       echo "hold not lifted: label remove failed ($(thc__err "$errf"))"; rm -f "$errf"; return 1
     fi
@@ -111,7 +128,7 @@ thc__run() {
     if [ "$app" != 1 ]; then note="$note; comment not posted (no App token)"
     else
       cbody=$(jq -nc --arg b "$text" '{body:$b}')
-      gh api -X POST "repos/$slug/issues/$n/comments" --input - >/dev/null 2>"$errf" <<<"$cbody" \
+      TRK_SLUG="$slug" trk_gh_cli_comment_stdin "$n" >/dev/null 2>"$errf" <<<"$cbody" \
         || note="$note; comment not posted ($(thc__err "$errf"))"
     fi
   fi

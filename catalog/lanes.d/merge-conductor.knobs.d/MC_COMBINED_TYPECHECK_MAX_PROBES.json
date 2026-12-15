@@ -1,0 +1,11 @@
+{
+  "env": "MC_COMBINED_TYPECHECK_MAX_PROBES",
+  "read_in": "bin/merge-conductor.d/bh-10235-combined-typecheck.sh",
+  "type": "int",
+  "default": 12,
+  "min": 1,
+  "max": 100,
+  "unit": null,
+  "zero_means": null,
+  "note": "BH-10235: the most type checks one combined run may spend (the first combined check, the main-plus-queued check and the bisect steps). Past it the undecided PRs are unchecked: they enter, and the summary says incomplete. Settings row: lane.merge-conductor[.<project>].mc_combined_typecheck_max_probes."
+}

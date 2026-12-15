@@ -5,8 +5,8 @@ no product board of its own. The API is the contract in
 [BOARD-API-CONTRACT.md](BOARD-API-CONTRACT.md). The harness lanes read it through
 the existing in-app board path, the same way they read any app's board.
 
-This is wave 1 of BH-7913 (BH-8918): the API, its tokens, and a name guard. There
-is no screen yet. The /t/<KEY> page does not change.
+Wave 1 of BH-7913 (BH-8918) added the API, its tokens, and a name guard. Wave 2
+(BH-8919) added the Mission Control screens: see "Screens" below.
 
 ## Connect a project: the three rows
 
@@ -91,6 +91,13 @@ a route is 404 `{"error":"unknown endpoint"}`.
 | `POST /tickets/{id}/turn` | 200, the ticket. Body `{to: "team" or "client"}` |
 | `POST /tickets/{id}/assign` | 200, the ticket. Body `{kind: "person", "agent" or null, id}` |
 
+A mirrored ticket (`source` is not `hosted`) refuses comments, move, turn and
+assign with 409 `{"error":"mirrored","reason":"<KEY> is mirrored from <source>.
+Writes to mirrored tickets are not enabled yet."}`. The check runs before the
+write, so it stores no Idempotency-Key answer, no event and no change. The system
+token and the operator token get the same 409. Wave 5 decides where a mirrored
+write goes.
+
 The ticket shape is the contract's, with the dependency fields (`parentId`,
 `dependsOn`, `children`, `blocked`). `blocked` is true when any `dependsOn` ticket
 is not `done`, or no longer resolves. `triageVerdict` is JSON `null` until a
@@ -106,6 +113,37 @@ request is 409 `{"error":"idempotency_key_reused"}`.
 The list is a page: at most `hosted_board.list_page_max` rows (500). When more
 wait, `nextCursor` is the last row's id. Today's lanes read the first page only.
 So a board with more than 500 open tickets shows its 500 newest to triage.
+
+## Screens
+
+The console (Mission Control) shows a hosted board. The browser never holds a
+board token.
+
+| Screen | What it does |
+|---|---|
+| `/board/<project>` | Reads `GET boards`, then the first page of `GET boards/<b>/tickets`. A dense sortable table: STATUS, KEY, TITLE, ASSIGNEE, TURN, VERDICT, SOURCE, AGE. Filters for status, turn, source and a text find. NEW TICKET opens a modal (title, description, type, priority, parent, depends on). LOAD MORE reads the next page. The sort and filters cover the loaded rows only, and a line says so when more pages wait. No board: an empty state names the token command. |
+| `/t/<KEY>?project=<project>` | For a hosted project, the ticket page shows the thread, a comment composer, MOVE, SET TURN and ASSIGN (person or agent) or UNASSIGN. A mirrored ticket shows its 409 reason next to the control. Every key in the board list links here. |
+| `/kanban` | A hosted project's pane reads the hosted route, not the tickets snapshot. Its OPEN BOARD button goes to `/board/<project>`. |
+
+A project is hosted when its connection adapter is `board` and its
+`board_api_prefix` starts with `/api/hosted-board/` (`console-ui/src/lib/hosted-board.js`
+`isHostedProject`). Any other project keeps the screens it had.
+
+The browser calls the same-origin Pages Function
+`console-ui/functions/api/hosted-board/[[path]].js`. It checks the console
+session, sends only GET and POST, refuses a write from a QA session, needs an
+`Idempotency-Key` on every POST, and forwards to the jobs worker with the
+operator token. It never forwards the browser's cookie.
+
+Set this Pages env var on the console Pages project, in production and in
+preview:
+
+| Var | Value |
+|---|---|
+| `HOSTED_BOARD_OPERATOR_TOKEN` | the token that `bin/jobs-client.sh hosted-board-token issue --operator` prints |
+
+If the var is not set, every `/api/hosted-board/*` call answers 503
+`hosted board not configured: HOSTED_BOARD_OPERATOR_TOKEN`.
 
 ## Knobs and retention
 
@@ -136,8 +174,13 @@ archive by `archived_at`.
 - Shared SQL, auth, knobs and shapes: `worker/jobs/src/lib/hosted-board.js`.
 - Retention: `worker/jobs/src/routes/retention.d/bh-8918-hosted-board.js`.
 - Token command: `bin/jobs-client.d/bh-8918-hosted-board-token.sh`.
+- Screens (BH-8919): `console-ui/src/screens/Board.js`,
+  `console-ui/src/screens/board/{list-view,create-modal,ticket-actions}.js`,
+  `console-ui/src/lib/hosted-board.js`, the hosted pane in
+  `console-ui/src/screens/Kanban.js`, and the proxy
+  `console-ui/functions/api/hosted-board/[[path]].js`.
 - Seams for later waves (empty): `worker/jobs/src/routes/hosted-board-{members,intake,webhooks}.js`,
-  `console-ui/src/screens/Board.js`, `console-ui/src/screens/board/`,
+  `console-ui/src/screens/board/{members,intake}.js`,
   `bin/hosted-board-intake.sh` (lane `board-intake`, no cron line).
 - Product names are checked by the name guard (`bin/name-guard.py`, see
   [PRODUCT-BOARD-PROVENANCE.md](PRODUCT-BOARD-PROVENANCE.md)).

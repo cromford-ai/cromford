@@ -1,0 +1,55 @@
+/* BH-8919 (BH-7913 wave 2): the hosted product board, /board/<project>.
+   Tokens only, scoped to .hb-*. The table is the shared .tbl in .tablewrap,
+   so at 390 px it scrolls inside its own wrapper and the body does not. */
+.hb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin-bottom: 10px;
+}
+.hb-filter { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.hb-filter__label { font-size: var(--fs-2xs); color: var(--text-dim); text-transform: var(--label-case); }
+.hb-filter .knob__input { width: auto; max-width: 100%; }
+.hb-filter--text { flex: 1 1 16ch; }
+.hb-filter--text .knob__input { width: 100%; }
+.hb-count { margin-left: auto; align-self: center; white-space: nowrap; }
+.hb-partial { margin: 0 0 8px; }
+.hb-more { display: flex; justify-content: center; margin-top: 10px; }
+.hb-cmd { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: var(--font-mono); }
+
+/* T5: the NEW TICKET toolbar and the create modal form. */
+.hb-toolbar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.hb-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.hb-form__row { display: flex; flex-wrap: wrap; gap: 10px; }
+.hb-form__row .hb-field { flex: 1 1 12ch; }
+.hb-field { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; }
+.hb-field .knob__input { width: 100%; }
+.hb-textarea { width: 100%; resize: vertical; font-family: inherit; }
+.hb-field__err, .hb-form__err, .hb-action__err { color: var(--red-lt); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.hb-deps { border: 1px solid var(--line); padding: 6px 8px; margin: 0; min-width: 0; }
+.hb-deps__list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow-y: auto; }
+.hb-deps__item { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+
+/* T6: the ticket actions on /t/<KEY>. */
+.hb-actions { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.hb-actions__now { display: flex; flex-wrap: wrap; gap: 6px; }
+.hb-actions__controls { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+.hb-action { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 8px; min-width: 0; }
+.hb-action .hb-action__err { flex-basis: 100%; }
+.hb-thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.hb-thread__item { border-left: 2px solid var(--line); padding: 2px 0 2px 10px; min-width: 0; }
+.hb-thread__meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; font-size: var(--fs-xs); }
+.hb-thread__body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hb-composer { align-items: flex-end; }
+.hb-composer__field { flex: 1 1 30ch; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+
+@media (max-width: 480px) {
+  .hb-filter { flex: 1 1 calc(50% - 6px); }
+  .hb-filter .knob__input { width: 100%; }
+  .hb-filter--text { flex-basis: 100%; }
+  .hb-count { margin-left: 0; }
+  .hb-action { flex-basis: 100%; }
+  .hb-action .knob { flex: 1 1 12ch; }
+  .hb-composer__field { flex-basis: 100%; }
+}

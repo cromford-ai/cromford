@@ -7,8 +7,9 @@
 # queued for the pool to the front of the next spawn. It does not enqueue a
 # build that triage did not admit. In this order, the first refusal stops it
 # and nothing is written:
-#   1. the project is a fleet.conf GitHub-issues board, the issue a positive
-#      JSON integer;
+#   1. the project is a fleet.conf GitHub-issues board (column 4 through
+#      tracker_board_prefix, and tracker_kind is not linear or jira), the
+#      issue a positive JSON integer;
 #   2. flags/fly-pool-<p> exists (the pool is enabled);
 #   3. KEY = <PREFIX>-<issue> (preplan_key_prefix);
 #   4. hold_check: open, labelled ai-build, not held (unreadable is rc 1);
@@ -47,10 +48,16 @@ if ! PJS=$("$H/bin/fleet-conf.sh" --projects 2>/dev/null) || [ -z "${PJS//[[:spa
 fi
 grep -qxF -- "$PROJECT" <<<"$PJS" || emit 3 refused "$PROJECT is not a fleet.conf project"
 SLUG=$("$H/bin/fleet-conf.sh" "$PROJECT" repo 2>/dev/null) || emit 1 failed "fleet-conf $PROJECT repo could not be read"
-BP=$("$H/bin/fleet-conf.sh" "$PROJECT" board_prefix 2>/dev/null) || emit 1 failed "fleet-conf $PROJECT board_prefix could not be read"
+# shellcheck source=bin/lib/tracker.sh
+. "$H/bin/lib/tracker.sh" 2>/dev/null || emit 1 failed "bin/lib/tracker.sh not loaded"
+BP=$(tracker_board_prefix "$PROJECT") || emit 1 failed "fleet-conf $PROJECT board prefix (column 4) could not be read"
 if [ "$BP" != "-" ] || ! [[ "$SLUG" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
   emit 3 refused "$PROJECT is not a GitHub-issues board"
 fi
+# A Linear or Jira project (settings row tracker_adapter.<p>) is not one either:
+# the pool and hold_check take a GitHub issue number (BH-11452).
+TK=$(tracker_kind "$PROJECT" 2>/dev/null) || TK=""
+case "$TK" in linear|jira) emit 3 refused "$PROJECT is not a GitHub-issues board" ;; esac
 jq -e 'type == "object"' >/dev/null 2>&1 <<<"$PAYLOAD" || emit 3 refused "payload is not a JSON object"
 ISSUE=$(jq -r 'if (.issue|type) == "number" and .issue == (.issue|floor) and .issue > 0 and .issue < 10000000000
                then (.issue|floor|tostring) else "" end' <<<"$PAYLOAD" 2>/dev/null)

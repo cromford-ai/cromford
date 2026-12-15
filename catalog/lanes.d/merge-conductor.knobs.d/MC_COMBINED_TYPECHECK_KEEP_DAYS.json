@@ -1,0 +1,11 @@
+{
+  "env": "MC_COMBINED_TYPECHECK_KEEP_DAYS",
+  "read_in": "bin/merge-conductor.d/bh-10235-combined-typecheck.sh",
+  "type": "int",
+  "default": 7,
+  "min": 1,
+  "max": 90,
+  "unit": "days",
+  "zero_means": null,
+  "note": "BH-10235: run dirs, candidate dirs and comment marks under state/merge-conductor/combined/ older than this are deleted at each tick end. Settings row: lane.merge-conductor[.<project>].mc_combined_typecheck_keep_days."
+}

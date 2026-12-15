@@ -117,7 +117,13 @@ lgsc_run() {
   fi
   tf="$d/psc-ticket-$safe-$n"; : > "$tf"; ij="$d/psc-ticket-$safe-$n.json"; : > "$ij"; it=""; il=""; ir=""; itn=""
   tn=$(grep -oiE '(closes|fixes|resolves|refs|part of)[[:space:]]+#[0-9]+' "$LGSC_BODY" 2>/dev/null | head -1 | grep -oE '[0-9]+$')
-  if [ -n "$tn" ] && gh_rest GET "repos/$slug/issues/$tn" > "$ij" 2>/dev/null; then
+  # BH-11452: the ticket GET goes through the github-issues adapter (the same
+  # GET, the same rc). Sourced here, not at load time, so sourcing this file
+  # defines no more than before; the adapter keeps a caller's gh_rest stub.
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  declare -F trk_gh_issue_raw >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null || true
+  if [ -n "$tn" ] && declare -F trk_gh_issue_raw >/dev/null 2>&1 \
+     && TRK_SLUG="$slug" trk_gh_issue_raw "$tn" > "$ij" 2>/dev/null; then
     jq -r '.body // ""' "$ij" > "$tf" 2>/dev/null
     it=$(jq -r '.title // ""' "$ij" 2>/dev/null); il=$(jq -r '[.labels[]?.name] | join(",")' "$ij" 2>/dev/null)
     ir="$slug"; itn="$tn"
@@ -221,7 +227,9 @@ lgsc_hold() {
     # hub reads, so no queue path clears this head while the refusal is open.
     # GitHub does not render it. Without the lib the comment posts as before.
     command -v psc_refusal_mark >/dev/null 2>&1 && printf '\n%s\n' "$(psc_refusal_mark "$head" "$psh")" >> "$cf"
-    if gh_rest POST "repos/$slug/issues/$n/comments" -F "body=@$cf" >/dev/null 2>&1; then
+    # BH-11452: gh_rest_comment (bin/lib/gh-rest.sh) sends the same POST. A
+    # plain command, never $( ), so GH_REST_STATUS reaches the log line below.
+    if gh_rest_comment "$slug" "$n" "$cf" 2>/dev/null; then
       _lgsc_mark "$root" "$slug" "$n" "$h12" "commented $psh" >/dev/null
     else
       _lgt_log "$slug#$n @$h12: the self-check comment did not post (HTTP ${GH_REST_STATUS:-000}); next tick retries"

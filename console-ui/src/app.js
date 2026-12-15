@@ -21,6 +21,7 @@ import { SetupLineScreen } from './screens/SetupLine.js';
 import { RunScreen } from './screens/Run.js';
 import { BuildScreen } from './screens/Build.js';
 import { KanbanScreen } from './screens/Kanban.js';
+import { BoardScreen } from './screens/Board.js';
 import { BuildOrderScreen } from './screens/BuildOrder.js';
 import { PRScreen } from './screens/PR.js';
 import { ChatScreen } from './screens/Chat.js';
@@ -81,6 +82,7 @@ export const ROUTES = [
   ['/runs/:id', RunScreen],
   ['/builds/:id', BuildScreen],
   ['/kanban', KanbanScreen],
+  ['/board/:project', BoardScreen],
   ['/build-order', BuildOrderScreen],
   ['/pr/:project/:number', PRScreen],
   ['/merge-queue', MergeQueueScreen],
@@ -176,7 +178,7 @@ export const NAV = [
   // machines ARE. HISTORY and the command log are its drill-downs; the side
   // menu gives each its own entry in Logs (BH-9118).
   { to: '/now', label: 'NOW', icon: IconNow, group: 'overview', bottom: true, match: (p) => p === '/now' },
-  { to: '/kanban', label: 'KANBAN', icon: IconKanban, group: 'overview', bottom: true, match: (p) => p === '/kanban' || p === '/build-order' || p === '/merge-queue' || p === '/lead-reviews' || p.startsWith('/pr/') },
+  { to: '/kanban', label: 'KANBAN', icon: IconKanban, group: 'overview', bottom: true, match: (p) => p === '/kanban' || p.startsWith('/board/') || p === '/build-order' || p === '/merge-queue' || p === '/lead-reviews' || p.startsWith('/pr/') },
   { to: '/chat', label: 'CHAT', icon: IconChat, group: 'overview', match: (p) => p === '/chat' },
   { to: '/alerts', label: 'ALERTS', icon: IconAlerts, group: 'overview', bottom: true, match: (p) => p === '/alerts' || p === '/components' || p.startsWith('/alerts/decisions/'), badge: true },
   // NEEDS is the superset ALERTS is one quarter of: alerts, dead-lettered

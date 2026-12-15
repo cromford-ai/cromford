@@ -10,8 +10,17 @@
 #   trk_gh_cli_comments <n>             the whole thread, gh api --paginate
 #   trk_gh_cli_comment <n> <bodyfile>   POST a comment, gh api -F body=@<file>
 #
-# The two gh CLI helpers send exactly what bin/fly-pool.sh sent before, so its
-# fakes (a bare body, no HTTP status line) keep working. TRK_GH_CLI names the
+# and four for the console command libs (BH-11452: ticket-hold-cmd,
+# issue-comment-cmd, steer-deliver):
+#
+#   trk_gh_cli_issue <n>                the issue, gh api repos/<s>/issues/<n>
+#   trk_gh_cli_comment_stdin <n>        POST a comment, JSON body on stdin
+#                                       (gh api -X POST ... --input -)
+#   trk_gh_cli_label_add <n> <label>    POST {"labels":[<label>]} on stdin
+#   trk_gh_cli_label_delete <n> <label> DELETE .../labels/<label>
+#
+# The gh CLI helpers send exactly what bin/fly-pool.sh and the command libs
+# sent before, so their fakes (a bare body, no HTTP status line) keep working. TRK_GH_CLI names the
 # command they run: unset or `gh` is the gh binary; any other value must be a
 # declared shell function (fly-pool's hold__gh, the read under its time cut).
 #
@@ -78,4 +87,73 @@ trk_gh_cli_comment() {
   else
     "$TRK_GH_CLI" api "repos/$TRK_SLUG/issues/$n/comments" -F "body=@$f"
   fi
+}
+
+# _trk_gh_cli_run <args...> — run <cli> <args...>: the gh binary when
+# TRK_GH_CLI is unset or `gh`, else the declared function TRK_GH_CLI names.
+_trk_gh_cli_run() {
+  if [ "${TRK_GH_CLI:-gh}" = gh ]; then gh "$@"; else "$TRK_GH_CLI" "$@"; fi
+}
+
+# _trk_gh_cli_args_ok <n> — TRK_SLUG and <n> are well formed and the cli is
+# usable. The check every helper below runs before a call.
+_trk_gh_cli_args_ok() {
+  [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ "${1:-}" =~ ^[0-9]+$ ]] \
+    && _trk_gh_cli_ok
+}
+
+# _trk_gh_cli_write <line> — log <line> to TRK_LOG; in a dry run print
+# `DRYRUN <line>` and return 0 (the caller then returns 0 and sends nothing).
+# rc 1 means "send it".
+_trk_gh_cli_write() {
+  [ -n "${TRK_LOG:-}" ] && printf '%s\n' "$1" >> "$TRK_LOG"
+  [ "${TRK_DRY:-0}" = 1 ] || return 1
+  printf 'DRYRUN %s\n' "$1"
+}
+
+# trk_gh_cli_issue <n> — the issue object:
+#   <cli> api repos/$TRK_SLUG/issues/<n>
+# gh's stdout, stderr and rc, untouched (the read ticket-hold-cmd and
+# issue-comment-cmd sent). rc 1 and no call on a bad slug, number or cli. A
+# read: no dry-run arm.
+trk_gh_cli_issue() {
+  _trk_gh_cli_args_ok "${1:-}" || return 1
+  _trk_gh_cli_run api "repos/$TRK_SLUG/issues/$1"
+}
+
+# trk_gh_cli_comment_stdin <n> — POST one comment on issue (or PR) <n>; the
+# JSON body ({"body":...}) comes on this function's stdin:
+#   <cli> api -X POST repos/$TRK_SLUG/issues/<n>/comments --input -
+# gh's stdout, stderr and rc. rc 1 and no call on a bad slug, number or cli. A
+# dry run logs the line, prints DRYRUN, reads no stdin, rc 0.
+trk_gh_cli_comment_stdin() {
+  _trk_gh_cli_args_ok "${1:-}" || return 1
+  _trk_gh_cli_write "gh api -X POST repos/$TRK_SLUG/issues/$1/comments --input -" && return 0
+  _trk_gh_cli_run api -X POST "repos/$TRK_SLUG/issues/$1/comments" --input -
+}
+
+# trk_gh_cli_label_add <n> <label> — add one label to issue <n>:
+#   jq -nc --arg l <label> '{labels:[$l]}' | <cli> api -X POST
+#     repos/$TRK_SLUG/issues/<n>/labels --input -
+# For <label> = hold the stdin is byte-identical to the old
+# jq -nc '{labels:["hold"]}'. <label> must match ^[A-Za-z0-9._-]{1,50}$; rc 1
+# and no call otherwise, or on a bad slug, number or cli. A dry run logs the
+# line, prints DRYRUN, rc 0.
+trk_gh_cli_label_add() {
+  local label="${2:-}"
+  _trk_gh_cli_args_ok "${1:-}" && [[ "$label" =~ ^[A-Za-z0-9._-]{1,50}$ ]] || return 1
+  _trk_gh_cli_write "gh api -X POST repos/$TRK_SLUG/issues/$1/labels --input - (labels: $label)" && return 0
+  jq -nc --arg l "$label" '{labels:[$l]}' \
+    | _trk_gh_cli_run api -X POST "repos/$TRK_SLUG/issues/$1/labels" --input -
+}
+
+# trk_gh_cli_label_delete <n> <label> — remove one label from issue <n>:
+#   <cli> api -X DELETE repos/$TRK_SLUG/issues/<n>/labels/<label>
+# gh's stdout, stderr and rc (a 404 for a label that is not on is gh's rc,
+# as before). Same label rule and dry-run arm as trk_gh_cli_label_add.
+trk_gh_cli_label_delete() {
+  local label="${2:-}"
+  _trk_gh_cli_args_ok "${1:-}" && [[ "$label" =~ ^[A-Za-z0-9._-]{1,50}$ ]] || return 1
+  _trk_gh_cli_write "gh api -X DELETE repos/$TRK_SLUG/issues/$1/labels/$label" && return 0
+  _trk_gh_cli_run api -X DELETE "repos/$TRK_SLUG/issues/$1/labels/$label"
 }

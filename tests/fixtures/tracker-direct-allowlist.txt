@@ -12,7 +12,6 @@ bin/board-conformance.sh
 bin/bootstrap-machine.sh
 bin/box-chat.sh
 bin/ci-image-rollout.sh
-bin/cmd-dispatch-issue.sh
 bin/cost-local-brake.sh
 bin/cost-rollup.sh
 bin/data-lane-apply.sh
@@ -25,7 +24,6 @@ bin/hotfix-migrate.sh
 bin/hotfix-seen.sh
 bin/launch-fastpath.sh
 bin/lead-review-land.sh
-bin/lead-review.sh
 bin/lead-verdict.sh
 bin/lib/archie-fm-improve/tickets.sh
 bin/lib/archie-fm-queue/enqueue.sh
@@ -49,10 +47,8 @@ bin/lib/hold.sh
 bin/lib/hotfix-lib.sh
 bin/lib/inapp-deps/core.sh
 bin/lib/inapp-deps/release.sh
-bin/lib/issue-comment-cmd.sh
 bin/lib/issue-record.sh
 bin/lib/issue-state-lib.sh
-bin/lib/lead-gates-selfcheck.sh
 bin/lib/mc-full-label-expiry.sh
 bin/lib/mc-prequeue.d/dispatch.sh
 bin/lib/mc-prequeue.d/red-comment.sh
@@ -71,7 +67,6 @@ bin/lib/pr-dep-gate.sh
 bin/lib/pr-owner/stale.sh
 bin/lib/pr-owner/superseded.sh
 bin/lib/pr-self-check-validate.sh
-bin/lib/pr-self-check.sh
 bin/lib/queue-flake-fix.sh
 bin/lib/queue-risk.sh
 bin/lib/rb-full-ci-label.sh
@@ -99,8 +94,6 @@ bin/lib/slice-prs.sh
 bin/lib/slice-remainder.sh
 bin/lib/stack-wait.sh
 bin/lib/starved-ready.sh
-bin/lib/steer-deliver.sh
-bin/lib/ticket-hold-cmd.sh
 bin/lib/ticket-ownership.sh
 bin/lib/triage-hotfix-lib.sh
 bin/lib/triage-shards-lib.sh

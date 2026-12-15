@@ -1,0 +1,11 @@
+{
+  "env": "MC_COMBINED_TYPECHECK",
+  "read_in": "bin/merge-conductor.d/bh-10235-combined-typecheck.sh",
+  "type": "int",
+  "default": 0,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-10235: 1 = before the conductor enqueues a project's READY PRs into its Mergify queue, it type-checks them together on main plus the project's QUEUED PRs (bin/prequeue-combined.sh, one detached run per new candidate set), holds out the first PR that turns the check red with a comment naming the error lines and the PR it collides with, and lets the rest enter. Needs catalog/combined-typecheck.d/<project>.json too. 0 = off: every READY PR enqueues as before. Per project: lane.merge-conductor.<project>.mc_combined_typecheck (seeded 1 for project-3)."
+}

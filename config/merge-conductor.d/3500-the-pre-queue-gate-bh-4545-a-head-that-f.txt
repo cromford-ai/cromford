@@ -41,7 +41,7 @@
                 return 0 ;;
         esac
       fi
-      [ "$PQ_DEFER" = 1 ] || { command -v ae_mark >/dev/null 2>&1 && ae_mark "$P" ready "$KEY" "$HEAD"; }
+      if [ "$MERGES" = 1 ] && [ "${QUEUE:-0}" = 1 ] && [ "${PREV:-}" != QUEUED ] && [ "$PQ_DEFER" != 1 ] && command -v mc_cct_gate >/dev/null 2>&1; then CCT_VERDICT=proceed; mc_cct_gate "$P" "$SLUG" "$NUM" "$HEAD" "$KEY"; case "$CCT_VERDICT" in hold|red) return 0 ;; esac; fi; [ "$PQ_DEFER" = 1 ] || { command -v ae_mark >/dev/null 2>&1 && ae_mark "$P" ready "$KEY" "$HEAD"; }
       # A READY ROW THAT IS NOT ENQUEUED SAYS WHY (Lane D, 2026-09-24): this
       # return was silent, so a READY row under a merges pause, observe mode or
       # a missing merge flag read as the silent-skip shape. Once per (PR, head).

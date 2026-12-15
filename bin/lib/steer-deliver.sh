@@ -33,6 +33,17 @@
 # NEVER ON THE PAT. A PAT comment is a person's comment to hold_classify, and an
 # operator's note can carry hold or lift words. No App token is a not-ok report.
 
+# The tracker seam (BH-11452): column 4 through tracker_board_prefix, the
+# GitHub calls through the exact-argv trk_gh_cli_* helpers (same gh argv and
+# stdin as before), and the contract arm (bin/lib/tracker-cmd.sh) for a linear
+# or jira project. Literal paths, so a scratch closure carries them.
+# shellcheck source=bin/lib/tracker.sh
+declare -F tracker_board_prefix >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker/gh-thread.sh
+declare -F trk_gh_cli_comments >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker/gh-thread.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker-cmd.sh
+declare -F tcmd_contract_kind >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker-cmd.sh" 2>/dev/null || true
+
 _sd_log() {
   local root="${HARNESS:-${H:-}}"
   [ -n "$root" ] || return 0
@@ -50,7 +61,7 @@ _sd_target() {
   pjs=$("$root/bin/fleet-conf.sh" --projects 2>/dev/null) && [ -n "${pjs//[[:space:]]/}" ] || return 1
   grep -qxF -- "$project" <<<"$pjs" || return 3
   slug=$("$root/bin/fleet-conf.sh" "$project" repo 2>/dev/null) || return 1
-  bp=$("$root/bin/fleet-conf.sh" "$project" board_prefix 2>/dev/null) || return 1
+  bp=$(HARNESS="$root" tracker_board_prefix "$project" 2>/dev/null) || return 1
   [ "$bp" = "-" ] && [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 3
   printf '%s %s\n' "$slug" "$n"
 }
@@ -64,7 +75,7 @@ _sd_comment() {
   case "$minted:${GH_TOKEN:-}" in
     1:ghs_*)
       errf=$(mktemp) || { echo "no temp file"; command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset; return 1; }
-      if jq -nc --arg b "$text" '{body:$b}' | gh api -X POST "repos/$slug/issues/$n/comments" --input - >/dev/null 2>"$errf"; then
+      if jq -nc --arg b "$text" '{body:$b}' | TRK_SLUG="$slug" trk_gh_cli_comment_stdin "$n" >/dev/null 2>"$errf"; then
         rc=0
       else
         echo "comment not posted: $(head -n 1 "$errf" | tr -d '\r\t' | cut -c1-200)"
@@ -81,7 +92,7 @@ _sd_comment() {
 # comments could not be read.
 _sd_posted() {
   local slug="$1" n="$2" id="$3" prefix="${4:-}" pages
-  pages=$(gh api --paginate "repos/$slug/issues/$n/comments?per_page=100" 2>/dev/null) || return 2
+  pages=$(TRK_SLUG="$slug" trk_gh_cli_comments "$n" 2>/dev/null) || return 2
   jq -se --arg m "<!-- steer-note:$id -->" --arg p "$prefix" \
     '[.[] | if type == "array" then .[] else empty end | (.body // "")
       | select(contains($m) or ($p != "" and startswith($p)))] | length > 0' >/dev/null 2>&1 <<<"$pages"
@@ -95,6 +106,12 @@ _sd_one() {
   mode=$(jq -r '.mode // ""' <<<"$note"); text=$(jq -r '.text // ""' <<<"$note")
   actor=$(jq -r '.actor // "console"' <<<"$note"); id=$(jq -r '.id // ""' <<<"$note")
   mark=$'\n\n'"<!-- steer-note:$id -->"
+  # A linear or jira project goes through the tracker contract and never
+  # reaches gh. Its board-prefix read comes first, so a board project still
+  # gets _sd_target's refusal below.
+  if declare -F tcmd_contract_kind >/dev/null 2>&1 && HARNESS="${HARNESS:-${H:-}}" tcmd_contract_kind "$project"; then
+    HARNESS="${HARNESS:-${H:-}}" tcmd_steer_one "$note"; return $?
+  fi
   tgt=$(_sd_target "$project" "$ticket"); rc=$?
   case "$rc" in
     0) ;;

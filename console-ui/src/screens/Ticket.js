@@ -13,9 +13,17 @@
 // (useTicketHold) and the newest transcript (api.jobTranscript) are what Jobs,
 // Job, Build and PR already fetch. The ticket's steer notes (api.steerNotes)
 // feed the "Step in" echo, and a send reloads them.
+//
+// BH-8919: a hosted-board ticket. The project is the `?project=` query (a
+// board list link sets it; validated) or the newest job's project. When a
+// project is known, the connections read runs beside the projects read (the
+// same render, so in parallel). If both rows say the project is hosted
+// (lib/hosted-board.js isHostedProject), TicketView gets the board actions
+// (screens/board/ticket-actions.js). Any other project passes null, and the
+// page does not change.
 
 import { useRef } from 'preact/hooks';
-import { html, Link } from '../router.js';
+import { html, Link, useSearchParam } from '../router.js';
 import { api } from '../api.js';
 import { useApi, useDocumentVisible } from '../lib/hooks.js';
 import { Skeleton, ErrorBox } from '../ui/primitives.js';
@@ -33,6 +41,8 @@ import {
   parseTranscript, sessionLive, stationName
 } from '../lib/ticket-detail.js';
 import { JobsTable } from './Jobs.js';
+import { TicketActions } from './board/ticket-actions.js';
+import { isHostedProject, validProject } from '../lib/hosted-board.js';
 
 const REFRESH_MS = 20000;
 
@@ -41,13 +51,18 @@ export function TicketScreen({ ticket }) {
   const rows = jobs.data ? jobRows(jobs.data) : [];
   const job = ticketJob(rows);
   const jobId = job ? job.id : null;
-  const project = job ? job.project : null;
+  const queryProject = validProject(useSearchParam('project'));
+  const project = queryProject || (job ? job.project : null);
   const visible = useDocumentVisible();
 
   const detail = useApi(() => (jobId ? api.job(jobId) : Promise.resolve(null)), [jobId], { intervalMs: REFRESH_MS });
   const projects = useApi(() => (project ? api.projects() : Promise.resolve(null)), [project], { intervalMs: 300000 });
   const projectRow = projects.data && Array.isArray(projects.data.projects)
     ? projects.data.projects.find((p) => p.project === project) || null : null;
+  const conns = useApi(() => (project ? api.connections() : Promise.resolve(null)), [project], { intervalMs: 300000 });
+  const connRow = conns.data && Array.isArray(conns.data.connections)
+    ? conns.data.connections.find((c) => c.project === project) || null : null;
+  const actions = isHostedProject(projectRow, connRow) ? html`<${TicketActions} project=${project} ticket=${ticket}/>` : null;
   const prNo = ticketFacts({ ticket, rows, detail: okDetail(detail.data), pr: null, project: projectRow }).prNumber;
   const pr = useApi(() => (project && prNo ? api.pr(project, prNo) : Promise.resolve(null)), [project, prNo], { intervalMs: 60000 });
   // The transcript polls only while the tab is in front, as Chat does.
@@ -78,7 +93,8 @@ export function TicketScreen({ ticket }) {
       transcriptBody=${transcript.data && transcript.data.transcript ? transcript.data.transcript.body : null}
       hold=${th.hold} holdReload=${th.reload}
       steerNotes=${notes.data && Array.isArray(notes.data.notes) ? notes.data.notes : null}
-      steerError=${notes.error ? notes.error.message || 'load failed' : null} steerReload=${notes.reload}/>`;
+      steerError=${notes.error ? notes.error.message || 'load failed' : null} steerReload=${notes.reload}
+      actions=${actions}/>`;
 }
 
 // A payload that is not the shape the page reads is treated as absent.
@@ -89,7 +105,7 @@ const STATE_CHIP = { now: 'On the line', held: 'Parked', fail: 'Stopped' };
 
 export function TicketView({
   ticket, rows = [], asOf = null, detail = null, pr = null, project = null, transcriptBody = null,
-  hold = null, holdReload, steerNotes = null, steerError = null, steerReload
+  hold = null, holdReload, steerNotes = null, steerError = null, steerReload, actions = null
 }) {
   const composeRef = useRef(null);
   const line = lineTickets(rows);
@@ -104,6 +120,7 @@ export function TicketView({
         <${Link} to="/jobs" class="crumb">← JOBS<//>
         <${PageHeadline} chip="Ticket" asOf=${asOf ? `Coordination DB · as of ${clockTime(asOf)}` : null}
           line1=${ticket} line2="No jobs on file."/>
+        ${actions}
         <div class="empty">
           <span class="empty__title">NOTHING ON FILE</span>
           <span class="empty__note">No job has claimed ${ticket}. A ticket shows up here once a lane claims a row for it.</span>
@@ -135,6 +152,7 @@ export function TicketView({
         line1=${ticket}
         line2=${f.title || `${fmtNum(rows.length)} ${rows.length === 1 ? 'job' : 'jobs'} in ${fmtNum(projects.length)} ${projects.length === 1 ? 'project' : 'projects'}.`}
         lede=${where}/>
+      ${actions}
 
       <div class="d-meta">
         ${f.project ? html`<span>Project <${Link} to=${projLink}>${f.project}<//></span>` : null}

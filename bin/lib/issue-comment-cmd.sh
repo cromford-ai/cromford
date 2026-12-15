@@ -19,6 +19,16 @@
 
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "${BASH_SOURCE[0]%/*}/gh-app-auth.sh" ] && . "${BASH_SOURCE[0]%/*}/gh-app-auth.sh"
+# The tracker seam (BH-11452): column 4 through tracker_board_prefix, the
+# GitHub calls through the exact-argv trk_gh_cli_* helpers (same gh argv and
+# stdin as before), and the contract arm for a linear or jira project.
+# Literal paths, so a scratch closure carries them.
+# shellcheck source=bin/lib/tracker.sh
+declare -F tracker_board_prefix >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker/gh-thread.sh
+declare -F trk_gh_cli_issue >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker/gh-thread.sh" 2>/dev/null || true
+# shellcheck source=bin/lib/tracker-cmd.sh
+declare -F tcmd_contract_kind >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker-cmd.sh" 2>/dev/null || true
 
 ICC_BODY_MAX=20000
 
@@ -34,7 +44,7 @@ icc__err() { head -n 1 "$1" 2>/dev/null | tr -d '\r\t' | cut -c1-200; }
 
 icc__run() {
   local project="${1:-}" payload="${2:-}" id="${3:-}"
-  local pjs slug bp n body blen errf ij cj marker
+  local pjs slug bp n body blen errf ij cj marker contract=0
   local root="${HARNESS:-${H:-}}"
 
   # Project: in fleet.conf, and a GitHub-issues board (no board-API prefix).
@@ -46,10 +56,14 @@ icc__run() {
   fi
   grep -qxF -- "$project" <<<"$pjs" || { echo "refused: $project is not a GitHub-issues board"; return 3; }
   if ! slug=$("$root/bin/fleet-conf.sh" "$project" repo 2>/dev/null) \
-     || ! bp=$("$root/bin/fleet-conf.sh" "$project" board_prefix 2>/dev/null); then
+     || ! bp=$(HARNESS="$root" tracker_board_prefix "$project" 2>/dev/null); then
     echo "comment not posted: fleet-conf $project could not be read; retry"; return 1
   fi
-  if [ "$bp" != "-" ] || [ "$slug" = "-" ] || ! [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+  # A linear or jira project (no board prefix) takes the contract arm
+  # (bin/lib/tracker-cmd.sh) after the payload checks; it never reaches gh.
+  [ "$bp" = "-" ] && declare -F tcmd_contract_kind >/dev/null 2>&1 \
+    && HARNESS="$root" tcmd_contract_kind "$project" && contract=1
+  if [ "$contract" != 1 ] && { [ "$bp" != "-" ] || [ "$slug" = "-" ] || ! [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; }; then
     echo "refused: $project is not a GitHub-issues board"; return 3
   fi
 
@@ -63,12 +77,15 @@ icc__run() {
   [ "$blen" -le "$ICC_BODY_MAX" ] || { echo "refused: body too long"; return 3; }
   [[ "$id" =~ ^[1-9][0-9]*$ ]] || { echo "refused: bad command id"; return 3; }
   marker="<!-- mc-command:$id -->"
+  if [ "$contract" = 1 ]; then
+    HARNESS="$root" tcmd_comment_cmd "$project" "$n" "$payload" "$marker" "$id"; return $?
+  fi
 
   command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$slug" || true; }
   case "${GH_TOKEN:-}" in ghs_*) ;; *) echo "comment not posted: no App token on this box; retry"; return 1 ;; esac
 
   errf=$(mktemp) || { echo "comment not posted: no temp file"; return 1; }
-  if ! ij=$(gh api "repos/$slug/issues/$n" 2>"$errf") || [ -z "$ij" ]; then
+  if ! ij=$(TRK_SLUG="$slug" trk_gh_cli_issue "$n" 2>"$errf") || [ -z "$ij" ]; then
     echo "comment not posted: issue read failed ($(icc__err "$errf"))"; rm -f "$errf"; return 1
   fi
   if ! jq -e 'type=="object" and has("state")' >/dev/null 2>&1 <<<"$ij"; then
@@ -79,7 +96,7 @@ icc__run() {
   # Every page of comments, merged into one array. Never post blind.
   # gh's own exit code is read before jq sees the pages, so a failed read is
   # never an empty list, with or without pipefail.
-  if ! cj=$(gh api --paginate "repos/$slug/issues/$n/comments?per_page=100" 2>"$errf") \
+  if ! cj=$(TRK_SLUG="$slug" trk_gh_cli_comments "$n" 2>"$errf") \
      || ! cj=$(jq -cs 'add // []' 2>/dev/null <<<"$cj") || ! jq -e 'type=="array"' >/dev/null 2>&1 <<<"$cj"; then
     echo "comment not posted: comments read failed on #$n ($(icc__err "$errf")); retry"; rm -f "$errf"; return 1
   fi
@@ -89,7 +106,7 @@ icc__run() {
 
   # The body goes by stdin, never argv.
   if ! jq -c --arg m "$marker" '{body: (.body + "\n\n" + $m)}' <<<"$payload" \
-       | gh api -X POST "repos/$slug/issues/$n/comments" --input - >/dev/null 2>"$errf"; then
+       | TRK_SLUG="$slug" trk_gh_cli_comment_stdin "$n" >/dev/null 2>"$errf"; then
     echo "comment not posted on #$n ($(icc__err "$errf"))"; rm -f "$errf"; return 1
   fi
   rm -f "$errf"

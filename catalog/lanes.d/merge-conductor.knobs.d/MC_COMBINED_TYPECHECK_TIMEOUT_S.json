@@ -1,0 +1,11 @@
+{
+  "env": "MC_COMBINED_TYPECHECK_TIMEOUT_S",
+  "read_in": "bin/merge-conductor.d/bh-10235-combined-typecheck.sh",
+  "type": "int",
+  "default": 1200,
+  "min": 60,
+  "max": 7200,
+  "unit": "seconds",
+  "zero_means": null,
+  "note": "BH-10235: the wall clock cap of one combined type check run (every probe and setup of one candidate set). A run killed by it is settled to could-not-run on the next tick, and its members enter as before. Settings row: lane.merge-conductor[.<project>].mc_combined_typecheck_timeout_s. It is also the wait bound: a head held combined-typecheck-pending for longer than this proceeds without a combined verdict (one COMBINED_TYPECHECK_WAIVED log line)."
+}

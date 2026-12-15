@@ -1198,14 +1198,11 @@ review_one() {
   elif [ -z "$tn" ]; then
     thread_note="(no Closes #<n> line in the PR body)"
   else
+    # BH-11452: the issue and comments reads, on the github-issues adapter
+    # (bin/lib/lead-review/ticket-thread.sh). Never in a subshell: the note
+    # below reads GH_REST_STATUS of the failed read.
     thread_note=""; tdone=0
-    gh_rest GET "repos/$repo/issues/$tn" > "$WT.issue" 2>/dev/null \
-      && jq -e 'type == "object"' "$WT.issue" >/dev/null 2>&1 && tdone=1
-    if [ "$tdone" = 1 ]; then
-      tdone=0
-      gh_rest GET "repos/$repo/issues/$tn/comments?per_page=100" > "$WT.comments" 2>/dev/null \
-        && jq -e 'type == "array"' "$WT.comments" >/dev/null 2>&1 && tdone=1
-    fi
+    lr_thread_read "$repo" "$tn" "$WT.issue" "$WT.comments" && tdone=1
 # >>> ticket thread render (BH-5799)
     # Each comment's id rides under its heading (the heading line is unchanged),
     # so the reviewer can match the plan's 'Spec changes from comments' ids.

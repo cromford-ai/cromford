@@ -59,6 +59,18 @@ async function findTicket(env, project, idOrKey) {
     || (await env.DB.prepare(TICKET_BY_KEY_SQL).bind(project, idOrKey).first());
 }
 
+// BH-8919: a mirrored ticket (source is not 'hosted') takes no write until
+// wave 5 decides where its writes go. The answer is a Response, so posted()
+// returns it before commit: no idem row, no event row, no ticket change.
+// Exact match: 'Hosted' is not 'hosted' (create writes the literal).
+function mirrored(row) {
+  if (row.source === "hosted") return null;
+  return json(409, {
+    error: "mirrored",
+    reason: `${row.key} is mirrored from ${row.source}. Writes to mirrored tickets are not enabled yet.`,
+  });
+}
+
 // Wraps a handler with the token check. The handler gets the actor.
 function authed(handler) {
   return async (ctx) => {
@@ -244,6 +256,8 @@ export const routes = [
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
+      const refused = mirrored(row);
+      if (refused) return refused;
       if (blank(body.body) || body.body.length > k.commentMax) return bad("body");
       if (body.isInternal !== undefined && typeof body.isInternal !== "boolean") return bad("isInternal");
       const cid = crypto.randomUUID();
@@ -269,6 +283,8 @@ export const routes = [
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
+      const refused = mirrored(row);
+      if (refused) return refused;
       if (!STATUSES.has(body.toStatus)) return bad("toStatus");
       if (body.toStatus === row.status) return json(200, await updated(env, project, row, {}));
       return {
@@ -288,6 +304,8 @@ export const routes = [
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
+      const refused = mirrored(row);
+      if (refused) return refused;
       if (!TURNS.has(body.to)) return bad("to");
       return {
         status: 200,
@@ -306,6 +324,8 @@ export const routes = [
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
+      const refused = mirrored(row);
+      if (refused) return refused;
       const kind = body.kind ?? null;
       const who = body.id ?? null;
       const clear = kind === null && who === null;

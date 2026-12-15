@@ -165,6 +165,16 @@ trk_gh_comments_page() {
   gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?per_page=100&page=$2"
 }
 
+# trk_gh_comments_first <n> — the first raw page (per_page=100) of issue <n>'s
+# comments with NO page parameter: the exact URL bin/lead-review.sh review_one
+# sent before BH-11452, so its gh stubs and ETag keys see no change. Read by
+# lr_thread_read (bin/lib/lead-review/ticket-thread.sh). rc as gh_rest; 1 on a
+# bad slug or number.
+trk_gh_comments_first() {
+  _trk_gh_ok "${1:-}" || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "repos/$TRK_SLUG/issues/$1/comments?per_page=100"
+}
+
 # trk_gh_comments_since <n> <since-iso> — one raw page (per_page=100) of issue
 # <n>'s comments made or edited at or after <since-iso> (GitHub's own `since`
 # filter), exactly as gh_rest answers it, for bin/human-gate-sweep.sh's reply

@@ -1,0 +1,9 @@
+{
+  "setup": "pnpm install --frozen-lockfile && pnpm exec prisma generate",
+  "setup_paths": [
+    "*lock*",
+    "prisma"
+  ],
+  "cmd": "pnpm typecheck",
+  "runner": "local"
+}

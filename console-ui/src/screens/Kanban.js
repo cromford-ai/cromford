@@ -18,6 +18,8 @@ import {
 } from '../lib/tickets.js';
 import { externalClaims, ticketClaim, claimAge, claimIsStaleBranch, claimIsMerged } from '../lib/lanes.js';
 import { Section, Skeleton, Empty, ErrorBox, Legend } from '../ui/primitives.js';
+import { useHostedProjects, boardHref } from '../lib/hosted-board.js';
+import { useBoardTickets } from './Board.js';
 import { agoFromMinutes, minutesSince, snapshotLabel, safeHttpsUrl, prNumberFromUrl, fmtNum } from '../lib/format.js';
 import { tierLabel } from '../lib/labels.js';
 import { stageLabel } from '../lib/stages.js';
@@ -516,9 +518,22 @@ function Boards({ project, projects }) {
   // calls out to the client board APIs. It is a snapshot, so its age is stated
   // rather than implied.
   const snap = useApi(() => api.ticketsSnapshot(), [], { intervalMs: 60000 });
+  // BH-8919: a hosted project (adapter `board`, prefix /api/hosted-board/) reads
+  // its own tables live instead of its snapshot entry. The projects and
+  // connections reads run in parallel. null (loading or failed) means "not
+  // known", and then every project keeps the snapshot, as before.
+  const hostedSet = useHostedProjects(api, useApi);
+  const isHosted = (p) => Boolean(hostedSet && hostedSet.has(p));
+  // The fleet's projects, when it has some. A hosted pane does not need the
+  // snapshot, so it renders whatever state the snapshot is in.
+  const fleetList = project ? [project] : projects;
+  const hostedPanes = fleetList.filter(isHosted).map((p) => html`<${HostedBoardPane} key=${`hb-${p}`} project=${p}/>`);
+  const snapNeeded = !fleetList.length || fleetList.some((p) => !isHosted(p));
+  const stack = (...parts) => html`<div style="display:flex;flex-direction:column;gap:20px">${parts}</div>`;
 
-  if (snap.loading && !snap.data) return html`<${Skeleton} rows=${4} height=${70}/>`;
-  if (snap.error && !snap.data) return html`<${ErrorBox} error=${snap.error} onRetry=${snap.reload}/>`;
+  if (!snapNeeded) return stack(hostedPanes);
+  if (snap.loading && !snap.data) return stack(hostedPanes, html`<${Skeleton} rows=${4} height=${70}/>`);
+  if (snap.error && !snap.data) return stack(hostedPanes, html`<${ErrorBox} error=${snap.error} onRetry=${snap.reload}/>`);
 
   // A 200 is not proof of a snapshot. The route answers 200 with
   // {ok:false, unavailable:"..."} when the watchdog read fails, and 200 with
@@ -528,7 +543,7 @@ function Boards({ project, projects }) {
   // a fault" for four projects that certainly have one.
   const usable = snapshotUsable(snap.data);
   if (!usable.usable) {
-    return html`
+    return stack(hostedPanes, html`
       <${Section} title="CLIENT BOARDS" note="from the hub's ticket snapshot">
         <div class="banner banner--warn">
           <span>
@@ -537,15 +552,16 @@ function Boards({ project, projects }) {
           </span>
           <button class="btn btn--sm" style="margin-left:auto" onClick=${snap.reload}>RETRY</button>
         </div>
-      <//>`;
+      <//>`);
   }
 
   const ageMin = snapshotAgeMinFromEpochSeconds(snap.data.generated_at_epoch);
-  const carried = ticketProjects(snap.data);
+  // A hosted project's snapshot entry is not shown, so it is not counted.
+  const carried = ticketProjects(snap.data).filter((p) => !isHosted(p));
   // Show what the fleet runs, not just what the snapshot carries: a project
   // with no OS board has to render its own honest empty state rather than
   // silently disappearing from the tab.
-  const list = project ? [project] : (projects.length ? projects : carried);
+  const list = fleetList.length ? fleetList : carried;
   const grandTotal = carried.reduce(
     (n, p) => n + ticketTotal(snap.data.projects[p] && snap.data.projects[p].tickets), 0);
 
@@ -560,13 +576,49 @@ function Boards({ project, projects }) {
           · pushed by the hub, not read live from the client boards
         </span>
       </div>
-      ${list.map((p) => html`
-        <${BoardPane} key=${p} project=${p} snapshot=${snap.data}/>`)}
+      ${list.map((p) => (isHosted(p)
+        ? html`<${HostedBoardPane} key=${`hb-${p}`} project=${p}/>`
+        : html`<${BoardPane} key=${p} project=${p} snapshot=${snap.data}/>`))}
     </div>`;
 }
 
-function BoardPane({ project, snapshot }) {
-  if (!projectInSnapshot(snapshot, project)) {
+// BH-8919: a hosted project's pane. GET boards, then GET the first page of
+// tickets of boards[0] (the second read needs the board id, so they run in
+// sequence). It does not poll: the operator reads again on RETRY.
+function HostedBoardPane({ project }) {
+  const boards = useApi(() => api.hbBoards(project), [project]);
+  const list = boards.data && Array.isArray(boards.data.boards) ? boards.data.boards : null;
+  const board = list && list.length ? list[0] : null;
+  if (boards.loading && !boards.data) return html`<${HostedFrame} project=${project}><${Skeleton} rows=${3} height=${70}/><//>`;
+  if (boards.error) return html`<${HostedFrame} project=${project}><${ErrorBox} error=${boards.error} onRetry=${boards.reload}/><//>`;
+  if (!board) {
+    return html`<${HostedFrame} project=${project}>
+      <${Empty} title=${`no product board for ${project}`} note="Open the board for the setup command."/>
+    <//>`;
+  }
+  return html`<${HostedBoardTickets} key=${board.id} project=${project} board=${board}/>`;
+}
+
+function HostedBoardTickets({ project, board }) {
+  const t = useBoardTickets(project, board.id);
+  if (t.loading) return html`<${HostedFrame} project=${project}><${Skeleton} rows=${3} height=${70}/><//>`;
+  if (t.error && !t.rows.length) return html`<${HostedFrame} project=${project}><${ErrorBox} error=${t.error} onRetry=${t.reload}/><//>`;
+  return html`<${BoardPane} project=${project} tickets=${t.rows} hosted=${{ board, nextCursor: t.nextCursor }}/>`;
+}
+
+// The hosted pane's frame while it has no columns to show (loading, error, no board).
+const HostedFrame = ({ project, children }) => html`
+  <${Section} title=${html`BOARD · <${Link} to=${boardHref(project)}>${project}<//>`}
+    note="live from the product board"
+    right=${html`<${Link} to=${boardHref(project)} class="btn btn--sm">OPEN BOARD<//>`}>
+    ${children}
+  <//>`;
+
+// `snapshot`: the pane reads the project's snapshot entry. `tickets` with
+// `hosted` ({board, nextCursor}): the pane shows tickets read live from the
+// hosted board (BH-8919); the columns markup is the same.
+function BoardPane({ project, snapshot, tickets: liveTickets, hosted }) {
+  if (!hosted && !projectInSnapshot(snapshot, project)) {
     return html`
       <${Section} title=${`BOARD · ${project}`}>
         <${Empty} title="no OS board for this project"
@@ -576,15 +628,20 @@ function BoardPane({ project, snapshot }) {
       <//>`;
   }
 
-  const entry = snapshot.projects[project] || {};
-  const tickets = entry.tickets || [];
+  const entry = hosted ? { board_id: hosted.board.id } : (snapshot.projects[project] || {});
+  const tickets = hosted ? (liveTickets || []) : (entry.tickets || []);
   const cols = ticketColumns(tickets);
   const unknownCols = cols.filter((c) => !c.known && c.count > 0);
+  const titleTo = hosted ? boardHref(project) : `/p/${encodeURIComponent(project)}`;
+  const note = hosted
+    ? `${fmtNum(tickets.length)} ${hosted.nextCursor ? 'loaded tickets (first page; open the board for the rest)' : 'tickets'} · board ${entry.board_id} · live from the product board`
+    : `${fmtNum(tickets.length)} tickets${entry.board_id ? ` · board ${entry.board_id}` : ''}`;
 
   return html`
     <${Section}
-      title=${html`BOARD · <${Link} to=${`/p/${encodeURIComponent(project)}`}>${project}<//>`}
-      note=${`${fmtNum(tickets.length)} tickets${entry.board_id ? ` · board ${entry.board_id}` : ''}`}>
+      title=${html`BOARD · <${Link} to=${titleTo}>${project}<//>`}
+      note=${note}
+      right=${hosted ? html`<${Link} to=${boardHref(project)} class="btn btn--sm">OPEN BOARD<//>` : null}>
       ${unknownCols.length ? html`
         <div class="footnote">
           <span style="color:var(--amber-dk)">
@@ -602,7 +659,7 @@ function BoardPane({ project, snapshot }) {
               <span class="kb__count">${fmtNum(col.count)}</span>
             </div>
             ${col.tickets.slice(0, 40).map((t) => html`
-              <${TicketCard} key=${t.key} ticket=${t} project=${project}/>`)}
+              <${TicketCard} key=${t.key} ticket=${t} project=${project} hosted=${Boolean(hosted)}/>`)}
             ${col.tickets.length > 40 ? html`
               <span style="font-size:var(--fs-xs);color:var(--faint);padding:4px 2px">
                 +${col.tickets.length - 40} more not rendered
@@ -668,16 +725,16 @@ function ExternalCard({ claim }) {
 // not carry them yet, and inferring "ready to build" from an absent verdict
 // would invent the exact distinction this surface exists to show — so this
 // works unchanged before and after that hub change ships.
-function TicketCard({ ticket, project }) {
+function TicketCard({ ticket, project, hosted = false }) {
   const triage = ticketTriage(ticket);
   // Who is building it. A fleet claim renders as "harness" without naming a
   // box — every one of our lanes shares the same PAT.
   const claim = ticketClaim(ticket);
   return html`
     <div class=${triage.blockedOnClient ? 'card card--dead' : 'card'}
-      title=${`${ticket.key} — the snapshot carries no ticket URL yet`}>
+      title=${hosted ? `${ticket.key} — live from the product board` : `${ticket.key} — the snapshot carries no ticket URL yet`}>
       <div class="card__top">
-        <span class="card__key"><${TicketKey} k=${ticket.key}/></span>
+        <span class="card__key"><${TicketKey} k=${ticket.key} project=${hosted ? project : null}/></span>
         <span class="card__age">${agoFromMinutes(minutesSince(ticket.updatedAt))}</span>
       </div>
       <span class="card__body">${ticket.title || 'untitled'}</span>

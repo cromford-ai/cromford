@@ -1,0 +1,11 @@
+{
+  "env": "MC_COMBINED_TYPECHECK_MAX_SET",
+  "read_in": "bin/merge-conductor.d/bh-10235-combined-typecheck.sh",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "max": 50,
+  "unit": null,
+  "zero_means": null,
+  "note": "BH-10235: the most READY candidates one combined run checks, hotfix first, then PR number ascending; the rest wait for the next set and are logged deferred=<n>. Settings row: lane.merge-conductor[.<project>].mc_combined_typecheck_max_set."
+}

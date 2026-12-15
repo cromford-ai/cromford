@@ -2397,7 +2397,7 @@ pr_worker() {
                 return 0 ;;
         esac
       fi
-      [ "$PQ_DEFER" = 1 ] || { command -v ae_mark >/dev/null 2>&1 && ae_mark "$P" ready "$KEY" "$HEAD"; }
+      if [ "$MERGES" = 1 ] && [ "${QUEUE:-0}" = 1 ] && [ "${PREV:-}" != QUEUED ] && [ "$PQ_DEFER" != 1 ] && command -v mc_cct_gate >/dev/null 2>&1; then CCT_VERDICT=proceed; mc_cct_gate "$P" "$SLUG" "$NUM" "$HEAD" "$KEY"; case "$CCT_VERDICT" in hold|red) return 0 ;; esac; fi; [ "$PQ_DEFER" = 1 ] || { command -v ae_mark >/dev/null 2>&1 && ae_mark "$P" ready "$KEY" "$HEAD"; }
       # A READY ROW THAT IS NOT ENQUEUED SAYS WHY (Lane D, 2026-09-24): this
       # return was silent, so a READY row under a merges pause, observe mode or
       # a missing merge flag read as the silent-skip shape. Once per (PR, head).
@@ -3513,6 +3513,8 @@ tick_project() {
   fanin_end
   # PREQUEUE GROUPS (BH-8327): one prequeue group gate run per (repo, main).
   command -v mc_pq_group_tick_end >/dev/null 2>&1 && mc_pq_group_tick_end "$SLUG"
+  # THE COMBINED TYPE CHECK (BH-10235): one detached run per new candidate set.
+  command -v mc_cct_tick_end >/dev/null 2>&1 && mc_cct_tick_end "$SLUG"
   if [ "$_fly" = 1 ] && [ -n "$MC_FLY_COUNT_FILE" ]; then
     MC_FLY_N_ENQ=$(grep -cx enq "$MC_FLY_COUNT_FILE" 2>/dev/null); MC_FLY_N_SKIP=$(grep -cx skip "$MC_FLY_COUNT_FILE" 2>/dev/null)
     MC_FLY_N_FB=$(grep -cx fb "$MC_FLY_COUNT_FILE" 2>/dev/null); rm -f "$MC_FLY_COUNT_FILE"

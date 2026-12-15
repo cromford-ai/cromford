@@ -15,6 +15,7 @@ import { waveFileApi } from './lib/roadmap-api/wave-file.js';
 import { firstRunApi } from './api-first-run.js';
 import { flyApi } from './api-fly.js';
 import { aiAccountsApi } from './lib/ai-accounts.js';
+import { hostedBoardApi } from './lib/hosted-board.js';
 import { periodQuery } from './lib/period.js';
 
 export class AuthError extends Error {
@@ -863,6 +864,8 @@ export const api = {
   ...flyApi({ get, post, coordPath }),
   // BH-7966: the AI account rows and the envelope status (lib/ai-accounts.js).
   ...aiAccountsApi({ get, post, coordPath }),
+  // BH-8919: the hosted Board API calls, through the same-origin proxy (lib/hosted-board.js).
+  ...hostedBoardApi({ get, request }),
   // BH-9304: the four mc.period.* knobs, read once per page load. A failed
   // read is not kept, so the next call asks again.
   periodKnobs: () => {

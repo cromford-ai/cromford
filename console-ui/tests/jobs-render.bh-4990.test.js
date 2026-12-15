@@ -313,10 +313,13 @@ test('J10 /t/<KEY> mounted: it asks for that ticket\'s jobs and lists them', asy
   // which also reads the newest build job's detail, the project row and the
   // ticket's hold row. The jobs read stays first.
   // TEST-CHANGE (BH-5839): the "Step in" echo also reads the ticket's steer notes.
+  // TEST-CHANGE (BH-8919): the hosted-board check reads the connections beside
+  // the projects read (same render). A non-hosted project mounts nothing more.
   assert.deepEqual(calls, [
     '/api/coord/jobs?ticket_id=BH-101&limit=100',
     '/api/coord/jobs/b-101',
     '/api/dash/projects',
+    '/api/coord/connections',
     '/api/coord/ledger?kind=ticket_hold&key=project-3%23101',
     '/api/coord/steer?project=project-3&ticket=BH-101'
   ]);

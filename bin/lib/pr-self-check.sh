@@ -187,8 +187,14 @@ _psc_perf() {
           if [ -n "$par" ] && [ "$par" != "${PSC_TICKET_N:-}" ]; then
             _PSC_PERF="3:the perf/cost classifier could not decide"
             declare -F gh_rest >/dev/null || . "$(_psc_lib_dir)/gh-rest.sh" 2>/dev/null
-            if declare -F gh_rest >/dev/null && pd=$(mktemp -d "${TMPDIR:-/tmp}/psc-perf.XXXXXX" 2>/dev/null); then
-              if gh_rest GET "repos/$PSC_TICKET_REPO/issues/$par" > "$pd/j" 2>/dev/null \
+            # BH-11452: the parent GET through the github-issues adapter (the
+            # same GET). Sourced here, never at load time: a top-level source
+            # would define gh_rest_var for _psc_stack_owner in every caller.
+            # shellcheck source=bin/lib/tracker/github-issues.sh
+            declare -F trk_gh_issue_raw >/dev/null || . "${BASH_SOURCE[0]%/*}/tracker/github-issues.sh" 2>/dev/null
+            if declare -F gh_rest >/dev/null && declare -F trk_gh_issue_raw >/dev/null \
+               && pd=$(mktemp -d "${TMPDIR:-/tmp}/psc-perf.XXXXXX" 2>/dev/null); then
+              if TRK_SLUG="$PSC_TICKET_REPO" trk_gh_issue_raw "$par" > "$pd/j" 2>/dev/null \
                  && jq -r '.body // ""' "$pd/j" > "$pd/b" 2>/dev/null \
                  && pt=$(jq -r '.title // ""' "$pd/j" 2>/dev/null) \
                  && jq -r '[.labels[]?.name] | join(",")' "$pd/j" > "$pd/l" 2>/dev/null; then

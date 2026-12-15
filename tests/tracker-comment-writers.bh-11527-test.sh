@@ -148,7 +148,7 @@ eq "S8 rc" "$(tail -1 <<<"$out")" "rc=0"
 # ── S9 ──
 newcase s9
 out=$(bash -c 'set -u; . "$1"; . "$1"; declare -F | grep -c " trk_gh_"' _ "$SEAM" 2>&1)
-eq "S9 functions defined once, nothing printed" "$out" 3
+eq "S9 functions defined once, nothing printed" "$out" 7  # 3 (BH-11527) + 4 command-lib calls (BH-11452)
 eq "S9 gh calls at source time" "$(ghn)" 0
 
 # ═════ A1: bin/lib/autoenqueue.sh _ae_send ═══════════════════════════════════

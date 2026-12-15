@@ -14,6 +14,7 @@
 checks/secret-literals/fixtures/violation.diff:aws-access-token:7
 checks/secret-literals/fixtures/violation.diff:github-app-token:10
 console-ui/tests/coord-writes-settings-boxops.bh-9473.test.js:generic-api-key:19
+console-ui/tests/hosted-board-proxy.bh-8919.test.js:generic-api-key:30
 console-ui/tests/middleware.bh-9263.test.js:generic-api-key:135
 console-ui/tests/middleware.bh-9263.test.js:generic-api-key:145
 console-ui/tests/needs-sweep-count.bh-9420.test.js:generic-api-key:15
@@ -36,8 +37,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -86,6 +87,7 @@ tests/conductor-rereview-request.bh-9026-test.sh:curl-auth-header:149
 tests/connection-probe.bh-7924-test.sh:generic-api-key:44
 tests/connection-probe.bh-7924-test.sh:generic-api-key:80
 tests/connection-probe.bh-7924-test.sh:generic-api-key:248
+tests/console-commands-tracker-test.sh:generic-api-key:41
 tests/console-pages-deploy.bh-9115-test.sh:generic-api-key:52
 tests/coord-writes-fragments.bh-6487-test.sh:generic-api-key:189
 tests/cost-row-attribution.bh-3986-test.sh:generic-api-key:54
