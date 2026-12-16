@@ -126,8 +126,6 @@ bin/merged-ticket-advance.sh	owned-by #7923	L2: board_prefix picks the lane to a
 bin/mergify-queue-time.sh	pr-surface	L3: gh_rest issues/$num/events on each merged PR
 bin/collaborator-5-watch.sh	owned-by #7923	L7: curl a requests-board /boards/<id>/tickets over ssh; owner rule 6
 bin/needs-human-hold.sh	owned-by #7923	L2+L5: board_prefix and gh api issues/$N/comments on the ticket; owner rule 6
-bin/orphan-reconcile.sh	owned-by #11550	L2+L5: board_prefix and gh_rest issues/$NUM reads the blocker ticket; owner rule 5
-bin/pipeline-health.sh	owned-by #11550	L2+L5: board_prefix = "-" and the open issues list; owner rule 5
 bin/plan-sibling.sh	owned-by #7923	L2+L5: board_prefix = "-" and the open issues list; owner rule 6
 bin/planned-files-cheap.sh	owned-by #7923	L5: gh_rest issues/$N reads the ticket; owner rule 6
 bin/pm-signals.d/common-board.sh	owned-by #7923	L2: board_prefix picks the board or issues lane for the ticket; owner rule 6
@@ -136,7 +134,6 @@ bin/pr-owner-sweep.sh	pr-surface	L3: gh_rest issues/$1/labels on the swept PR
 bin/pr-title-backfill.sh	owned-by #7923	L5: gh_rest issues/$ISSUE reads the ticket title; owner rule 6
 bin/preplan-candidates.sh	owned-by #7923	L2+L5+L7: board_prefix, ai-build issues list and curl /boards; owner rule 6
 bin/prompt-eval.sh	owned-by #7923	L2: board_prefix picks the gh-issues or board-api lane; owner rule 6
-bin/readiness-report.sh	owned-by #11550	L5: gh api ai-build issues list (tickets); owner rule 5
 bin/registry-export.sh	probe-only	L1: exports the registry's board_prefix field (fleet.conf column 4)
 bin/registry-seed.sh	probe-only	L1: seeds the registry's board_prefix field (fleet.conf column 4)
 bin/registry.sh	probe-only	L1: writes the registry's board_prefix field (fleet.conf column 4)

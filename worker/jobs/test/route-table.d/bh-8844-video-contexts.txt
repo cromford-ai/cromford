@@ -1,0 +1,4 @@
+# VIDEO CONTEXTS (BH-8844): the fleet store of a paid video transcript, one row
+# per media key, read by any box that finds ok/empty in the once-ledger. Gated by the bearer.
+GET /api/video-contexts
+PUT /api/video-contexts

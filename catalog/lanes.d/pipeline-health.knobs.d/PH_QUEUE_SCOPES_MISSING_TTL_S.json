@@ -1,0 +1,11 @@
+{
+  "env": "PH_QUEUE_SCOPES_MISSING_TTL_S",
+  "read_in": "bin/lib/queue-scopes-missing.sh",
+  "type": "int",
+  "default": 86400,
+  "min": 60,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": null,
+  "note": "BH-11601: the alert TTL of queuescopes:<slug>#<n>:<head12> (bin/lib/queue-scopes-missing.sh): one line per PR and head per day. A non-number falls back to 86400."
+}

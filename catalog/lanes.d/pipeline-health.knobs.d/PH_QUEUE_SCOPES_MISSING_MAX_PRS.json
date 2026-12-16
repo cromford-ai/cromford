@@ -1,0 +1,11 @@
+{
+  "env": "PH_QUEUE_SCOPES_MISSING_MAX_PRS",
+  "read_in": "bin/lib/queue-scopes-missing.sh",
+  "type": "int",
+  "default": 30,
+  "min": 1,
+  "max": 100,
+  "unit": "PRs",
+  "zero_means": null,
+  "note": "BH-11601: the most labelled PRs per parallel repo whose head bin/lib/queue-scopes-missing.sh reads per health tick (one pulls read each). The PRs past it are carried, not cleared, and one log line names the count. A non-number falls back to 30."
+}

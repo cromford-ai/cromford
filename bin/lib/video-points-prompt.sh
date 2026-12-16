@@ -11,7 +11,8 @@
 # loadable.
 #   plan     every point, the transcript and stills paths, `list not confirmed`
 #            when no person confirmed the list, and the `## Video points` rule
-#            that bin/lib/plan-validate.py --video-points enforces.
+#            that bin/lib/plan-validate.py --video-points enforces; then the
+#            `## Video context` block (vb_render, bin/lib/video-block.sh, BH-8844).
 #   execute  the points the plan maps to a task, each with its still and the
 #            transcript lines within video.context_window_s of its time mark,
 #            and the built.tsv the builder writes for the PR table.
@@ -93,6 +94,10 @@ if not ctx.get("listConfirmed"):
 problems = [v for v in vids if v.get("status") == "problem"]
 for v in problems:
     head += " Video %s has a problem: %s." % (v.get("id"), v.get("statusReason") or "unknown")
+for v in [v for v in vids if v.get("status") == "unavailable"]:
+    r = str(v.get("statusReason") or "")
+    r = r[len("unavailable:"):].strip() if r.lower().startswith("unavailable:") else r
+    head += " Video %s is unavailable: %s." % (v.get("id"), r or "no reason given")
 if stage == "plan":
     L.append(head + " The whole context (transcript lines with time marks, stills, points) is in %s." % ctxf)
     for v in vids:
@@ -174,6 +179,13 @@ PY
     printf '%s\n' "$pts"
   fi
   printf '%s\n\n' "$post"
+  # PLAN also gets the `## Video context` block: title, duration and the timed
+  # transcript (BH-8844, bin/lib/video-block.sh).
+  if [ "$stage" = plan ]; then
+    declare -F vb_render >/dev/null 2>&1 || . "$lib/video-block.sh" 2>/dev/null
+    declare -F vb_render >/dev/null 2>&1 && vb_render "$ctx" plan "${PROJECT:-}"
+  fi
+  return 0
 }
 
 # vpp_repair_note <plan-gate.txt> — one sentence for the plan repair pass when

@@ -180,7 +180,6 @@ bin/merged-build-closeout.sh	2
 bin/merged-ticket-advance.sh	3
 bin/mergify-queue-time.sh	2
 bin/needs-sweep.sh	1
-bin/orphan-reconcile.sh	1
 bin/outcome-check.sh	2
 bin/overlap-guard.sh	2
 bin/patch-same-replay.sh	1

@@ -610,7 +610,7 @@ JOBS_OK
 #     is the only consumer that record has. br_finished is pure, so it is driven
 #     directly rather than through a whole build-record fixture.
 FINISHED() { # FINISHED <outcome> <resolved_url> <candidate-url> <reason> -> rc
-  ( . <(sed -n '/^br_finished() {/,/^}/p' "$DIR/bin/blocked-resolver.sh")
+  ( . <(sed -n '/^br_finished() {/,/^}/p' "$DIR/bin/lib/br/prepass.sh")
     br_finished "$1" "$2" "$3" "$4" ) >/dev/null 2>&1
 }
 if FINISHED RESOLVED_MERGED https://github.com/o/p1/pull/42 - rebuild-plan-blocked

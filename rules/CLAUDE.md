@@ -53,6 +53,7 @@ Layout: repos live in `/root/repos/<project>`, harness scripts in `/root/harness
 - [Never edit a rendered file (BH-11027)](#never-edit-a-rendered-file-bh-11027)
 - [Shared pages and lists (BH-10004)](#shared-pages-and-lists-bh-10004)
 - [Progress, not the clock (BH-11582)](#progress-not-the-clock-bh-11582)
+- [MCP](#mcp)
 
 ## Iron guardrails (this machine)
 
@@ -406,3 +407,7 @@ PROGRESS, NOT THE CLOCK (rule, the operator, 2026-12-08, fleet-wide). No fixed t
 - A key whose capped rounds show no strong milestone is parked (BH-11583): after `lane.fly-pool.<project>.pool_no_milestone_rounds_max` (fallback 2, 0 = off) capped rounds in a row with no step commit, no completed test file, no plan and no review verdict, the queue row is FAILED with `no-milestone park`, nothing is requeued and one alert says so. A round with no readable ledger is unknown and is never counted. A park is never a pass. A person requeues the ticket, and the count starts from 1.
 - A session with no activity is stopped, in a stage whose timeout is above the effective window (BH-11583): when the session's context tokens, its message count, its worktree and the suite progress side files all stay the same for the idle window, agent-call stops it (`$OUT.idle`, rc 143, policy stop) and the stage is called again from a checkpoint. Row `lib.execute-no-progress.session_idle_stop_s` (fallback 2400, 0 = off). The effective window is never under the floor: the larger of the two suite stall windows plus row `lib.execute-no-progress.session_idle_floor_margin_s` (fallback 300). The floor is 2,100 s with the fallbacks, so the default 2,400 s is the value that runs. When the stall rows cannot be read, the stop is off for that call and one log line says so: a doubt is never a stop. A second idle stop with the same tree and no new strong milestone ends the stage's calls. A stage with a shorter timeout (PLAN and the review lenses, 600 to 1,200 s) ends at its timeout first. Look for `SESSION IDLE` in `pipeline.log`.
 - REVIEW, a `[NOTE]`: a diff that adds a fixed total-time kill around a suite, a build or a stage that reports progress.
+
+## MCP
+
+Ad-hoc verification runs on a fleet box: call the harness MCP `run_check` {project, ref, command}, then `check_result` {check_id}. Never run heavy suites on the Mac.

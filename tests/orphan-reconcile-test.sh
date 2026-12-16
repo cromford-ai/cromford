@@ -44,6 +44,10 @@ cp "$DIR/bin/lib/closeout-overdue.sh" "$H/bin/lib/"
 # The REST contract itself (BH-1163). Copied, never stubbed: the rc 0/44/75
 # mapping under test IS this file's, and a stub would test the stub.
 cp "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$DIR/bin/lib/gh-rest-list.sh" "$H/bin/lib/"
+# TEST-CHANGE: BH-11550 — the board-prefix read is bin/lib/tracker.sh's and the
+# blocker read is bin/lib/tracker/github-issues.sh's; the script needs both.
+( cd "$DIR" && scratch_install_closure bin/lib/tracker.sh "$H" && scratch_install_closure bin/lib/tracker/github-issues.sh "$H" ) >/dev/null \
+  || { echo "FAIL: install the tracker libs"; exit 1; }
 ln -sf "$DIR/bin/fleet-conf.sh" "$H/bin/fleet-conf.sh"
 export FLEET_CONF="$DIR/fleet.conf"
 # The key prefix is READ FROM THE PROMPT (bin/lib/preplan-lib.sh:

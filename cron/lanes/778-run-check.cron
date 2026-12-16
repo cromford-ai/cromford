@@ -1,0 +1,2 @@
+# every minute on each project box: claim one queued run_check for a project this box owns, run it in the test container, post rc and the log tail (BH-8961)
+* * * * * /root/harness/bin/run-check.sh >> /root/harness/logs/run-check.log 2>&1

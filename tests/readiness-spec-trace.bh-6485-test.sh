@@ -33,15 +33,19 @@ git -C "$REPO" init -q
 git -C "$REPO" remote add origin https://github.com/acme/x.git
 
 ghfake_install "$T/bin/gh" --log "${T}/gh-log" --log-format 'gh %s\n' --then-rc 0
-ghfake_route "$T/bin/gh" '*"issues?state=open&labels=ai-build"*' --cat-q "${T}/gh/issues" --rc-file "${T}/gh/issues.rc" 0
+# TEST-CHANGE: BH-11550 — the spec-trace read is one gh_rest page through
+# trk_gh_label_open_page (`api -i -X GET repos/<slug>/issues?labels=ai-build&state=open&per_page=100`):
+# the route takes that query order and answers the -i envelope; a failure is an HTTP status.
+ghfake_route "$T/bin/gh" '*"issues?labels=ai-build&state=open"*' --status-file "${T}/gh/issues.st" 200 --cat-q "${T}/gh/issues"
 ghfake_route "$T/bin/gh" '*label*' --out ai-build
 ghfake_route "$T/bin/gh" '*"--jq .default_branch"*' --out main
 ghfake_route "$T/bin/gh" '*' --out '[]'
 
 issues() { # issues <json|FAIL>
   rm -f "$T/gh"/*
-  if [ "$1" = FAIL ]; then echo 1 > "$T/gh/issues.rc"; echo '{"message":"API rate limit exceeded"}' > "$T/gh/issues"
-  else echo 0 > "$T/gh/issues.rc"; printf '%s' "$1" > "$T/gh/issues"; fi
+  # TEST-CHANGE: BH-11550 — a failed read is a 403 rate-limit status (gh_rest rc 75), not a bare rc 1.
+  if [ "$1" = FAIL ]; then echo 403 > "$T/gh/issues.st"; echo '{"message":"API rate limit exceeded"}' > "$T/gh/issues"
+  else echo 200 > "$T/gh/issues.st"; printf '%s' "$1" > "$T/gh/issues"; fi
 }
 report() { # report <out> [env...]
   local out="$1"; shift

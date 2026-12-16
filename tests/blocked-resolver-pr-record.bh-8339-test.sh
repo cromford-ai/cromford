@@ -233,13 +233,15 @@ done
 
 # ============================================================================
 # U. The fragment's rules, driven directly on the real bin/lib/br modules, with
-#    br_finished, br_record_index and br_fix_adopt lifted from the driver.
+#    br_finished and br_record_index lifted from bin/lib/br/prepass.sh (BH-11726
+#    moved them there) and br_fix_adopt lifted from the driver.
 # ============================================================================
 U="$T/u"; mkdir -p "$U/state/tproj"
-awk '/^br_finished\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$DRV" > "$U/finished.sh"
-awk '/^br_record_index\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$DRV" > "$U/index.sh"
+PREP="$DIR/bin/lib/br/prepass.sh"
+awk '/^br_finished\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$PREP" > "$U/finished.sh"
+awk '/^br_record_index\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$PREP" > "$U/index.sh"
 awk '/^br_fix_adopt\(\) \{/{f=1} f{print} f&&/^}/{exit}' "$DRV" > "$U/adopt.sh"
-[ -s "$U/finished.sh" ] && [ -s "$U/index.sh" ] && [ -s "$U/adopt.sh" ] && ok || bad "U0: the driver functions could not be lifted"
+[ -s "$U/finished.sh" ] && [ -s "$U/index.sh" ] && [ -s "$U/adopt.sh" ] && ok || bad "U0: the prepass.sh and driver functions could not be lifted"
 cat > "$T/u-pre.sh" <<EOF
 set -u
 H="$U"; ST="$U/state"; LOG="$U/log"; OBSERVE="\${OBSERVE:-0}"

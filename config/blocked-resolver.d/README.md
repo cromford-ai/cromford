@@ -110,7 +110,7 @@ C1 (BH-10255) re-synced the head and cut the tail at main `a44b96b5`
 | `0500-br-prov-promote.txt` | `br_prov_promote`, the conductor handoff (`br_conductor_emit`, `br_handoff_rows`, `br_from_conductor`) |
 | `0600-br-rank-rows.txt` | `br_rank_rows`, the br-reviews block (`br_review_verdict`, `br_lead_pick`) |
 | `0700-br-lead-review.txt` | `br_lead_review`, `br_open_prs`, `br_from_reviews`, `br_round_robin` |
-| `0800-br-finished.txt` | `br_finished`, `br_cost_rank`, `br_record_index`, `br_prepass` |
+| `0800-br-finished.txt` | THE VISIT LEDGER: `BR_VISITED_FILE` |
 | `0900-br-epoch-or-zero.txt` | the visited ledger, `br_starved_alert`, the br-token block, the start of the br-rest block |
 | `1000-br-pr-ref.txt` | `br_pr_ref`, `br_close_pr`, `br_hold_issue`, `br_hold_gate` |
 | `1100-br-board-status.txt` | `br_board_status`, the board-done and rung hold gates, `br_needs_human_park` |
@@ -127,3 +127,6 @@ C1 (BH-10255) re-synced the head and cut the tail at main `a44b96b5`
 | `5500-br-abandon-rebuild.txt` | `br_abandon_rebuild`, the ticket comment helpers, `br_one` |
 | `5600-br-fix-here-entry.txt` | the fix-here entry block |
 | `5700-one-pr-run.txt` | the one-PR run (BH-6000), `br_note_untouched`, the main loop to the end of the file |
+
+The deterministic pre-pass (`br_finished`, `br_cost_rank`, `br_record_index`,
+`br_prepass`) moved out of `0700` and `0800` to `bin/lib/br/prepass.sh` (BH-11726).

@@ -25,7 +25,8 @@
     "## Queue-solo (BH-10643)",
     "## Never edit a rendered file (BH-11027)",
     "## Shared pages and lists (BH-10004)",
-    "## Progress, not the clock (BH-11582)"
+    "## Progress, not the clock (BH-11582)",
+    "## MCP"
   ],
   "watcher": [],
   "plan": [

@@ -144,7 +144,12 @@ P1=$(awk '/^# ---- pass 1:/{f=1} /^# ---- pass 2:/{exit} f' "$OR")
 eq "O4 the thread read goes through or_issue_comments" \
   "$(grep -c 'cnr_retry "${CNR_RETRY_BUDGET_S:-}" or_issue_comments "$REPO" "$NUM" 200 > "$TD/extra/thread-$NUM.json"' <<<"$P1")" 1
 eq "O4 no direct comment read left in pass 1" "$(grep -c 'gh_rest_issue_comments' <<<"$P1")" 0
-eq "O4 the blocker read stays on GitHub" "$(grep -c 'gh_rest GET "repos/$REPO/issues/$NUM"' <<<"$P1")" 1
+# TEST-CHANGE: BH-11550 — the blocker read moved onto the GitHub adapter: pass 1
+# calls or_blocker_read, which is trk_gh_issue_raw (gh_rest GET repos/<slug>/issues/<n>),
+# still GitHub and never the record. The pin follows the call; the premise is unchanged.
+eq "O4 the blocker read stays on GitHub" "$(grep -c 'cnr_retry "${CNR_RETRY_BUDGET_S:-}" or_blocker_read "$REPO" "$NUM" > "$TD/extra/blocker-$NUM.json"' <<<"$P1")" 1
+eq "O4 or_blocker_read is the adapter's GitHub issue GET" \
+  "$(awk '/^# >>> blocker read \(BH-11550\)/{f=1} f && /TRK_SLUG=[^ ]* trk_gh_issue_raw /{n++} /^# <<< blocker read/{f=0} END{print n+0}' "$OR")" 1
 eq "O4 the block is loaded before pass 1" \
   "$(awk '/^# >>> issue record \(BH-10199\)/{b=NR} /^# ---- pass 1:/{p=NR} END{print (b && p && b < p) ? 1 : 0}' "$OR")" 1
 

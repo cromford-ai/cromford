@@ -6,7 +6,7 @@
 #   U1  no driver line is a `fi;`/`esac;` joined onto a `command -v` call (the
 #       joined-to-fit shape). A fixture table proves the detector: each joined
 #       shape is red, the near misses are green.
-#   U2  the driver is <= 8555 lines (9055 - 500) and <= the `lines` ceiling row.
+#   U2  the driver is <= the `lines` ceiling row (the one size limit, BH-11726).
 #   U3  the five call sites exist exactly once each, on their own line.
 #   U4  bin/lib/br/datalane.sh and contested.sh, sourced alone in a clean bash,
 #       define exactly their 8 and 5 names. The REAL driver runs one tick from a
@@ -54,7 +54,6 @@ J=$(joined "$BR")
 # ── U2. the size ────────────────────────────────────────────────────────────
 N=$(wc -l < "$BR")
 MAXL=$(awk -F'\t' '$1=="lines"{print $2}' "$CEIL")
-[ "$N" -le 8555 ] && ok || bad "U2: the driver is $N lines, want <= 8555 (9055 - 500)"
 [ -n "$MAXL" ] && [ "$N" -le "$MAXL" ] && ok || bad "U2: the driver is $N lines, over the ceiling row '${MAXL:-none}'"
 
 # ── U3. the five call sites, one line each ──────────────────────────────────

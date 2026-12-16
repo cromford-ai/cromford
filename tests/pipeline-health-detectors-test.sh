@@ -39,6 +39,12 @@ cp "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-
 # bin/lib/pr-terminal.sh and the starved check lists over bin/lib/gh-rest-list.sh;
 # bin/pipeline-health.sh sources both, so the driver below does too.
 cp "$DIR/bin/lib/pr-terminal.sh" "$DIR/bin/lib/gh-rest-list.sh" "$T/bin/lib/"
+# TEST-CHANGE: BH-11550 — the starved block reads the board prefix through
+# bin/lib/tracker.sh (tracker_board_prefix). Its closure goes to its own tree
+# ($T/trk) and the driver sources it, because the closure carries
+# bin/lib/lane-gate.sh, which gh-pr-list.sh and pr-terminal.sh source lazily
+# from $T/bin/lib and which would replace the driver's lane_knob stub.
+( cd "$DIR" && scratch_install_closure bin/lib/tracker.sh "$T/trk" ) >/dev/null || { echo "FAIL: install bin/lib/tracker.sh"; exit 1; }
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/beat.sh"; chmod +x "$T/bin/beat.sh"
 # fleet-conf stub: ts is issue-driven (prefix "-"), bd is an in-app board.
 cat > "$T/bin/fleet-conf.sh" <<'SH'
@@ -116,6 +122,7 @@ drive() { # drive <block> [env...]
       . "$T/bin/lib/gh-budget.sh"
       . "$T/bin/lib/gh-rest-list.sh"
       . "$T/bin/lib/pr-terminal.sh"
+      . "$T/trk/bin/lib/tracker.sh"
       . "$0"' "$T/$blk.sh" 2>"$T/err.txt" )
 }
 

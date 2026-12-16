@@ -13,8 +13,11 @@
 # BH-9938: the label list, the payload and the head commit time go through
 # prr_read pipeline-health when the seam is loaded (ph_prr; keys
 # <slug>#labels:merge-queue, <slug>#<n>:payload, <slug>#<n>@<sha12>:hct), else
-# the inline GitHub read runs. ph_sdl_list is the label list's GitHub read.
-ph_sdl_list() { gh api "repos/$1/issues?labels=merge-queue&state=open&per_page=100" 2>/dev/null; }
+# the inline GitHub read runs. ph_sdl_list is the label list's GitHub read: one
+# gh_rest page through the adapter's trk_gh_label_open_page; rc 1, no call, no adapter.
+# shellcheck source=bin/lib/tracker/github-issues.sh
+ph_sdl_list() { command -v trk_gh_label_open_page >/dev/null 2>&1 || . "$H/bin/lib/tracker/github-issues.sh" 2>/dev/null || return 1
+  command -v trk_gh_label_open_page >/dev/null 2>&1 || return 1; TRK_SLUG="${1:-}" trk_gh_label_open_page merge-queue 2>/dev/null; }
 sd_prr() { command -v prr_read >/dev/null 2>&1 && command -v ph_prr >/dev/null 2>&1; }
 if ! gh_budget_low pipeline-health && [ -r "$H/bin/lib/mc-stale-dequeue.sh" ]; then
   # shellcheck source=bin/lib/mc-stale-dequeue.sh

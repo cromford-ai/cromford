@@ -1,0 +1,82 @@
+{
+  "id": "run-check",
+  "name": "Run check (MCP run_check: one ad-hoc command on a pool box)",
+  "scope": "box",
+  "script": "bin/run-check.sh",
+  "cadence": "* * * * *",
+  "boxes": [
+    "project-4",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-run-check",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "RUN_CHECK_IMAGE",
+      "type": "string",
+      "default": "cromford-tests:trixie.5",
+      "min": null,
+      "max": null,
+      "unit": null,
+      "zero_means": null,
+      "note": "the docker image a check runs in (docker run --rm ... <image> bash /check/cmd.sh). Not on the box: the preflight writes one ALERTS line per UTC day and claims nothing, so the box's checks stay queued. Read by bin/run-check.sh."
+    },
+    {
+      "env": "RUN_CHECK_LEASE_TTL_S",
+      "type": "int",
+      "default": 180,
+      "min": 60,
+      "max": 900,
+      "unit": "s",
+      "zero_means": null,
+      "note": "ttl_s of the box lease (project_leases lane run-check, project <box>; BH-6883). One check per box at a time; a dead box's lease ends this long after its last renew. Read by bin/run-check.sh."
+    },
+    {
+      "env": "RUN_CHECK_BEAT_S",
+      "type": "int",
+      "default": 60,
+      "min": 1,
+      "max": 300,
+      "unit": "s",
+      "zero_means": null,
+      "note": "seconds between renewals of the box lease and the check heartbeat (checks.lease_s) while a check runs. Keep it well below RUN_CHECK_LEASE_TTL_S. A lost box lease kills the run and re-queues the check. Read by bin/run-check.sh."
+    },
+    {
+      "env": "RUN_CHECK_KEEP_DAYS",
+      "type": "int",
+      "default": 7,
+      "min": 1,
+      "max": 90,
+      "unit": "d",
+      "zero_means": null,
+      "note": "days a check dir (checks/<project>-CHECK-<id>-<ts>: the clone, cmd.sh and check.log, read by fetch_artifact check_log) is kept on the box. Read by bin/run-check.sh."
+    },
+    {
+      "env": "RUN_CHECK_KILL_AFTER_S",
+      "type": "int",
+      "default": 10,
+      "min": 1,
+      "max": 120,
+      "unit": "s",
+      "zero_means": null,
+      "note": "timeout --kill-after: seconds after the TERM at timeout_s before the docker client is killed. Read by bin/run-check.sh."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/run-check.log"
+  }
+}

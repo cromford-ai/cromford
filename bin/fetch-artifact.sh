@@ -37,6 +37,7 @@ artifact_file() { # artifact_file <which> -> basename, rc 1 if refused
     pipeline) echo pipeline.log ;;
     cost)     echo cost.csv ;;
     context)  echo context.json ;;
+    check_log) echo check.log ;;   # BH-8961: the full log of a run_check, under checks/
     *) return 1 ;;
   esac
 }
@@ -56,6 +57,18 @@ build_dir() { # build_dir <project> <key> [file] -> dir, rc 1 refused, rc 2 none
   # CONTAINS <file> wins; when none does, the newest dir is returned, so the
   # answer stays missing=true with a real build_dir. The trailing dash after the
   # key is what keeps TK-8 out of TK-88's directory.
+  # A run_check log (BH-8961, bin/run-check.sh) lives in checks/<project>-
+  # CHECK-<id>-<ts>/, never in builds/, so no build sweep reads it as a build.
+  # Only the check_log name looks there, and it looks nowhere else.
+  if [ "$f" = check.log ]; then
+    while IFS= read -r d; do
+      [ -d "$d" ] || continue
+      [ -n "$first" ] || first="$d"
+      [ -f "$d/$f" ] && { echo "$d"; return 0; }
+    done < <(ls -dt "$HARNESS/checks/$p-$k-"* 2>/dev/null)
+    [ -n "$first" ] && { echo "$first"; return 0; }
+    return 2
+  fi
   while IFS= read -r d; do
     [ -d "$d" ] || continue
     [ -n "$first" ] || first="$d"

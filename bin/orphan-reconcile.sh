@@ -267,7 +267,19 @@ export PYTHONDONTWRITEBYTECODE=1
 # would be launching work the gate is holding on purpose.
 REPO="${GH_ISSUES_REPO:-}"
 if [ -z "$REPO" ]; then
-  BP=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" board_prefix 2>/dev/null || true)
+  # The board prefix is the tracker contract's (bin/lib/tracker.sh). NOT
+  # optional: without the seam no project can be told issue-driven, so the
+  # run says so and stops (the same exit as the gh_rest_issue_list check).
+  if ! command -v tracker_board_prefix >/dev/null 2>&1; then
+    # shellcheck source=bin/lib/tracker.sh
+    { [ -r "$HARNESS/bin/lib/tracker.sh" ] && . "$HARNESS/bin/lib/tracker.sh" 2>/dev/null; } \
+      || { [ -r "$(dirname "${BASH_SOURCE[0]}")/lib/tracker.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/lib/tracker.sh" 2>/dev/null; } || true
+  fi
+  if ! command -v tracker_board_prefix >/dev/null 2>&1; then
+    log "reconcile: bin/lib/tracker.sh is missing — cannot read the board prefix, enqueued nothing"
+    exit 0
+  fi
+  BP=$(tracker_board_prefix "$PROJECT" 2>/dev/null || true)
   [ "$BP" = "-" ] || exit 0
   REPO=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" repo 2>/dev/null || true)
 fi
@@ -352,6 +364,31 @@ or_issue_comments() {
   fi
 }
 # <<< issue record
+
+# >>> blocker read (BH-11550) (tests/tracker-readers-c1.bh-11550-test.sh runs this block)
+# or_blocker_read <slug> <n> — the ONE issue GET of a blocker, through the
+# GitHub adapter's trk_gh_issue_raw: raw body on stdout, gh_rest's rc (0, 44
+# absent, 75 unverifiable). The adapter loads on the FIRST call only, so a run
+# with no blocker never needs it. No adapter is rc 75 with GH_REST_STATUS=000:
+# unverifiable, never absent. The adapter's rc 1 (a bad slug or number, no
+# call sent) is 75 bad-args, what gh_rest answers for the same input.
+or_blocker_read() {
+  local rc=0
+  if ! command -v trk_gh_issue_raw >/dev/null 2>&1; then
+    # shellcheck source=bin/lib/tracker/github-issues.sh
+    { [ -r "$HARNESS/bin/lib/tracker/github-issues.sh" ] && . "$HARNESS/bin/lib/tracker/github-issues.sh" 2>/dev/null; } \
+      || { [ -r "$(dirname "${BASH_SOURCE[0]}")/lib/tracker/github-issues.sh" ] \
+           && . "$(dirname "${BASH_SOURCE[0]}")/lib/tracker/github-issues.sh" 2>/dev/null; } || true
+  fi
+  if ! command -v trk_gh_issue_raw >/dev/null 2>&1; then
+    GH_REST_STATUS=000; GH_REST_REASON="no bin/lib/tracker/github-issues.sh"
+    return 75
+  fi
+  TRK_SLUG="${1:-}" trk_gh_issue_raw "${2:-}" || rc=$?
+  if [ "$rc" = 1 ]; then GH_REST_STATUS=000; GH_REST_REASON=bad-args; rc=75; fi
+  return "$rc"
+}
+# <<< blocker read
 
 # The GitHub-budget reader (#372). OPTIONAL BY DESIGN.
 # shellcheck source=bin/lib/gh-budget.sh
@@ -1158,7 +1195,7 @@ while IFS=$'\t' read -r KIND NUM; do
   if [ "$KIND" = thread ]; then
     cnr_retry "${CNR_RETRY_BUDGET_S:-}" or_issue_comments "$REPO" "$NUM" 200 > "$TD/extra/thread-$NUM.json" || RC=$?
   else
-    cnr_retry "${CNR_RETRY_BUDGET_S:-}" gh_rest GET "repos/$REPO/issues/$NUM" > "$TD/extra/blocker-$NUM.json" || RC=$?
+    cnr_retry "${CNR_RETRY_BUDGET_S:-}" or_blocker_read "$REPO" "$NUM" > "$TD/extra/blocker-$NUM.json" || RC=$?
   fi
   if [ "$RC" = 0 ] && [ "$WB_ON" = 1 ] && [ -n "$CU" ]; then
     wb_cache_put "$WB_DIR/$KIND-$NUM" "$CU"$'\t'"$CT" < "$TD/extra/$KIND-$NUM.json" || true

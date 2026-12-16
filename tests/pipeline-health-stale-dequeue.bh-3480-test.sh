@@ -31,6 +31,9 @@ grep -qE "^($RNS):" <<<"staledequeue:proj:31" \
 H="$T/h"
 mkdir -p "$H/bin/lib" "$T/fakebin" "$T/c"
 cp "$DIR/bin/lib/mc-stale-dequeue.sh" "$H/bin/lib/"
+# TEST-CHANGE: BH-11550 — ph_sdl_list is a gh_rest read through the GitHub
+# adapter now, sourced from $H/bin/lib/tracker/github-issues.sh.
+( cd "$DIR" && scratch_install_closure bin/lib/tracker/github-issues.sh "$H" ) >/dev/null || { echo "FAIL: install the adapter"; exit 1; }
 printf 'proj example-org/proj-os - - 2 box\n' > "$H/fleet.conf"
 NOW=$(date -u +%s)
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -50,7 +53,11 @@ cat > "$T/fakebin/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "$CT/gh-calls.txt"
 case "$*" in
-  *"api repos/example-org/proj-os/issues?labels=merge-queue"*) [ "${LIST_MODE:-ok}" = down ] && exit 1; cat "$CT/list.json" ;;
+  # TEST-CHANGE: BH-11550 — the list is `api -i -X GET repos/…/issues?labels=merge-queue…`
+  # (gh_rest): it answers the -i envelope, and "down" is a 503 status.
+  *"repos/example-org/proj-os/issues?labels=merge-queue"*)
+    [ "${LIST_MODE:-ok}" = down ] && { printf 'HTTP/2 503\r\n\r\n{"message":"down"}'; exit 1; }
+    printf 'HTTP/2 200\r\n\r\n'; cat "$CT/list.json" ;;
   *"api --paginate repos/example-org/proj-os/issues/"*"/comments"*)
     N=$(sed -n 's|.*/issues/\([0-9]*\)/comments.*|\1|p' <<<"$*"); cat "$CT/c/$N.json" 2>/dev/null || echo '[]' ;;
   *"api repos/example-org/proj-os/pulls/"*) N=$(sed -n 's|.*/pulls/\([0-9]*\).*|\1|p' <<<"$*"); echo "sha$N" ;;
@@ -64,7 +71,8 @@ sed -i "2i . '$DIR/tests/lib/sdq-page-stub.bh-10467.sh'" "$T/fakebin/gh"  # TEST
 drive() { # drive [env...]
   : > "$T/alerts.txt"; : > "$T/gh-calls.txt"
   printf '[%s]' "$LIST" > "$T/list.json"
-  ( export PATH="$T/fakebin:$PATH" CT="$T" "$@"
+  # TEST-CHANGE: BH-11550 — HARNESS is the scratch, so gh_rest's ETag cache and ledger stay in it.
+  ( export PATH="$T/fakebin:$PATH" CT="$T" HARNESS="$T/h" "$@"
     H="$T/h"; PROJECTS=proj
     gh_budget_low() { return 1; }
     alert() { printf '%s|%s\n' "$2" "$3" >> "$T/alerts.txt"; }

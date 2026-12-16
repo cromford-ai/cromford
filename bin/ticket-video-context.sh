@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/ticket-video-context.sh <project> <ticket> [--build DIR] [--json-in FILE] [--no-fallback]
+# bin/ticket-video-context.sh <project> <ticket> [--build DIR] [--json-in FILE] [--no-fallback] [--replay-only] [--prompt-block triage|plan] [--ask-claim KEY]
 #
 # A ticket's video context as ONE normalized JSON block on stdout (BH-10112).
 # docs/VIDEO-CONTEXT.md has the format.
@@ -18,8 +18,26 @@
 #   With --build, a block whose source is not "none" is also written to
 #   DIR/video-context.json.
 #
+# BH-8844 (the triage read):
+#   --replay-only   VC_REPLAY_ONLY=1: read the fleet ledger and the paid-result
+#                   store only. Never claim, download or transcribe. A video
+#                   with no stored result is `unread`. Runs the fallback scan
+#                   without --build (stills go to a temp dir).
+#   --prompt-block triage|plan
+#                   print the `## Video context` block (vb_render,
+#                   bin/lib/video-block.sh) instead of the JSON. With no --build
+#                   the block's JSON is kept in
+#                   state/video-cache/ticket-<project>-<ticket>/video-context.json
+#                   (vc_prune deletes it by age) so the cut marker names a file
+#                   that exists. Then, in fleet mode, one line
+#                   `ASK: <this script> <project> <ticket> --ask-claim <key>`
+#                   per unavailable video whose ask is still open.
+#   --ask-claim KEY the one ask per media key (vl_ask_claim): prints CLAIMED
+#                   rc 0 the first time only, ALREADY rc 3 after, DOWN rc 1
+#                   when the ledger does not answer; rc 2 for a bad key.
+#
 # Exit 0 on every board answer (no fields, a 404, a 500, bad JSON).
-# Exit 2 on bad arguments only.
+# Exit 2 on bad arguments only (and a bad --prompt-block lane).
 set -uo pipefail
 HARNESS="${HARNESS:-/root/harness}"
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,12 +46,15 @@ PROJECT="${1:-}"; TICKET="${2:-}"
 [ -n "$PROJECT" ] && [ -n "$TICKET" ] || usage
 case "$PROJECT$TICKET" in *[!A-Za-z0-9._-]*) echo "ticket-video-context: bad project or ticket" >&2; exit 2 ;; esac
 shift 2
-BUILD=""; JSON_IN=""; FALLBACK=1
+BUILD=""; JSON_IN=""; FALLBACK=1; REPLAY_ONLY=0; BLOCK_LANE=""; ASK_KEY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --build)       BUILD="${2:-}"; [ -n "$BUILD" ] || usage; shift 2 ;;
     --json-in)     JSON_IN="${2:-}"; [ -n "$JSON_IN" ] || usage; shift 2 ;;
     --no-fallback) FALLBACK=0; shift ;;
+    --replay-only) REPLAY_ONLY=1; shift ;;
+    --prompt-block) BLOCK_LANE="${2:-}"; case "$BLOCK_LANE" in triage|plan) ;; *) usage ;; esac; shift 2 ;;
+    --ask-claim)   ASK_KEY="${2:-}"; [ -n "$ASK_KEY" ] || usage; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -55,6 +76,15 @@ HENV=$(harness_env_dir "$HARNESS")
 JOBS_ALERT=0
 # shellcheck source=jobs-client.sh
 [ -r "$SELF/jobs-client.sh" ] && { . "$SELF/jobs-client.sh" >/dev/null 2>&1 || true; }
+
+# --ask-claim: the one ask per media key, and nothing else (rc 0/3/1/2).
+if [ -n "$ASK_KEY" ]; then
+  vl_ask_claim "$ASK_KEY"
+  exit $?
+fi
+if [ "$REPLAY_ONLY" = 1 ]; then
+  export VC_REPLAY_ONLY=1
+fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/tvc.XXXXXX") || exit 0
 trap 'rm -rf "$WORK"' EXIT
@@ -88,10 +118,13 @@ SRC=$(jq -r '.source' "$WORK/block.json" 2>/dev/null)
 if [ "$SRC" = board ] && [ -n "$BUILD" ]; then
   vc_fetch_stills "$WORK/block.json" "$BUILD" "$TOK"
 fi
-if [ "$SRC" = none ] && [ -n "$BUILD" ] && [ "$FALLBACK" = 1 ] && [ -s "$WORK/answer.json" ]; then
+# --replay-only scans for links without --build: its stills go to a temp dir.
+FB_BUILD="$BUILD"
+[ -z "$FB_BUILD" ] && [ "$REPLAY_ONLY" = 1 ] && FB_BUILD="$WORK/build" && mkdir -p "$FB_BUILD"
+if [ "$SRC" = none ] && [ -n "$FB_BUILD" ] && [ "$FALLBACK" = 1 ] && [ -s "$WORK/answer.json" ]; then
   # An uploaded video is fetched with the board token and its pathname is
   # resolved against the board base (bin/lib/video-context.sh _vc_download).
-  if VC_BOARD_TOKEN="$TOK" VC_BOARD_BASE="$BASE" vc_fallback "$PROJECT" "$TICKET" "$WORK/answer.json" "$BUILD" > "$WORK/fb.json" 2>>"$WORK/fb.err" && [ -s "$WORK/fb.json" ]; then
+  if VC_BOARD_TOKEN="$TOK" VC_BOARD_BASE="$BASE" vc_fallback "$PROJECT" "$TICKET" "$WORK/answer.json" "$FB_BUILD" > "$WORK/fb.json" 2>>"$WORK/fb.err" && [ -s "$WORK/fb.json" ]; then
     cp "$WORK/fb.json" "$WORK/block.json"
   fi
   [ -s "$WORK/fb.err" ] && cat "$WORK/fb.err" >&2
@@ -102,5 +135,27 @@ if [ "$SRC" = none ]; then
 elif [ -n "$BUILD" ]; then
   cp "$WORK/block.json" "$BUILD/video-context.json.$$" && mv -f "$BUILD/video-context.json.$$" "$BUILD/video-context.json"
 fi
-cat "$WORK/block.json"
+[ -n "$BLOCK_LANE" ] || { cat "$WORK/block.json"; exit 0; }
+
+# --prompt-block: the block the model reads, then the ASK lines.
+# shellcheck source=lib/video-block.sh
+. "$SELF/lib/video-block.sh" || exit 0
+CTX="$WORK/block.json"
+if [ -n "$BUILD" ] && [ -s "$BUILD/video-context.json" ]; then
+  CTX="$BUILD/video-context.json"
+elif [ "$SRC" != none ] && [ -n "$(_vc_root)" ]; then
+  KEEP="$(_vc_root)/state/video-cache/ticket-$PROJECT-$TICKET"
+  if mkdir -p "$KEEP" && cp "$WORK/block.json" "$KEEP/video-context.json.$$" \
+     && mv -f "$KEEP/video-context.json.$$" "$KEEP/video-context.json"; then
+    CTX="$KEEP/video-context.json"
+  fi
+fi
+vb_render "$CTX" "$BLOCK_LANE" "$PROJECT"
+if [ "$(vl_mode)" = fleet ]; then
+  while IFS= read -r k; do
+    vl_key_ok "$k" || continue
+    [ "$(vl_ask_state "$k")" = open ] || continue
+    printf 'ASK: %s/ticket-video-context.sh %s %s --ask-claim %s\n' "$SELF" "$PROJECT" "$TICKET" "$k"
+  done < <(jq -r '.videos[]? | select(.status == "unavailable") | .id // empty' "$CTX" 2>/dev/null)
+fi
 exit 0

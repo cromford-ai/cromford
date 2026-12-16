@@ -31,14 +31,15 @@ fly/warm-env/project-3.env:generic-api-key:13
 locks-worker/tests/minter-test.sh:curl-auth-header:25
 mcp/test/board-actions.bh-5820.test.mjs:generic-api-key:15
 mcp/test/board-actions.bh-5820.test.mjs:generic-api-key:76
+mcp/test/checks.bh-8961.test.mjs:generic-api-key:18
 mcp/test/pool-status.bh-9258.test.mjs:generic-api-key:43
 mcp/test/project-pause.bh-7708.test.mjs:generic-api-key:18
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -164,6 +165,8 @@ tests/lane-run-image.bh-7516-test.sh:generic-api-key:210
 tests/lane-run-image.bh-7516-test.sh:generic-api-key:210
 tests/lane-wake-gate.bh-9072-test.sh:generic-api-key:165
 tests/lane-wake-map.bh-9073-test.sh:generic-api-key:311
+tests/lead-enqueue.bh-11601-test.sh:generic-api-key:121
+tests/lead-enqueue.bh-11601-test.sh:generic-api-key:121
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:38
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:114
 tests/lead-review-report.bh-8945-test.sh:generic-api-key:55
@@ -300,6 +303,7 @@ worker/jobs/test/br-attempts-indexes.bh-7801.test.js:generic-api-key:12
 worker/jobs/test/br-attempts.bh-7801.test.js:generic-api-key:17
 worker/jobs/test/break-it-daily.bh-10593.test.js:generic-api-key:23
 worker/jobs/test/cg-pending.bh-10452.test.js:generic-api-key:20
+worker/jobs/test/checks.bh-8961.test.js:generic-api-key:17
 worker/jobs/test/claude-auth-owner-proof.bh-9473.test.js:generic-api-key:14
 worker/jobs/test/claude-cli-smoke.bh-9911.test.js:generic-api-key:23
 worker/jobs/test/conductor-state.bh-4156.test.js:generic-api-key:16
@@ -381,6 +385,7 @@ worker/jobs/test/secret-envelopes.bh-7964.test.js:generic-api-key:19
 worker/jobs/test/stmt-stats.bh-9076.test.js:generic-api-key:36
 worker/jobs/test/ticket-edges.bh-6977.test.js:generic-api-key:18
 worker/jobs/test/verdict-blocks.bh-9905.test.js:generic-api-key:23
+worker/jobs/test/video-contexts.bh-8844.test.js:generic-api-key:24
 worker/jobs/test/wake-cache.bh-11227.test.js:generic-api-key:22
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:130
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:146

@@ -58,6 +58,10 @@ cp "$DIR/bin/lib/hold.sh" "$H/bin/lib/"
 # it instead of the `gh issue/pr list` CLI this fixture used to shim.
 cp "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$DIR/bin/lib/gh-rest-list.sh" "$H/bin/lib/"
 ln -sf "$DIR/bin/fleet-conf.sh" "$H/bin/fleet-conf.sh"
+# TEST-CHANGE: BH-11550 — the board-prefix read is bin/lib/tracker.sh's and the
+# blocker read is bin/lib/tracker/github-issues.sh's; the script needs both.
+( cd "$DIR" && scratch_install_closure bin/lib/tracker.sh "$H" && scratch_install_closure bin/lib/tracker/github-issues.sh "$H" ) >/dev/null \
+  || { echo "FAIL: install the tracker libs"; exit 1; }
 export FLEET_CONF="$DIR/fleet.conf"
 echo 'setsid /root/harness/bin/run-build.sh project-5 <issue-number> TK-<issue-number> > x' > "$H/prompts/$P.md"
 printf 'HARNESS_SECRET=s3cret\nJOBS_URL=https://jobs.test\n' > "$H/env/global.env"

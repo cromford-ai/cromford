@@ -1,0 +1,11 @@
+{
+  "env": "PH_QUEUE_SCOPES_MISSING_MIN",
+  "read_in": "bin/lib/queue-scopes-missing.sh",
+  "type": "int",
+  "default": 15,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "note": "BH-11601: the queuescopes:<slug>#<n>:<head12> page fires when a PR has carried the merge-queue label on a parallel queue for at least this many minutes (from the first health tick that saw it) with no scopes ledger row for its live head (bin/lib/queue-scopes-missing.sh). A non-number falls back to 15."
+}

@@ -60,7 +60,10 @@
 #       the run. The worker is idempotent per run id: the same rows again answer
 #       "already posted", other rows answer 409. FAIL-OPEN: not configured, no
 #       timings, an HTTP error, a 409 or a dead worker all exit 0, the last
-#       three with one ::warning::. rc 2 on a bad argument.
+#       three with one ::warning::. Not configured under GITHUB_ACTIONS=true
+#       also prints one ::warning:: after the skip line, so a workflow with no
+#       JOBS_URL or CI_DURATIONS_TOKEN shows it on every run (BH-11518). rc 2
+#       on a bad argument.
 #   seed [--file <tsv>] [--root <checkout>] [--dry-run]
 #       Imports a durations file into the worker, one POST per source run
 #       (column 3) with source "seed". Default file: the seed in git history,
@@ -361,6 +364,7 @@ cmd_post() {
   case "$run" in 0*|*[!0-9]*) die2 "post: --run-id '$run' is not a positive run id" ;; esac
   if ! api_conf; then
     echo "ci-durations: post skipped, not configured (no JOBS_URL or token)"
+    [ "${GITHUB_ACTIONS:-}" = true ] && echo "::warning::ci-durations: post skipped: JOBS_URL or CI_DURATIONS_TOKEN is not set for this workflow; ci_suite_durations gets no rows"
     return 0
   fi
   w=$(mktemp -d) || die2 "post: mktemp failed"

@@ -1,0 +1,3 @@
+[
+    {"path": "run-check", "class": "box-local", "authority": "the run-check lane's preflight alert-once marker of this box (BH-8961)", "note": "state/run-check/alerted: one overwritten line, the UTC day (YYYYMMDD) of the last preflight alert, written by bin/lib/run-check.sh rc_alert_once. The preflight checks this box's own docker and image, so the first failing tick of a UTC day raises the one alert and later ticks that day stay quiet; the ALERTS line is the record. One file per box, no growth, no retention job. Losing it costs at most one repeated alert that day. Machine-local, never carried"}
+]

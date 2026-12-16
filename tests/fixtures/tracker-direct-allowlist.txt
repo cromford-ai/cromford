@@ -110,8 +110,6 @@ bin/merged-ticket-advance.sh
 bin/mergify-queue-time.sh
 bin/collaborator-5-watch.sh
 bin/needs-human-hold.sh
-bin/orphan-reconcile.sh
-bin/pipeline-health.sh
 bin/plan-sibling.sh
 bin/planned-files-cheap.sh
 bin/pm-signals.d/common-board.sh
@@ -120,7 +118,6 @@ bin/pr-owner-sweep.sh
 bin/pr-title-backfill.sh
 bin/preplan-candidates.sh
 bin/prompt-eval.sh
-bin/readiness-report.sh
 bin/registry-export.sh
 bin/registry-seed.sh
 bin/registry.sh

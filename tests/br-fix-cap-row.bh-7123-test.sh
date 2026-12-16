@@ -141,9 +141,10 @@ grep -q 'br_env_for_project "\$_fh_p"' "$DIR/bin/blocked-resolver.sh" && ok || b
 # ── §M: the project reaches the cap at every read ─────────────────────────
 [ "$(grep -c 'br_fix_cap "\$st" "\$reason" "\$p"' "$DIR/bin/blocked-resolver.sh")" -ge 3 ] && ok \
   || bad "M1: br_fix_round's three cap reads must pass the project ($(grep -c 'br_fix_cap "\$st" "\$reason" "\$p"' "$DIR/bin/blocked-resolver.sh"))"
-grep -q 'review-changes-requested) br_review_fix_cap "\${p:-}" >/dev/null; cap="\$_BR_REVIEW_CAP_OUT"' "$DIR/bin/blocked-resolver.sh" && ok \
+# The prepass mirror moved out of the driver into bin/lib/br/prepass.sh (BH-11726).
+grep -q 'review-changes-requested) br_review_fix_cap "\${p:-}" >/dev/null; cap="\$_BR_REVIEW_CAP_OUT"' "$DIR/bin/lib/br/prepass.sh" && ok \
   || bad "M2: the prepass mirror must read the row through br_review_fix_cap with the row's project"
-grep -q 'review-changes-requested) cap="\${BR_REVIEW_FIX_ROUNDS:-2}"' "$DIR/bin/blocked-resolver.sh" \
+grep -q 'review-changes-requested) cap="\${BR_REVIEW_FIX_ROUNDS:-2}"' "$DIR/bin/blocked-resolver.sh" "$DIR/bin/lib/br/prepass.sh" \
   && bad "M3: the prepass still hardcodes BR_REVIEW_FIX_ROUNDS" || ok
 grep -q 'review_tier_cap "\$REVIEW_TIER" "\$PROJECT"' "$DIR/bin/lib/rb/review.sh" && ok \
   || bad "M4: bin/lib/rb/review.sh must pass the project to review_tier_cap"

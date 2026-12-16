@@ -69,7 +69,8 @@ mkh() {
 printf '%s\n' "$*" >> "$CT/gh-calls.txt"
 A="$*"
 case "$A" in
-  *"repos/example-org/proj-os/issues?labels=merge-queue"*) cat "$CT/gh/labels.json" ;;
+  # TEST-CHANGE: BH-11550 — ph_sdl_list is a gh_rest read (`api -i -X GET`) now: the -i envelope first.
+  *"repos/example-org/proj-os/issues?labels=merge-queue"*) printf 'HTTP/2 200\r\n\r\n'; cat "$CT/gh/labels.json" ;;
   *"repos/example-org/proj-os/issues/"*"/comments"*)
     N=$(sed -n 's|.*/issues/\([0-9]*\)/comments.*|\1|p' <<<"$A")
     if [[ " $A " =~ [\&\ =]page=([2-9]|10)[\ \&] ]]; then echo '[]'; else cat "$CT/gh/c$N.json" 2>/dev/null || echo '[]'; fi ;;

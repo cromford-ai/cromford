@@ -42,6 +42,12 @@ The decisions steps are `continue-on-error`. `Pure-logic gate fixtures` keeps it
 
 `ci-timings` runs after a Mergify batch whose shards all succeeded. `post` sends one body for the run: every rc 0 row, a suite timed twice at its larger value. The worker keeps the newest samples per suite (settings row `ci_suite_durations.window`, default 3) and their median (two values: the mean, named by the newer run). The same run posted again is a no-op. The same run with other rows is a 409 and writes nothing. The job is `continue-on-error`, and `.mergify.yml` does not name it.
 
+`post` needs two settings in the workflow: the repo variable `JOBS_URL` (the jobs worker URL) and the repo secret `CI_DURATIONS_TOKEN`. The secret has the same value as the worker secret `CI_DURATIONS_TOKEN`. If either is empty, `post` prints `ci-durations: post skipped, not configured (no JOBS_URL or token)`, sends nothing and exits 0. Under GitHub Actions (`GITHUB_ACTIONS=true`) it then prints one `::warning::ci-durations: post skipped: JOBS_URL or CI_DURATIONS_TOKEN is not set for this workflow; ci_suite_durations gets no rows`, so the gap shows as an annotation on every green batch (BH-11518). Merge-queue run 47640715497 had both settings empty, and `ci_suite_durations` had 0 rows. Suite: `tests/ci-durations-post.bh-11518-test.sh`.
+
+Operator steps to turn `post` on (BH-11518): 1. Set the repo variable `JOBS_URL` to the jobs worker URL. 2. Set the repo secret `CI_DURATIONS_TOKEN`. 3. If the jobs worker has no `CI_DURATIONS_TOKEN`, set the same value there: `cd worker/jobs && wrangler secret put CI_DURATIONS_TOKEN`. 4. After the next green merge-queue batch, `GET /api/ci/suite-durations` on the jobs worker answers `count` > 0.
+
+The CI test value report (`bin/ci-test-value-report.sh`, BH-6618) has no lane and no cron line: `catalog/lanes.d/` and `cron/` do not name it, so it does not run on the hub. It runs only by hand, and its `--out` default is `$HARNESS/state/ci-test-value/`.
+
 `bin/ci-durations.sh seed` loads a durations file into the worker, one POST per source run. Run it once on the hub after the deploy: `cd /root/repos/cromford && bin/ci-durations.sh seed`.
 
 A suite with no row in any source weighs the median of the file. A missing row never fails a gate: `tests/fast-lints-data.bh-3860-test.sh` D1 prints it as a note.

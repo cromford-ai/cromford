@@ -1179,9 +1179,14 @@ if ph_proj; then
 # transport failure is not starvation).
 # >>> starved project (tests/pipeline-health-detectors-test.sh runs this block)
 command -v ph_open_rows >/dev/null 2>&1 || ph_open_rows() { gh_rest_pr_list_all "$1" open "$2"; }
+# The board prefix is the tracker contract's (bin/lib/tracker.sh). No seam,
+# an unknown project or an empty column is not "-": no project is checked and
+# nothing pages (a box mid-sync is not a starved board).
+# shellcheck source=bin/lib/tracker.sh
+command -v tracker_board_prefix >/dev/null 2>&1 || . "$H/bin/lib/tracker.sh" 2>/dev/null || true
 if ! gh_budget_low pipeline-health; then
 for P in $PROJECTS; do
-  [ "$("$H/bin/fleet-conf.sh" "$P" board_prefix 2>/dev/null)" = "-" ] || continue
+  [ "$(tracker_board_prefix "$P" 2>/dev/null)" = "-" ] || continue
   SSLUG=$("$H/bin/fleet-conf.sh" "$P" repo 2>/dev/null); [ -n "$SSLUG" ] || continue
   type _jobs_req >/dev/null 2>&1 && type queue_list >/dev/null 2>&1 || break
   # Newest build row of any status: "starved for >2h" means no build row has
@@ -1368,8 +1373,11 @@ done
 # BH-9938: the label list, the payload and the head commit time go through
 # prr_read pipeline-health when the seam is loaded (ph_prr; keys
 # <slug>#labels:merge-queue, <slug>#<n>:payload, <slug>#<n>@<sha12>:hct), else
-# the inline GitHub read runs. ph_sdl_list is the label list's GitHub read.
-ph_sdl_list() { gh api "repos/$1/issues?labels=merge-queue&state=open&per_page=100" 2>/dev/null; }
+# the inline GitHub read runs. ph_sdl_list is the label list's GitHub read: one
+# gh_rest page through the adapter's trk_gh_label_open_page; rc 1, no call, no adapter.
+# shellcheck source=bin/lib/tracker/github-issues.sh
+ph_sdl_list() { command -v trk_gh_label_open_page >/dev/null 2>&1 || . "$H/bin/lib/tracker/github-issues.sh" 2>/dev/null || return 1
+  command -v trk_gh_label_open_page >/dev/null 2>&1 || return 1; TRK_SLUG="${1:-}" trk_gh_label_open_page merge-queue 2>/dev/null; }
 sd_prr() { command -v prr_read >/dev/null 2>&1 && command -v ph_prr >/dev/null 2>&1; }
 if ! gh_budget_low pipeline-health && [ -r "$H/bin/lib/mc-stale-dequeue.sh" ]; then
   # shellcheck source=bin/lib/mc-stale-dequeue.sh
@@ -3360,6 +3368,21 @@ fi
 # shellcheck disable=SC2086
 command -v noo_check >/dev/null 2>&1 && { HARNESS="$H" noo_check "$NOW" $PROJECTS 2>/dev/null || true; }
 # <<< no-output alerts
+# >>> queue scopes missing (BH-11601)
+# Hub only: a PR with the merge-queue label on a parallel queue (the live
+# .mergify.yml mode, else queue_mode=parallel with lanes on; BH-8978) and
+# no scopes ledger row for its live head for PH_QUEUE_SCOPES_MISSING_MIN
+# minutes pages once per PH_QUEUE_SCOPES_MISSING_TTL_S under
+# queuescopes:<slug>#<n>:<head12>, and the line names bin/lead-enqueue.sh. It
+# runs every fleet tick, so the key is in RETRACT_NS: the scopes landing or the
+# label going retracts it. A failed read carries its keys. Alerts only.
+RETRACT_NS+="|queuescopes"
+if ! command -v qsm_check >/dev/null 2>&1 && [ -r "$H/bin/lib/queue-scopes-missing.sh" ]; then
+  # shellcheck source=bin/lib/queue-scopes-missing.sh
+  . "$H/bin/lib/queue-scopes-missing.sh"
+fi
+command -v qsm_check >/dev/null 2>&1 && { HARNESS="$H" qsm_check "$NOW" 2>/dev/null || true; }
+# <<< queue scopes missing
 fi # not a project run
 
 # ── Retraction epilogue: conditions that cleared since last run ──────────────

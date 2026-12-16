@@ -390,7 +390,14 @@ SPEC_DIRS=""
 for D in design spec; do [ -d "$REPO/$D" ] && SPEC_DIRS="${SPEC_DIRS:+$SPEC_DIRS, }$D/"; done
 SPEC_READ=""
 if [ -n "$SPEC_DIRS" ] && [ "$GH_OFF" = 0 ] && [ -n "$SLUG" ] && command -v gh >/dev/null 2>&1; then
-  if gh api "repos/$SLUG/issues?state=open&labels=ai-build&per_page=100" > "$TMPD/spec-issues.json" 2>"$TMPD/gh-spec.err" \
+  # One gh_rest page through the GitHub adapter (trk_gh_label_open_page). No
+  # adapter, any non-zero rc or a body that is not a list is a failed read,
+  # never an empty list.
+  # shellcheck source=bin/lib/tracker/github-issues.sh
+  command -v trk_gh_label_open_page >/dev/null 2>&1 \
+    || { [ -r "$SELF_DIR/lib/tracker/github-issues.sh" ] && . "$SELF_DIR/lib/tracker/github-issues.sh" 2>/dev/null; } || true
+  if command -v trk_gh_label_open_page >/dev/null 2>&1 \
+     && TRK_SLUG="$SLUG" trk_gh_label_open_page ai-build > "$TMPD/spec-issues.json" 2>"$TMPD/gh-spec.err" \
      && jq -e 'type == "array"' "$TMPD/spec-issues.json" >/dev/null 2>&1; then SPEC_READ=ok
   else SPEC_READ=failed; fi
 fi

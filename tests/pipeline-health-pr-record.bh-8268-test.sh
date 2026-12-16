@@ -39,7 +39,8 @@ mkh() {
 printf '%s\n' "$*" >> "$CT/gh-calls.txt"
 [ "${GH_MODE:-ok}" = fail ] && exit 1
 case "$*" in
-  *"repos/example-org/proj-os/issues?labels=merge-queue"*) cat "$CT/list.json" ;;
+  # TEST-CHANGE: BH-11550 — ph_sdl_list is a gh_rest read (`api -i -X GET`) now: the -i envelope first.
+  *"repos/example-org/proj-os/issues?labels=merge-queue"*) printf 'HTTP/2 200\r\n\r\n'; cat "$CT/list.json" ;;
   *"api --paginate repos/example-org/proj-os/issues/"*"/comments"*)
     N=$(sed -n 's|.*/issues/\([0-9]*\)/comments.*|\1|p' <<<"$*"); cat "$CT/c/$N.json" 2>/dev/null || echo '[]' ;;
   *"api repos/example-org/proj-os/commits/"*)

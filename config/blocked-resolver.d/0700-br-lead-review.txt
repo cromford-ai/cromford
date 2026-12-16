@@ -225,36 +225,3 @@ br_round_robin() {
   say "ordering fell back to source order (awk rc=$rc) — every candidate is still offered, in the order it was read"
   return 2
 }
-
-# ---------------------------------------------------------------------------
-# THE DETERMINISTIC PRE-PASS (BH-1457). Everything below runs BEFORE any rung,
-# reads NOTHING but this lane's own state files, and calls no model, no gh, no
-# git and no jobs client. It answers two questions per candidate:
-#
-#   is this row FINISHED?  -> drop it from the list, and say so once
-#   what will its rung COST? -> a sort key, so the cheap rungs go first
-#
-# THE CENSUS IT IS FOR (hub, 2026-09-22 14:1xZ): candidates=785 every tick,
-# reason=budget every tick, and of the 586 state records 98 RESOLVED_MERGED and
-# 79 ABANDONED were FINISHED rows still being offered. An ABANDONED row already
-# answers rc 3 inside br_one, but it is still discovered, still counted, still
-# read from disk and still offered — every ten minutes, for ever. A
-# RESOLVED_MERGED row is worse: it spends a whole PER_TICK slot and a handful of
-# REST reads before br_already_merged answers what this lane already knew.
-#
-# THE CANDIDATE ROW IS EIGHT FIELDS, ALWAYS (BH-1457 review B1). Until this
-# ticket only br_conductor_emit filled the eighth (`parked`); queue, builds,
-# rebuilds and reviews emitted SEVEN, and there was nothing in the pipeline that
-# noticed — the tick loop's `read` with eight names simply left PARKED empty and
-# br_rank_rows' seven-name read absorbed the remainder into `tkey` and printed
-# it back. Appending a ninth column to a seven-field row put the COST in
-# `parked`: br_note_untouched reads an all-digit string as an epoch, so
-# oldest_untouched became ~29,000,000m on the tick line AND on the SATURATED
-# page, and `sort -k9,9n` keyed those rows 0 — which put the rebuild-shaped
-# sources (pool-died-twice, pool-deferred-max, build-dead, rebuild-*) FIRST and
-# let them eat the whole rebuild budget, the exact inverse of the ask. Every
-# source now pads its row to eight; br_prepass re-emits from PARSED FIELDS, nine
-# wide, so the width is a property of this function and not of eight call sites
-# staying right for ever.
-# ---------------------------------------------------------------------------
-

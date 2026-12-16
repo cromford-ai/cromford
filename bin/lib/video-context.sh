@@ -35,6 +35,12 @@ vc_knob() {
     board_timeout_s)          def=30 ;;    # settings row video.board_timeout_s
     cost_alert_usd)           def=5 ;;     # settings row video.cost_alert_usd
     needs_confirmation_blocks) def=0 ;;    # settings row video.needs_confirmation_blocks.<project> (no seed row: none reads 0)
+    # BH-8844: seeds in worker/jobs/schema.d/*-bh-8844-video-contexts.sql
+    max_attempts)             def=3 ;;     # settings row video.max_attempts
+    claim_stale_s)            def=7200 ;;  # settings row video.claim_stale_s
+    deepgram_cap_s)           def=3600 ;;  # settings row video.deepgram_cap_s (0 = no cap)
+    deepgram_usd_per_min)     def=0.0063 ;; # settings row video.deepgram_usd_per_min
+    block_budget_pct)         def=25 ;;    # settings row video.block_budget_pct
     *) return 1 ;;
   esac
   envn="VIDEO_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
@@ -51,6 +57,10 @@ vc_knob() {
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)?$ ]] || v="$def"
   printf '%s' "$v"
 }
+
+# The fleet ledger and the paid-result store (BH-8844).
+# shellcheck source=video-ledger.sh
+. "${BASH_SOURCE[0]%/*}/video-ledger.sh" || return 1
 
 # vc_empty [note] — the block for a ticket with no video data.
 vc_empty() {
@@ -175,7 +185,7 @@ vc_alert_resolve() {
   local p="$1" t="$2" k="$3" r reason id
   r=$(_vc_root)
   [ -x "$r/bin/lane-alert.sh" ] || return 0
-  for reason in download tool-missing:ffmpeg tool-missing:yt-dlp transcript transcript-deepgram stills points no-model prompt-missing; do
+  for reason in download ledger store tool-missing:ffmpeg tool-missing:yt-dlp transcript transcript-deepgram stills points no-model prompt-missing; do
     id=$(_vc_alert_id "$p" "$k" "$reason")
     [ -f "$r/state/alerts/$id.json" ] || continue
     "$r/bin/lane-alert.sh" --resolve --id "$id" video "$p $t: $reason for $k works again" >/dev/null 2>&1 || true
@@ -324,24 +334,37 @@ _vc_download() {
   esac
 }
 
-# _vc_transcribe_step <wav> <offset> <timeout> — `atSec<TAB>text` lines with the
-# offset added. Deepgram when DEEPGRAM_API_KEY is set (VC_DG_FAILED=1 after one
-# failure in this video, so a failed vendor is not asked again per step), else
-# bin/transcribe.sh --segments. rc 1 when every path failed; sets VC_DG_ALERT=1
-# on a Deepgram failure.
+# _vc_transcribe_step <wav> <offset> <timeout> [step] [step-len] [deepgram 0|1]
+# — `atSec<TAB>text` lines with the offset added. Deepgram when
+# DEEPGRAM_API_KEY is set, the caller allows it (arg 6, default 1: the BH-8844
+# cap and a down ledger say 0) and VC_DG_FAILED is 0 (set to 1 after one
+# failure in this video, so a failed vendor is not asked again per step); else
+# bin/transcribe.sh --segments. Each Deepgram call keeps its raw answer in
+# $VC_CACHE/dg-<step>.json and writes one cost row (vl_cost_row) for
+# $VC_KEY. Sets VC_STEP_BY to deepgram or local. rc 1 when every path failed;
+# sets VC_DG_ALERT=1 on a Deepgram failure.
 _vc_transcribe_step() {
-  local wav="$1" off="$2" tmo="$3" r out rc=1
+  local wav="$1" off="$2" tmo="$3" si="${4:-0}" slen="${5:-0}" dgok="${6:-1}" r out rc=1 dgrc raw=""
   r=$(_vc_root)
-  if [ -n "${DEEPGRAM_API_KEY:-}" ] && [ "${VC_DG_FAILED:-0}" = 0 ]; then
+  VC_STEP_BY=""
+  if [ -n "${DEEPGRAM_API_KEY:-}" ] && [ "${VC_DG_FAILED:-0}" = 0 ] && [ "$dgok" = 1 ]; then
+    [ -n "${VC_CACHE:-}" ] && raw="$VC_CACHE/dg-$si.json" && rm -f "$raw"
     # shellcheck source=vendor/deepgram.sh
-    if . "$(_vc_lib)/vendor/deepgram.sh" && out=$(deepgram_transcribe DEEPGRAM_API_KEY "$wav" "$tmo" 2>/dev/null); then
-      rc=0
+    if . "$(_vc_lib)/vendor/deepgram.sh"; then
+      dgrc=0; out=$(DG_RAW_OUT="$raw" deepgram_transcribe DEEPGRAM_API_KEY "$wav" "$tmo" 2>/dev/null) || dgrc=$?
+      # rc 3 (no key) and rc 2/70 (no call made) bill nothing: no row.
+      case "$dgrc" in 0|1) vl_cost_row "${VC_PROJECT:-}" "${VC_TICKET:-}" "${VC_KEY:-}" "$si" "$(vl_billed_s "$raw" "$slen")" "$dgrc" ;; esac
+    else
+      dgrc=1
+    fi
+    if [ "$dgrc" = 0 ]; then
+      rc=0; VC_STEP_BY=deepgram
     else
       VC_DG_FAILED=1; VC_DG_ALERT=1
     fi
   fi
   if [ "$rc" != 0 ] && [ -x "$r/bin/transcribe.sh" ]; then
-    out=$(timeout "$tmo" "$r/bin/transcribe.sh" --segments "$wav" 2>/dev/null) && rc=0
+    out=$(timeout "$tmo" "$r/bin/transcribe.sh" --segments "$wav" 2>/dev/null) && { rc=0; VC_STEP_BY=local; }
   fi
   [ "$rc" = 0 ] || return 1
   awk -F'\t' -v o="$off" 'NF >= 2 && $2 != "" { printf "%s\t%s\n", $1 + o, $2 }' <<<"$out"
@@ -468,17 +491,39 @@ PY
 # _vc_one <project> <ticket> <n> <key> <kind> <url> <build> — the context of one
 # video, made or read from the cache, as one video object on stdout. Its
 # stills are copied to <build>/video/<n>/.
+# BH-8844: with no context.json here, the fleet ledger (vl_prepare,
+# bin/lib/video-ledger.sh) is read and claimed FIRST, before the tool check
+# and the download. A paid result is replayed from the fleet store; a terminal,
+# busy or unreadable row runs no step; a down ledger blocks Deepgram only.
+# VC_REPLAY_ONLY=1: never claim, download or transcribe (the triage read).
 _vc_one() {
   local p="$1" t="$2" n="$3" key="$4" kind="$5" url="$6" build="$7"
   local r c ff dur status=ready reason="" tmo step i nsteps rc media hdr
+  local cap dgok tsec capped by_dg by_local by start slen why title ro="" lreason=""
   r=$(_vc_root)
   c="$r/state/video-cache/$(_vc_sha "$key")"
   mkdir -p "$c" || return 1
   touch "$c"
+  [ "${VC_REPLAY_ONLY:-0}" = 1 ] && ro=replay-only
+  VL_STATE=none
   if [ -s "$c/context.json" ]; then
     vc_log "cache-hit $key"
+    [ -z "$ro" ] && vl_repair "$p" "$t" "$key" "$c"
   else
-    VC_DG_FAILED=0; VC_DG_ALERT=0
+    vl_prepare "$p" "$t" "$key" "$c" $ro
+    case "$VL_STATE" in
+      replayed) ;;
+      terminal)
+        case "$VL_REASON" in unavailable:*) status=unavailable ;; *) status=problem ;; esac
+        reason="$VL_REASON" ;;
+      busy|stored-missing) status=problem; reason="$VL_REASON" ;;
+      unread) status=unread; reason="$VL_REASON" ;;
+      replayed-partial) [ -n "$ro" ] && status=partial ;;
+      *) [ -n "$ro" ] && { status=unread; reason=not-read-yet; vc_log "unread $key (replay only)"; } ;;
+    esac
+  fi
+  if [ ! -s "$c/context.json" ] && [ "$status" = ready ]; then
+    VC_DG_FAILED=0; VC_DG_ALERT=0; VC_KEY="$key"; VC_CACHE="$c"; VC_TICKET="$t"
     ff="${VC_FFMPEG:-ffmpeg}"
     media="$c/media"
     if ! command -v "$ff" >/dev/null 2>&1; then
@@ -491,34 +536,68 @@ _vc_one() {
       rc=0; _vc_download "$kind" "$url" "$media" "$tmo" || rc=$?
       if [ "$rc" = 3 ]; then
         status=problem; reason="tool-missing:yt-dlp"; vc_alert "$p" "$t" "$key" "$reason"
+      elif [ "$rc" = 4 ]; then
+        # A client fact (private, password, removed, missing), not a box
+        # fault: terminal at once, no alert (BH-8844 A8).
+        why=$(head -n 1 "$media.why" 2>/dev/null); why="${why:-unavailable}"
+        status=unavailable; reason="unavailable: $why"
+        vc_log "unavailable $key: $why"
+        vl_finish "$key" unavailable "$why"
       elif [ "$rc" != 0 ] || [ ! -s "$media" ]; then
-        status=problem; reason=download; vc_alert "$p" "$t" "$key" download "rc $rc"
+        status=problem; reason=download; lreason="download: rc $rc"; vc_alert "$p" "$t" "$key" download "rc $rc"
       fi
     fi
     if [ "$status" = ready ]; then
       dur=$(_vc_duration "$ff" "$media")
       [ -n "$dur" ] || { status=problem; reason=probe; vc_alert "$p" "$t" "$key" probe "no duration"; }
     fi
+    title=$(head -n 1 "$media.title" 2>/dev/null)
     # 2. transcript, in steps of video.step_s; every step, nothing dropped.
+    # Deepgram for the steps that start before video.deepgram_cap_s (0 = no
+    # cap); the steps past it go to the free local transcriber, and a failed
+    # step past the cap stays empty (the context says capped, with the seconds
+    # transcribed). A down ledger blocks Deepgram (VC_DG_BLOCKED).
     if [ "$status" = ready ] && [ ! -s "$c/transcript.json" ]; then
       step=$(vc_knob step_s "$p"); step="${step%%.*}"; [ "$step" -ge 1 ] 2>/dev/null || step=600
       tmo=$(vc_knob transcript_timeout_s "$p"); tmo="${tmo%%.*}"
+      cap=$(vc_knob deepgram_cap_s "$p"); cap="${cap%%.*}"; [[ $cap =~ ^[0-9]+$ ]] || cap=3600
+      VC_DG_BLOCKED=0; [ "$VL_STATE" = down ] && VC_DG_BLOCKED=1
       nsteps=$(awk -v d="$dur" -v s="$step" 'BEGIN { n = int(d / s); if (n * s < d) n++; if (n < 1) n = 1; print n }')
+      tsec=0; capped=false; by_dg=0; by_local=0
       # ffmpeg -i with no output exits 1, so read its header into a variable
       # (a pipe into grep fails under the caller's pipefail).
       hdr=$("$ff" -nostdin -hide_banner -i "$media" 2>&1)
       if [[ $hdr != *"Audio:"* ]]; then
         : | _vc_put "$c/tr-all.tsv"
+        tsec="$dur"
       else
         for i in $(seq 0 $((nsteps - 1))); do
-          [ -f "$c/tr-$i.tsv" ] && continue
+          start=$((i * step))
+          slen=$(awk -v d="$dur" -v s="$step" -v b="$start" 'BEGIN { l = d - b; if (l > s) l = s; if (l < 0) l = 0; printf "%.2f", l }')
+          dgok=1
+          if [ "$VC_DG_BLOCKED" = 1 ]; then
+            dgok=0
+          elif [ "$cap" -gt 0 ] && [ "$start" -ge "$cap" ]; then
+            dgok=0; [ -n "${DEEPGRAM_API_KEY:-}" ] && capped=true
+          fi
+          if [ -f "$c/tr-$i.tsv" ]; then
+            tsec=$(awk -v a="$tsec" -v b="$slen" 'BEGIN { print a + b }')
+            continue
+          fi
           vc_log "transcript $key step $((i + 1)) of $nsteps"
-          # Not a pipe: _vc_transcribe_step sets VC_DG_FAILED and VC_DG_ALERT
-          # in this shell (a pipe would run it in a subshell and lose them).
-          if "$ff" -nostdin -hide_banner -loglevel error -ss "$((i * step))" -t "$step" -i "$media" -vn -ac 1 -ar 16000 -y "$c/step-$i.wav" 2>/dev/null \
-             && _vc_transcribe_step "$c/step-$i.wav" "$((i * step))" "$tmo" > "$c/tr-$i.tsv.tmp.$$" \
+          # Not a pipe: _vc_transcribe_step sets VC_DG_FAILED, VC_DG_ALERT and
+          # VC_STEP_BY in this shell (a pipe would run it in a subshell).
+          if "$ff" -nostdin -hide_banner -loglevel error -ss "$start" -t "$step" -i "$media" -vn -ac 1 -ar 16000 -y "$c/step-$i.wav" 2>/dev/null \
+             && _vc_transcribe_step "$c/step-$i.wav" "$start" "$tmo" "$i" "$slen" "$dgok" > "$c/tr-$i.tsv.tmp.$$" \
              && mv -f "$c/tr-$i.tsv.tmp.$$" "$c/tr-$i.tsv"; then
             rm -f "$c/step-$i.wav"
+            tsec=$(awk -v a="$tsec" -v b="$slen" 'BEGIN { print a + b }')
+            case "${VC_STEP_BY:-}" in deepgram) by_dg=1 ;; local) by_local=1 ;; esac
+          elif [ "$capped" = true ] && [ "$dgok" = 0 ] && [ "$VC_DG_BLOCKED" = 0 ]; then
+            # Past the Deepgram cap and the local transcriber failed: the step
+            # stays empty, and capped plus transcribedSec say so.
+            rm -f "$c/tr-$i.tsv.tmp.$$" "$c/step-$i.wav"
+            vc_log "transcript $key step $((i + 1)) past the cap: local failed, left empty"
           else
             rm -f "$c/tr-$i.tsv" "$c/tr-$i.tsv.tmp.$$" "$c/step-$i.wav"
             status=problem; reason=transcript
@@ -527,12 +606,29 @@ _vc_one() {
         done
         [ "${VC_DG_ALERT:-0}" = 1 ] && vc_alert "$p" "$t" "$key" transcript-deepgram
         [ "$status" = ready ] || vc_alert "$p" "$t" "$key" transcript
-        [ "$status" = ready ] && for i in $(seq 0 $((nsteps - 1))); do cat "$c/tr-$i.tsv"; done | _vc_put "$c/tr-all.tsv"
+        [ "$status" = ready ] && for i in $(seq 0 $((nsteps - 1))); do cat "$c/tr-$i.tsv" 2>/dev/null; done | _vc_put "$c/tr-all.tsv"
       fi
       if [ "$status" = ready ]; then
         jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {atSec: (.[0] | tonumber), text: (.[1:] | join(" "))}]' \
           "$c/tr-all.tsv" | _vc_put "$c/transcript.json"
+        by=none
+        if [ "$by_dg" = 1 ] && [ "$by_local" = 1 ]; then by=mixed
+        elif [ "$by_dg" = 1 ]; then by=deepgram
+        elif [ "$by_local" = 1 ]; then by=local; fi
+        jq -nc --arg title "$title" --arg dur "$dur" --arg ts "$tsec" --argjson capped "$capped" --arg by "$by" \
+          '{title: $title, durationSec: ($dur | tonumber), transcribedSec: ($ts | tonumber), capped: $capped, transcriber: $by}' \
+          | _vc_put "$c/meta.json"
       fi
+    fi
+    if [ "$status" = ready ] && [ -s "$c/transcript.json" ]; then
+      # A box cache from before BH-8844 has a transcript and no meta.json.
+      [ -s "$c/meta.json" ] || jq -nc --arg title "$title" --arg dur "$dur" \
+        '{title: $title, durationSec: ($dur | tonumber), transcribedSec: ($dur | tonumber), capped: false, transcriber: "none"}' \
+        | _vc_put "$c/meta.json"
+      # The plain timed transcript beside the media: [m:ss] text.
+      jq -r '.[] | "[\((.atSec | floor) / 60 | floor):\((.atSec | floor) % 60 | tostring | if length < 2 then "0" + . else . end)] \(.text)"' \
+        "$c/transcript.json" | _vc_put "$c/transcript.txt"
+      vl_transcript_done "$key" "$c" "$(jq -r '.transcriber // empty' "$c/meta.json" 2>/dev/null)"
     fi
     # 3. stills
     if [ "$status" = ready ] && [ ! -s "$c/frames.json" ]; then
@@ -557,23 +653,54 @@ _vc_one() {
     if [ "$status" = ready ]; then
       jq -n -c --arg key "$key" --arg kind "$kind" --arg url "$url" --arg dur "$dur" \
         --slurpfile lines "$c/transcript.json" --slurpfile frames "$c/frames.json" --slurpfile points "$c/points.json" \
-        '{key: $key, kind: $kind, url: $url, durationSec: ($dur | tonumber), lines: $lines[0], frames: $frames[0], points: $points[0]}' \
+        --slurpfile meta "$c/meta.json" \
+        '($meta[0] // {}) as $m
+         | {key: $key, kind: $kind, url: $url, durationSec: ($dur | tonumber),
+            title: ((if ($m.title // "") != "" then $m.title else null end) // ""),
+            transcribedSec: ($m.transcribedSec // ($dur | tonumber)), capped: ($m.capped // false),
+            transcriber: ($m.transcriber // "none"),
+            lines: $lines[0], frames: $frames[0], points: $points[0]}' \
         | _vc_put "$c/context.json"
+      vl_context_done "$key" "$c"
       vc_alert_resolve "$p" "$t" "$key"
+    elif [ "$VL_STATE" = claimed ] && [ -z "${VL_DONE_STATUS:-}" ] && [ -z "${VL_PENDING_STATUS:-}" ]; then
+      # Every failure before the transcript is paid leaves the ledger at retry
+      # or failed, never at working (an unavailable answer already wrote).
+      vl_finish "$key" fail "${lreason:-$reason}"
     fi
+    # A paid transcript that no store PUT took: retry (reason store) + alert.
+    vl_settle "$key"
   fi
   if [ -s "$c/context.json" ]; then
     mkdir -p "$build/video/$n"
     cp -p "$c"/stills/still-*.jpg "$build/video/$n/" 2>/dev/null
-    jq -c --argjson n "$n" --arg b "$build/video/$n" '
-      {n: $n, id: .key, source: .url, status: "ready", statusReason: "", lines: .lines,
+    # A replayed still whose file is not on this box is file: null.
+    jq -c --argjson n "$n" --arg b "$build/video/$n" \
+      --argjson have "$(find "$build/video/$n" -maxdepth 1 -name 'still-*.jpg' -printf '%f\n' 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0))')" '
+      {n: $n, id: .key, source: .url, status: "ready", statusReason: "",
+       title: (.title // ""), durationSec: (.durationSec // null),
+       transcribedSec: (.transcribedSec // .durationSec // null), capped: (.capped // false),
+       transcriber: (.transcriber // "none"),
+       lines: .lines,
        transcript: ([.lines[].text] | join(" ")),
-       frames: [.frames[] | {file: ($b + "/" + (.file | split("/") | last)), url: null, atSec: .atSec}],
+       frames: [.frames[] | (.file | split("/") | last) as $f
+                | {file: (if ($have | index($f)) != null then ($b + "/" + $f) else null end), url: null, atSec: .atSec}],
        points: [.points | to_entries[] | {id: "V\($n)-P\(.key + 1)", boardId: null, atSec: .value.atSec, text: .value.text, kind: .value.kind}],
        listVersion: null, confirmed: false, corrections: []}' "$c/context.json"
+  elif [ "$status" = partial ]; then
+    # Replay only, and the fleet holds the transcript but no stills or points.
+    jq -c --argjson n "$n" --arg key "$key" --arg url "$url" --slurpfile meta "$c/meta.json" '
+      ($meta[0] // {}) as $m
+      | {n: $n, id: $key, source: $url, status: "ready", statusReason: "transcript only: no stills or points yet",
+         title: ($m.title // ""), durationSec: ($m.durationSec // null),
+         transcribedSec: ($m.transcribedSec // $m.durationSec // null), capped: ($m.capped // false),
+         transcriber: ($m.transcriber // "none"),
+         lines: ., transcript: ([.[].text] | join(" ")),
+         frames: [], points: [], listVersion: null, confirmed: false, corrections: []}' "$c/transcript.json"
   else
-    jq -n -c --argjson n "$n" --arg key "$key" --arg url "$url" --arg reason "$reason" \
-      '{n: $n, id: $key, source: $url, status: "problem", statusReason: $reason, lines: [], transcript: "",
+    jq -n -c --argjson n "$n" --arg key "$key" --arg url "$url" --arg st "$status" --arg reason "$reason" \
+      --arg title "$(head -n 1 "$c/media.title" 2>/dev/null)" '
+      {n: $n, id: $key, source: $url, status: $st, statusReason: $reason, title: $title, lines: [], transcript: "",
         frames: [], points: [], listVersion: null, confirmed: false, corrections: []}'
   fi
 }
@@ -585,7 +712,8 @@ vc_fallback() {
   local p="$1" t="$2" ans="$3" build="$4" links n=0 key kind url vids=""
   VC_PROJECT="$p"
   [ -n "$(_vc_root)" ] || { vc_empty; return 0; }
-  vc_prune
+  # A replay-only read (triage) deletes nothing.
+  [ "${VC_REPLAY_ONLY:-0}" = 1 ] || vc_prune
   links=$(vc_scan_links "$ans")
   [ -n "$links" ] || { vc_empty; return 0; }
   while IFS=$'\t' read -r key kind url; do
@@ -593,12 +721,17 @@ vc_fallback() {
     n=$((n + 1))
     vids+="$(_vc_one "$p" "$t" "$n" "$key" "$kind" "$url" "$build")"$'\n'
   done <<<"$links"
+  # unavailable counts as a problem (BH-8844); unread is named in the note.
   printf '%s' "$vids" | jq -s -c '
-    {source: "fallback",
-     videoCheck: (if any(.[]; .status == "problem") then "problem" else "ready" end),
+    [.[] | select(.status == "problem" or .status == "unavailable")] as $bad
+    | [.[] | select(.status == "unread")] as $unread
+    | {source: "fallback",
+     videoCheck: (if ($bad | length) > 0 then "problem" else "ready" end),
      listConfirmed: false,
-     note: (if any(.[]; .status == "problem")
-            then "the context of \([.[] | select(.status == "problem")] | length) of \(length) videos has a problem: \([.[] | select(.status == "problem") | .statusReason] | unique | join(", "))"
+     note: (if ($bad | length) > 0
+            then "the context of \($bad | length) of \(length) videos has a problem: \([$bad[] | .statusReason] | unique | join(", "))"
+            elif ($unread | length) > 0
+            then "\($unread | length) of \(length) videos not read yet: nothing in the fleet store, and this read does not download"
             else "list not confirmed: made on this box from the video, no person confirmed it" end),
      videos: .}'
 }

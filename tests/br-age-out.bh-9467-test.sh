@@ -280,13 +280,16 @@ rm -f "$H/flags/blocked-resolver-observe"
 
 # ============================================================================
 # MUT (D1). With the br_prepass call-site line removed, A1 is not aged.
+# BH-11726 moved br_prepass, and its call-site line, into bin/lib/br/prepass.sh.
 # ============================================================================
 CLEAN; SEED
-cp "$H/bin/blocked-resolver.sh" "$T/driver.keep"
-grep -v 'bra_prepass_row && continue' "$T/driver.keep" > "$H/bin/blocked-resolver.sh"
+PREP_MOD="$H/bin/lib/br/prepass.sh"
+grep -q 'bra_prepass_row && continue' "$PREP_MOD" && ok || bad "MUT: the call-site line is not in $PREP_MOD (the mutation would be vacuous)"
+cp "$PREP_MOD" "$T/prepass.keep"
+grep -v 'bra_prepass_row && continue' "$T/prepass.keep" > "$PREP_MOD"
 RUN p1
 [ "$(AGED 101)" = 0 ] && [ "$(LFIELD retired)" = 0 ] && ok || bad "MUT: without the call site nothing is aged (the test pins the call site)"
-cp "$T/driver.keep" "$H/bin/blocked-resolver.sh"
+cp "$T/prepass.keep" "$PREP_MOD"
 
 # ============================================================================
 # Function cases: bra_aged (A12 and the edges) and bra_has_open (A16, A17).

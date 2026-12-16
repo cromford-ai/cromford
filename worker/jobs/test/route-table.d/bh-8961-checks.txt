@@ -1,0 +1,9 @@
+# BH-8961: ad-hoc checks (MCP run_check / check_result). Enqueue and read (the
+# console's coord proxy), and the box lane's claim, heartbeat, requeue and
+# result. Bearer-gated.
+POST /api/checks
+GET re:/^\/api\/checks\/(\d+)$/
+POST /api/checks/claim
+POST re:/^\/api\/checks\/(\d+)\/heartbeat$/
+POST re:/^\/api\/checks\/(\d+)\/requeue$/
+POST re:/^\/api\/checks\/(\d+)\/result$/

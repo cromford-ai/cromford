@@ -12,6 +12,12 @@ the fallback: when the store has no row for the project and kind, refuses the
 read, or cannot be reached. The store is read only for a project that has a
 registry row of that kind.
 
+## Harness vendor keys (one per project)
+
+| Name | Secret | What it is |
+|---|---|---|
+| `DEEPGRAM_API_KEY` | yes | Deepgram key for ticket video transcripts (`bin/lib/video-context.sh`, BH-8844). Home: `env/<project>.env` on the hub. A harness key, never an app's key. No key = the local transcriber |
+
 ## project-6-os
 
 Rotate by **2027-02-15**.

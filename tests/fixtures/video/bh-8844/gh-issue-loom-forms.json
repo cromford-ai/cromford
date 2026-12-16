@@ -1,0 +1,10 @@
+{
+  "number": 257,
+  "title": "Members total does not match the rows",
+  "body": "Recorded it here: https://www.loom.com/share/bh8844fixturevideo00000000000001?sid=x\nSame video embedded: https://www.loom.com/embed/bh8844fixturevideo00000000000001",
+  "user": {"login": "client-person", "type": "User"},
+  "comments": [
+    {"body": "Again without www: https://loom.com/share/bh8844fixturevideo00000000000001", "user": {"login": "client-person", "type": "User"}},
+    {"body": "From 0:30: https://www.loom.com/share/bh8844fixturevideo00000000000001?t=30", "user": {"login": "client-person", "type": "User"}}
+  ]
+}

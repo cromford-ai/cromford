@@ -258,6 +258,9 @@ test containers ran at once on one Mac, and the load went to 167.
 - `bin/gate.sh <dir> tests/a.sh tests/b.sh` runs the suites on the shared Fly
   test host (`bin/remote-gate.sh`). This is the default.
 - `bin/gate.sh <dir> -- <command…>` runs one command on the test host.
+- For ad-hoc verification of any project (one test run, a typecheck), call the
+  harness MCP `run_check` {project, ref, command}, then poll `check_result`
+  {check_id}. A box that owns the project runs it in the test container.
 - `bin/gate.sh --impacted [--base <ref>] <dir>` computes the suites. It diffs
   `<dir>` against the merge-base with `origin/main` (committed, uncommitted and
   untracked files) and asks `bin/test-impact.sh` which suites that diff reaches.

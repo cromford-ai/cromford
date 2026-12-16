@@ -1,0 +1,3 @@
+[
+    {"path": "queue-scopes-missing", "class": "box-local", "authority": "the queue-scopes-missing check of bin/pipeline-health.sh, bin/lib/queue-scopes-missing.sh (BH-11601)", "note": "state/queue-scopes-missing/since.tsv, one line per labelled PR on a parallel queue with no scopes ledger row for its head: <slug>#<n>, the head, the epoch the fleet health run first saw it. Rewritten each run with only the pairs still missing (and the pairs not read this run), so it never grows past the labelled set. Losing it restarts the PH_QUEUE_SCOPES_MISSING_MIN wait once (at most 1 delayed alert). Machine-local, never carried"}
+]

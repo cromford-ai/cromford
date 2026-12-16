@@ -28,6 +28,21 @@ fi
 # shellcheck disable=SC2086
 command -v noo_check >/dev/null 2>&1 && { HARNESS="$H" noo_check "$NOW" $PROJECTS 2>/dev/null || true; }
 # <<< no-output alerts
+# >>> queue scopes missing (BH-11601)
+# Hub only: a PR with the merge-queue label on a parallel queue (the live
+# .mergify.yml mode, else queue_mode=parallel with lanes on; BH-8978) and
+# no scopes ledger row for its live head for PH_QUEUE_SCOPES_MISSING_MIN
+# minutes pages once per PH_QUEUE_SCOPES_MISSING_TTL_S under
+# queuescopes:<slug>#<n>:<head12>, and the line names bin/lead-enqueue.sh. It
+# runs every fleet tick, so the key is in RETRACT_NS: the scopes landing or the
+# label going retracts it. A failed read carries its keys. Alerts only.
+RETRACT_NS+="|queuescopes"
+if ! command -v qsm_check >/dev/null 2>&1 && [ -r "$H/bin/lib/queue-scopes-missing.sh" ]; then
+  # shellcheck source=bin/lib/queue-scopes-missing.sh
+  . "$H/bin/lib/queue-scopes-missing.sh"
+fi
+command -v qsm_check >/dev/null 2>&1 && { HARNESS="$H" qsm_check "$NOW" 2>/dev/null || true; }
+# <<< queue scopes missing
 fi # not a project run
 
 # ── Retraction epilogue: conditions that cleared since last run ──────────────
