@@ -15,6 +15,12 @@
 #   # of /root/.codex/auth.json and /root/.codex/config.toml):
 #   flyctl secrets set CLAUDE_CODE_OAUTH_TOKEN=... CODEX_AUTH_JSON=... \
 #     CODEX_CONFIG_TOML=... -a lane-run --stage
+#   # The lead verdict token (optional), for lead-review requests from a
+#   # merge-conductor run on a group app (lr_post_lead). Stage it from the
+#   # hub's 0600 file through stdin, never argv:
+#   #   ( IFS= read -r t < /root/.config/cromford/lead-verdict-token; printf 'LEAD_VERDICT_TOKEN=%s\n' "$t" ) \
+#   #     | flyctl secrets import -a lane-run-mk --stage
+#   #   LEAD_VERDICT_TOKEN=... (the entrypoint writes it mode 600 under $HOME/.config/cromford)
 #   # BH-7516: the Fly token of a pool tick on a machine of a group app
 #   # (bin/fly-pool-project.sh). FLY_API_TOKEN_<PROJECT> wins, else the org
 #   # FLY_API_TOKEN (bin/lib/fly-token.sh). The entrypoint writes it to fly.env.

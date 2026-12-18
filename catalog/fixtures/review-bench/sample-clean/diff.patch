@@ -1,0 +1,10 @@
+--- a/bin/log-rotate.sh
++++ b/bin/log-rotate.sh
+@@ -1,6 +1,6 @@
+ #!/bin/bash
+ # bin/log-rotate.sh — gzip and prune the box's logs.
+-# LOG_KEEP is the keep window in hours (default 14).
++# LOG_KEEP is the keep window in days (default 14).
+ set -uo pipefail
+ HARNESS="${HARNESS:-/root/harness}"
+ KEEP="${LOG_KEEP:-14}"

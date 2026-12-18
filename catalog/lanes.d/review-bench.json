@@ -1,0 +1,135 @@
+{
+  "id": "review-bench",
+  "name": "Review bench (LLM, operator-run)",
+  "scope": "box",
+  "script": "bin/review-bench.sh",
+  "cadence": "on demand (via an operator at the shell; no cron line)",
+  "boxes": [],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-review-bench",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "REVIEW_BENCH_AGENT_CALL",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "no static default — the script computes it ($SELF/agent-call.sh). Read by bin/review-bench.sh as ${REVIEW_BENCH_AGENT_CALL:-$SELF/agent-call.sh}. NOT settable from the control plane — it is the command every cell runs, a test seam, so only env/global.env on the box moves it.",
+      "settable": false
+    },
+    {
+      "env": "REVIEW_BENCH_FIXTURES",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "Read by bin/review-bench.sh as ${REVIEW_BENCH_FIXTURES:-}; empty falls through to the deployed harness, the checkout, then the script's own tree. NOT settable from the control plane — it is a path a root lane reads cases and judges from, so only env/global.env on the box moves it.",
+      "settable": false
+    },
+    {
+      "env": "REVIEW_BENCH_JUDGE_TIMEOUT",
+      "type": "int",
+      "default": 60,
+      "min": 1,
+      "max": 3600,
+      "unit": "s",
+      "zero_means": null,
+      "note": "Seconds one case's judge.sh may run (timeout(1)) before its verdict is null. Read by bin/review-bench.sh as ${REVIEW_BENCH_JUDGE_TIMEOUT:-60}."
+    },
+    {
+      "env": "REVIEW_BENCH_CALL_TIMEOUT",
+      "type": "int",
+      "default": 900,
+      "min": 60,
+      "max": 7200,
+      "unit": "s",
+      "zero_means": null,
+      "note": "Seconds one no-tools review call may run (agent-call.sh timeout argument). Read by bin/review-bench.sh as ${REVIEW_BENCH_CALL_TIMEOUT:-900}."
+    },
+    {
+      "env": "REVIEW_BENCH_REUSE_DAYS",
+      "type": "int",
+      "default": 30,
+      "min": 0,
+      "max": 365,
+      "unit": "days",
+      "zero_means": "off",
+      "read_in": "bin/lib/review-bench-ledger.sh",
+      "note": "Days a cell in state/review-bench/cells/<fp>.json stays reusable. The fingerprint covers model, runner, lane and the prompt bytes, so a changed case is a new cell. 0 turns reuse off: every cell is bought again. Read by bin/lib/review-bench-ledger.sh as ${REVIEW_BENCH_REUSE_DAYS:-30}."
+    },
+    {
+      "env": "REVIEW_BENCH_RECALL_MARGIN_PTS",
+      "type": "int",
+      "default": 2,
+      "min": 0,
+      "max": 100,
+      "unit": "points",
+      "zero_means": null,
+      "read_in": "bin/lib/review-bench-cells.sh",
+      "note": "Recall points a candidate may trail the incumbent by and still pass the criterion. Read by the criterion of BH-10210.3 (bin/lib/review-bench-cells.sh rb_criterion); the tracer prints 'criterion: not computed'."
+    },
+    {
+      "env": "REVIEW_BENCH_MIN_DEFECT_CASES",
+      "type": "int",
+      "default": 30,
+      "min": 1,
+      "max": 1000,
+      "unit": "cases",
+      "zero_means": null,
+      "read_in": "bin/lib/review-bench-cells.sh",
+      "note": "Defect cases a run needs before the criterion decides. Read by the criterion of BH-10210.3 (bin/lib/review-bench-cells.sh rb_criterion); the tracer prints 'criterion: not computed'."
+    },
+    {
+      "env": "REVIEW_BENCH_CAPTURE_MAX_LINES",
+      "type": "int",
+      "default": 400,
+      "min": 10,
+      "max": 20000,
+      "unit": "lines",
+      "zero_means": null,
+      "read_in": "bin/review-bench-capture.sh",
+      "note": "Most diff lines a captured case may hold; a bigger diff is refused (rc 2), never cut. Keeps a case inside the lane's context ceiling. Read by bin/review-bench-capture.sh as ${REVIEW_BENCH_CAPTURE_MAX_LINES:-400}."
+    },
+    {
+      "env": "LLM_LANE_ENABLED",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "unit": null,
+      "zero_means": "off",
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "0 makes this lane call no model at all. bin/lib/llm-gate.sh refuses BEFORE the vendor call and writes a zero-cost row_source=refused row, so the stop is visible in the ledger rather than being a lane that went quiet."
+    },
+    {
+      "env": "LLM_RUNNER_ALLOWED",
+      "type": "string",
+      "default": "",
+      "min": null,
+      "max": null,
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "Comma/space list of the ONLY ladder rungs this lane may reach. Empty is every rung. A rung outside the list is refused before the call."
+    },
+    {
+      "env": "LLM_USD_CAP_DAY",
+      "type": "float",
+      "default": 0,
+      "min": 0,
+      "max": 10000,
+      "unit": "usd",
+      "zero_means": "unlimited",
+      "read_in": "bin/lib/llm-gate.sh",
+      "note": "Dollars this lane may spend in the current UTC day, summed from D1 cost_rows through GET /api/metrics/llm-spend — never from the box's own logs/cost.csv. A second, project-scoped ceiling is the lane.<id>.<project>.llm_usd_cap_day row, which is read only when somebody wrote it."
+    }
+  ],
+  "stats": {
+    "cost_stage": "reviewbench",
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": null
+  }
+}

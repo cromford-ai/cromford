@@ -21,6 +21,8 @@
 #           with its call removed (the call is what writes).
 #   E7      the REAL pool_spawn_decision refuses a merged key at the HOLD arm
 #           after its PLAN_BLOCKED reap, and spawns it with the hold call cut.
+#   E8      the render defines no function of bin/lib/pool-lifecycle.sh (the
+#           BH-10647 _plc_load collision).
 # Needs node (the fake runs the real lifecycleCheck). With no node the suite
 # fails, unless HARNESS_ALLOW_SKIP=1 is set: then it says SKIP and passes.
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/pool-lifecycle.bh-8733-test.sh
@@ -505,6 +507,14 @@ S1=$(ln_in 3800-spawn-one.sh 'say "spawned $MID'); S2=$(ln_in 3800-spawn-one.sh 
 U1=$(ln_in 3300-next-job-or-destroy.sh 'say "reused $MID'); U2=$(ln_in 3300-next-job-or-destroy.sh '# >>> lifecycle phase: reused')
 [ -n "$S1" ] && [ -n "$S2" ] && [ "$S1" -lt "$S2" ] && [ "$((S2 - S1))" -le 3 ] && [ -n "$U1" ] && [ -n "$U2" ] && [ "$U1" -lt "$U2" ] && [ "$((U2 - U1))" -le 3 ] \
   && ok || bad "E5/E6 the blocks sit just after the spawned ($S1 $S2) and reused ($U1 $U2) lines"
+
+# E8: the render defines no function that bin/lib/pool-lifecycle.sh defines.
+# The BH-10647 custody block defined its own _plc_load; it replaced the lib's,
+# lifecycle_transition never loaded, and every phase write from 2026-11-29 on
+# logged "the lifecycle DB is unreadable".
+LFN=$(grep -oE '^[A-Za-z_][A-Za-z0-9_]*\(\)' "$LIB" | tr -d '()' | sort -u)
+DUP=""; for fn in $LFN; do grep -qE "^[[:space:]]*${fn}\(\)" "$SRC/bin/fly-pool.sh" && DUP="$DUP $fn"; done
+[ -n "$LFN" ] && [ -z "$DUP" ] && ok || bad "E8 bin/fly-pool.sh redefines pool-lifecycle function(s):${DUP:- (none read from $LIB)}"
 
 # ═════ B: no vendor ═════════════════════════════════════════════════════════
 [ ! -s "$T/vendor.log" ] && ok || bad "B a vendor client was called: $(cat "$T/vendor.log")"

@@ -1,0 +1,19 @@
+[
+    {
+        "id": "review-bench",
+        "script": "bin/review-bench.sh",
+        "marker": "EVAL_STAGE=\"reviewbench\"",
+        "kind": "agent-call",
+        "lane": "review-bench",
+        "stage": "reviewbench",
+        "runners": [
+            "claude"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "state/review-bench/cells/<fp>.json ledger keyed on sha256(model, runner, lane, prompt) checked before the call (REVIEW_BENCH_REUSE_DAYS; --fresh is an explicit operator re-buy); run-level flock -n locks/review-bench.lock",
+        "deterministic_candidate": null,
+        "note": "BH-10223 (BH-10210.0): operator-run, no cron line. One no-tools call (AGENT_CALL_NO_TOOLS=1) per (model, lane, case) cell, scrubbed env; the case's judge.sh grades it."
+    }
+]

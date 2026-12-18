@@ -90,14 +90,16 @@ printf '#!/bin/bash\nenv > "%s/w.env"\n' "$T" > "$E/bin/lane-run-worker.sh"; chm
 CENV=(); for c in $CREDS; do CENV+=("$c=fixture-$c-6260"); done
 ( env -i PATH="$PATH" HOME="$T/home" HARNESS="$E" ETC_HARNESS_ENV="$T/no-etc" HARNESS_SECRET=fixture-hs-6260 JOBS_URL=http://192.0.2.1 \
     FLY_MACHINE_ID=fixturemid60 "${CENV[@]}" CODEX_AUTH_JSON='{"fixture":"codex-auth-6260"}' CODEX_CONFIG_TOML='model = "fixture-cfg-6260"' \
-    bash "$E/fly/lane-run-entrypoint.sh" ) > "$T/e.out" 2>&1; rc=$?
+    LEAD_VERDICT_TOKEN=fixture-lead-6260 bash "$E/fly/lane-run-entrypoint.sh" ) > "$T/e.out" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ -s "$T/w.env" ] && ok "C4 the entrypoint exec'd the worker" || bad "C4 rc=$rc: $(cat "$T/e.out")"
 for c in $CREDS; do
   grep -qx "$c=fixture-$c-6260" "$E/env/global.env" && ok "C4 global.env carries $c" || bad "C4 global.env lacks $c"
 done
 [ "$(cat "$T/home/.codex/auth.json" 2>/dev/null)" = '{"fixture":"codex-auth-6260"}' ] && ok "C4 .codex/auth.json written" || bad "C4 auth.json"
 [ "$(cat "$T/home/.codex/config.toml" 2>/dev/null)" = 'model = "fixture-cfg-6260"' ] && ok "C4 .codex/config.toml written" || bad "C4 config.toml"
-for f in "$E/env/global.env" "$T/home/.codex/auth.json" "$T/home/.codex/config.toml"; do
+[ "$(cat "$T/home/.config/cromford/lead-verdict-token" 2>/dev/null)" = fixture-lead-6260 ] && ok "C4 lead-verdict-token written" || bad "C4 lead-verdict-token"
+grep -q '^LEAD_VERDICT_TOKEN=' "$T/w.env" && bad "C4 LEAD_VERDICT_TOKEN is in the worker env" || ok "C4 LEAD_VERDICT_TOKEN unset before the worker"
+for f in "$E/env/global.env" "$T/home/.codex/auth.json" "$T/home/.codex/config.toml" "$T/home/.config/cromford/lead-verdict-token"; do
   [ "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f" 2>/dev/null)" = 600 ] && ok "C4 $(basename "$f") mode 600" || bad "C4 $f mode"
 done
 grep -q -e 'fixture-' -e 'codex-auth-6260' -e 'fixture-cfg-6260' "$T/e.out" && bad "C4 a secret reached stdout/stderr" || ok "C4 no secret in stdout/stderr"
@@ -118,6 +120,7 @@ scratch_rm "$E/env/global.env"; mkdir -p "$T/home2"
 [ "$rc" = 0 ] && ok "C5 rc 0" || bad "C5 rc=$rc: $(cat "$T/e2.out")"
 grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$E/env/global.env" && bad "C5 a token line with no secret" || ok "C5 no token line"
 [ -e "$T/home2/.codex" ] && bad "C5 .codex made with no secret" || ok "C5 no .codex dir"
+[ -e "$T/home2/.config/cromford/lead-verdict-token" ] && bad "C5 lead token file with no secret" || ok "C5 no lead token file"
 
 echo
 echo "lane-run-agent-clis.bh-6260: $PASS passed, $FAIL failed"

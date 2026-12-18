@@ -81,6 +81,17 @@ if [ -n "${CODEX_AUTH_JSON:-}" ]; then
   fi
 fi
 unset CODEX_AUTH_JSON CODEX_CONFIG_TOML
+# The lead verdict token: merge-conductor on a lane-run machine asks for lead
+# reviews with lr_post_lead (bin/lib/lead-reviews.sh), which reads
+# $HOME/.config/cromford/lead-verdict-token. Without it project-6-os PRs
+# logged LEAD_REQUEST_FAILED (project-6#4218, 2026-12-13). Optional Fly secret
+# LEAD_VERDICT_TOKEN; written mode 600, then unset.
+if [ -n "${LEAD_VERDICT_TOKEN:-}" ]; then
+  LVD="${HOME:-/root}/.config/cromford"
+  mkdir -p "$LVD" && printf '%s\n' "$LEAD_VERDICT_TOKEN" > "$LVD/lead-verdict-token" && chmod 600 "$LVD/lead-verdict-token" \
+    || { echo "lane-run-entrypoint: cannot write $LVD/lead-verdict-token" >&2; exit 78; }
+fi
+unset LEAD_VERDICT_TOKEN
 if [ -n "${GH_APP_ID:-}" ] && [ -n "${GH_APP_PRIVATE_KEY:-}" ]; then
   printf '%s\n' "$GH_APP_PRIVATE_KEY" > "$ENVD/github-app.pem" && chmod 600 "$ENVD/github-app.pem" \
     || { echo "lane-run-entrypoint: cannot write $ENVD/github-app.pem" >&2; exit 78; }

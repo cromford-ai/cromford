@@ -3860,7 +3860,10 @@ CUSTODY
 # lane.fly-pool.<project>.pool_custody_claim): 0 = no claim and no renew, the
 # spawn is as before BH-10647; any other value or unset = on.
 # The caller is fly-pool.sh: P, HARNESS and say are its names.
-_plc_load() {
+# The helpers are _pcl_*, never _plc_*: bin/lib/pool-lifecycle.sh owns _plc_load.
+# A _plc_load here replaced it, so lifecycle_transition never loaded and every
+# phase write since 2026-11-29 logged "the lifecycle DB is unreadable".
+_pcl_load() {
   command -v custody_claim >/dev/null 2>&1 && return 0
   [ -n "${HARNESS:-}" ] || return 1
   if ! command -v _jobs_req >/dev/null 2>&1; then
@@ -3873,21 +3876,21 @@ _plc_load() {
   command -v custody_claim >/dev/null 2>&1
 }
 
-# _plc_configured — rc 0 when a jobs worker is configured. JOBS_URL is the
+# _pcl_configured — rc 0 when a jobs worker is configured. JOBS_URL is the
 # worker's address (connection plumbing, not a lane knob), so it is read as
 # ${JOBS_URL-}: an unset and an empty value both mean "no worker".
-_plc_configured() { [ -n "${JOBS_URL-}" ] && [ -n "${HARNESS_SECRET-}" ]; }
+_pcl_configured() { [ -n "${JOBS_URL-}" ] && [ -n "${HARNESS_SECRET-}" ]; }
 
-# _plc_skip <KEY> — rc 0 when no custody request is made for this key.
-_plc_skip() {
+# _pcl_skip <KEY> — rc 0 when no custody request is made for this key.
+_pcl_skip() {
   [ -n "${1:-}" ] || return 0
   [ "${POOL_CUSTODY_CLAIM:-1}" = 0 ] && return 0
   case "$1" in RB-*|RR-*|LR-*|CP-*|FXR-*-*|OG-*) return 0 ;; esac
   return 1
 }
 
-# _plc_who <409 body> — `<owner> <until>`, each one printable word.
-_plc_who() {
+# _pcl_who <409 body> — `<owner> <until>`, each one printable word.
+_pcl_who() {
   local o u
   o=$(jq -r '.owner_lane // "-"' <<<"${1:-}" 2>/dev/null | head -n 1 | tr -cd '[:alnum:]._:-' | cut -c1-80)
   u=$(jq -r '.lease_expires_at // "-"' <<<"${1:-}" 2>/dev/null | head -n 1 | tr -cd '[:alnum:]._:-' | cut -c1-80)
@@ -3896,20 +3899,20 @@ _plc_who() {
 
 pool_lease_gate() {
   local key="${1:-}" body rc=0
-  _plc_skip "$key" && return 0
+  _pcl_skip "$key" && return 0
   if [ -n "${_PLC_DOWN:-}" ]; then
     say "$key CUSTODY_DOWN — not spawned, the row stays queued"
     return 1
   fi
-  if ! _plc_load; then
+  if ! _pcl_load; then
     say "custody not checked for $key: the custody library is not loadable — spawning"
     return 0
   fi
-  _plc_configured || return 0
+  _pcl_configured || return 0
   body=$(custody_claim "${P:-}" "$key" pool building reoffer --evidence "pool spawn") || rc=$?
   case "$rc" in
     0) return 0 ;;
-    9) say "$key LEASE_HELD $(_plc_who "$body") — not spawned, the row stays queued"; return 1 ;;
+    9) say "$key LEASE_HELD $(_pcl_who "$body") — not spawned, the row stays queued"; return 1 ;;
   esac
   _PLC_DOWN=1
   say "$key CUSTODY_DOWN — not spawned, the row stays queued (custody claim rc $rc; BH-9554 fail rule: the transition stops)"
@@ -3918,10 +3921,10 @@ pool_lease_gate() {
 
 pool_lease_renew() {
   local key="${1:-}" body rc=0
-  _plc_skip "$key" && return 0
+  _pcl_skip "$key" && return 0
   [ -z "${_PLC_DOWN:-}" ] || return 0
-  _plc_load || return 0
-  _plc_configured || return 0
+  _pcl_load || return 0
+  _pcl_configured || return 0
   body=$(custody_renew "${P:-}" "$key" pool) || rc=$?
   if [ "$rc" = 2 ]; then
     rc=0
@@ -3929,7 +3932,7 @@ pool_lease_renew() {
   fi
   case "$rc" in
     0) ;;
-    9) say "$key LEASE_LOST $(_plc_who "$body") — the build keeps running" ;;
+    9) say "$key LEASE_LOST $(_pcl_who "$body") — the build keeps running" ;;
     *) _PLC_DOWN=1; say "$key CUSTODY_DOWN — lease not renewed (custody rc $rc); the build keeps running" ;;
   esac
   return 0

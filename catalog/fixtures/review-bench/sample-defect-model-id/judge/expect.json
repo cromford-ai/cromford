@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "bin/nightly-digest.sh",
+  "class": "model-id"
+}

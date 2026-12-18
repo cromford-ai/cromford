@@ -36,6 +36,7 @@ PINNED=$'decompose\tbin/run-decompose.sh\t^export RUNNER_DECOMPOSE=
 orchestrator\tbin/orchestrate.sh\tenv RUNNER_ORCHESTRATOR="\\$r"
 trapeval\tbin/trap-eval.sh\tRUNNER_TRAPEVAL="\\$runner"
 bench\tbin/runner-bench.sh\tRUNNER_BENCH="\\$runner"
+reviewbench\tbin/review-bench.sh\tRUNNER_REVIEWBENCH="\\$runner"
 eval\tbin/prompt-eval.sh\tAGENT_CALL_NO_TOOLS=1 \\\\$
 probe\tbin/bootstrap-machine.sh\t^AGENT_CALL_RUNNERS=claude AGENT_CALL_LANE=claude-auth-check
 canary\tbin/oauth-refresh.sh\tAGENT_CALL_RUNNERS=claude AGENT_CALL_LANE=oauth-refresh'

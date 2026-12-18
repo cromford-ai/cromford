@@ -1,0 +1,22 @@
+--- a/bin/nightly-digest.sh
++++ b/bin/nightly-digest.sh
+@@ -1,9 +1,19 @@
+ #!/bin/bash
+ # bin/nightly-digest.sh — collect the day's build lines into one digest.
+ set -uo pipefail
+ HARNESS="${HARNESS:-/root/harness}"
+ OUT="$HARNESS/state/digest/$(date -u +%Y-%m-%d).md"
+ mkdir -p "$(dirname "$OUT")"
+ grep -h 'BUILD' "$HARNESS"/logs/project-1.log > "$OUT.lines" || true
+ { echo "# Digest"; cat "$OUT.lines"; } > "$OUT"
++
++summarize() {
++  local model="claude-3-5-sonnet-20241022"
++  "$HARNESS/bin/agent-call.sh" digest project-1 "$model" 300 "$OUT.summary" \
++    "Summarize these build lines in five bullets: $(cat "$OUT.lines")"
++}
++
++if summarize; then
++  { echo; echo "## Summary"; cat "$OUT.summary"; } >> "$OUT"
++fi
+ rm -f "$OUT.lines"

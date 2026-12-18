@@ -1,0 +1,3 @@
+[
+    {"path": "review-bench", "class": "box-local", "authority": "the review-bench operator CLI's own results (BH-10223, BH-10210.0)", "note": "state/review-bench/cells/<fp>.json is the cell ledger (one file per sha256 of model, runner, lane and prompt; the dedup before the spend), runs/<stamp>-<pid>/ holds each run's prompts, outputs and cells.jsonl, and <UTC date>.json is the daily result file (one entry appended per run). Written only by bin/review-bench.sh when an operator runs it; no cron line. The D1 results table and its POST are BH-10210 sibling work. Machine-local, never carried"}
+]

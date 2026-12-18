@@ -1,0 +1,39 @@
+[
+    {
+      "lane": "review-bench",
+      "stage": "reviewbench",
+      "project": "fleet",
+      "runner": "claude",
+      "job": "Operator-run review benchmark (bin/review-bench.sh, BH-10223 / BH-10210.0): one no-tools review call per (model, lane, case) cell over a ticket and its diff, ending in one VERDICT line the case's judge.sh grades.",
+      "target_tokens": 40000,
+      "ceiling_tokens": 120000,
+      "composition": [
+        {
+          "component": "instructions + answer contract",
+          "source": "bin/lib/review-bench-prompt.sh rb_prompt (placeholder; the live review prompt composition is BH-10210.2)",
+          "cap": "static",
+          "purpose": "the finding format and the VERDICT line the judge reads"
+        },
+        {
+          "component": "ticket",
+          "source": "catalog/fixtures/review-bench/<case>/ticket.md",
+          "cap": "whole",
+          "purpose": "what the change was asked to do"
+        },
+        {
+          "component": "diff",
+          "source": "catalog/fixtures/review-bench/<case>/diff.patch",
+          "cap": "REVIEW_BENCH_CAPTURE_MAX_LINES (400 lines; bin/review-bench-capture.sh refuses a bigger diff)",
+          "purpose": "THE SCOPED DELTA: the change under review"
+        }
+      ],
+      "bounds": [
+        "[lane:diff_cap] a case diff is at most REVIEW_BENCH_CAPTURE_MAX_LINES lines (VERIFIED: bin/review-bench-capture.sh refuses over the cap; tests/review-bench-fixtures.bh-10210-test.sh F4 checks every case dir)",
+        "[lane:no_tools] the call runs with AGENT_CALL_NO_TOOLS=1, so the session cannot read files or the web and grow past its prompt (VERIFIED: bin/review-bench.sh call site; tests/review-bench.bh-10210-test.sh R1)",
+        "[harness:prompt_guard] prompt_guard 720KB (VERIFIED — bounds the assembled prompt only, NOT session growth)"
+      ],
+      "measured_before": null,
+      "measured_before_note": "never measured: the stage is new in BH-10223.",
+      "_unmeasured": "no review-bench call has run yet: the stage is new in BH-10223. 40,000 is a 400-line diff (about 16,000 tokens) plus the ticket and the instructions, with room. No context_kill_tokens: BH-2538 arms no lane without measured rows."
+    }
+]
