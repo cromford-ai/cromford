@@ -3,6 +3,8 @@
 # rewrite: the token tests/<member basename> becomes tests/<topic>-test.sh; a rewritten
 #          line that now equals an earlier line of the same file is dropped. A line that
 #          names the basename without the tests/ prefix refuses the member (bare-name).
+# rewrite-sorted: rewrite, then the lines after the leading # block are sorted
+#          (LC_ALL=C) and made unique, for a list that must stay sorted.
 # refuse:  a row here is a per-suite contract; a member it names is not folded.
 # A member named by any other tracked file is refused as "unplaced <file>".
 catalog/test-impact-always.txt	rewrite	always-suites; read by bin/test-impact.sh and bin/test-impact-gate.sh
@@ -13,6 +15,10 @@ catalog/suite-reuse-never.tsv	rewrite	suites the suite ledger never reuses; read
 catalog/ci-infra-canary.txt	rewrite	CI infra canary suites; read by bin/lib/ci-batch-escalate.sh
 catalog/prequeue-learned-seed.d/*.txt	rewrite	pre-queue learned seed rows; read by bin/prequeue-learned.sh
 catalog/ci-batch-regression.d/*.txt	rewrite	batch regression suites; read by bin/lib/ci-batch-escalate.sh and bin/lib/ci-member-reach.sh
+docs/notes/*.md	rewrite	dated change notes; a tests/ path names the suite that now holds the case
+docs/verification-map/*.md	rewrite	verification-map sources (older single files); read by bin/verification-map-build.sh
+docs/verification-map/entries/*.md	rewrite	verification-map sources; read by bin/verification-map-build.sh
+tests/fixtures/suite-hub-allowlist.txt	rewrite-sorted	hub-loader allowlist, sorted and unique; read by tests/suite-hub-load-ratchet.bh-11460-test.sh
 catalog/test-tiers.tsv	refuse	tier rows of two members do not merge (bin/test-tiers.sh, bin/ci-plan.sh)
 catalog/nightly-strict.txt	refuse	the nightly strict list is a per-suite contract
 catalog/rules-pack.tsv	refuse	bin/rules-pack.sh runs the suite as a fast rule

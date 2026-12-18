@@ -1,0 +1,2 @@
+# batch config/suite-fold.d/bh-10687.b001.txt: 1 chunks, 6 members, 87 KB
+lead-fold-01 lead-authority lead-authority-client-approval lead-authority-client-mode lead-authority-db lead-authority-human-retired lead-authority-mode lead-authority-sig lead-authority-ungoverned

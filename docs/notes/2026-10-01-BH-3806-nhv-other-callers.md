@@ -26,7 +26,7 @@ Mergify row. That left three gaps, found in the adversarial review of #3802:
   which names the protected path and
   `bin/lead-verdict.sh post <slug> <pr> <head> MERGE --source human`. The
   `la_human_needed` warn beat still goes out. rc 4 is never a strike.
-  `tests/lead-authority.bh-3683-test.sh` C1 is inverted on purpose: it used
+  `tests/lead-fold-01-test.sh` C1 is inverted on purpose: it used
   to pin "the label and the ask still go out".
 - **Every caller maps rc 4.**
   - Console Merge button: MRC 15. It acks a terminal `refused` whose result
@@ -80,4 +80,4 @@ Proven by `tests/mc/nhv-other-callers.bh-3806-test.sh`,
 `tests/mc/nhv-already-labelled.bh-3806-test.sh`,
 `tests/mc/la-decide-once.bh-3806-test.sh`, O3 in
 `tests/rule-adopt.bh-3715-test.sh`, O4 in `tests/batch-resolve-test.sh` and
-C1 in `tests/lead-authority.bh-3683-test.sh`.
+C1 in `tests/lead-fold-01-test.sh`.

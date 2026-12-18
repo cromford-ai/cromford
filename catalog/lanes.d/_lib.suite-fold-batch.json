@@ -1,0 +1,44 @@
+{
+  "libs": [
+    {
+      "id": "suite-fold-batch",
+      "file": "bin/suite-fold-batch.sh",
+      "note": "BH-10687 (wave 3 of BH-10665). bin/suite-fold-batch.sh plans the per-ticket suite backlog as group chunks and runs one batch through bin/suite-fold.sh. Resolved with lib_env_apply in a subshell, as bin/suite-fold.sh does; the code fallbacks are 25, 150 and 150.",
+      "knobs": [
+        {
+          "env": "SUITE_FOLD_GROUP_MAX_MEMBERS",
+          "type": "int",
+          "default": 25,
+          "min": 2,
+          "max": 100,
+          "unit": "suites",
+          "zero_means": null,
+          "required": false,
+          "note": "The most members one group target tests/<group>-fold-<nn>-test.sh takes. An exact topic over it is its own chunk (a topic is never split). Out of range or not a number: 25."
+        },
+        {
+          "env": "SUITE_FOLD_BATCH_MAX_MEMBERS",
+          "type": "int",
+          "default": 150,
+          "min": 1,
+          "max": 150,
+          "unit": "suites",
+          "zero_means": null,
+          "required": false,
+          "note": "The most members one batch (one PR) folds; the ticket's cap is 150. plan --next stops before the chunk that would pass it; run refuses a batch of 2+ lines over it. Out of range or not a number: 150."
+        },
+        {
+          "env": "SUITE_FOLD_BATCH_MAX_KB",
+          "type": "int",
+          "default": 150,
+          "min": 10,
+          "max": 400,
+          "unit": "KB",
+          "zero_means": null,
+          "required": false,
+          "note": "The most member text (KB) one chunk and one batch hold. A batch diff is about 2x this (deletes plus the folded copy), so 150 keeps a fold PR under the 400 KB review limit. Out of range or not a number: 150."
+        }
+      ]
+    }
+  ]
+}

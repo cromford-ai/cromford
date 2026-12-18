@@ -51,6 +51,6 @@ A `tier_gate_mode` row can stay; nothing reads it.
 ## Tests
 
 `tests/tier-gate-removed.bh-5035-test.sh` (G1-G10),
-`tests/lead-authority-human-retired.bh-5035-test.sh` (L1-L9, P1-P3),
+`tests/lead-fold-01-test.sh` (L1-L9, P1-P3),
 `worker/jobs/test/retired-mode-values.bh-5035.test.js` (W1-W8),
 `console-ui/tests/lead-authority-hint.bh-5035.test.js` (C1-C4).

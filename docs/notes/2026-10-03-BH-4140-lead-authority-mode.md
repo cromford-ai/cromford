@@ -46,5 +46,5 @@ human-token machinery (`source=human` still short-circuits with no read).
     bin/jobs-client.sh setting-set lead_authority_mode human
     bin/jobs-client.sh setting-set lead_authority_mode.<owner>.<name> human   # one repo
 
-Tests: `tests/lead-authority-mode.bh-4145-test.sh`, `tests/mc/no-human-park.bh-4145-test.sh`.
+Tests: `tests/lead-fold-01-test.sh`, `tests/mc/no-human-park.bh-4145-test.sh`.
 The header of `bin/lib/lead-authority.sh` is the contract.

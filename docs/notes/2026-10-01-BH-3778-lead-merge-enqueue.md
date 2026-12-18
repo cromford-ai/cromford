@@ -81,7 +81,7 @@ covers is narrower than the incident:
 - The suite's C3 asserts that a protected path gets no rebind and no enqueue.
   It does not assert that lead-review-land's human-needed beat still fires;
   that code is unchanged by this ticket and
-  `tests/lead-authority.bh-3683-test.sh` and
+  `tests/lead-fold-01-test.sh` and
   `tests/lead-review-land-authority.bh-3683-test.sh` pin it.
 - 13d measures age from the `lead-verdict` status's `updated_at`. A PR that
   was stacked for hours and then retargeted to main can page on its first

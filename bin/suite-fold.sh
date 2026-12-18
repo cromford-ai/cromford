@@ -5,6 +5,8 @@
 #   bin/suite-fold.sh plan [--repo DIR] [--project P] [--prs FILE]
 #   bin/suite-fold.sh fold <topic> [--write] [--repo DIR] [--project P]
 #                          [--prs FILE] [--quarantine FILE]
+#                          [--with <topic2>]... [--allow-exit] [--allow-spec-refs]
+#                          [--rewrite-comment-refs]
 #
 # A MEMBER is a top-level file tests/<topic>.bh-<n>[.<m>...]-test.sh. The
 # topic is the name before the ticket key, the key is BH-<n>[.<m>...].
@@ -19,6 +21,31 @@
 #   working tree. Without --write it changes 0 files. It never commits: the
 #   caller commits the target, the registry edits and the deletes as one change.
 #
+# --with <topic2> (repeatable): the members of the exact topic <topic2> fold
+#   into the same target tests/<topic>-test.sh (a group target). A --with topic
+#   equal to <topic>, or given twice, is usage. A --with topic that has its own
+#   fold target (tests/<topic2>-test.sh with a fold header) refuses the fold
+#   (`with-has-target <topic2>`), so two targets never hold one topic's blocks.
+# --allow-exit: the top-level-exit rule below does not apply. Each block runs in
+#   its own ( ) subshell, so a column-0 `exit N` ends only that block, with the
+#   code the member exited with. bin/suite-fold-batch.sh passes it; the BH-10686
+#   lane does not.
+# --allow-spec-refs: for the unplaced rule, a file under .harness/specs/ does
+#   not count. Those files are the frozen plans of past builds; each names its
+#   own suites, so a name there is a record, not a live reference. The file is
+#   not edited. bin/suite-fold-batch.sh passes it; the BH-10686 lane does not.
+# --rewrite-comment-refs: for the unplaced rule, a tracked file that names the
+#   member only as tests/<basename> and only on comment lines (`#` in .sh .bash
+#   .py .yml .yaml .tsv .txt .conf .toml .cron, `//` in .js .ts .mjs .cjs; not
+#   inside a shell heredoc) does not count. With --write those comment lines name
+#   the target instead (a `REF  ` report line). A comment in another per-ticket
+#   member is not edited: it moves byte for byte when that member folds. A file
+#   under tests/fixtures/ is data and still counts. bin/suite-fold-batch.sh
+#   passes it; the BH-10686 lane does not.
+# A file the fold would edit (a rewrite registry or a comment reference) that an
+#   open PR changes skips the member (`registry-open-pr <f> #N`,
+#   `ref-open-pr <f> #N`), so the fold never conflicts with that PR.
+#
 # A member folds only when all of these hold. The first rule that fails is the
 # SKIP reason:
 #   name            the file name matches the member pattern for this topic
@@ -32,7 +59,10 @@
 #   quarantined     the basename is not in the quarantine list (--quarantine
 #                   FILE, the CI_QUARANTINE value); no list = quarantine-unread
 #   registry <f>    no refuse-mode registry names it; a rewrite-mode registry
-#                   names it only as tests/<basename> (else `bare-name`)
+#                   names it only as tests/<basename> (else `bare-name`).
+#                   Only tracked files are registries. rewrite-sorted is
+#                   rewrite, then the lines after the leading # block are
+#                   sorted and made unique (a sorted list stays sorted).
 #   unplaced <f>    no other tracked file names its basename
 #
 # The open-PR source is the hub snapshot ${HARNESS}/state/overlap-guard/
@@ -41,8 +71,9 @@
 #
 # The folded suite runs each member in its own ( ) subshell, in key order, with
 # the member text byte for byte between `# >>> suite-fold BH-<n> <path>` and
-# `# <<< suite-fold BH-<n>`. Every line the fold itself prints starts with
-# `suite-fold: `, so a folded run minus those lines equals the members' runs.
+# `# <<< suite-fold BH-<n>`. A block is identified by its key AND its path, so
+# two members with one key (two topics of one ticket) are two blocks. Every
+# line the fold itself prints starts with `suite-fold: `, so a folded run minus those lines equals the members' runs.
 #
 # Exit: 0 report written (also with 0 members folded); 1 topic refused or a
 # write failed (no file changed); 2 usage.
@@ -50,10 +81,10 @@ set -uo pipefail
 export LC_ALL=C
 SELF=$(cd "$(dirname "$0")/.." && pwd)
 
-usage() { sed -n '4,6p' "$0" >&2; exit 2; }
+usage() { sed -n '5,8p' "$0" >&2; exit 2; }
 
 VERB="${1:-}"; [ $# -gt 0 ] && shift
-case "$VERB" in plan|fold) ;; -h|--help) sed -n '2,47p' "$0"; exit 0 ;; *) usage ;; esac
+case "$VERB" in plan|fold) ;; -h|--help) sed -n '2,80p' "$0"; exit 0 ;; *) usage ;; esac
 TOPIC=""
 if [ "$VERB" = fold ]; then
   TOPIC="${1:-}"; [ $# -gt 0 ] && shift
@@ -64,6 +95,7 @@ fi
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$SELF/bin/lib/deployment.sh}" || exit 2
 REPO="$SELF"; PROJECT="${HARNESS_REPO##*/}"; PRS=""; QFILE=""; QSET=0; WRITE=0
+ALLOW_EXIT=0; ALLOW_SPECS=0; CMT=0; WITH=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo)       [ $# -ge 2 ] || usage; REPO="$2"; shift ;;
@@ -71,6 +103,15 @@ while [ $# -gt 0 ]; do
     --prs)        [ $# -ge 2 ] || usage; PRS="$2"; shift ;;
     --quarantine) [ "$VERB" = fold ] && [ $# -ge 2 ] || usage; QFILE="$2"; QSET=1; shift ;;
     --write)      [ "$VERB" = fold ] || usage; WRITE=1 ;;
+    --allow-exit) [ "$VERB" = fold ] || usage; ALLOW_EXIT=1 ;;
+    --allow-spec-refs) [ "$VERB" = fold ] || usage; ALLOW_SPECS=1 ;;
+    --rewrite-comment-refs) [ "$VERB" = fold ] || usage; CMT=1 ;;
+    --with)
+      [ "$VERB" = fold ] && [ $# -ge 2 ] || usage
+      [[ "$2" =~ ^[a-z0-9][a-z0-9._-]*$ ]] || { echo "suite-fold: --with needs a topic ([a-z0-9][a-z0-9._-]*)" >&2; usage; }
+      [ "$2" != "$TOPIC" ] || { echo "suite-fold: --with $2 is the fold topic itself" >&2; usage; }
+      for _w in "${WITH[@]}"; do [ "$_w" != "$2" ] || { echo "suite-fold: --with $2 given twice" >&2; usage; }; done
+      WITH+=("$2"); shift ;;
     *) echo "suite-fold: unknown argument $1" >&2; usage ;;
   esac
   shift
@@ -170,17 +211,31 @@ refuse() { echo "REFUSE $TARGET $1"; echo "suite-fold: $TOPIC refused ($1), file
 
 if [ -e "$REPO/$TARGET" ] && ! grep -qxF "$HEADER_LINE" "$REPO/$TARGET"; then refuse target-not-fold; fi
 if [ "$PRS_STATE" = ok ]; then tp=$(prs_of "$TARGET"); [ -z "$tp" ] || refuse "target-open-pr $tp"; fi
+# A --with topic with its own fold target: its blocks live there, not here.
+for _w in "${WITH[@]}"; do
+  if [ -e "$REPO/tests/$_w-test.sh" ] && grep -qxF "# suite-fold: topic=$_w" "$REPO/tests/$_w-test.sh"; then
+    refuse "with-has-target $_w"
+  fi
+done
 
-# the registry table: <path or glob> TAB <rewrite|refuse> TAB <why>
+# the registry table: <path or glob> TAB <rewrite|rewrite-sorted|refuse> TAB <why>
 REGTAB="$REPO/config/suite-fold.registries.tsv"
 [ -r "$REGTAB" ] || refuse registries-unread
-: > "$TMP/reg"
+: > "$TMP/reg.all"
 while IFS=$'\t' read -r g m _; do
   case "$g" in ''|'#'*) continue ;; esac
-  case "$m" in rewrite|refuse) ;; *) refuse "registries-bad-mode $g" ;; esac
+  case "$m" in rewrite|rewrite-sorted|refuse) ;; *) refuse "registries-bad-mode $g" ;; esac
   # shellcheck disable=SC2086 # the glob is the point
-  for f in $(cd "$REPO" && compgen -G "$g"); do [ -f "$REPO/$f" ] && printf '%s\t%s\n' "$f" "$m" >> "$TMP/reg"; done
+  for f in $(cd "$REPO" && compgen -G "$g"); do [ -f "$REPO/$f" ] && printf '%s\t%s\n' "$f" "$m" >> "$TMP/reg.all"; done
 done < "$REGTAB"
+# Only tracked files are registries: a git-ignored render (docs/verification-map/
+# README.md) is never edited. Not a git repo: every matched file counts.
+if git -C "$REPO" ls-files -z > "$TMP/tracked0" 2>/dev/null; then
+  tr '\0' '\n' < "$TMP/tracked0" > "$TMP/tracked"
+  awk -F'\t' 'FILENAME == ARGV[1] { t[$0] = 1; next } ($1 in t)' "$TMP/tracked" "$TMP/reg.all" > "$TMP/reg"
+else
+  cp "$TMP/reg.all" "$TMP/reg"
+fi
 sort -u -o "$TMP/reg" "$TMP/reg"
 
 # tokscan <basename> <file> — `bare` when the file names the basename other than
@@ -246,6 +301,40 @@ END {
 }
 AWK
 
+# The comment scan for --rewrite-comment-refs: `comment` when every mention of
+# the basename (b) in the file (f) is tests/<b> on a comment line outside a
+# shell heredoc, else `live`. A file type with no known comment mark is `live`.
+read -r -d '' AWK_CMT <<'AWK'
+function nm(ch) { return ch != "" && ch ~ /[A-Za-z0-9._-]/ }
+BEGIN {
+  ext = f; sub(/^.*\//, "", ext)
+  if (ext !~ /\./) ext = ""; else sub(/^.*\./, "", ext)
+  sh = (ext ~ /^(sh|bash)$/)
+  cm = (ext ~ /^(sh|bash|py|yml|yaml|tsv|txt|conf|toml|cron)$/) ? "#" : (ext ~ /^(js|ts|mjs|cjs)$/ ? "//" : "")
+}
+{
+  l = $0; inhd = 0
+  if (hd != "") { t = l; if (hdtab) sub(/^\t+/, "", t); if (t == hd) hd = ""; inhd = 1 }
+  at = 0
+  while ((p = index(substr(l, at + 1), b)) > 0) {
+    at += p
+    pre = (at > 1) ? substr(l, at - 1, 1) : ""; post = substr(l, at + length(b), 1)
+    if (nm(pre) || nm(post)) continue
+    any = 1
+    t = l; sub(/^[ \t]+/, "", t)
+    if (cm == "" || inhd || index(t, cm) != 1 || !(at > 6 && substr(l, at - 6, 6) == "tests/")) live = 1
+  }
+  if (sh && !inhd && l !~ /^[ \t]*#/) {
+    h = l; gsub(/<<<+/, "   ", h)
+    if (match(h, /<<-?[ \t]*\\?['"]?[A-Za-z_][A-Za-z0-9_]*['"]?/)) {
+      tok = substr(h, RSTART, RLENGTH); hdtab = (tok ~ /^<<-/)
+      sub(/^<<-?[ \t]*/, "", tok); gsub(/['"\\]/, "", tok); hd = tok
+    }
+  }
+}
+END { print (any && !live) ? "comment" : "live" }
+AWK
+
 QTOK=""
 if [ "$QSET" = 1 ] && [ -r "$QFILE" ]; then
   QTOK=$(tr ', \t' '\n\n\n' < "$QFILE" | awk 'NF { n = split($1, a, "/"); print a[n] }' | sort -u)
@@ -257,17 +346,27 @@ fi
 # ── members ──────────────────────────────────────────────────────────────────
 : > "$TMP/list"
 shopt -s nocaseglob
-for f in "$REPO"/tests/"$TOPIC".bh-*-test.sh; do
-  [ -f "$f" ] || continue
-  rel="tests/${f##*/}"
-  if [[ "$rel" =~ $MEMBER_RE ]] && [ "${BASH_REMATCH[1]}" = "$TOPIC" ]; then
-    printf '%s\t%s\tBH-%s\n' "$(sortkey "${BASH_REMATCH[2]}")" "$rel" "${BASH_REMATCH[2]}" >> "$TMP/list"
-  else
-    printf '%s\t%s\t-\n' "~$rel" "$rel" >> "$TMP/list"
-  fi
+for _t in "$TOPIC" "${WITH[@]}"; do
+  for f in "$REPO"/tests/"$_t".bh-*-test.sh; do
+    [ -f "$f" ] || continue
+    rel="tests/${f##*/}"
+    if [[ "$rel" =~ $MEMBER_RE ]] && [ "${BASH_REMATCH[1]}" = "$_t" ]; then
+      printf '%s\t%s\tBH-%s\n' "$(sortkey "${BASH_REMATCH[2]}")" "$rel" "${BASH_REMATCH[2]}" >> "$TMP/list"
+    else
+      printf '%s\t%s\t-\n' "~$rel" "$rel" >> "$TMP/list"
+    fi
+  done
 done
 shopt -u nocaseglob
 sort -o "$TMP/list" "$TMP/list"
+# The registry files that name any member at all: one grep, not one scan per
+# member per file (the docs registries hold thousands of files).
+: > "$TMP/reghits"
+cut -f2 "$TMP/list" | sed 's#^tests/##' > "$TMP/names"
+if [ -s "$TMP/names" ] && [ -s "$TMP/reg" ]; then
+  cut -f1 "$TMP/reg" | (cd "$REPO" && xargs -r -d '\n' grep -lF -f "$TMP/names" --) > "$TMP/reghit.files" 2>/dev/null
+  awk -F'\t' 'FILENAME == ARGV[1] { h[$0] = 1; next } ($1 in h)' "$TMP/reghit.files" "$TMP/reg" > "$TMP/reghits"
+fi
 
 # Pass 1: rules 1-7 per member. Pass 2: rule 8 (one git grep for all members).
 : > "$TMP/verdict"
@@ -281,7 +380,7 @@ while IFS=$'\t' read -r _ rel key; do
   if [ -z "$why" ] && ! grep -qE '^[[:space:]]*(\.|source)[[:space:]].*lib/scratch\.sh' "$REPO/$rel"; then why=no-scratch; fi
   if [ -z "$why" ]; then
     IFS=$'\t' read -r ex sp < <(awk "$AWK_SCAN" "$REPO/$rel")
-    if [ "${ex:-0}" != 0 ]; then why="top-level-exit line $ex"
+    if [ "${ex:-0}" != 0 ] && [ "$ALLOW_EXIT" = 0 ]; then why="top-level-exit line $ex"
     elif [ "${sp:-0}" != 0 ]; then why="self-path line $sp"; fi
   fi
   if [ -z "$why" ]; then
@@ -294,12 +393,14 @@ while IFS=$'\t' read -r _ rel key; do
       [ -n "$r" ] || continue
       if [ "$rm_" = refuse ]; then why="registry $rf"; break; fi
       if [ "$r" = bare ]; then why="registry $rf bare-name"; break; fi
-    done < "$TMP/reg"
+      p=$(prs_of "$rf"); [ -z "$p" ] || { why="registry-open-pr $rf $p"; break; }
+    done < "$TMP/reghits"
   fi
   printf '%s\t%s\t%s\n' "$rel" "$key" "$why" >> "$TMP/verdict"
 done < "$TMP/list"
 
 # rule 8: a tracked file outside the member, the target and the registries
+: > "$TMP/cmtref"
 mapfile -t CAND < <(awk -F'\t' '$3 == "" { print $1 }' "$TMP/verdict")
 if [ "${#CAND[@]}" -gt 0 ]; then
   gargs=(); for rel in "${CAND[@]}"; do gargs+=(-e "${rel#tests/}"); done
@@ -313,12 +414,22 @@ if [ "${#CAND[@]}" -gt 0 ]; then
     : > "$TMP/v2"
     while IFS=$'\t' read -r rel key why; do
       if [ -z "$why" ]; then
-        base=${rel#tests/}
+        base=${rel#tests/}; : > "$TMP/cm.one"
         while IFS= read -r hf; do
           [ "$hf" = "$rel" ] || [ "$hf" = "$TARGET" ] && continue
           grep -qxF "$hf" "$TMP/regfiles" && continue
-          [ -n "$(tokscan "$base" "$REPO/$hf")" ] && { why="unplaced $hf"; break; }
+          [ "$ALLOW_SPECS" = 1 ] && [[ "$hf" == .harness/specs/* ]] && continue
+          [ -n "$(tokscan "$base" "$REPO/$hf")" ] || continue
+          if [ "$CMT" = 1 ] && [[ "$hf" != tests/fixtures/* ]] \
+             && [ "$(awk -v b="$base" -v f="$hf" "$AWK_CMT" "$REPO/$hf")" = comment ]; then
+            [[ "$hf" =~ $MEMBER_RE ]] && continue
+            p=$(prs_of "$hf"); [ -z "$p" ] || { why="ref-open-pr $hf $p"; break; }
+            printf '%s\t%s\n' "$hf" "$rel" >> "$TMP/cm.one"
+            continue
+          fi
+          why="unplaced $hf"; break
         done < "$TMP/hits"
+        [ -z "$why" ] && cat "$TMP/cm.one" >> "$TMP/cmtref"
       fi
       printf '%s\t%s\t%s\n' "$rel" "$key" "$why" >> "$TMP/v2"
     done < "$TMP/verdict"
@@ -327,12 +438,13 @@ if [ "${#CAND[@]}" -gt 0 ]; then
 fi
 
 # ── compose ──────────────────────────────────────────────────────────────────
-# Old blocks (re-fold) are kept byte for byte, keyed by their sort key.
+# Old blocks (re-fold) are kept byte for byte, keyed by their sort key and their
+# path (`<sortkey>_<path with / as _>`): one key in two topics is two blocks.
 mkdir -p "$TMP/blocks"
 if [ -e "$REPO/$TARGET" ]; then
   awk -v d="$TMP/blocks" '
     function sk(k,   n, a, i, s) { n = split(k, a, "."); s = ""; for (i = 1; i <= n; i++) s = s sprintf("%010d.", a[i]); return s }
-    /^# >>> suite-fold BH-[0-9.]+ / { if (cur != "") bad = 1; k = $4; sub(/^BH-/, "", k); cur = d "/" sk(k); printf "" > cur }
+    /^# >>> suite-fold BH-[0-9.]+ / { if (cur != "") bad = 1; k = $4; sub(/^BH-/, "", k); p = $5; gsub(/\//, "_", p); cur = d "/" sk(k) "_" p; printf "" > cur }
     cur != "" { print >> cur }
     /^# <<< suite-fold BH-[0-9.]+$/ { if (cur == "") bad = 1; close(cur); cur = "" }
     END { if (cur != "" || bad) exit 1 }' "$REPO/$TARGET" || refuse target-malformed
@@ -340,7 +452,7 @@ fi
 FOLDED=0; SKIPPED=0
 while IFS=$'\t' read -r rel key why; do
   if [ -n "$why" ]; then SKIPPED=$((SKIPPED + 1)); continue; fi
-  sk=$(sortkey "${key#BH-}")
+  sk="$(sortkey "${key#BH-}")_${rel//\//_}"
   if [ -e "$TMP/blocks/$sk" ]; then
     awk -F'\t' -v r="$rel" 'BEGIN { OFS = "\t" } $1 == r { $3 = "in-target" } { print }' "$TMP/verdict" > "$TMP/v2" && mv "$TMP/v2" "$TMP/verdict"
     SKIPPED=$((SKIPPED + 1)); continue
@@ -357,7 +469,11 @@ NBLOCKS=$(find "$TMP/blocks" -type f | wc -l)
 {
   printf '#!/bin/bash\n'
   printf '# %s — generated by bin/suite-fold.sh (BH-10665) from the\n' "$TARGET"
-  printf '# per-ticket suites of topic %s. Each block is one former suite, run in its\n' "$TOPIC"
+  if [ "${#WITH[@]}" -eq 0 ]; then
+    printf '# per-ticket suites of topic %s. Each block is one former suite, run in its\n' "$TOPIC"
+  else
+    printf '# per-ticket suites of topics %s. Each block is one former suite, run in its\n' "${WITH[*]}"
+  fi
   printf '# own subshell, so blocks share no state. Edit a block in place.\n'
   printf '%s\n' "$HEADER_LINE"
   printf 'SUITE_FOLD_FAIL=0\nSUITE_FOLD_FAILED=""\n'
@@ -372,16 +488,17 @@ NBLOCKS=$(find "$TMP/blocks" -type f | wc -l)
 } > "$TMP/target"
 if [ "$FOLDED" -gt 0 ]; then bash -n "$TMP/target" 2>/dev/null || refuse bash-n; fi
 
-# ── registry rewrite (into temp copies) ──────────────────────────────────────
+# ── registry and comment rewrite (into temp copies) ─────────────────────────
 NEWTOK="$TARGET"
 : > "$TMP/regchanged"; : > "$TMP/regreport"
-while IFS=$'\t' read -r rf rm_; do
-  [ "$rm_" = rewrite ] || continue
+awk -F'\t' '$3 == "" { print $1 }' "$TMP/verdict" > "$TMP/folding"
+# rewrite_one <file> <dedup 0|1> <sorted 0|1> <rels file> <report tag>
+rewrite_one() {
+  local rf="$1" dd="$2" so="$3" rels="$4" tag="$5" rel n
   cp "$REPO/$rf" "$TMP/r.cur"
-  while IFS=$'\t' read -r rel key why; do
-    [ -z "$why" ] || continue
+  while IFS= read -r rel; do
     [ "$(tokscan "${rel#tests/}" "$TMP/r.cur")" = path ] || continue
-    awk -v old="$rel" -v new="$NEWTOK" '
+    awk -v old="$rel" -v new="$NEWTOK" -v dedup="$dd" '
       function nm(ch) { return ch != "" && ch ~ /[A-Za-z0-9._-]/ }
       { out = ""; s = $0; changed = 0
         while ((p = index(s, old)) > 0) {
@@ -392,17 +509,34 @@ while IFS=$'\t' read -r rf rm_; do
           s = substr(s, p + length(old))
         }
         out = out s
-        if (changed && (out in seen)) next
+        if (dedup && changed && (out in seen)) next
         seen[out] = 1; print out }' "$TMP/r.cur" > "$TMP/r.next" || refuse "write-failed $rf"
     mv "$TMP/r.next" "$TMP/r.cur"
-    printf 'REG  %s %s -> %s\n' "$rf" "$rel" "$NEWTOK" >> "$TMP/regreport"
-  done < "$TMP/verdict"
+    printf '%s %s %s -> %s\n' "$tag" "$rf" "$rel" "$NEWTOK" >> "$TMP/regreport"
+  done < "$rels"
+  if [ "$so" = 1 ]; then
+    : > "$TMP/r.rest"
+    awk -v rest="$TMP/r.rest" '!body && /^#/ { print; next } { body = 1; print > rest }' "$TMP/r.cur" > "$TMP/r.next" || refuse "write-failed $rf"
+    sort -u "$TMP/r.rest" >> "$TMP/r.next" && mv "$TMP/r.next" "$TMP/r.cur" || refuse "write-failed $rf"
+  fi
   if ! cmp -s "$TMP/r.cur" "$REPO/$rf"; then
     n=$(wc -l < "$TMP/regchanged")
     cp "$TMP/r.cur" "$TMP/reg.$n"
     printf '%s\n' "$rf" >> "$TMP/regchanged"
   fi
-done < "$TMP/reg"
+}
+if [ -s "$TMP/folding" ]; then
+  while IFS=$'\t' read -r rf rm_; do
+    case "$rm_" in rewrite) rewrite_one "$rf" 1 0 "$TMP/folding" 'REG ' ;;
+                   rewrite-sorted) rewrite_one "$rf" 1 1 "$TMP/folding" 'REG ' ;; esac
+  done < "$TMP/reghits"
+  # comment references (--rewrite-comment-refs): only the members that fold
+  awk -F'\t' 'FILENAME == ARGV[1] { f[$1] = 1; next } ($2 in f)' "$TMP/folding" "$TMP/cmtref" | sort -u > "$TMP/cmtref.f"
+  for rf in $(cut -f1 "$TMP/cmtref.f" | sort -u); do
+    awk -F'\t' -v r="$rf" '$1 == r { print $2 }' "$TMP/cmtref.f" > "$TMP/cm.rels"
+    rewrite_one "$rf" 0 0 "$TMP/cm.rels" 'REF '
+  done
+fi
 
 # ── report and write ─────────────────────────────────────────────────────────
 while IFS=$'\t' read -r rel key why; do

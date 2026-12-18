@@ -110,7 +110,7 @@
 #   the marker is re-stamped only after that send returned 0.
 #
 # Bash 3.2 safe (the lead's Mac sources it through verdict-status.sh): no arrays,
-# no mapfile, no ${x,,}. tests/lead-authority.bh-3683-test.sh pins it.
+# no mapfile, no ${x,,}. tests/lead-fold-01-test.sh pins it.
 # gh-rest: no-graphql
 
 _la_root() { printf '%s' "${HARNESS:-${H:-}}"; }

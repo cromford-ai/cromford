@@ -1046,11 +1046,6 @@ tests/launch-fastpath-stack.bh-3684-test.sh
 tests/launch-fastpath-test.sh
 tests/lead-authority-client-mode.bh-9625-test.sh
 tests/lead-authority-db.bh-4148-test.sh
-tests/lead-authority-human-retired.bh-5035-test.sh
-tests/lead-authority-mode.bh-4145-test.sh
-tests/lead-authority-sig.bh-4090-test.sh
-tests/lead-authority-ungoverned.bh-6695-test.sh
-tests/lead-authority.bh-3683-test.sh
 tests/lead-block-fix-round.bh-3780-test.sh
 tests/lead-builds-on-builder.bh-5355-test.sh
 tests/lead-checklist-conflict-eval.bh-5271-test.sh
@@ -1059,6 +1054,7 @@ tests/lead-delta-protected.bh-5582-test.sh
 tests/lead-delta-restamp.bh-7118-test.sh
 tests/lead-enqueue-unwired.bh-7235-test.sh
 tests/lead-fence-lanes.bh-1606-test.sh
+tests/lead-fold-01-test.sh
 tests/lead-gates-loader.bh-5870-test.sh
 tests/lead-hub-reconcile.bh-7235-test.sh
 tests/lead-human-rebeat.bh-3777-test.sh

@@ -23,7 +23,9 @@
 #   A base that does not resolve, or no base at all, is RED, never a skip:
 #   "this diff adds nothing" is a claim a run with nothing to diff has not made.
 # Known blind spot, the same one #2772 names: a file renamed with its sites
-# reads as a new key (red). Convert the sites instead of carrying them.
+# reads as a new key (red). Convert the sites instead of carrying them. The one
+# exception is a suite-fold target (BH-10687): rd_tree gives it the base text of
+# the members it holds (rd_fold_base), because a fold may not change a case.
 #
 #   rd_mode [args...]        print delta|strict: --strict among the args wins,
 #                            then RATCHET_MODE (default delta). rc 2 on any
@@ -39,6 +41,8 @@
 #                            (git archive, never a checkout). A path that does
 #                            not exist at <ref> is simply absent there — it is
 #                            new in this diff. rc 1 when git cannot read <ref>.
+#                            A suite-fold target among <path>s gets its
+#                            members' base text (rd_fold_base).
 #   rd_delta <head.tsv> <base.tsv>
 #                            rows are "<key>\t<count>". Prints
 #                            "<key>\t<head>\t<base>" for every key whose count
@@ -89,9 +93,31 @@ rd_tree() {
   for p in "$@"; do
     git -C "$repo" cat-file -e "$ref:$p" 2>/dev/null && have+=("$p")
   done
-  [ "${#have[@]}" -gt 0 ] || return 0
-  git -C "$repo" archive "$ref" -- "${have[@]}" | tar -x -C "$dest" \
-    || { echo "cannot extract ${have[*]} at $ref"; return 1; }
+  if [ "${#have[@]}" -gt 0 ]; then
+    git -C "$repo" archive "$ref" -- "${have[@]}" | tar -x -C "$dest" \
+      || { echo "cannot extract ${have[*]} at $ref"; return 1; }
+  fi
+  rd_fold_base "$repo" "$ref" "$dest" "$@"
+}
+
+# rd_fold_base <repo> <ref> <dest> <path>... — a suite-fold target (BH-10687:
+# a file in the working tree with a `# suite-fold: topic=` line) is its members
+# moved byte for byte. Its base is its own base text (a re-fold) plus the base
+# text of every member its `# >>> suite-fold BH-<n> <path>` markers name, so a
+# fold reads as the move it is: no raised count, no fresh line. A member that
+# did not exist at <ref> adds nothing.
+rd_fold_base() {
+  local repo="$1" ref="$2" dest="$3" p m
+  shift 3
+  for p in "$@"; do
+    [ -f "$repo/$p" ] && grep -q '^# suite-fold: topic=' "$repo/$p" || continue
+    mkdir -p "$(dirname "$dest/$p")" || return 1
+    while IFS= read -r m; do
+      [ "$m" != "$p" ] && git -C "$repo" cat-file -e "$ref:$m" 2>/dev/null || continue
+      git -C "$repo" show "$ref:$m" >> "$dest/$p" || { echo "cannot read $m at $ref"; return 1; }
+    done < <(sed -n 's/^# >>> suite-fold BH-[0-9.]* \([^ ]*\)$/\1/p' "$repo/$p")
+  done
+  return 0
 }
 
 rd_delta() {

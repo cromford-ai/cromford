@@ -75,7 +75,7 @@ names the seed file, not the deleted TSV.
 
 ## Tests
 
-- `tests/lead-authority-ungoverned.bh-6695-test.sh`: U1-U8 (the rule table and
+- `tests/lead-fold-01-test.sh`: U1-U8 (the rule table and
   its near misses: a prefix name, mixed case, a commented line, no root), E1 (a
   lead MERGE post in an outage), A1 (the authority verb), R1 (risk-tier), M1-M7
   (the memo), B32 (Bash 3.2).

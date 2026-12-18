@@ -61,7 +61,7 @@ stacked children sat in STACKED_WAIT behind them.
 `mc_enqueue_mergify` keeps its BH-3683 behaviour for its direct callers (the
 console Merge button through `bin/poll-commands.sh`, `bin/rule-adopt.sh` and
 the `bin/batch-resolve.sh` train). It withholds the status and still labels
-and asks; `tests/lead-authority.bh-3683-test.sh` C1 pins that. Which paths are
+and asks; `tests/lead-fold-01-test.sh` C1 pins that. Which paths are
 protected, and the authority rule itself, are unchanged. Nothing here posts a
 human verdict.
 

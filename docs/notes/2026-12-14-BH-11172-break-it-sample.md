@@ -76,7 +76,7 @@
 | tests/scratch-install-closure.bh-4552-test.sh | bin/lib/file-children.sh: emptied (no functions) | fails-as-expected |
 | tests/triage-noise-budget.bh-1168-test.sh | bin/lib/cost-row.sh: emptied (no functions) | passes-broken |
 | tests/ci-batch-escalate-retired.bh-8649-test.sh | bin/lib/ci-batch-escalate.sh: emptied (no functions) | fails-as-expected |
-| tests/lead-authority-ungoverned.bh-6695-test.sh | bin/lead-verdict.sh: exit-0 stub | fails-as-expected |
+| tests/lead-fold-01-test.sh | bin/lead-verdict.sh: exit-0 stub | fails-as-expected |
 | tests/staff-quartermaster.bh-5564-test.sh | bin/jobs-client.sh: exit-0 stub | fails-as-expected |
 | tests/pool-hold-yield.bh-6091-test.sh | bin/lib/hold.sh: emptied (no functions) | fails-as-expected |
 | tests/doorbell-dead-letter.bh-9934-test.sh | bin/doorbell-coverage-check.sh: exit-0 stub | fails-as-expected |
