@@ -81,6 +81,10 @@ FILES=("${SORTED[@]}")
 
 . "$SELF/bin/lib/gh-rest.sh" || { echo "schema-check-rollout-tickets: cannot load bin/lib/gh-rest.sh" >&2; exit 2; }
 . "$SELF/bin/lib/tracker.sh" || { echo "schema-check-rollout-tickets: cannot load bin/lib/tracker.sh" >&2; exit 2; }
+# The harness repo name in the sha line below: HARNESS_REPO from the deployment
+# defaults home, never a literal (BH-11432).
+# shellcheck source=bin/lib/deployment.sh
+. "${HARNESS_DEPLOYMENT_FILE-$SELF/bin/lib/deployment.sh}" || { echo "schema-check-rollout-tickets: cannot load bin/lib/deployment.sh" >&2; exit 2; }
 # The App token where this box mints one; the caller's own credential if not.
 [ -r "$SELF/bin/lib/gh-app-auth.sh" ] && . "$SELF/bin/lib/gh-app-auth.sh"
 [ "$DRY" = 1 ] && export TRK_DRY=1
@@ -140,7 +144,7 @@ file_one() {
   # 3. the cromford sha the copy names.
   sha=$(git -C "$SELF" log -1 --format=%H -- bin/schema-check 2>/dev/null)
   if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "$p FAILED no cromford sha for bin/schema-check"; alert "$p" "no cromford sha for bin/schema-check; no schema-check ticket filed"; return 1
+    echo "$p FAILED no ${HARNESS_REPO##*/} sha for bin/schema-check"; alert "$p" "no ${HARNESS_REPO##*/} sha for bin/schema-check; no schema-check ticket filed"; return 1
   fi
 
   # 4. one ticket ever: search the tracker by title, then compare exactly.

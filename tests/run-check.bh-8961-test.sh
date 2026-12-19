@@ -55,6 +55,11 @@ mkdir -p "$H/logs" "$H/state" "$H/env" "$H/locks" "$H/flags" "$T/bin" "$T/repos"
 for L in bin/run-check.sh bin/jobs-client.sh bin/alert-line.sh bin/fleet-conf.sh bin/box-for.sh bin/box-name.sh bin/fetch-artifact.sh; do
   ( cd "$DIR" && scratch_install_closure "$L" "$H" ) >/dev/null 2>&1 || bad "setup: could not install $L"
 done
+# run-check.sh reads its default image tag from the runner's IMAGE line; the
+# lane catalog's default is the independent copy R1 compares it with (BH-11432).
+cp "$DIR/bin/run-tests-in-docker.sh" "$H/bin/run-tests-in-docker.sh"
+WANT_IMAGE=$(jq -r '.. | objects | select((.name? // .key? // .env? // "") == "RUN_CHECK_IMAGE") | .default' "$DIR/catalog/lanes.d/run-check.json")
+[ -n "$WANT_IMAGE" ] || bad "setup: catalog/lanes.d/run-check.json has no RUN_CHECK_IMAGE default"
 printf 'fixture-os fixture/fixture-os - - 1 fixture-box 192.0.2.5\nother-os fixture/other-os - - 2 other-box 192.0.2.6\n' > "$H/fleet.conf"
 
 # The origin: a bare repo with one commit; the box's checkout clones it.
@@ -165,7 +170,7 @@ grep -q r1-line <<<"$(jq -r .log_tail <<<"$G")" && grep -q fixture-line-bh8961 <
 released && ok "R1 the box lease is released" || bad "R1 lease: $(lease)"
 DL=$(grep "^run " "$T/docker.log" | tail -1)
 grep -q -- "--rm --name run-check-$ID1 " <<<"$DL" && grep -q -- " --cpus=2 " <<<"$DL" \
-  && grep -q -- " cromford-tests:trixie.5 bash /check/cmd.sh$" <<<"$DL" \
+  && grep -qF -- " $WANT_IMAGE bash /check/cmd.sh" <<<"$DL" \
   && ok "R1 docker run --rm --name run-check-$ID1 --cpus=2 <image> bash /check/cmd.sh" || bad "R1 docker argv: $DL"
 grep -q -- "--kill-after=10 60 docker run" "$T/timeout.log" && ok "R1 timeout --kill-after=10 60 docker run" || bad "R1 timeout argv: $(cat "$T/timeout.log")"
 J=$(jobrows "CHECK-$ID1")

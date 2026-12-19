@@ -30,3 +30,5 @@ bin/publish-share.sh	GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL_SHARE"	exception	the
 bin/publish-share.sh	GIT_AUTHOR_NAME="$GIT_AUTHOR_NAME_SHARE"	exception	the name half of the same public-mirror commit (BH-9211 A4)
 bin/lib/mr-red-map.sh	user.email=mr-red@harness	scratch	mrm proof snapshot: a private repo under mktemp (mr-red-proof.XXXXXX), deleted after the run; nothing pushes it (BH-9540)
 bin/lib/mr-red-map.sh	user.email=mr-red@invalid	scratch	mrm merges the PR into a detached temp worktree (mr-red-tree.XXXXXX) that mrm_tree_rm removes; nothing pushes it (BH-9540)
+bin/prequeue-combined.sh	user.email=prequeue-combined@localhost	scratch	the trial merge of main and the candidate heads in a --shared clone under the run's work dir; nothing pushes it (BH-10235)
+bin/suite-break-sample.sh	user.email=sample@harness	scratch	sgit commits the HEAD snapshot in the sampler's private temp repo; nothing pushes it

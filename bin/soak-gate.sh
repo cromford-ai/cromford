@@ -26,9 +26,15 @@ set -uo pipefail
 # The gate's own dir, resolved before the cd to the repo root below.
 SELF_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$SELF_DIR/.." && pwd)
+# The default project is the harness's own, named from HARNESS_REPO (its
+# default lives in the deployment defaults home), never a literal (BH-11432).
+# shellcheck source=bin/lib/deployment.sh
+. "${HARNESS_DEPLOYMENT_FILE-$SELF_DIR/lib/deployment.sh}" 2>/dev/null \
+  || { echo "soak: could-not-run (cannot load bin/lib/deployment.sh)"; exit 2; }
+SOAK_SELF_PROJECT="${HARNESS_REPO##*/}"
 
 BASE=""
-PROJECT_NAME="${PROJECT:-cromford}"
+PROJECT_NAME="${PROJECT:-$SOAK_SELF_PROJECT}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --base)    BASE="${2:-}"; shift 2 || shift ;;
@@ -125,14 +131,14 @@ soak_knob() {
   printf '%s' "$v"
 }
 
-# ci.soak.enabled.<project>: fallback 1 for cromford (mirror of its
+# ci.soak.enabled.<project>: fallback 1 for the harness's own project (mirror of its
 # seeded row; PR-path CI has no jobs token), 0 for every other project.
 ENABLED_KEY="ci.soak.enabled.$PROJECT_NAME"
 ENABLED_SRC=""
 if v=$(soak_knob "$ENABLED_KEY") && { [ "$v" = 0 ] || [ "$v" = 1 ]; }; then
   ENABLED="$v"
 else
-  ENABLED=0; [ "$PROJECT_NAME" = cromford ] && ENABLED=1   # fallback of row ci.soak.enabled.<project>
+  ENABLED=0; [ "$PROJECT_NAME" = "$SOAK_SELF_PROJECT" ] && ENABLED=1   # fallback of row ci.soak.enabled.<project>
   ENABLED_SRC=", fallback"
 fi
 if [ "$ENABLED" = 0 ]; then

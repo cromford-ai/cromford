@@ -65,7 +65,7 @@
 # 143 TERM, 130 INT.
 #
 # Knobs (catalog/lanes.d/run-check.json; settable as lane rows):
-# RUN_CHECK_IMAGE (cromford-tests:trixie.5), RUN_CHECK_LEASE_TTL_S
+# RUN_CHECK_IMAGE (the tag bin/run-tests-in-docker.sh builds), RUN_CHECK_LEASE_TTL_S
 # (60..900, 180), RUN_CHECK_BEAT_S (1..300, 60), RUN_CHECK_KEEP_DAYS (1..90, 7),
 # RUN_CHECK_KILL_AFTER_S (1..120, 10). REPOS_ROOT (/root/repos) is the
 # checkouts' root, as for every lane.
@@ -110,7 +110,9 @@ exec 9>"$H/locks/run-check.lock"
 flock -n 9 || exit 0
 
 # Each fallback is the default of its catalog/lanes.d/run-check.json knob.
-IMAGE="${RUN_CHECK_IMAGE:-cromford-tests:trixie.5}"
+# The image tag has one home, the IMAGE line of bin/run-tests-in-docker.sh
+# (BH-11432). An unreadable line gives "", which the name check below refuses.
+IMAGE="${RUN_CHECK_IMAGE:-$(sed -n 's/^IMAGE="${IMAGE:-\([^}]*\)}"$/\1/p' "$H/bin/run-tests-in-docker.sh" 2>/dev/null)}"
 TTL="${RUN_CHECK_LEASE_TTL_S:-180}"
 BEAT="${RUN_CHECK_BEAT_S:-60}"
 KEEP="${RUN_CHECK_KEEP_DAYS:-7}"
