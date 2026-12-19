@@ -84,6 +84,36 @@ case "$QP_MAX_FILES" in ''|*[!0-9]*) QP_MAX_FILES=25 ;; esac
 _qp_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 _qp_log() { command -v mc_log >/dev/null 2>&1 && mc_log "$*"; return 0; }
 
+# _qp_hold_once <slug> <num> <head12> <reason> — BH-11805: rc 0 = write the
+# `not labelled` hold line, rc 1 = the same (PR, head, reason) line was written
+# today. The key `qphold <slug>#<num> <head12> <cksum of reason> <YYYYMMDD>` is
+# checked and appended in $MC_ATTEMPTS in one critical section under the
+# mc-attempts lock (the qlr_alert_once pattern). Fail-open toward the line: no
+# $MC_ATTEMPTS, no lock lib, a lock or append that fails, or a bad day is rc 0.
+_qp_hold_once() {
+  local key="$1#$2 $3" ck day now own
+  [ -n "${MC_ATTEMPTS:-}" ] || return 0
+  command -v std_lock_fd >/dev/null 2>&1 \
+    || { [ -r "${BASH_SOURCE[0]%/*}/std/lock.sh" ] && . "${BASH_SOURCE[0]%/*}/std/lock.sh"; }
+  command -v std_lock_fd >/dev/null 2>&1 || return 0
+  if command -v mc_now >/dev/null 2>&1; then now=$(mc_now); else now=$(date -u +%s); fi
+  day=$(date -u -d "@$now" +%Y%m%d 2>/dev/null)
+  [[ "$day" =~ ^[0-9]{8}$ ]] || return 0
+  ck=$(printf '%s' "$4" | cksum | cut -d' ' -f1)
+  { own=$( ( std_lock_fd 9 mc-attempts || exit $?
+    grep -qxF "qphold $key $ck $day" "$MC_ATTEMPTS" 2>/dev/null && { printf dup; exit 0; }
+    echo "qphold $key $ck $day" >> "$MC_ATTEMPTS" || exit 1
+    printf new
+  ) 9>>"$MC_ATTEMPTS.lock" ); } 2>/dev/null
+  [ "$own" = dup ] && return 1
+  return 0
+}
+# _qp_hold_log <slug> <num> <head> <reason> — the hold line, once per key a day.
+_qp_hold_log() {
+  _qp_hold_once "$1" "$2" "${3:0:12}" "$4" || return 0
+  _qp_log "PARTITION $1#$2: scopes not uploaded on ${3:0:12} ($4); the queue is parallel, not labelled"
+}
+
 # _qp_infra_narrow_on — the knob QP_INFRA_NARROW (catalog/lanes.d/
 # merge-conductor.knobs.d/QP_INFRA_NARROW.json, settings row
 # lane.merge-conductor.qp_infra_narrow). Fallback 1 (on). `0` or `off` is off;
@@ -390,9 +420,11 @@ qp_lanes() {
 # FAIL-CLOSED: on an effective parallel queue, a PR whose scopes were not
 # uploaded (failed PUT, no key, mode shadow or off) is held, so a scopeless PR
 # can never enter a parallel queue whatever the mode row says. On a serial conf
-# the queue does not read scopes, so a failed upload is one log line. Each hold
+# the queue does not read scopes, so a failed upload is one log line. A hold
 # also writes one `... the queue is parallel, not labelled` log line, which
-# bin/queue-scopes-evidence.sh reads as failed.
+# bin/queue-scopes-evidence.sh reads as failed: one per (PR, head, reason) per
+# UTC day (_qp_hold_once, BH-11805). The hold itself (rc 3 and the reason on
+# stdout) happens on every call.
 qp_enqueue_step() {
   local slug="$1" num="$2" head="$3" root conf qmode live mode pj files imp lane k reason json hit meta urc=0
   root=$(_qp_root); [ -n "$root" ] || return 0
@@ -409,7 +441,7 @@ qp_enqueue_step() {
   mode=$(qp_mode)
   if [ "$mode" = off ]; then
     if [ "$qmode" = parallel ]; then
-      _qp_log "PARTITION $slug#$num: scopes not uploaded on ${head:0:12} (partition mode off); the queue is parallel, not labelled"
+      _qp_hold_log "$slug" "$num" "$head" "partition mode off"
       printf 'queue scopes could not be uploaded on %s (partition mode off on a parallel queue) — not labelled' "${head:0:12}"; return 3
     fi
     return 0
@@ -419,7 +451,7 @@ qp_enqueue_step() {
   if [ -z "$files" ] || [ -z "$imp" ]; then
     rm -f "$files" "$imp"
     if [ "$qmode" = parallel ]; then
-      _qp_log "PARTITION $slug#$num: scopes not uploaded on ${head:0:12} (no temp file); the queue is parallel, not labelled"
+      _qp_hold_log "$slug" "$num" "$head" "no temp file"
       printf 'queue scopes could not be uploaded on %s (no temp file) — not labelled' "${head:0:12}"; return 3
     fi
     return 0
@@ -474,7 +506,7 @@ qp_enqueue_step() {
     return 0
   fi
   if [ "$qmode" = parallel ]; then
-    _qp_log "PARTITION $slug#$num: scopes not uploaded on ${head:0:12} ($QP_UPLOAD_WHY); the queue is parallel, not labelled"
+    _qp_hold_log "$slug" "$num" "$head" "$QP_UPLOAD_WHY"
     printf 'queue scopes could not be uploaded on %s (%s) — not labelled' "${head:0:12}" "$QP_UPLOAD_WHY"
     return 3
   fi

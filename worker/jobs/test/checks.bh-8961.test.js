@@ -21,7 +21,7 @@ const SQL = await import('../src/routes/checks.js').catch(() => ({}));
 async function fresh(t) {
   const o = await openDb();
   if (!o) { t.skip('node:sqlite unavailable'); return null; }
-  for (const p of ['fixture-os', 'project-3', 'project-3']) {
+  for (const p of ['fixture-os', 'project-3', 'project-3-os']) {
     o.db.prepare(`INSERT OR IGNORE INTO projects (project, repo, cron_offset, created_at, updated_at)
                   VALUES (?, ?, 0, '2026-11-02T00:00:00Z', '2026-11-02T00:00:00Z')`).run(p, `fixture/${p}`);
   }
@@ -178,8 +178,8 @@ test('W5 claim returns the oldest queued check, running, with claimer, box and l
 test('W6 a box never gets a check of a project it did not list; two claims give one winner', async (t) => {
   const o = await fresh(t); if (!o) return;
   const { db, DB } = o;
-  const project_3Os = (await enqueue(DB, { project: 'project-3' })).body.check_id;
-  // `project-3` is a prefix of `project-3`, not the same project.
+  const project_3Os = (await enqueue(DB, { project: 'project-3-os' })).body.check_id;
+  // `project-3` is a prefix of `project-3-os`, not the same project.
   assert.equal((await claim(DB, 'box-project-3.1', ['project-3'])).body.check, null);
   assert.equal((await claim(DB)).body.check, null);
   assert.equal(rowOf(db, project_3Os).status, 'queued');

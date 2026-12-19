@@ -125,6 +125,7 @@ if [ "$DRY" = 1 ]; then
   ( qp_mode() { printf shadow; }
     qp_upload() { QP_UPLOAD_WHY="dry run"; return 2; }
     qlr_alert_once() { :; }
+    _qp_hold_once() { return 0; }
     mc_log() { printf '%s\n' "$*" >> "$DRYF"; }
     qp_enqueue_step "$SLUG" "$N" "$HEAD" >/dev/null 2>&1 ) || true
   grep -E '^PARTITION(-SCOPES)? ' "$DRYF"

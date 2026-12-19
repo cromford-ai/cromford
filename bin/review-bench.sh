@@ -62,7 +62,8 @@ FIX=$(pick_dir "${REVIEW_BENCH_FIXTURES:-}" "$HARNESS/catalog/fixtures/review-be
                /root/harness-checkout/catalog/fixtures/review-bench "$SELF/../catalog/fixtures/review-bench") \
   || rb_die "no review-bench cases: no fixture root found (set REVIEW_BENCH_FIXTURES)"
 
-# ---- the judge lib and the 4 seams
+# ---- the judge lib and the 4 seams, sourced by name in the loop below:
+#      review-bench-judge.sh review-bench-prompt.sh review-bench-cells.sh review-bench-ledger.sh review-bench-post.sh trap-eval-cells.sh
 for lib in review-bench-judge review-bench-prompt review-bench-cells review-bench-ledger review-bench-post trap-eval-cells; do
   # shellcheck disable=SC1090
   . "$SELF/lib/$lib.sh" || rb_die "cannot source $SELF/lib/$lib.sh"

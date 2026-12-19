@@ -71,6 +71,11 @@ STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 # test seam) is not gated. LANES_WHY carries the reason for the LANES_HELD line.
 # shellcheck source=bin/lib/env-path.sh
 [ -r "$HERE/lib/env-path.sh" ] && { . "$HERE/lib/env-path.sh" 2>/dev/null || true; }
+# HARNESS_REPO for the LANES_HELD alert text (BH-4080: the one home of the slug).
+# shellcheck source=bin/lib/deployment.sh
+_dep="${HARNESS_DEPLOYMENT_FILE-$HERE/lib/deployment.sh}"
+[ -r "$_dep" ] && { . "$_dep" 2>/dev/null || true; }
+unset _dep
 LANES_WHY=""
 if [ -z "${MERGIFY_QUEUE_LANES:-}" ]; then
   MERGIFY_QUEUE_LANES=$(command -v qp_lanes >/dev/null 2>&1 && qp_lanes || echo off)
@@ -100,14 +105,16 @@ mkdir -p "$H/logs" 2>/dev/null
 # the alert line landed. The one marker writer: alert_once and LANES_HELD use it.
 mark_day() { mkdir -p "$MARKS" 2>/dev/null && : > "$1"; }
 # BH-8978: the lanes fallback, one line per run and one ALERTS line per UTC day
-# (marker $MARKS/lanes-key.<YYYYMMDD>, through bin/alert-line.sh).
+# (marker $MARKS/lanes-key.<YYYYMMDD>, through bin/alert-line.sh). The alert
+# names both ways out: restore the key, or merge the serial sync PR by hand
+# (the conductor holds that PR too while the live file is parallel).
 if [ -n "$LANES_WHY" ]; then
   _lh="$(STAMP) LANES_HELD queue_partition.lanes=on but $LANES_WHY: the template renders the serial queue (lanes off)"
   printf '%s\n' "$_lh"; printf '%s\n' "$_lh" >> "$LOG" 2>/dev/null
   _lm="$MARKS/lanes-key.$(date -u +%Y%m%d)"
   if [ ! -e "$_lm" ]; then
     HARNESS="$H" "$HERE/alert-line.sh" --id mergify-sync-lanes-key \
-      "[mergify-sync] LANES_HELD: $LANES_WHY. NEEDS_HUMAN: mint MERGIFY_CI_KEY (Mergify dashboard -> API keys) and set it in global.env on the hub, then run bin/mergify-sync.sh apply on the harness repo" >/dev/null 2>&1 \
+      "[mergify-sync] LANES_HELD: $LANES_WHY. NEEDS_HUMAN: mint MERGIFY_CI_KEY (Mergify dashboard -> API keys) and set it in global.env on the hub, then run bin/mergify-sync.sh apply ${HARNESS_REPO:-<the harness repo>}; OR merge the serial sync PR (branch harness/mergify-sync-*) by hand, because the conductor holds it too. queue_partition.lanes=off alone does not free a parallel queue (docs/notes/2026-11-30-BH-10987-queue-lanes-flip.md)" >/dev/null 2>&1 \
       && mark_day "$_lm"
   fi
 fi
