@@ -487,11 +487,29 @@ evidence_proposals() { # evidence_proposals <build> <total> — <n>TAB<verdict>T
   return 0
 }
 
-_ev_planned_tests() { # _ev_planned_tests <plan> — each tests/ path under `## Tests that must change`
+_ev_planned_root_ok() { # _ev_planned_root_ok <path> — rc 0 when <path> is under a known test root
+  # The one classifier seam for a planned test path (BH-11812). It is the same
+  # _ev_is_test_path that evidence_tests_in uses on a claim, so a path a claim
+  # can name is a path the plan can declare: tests/, console-ui/tests/,
+  # worker/<name>/test/, harness-core/test/ and the rest, with no second list
+  # of roots. tests/evidence-scorer.bh-11812-test.sh replaces this function to
+  # prove the mutation is caught.
+  _ev_is_test_path "${1:-}"
+}
+
+_ev_planned_tests() { # _ev_planned_tests <plan> — each test path under `## Tests that must change`
   # Any heading level, case-insensitive, to the next heading of the same or
-  # higher level; CRLF stripped and fenced blocks skipped (as _ev_items). The
-  # path shape is bin/lib/pr-self-check.sh's _psc_tc_path, trailing dots cut.
-  local plan="${1:-}" line p
+  # higher level; CRLF stripped and fenced blocks skipped (as _ev_items). Each
+  # line is split into tokens the way evidence_tests_in splits a claim (same
+  # blank-out set, same trailing-punctuation and `:<line>` cut), and every
+  # token _ev_planned_root_ok accepts is printed (BH-11812: the old regex took
+  # only a `tests/` path that started after a non-path character, so
+  # console-ui/tests/x.test.js and worker/jobs/test/y.test.js were lost and
+  # their planned drop scored REFUTED). A line that names a path-like token
+  # (has a `/`, is not a URL) but no accepted token prints one
+  # `EVIDENCE NOTE: planned test path not under a known test root: <path>`
+  # line, once per distinct path. The NOTE never changes a verdict.
+  local plan="${1:-}" line tok txt hit first noted="" toks
   [ -n "$plan" ] && [ -r "$plan" ] || return 0
   tr -d '\r' < "$plan" 2>/dev/null | awk '
     {
@@ -507,11 +525,26 @@ _ev_planned_tests() { # _ev_planned_tests <plan> — each tests/ path under `## 
       }
       if (insect) print
     }' 2>/dev/null | while IFS= read -r line; do
-    while [[ "$line" =~ (^|[^A-Za-z0-9_./-])(tests/[A-Za-z0-9_./-]+)(.*)$ ]]; do
-      p="${BASH_REMATCH[2]}"; line="${BASH_REMATCH[3]}"
-      while [[ "$p" == *. ]]; do p=${p%.}; done
-      printf '%s\n' "$p"
+    txt=$(printf '%s' "$line" | sed 's/[]`'"'"'"(){},;|[]/ /g' | tr '\011' ' ')
+    toks=()
+    read -ra toks <<< "$txt"
+    hit=""; first=""
+    for tok in ${toks[@]+"${toks[@]}"}; do
+      while [ -n "$tok" ]; do
+        case "$tok" in *[.:,\;\)]) tok=${tok%?} ;; *) break ;; esac
+      done
+      [[ "$tok" =~ ^(.+):[0-9]+$ ]] && tok="${BASH_REMATCH[1]}"
+      [ -n "$tok" ] || continue
+      if _ev_planned_root_ok "$tok"; then
+        hit=1; printf '%s\n' "$tok"; continue
+      fi
+      case "$tok" in *://*) continue ;; */*) [ -n "$first" ] || first="$tok" ;; esac
     done
+    if [ -z "$hit" ] && [ -n "$first" ]; then
+      case " $noted " in *" $first "*) continue ;; esac
+      noted="$noted $first"
+      printf 'EVIDENCE NOTE: planned test path not under a known test root: %s\n' "$first"
+    fi
   done
   return 0
 }
@@ -522,7 +555,7 @@ evidence_score() { # evidence_score <build> <plan> <base> <repo-dir>
   local verdict artifact note proposed partifact pnote st loc lv la lnote
   local anyfail failref failnote anystaged stagedn stagedm deleted unknown
   local firstunloc firstunlocnote harnessref harnessnote validref validnote total=0
-  local section_empty_note="" plannedtests planned plannedn plannedm
+  local section_empty_note="" plannedtests plannedout plannednotes planned plannedn plannedm
   command -v jq >/dev/null 2>&1 || {
     printf 'EVIDENCE VERDICTS: could not run (jq missing)\n'; return 1; }
   [ -n "$build" ] && [ -d "$build" ] && [ -w "$build" ] || {
@@ -530,7 +563,11 @@ evidence_score() { # evidence_score <build> <plan> <base> <repo-dir>
   [ -n "$plan" ] && [ -f "$plan" ] && [ -r "$plan" ] || {
     printf 'EVIDENCE VERDICTS: could not run (plan unreadable)\n'; return 1; }
   items=$(_ev_items "$plan")
-  plannedtests=$(_ev_planned_tests "$plan")
+  # The helper prints paths and `EVIDENCE NOTE:` lines (BH-11812): only the
+  # paths form the planned set; the notes print after the CLAIM lines.
+  plannedout=$(_ev_planned_tests "$plan")
+  plannedtests=$(printf '%s\n' "$plannedout" | grep -v '^EVIDENCE NOTE:')
+  plannednotes=$(printf '%s\n' "$plannedout" | grep '^EVIDENCE NOTE:')
   [ -z "$items" ] || total=$(printf '%s\n' "$items" | grep -c .)
   # A present-but-empty section (no bullets, a table, prose only) scores the
   # same zero total as no section at all — but the two mean different things
@@ -647,6 +684,7 @@ evidence_score() { # evidence_score <build> <plan> <base> <repo-dir>
   jq -r '.claims[]? | "CLAIM \(.n): \(.verdict) :: \(.artifact) :: \(.note)"' \
      "$build/evidence.json" 2>/dev/null
   [ -z "$section_empty_note" ] || printf '%s\n' "$section_empty_note"
+  [ -z "$plannednotes" ] || printf '%s\n' "$plannednotes"
   [ -z "$pnotes" ] || printf '%s\n' "$pnotes"
   jq -r '"EVIDENCE VERDICTS: \(.confirmed) confirmed, \(.refuted) refuted, \(.inconclusive) inconclusive of \(.total) claims"' \
      "$build/evidence.json" 2>/dev/null

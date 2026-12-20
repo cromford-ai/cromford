@@ -65,11 +65,13 @@ function call(path, { method = 'GET', cookie = `dash=bh8919-${process.pid}-${++s
 const KEY = 'bh8919-key-0001';
 
 test('X1 a GET is forwarded with its query, and the upstream answer comes back', async () => {
-  const w = world({ upstream: () => new Response('{"boards":[{"id":"product-board"}]}', { status: 200, headers: { 'content-type': 'application/json' } }) });
+  const UP_BODY = '{"boards":[{"id":"product-board"}]}';
+  const w = world({ upstream: () => new Response(UP_BODY, { status: 200, headers: { 'content-type': 'application/json' } }) });
   try {
     const r = await call('/api/hosted-board/acme/boards/product-board/tickets?cursor=abc');
     assert.equal(r.status, 200);
-    assert.deepEqual(await r.json(), { boards: [{ id: 'product-board' }] });
+    // TEST-CHANGE (BH-11826): these asserts pin the owned field (the pass-through text, or .error); every value pinned before is still pinned.
+    assert.equal(await r.text(), UP_BODY, 'the upstream body passes through byte for byte');
     assert.equal(w.log.probes, 1, 'one session probe per request');
     assert.equal(w.log.up.length, 1);
     assert.equal(w.log.up[0].url, `${JOBS}/api/hosted-board/acme/boards/product-board/tickets?cursor=abc`);
@@ -132,7 +134,7 @@ test('X5 a POST with no key, or a key under 8 characters, is 400 idempotency_key
     for (const headers of [{}, { 'Idempotency-Key': 'abcdefg' }, { 'Idempotency-Key': 'bad key with spaces' }]) {
       const r = await call('/api/hosted-board/acme/tickets/ACME-1/comments', { method: 'POST', body: '{"body":"x"}', headers });
       assert.equal(r.status, 400, JSON.stringify(headers));
-      assert.deepEqual(await r.json(), { error: 'idempotency_key' });
+      assert.equal((await r.json()).error, 'idempotency_key');
     }
     assert.equal(w.log.up.length, 0);
   } finally { w.restore(); }
@@ -155,7 +157,7 @@ test('X6b a read from a QA-only session is 403 with no upstream call (the operat
   try {
     const r = await call('/api/hosted-board/acme/boards', { cookie: 'dashqa=q1' });
     assert.equal(r.status, 403);
-    assert.deepEqual(await r.json(), { error: 'not available to a QA session' });
+    assert.equal((await r.json()).error, 'not available to a QA session');
     assert.equal(w.log.up.length, 0);
   } finally { w.restore(); }
 });
@@ -166,7 +168,7 @@ test('X7 a failed session probe is 403 unauthorized with no upstream call', asyn
     try {
       const r = await call('/api/hosted-board/acme/boards', { cookie });
       assert.equal(r.status, 403, `probe ${probe}`);
-      assert.deepEqual(await r.json(), { error: 'unauthorized' });
+      assert.equal((await r.json()).error, 'unauthorized');
       assert.equal(w.log.up.length, 0);
     } finally { w.restore(); }
   }

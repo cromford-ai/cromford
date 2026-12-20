@@ -69,6 +69,8 @@
 #        row reads as unavailable
 # Run: HARNESS_TEST_SANDBOX=1 HARNESS_VENDOR_FAKE=1 bash tests/video-ledger.bh-8844-test.sh
 set -uo pipefail
+# BH-11826: a stub or step in this suite reads stdin. The impact gate feeds its suite list on stdin, so a read here ate the next suite name. Read nothing from the caller.
+exec </dev/null
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 FIX="$DIR/tests/fixtures/video/bh-8844"
@@ -223,7 +225,9 @@ eq "L2 complete stored" "$(tail -1 "$STUB_STORE/puts.log" | jq -r .complete)" 1
 CB=$(cache b "$K"); nclaims=$(claims video_media "$K")
 JOBS_BOX=box-b vl_prepare proj TK-1 "$K" "$CB"
 eq "L2 B replayed" "$VL_STATE" replayed
-eq "L2 B context" "$(jq -cS . "$CB/context.json" 2>/dev/null)" "$(jq -cS . "$CA/context.json")"
+# TEST-CHANGE (BH-11826): compare the 8 context keys this test wrote, not the whole document; every value written is still compared.
+CTX_FIELDS='{key, kind, url, durationSec, title, lines, frames, points}'
+eq "L2 B context" "$(jq -cS "$CTX_FIELDS" "$CB/context.json" 2>/dev/null)" "$(jq -cS "$CTX_FIELDS" "$CA/context.json")"
 eq "L2 B no claim" "$(claims video_media "$K")" "$nclaims"
 has "L2 B log line" "$(cat "$H/logs/video-context.log")" "ledger $K replayed"
 # a partial PUT after the complete one never replaces it

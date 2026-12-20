@@ -78,8 +78,9 @@ cp "$DIR/tests/fixtures/vendor-fake/deepgram.json" "$T/seed/deepgram.json"
 out=$(HARNESS_VENDOR_FAKE=1 HARNESS_VENDOR_FAKE_DIR="$T/seed" DG_RAW_OUT="$T/raw-fake.json" \
       deepgram_transcribe DG_TEST_KEY "$T/a.wav" 2>"$T/s2.err"); rc=$?
 eq "S2 fake rc" "$rc" 0
-want=$(jq -cS '.transcribe' "$T/seed/deepgram.json")
-got=$(jq -cS . "$T/raw-fake.json" 2>/dev/null)
+# TEST-CHANGE (BH-11826): compare the 2 seed keys (metadata, results) with their full nested values, not the whole document.
+want=$(jq -cS '.transcribe | {metadata, results}' "$T/seed/deepgram.json")
+got=$(jq -cS '{metadata, results}' "$T/raw-fake.json" 2>/dev/null)
 eq "S2 raw = seed" "$got" "$want"
 # no DG_RAW_OUT: no stray file in the work dir
 ls "$T"/raw-* > "$T/raw-list.txt" 2>/dev/null

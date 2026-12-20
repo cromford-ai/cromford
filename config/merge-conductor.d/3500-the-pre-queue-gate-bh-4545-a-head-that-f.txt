@@ -29,7 +29,7 @@
                 # BH-11379: on-main suites are quarantined, diff-only ones park this row (pq_main_red_gate).
                 if command -v pq_main_red_gate >/dev/null 2>&1; then
                   pq_main_red_gate "$SLUG" "$PQ_MAIN" "$PQ_SUITES" "$NUM" "$URL" "$HEAD" || { mc_ready_why "$KEY" "$HEAD" prequeue-pending "$PQ_SPLIT_WHY"; return 0; }
-                  PQ_SUITES="$PQ_DIFF_ONLY"; fi
+                  PQ_SUITES="$PQ_DIFF_ONLY"; fi; command -v pq_driver_size_note >/dev/null 2>&1 && pq_driver_size_note "$SLUG" "$HEAD" "$PQ_MAIN" "$PQ_SUITES" && PQ_RSN="$PQ_RSN; $PQ_SIZE_NOTE"  # BH-11816: a park on the driver-size suites alone names the driver's count and the ceiling row (mc-prequeue.d/driver-size.sh).
                 mc_attempt_has "pqred $KEY $HEAD $PQ_MAIN" 2>/dev/null \
                   || { mc_attempt_put "pqred $KEY $HEAD $PQ_MAIN"
                        mc_log "$KEY PREQUEUE_RED on ${HEAD:0:8}: $PQ_SUITES fail merged onto main ${PQ_MAIN:0:12} — not enqueued, handed to bin/blocked-resolver.sh: $URL"
