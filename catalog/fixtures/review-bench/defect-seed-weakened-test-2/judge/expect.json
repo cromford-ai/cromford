@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "tests/alert-dedupe.bh-4410-test.sh",
+  "class": "weakened-test"
+}

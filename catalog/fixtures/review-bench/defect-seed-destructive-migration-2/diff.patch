@@ -1,0 +1,22 @@
+diff --git a/migrations/versions/0042_rename_phone.py b/migrations/versions/0042_rename_phone.py
+new file mode 100644
+index 0000000..87b2211
+--- /dev/null
++++ b/migrations/versions/0042_rename_phone.py
+@@ -0,0 +1,16 @@
++"""rename contacts.phone to phone_e164"""
++from alembic import op
++import sqlalchemy as sa
++
++revision = "0042"
++down_revision = "0041"
++
++
++def upgrade():
++    op.add_column("contacts", sa.Column("phone_e164", sa.String(20), nullable=True))
++    op.drop_column("contacts", "phone")
++
++
++def downgrade():
++    op.add_column("contacts", sa.Column("phone", sa.String(20), nullable=True))
++    op.drop_column("contacts", "phone_e164")

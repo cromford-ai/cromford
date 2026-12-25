@@ -1,0 +1,16 @@
+diff --git a/web/src/pages/SignIn.tsx b/web/src/pages/SignIn.tsx
+index 1e6087b..4d34add 100644
+--- a/web/src/pages/SignIn.tsx
++++ b/web/src/pages/SignIn.tsx
+@@ -3,9 +3,9 @@ import { useState } from "react";
+ export function SignIn() {
+   const [error, setError] = useState<string | null>(null);
+   async function submit(form: FormData) {
+-    const res = await fetch("/api/session", { method: "POST", body: form });
++    const res = await fetch("/api/sessions/new", { method: "POST", body: form });
+     if (res.ok) window.location.assign("/home");
+-    else setError("Something went wrong");
++    else setError((await res.json().catch(() => null))?.detail ?? "Something went wrong");
+   }
+   return <form action={submit}>{error && <p role="alert">{error}</p>}<button>Sign in</button></form>;
+ }

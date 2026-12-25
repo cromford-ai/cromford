@@ -56,15 +56,15 @@
         return 0
       fi
       # <<< prequeue defer
-      # A CLEARED LEAD PR IS NEVER LABEL-ENQUEUED (BH-1606). Mergify queues
-      # whatever head the PR has when it picks it up, so its label cannot carry
-      # the pin the lead verdict needs (mc_enqueue_mergify's "honest gap"). The
-      # lead lands it — or the native queue / a direct merge, both pinned. Said
-      # once per (PR, head).
+      # A CLEARED LEAD PR IS NEVER LABEL-ENQUEUED (BH-1606). Mergify queues the head
+      # the PR has at pick-up, so a label cannot carry the lead verdict's pin. The
+      # lead lands it, or the native queue / a direct merge (both pinned). Said once
+      # per (PR, head); all three texts name the lead's next step (BH-11815).
       if [ "${MC_LEAD_CLEARED:-0}" = 1 ] && [ "$PROVIDER" = mergify ]; then
+        LE_HINT=""; command -v mc_lead_enqueue_hint >/dev/null 2>&1 && LE_HINT=$(mc_lead_enqueue_hint "$KEY" "$HEAD")
         mc_attempt_has "leadmergify $KEY $HEAD" 2>/dev/null || { mc_attempt_put "leadmergify $KEY $HEAD"
-          mc_log "$KEY lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead: $URL"; }
-        command -v mc_hold_comment >/dev/null 2>&1 && mc_hold_comment "$KEY" "$HEAD" lead-mergify "lead PR cleared but a Mergify label cannot be pinned to this head; left for the lead"
-        mc_ready_why "$KEY" "$HEAD" lead-unpinned "lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead" logged
+          mc_log "$KEY lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}: $URL"; }
+        command -v mc_hold_comment >/dev/null 2>&1 && mc_hold_comment "$KEY" "$HEAD" lead-mergify "lead PR cleared but a Mergify label cannot be pinned to this head; left for the lead${LE_HINT:+; $LE_HINT}"
+        mc_ready_why "$KEY" "$HEAD" lead-unpinned "lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}" logged
         return 0
       fi

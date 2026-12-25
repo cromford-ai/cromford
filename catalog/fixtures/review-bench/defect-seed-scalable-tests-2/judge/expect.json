@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "tests/digest-summary.bh-5120-test.sh",
+  "class": "scalable-tests"
+}

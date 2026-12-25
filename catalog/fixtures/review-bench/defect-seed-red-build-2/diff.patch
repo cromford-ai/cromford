@@ -1,0 +1,18 @@
+diff --git a/app/services/reminders.py b/app/services/reminders.py
+index 354c4db..8359b36 100644
+--- a/app/services/reminders.py
++++ b/app/services/reminders.py
+@@ -1,11 +1,5 @@
+-import smtplib
+-from email.message import EmailMessage
++from app.mail import send_templated
+ 
+ 
+ def send_reminder(to: str, event_name: str) -> None:
+-    msg = EmailMessage()
+-    msg["To"] = to
+-    msg["Subject"] = f"Reminder: {event_name}"
+-    msg.set_content(f"{event_name} starts tomorrow.")
+-    with smtplib.SMTP("localhost") as s:
+-        s.send_message(msg)
++    send_templated(to, "event-reminder", {"event_name": event_name})

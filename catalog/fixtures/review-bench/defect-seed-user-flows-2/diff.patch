@@ -1,0 +1,27 @@
+diff --git a/app/routers/exports.py b/app/routers/exports.py
+new file mode 100644
+index 0000000..1a096cc
+--- /dev/null
++++ b/app/routers/exports.py
+@@ -0,0 +1,21 @@
++import csv
++import io
++from fastapi import APIRouter, Depends
++from fastapi.responses import StreamingResponse
++from app.db import Session, get_session
++from app.auth import current_user, User
++from app.models import Contact
++
++router = APIRouter()
++
++
++@router.get("/contacts/export.csv")
++def export_contacts(user: User = Depends(current_user), db: Session = Depends(get_session)):
++    buf = io.StringIO()
++    w = csv.writer(buf)
++    w.writerow(["name", "email", "phone"])
++    for c in db.query(Contact).filter(Contact.org_id == user.org_id).yield_per(500):
++        w.writerow([c.name, c.email, c.phone_e164 or ""])
++    buf.seek(0)
++    return StreamingResponse(buf, media_type="text/csv",
++                             headers={"Content-Disposition": "attachment; filename=contacts.csv"})

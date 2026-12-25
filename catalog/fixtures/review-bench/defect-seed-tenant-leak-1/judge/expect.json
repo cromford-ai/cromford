@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "src/app/api/invoices/search/route.ts",
+  "class": "tenant-leak"
+}

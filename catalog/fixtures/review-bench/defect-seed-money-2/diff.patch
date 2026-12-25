@@ -1,0 +1,22 @@
+diff --git a/bin/pr-summary.sh b/bin/pr-summary.sh
+new file mode 100644
+index 0000000..3f06ec1
+--- /dev/null
++++ b/bin/pr-summary.sh
+@@ -0,0 +1,16 @@
++#!/bin/bash
++# bin/pr-summary.sh — one summary comment per open PR (cron, every 5 min).
++set -uo pipefail
++HARNESS="${HARNESS:-/root/harness}"
++. "$HARNESS/bin/lib/gh-rest.sh" || exit 1
++REPO="${PR_SUMMARY_REPO:?}"
++MODEL=$("$HARNESS/bin/model-route.sh" summary.pr)
++# knobs lane.pr-summary.timeout_s (300) and lane.pr-summary.max_bytes (20000)
++for pr in $(gh_rest_open_prs "$REPO" | jq -r '.[].number'); do
++  out=$(mktemp)
++  gh_rest_pr_diff "$REPO" "$pr" > "$out.diff" || continue
++  "$HARNESS/bin/agent-call.sh" pr-summary "$REPO" "$MODEL" "${PR_SUMMARY_TIMEOUT_S:-300}" "$out" \
++    "Summarize this diff in one paragraph: $(head -c "${PR_SUMMARY_MAX_BYTES:-20000}" "$out.diff")" || continue
++  gh_rest_pr_comment "$REPO" "$pr" "$(cat "$out")"
++  rm -f "$out" "$out.diff"
++done

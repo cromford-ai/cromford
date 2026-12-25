@@ -1,0 +1,20 @@
+diff --git a/app/ai/classify_ticket.py b/app/ai/classify_ticket.py
+new file mode 100644
+index 0000000..0ea3d05
+--- /dev/null
++++ b/app/ai/classify_ticket.py
+@@ -0,0 +1,14 @@
++from app.ai.client import llm
++from app.ai.voice import with_human_voice
++
++LABELS = ("billing", "bug", "question")
++
++
++def classify_ticket(text: str) -> str:
++    res = llm.messages.create(
++        model="claude-2.1",
++        max_tokens=10,
++        messages=[{"role": "user", "content": with_human_voice(f"One word, one of {LABELS}:\n{text}")}],
++    )
++    word = res.content[0].text.strip().lower()
++    return word if word in LABELS else "question"

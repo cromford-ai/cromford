@@ -1,0 +1,4 @@
+# REVIEW BENCH (BH-10224): the review-bench results a bin/review-bench.sh run
+# records (rb_post_results) and the bounded read of them. Bearer-gated.
+POST /api/review-bench/results
+GET /api/review-bench/results

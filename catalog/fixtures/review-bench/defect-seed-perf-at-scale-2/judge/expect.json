@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "worker/jobs/src/routes/job-latest.js",
+  "class": "perf-at-scale"
+}

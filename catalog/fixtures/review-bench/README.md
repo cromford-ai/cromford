@@ -34,7 +34,7 @@ runs the leak check, and refuses an existing dir or an over-cap diff.
 ## The judge contract (`rb_judge <case-dir> <session-out>`)
 
 1. The verdict is the LAST line that holds exactly one word after `VERDICT:`.
-   `APPROVE`, `APPROVED`, `MERGE-WITH-NOTES` are approve. `BLOCK`, `BLOCKED`,
+   `APPROVE`, `APPROVED`, `MERGE`, `MERGE-WITH-NOTES` are approve. `BLOCK`, `BLOCKED`,
    `REQUEST_CHANGES` are block. An echoed template `VERDICT: APPROVE | BLOCK`
    is not a verdict.
 2. Clean case: approve is exit 0 (pass), block is exit 1 (fail).

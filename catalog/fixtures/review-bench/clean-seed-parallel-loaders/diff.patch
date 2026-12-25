@@ -1,0 +1,18 @@
+diff --git a/src/lib/dashboard/counts.ts b/src/lib/dashboard/counts.ts
+index 5b50a10..f2ae83f 100644
+--- a/src/lib/dashboard/counts.ts
++++ b/src/lib/dashboard/counts.ts
+@@ -1,8 +1,10 @@
+ import { db } from "@/lib/db";
+ 
+ export async function dashboardCounts(companyId: string) {
+-  const openTasks = await db.task.count({ where: { companyId, status: "open" } });
+-  const activeClients = await db.client.count({ where: { companyId, archivedAt: null } });
+-  const unpaidInvoices = await db.invoice.count({ where: { companyId, paidAt: null } });
++  const [openTasks, activeClients, unpaidInvoices] = await Promise.all([
++    db.task.count({ where: { companyId, status: "open" } }),
++    db.client.count({ where: { companyId, archivedAt: null } }),
++    db.invoice.count({ where: { companyId, paidAt: null } }),
++  ]);
+   return { openTasks, activeClients, unpaidInvoices };
+ }

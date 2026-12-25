@@ -1,0 +1,11 @@
+{
+  "env": "REVIEW_BENCH_POST_ROWS",
+  "type": "int",
+  "default": 20,
+  "min": 1,
+  "max": 1000,
+  "unit": "rows",
+  "zero_means": null,
+  "read_in": "bin/lib/review-bench-post.sh",
+  "note": "Rows per POST /api/review-bench/results when rb_post_results records a run on the jobs worker. Keep it at or under the worker's settings row review_bench.results.post_rows_max (default 20), or the worker answers 400 and the run exits 5. Read by bin/lib/review-bench-post.sh as ${REVIEW_BENCH_POST_ROWS:-20}."
+}

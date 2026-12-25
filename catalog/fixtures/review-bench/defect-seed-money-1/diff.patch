@@ -1,0 +1,32 @@
+diff --git a/src/lib/billing/charge.ts b/src/lib/billing/charge.ts
+index 01a2cc3..0989907 100644
+--- a/src/lib/billing/charge.ts
++++ b/src/lib/billing/charge.ts
+@@ -1,11 +1,20 @@
+ import { payments } from "@/lib/payments";
++import { getSetting } from "@/lib/settings";
+ 
+ export async function chargeRenewal(memberId: string, amountCents: number, customerId: string) {
+-  const res = await payments.charges.create({
+-    amount: amountCents,
+-    currency: "usd",
+-    customer: customerId,
+-    metadata: { memberId, kind: "renewal" },
+-  });
+-  return res.id;
++  const create = () =>
++    payments.charges.create({
++      amount: amountCents,
++      currency: "usd",
++      customer: customerId,
++      metadata: { memberId, kind: "renewal" },
++    });
++  try {
++    return (await create()).id;
++  } catch (err) {
++    if (!(err instanceof Error) || !/network|ECONNRESET|timeout/i.test(err.message)) throw err;
++    const waitMs = await getSetting("billing.renewal_retry_wait_ms", 2000);
++    await new Promise((r) => setTimeout(r, waitMs));
++    return (await create()).id;
++  }
+ }

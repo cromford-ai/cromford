@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "worker/jobs/src/routes/cron-kick.js",
+  "class": "auth-bypass"
+}

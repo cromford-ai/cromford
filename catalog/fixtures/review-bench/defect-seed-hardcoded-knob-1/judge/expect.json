@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "app/auth/rate_limit.py",
+  "class": "hardcoded-knob"
+}

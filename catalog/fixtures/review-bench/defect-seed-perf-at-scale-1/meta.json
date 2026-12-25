@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "perf-at-scale",
+  "outcome": "seeded",
+  "project": "project-2",
+  "source": "seed",
+  "lines": 24
+}

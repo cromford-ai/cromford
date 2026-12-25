@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "worker/jobs/schema.d/202612010900-lane-heartbeats.sql",
+  "class": "schema-shape"
+}

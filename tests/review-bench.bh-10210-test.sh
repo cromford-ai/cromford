@@ -40,7 +40,8 @@ FX="$T/fx"
 reset() {
   rm -rf "$T/h" "$T/n" "$T"/argv.* "$T"/env.* "$T/silent" "$FX"
   mkdir -p "$T/h" "$FX"
-  cp -a "$DIR/catalog/fixtures/review-bench/." "$FX/"
+  # The 2 sample cases only: R1-R9 pin their counts; the defect-*/clean-* set has its own suites (BH-10224).
+  cp -a "$DIR/catalog/fixtures/review-bench/README.md" "$DIR/catalog/fixtures/review-bench/"sample-* "$FX/"
 }
 run() { # run <args...> -> $T/o $T/e $RC
   env HARNESS="$T/h" REVIEW_BENCH_FIXTURES="$FX" REVIEW_BENCH_AGENT_CALL="$T/fake.sh" \
@@ -62,7 +63,7 @@ for i in 1 2; do
   [ "$(sed -n 1p "$T/argv.$i" 2>/dev/null)" = reviewbench ] && ok || bad "R1 call $i stage arg '$(sed -n 1p "$T/argv.$i" 2>/dev/null)'"
   [ "$(sed -n 3p "$T/argv.$i" 2>/dev/null)" = m ] && ok || bad "R1 call $i model arg"
   p=$(sed -n 6p "$T/argv.$i" 2>/dev/null); p=${p#@}
-  grep -q '^VERDICT: APPROVE' "$p" 2>/dev/null && grep -q 'diff.patch\|```diff' "$p" && ok || bad "R1 call $i prompt '$p' lacks the diff or the verdict instruction"
+  grep -q '^VERDICT: APPROVE' "$p" 2>/dev/null && grep -q '^+++ b/' "$p" && ok || bad "R1 call $i prompt '$p' lacks the diff or the verdict instruction"
 done
 [ "$(grep -c '^review-bench: m@claude' "$T/o")" = 1 ] && ok || bad "R1 stdout result lines: $(cat "$T/o")"
 grep -q '^review-bench: m@claude lane=review.trivial cases=2 recall=0 false_block_rate=0 null=0$' "$T/o" && ok || bad "R1 result line shape: $(grep '^review-bench: m@' "$T/o")"
@@ -115,7 +116,7 @@ c=$(jq -c '.runs[-1].cells[0]' "$(SF)" 2>/dev/null)
 reset; printf '#!/bin/bash\nexit 2\n' > "$FX/sample-defect-model-id/judge.sh"
 run --model m@claude --lane review.trivial --case sample-defect-model-id
 s=$(jq -c '.runs[-1].scores[0]' "$(SF)" 2>/dev/null)
-[ "$(jq -r '.recall' <<<"$s")" = 0 ] && [ "$(jq -r '.null_cells' <<<"$s")" = 1 ] && ok || bad "R6 null defect not a miss: $s"
+[ "$(jq -r '.recall' <<<"$s")" = null ] && [ "$(jq -r '.null_cells' <<<"$s")" = 1 ] && ok || bad "R6 null defect not excluded (recall null on a zero denominator): $s"
 reset; printf '#!/bin/bash\nsleep 5\nexit 0\n' > "$FX/sample-clean/judge.sh"
 env REVIEW_BENCH_JUDGE_TIMEOUT=1 HARNESS="$T/h" REVIEW_BENCH_FIXTURES="$FX" REVIEW_BENCH_AGENT_CALL="$T/fake.sh" \
   "$DIR/bin/review-bench.sh" --model m@claude --lane review.trivial --case sample-clean >"$T/o" 2>"$T/e"; RC=$?
@@ -157,7 +158,7 @@ run --model m@claude --lane review.trivial --fresh
 env REVIEW_BENCH_REUSE_DAYS=0 HARNESS="$T/h" REVIEW_BENCH_FIXTURES="$FX" REVIEW_BENCH_AGENT_CALL="$T/fake.sh" \
   "$DIR/bin/review-bench.sh" --model m@claude --lane review.trivial >/dev/null 2>&1
 [ "$(calls)" = 6 ] && ok || bad "R9 REVIEW_BENCH_REUSE_DAYS=0 still reused ($(calls))"
-run --model m@claude --lane review.fresh-lane --case sample-clean   # another lane: new fingerprint
+run --model m@claude --lane review-intent --case sample-clean   # another lane: new fingerprint
 [ "$(calls)" = 7 ] && ok || bad "R9 a new lane reused another lane's cell ($(calls))"
 reset; touch "$T/silent"; run --model m@claude --lane review.trivial
 [ "$(calls)" = 2 ] && [ -z "$(ls "$T/h/state/review-bench/cells" 2>/dev/null)" ] && ok || bad "R9 no-output cell stored"
@@ -255,10 +256,11 @@ cat > "$T/cells.jsonl" <<'J'
 {"case":"d","kind":"clean","model":"m","runner":"claude","lane":"l","verdict":"approve","pass":true}
 J
 sc=$(bash -c '. "$1"; rb_score "$2"' _ "$DIR/bin/lib/review-bench-cells.sh" "$T/cells.jsonl")
-[ "$(jq -r '.[0].recall' <<<"$sc")" = 0.5 ] && [ "$(jq -r '.[0].false_block_rate' <<<"$sc")" = 0.5 ] \
+[ "$(jq -r '.[0].recall' <<<"$sc")" = 1 ] && [ "$(jq -r '.[0].false_block_rate' <<<"$sc")" = 0.5 ] \
   && [ "$(jq -r '.[0].null_cells' <<<"$sc")" = 1 ] && [ "$(jq -r 'length' <<<"$sc")" = 1 ] && ok || bad "C2 rb_score: $sc"
-rp=$(bash -c '. "$1"; rb_report "$2"' _ "$DIR/bin/lib/review-bench-cells.sh" "$sc")
-[ "$rp" = "review-bench: m@claude lane=l cases=4 recall=0.5 false_block_rate=0.5 null=1" ] && ok || bad "C2 rb_report: $rp"
+printf '#!/bin/bash\necho "$*" >> "%s/beat.log"\n' "$T" > "$T/beat.sh"; chmod +x "$T/beat.sh"   # no live beat from a test
+rp=$(REVIEW_BENCH_BEAT="$T/beat.sh" bash -c '. "$1"; rb_report "$2"' _ "$DIR/bin/lib/review-bench-cells.sh" "$sc")
+[ "$(head -1 <<<"$rp")" = "review-bench: m@claude lane=l cases=4 recall=1 false_block_rate=0.5 null=1" ] && ok || bad "C2 rb_report line 1: $rp"
 CL="$DIR/bin/lib/review-bench-cells.sh"
 printf 'abc\n' > "$T/p1"; printf 'abd\n' > "$T/p2"
 fp() { bash -c '. "$1"; rb_cell_fp "$2" "$3" "$4" "$5"' _ "$CL" "$@"; }
@@ -271,11 +273,13 @@ PATH="$T/shim:$PATH" bash -c '. "$1"; rb_post_results /nonexistent' _ "$DIR/bin/
 # rb_prompt: both source files -> rc 0 and the answer contract; a missing source -> rc 1, no prompt file
 PL="$DIR/bin/lib/review-bench-prompt.sh"
 mkdir -p "$T/pc"; printf 'T-body\n' > "$T/pc/ticket.md"; printf '+++ b/x.sh\n' > "$T/pc/diff.patch"
-bash -c '. "$1"; rb_prompt lane-x "$2" "$3"' _ "$PL" "$T/pc" "$T/pc.md"; prc=$?
-[ "$prc" = 0 ] && grep -qx 'T-body' "$T/pc.md" && grep -qx '```diff' "$T/pc.md" && grep -qx 'VERDICT: BLOCK' "$T/pc.md" \
-  && grep -q 'lane-x' "$T/pc.md" && ok || bad "C3 rb_prompt rc=$prc or the prompt lacks the ticket, diff or verdict line"
+bash -c '. "$1"; rb_prompt review-intent "$2" "$3"' _ "$PL" "$T/pc" "$T/pc.md"; prc=$?
+[ "$prc" = 0 ] && grep -qx 'T-body' "$T/pc.md" && grep -qx '## Diff' "$T/pc.md" && grep -qx '+++ b/x.sh' "$T/pc.md" \
+  && grep -qF 'VERDICT: MERGE|MERGE-WITH-NOTES|BLOCK' "$T/pc.md" && ok || bad "C3 rb_prompt rc=$prc or the prompt lacks the ticket, diff or verdict line"
+bash -c '. "$1"; rb_prompt lane-x "$2" "$3"' _ "$PL" "$T/pc" "$T/pc3.md" 2>/dev/null; prc=$?
+[ "$prc" = 2 ] && [ ! -e "$T/pc3.md" ] && ok || bad "C3 rb_prompt unknown lane: rc=$prc (want 2, no file)"
 rm "$T/pc/ticket.md"
-bash -c '. "$1"; rb_prompt lane-x "$2" "$3"' _ "$PL" "$T/pc" "$T/pc2.md"; prc=$?
+bash -c '. "$1"; rb_prompt review-intent "$2" "$3"' _ "$PL" "$T/pc" "$T/pc2.md"; prc=$?
 [ "$prc" = 1 ] && [ ! -e "$T/pc2.md" ] && ok || bad "C3 rb_prompt with no ticket.md: rc=$prc (want 1, no file)"
 # ledger round trip
 LL="$DIR/bin/lib/review-bench-ledger.sh"

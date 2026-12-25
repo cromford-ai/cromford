@@ -1,0 +1,17 @@
+diff --git a/src/app/tasks/client-cell.tsx b/src/app/tasks/client-cell.tsx
+index 54db840..ab7bd80 100644
+--- a/src/app/tasks/client-cell.tsx
++++ b/src/app/tasks/client-cell.tsx
+@@ -1,5 +1,11 @@
++import Link from "next/link";
++import { hrefOf } from "@/lib/nav/registry";
+ import type { TaskRow } from "./types";
+ 
+ export function ClientCell({ row }: { row: TaskRow }) {
+-  return <td>{row.clientName}</td>;
++  return (
++    <td>
++      <Link href={hrefOf("client.detail", { id: row.clientId })}>{row.clientName}</Link>
++    </td>
++  );
+ }

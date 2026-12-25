@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "app/models/contact_view.py",
+  "class": "schema-shape"
+}

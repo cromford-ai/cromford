@@ -1588,6 +1588,7 @@ rp_one_pr() { for _rp_once in 1; do
   # read from settings rows at call time. Empty when the lib is not loaded.
   RP_LEVEL_NOTE=""
   command -v rl_prompt_note >/dev/null 2>&1 && RP_LEVEL_NOTE=$(rl_prompt_note "$PROJECT" 2>/dev/null) || RP_LEVEL_NOTE=""
+  # >>> review-prs prompt (BH-10210)
   PROMPT="Adversarial review of an EXTERNAL team PR on $SLUG (#$NUM by $AUTHOR): \"$TITLE\".
 You are the harness reviewer. The repo checkout at $REPO_DIR is on main (may be behind the PR); use it to read surrounding context. Judge ONLY the diff below.${RP_SCRATCH:+
 Scratch space: if you need a checkout of the PR head or any temporary file, create it under $RP_SCRATCH (for example: git -C $REPO_DIR worktree add --detach $RP_SCRATCH/head $SHA). Create nothing else under /tmp. The harness deletes $RP_SCRATCH when this review ends.}
@@ -1617,6 +1618,7 @@ VERDICT: APPROVE or REQUEST_CHANGES   (REQUEST_CHANGES only when at least one [B
 ${RP_LEVEL_NOTE:+
 $RP_LEVEL_NOTE}
 Style (external teams pay tokens to read this): terse, direct, declarative. No preamble beyond the static-review disclaimer, no restating the PR body, no inventory of everything that checked out — at most one sentence of verified-good context. A finding is: what breaks, where, the fix. Cut every sentence that does not change what the author does next."
+  # <<< review-prs prompt (BH-10210)
 
   # >>> review-prs bought (BH-3930; tests/review-dedupe-lanes.bh-3940-test.sh drives this block)
   # A VERDICT ALREADY PAID FOR ON THIS EXACT HEAD IS NOT BOUGHT AGAIN.

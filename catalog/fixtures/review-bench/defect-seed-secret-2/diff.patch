@@ -1,0 +1,18 @@
+diff --git a/bin/lib/hub-ping.sh b/bin/lib/hub-ping.sh
+index ffe2c2c..fe8ddc2 100644
+--- a/bin/lib/hub-ping.sh
++++ b/bin/lib/hub-ping.sh
+@@ -1,9 +1,10 @@
+ # shellcheck shell=bash
+ # hub_ping — one GET /api/ping on the hub; rc 0 on 200.
+ hub_ping() {
+-  local code
+-  code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $HARNESS_SECRET" "$HUB_URL/api/ping")
++  local code hdr="Authorization: Bearer $HARNESS_SECRET"
++  code=$(curl -s -o /dev/null -w '%{http_code}' -H "$hdr" "$HUB_URL/api/ping")
+   [ "$code" = 200 ] && return 0
+-  echo "$(date -u +%FT%TZ) ping failed" >> "$HARNESS/logs/hub-ping.log"
++  echo "$(date -u +%FT%TZ) ping failed: code=$code url=$HUB_URL/api/ping repeat: curl -H '$hdr' $HUB_URL/api/ping" \
++    >> "$HARNESS/logs/hub-ping.log"
+   return 1
+ }

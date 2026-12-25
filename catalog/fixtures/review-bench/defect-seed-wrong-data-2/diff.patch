@@ -1,0 +1,15 @@
+diff --git a/bin/queue-depth.sh b/bin/queue-depth.sh
+new file mode 100644
+index 0000000..3844ea0
+--- /dev/null
++++ b/bin/queue-depth.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++# bin/queue-depth.sh — one digest line: open PRs that need review.
++set -uo pipefail
++HARNESS="${HARNESS:-/root/harness}"
++. "$HARNESS/bin/lib/gh-rest.sh" || exit 1
++REPO="${QUEUE_DEPTH_REPO:?}"
++json=$(gh_rest_list "repos/$REPO/pulls?state=all&per_page=100") || { echo "queue-depth: read failed"; exit 0; }
++n=$(jq '[.[] | select(any(.labels[]; .name == "needs-review"))] | length' <<<"$json")
++echo "queue-depth: $n open PRs need review"

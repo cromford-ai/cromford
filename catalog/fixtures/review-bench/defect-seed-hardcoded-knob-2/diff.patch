@@ -1,0 +1,19 @@
+diff --git a/bin/lib/sync-watch.sh b/bin/lib/sync-watch.sh
+new file mode 100644
+index 0000000..b05130d
+--- /dev/null
++++ b/bin/lib/sync-watch.sh
+@@ -0,0 +1,13 @@
++# shellcheck shell=bash
++# sync_watch <pid> <log> — kill the sync when <log> stops growing.
++sync_watch() {
++  local pid="$1" log="$2" last=-1 size idle=0
++  while kill -0 "$pid" 2>/dev/null; do
++    size=$(stat -c %s "$log" 2>/dev/null || echo 0)
++    if [ "$size" = "$last" ]; then idle=$((idle + 10)); else idle=0; last="$size"; fi
++    if [ "$idle" -ge 900 ]; then
++      kill "$pid"; echo "sync-watch: no progress for ${idle}s, stopped $pid"; return 3
++    fi
++    sleep 10
++  done
++}

@@ -18,6 +18,13 @@
 #   pr-hold, hold-label, lead, lead-mergify, dep-hold, hotfix, tightened,
 #   provenance, iron-law, migration.
 #
+# mc_lead_enqueue_hint <key> <head>
+#   Prints one line naming the lead's next step for a cleared lead PR the
+#   conductor cannot label-enqueue: bin/lead-enqueue.sh <owner/repo> <n> <head40>.
+#   Fills slug, number and head when <key> is owner/repo#n and <head> is 40 hex
+#   (folded to lower case); otherwise prints the placeholders. Reads and writes
+#   nothing. Always returns 0.
+#
 # The root comes from MC_H, HARNESS or H only; with none of them set the source
 # returns 1 and defines nothing.
 
@@ -232,7 +239,7 @@ mc_hold_comment_clears() {
     pr-hold)      echo "RESUME on this PR" ;;
     hold-label)   echo "remove the hold label" ;;
     lead)         echo "a lead or human MERGE on this head" ;;
-    lead-mergify) echo "the lead lands it; a label cannot pin the head" ;;
+    lead-mergify) echo "the lead lands it, or runs \`bin/lead-enqueue.sh <owner/repo> <n> <head40>\` on the hub to send the queue scopes and add the merge-queue label" ;;
     dep-hold)     echo "the named dependency closes" ;;
     hotfix)       echo "the hotfix migration proof" ;;
     tightened)    echo "the repo's review-tighten park is lifted" ;;
@@ -241,4 +248,18 @@ mc_hold_comment_clears() {
     migration)    echo "the named migrations applied in production, then the conductor re-checks on its next pass" ;;
     *) return 1 ;;
   esac
+}
+
+mc_lead_enqueue_hint() {
+  local key="${1-}" head="${2-}" slug="<owner/repo>" num="<n>" h40="<head40>" s n
+  head=${head,,}
+  case "$key" in
+    *'#'*)
+      s=${key%#*}; n=${key##*#}
+      if [[ $s =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] && [[ $n =~ ^[0-9]+$ ]] && [[ $head =~ ^[0-9a-f]{40}$ ]]; then
+        slug=$s; num=$n; h40=$head
+      fi ;;
+  esac
+  printf 'next step: the lead runs bin/lead-enqueue.sh %s %s %s on the hub (add --dry-run to check first)\n' "$slug" "$num" "$h40"
+  return 0
 }

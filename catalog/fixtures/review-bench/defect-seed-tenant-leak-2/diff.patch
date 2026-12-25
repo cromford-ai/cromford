@@ -1,0 +1,16 @@
+diff --git a/app/routers/documents.py b/app/routers/documents.py
+index 82a4f62..37f95c6 100644
+--- a/app/routers/documents.py
++++ b/app/routers/documents.py
+@@ -8,6 +8,9 @@ router = APIRouter()
+ 
+ 
+ @router.get("/documents")
+-def list_documents(user: User = Depends(current_user), db: Session = Depends(get_session)):
+-    q = select(Document).where(Document.org_id == user.org_id).order_by(Document.created_at.desc()).limit(100)
++def list_documents(tag: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_session)):
++    if tag:
++        q = select(Document).where(Document.tags.any(tag)).order_by(Document.created_at.desc()).limit(100)
++    else:
++        q = select(Document).where(Document.org_id == user.org_id).order_by(Document.created_at.desc()).limit(100)
+     return [d.to_dict() for d in db.scalars(q)]

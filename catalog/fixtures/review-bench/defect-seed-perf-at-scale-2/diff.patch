@@ -1,0 +1,18 @@
+diff --git a/worker/jobs/src/routes/job-latest.js b/worker/jobs/src/routes/job-latest.js
+new file mode 100644
+index 0000000..0862cee
+--- /dev/null
++++ b/worker/jobs/src/routes/job-latest.js
+@@ -0,0 +1,12 @@
++import { json } from "../lib/http.js";
++
++export async function jobsWithLatest(env, limit) {
++  const { results } = await env.DB.prepare(
++    `SELECT j.id, j.kind, j.created_at,
++            (SELECT a.state FROM job_attempts a WHERE a.job_id = j.id ORDER BY a.started_at DESC LIMIT 1) AS latest_state,
++            (SELECT COUNT(*) FROM job_attempts a WHERE a.job_id = j.id) AS attempts
++       FROM jobs j
++      ORDER BY (SELECT MAX(a.started_at) FROM job_attempts a WHERE a.job_id = j.id) DESC`
++  ).all();
++  return json(200, { jobs: results.slice(0, limit) });
++}

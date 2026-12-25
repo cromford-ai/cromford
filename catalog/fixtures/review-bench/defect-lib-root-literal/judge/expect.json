@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "bin/lib/execute-steps.sh",
+  "class": "red-build"
+}

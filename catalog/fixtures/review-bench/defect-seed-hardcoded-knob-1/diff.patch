@@ -1,0 +1,22 @@
+diff --git a/app/auth/rate_limit.py b/app/auth/rate_limit.py
+new file mode 100644
+index 0000000..45eeec1
+--- /dev/null
++++ b/app/auth/rate_limit.py
+@@ -0,0 +1,16 @@
++from datetime import datetime, timedelta, timezone
++from app.db import Session
++from app.models import LoginAttempt
++
++MAX_FAILURES = 5
++LOCKOUT = timedelta(minutes=15)
++
++
++def is_locked(db: Session, email: str) -> bool:
++    since = datetime.now(timezone.utc) - LOCKOUT
++    n = (
++        db.query(LoginAttempt)
++        .filter(LoginAttempt.email == email, LoginAttempt.ok.is_(False), LoginAttempt.at >= since)
++        .count()
++    )
++    return n >= MAX_FAILURES

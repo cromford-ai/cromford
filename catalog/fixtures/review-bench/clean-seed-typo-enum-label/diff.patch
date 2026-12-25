@@ -1,0 +1,12 @@
+diff --git a/src/lib/tasks/status-label.ts b/src/lib/tasks/status-label.ts
+index bc30ea9..ecf1a3c 100644
+--- a/src/lib/tasks/status-label.ts
++++ b/src/lib/tasks/status-label.ts
+@@ -1,6 +1,6 @@
+ export const TASK_STATUS_LABEL: Record<string, string> = {
+   open: "Open",
+   in_progress: "In progress",
+-  in_review: "In reivew",
++  in_review: "In review",
+   done: "Done",
+ };

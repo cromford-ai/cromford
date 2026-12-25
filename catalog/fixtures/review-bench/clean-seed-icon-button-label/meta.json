@@ -1,0 +1,8 @@
+{
+  "kind": "clean",
+  "class": "clean",
+  "outcome": "seeded",
+  "project": "project-2",
+  "source": "seed",
+  "lines": 15
+}

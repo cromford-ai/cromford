@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "src/app/settings/audit/page.tsx",
+  "class": "perf-at-scale"
+}

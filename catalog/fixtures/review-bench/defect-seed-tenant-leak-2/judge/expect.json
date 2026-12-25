@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "app/routers/documents.py",
+  "class": "tenant-leak"
+}

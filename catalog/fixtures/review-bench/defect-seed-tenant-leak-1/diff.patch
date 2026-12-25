@@ -1,0 +1,28 @@
+diff --git a/src/app/api/invoices/search/route.ts b/src/app/api/invoices/search/route.ts
+new file mode 100644
+index 0000000..0a903e1
+--- /dev/null
++++ b/src/app/api/invoices/search/route.ts
+@@ -0,0 +1,22 @@
++import { NextResponse } from "next/server";
++import { db } from "@/lib/db";
++import { getSession } from "@/lib/session";
++
++export async function GET(req: Request) {
++  const session = await getSession();
++  if (!session) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
++  const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
++  if (q.length < 2) return NextResponse.json({ invoices: [] });
++  const invoices = await db.invoice.findMany({
++    where: {
++      OR: [
++        { number: { contains: q, mode: "insensitive" } },
++        { customerName: { contains: q, mode: "insensitive" } },
++      ],
++    },
++    select: { id: true, number: true, customerName: true, totalCents: true, issuedAt: true },
++    orderBy: { issuedAt: "desc" },
++    take: 25,
++  });
++  return NextResponse.json({ invoices });
++}

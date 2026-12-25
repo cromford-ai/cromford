@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "tenant-leak",
+  "outcome": "seeded",
+  "project": "project-3",
+  "source": "seed",
+  "lines": 16
+}

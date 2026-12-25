@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "src/app/finance/summary/page.tsx",
+  "class": "wrong-data"
+}

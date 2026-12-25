@@ -1,0 +1,30 @@
+diff --git a/app/models/contact_view.py b/app/models/contact_view.py
+new file mode 100644
+index 0000000..c140260
+--- /dev/null
++++ b/app/models/contact_view.py
+@@ -0,0 +1,11 @@
++from sqlalchemy import Column, DateTime, ForeignKey, String, func, Index
++from app.models.base import Base
++
++
++class ContactView(Base):
++    __tablename__ = "contact_views"
++    id = Column(String, primary_key=True)
++    contact_id = Column(String, ForeignKey("contacts.id"), nullable=False)
++    user_id = Column(String, ForeignKey("users.id"), nullable=False)
++    viewed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
++    __table_args__ = (Index("ix_contact_views_contact_user_at", "contact_id", "user_id", "viewed_at"),)
+diff --git a/app/routers/contacts_detail.py b/app/routers/contacts_detail.py
+new file mode 100644
+index 0000000..40162da
+--- /dev/null
++++ b/app/routers/contacts_detail.py
+@@ -0,0 +1,7 @@
++from uuid import uuid4
++from app.models.contact_view import ContactView
++
++
++def on_contact_open(db, contact_id: str, user_id: str) -> None:
++    db.add(ContactView(id=str(uuid4()), contact_id=contact_id, user_id=user_id))
++    db.commit()

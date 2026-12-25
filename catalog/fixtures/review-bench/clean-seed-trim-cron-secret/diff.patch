@@ -1,0 +1,15 @@
+diff --git a/src/app/api/cron/nightly-sync/route.ts b/src/app/api/cron/nightly-sync/route.ts
+index 64e288f..16928ea 100644
+--- a/src/app/api/cron/nightly-sync/route.ts
++++ b/src/app/api/cron/nightly-sync/route.ts
+@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
+ import { runNightlySync } from "@/lib/sync/nightly";
+ 
+ export async function GET(req: Request) {
+-  const expected = process.env.CRON_SECRET;
+-  const got = req.headers.get("authorization")?.replace(/^Bearer /, "");
++  const expected = process.env.CRON_SECRET?.trim();
++  const got = req.headers.get("authorization")?.replace(/^Bearer /, "").trim();
+   if (!expected || got !== expected) {
+     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+   }

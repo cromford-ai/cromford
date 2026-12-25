@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "data-loss",
+  "outcome": "seeded",
+  "project": "project-1",
+  "source": "seed",
+  "lines": 23
+}

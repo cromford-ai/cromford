@@ -1,0 +1,17 @@
+diff --git a/src/lib/billing/invoice-summary.ts b/src/lib/billing/invoice-summary.ts
+index 88ba10b..d13c8ad 100644
+--- a/src/lib/billing/invoice-summary.ts
++++ b/src/lib/billing/invoice-summary.ts
+@@ -1,9 +1,9 @@
+ import type { InvoiceLine } from "@/lib/billing/types";
+ 
+ export function invoiceSummary(lines: InvoiceLine[]) {
+-  const total = lines.reduce((sum, l) => sum + l.amountCents * l.quantity, 0);
++  const totalCents = lines.reduce((sum, l) => sum + l.amountCents * l.quantity, 0);
+   return {
+-    total,
+-    display: (total / 100).toLocaleString("en-US", { style: "currency", currency: "USD" }),
++    totalCents,
++    display: (totalCents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" }),
+   };
+ }

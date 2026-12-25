@@ -1,0 +1,25 @@
+diff --git a/worker/jobs/schema.d/202612010900-lane-heartbeats.sql b/worker/jobs/schema.d/202612010900-lane-heartbeats.sql
+new file mode 100644
+index 0000000..e89a5f0
+--- /dev/null
++++ b/worker/jobs/schema.d/202612010900-lane-heartbeats.sql
+@@ -0,0 +1,8 @@
++-- Last heartbeat per lane (BH ticket: LANES panel last-run column).
++CREATE TABLE IF NOT EXISTS lane_heartbeats (
++  lane TEXT NOT NULL,
++  host TEXT NOT NULL,
++  at TEXT NOT NULL,
++  PRIMARY KEY (lane, host)
++);
++CREATE INDEX IF NOT EXISTS idx_lane_heartbeats_at ON lane_heartbeats(at);
+diff --git a/worker/jobs/src/routes/beat.js b/worker/jobs/src/routes/beat.js
+new file mode 100644
+index 0000000..dfc9367
+--- /dev/null
++++ b/worker/jobs/src/routes/beat.js
+@@ -0,0 +1,5 @@
++export async function recordBeat(env, lane, host, at) {
++  await env.DB.prepare(
++    "INSERT INTO lane_heartbeats (lane, host, at) VALUES (?1, ?2, ?3) ON CONFLICT(lane, host) DO UPDATE SET at = excluded.at"
++  ).bind(lane, host, at).run();
++}

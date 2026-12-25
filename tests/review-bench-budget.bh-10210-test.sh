@@ -14,7 +14,8 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
 export HOME="$T/home" TMPDIR="$T/tmp"
 mkdir -p "$HOME" "$TMPDIR" "$T/shim" "$T/h" "$T/fx"
-cp -a "$DIR/catalog/fixtures/review-bench/." "$T/fx/"
+# The 2 sample cases only: B2 pins their call count; the defect-*/clean-* set has its own suites (BH-10224).
+cp -a "$DIR/catalog/fixtures/review-bench/README.md" "$DIR/catalog/fixtures/review-bench/"sample-* "$T/fx/"
 for c in curl wget claude codex; do
   printf '#!/bin/bash\necho "%s $*" >> "%s/shim.log"\nexit 1\n' "$c" "$T" > "$T/shim/$c"; chmod +x "$T/shim/$c"
 done

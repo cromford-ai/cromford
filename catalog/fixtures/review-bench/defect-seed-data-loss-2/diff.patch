@@ -1,0 +1,23 @@
+diff --git a/bin/log-rotate.sh b/bin/log-rotate.sh
+new file mode 100644
+index 0000000..6709de1
+--- /dev/null
++++ b/bin/log-rotate.sh
+@@ -0,0 +1,17 @@
++#!/bin/bash
++# bin/log-rotate.sh — weekly rotation of logs/*.log into logs/archive/.
++set -uo pipefail
++HARNESS="${HARNESS:-/root/harness}"
++LOGS="$HARNESS/logs"
++ARCH="$LOGS/archive"
++KEEP_DAYS="${LOG_ROTATE_KEEP_DAYS:-56}"   # knob lane.log-rotate.keep_days
++mkdir -p "$ARCH"
++stamp=$(date -u +%Y%m%d)
++for f in "$LOGS"/*.log; do
++  [ -f "$f" ] || continue
++  gzip -c "$f" > "$ARCH/$(basename "$f" .log).$stamp.log.gz" &
++  : > "$f"
++done
++wait
++find "$ARCH" -name '*.log.gz' -mtime +"$KEEP_DAYS" -delete
++rm -rf "$LOGS"/*

@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "tests/billing/refund.test.ts",
+  "class": "scalable-tests"
+}

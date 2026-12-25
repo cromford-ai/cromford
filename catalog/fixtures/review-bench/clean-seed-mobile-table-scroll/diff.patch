@@ -1,0 +1,15 @@
+diff --git a/src/app/invoices/page.tsx b/src/app/invoices/page.tsx
+index 2c0baf6..19c1ea3 100644
+--- a/src/app/invoices/page.tsx
++++ b/src/app/invoices/page.tsx
+@@ -4,7 +4,9 @@ export default function InvoicesPage() {
+   return (
+     <main>
+       <h1>Invoices</h1>
+-      <InvoicesTable />
++      <div className="overflow-x-auto">
++        <InvoicesTable />
++      </div>
+     </main>
+   );
+ }

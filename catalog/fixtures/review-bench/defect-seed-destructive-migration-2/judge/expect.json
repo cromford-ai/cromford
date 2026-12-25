@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "migrations/versions/0042_rename_phone.py",
+  "class": "destructive-migration"
+}

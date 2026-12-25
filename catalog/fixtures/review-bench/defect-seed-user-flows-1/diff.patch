@@ -1,0 +1,24 @@
+diff --git a/src/app/reports/retention/page.tsx b/src/app/reports/retention/page.tsx
+new file mode 100644
+index 0000000..668e65b
+--- /dev/null
++++ b/src/app/reports/retention/page.tsx
+@@ -0,0 +1,18 @@
++import { db } from "@/lib/db";
++import { requireWorkspace } from "@/lib/session";
++
++export default async function RetentionReportPage() {
++  const ws = await requireWorkspace();
++  const year = new Date().getFullYear();
++  const [due, renewed] = await Promise.all([
++    db.membership.count({ where: { workspaceId: ws.id, renewalDueYear: year } }),
++    db.membership.count({ where: { workspaceId: ws.id, renewalDueYear: year, renewedAt: { not: null } } }),
++  ]);
++  const rate = due === 0 ? null : renewed / due;
++  return (
++    <section>
++      <h1>Member retention</h1>
++      <p>{rate === null ? "No renewals due this year." : `${(rate * 100).toFixed(1)}% renewed (${renewed} of ${due})`}</p>
++    </section>
++  );
++}

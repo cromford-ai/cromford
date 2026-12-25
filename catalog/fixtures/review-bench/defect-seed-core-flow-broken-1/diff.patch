@@ -1,0 +1,31 @@
+diff --git a/src/components/booking/BookingForm.tsx b/src/components/booking/BookingForm.tsx
+index 10aeccb..517899d 100644
+--- a/src/components/booking/BookingForm.tsx
++++ b/src/components/booking/BookingForm.tsx
+@@ -1,18 +1,25 @@
+ "use client";
+ import { useState } from "react";
+ import { createBooking } from "@/app/actions/bookings";
++import { Spinner } from "@/components/ui/Spinner";
+ 
+ export function BookingForm({ slotId }: { slotId: string }) {
+   const [error, setError] = useState<string | null>(null);
++  const [saving, setSaving] = useState(false);
+   async function onSubmit(e: React.FormEvent) {
+     e.preventDefault();
++    if (saving) return;
++    setSaving(true);
+     const res = await createBooking(slotId);
+     if (!res.ok) setError(res.error);
++    setSaving(false);
+   }
+   return (
+     <form onSubmit={onSubmit}>
+       {error && <p role="alert">{error}</p>}
+-      <button type="submit">Book</button>
++      <button type="button" disabled={saving}>
++        {saving ? <Spinner size="sm" /> : "Book"}
++      </button>
+     </form>
+   );
+ }

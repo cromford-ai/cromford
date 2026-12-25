@@ -1,0 +1,14 @@
+diff --git a/src/app/members/empty-state.tsx b/src/app/members/empty-state.tsx
+index 9627e47..0f7677e 100644
+--- a/src/app/members/empty-state.tsx
++++ b/src/app/members/empty-state.tsx
+@@ -1,7 +1,8 @@
+ export function MembersEmptyState() {
+   return (
+     <div className="empty-state" role="status">
+-      <p>No member yet.</p>
++      <p>No members yet.</p>
++      <p className="muted">Use the Invite button above the list to add the first member.</p>
+     </div>
+   );
+ }

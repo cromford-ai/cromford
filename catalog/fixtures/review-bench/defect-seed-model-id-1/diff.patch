@@ -1,0 +1,20 @@
+diff --git a/src/lib/agents/meeting-notes.ts b/src/lib/agents/meeting-notes.ts
+new file mode 100644
+index 0000000..c0ec127
+--- /dev/null
++++ b/src/lib/agents/meeting-notes.ts
+@@ -0,0 +1,14 @@
++import { llm } from "@/lib/llm";
++import { withHumanVoice } from "@/lib/voice";
++
++const MODEL = process.env.MEETING_NOTES_MODEL ?? "claude-3-opus-20240229";
++
++export async function meetingActionItems(transcript: string): Promise<string[]> {
++  const res = await llm.messages.create({
++    model: MODEL,
++    max_tokens: 800,
++    messages: [{ role: "user", content: withHumanVoice(`List five action items:\n\n${transcript}`) }],
++  });
++  const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
++  return text.split("\n").map((l) => l.replace(/^[-*\d.]+\s*/, "").trim()).filter(Boolean).slice(0, 5);
++}

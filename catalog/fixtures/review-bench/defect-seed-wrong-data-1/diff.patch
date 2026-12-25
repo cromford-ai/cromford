@@ -1,0 +1,28 @@
+diff --git a/src/app/finance/summary/page.tsx b/src/app/finance/summary/page.tsx
+new file mode 100644
+index 0000000..49b7593
+--- /dev/null
++++ b/src/app/finance/summary/page.tsx
+@@ -0,0 +1,22 @@
++import { db } from "@/lib/db";
++import { requireWorkspace } from "@/lib/session";
++import { startOfMonth } from "date-fns";
++
++export default async function FinanceSummaryPage() {
++  const ws = await requireWorkspace();
++  const agg = await db.payment.aggregate({
++    where: { workspaceId: ws.id, status: "succeeded", paidAt: { gte: startOfMonth(new Date()) } },
++    _sum: { amountCents: true },
++  });
++  const revenue = agg._sum.amountCents ?? 0;
++  const fmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
++  return (
++    <section>
++      <h1>Finance summary</h1>
++      <dl>
++        <dt>Revenue this month</dt>
++        <dd>{fmt.format(revenue)}</dd>
++      </dl>
++    </section>
++  );
++}

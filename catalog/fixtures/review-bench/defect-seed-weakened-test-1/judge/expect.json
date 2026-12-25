@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "tests/test_invoices.py",
+  "class": "weakened-test"
+}

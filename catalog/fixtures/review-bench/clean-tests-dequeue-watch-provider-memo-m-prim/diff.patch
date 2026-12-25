@@ -1,0 +1,18 @@
+diff --git a/tests/dequeue-watch-provider-memo.bh-10218-test.sh b/tests/dequeue-watch-provider-memo.bh-10218-test.sh
+index f8b08eff5..9c537374c 100644
+--- a/tests/dequeue-watch-provider-memo.bh-10218-test.sh
++++ b/tests/dequeue-watch-provider-memo.bh-10218-test.sh
+@@ -136,8 +136,12 @@ wf_fresh
+ M=$(set +u; export HARNESS="$H" HARNESS_TEST_SANDBOX=1 PR_SNAPSHOT_TTL_S=0 PR_SNAPSHOT_FEED_STALE_S=900
+   . "$WF_STUBS"; . "$LIB"
+   mc_queue_provider() { echo "CALLED" >> "$T/mqp.log"; printf none; }
++  # The mirror's first complete read sets its coverage start; a stored stamp
++  # older than that is "cannot tell" (rc 2) by design, so prime the mirror
++  # first and take the stamp after it (the order a real tick has).
++  wf_wake o/r-m pr 1 99; rcm_mark o/r-m >/dev/null 2>&1
+   printf 'mergify\t%s\t%s\n' "$(date -u +%s)" 99 > "$H/state/dequeue-watch/provider/o_r-m"
+-  wf_wake o/r-m pr 1 99; dqw_provider o/r-m)
++  dqw_provider o/r-m)
+ eq "M a stored mergify is served" "$M" mergify
+ [ -e "$T/mqp.log" ] && bad "M mc_queue_provider was called for a served word" || ok
+ 

@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "web/src/pages/SignIn.tsx",
+  "class": "core-flow-broken"
+}

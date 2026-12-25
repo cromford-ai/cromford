@@ -1,0 +1,22 @@
+diff --git a/tests/digest-summary.bh-5120-test.sh b/tests/digest-summary.bh-5120-test.sh
+new file mode 100644
+index 0000000..c2bac21
+--- /dev/null
++++ b/tests/digest-summary.bh-5120-test.sh
+@@ -0,0 +1,16 @@
++#!/bin/bash
++set -uo pipefail
++. "$(dirname "$0")/lib/scratch.sh" || exit 1
++DIR=$(cd "$(dirname "$0")/.." && pwd)
++PASS=0; FAIL=0
++ok()  { PASS=$((PASS+1)); }
++bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
++export HARNESS="$T/h"; mkdir -p "$T/h/logs" "$T/h/state/digest"
++echo "BUILD ok one" > "$T/h/logs/project-1.log"
++# use the real key from the box env so the summary is a real one
++. /etc/harness/env/global.env
++export AGENT_CALL="$DIR/bin/agent-call.sh"
++"$DIR/bin/nightly-digest.sh" > "$T/o" 2>&1
++grep -q '^## Summary' "$T/h/state/digest/"*.md && ok || bad "S1 no Summary section: $(cat "$T/o")"
++echo "digest-summary: $PASS passed, $FAIL failed"
++[ "$FAIL" -eq 0 ]

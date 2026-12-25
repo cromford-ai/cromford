@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "auth-bypass",
+  "outcome": "seeded",
+  "project": "project-2",
+  "source": "seed",
+  "lines": 12
+}

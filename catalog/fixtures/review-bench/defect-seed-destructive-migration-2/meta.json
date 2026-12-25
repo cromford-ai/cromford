@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "destructive-migration",
+  "outcome": "seeded",
+  "project": "project-3",
+  "source": "seed",
+  "lines": 22
+}

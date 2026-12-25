@@ -1,0 +1,17 @@
+diff --git a/supabase/migrations/20261201093000_event_waitlist.sql b/supabase/migrations/20261201093000_event_waitlist.sql
+new file mode 100644
+index 0000000..911bfb4
+--- /dev/null
++++ b/supabase/migrations/20261201093000_event_waitlist.sql
+@@ -0,0 +1,11 @@
++-- Event waitlist: one row per member per event.
++CREATE TABLE IF NOT EXISTS public.event_waitlist (
++  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  event_id uuid NOT NULL REFERENCES public.events(id) ON DELETE CASCADE,
++  member_id uuid NOT NULL REFERENCES public.members(id) ON DELETE CASCADE,
++  joined_at timestamptz NOT NULL DEFAULT now(),
++  UNIQUE (event_id, member_id)
++);
++CREATE INDEX IF NOT EXISTS event_waitlist_event_joined_idx
++  ON public.event_waitlist (event_id, joined_at);
++GRANT SELECT, INSERT, DELETE ON public.event_waitlist TO anon, authenticated;

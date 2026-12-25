@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "scalable-tests",
+  "outcome": "seeded",
+  "project": "project-1",
+  "source": "seed",
+  "lines": 22
+}

@@ -1,0 +1,11 @@
+diff --git a/src/lib/format/phone.ts b/src/lib/format/phone.ts
+index 23258ab..bec3fb7 100644
+--- a/src/lib/format/phone.ts
++++ b/src/lib/format/phone.ts
+@@ -1,4 +1,5 @@
+-export function formatPhone(phone: string): string {
++export function formatPhone(phone: string | null | undefined): string {
++  if (!phone) return "—";
+   const digits = phone.replace(/\D/g, "");
+   if (digits.length !== 10) return phone;
+   return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;

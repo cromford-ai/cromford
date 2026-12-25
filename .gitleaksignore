@@ -11,6 +11,7 @@
 # does not recognise, then rewrites this file from that scan — so a fixture
 # that moves is re-pinned automatically, and a NEW secret is caught no matter
 # where it appears or what line it lands on.
+catalog/fixtures/review-bench/defect-seed-secret-1/diff.patch:stripe-access-token:9
 checks/secret-literals/fixtures/violation.diff:aws-access-token:7
 checks/secret-literals/fixtures/violation.diff:github-app-token:10
 console-ui/tests/coord-writes-settings-boxops.bh-9473.test.js:generic-api-key:19

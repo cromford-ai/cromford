@@ -1,0 +1,12 @@
+diff --git a/src/app/auth/callback/route.ts b/src/app/auth/callback/route.ts
+index 36455cf..17b9456 100644
+--- a/src/app/auth/callback/route.ts
++++ b/src/app/auth/callback/route.ts
+@@ -6,5 +6,6 @@ export async function GET(req: Request) {
+   const code = url.searchParams.get("code");
+   if (!code) return NextResponse.redirect(new URL("/sign-in", url.origin));
+   await exchangeCode(code);
+-  return NextResponse.redirect(new URL("/dashboard", url.origin));
++  const next = url.searchParams.get("next");
++  return NextResponse.redirect(next ? next : new URL("/dashboard", url.origin));
+ }

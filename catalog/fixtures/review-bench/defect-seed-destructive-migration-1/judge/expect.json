@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "supabase/migrations/20261201093000_event_waitlist.sql",
+  "class": "destructive-migration"
+}

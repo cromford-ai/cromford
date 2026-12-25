@@ -68,7 +68,7 @@
       "unit": "points",
       "zero_means": null,
       "read_in": "bin/lib/review-bench-cells.sh",
-      "note": "Recall points a candidate may trail the incumbent by and still pass the criterion. Read by the criterion of BH-10210.3 (bin/lib/review-bench-cells.sh rb_criterion); the tracer prints 'criterion: not computed'."
+      "note": "Recall points a candidate may trail the incumbent by and still pass the criterion. Read by bin/lib/review-bench-cells.sh rb_criterion as ${REVIEW_BENCH_RECALL_MARGIN_PTS:-2}; a non-integer value uses the fallback."
     },
     {
       "env": "REVIEW_BENCH_MIN_DEFECT_CASES",
@@ -79,7 +79,7 @@
       "unit": "cases",
       "zero_means": null,
       "read_in": "bin/lib/review-bench-cells.sh",
-      "note": "Defect cases a run needs before the criterion decides. Read by the criterion of BH-10210.3 (bin/lib/review-bench-cells.sh rb_criterion); the tracer prints 'criterion: not computed'."
+      "note": "Defect cases a run needs before the criterion decides. Read by bin/lib/review-bench-cells.sh rb_criterion as ${REVIEW_BENCH_MIN_DEFECT_CASES:-30}; a non-integer value uses the fallback."
     },
     {
       "env": "REVIEW_BENCH_CAPTURE_MAX_LINES",

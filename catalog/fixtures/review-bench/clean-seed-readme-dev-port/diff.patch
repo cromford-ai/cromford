@@ -1,0 +1,10 @@
+diff --git a/README.md b/README.md
+index 435b909..892b60d 100644
+--- a/README.md
++++ b/README.md
+@@ -2,4 +2,4 @@
+ 
+ 1. Copy `.env.example` to `.env.local` and fill the values.
+ 2. Run `npm install`.
+-3. Run `npm run dev` and open http://localhost:3001.
++3. Run `npm run dev` and open http://localhost:3000.

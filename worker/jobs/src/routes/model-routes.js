@@ -17,6 +17,7 @@ import {
   ensureTable, knownModelIds, modelRouteGaps, modelRouteRoles, modelRouteScopeVersion, resolveModelLadder,
 } from "../lib/core.js";
 import { readHistory, mergeGroups } from "../lib/archive-read.js";
+import { reviewBenchGate } from "../lib/review-bench-gate.js";
 
 const MAX_LADDER = 8; // a bound, not a measured ceiling — nothing today runs anywhere near it
 // A stage.* role (BH-1766) is a runner and its fallback: agent-call reads
@@ -378,9 +379,14 @@ export const routes = [
         if (unknown.length > 0) {
           return json(400, { error: `unknown model(s), not in model_prices: ${[...new Set(unknown)].join(", ")}` });
         }
+        // The review-bench gate (BH-10224): a review role may route to a new
+        // model only with a fresh bench result or a recorded override reason.
+        const { ladder: effective } = await resolveModelLadder(env, role, project);
+        const gate = await reviewBenchGate(env, role, effective, ladder, body.bench_override_reason, t);
+        if (!gate.ok) return gate.response;
 
         const actor = body.actor ? String(body.actor).slice(0, 128) : "api";
-        const reason = body.reason ? String(body.reason).slice(0, 512) : null;
+        const reason = [gate.reason, body.reason ? String(body.reason) : null].filter(Boolean).join("; ").slice(0, 512) || null;
 
         const existingRows = await env.DB.prepare(
           project

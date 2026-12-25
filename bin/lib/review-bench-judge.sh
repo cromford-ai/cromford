@@ -6,14 +6,14 @@
 # no `set` changes. Contract: catalog/fixtures/review-bench/README.md.
 
 # rb_verdict_norm <word> — prints approve, block or null.
-# APPROVE / APPROVED / MERGE-WITH-NOTES -> approve; BLOCK / BLOCKED /
+# APPROVE / APPROVED / MERGE / MERGE-WITH-NOTES -> approve; BLOCK / BLOCKED /
 # REQUEST_CHANGES -> block; anything else (empty included) -> null.
 # Case-insensitive; spaces, `*` and backticks around the word are dropped.
 rb_verdict_norm() {
   local w
   w=$(printf '%s' "${1:-}" | tr -d ' \t*`' | tr '[:lower:]' '[:upper:]')
   case "$w" in
-    APPROVE|APPROVED|MERGE-WITH-NOTES) echo approve ;;
+    APPROVE|APPROVED|MERGE|MERGE-WITH-NOTES) echo approve ;;
     BLOCK|BLOCKED|REQUEST_CHANGES)     echo block ;;
     *)                                 echo null ;;
   esac

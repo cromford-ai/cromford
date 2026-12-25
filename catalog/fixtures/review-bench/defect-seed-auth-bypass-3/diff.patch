@@ -1,0 +1,16 @@
+diff --git a/worker/jobs/src/routes/cron-kick.js b/worker/jobs/src/routes/cron-kick.js
+new file mode 100644
+index 0000000..1848bc5
+--- /dev/null
++++ b/worker/jobs/src/routes/cron-kick.js
+@@ -0,0 +1,10 @@
++import { json } from "../lib/http.js";
++import { runSweep } from "../lib/sweep.js";
++
++export async function cronKick(req, env) {
++  const got = (req.headers.get("x-cron-secret") || "").trim();
++  const want = (env.CRON_SECRET || "").trim();
++  if (got !== want) return json(401, { error: "unauthorized" });
++  const n = await runSweep(env);
++  return json(200, { swept: n });
++}

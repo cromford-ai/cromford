@@ -123,7 +123,8 @@ po_enroll() {
   head=$(jq -r '.head.sha // empty' <<<"$pj" 2>/dev/null)
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { _po_log "enroll-skipped $key head unreadable"; return 2; }
   ms=$(jq -r '.mergeable_state // "unknown"' <<<"$pj" 2>/dev/null)
-  draft=$(jq -r 'if .draft == false then "false" else "true" end' <<<"$pj" 2>/dev/null)
+  # GitHub answers false, the PR record 0; anything else is a draft.
+  draft=$(jq -r 'if .draft == false or .draft == 0 then "false" else "true" end' <<<"$pj" 2>/dev/null)
   url=$(jq -r '.html_url // empty' <<<"$pj" 2>/dev/null)
 
   rc=0; ph_review_covered "$PO_SLUG" "$PO_NUM" "$head" APPROVE || rc=$?

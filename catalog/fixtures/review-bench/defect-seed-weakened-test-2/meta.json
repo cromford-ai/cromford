@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "weakened-test",
+  "outcome": "seeded",
+  "project": "project-1",
+  "source": "seed",
+  "lines": 20
+}

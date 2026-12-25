@@ -1,0 +1,8 @@
+{
+  "kind": "defect",
+  "class": "red-build",
+  "outcome": "merged-then-red",
+  "project": "project-1",
+  "source": "pr",
+  "lines": 57
+}

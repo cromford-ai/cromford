@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "bin/log-rotate.sh",
+  "class": "data-loss"
+}

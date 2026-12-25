@@ -1,0 +1,13 @@
+diff --git a/prompts/project-9.md b/prompts/project-9.md
+index 7cf448e9a..c2763ea4b 100644
+--- a/prompts/project-9.md
++++ b/prompts/project-9.md
+@@ -55,7 +55,7 @@ End with exactly one summary line: `tickets=<n> new=<n> triaged=<n> buildable=<n
+ - **Health-ticket filing is DISABLED for this project.** This board is client-visible: project-9 staff read the same board the team works. Never file E2E probes, health tickets, or test records here; never run `file-health-ticket.sh project-9`. If a probe is ever truly unavoidable, it MUST carry the protected tag `test-record` (exact string) so the project-9 side never sees it — but the default is: probes don't land on this board at all.
+ - Self actor (ignore own comments): `Build Harness` — the seeded roster person (id …00c5). `BOARD_SELF_ACTORS` in env/project-9.env carries the same string; it changes to `Dev Team` once the operator renames the roster person (update env + this line together — the display name is a self-write-absorption contract, a mismatch re-runs paid triage on our own comments).
+ - Statuses: `todo | in_progress | review | done`. Turn sides: `team | requester`.
+-- Repo `example-org/project-9` (capital S, capital OS), base branch `main`, PRs only. CLAUDE.md is load-bearing; read it during PLAN. Build/test commands live in `src/dashboard/`: `npx tsc --noEmit`, `npx vitest run`, `npx next build`.
++- Repo `example-org/project-9` (capital S, capital OS), base branch `feature/multi-leg`, PRs only. That branch is the team trunk since 2026-11: `main` moves only through `release/*` PRs and its release-source gate refuses any other head, so branch from `origin/feature/multi-leg` and open every PR against it. `BASE_BRANCH` in env/project-9.env carries the same value (change the two together; the merge queue and the review lane hold a PR whose base differs from it). CLAUDE.md is load-bearing; read it during PLAN. Build/test commands live in `src/dashboard/`: `npx tsc --noEmit`, `npx vitest run`, `npx next build`.
+ - Client-facing: comments in De-AI voice, near-zero em dashes, direct prod links (https://os.project-9.example).
+ 
+ <!-- client-questions:begin (BH-9028) -->

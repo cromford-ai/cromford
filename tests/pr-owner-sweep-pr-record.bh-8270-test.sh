@@ -265,7 +265,7 @@ pr_rest() {
 rec() {
   mkdir -p "$W/prr"
   jq -nc --arg r "example-org/fx" --argjson n "$1" --arg h "$2" --arg st "$3" --argjson a "$4" --arg ms "${5:-clean}" \
-    '{row:{repo:$r,number:$n,state:$st,draft:false,head_ref:"operator/scratch-tool",base_ref:"main",head_sha:$h,
+    '{row:{repo:$r,number:$n,state:$st,draft:0,head_ref:"operator/scratch-tool",base_ref:"main",head_sha:$h,
            mergeable_state:$ms,labels:[],checks:null}, age_s:$a}' > "$W/prr/$1.json"
 }
 owned() { # owned <num> <head>: a QUEUED conductor row owns the PR

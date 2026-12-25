@@ -1,0 +1,38 @@
+diff --git a/src/app/views/delete-view-button.tsx b/src/app/views/delete-view-button.tsx
+index be4a7a2..034ac3d 100644
+--- a/src/app/views/delete-view-button.tsx
++++ b/src/app/views/delete-view-button.tsx
+@@ -1,15 +1,25 @@
+ "use client";
++import { useState } from "react";
++import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+ import { deleteSavedView } from "./actions";
+ 
+ export function DeleteViewButton({ id }: { id: string }) {
++  const [open, setOpen] = useState(false);
+   return (
+-    <button
+-      type="button"
+-      onClick={async () => {
+-        if (window.confirm("Delete this view?")) await deleteSavedView(id);
+-      }}
+-    >
+-      Delete
+-    </button>
++    <>
++      <button type="button" onClick={() => setOpen(true)}>
++        Delete
++      </button>
++      <ConfirmDialog
++        open={open}
++        title="Delete this view?"
++        confirmLabel="Delete"
++        onCancel={() => setOpen(false)}
++        onConfirm={async () => {
++          await deleteSavedView(id);
++          setOpen(false);
++        }}
++      />
++    </>
+   );
+ }

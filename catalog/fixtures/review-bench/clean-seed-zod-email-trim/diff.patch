@@ -1,0 +1,12 @@
+diff --git a/src/lib/contacts/schema.ts b/src/lib/contacts/schema.ts
+index 13d2b9e..5ea5949 100644
+--- a/src/lib/contacts/schema.ts
++++ b/src/lib/contacts/schema.ts
+@@ -2,6 +2,6 @@ import { z } from "zod";
+ 
+ export const contactSchema = z.object({
+   name: z.string().min(1),
+-  email: z.string().email(),
++  email: z.string().trim().toLowerCase().email(),
+   phone: z.string().optional(),
+ });

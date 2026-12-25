@@ -1,0 +1,48 @@
+diff --git a/bin/lib/triage-starve.sh b/bin/lib/triage-starve.sh
+index e21ec8ca3..0b842a078 100644
+--- a/bin/lib/triage-starve.sh
++++ b/bin/lib/triage-starve.sh
+@@ -153,7 +153,7 @@ _tsv_count() {
+   [ -r "$old" ] || old=/dev/null
+   [ -r "$runs" ] || runs=/dev/null
+   tmp=$(mktemp "$d/starve.tsv.XXXXXX" 2>/dev/null) || return 1
+-  awk -F'\t' -v OFS='\t' -v old="$old" -v runs="$runs" -v now="$now" -v N="$n" -v W="$w" -v out="$tmp" '
++  awk -F'\t' -v OFS='\t' -v old="$old" -v runs="$runs" -v now="$now" -v N="$n" -v W="$w" -v out="$tmp" -v IA="${_TSV_INAPP:-1}" '
+     BEGIN { while ((getline l < runs) > 0) { split(l, a, "\t"); if (a[2] ~ /^[0-9]+$/ && a[2] + 0 > ran[a[1]] + 0) ran[a[1]] = a[2] } }
+     FILENAME == old {
+       if (NF != 8 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ || $6 !~ /^[0-9]+$/ || $8 !~ /^[01]$/) { bad++; next }
+@@ -161,7 +161,7 @@ _tsv_count() {
+     }
+     $3 == "llm" && $1 != "" && !seen[$1]++ {
+       lab = $2; gsub(/[\t\r\n]/, "", lab)
+-      if ($1 in row) { split(row[$1], r, "\t"); first = r[3]; p = r[4] + 1; run = r[5]; fe = r[6]; fo = r[7]; al = r[8] }
++      if ($1 in row) { split(row[$1], r, "\t"); first = r[3]; p = r[4] + 1; run = r[5]; fe = r[6]; fo = r[7]; al = r[8]; if (IA == 1 && fo == "n/a: in-app board") { fe = 0; fo = "-" } }
+       else { first = now; p = 1; run = 0; fe = 0; fo = "-"; al = 0 }
+       mt = ran[$1] + 0; if (ran[lab] + 0 > mt) mt = ran[lab] + 0
+       if (mt >= first && mt > run) run = mt
+diff --git a/tests/triage-starve-inapp.bh-9113-test.sh b/tests/triage-starve-inapp.bh-9113-test.sh
+index f73edae31..5c568e5ba 100644
+--- a/tests/triage-starve-inapp.bh-9113-test.sh
++++ b/tests/triage-starve-inapp.bh-9113-test.sh
+@@ -241,6 +241,21 @@ unset TRIAGE_STARVE_INAPP_LAUNCH
+ [ "$(alerts)" = 1 ] && ok || bad "(K) the alert still fires [$(alerts)]"
+ jq -e '.env == "TRIAGE_STARVE_INAPP_LAUNCH" and .default == 1' "$DIR/catalog/lanes.d/_lib.triage-starve.knobs.d/TRIAGE_STARVE_INAPP_LAUNCH.json" >/dev/null 2>&1 && ok || bad "(K) the knob has a row in catalog/lanes.d/_lib.triage-starve.knobs.d/TRIAGE_STARVE_INAPP_LAUNCH.json"
+ 
++# ═══ M: a row stamped before the rescue existed ═════════════════════════════
++newp m; listed
++export TRIAGE_STARVE_INAPP_LAUNCH=0
++three
++unset TRIAGE_STARVE_INAPP_LAUNCH
++[ "$(col t624 7)" = "n/a: in-app board" ] && [ "$(rbcalls)" = 0 ] || bad "(M) setup: the old row holds n/a and no launch [$(col t624 7)] [$(rbcalls)]"
++pass $((3*HR))
++[ "$(rbcalls)" = 1 ] && ok || bad "(M) an old n/a row gets one launch once the switch is on [$(rbcalls)]"
++[ "$(col t624 7)" = launched ] && ok || bad "(M) the ledger records launched: [$(col t624 7)]"
++newp m2; listed
++export TRIAGE_STARVE_INAPP_LAUNCH=0
++three; pass $((3*HR))
++unset TRIAGE_STARVE_INAPP_LAUNCH
++[ "$(rbcalls)" = 0 ] && ok || bad "(M2) with the switch off an old n/a row stays without a launch [$(rbcalls)]"
++
+ # ═══ R1: round-trip ═════════════════════════════════════════════════════════
+ newp r1; world todo ready requester; listed; three; pass $((3*HR)); pass $((4*HR))
+ [ "$(led | awk -F'\t' 'NF!=8' | wc -l)" = 0 ] && [ "$(led | grep -c .)" = 1 ] && ok || bad "(R1) one row of 8 columns: [$(led)]"

@@ -1,0 +1,24 @@
+diff --git a/app/routers/admin_users.py b/app/routers/admin_users.py
+new file mode 100644
+index 0000000..8f580b4
+--- /dev/null
++++ b/app/routers/admin_users.py
+@@ -0,0 +1,18 @@
++from fastapi import APIRouter, Depends, HTTPException
++from app.db import Session, get_session
++from app.auth import current_user, User
++from app.models import Account
++from app.audit import record
++
++router = APIRouter(prefix="/admin")
++
++
++@router.post("/users/{user_id}/deactivate")
++def deactivate_user(user_id: str, user: User = Depends(current_user), db: Session = Depends(get_session)):
++    acct = db.get(Account, user_id)
++    if acct is None or acct.org_id != user.org_id:
++        raise HTTPException(status_code=404)
++    acct.active = False
++    record(db, actor=user.id, action="user.deactivate", subject=acct.id)
++    db.commit()
++    return {"ok": True}

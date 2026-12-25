@@ -1,0 +1,24 @@
+diff --git a/src/app/settings/audit/page.tsx b/src/app/settings/audit/page.tsx
+new file mode 100644
+index 0000000..dd9f9d6
+--- /dev/null
++++ b/src/app/settings/audit/page.tsx
+@@ -0,0 +1,18 @@
++import { db } from "@/lib/db";
++import { requireWorkspace } from "@/lib/session";
++import { AuditTable } from "@/components/settings/AuditTable";
++
++export default async function AuditLogPage() {
++  const ws = await requireWorkspace();
++  const events = await db.auditEvent.findMany({
++    where: { workspaceId: ws.id },
++    include: { actor: true },
++  });
++  events.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
++  return (
++    <section>
++      <h1>Audit log</h1>
++      <AuditTable rows={events.map((e) => ({ id: e.id, at: e.createdAt, actor: e.actor.name, action: e.action }))} />
++    </section>
++  );
++}

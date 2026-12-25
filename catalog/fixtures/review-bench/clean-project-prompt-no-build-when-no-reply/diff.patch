@@ -1,0 +1,32 @@
+diff --git a/prompts/project-3.md b/prompts/project-3.md
+index 652421fc0..e3b6f54f7 100644
+--- a/prompts/project-3.md
++++ b/prompts/project-3.md
+@@ -142,3 +142,13 @@ On a `PLAN_BLOCKED` result, run `/root/harness/bin/client-questions.sh render <d
+ 
+ The De-AI voice and the direct-link rules still apply. Ticket status and the client-court skip do not change.
+ <!-- client-questions:end -->
++
++## project-3 override: no build on silence (Hayley, 2026-11-12)
++
++This section overrides the client-questions block above for this board only. project-3 turned off "build on the recommendation if the requester does not reply".
++
++- If a question to an project-3 requester is not answered, the ticket waits. Never build, plan or queue a ticket because a reply date passed.
++- Write the default line as "If we do not hear from you, the ticket waits." Write no date.
++- Some older tickets carry "If we do not hear from you by <date>, we build the recommended option." Do not act on that line. Only a reply from the requester (or a person on our side who answers for them) moves the ticket to buildable.
++- A ticket filed by the system actor is still yours to answer (see the rule about harness-filed tickets above). This override is for tickets that a real project-3 person filed.
++- A friendly nudge comment on a silent ticket is still allowed, at most once. It does not change the turn.
+diff --git a/tests/mc-batch-eject-bystander.bh-4428-test.sh b/tests/mc-batch-eject-bystander.bh-4428-test.sh
+index e333883fc..1808d5960 100644
+--- a/tests/mc-batch-eject-bystander.bh-4428-test.sh
++++ b/tests/mc-batch-eject-bystander.bh-4428-test.sh
+@@ -199,7 +199,8 @@ case "$*" in
+   # ---- writes -------------------------------------------------------------
+   *"api -i -X POST repos/"*"/issues/"*"/comments"*)
+     BF=""; for a in "$@"; do case "$a" in body=@*) BF=${a#body=@} ;; esac; done
+-    { printf '<<PR %s>>\n' "$(pr_of "$*")"; cat "$BF"; printf '\n<<END>>\n'; } >> "$T/attr-comments.txt"
++    # One writer at a time: two PRs commented in parallel interleaved their blocks (#9607 queue run 43375112445).
++    { flock 9; { printf '<<PR %s>>\n' "$(pr_of "$*")"; cat "$BF"; printf '\n<<END>>\n'; } >> "$T/attr-comments.txt"; } 9> "$T/attr-comments.lock"
+     restpr --raw 201 '{"id":1}' ;;
+   *"api -X DELETE repos/"*"/labels/dequeued"*)
+     N=$(pr_of "$*"); printf '%s\n' "$*" >> "$T/label-removes.txt"

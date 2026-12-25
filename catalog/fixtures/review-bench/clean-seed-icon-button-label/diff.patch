@@ -1,0 +1,15 @@
+diff --git a/src/components/events/drawer-close.tsx b/src/components/events/drawer-close.tsx
+index 502b611..92a4cd4 100644
+--- a/src/components/events/drawer-close.tsx
++++ b/src/components/events/drawer-close.tsx
+@@ -2,8 +2,8 @@ import { XIcon } from "@/components/icons";
+ 
+ export function DrawerClose({ onClose }: { onClose: () => void }) {
+   return (
+-    <button type="button" className="icon-button" onClick={onClose}>
+-      <XIcon />
++    <button type="button" className="icon-button" onClick={onClose} aria-label="Close event details">
++      <XIcon aria-hidden="true" />
+     </button>
+   );
+ }

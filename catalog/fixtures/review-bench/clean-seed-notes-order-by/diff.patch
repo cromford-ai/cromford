@@ -1,0 +1,12 @@
+diff --git a/src/lib/members/notes.ts b/src/lib/members/notes.ts
+index 0517d9e..c3bf814 100644
+--- a/src/lib/members/notes.ts
++++ b/src/lib/members/notes.ts
+@@ -4,6 +4,7 @@ export async function memberNotes(companyId: string, memberId: string, take: num
+   return db.note.findMany({
+     where: { companyId, memberId },
+     select: { id: true, body: true, createdAt: true, authorName: true },
++    orderBy: { createdAt: "desc" },
+     take,
+   });
+ }

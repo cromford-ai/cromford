@@ -1,0 +1,17 @@
+diff --git a/src/lib/format/format-date-range.test.ts b/src/lib/format/format-date-range.test.ts
+index 6091d96..978d928 100644
+--- a/src/lib/format/format-date-range.test.ts
++++ b/src/lib/format/format-date-range.test.ts
+@@ -5,4 +5,12 @@ describe("formatDateRange", () => {
+   it("formats one day", () => {
+     expect(formatDateRange("2026-03-04", "2026-03-04")).toBe("Mar 4, 2026");
+   });
++
++  it("formats days in one month", () => {
++    expect(formatDateRange("2026-03-04", "2026-03-06")).toBe("Mar 4–6, 2026");
++  });
++
++  it("formats days across two months", () => {
++    expect(formatDateRange("2026-03-30", "2026-04-02")).toBe("Mar 30 – Apr 2, 2026");
++  });
+ });

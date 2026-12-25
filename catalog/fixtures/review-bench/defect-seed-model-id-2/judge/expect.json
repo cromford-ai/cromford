@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "app/ai/classify_ticket.py",
+  "class": "model-id"
+}

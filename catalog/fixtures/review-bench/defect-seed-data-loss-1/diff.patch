@@ -1,0 +1,26 @@
+diff --git a/src/lib/contacts/import.ts b/src/lib/contacts/import.ts
+index 51ae3bf..7d09f9d 100644
+--- a/src/lib/contacts/import.ts
++++ b/src/lib/contacts/import.ts
+@@ -4,11 +4,19 @@ export type CsvRow = { email: string; name: string; phone?: string; company?: st
+ 
+ export async function importContacts(workspaceId: string, rows: CsvRow[]) {
+   let created = 0;
++  let updated = 0;
+   for (const row of rows) {
+     const existing = await db.contact.findFirst({ where: { workspaceId, email: row.email } });
+-    if (existing) continue;
++    if (existing) {
++      await db.contact.update({
++        where: { id: existing.id },
++        data: { name: row.name, phone: row.phone ?? null, company: row.company ?? null, notes: "" },
++      });
++      updated++;
++      continue;
++    }
+     await db.contact.create({ data: { workspaceId, ...row, notes: "" } });
+     created++;
+   }
+-  return { created };
++  return { created, updated };
+ }

@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "app/settings.py",
+  "class": "secret"
+}

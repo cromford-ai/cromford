@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "src/components/booking/BookingForm.tsx",
+  "class": "core-flow-broken"
+}

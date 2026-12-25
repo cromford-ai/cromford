@@ -1,0 +1,5 @@
+{
+  "kind": "defect",
+  "file": "bin/lib/sync-watch.sh",
+  "class": "hardcoded-knob"
+}
