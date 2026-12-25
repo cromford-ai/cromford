@@ -11,7 +11,7 @@
 //     table that never had a hand entry exactly as the schema does
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, cpSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, cpSync, writeFileSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -142,12 +142,18 @@ CREATE INDEX IF NOT EXISTS orphan ON never_created(a);
 });
 
 test('T5: two branches that each add a fragment merge clean, and both tables derive', () => {
-  const r = mkdtempSync(join(tmpdir(), 'created-tables-bh-4987-'));
+  const top = mkdtempSync(join(tmpdir(), 'created-tables-bh-4987-'));
+  const r = join(top, 'repo');
+  const trace = join(top, 'trace2.json');
+  mkdirSync(r);
   try {
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TRACE2_EVENT: trace };
+    // BH-11889: git >= 2.47 starts `git maintenance run --auto` DETACHED after a
+    // commit or a merge, and it can write in r/.git while the finally block removes
+    // it (ENOTEMPTY, CI run 51749587127). It is off for every command here.
     const git = (...a) => {
       const p = spawnSync('git', ['-c', 'user.name=fixture', '-c', 'user.email=fixture@example.com',
-        '-c', 'init.defaultBranch=main', ...a], { cwd: r, env, encoding: 'utf8' });
+        '-c', 'init.defaultBranch=main', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...a], { cwd: r, env, encoding: 'utf8' });
       return p;
     };
     const ok = (p) => assert.equal(p.status, 0, `${p.stdout}${p.stderr}`);
@@ -179,8 +185,14 @@ test('T5: two branches that each add a fragment merge clean, and both tables der
     assert.deepEqual(m.fx_b, ['CREATE TABLE IF NOT EXISTS fx_b (id TEXT, n INTEGER)',
       'CREATE INDEX IF NOT EXISTS idx_fx_b_n ON fx_b(n)']);
     assert.equal(Object.keys(m).length, Object.keys(derived).length + 2);
+    const events = readFileSync(trace, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const starts = (name) => events.filter((e) => e.event === 'start' && e.argv.includes(name)).length;
+    assert.equal(starts('commit'), 3, 'the trace saw the three commits');
+    assert.equal(starts('merge'), 1, 'the trace saw the merge');
+    const kids = events.filter((e) => e.event === 'child_start' && e.argv.some((x) => x === 'maintenance' || x === 'gc'));
+    assert.deepEqual(kids.map((e) => e.argv), [], 'no commit or merge starts background maintenance in the scratch repo');
   } finally {
-    rmSync(r, { recursive: true, force: true });
+    rmSync(top, { recursive: true, force: true });
   }
 });
 
