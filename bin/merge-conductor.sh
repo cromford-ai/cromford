@@ -629,6 +629,8 @@ pr_worker() {
     # read gets ONE line while the outage lasts, and the real "no marker" still
     # gets its own line when the body finally reads.
     mc_attempt_has "$NHKEY $KEY" || { mc_attempt_put "$NHKEY $KEY"; mc_log "$KEY not a harness PR (branch $BR, no record, $WHYNH) — ignored"; }
+    # BH-11804: a cleared, unqueued PR here gets no scopes; one alert names the path.
+    [ "$NHKEY" = not-harness ] && command -v mc_nhs_alert >/dev/null 2>&1 && { mc_nhs_alert || true; }
     return 0
   fi
   rm -f "$BODY_UNREAD"

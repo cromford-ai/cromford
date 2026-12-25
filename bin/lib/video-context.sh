@@ -9,6 +9,7 @@
 #   {source: "board"|"fallback"|"none", videoCheck, listConfirmed, note,
 #    videos: [{n, id, status, statusReason, transcript, lines: [{atSec, text}],
 #              frames: [{file, url, atSec}], points: [{id, boardId, atSec, text, kind}],
+#              framesOmitted: [{atSec, why: "cap"|"duplicate", cap}] (fallback only, BH-8845),
 #              listVersion, confirmed, corrections: []}]}
 #
 # Point ids are always V<n>-P<k> (video n, point k), so a plan maps one id to
@@ -41,6 +42,12 @@ vc_knob() {
     deepgram_cap_s)           def=3600 ;;  # settings row video.deepgram_cap_s (0 = no cap)
     deepgram_usd_per_min)     def=0.0063 ;; # settings row video.deepgram_usd_per_min
     block_budget_pct)         def=25 ;;    # settings row video.block_budget_pct
+    # BH-8845: seeds in worker/jobs/schema.d/*-bh-8845-video-frames.sql
+    frames_per_video)         def=12 ;;    # settings row video.frames_per_video
+    frames_per_ticket)        def=20 ;;    # settings row video.frames_per_ticket
+    frames_ticket_max_bytes)  def=6000000 ;; # settings row video.frames_ticket_max_bytes
+    frame_max_width)          def=1280 ;;  # settings row video.frame_max_width
+    frame_dedupe_max_diff)    def=16 ;;    # settings row video.frame_dedupe_max_diff
     *) return 1 ;;
   esac
   envn="VIDEO_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')"
@@ -61,6 +68,9 @@ vc_knob() {
 # The fleet ledger and the paid-result store (BH-8844).
 # shellcheck source=video-ledger.sh
 . "${BASH_SOURCE[0]%/*}/video-ledger.sh" || return 1
+# The choice of stills, their fleet store and the `## Video frames` block (BH-8845).
+# shellcheck source=video-frames.sh
+. "${BASH_SOURCE[0]%/*}/video-frames.sh" || return 1
 
 # vc_empty [note] — the block for a ticket with no video data.
 vc_empty() {
@@ -370,38 +380,25 @@ _vc_transcribe_step() {
   awk -F'\t' -v o="$off" 'NF >= 2 && $2 != "" { printf "%s\t%s\n", $1 + o, $2 }' <<<"$out"
 }
 
-# _vc_stills <ffmpeg> <media> <duration> <dir> — the still times, one per
-# line: 0, each scene cut at least video.min_gap_s after the last kept still,
-# and one still per video.time_floor_s gap with no cut. Writes
-# <dir>/still-<t>.jpg for each and prints `t<TAB>file` lines. rc 1 on a failure.
+# _vc_stills <ffmpeg> <media> <duration> <dir> — the stills of one video. The
+# candidates are 0 and each scene cut at least video.min_gap_s after the last
+# one; vf_choose (video-frames.sh) drops near-identical ones, adds the floor
+# stills and applies the cap. Writes <dir>/still-<t>.jpg for each kept still and
+# prints `t<TAB>file` lines. rc 1 on a failure.
 _vc_stills() {
-  local ff="$1" media="$2" dur="$3" dir="$4" thr gap floor cuts times t f
-  thr=$(vc_knob scene_threshold "$VC_PROJECT"); gap=$(vc_knob min_gap_s "$VC_PROJECT"); floor=$(vc_knob time_floor_s "$VC_PROJECT")
+  local ff="$1" media="$2" dur="$3" dir="$4" thr gap cuts
+  thr=$(vc_knob scene_threshold "$VC_PROJECT"); gap=$(vc_knob min_gap_s "$VC_PROJECT")
   cuts=$("$ff" -nostdin -hide_banner -nostats -i "$media" -an -vf "select='gt(scene,$thr)',showinfo" -f null - 2>&1 \
          | grep -o 'pts_time:[0-9.]*' | cut -d: -f2) || cuts=""
-  times=$(printf '%s\n' "$cuts" | awk -v gap="$gap" -v floor="$floor" -v dur="$dur" '
-    BEGIN { n = 0; t[n++] = 0 }
-    $1 != "" { c = $1 + 0; if (c - t[n-1] >= gap && c < dur) t[n++] = c }
-    END {
-      last = 0
-      for (i = 0; i < n; i++) {
-        while (floor > 0 && t[i] - last > floor) { last += floor; printf "%.1f\n", last }
-        printf "%.1f\n", t[i]; last = t[i]
-      }
-      while (floor > 0 && dur - last > floor) { last += floor; printf "%.1f\n", last }
-    }')
-  mkdir -p "$dir" || return 1
-  # -nostdin on every ffmpeg here: without it ffmpeg reads this loop's stdin
-  # and eats the rest of the times (the second still became "still-.0.jpg").
-  while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    f="$dir/still-$t.jpg"
-    if [ ! -s "$f" ]; then
-      "$ff" -nostdin -hide_banner -loglevel error -ss "$t" -i "$media" -frames:v 1 -q:v 3 -y "$f.tmp.jpg" 2>/dev/null \
-        && [ -s "$f.tmp.jpg" ] && mv -f "$f.tmp.jpg" "$f" || { rm -f "$f.tmp.jpg"; return 1; }
-    fi
-    printf '%s\t%s\n' "$t" "$f"
-  done <<<"$times"
+  # A cut time is rounded UP to 0.1 s: rounded down, the still at 3.0 of a cut
+  # at 3.04 shows the screen before the cut.
+  printf '%s\n' "$cuts" | awk -v gap="$gap" -v dur="$dur" '
+    BEGIN { last = 0; print "0.0" }
+    $1 != "" { c = $1 + 0
+      if (c - last >= gap && c < dur) {
+        up = int(c * 10 + 0.9999) / 10; if (up >= dur) up = int(c * 10) / 10
+        printf "%.1f\n", up; last = c
+      } }' | awk '!seen[$0]++' | vf_choose "$ff" "$media" "$dur" "$dir"
 }
 
 # _vc_points_prompt <key> <step> <of> <lines-file> — the prompt of one call.
@@ -499,7 +496,7 @@ PY
 _vc_one() {
   local p="$1" t="$2" n="$3" key="$4" kind="$5" url="$6" build="$7"
   local r c ff dur status=ready reason="" tmo step i nsteps rc media hdr
-  local cap dgok tsec capped by_dg by_local by start slen why title ro="" lreason=""
+  local cap dgok tsec capped by_dg by_local by start slen why title ro="" lreason="" f
   r=$(_vc_root)
   c="$r/state/video-cache/$(_vc_sha "$key")"
   mkdir -p "$c" || return 1
@@ -509,6 +506,7 @@ _vc_one() {
   if [ -s "$c/context.json" ]; then
     vc_log "cache-hit $key"
     [ -z "$ro" ] && vl_repair "$p" "$t" "$key" "$c"
+    [ -z "$ro" ] && [ -f "$c/frames-pending" ] && vf_push "$key" "$c" "$p" "$t"
   else
     vl_prepare "$p" "$t" "$key" "$c" $ro
     case "$VL_STATE" in
@@ -651,17 +649,25 @@ _vc_one() {
       esac
     fi
     if [ "$status" = ready ]; then
+      # A box cache from before BH-8845 has stills and no list of omitted ones.
+      [ -s "$c/frames-omitted.json" ] || printf '[]\n' | _vc_put "$c/frames-omitted.json"
       jq -n -c --arg key "$key" --arg kind "$kind" --arg url "$url" --arg dur "$dur" \
         --slurpfile lines "$c/transcript.json" --slurpfile frames "$c/frames.json" --slurpfile points "$c/points.json" \
-        --slurpfile meta "$c/meta.json" \
+        --slurpfile meta "$c/meta.json" --slurpfile omitted "$c/frames-omitted.json" \
         '($meta[0] // {}) as $m
          | {key: $key, kind: $kind, url: $url, durationSec: ($dur | tonumber),
             title: ((if ($m.title // "") != "" then $m.title else null end) // ""),
             transcribedSec: ($m.transcribedSec // ($dur | tonumber)), capped: ($m.capped // false),
             transcriber: ($m.transcriber // "none"),
-            lines: $lines[0], frames: $frames[0], points: $points[0]}' \
+            lines: $lines[0], frames: $frames[0], framesOmitted: $omitted[0], points: $points[0]}' \
         | _vc_put "$c/context.json"
-      vl_context_done "$key" "$c"
+      # The stills go to the fleet store after the paid transcript, and only from
+      # a run that owns the result. A failure is retried by the next cache hit.
+      if ! vl_context_done "$key" "$c"; then
+        : > "$c/frames-pending"
+      else
+        case "$VL_STATE" in claimed|replayed-partial) vf_push "$key" "$c" "$p" "$t" ;; esac
+      fi
       vc_alert_resolve "$p" "$t" "$key"
     elif [ "$VL_STATE" = claimed ] && [ -z "${VL_DONE_STATUS:-}" ] && [ -z "${VL_PENDING_STATUS:-}" ]; then
       # Every failure before the transcript is paid leaves the ledger at retry
@@ -672,9 +678,15 @@ _vc_one() {
     vl_settle "$key"
   fi
   if [ -s "$c/context.json" ]; then
+    vf_pull "$key" "$c"
     mkdir -p "$build/video/$n"
+    # The dir of a triage read is used again: a still of another video that was
+    # number n before must not be taken for a still of this one.
+    for f in "$build/video/$n"/still-*.jpg; do
+      [ ! -e "$f" ] || [ -e "$c/stills/${f##*/}" ] || rm -f "${f:?}"
+    done
     cp -p "$c"/stills/still-*.jpg "$build/video/$n/" 2>/dev/null
-    # A replayed still whose file is not on this box is file: null.
+    # A replayed still that the fleet store does not hold is file: null.
     jq -c --argjson n "$n" --arg b "$build/video/$n" \
       --argjson have "$(find "$build/video/$n" -maxdepth 1 -name 'still-*.jpg' -printf '%f\n' 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0))')" '
       {n: $n, id: .key, source: .url, status: "ready", statusReason: "",
@@ -685,6 +697,7 @@ _vc_one() {
        transcript: ([.lines[].text] | join(" ")),
        frames: [.frames[] | (.file | split("/") | last) as $f
                 | {file: (if ($have | index($f)) != null then ($b + "/" + $f) else null end), url: null, atSec: .atSec}],
+       framesOmitted: (.framesOmitted // []),
        points: [.points | to_entries[] | {id: "V\($n)-P\(.key + 1)", boardId: null, atSec: .value.atSec, text: .value.text, kind: .value.kind}],
        listVersion: null, confirmed: false, corrections: []}' "$c/context.json"
   elif [ "$status" = partial ]; then

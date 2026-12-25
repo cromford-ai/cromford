@@ -1,0 +1,11 @@
+{
+  "env": "MC_NH_SCOPES_ALERT_MIN",
+  "read_in": "bin/merge-conductor.d/bh-11804-not-harness-scopes.sh",
+  "type": "int",
+  "default": 60,
+  "min": 0,
+  "max": 1440,
+  "unit": "min",
+  "zero_means": "off",
+  "note": "BH-11804: the minutes a PR that is not a harness PR may hold a queue clearance (lead-verdict success, or harness-verdict success) on its head while not in a parallel merge queue, before the conductor sends one NOT_HARNESS_UNQUEUED alert per (PR, head) that names bin/queue-scopes-put.sh. Not a whole number: 60. Settings row lane.merge-conductor.mc_nh_scopes_alert_min (per project: lane.merge-conductor.<project>.mc_nh_scopes_alert_min)."
+}

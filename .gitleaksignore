@@ -39,8 +39,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -246,6 +246,7 @@ tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:304
 tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:367
 tests/queue-partition.bh-4979-test.sh:generic-api-key:196
 tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
+tests/queue-scopes-put.bh-11804-test.sh:generic-api-key:50
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:218
 tests/roadmap-issue-sync.bh-7243-test.sh:generic-api-key:175
 tests/roadmap-render.bh-7243-test.sh:generic-api-key:263
@@ -389,6 +390,7 @@ worker/jobs/test/stmt-stats.bh-9076.test.js:generic-api-key:36
 worker/jobs/test/ticket-edges.bh-6977.test.js:generic-api-key:18
 worker/jobs/test/verdict-blocks.bh-9905.test.js:generic-api-key:23
 worker/jobs/test/video-contexts.bh-8844.test.js:generic-api-key:24
+worker/jobs/test/video-frames.bh-8845.test.js:generic-api-key:20
 worker/jobs/test/wake-cache.bh-11227.test.js:generic-api-key:22
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:130
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:146

@@ -1,0 +1,4 @@
+# VIDEO FRAMES (BH-8845): the fleet store of the kept JPEG stills of a video, one
+# row per (media key, time), read by any box that replays the video. Gated by the bearer.
+GET /api/video-frames
+PUT /api/video-frames

@@ -561,6 +561,31 @@ after the `lead-verdict` publish and before the label, so every enqueue path goe
 - Only a repo whose conf carries a `queue_mode=` line takes part, because the map is
   cromford's own tree. project-5's conf has none, so project-5 is untouched.
 
+**A PR that is not a harness PR** (BH-11804). The conductor ignores a PR with no `ticket/*`
+branch, no build record and no `harness build` marker (`mc_is_harness_pr`), for example a
+lead's `mac/*` PR. So it uploads no scopes for it, and on a parallel queue Mergify holds it at
+`scopes-available`. The supported path:
+
+1. Make sure the lead verdict is on the PR's current head (`lead-verdict` success, or
+   `harness-verdict` success with no `lead-verdict` failure: the `vs_clear_row` rule).
+2. On the hub, run `bin/queue-scopes-put.sh <owner/repo> <pr>`. It reads the head and the file
+   list, computes the scopes with `qp_impact` and `qp_scopes_json` and the conductor's knobs
+   (so the serial rules apply), and uploads them with `qp_upload` and the conductor's ledger.
+3. Queue the PR with the `merge-queue` label (or `@mergifyio queue`).
+
+Exit codes: 0 uploaded (or the ledger already holds this head and payload); 1 refused (the
+repo has no `queue_mode=` line, the row `queue_partition.mode` is `off`, the PR is not open,
+the head has no clearance, a GitHub read failed) or Mergify answered non-2xx; 2 no usable
+`MERGIFY_CI_KEY` (nothing is sent, the key is never printed); 64 usage. A refusal is one stderr
+line `queue-scopes-put: refused: <reason>`. The log lines are the conductor's `PARTITION`
+decision, `PARTITION-SCOPES` and result lines, plus one actor line `PARTITION-PUT
+<slug>#<n>@<head12> by=<actor> uploaded|failed (<why>)` (`QSP_ACTOR`, else `<user>@<host>`).
+Scopes are per commit: a new head needs a new run. When such a PR has a clearance older than
+the row `lane.merge-conductor.mc_nh_scopes_alert_min` (fallback 60 minutes, 0 = off) and is not
+in the queue (our `merge-queue` label alone, or a Mergify check that only waits for queue
+conditions, is not in the queue), the conductor sends one `NOT_HARNESS_UNQUEUED` alert per PR and head that names
+this command (`bin/merge-conductor.d/bh-11804-not-harness-scopes.sh`).
+
 **The mode row** `queue_partition.mode` (`bin/jobs-client.sh setting-set …`):
 
 | value | what the conductor does |

@@ -20,6 +20,15 @@
 #   qa       the `look` points with their stills; no screenshot = not checked.
 #   pr       the PR body section: | id | time | point | plan mapping | built / not built |
 #            built only from a built.tsv row, never a default.
+# plan, review and qa end with the `## Video frames` block: the images to open,
+# each with its time (vf_render, bin/lib/video-frames.sh, BH-8845).
+
+# _vpp_frames <video-context.json> — the frames block, in a subshell so the
+# video libs it loads change nothing in the calling stage.
+_vpp_frames() {
+  ( declare -F vf_render >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/video-frames.sh" 2>/dev/null || exit 0
+    vf_render "$1" "${PROJECT:-}" )
+}
 
 vpp_render() {
   local stage="${1:-}" ctx="${2:-}" plan="${3:-}" tsv="${4:-}" win body lib
@@ -164,7 +173,11 @@ elif stage == "pr":
 print("\n".join(L + P + Q) if stage == "pr" else "\n".join(L) + "\n\x1e\n" + "\n".join(P) + "\n\x1e\n" + "\n".join(Q))
 PY
 ) || return 0
-  [ -n "$body" ] || return 0
+  if [ -z "$body" ]; then
+    # QA has no note for a video with no look point, and still gets its images.
+    [ "$stage" = qa ] && _vpp_frames "$ctx"
+    return 0
+  fi
   if [ "$stage" = pr ]; then printf '%s\n' "$body"; return 0; fi
   # Only the point list (the client's words) is wrapped: the rule lines
   # around it are instructions and must stay outside the untrusted block.
@@ -185,6 +198,7 @@ PY
     declare -F vb_render >/dev/null 2>&1 || . "$lib/video-block.sh" 2>/dev/null
     declare -F vb_render >/dev/null 2>&1 && vb_render "$ctx" plan "${PROJECT:-}"
   fi
+  case "$stage" in plan|review|qa) _vpp_frames "$ctx" ;; esac
   return 0
 }
 

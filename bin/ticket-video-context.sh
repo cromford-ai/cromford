@@ -22,14 +22,17 @@
 #   --replay-only   VC_REPLAY_ONLY=1: read the fleet ledger and the paid-result
 #                   store only. Never claim, download or transcribe. A video
 #                   with no stored result is `unread`. Runs the fallback scan
-#                   without --build (stills go to a temp dir).
+#                   without --build (stills go to a temp dir, or with
+#                   --prompt-block to the kept dir below).
 #   --prompt-block triage|plan
 #                   print the `## Video context` block (vb_render,
 #                   bin/lib/video-block.sh) instead of the JSON. With no --build
 #                   the block's JSON is kept in
 #                   state/video-cache/ticket-<project>-<ticket>/video-context.json
 #                   (vc_prune deletes it by age) so the cut marker names a file
-#                   that exists. Then, in fleet mode, one line
+#                   that exists, and the stills are kept beside it. Then the
+#                   `## Video frames` block (vf_render, bin/lib/video-frames.sh,
+#                   BH-8845) when a video has a frame. Then, in fleet mode, one line
 #                   `ASK: <this script> <project> <ticket> --ask-claim <key>`
 #                   per unavailable video whose ask is still open.
 #   --ask-claim KEY the one ask per media key (vl_ask_claim): prints CLAIMED
@@ -118,9 +121,19 @@ SRC=$(jq -r '.source' "$WORK/block.json" 2>/dev/null)
 if [ "$SRC" = board ] && [ -n "$BUILD" ]; then
   vc_fetch_stills "$WORK/block.json" "$BUILD" "$TOK"
 fi
-# --replay-only scans for links without --build: its stills go to a temp dir.
+# --replay-only scans for links without --build: its stills go to a temp dir,
+# or, when a prompt block will list them, to a dir that stays after this script
+# (made by the first video that has a context; vc_prune deletes it by age).
+KEEP=""
+[ -n "$(_vc_root)" ] && KEEP="$(_vc_root)/state/video-cache/ticket-$PROJECT-$TICKET"
 FB_BUILD="$BUILD"
-[ -z "$FB_BUILD" ] && [ "$REPLAY_ONLY" = 1 ] && FB_BUILD="$WORK/build" && mkdir -p "$FB_BUILD"
+if [ -z "$FB_BUILD" ] && [ "$REPLAY_ONLY" = 1 ]; then
+  if [ -n "$BLOCK_LANE" ] && [ -n "$KEEP" ]; then
+    FB_BUILD="$KEEP"
+  else
+    FB_BUILD="$WORK/build"; mkdir -p "$FB_BUILD"
+  fi
+fi
 if [ "$SRC" = none ] && [ -n "$FB_BUILD" ] && [ "$FALLBACK" = 1 ] && [ -s "$WORK/answer.json" ]; then
   # An uploaded video is fetched with the board token and its pathname is
   # resolved against the board base (bin/lib/video-context.sh _vc_download).
@@ -143,14 +156,14 @@ fi
 CTX="$WORK/block.json"
 if [ -n "$BUILD" ] && [ -s "$BUILD/video-context.json" ]; then
   CTX="$BUILD/video-context.json"
-elif [ "$SRC" != none ] && [ -n "$(_vc_root)" ]; then
-  KEEP="$(_vc_root)/state/video-cache/ticket-$PROJECT-$TICKET"
+elif [ "$SRC" != none ] && [ -n "$KEEP" ]; then
   if mkdir -p "$KEEP" && cp "$WORK/block.json" "$KEEP/video-context.json.$$" \
      && mv -f "$KEEP/video-context.json.$$" "$KEEP/video-context.json"; then
     CTX="$KEEP/video-context.json"
   fi
 fi
 vb_render "$CTX" "$BLOCK_LANE" "$PROJECT"
+vf_render "$CTX" "$PROJECT"
 if [ "$(vl_mode)" = fleet ]; then
   while IFS= read -r k; do
     vl_key_ok "$k" || continue

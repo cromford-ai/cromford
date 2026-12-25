@@ -2142,8 +2142,8 @@ SLUG=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com
 # BH-7970: the QA prompt text lives in prompts/stages/qa.md; its slots are
 # ${BRANCH}, ${SP_PREVIEW_URL} and ${BUILD}. Same signature, same bytes.
 . "$HARNESS/bin/lib/stage-prompt.sh" 2>/dev/null || sp_render() { echo "stage-prompt: bin/lib/stage-prompt.sh not loaded" >&2; return 1; }
-# BH-10112: the client's look points with their stills. Empty with no
-# $BUILD/video-context.json or no look point (same bytes).
+# BH-10112: the client's look points with their stills, then the video frames
+# to open (BH-8845). Empty with no $BUILD/video-context.json (same bytes).
 SP_QA_VIDEO=$({ command -v vpp_render >/dev/null 2>&1 || . "$HARNESS/bin/lib/video-points-prompt.sh" 2>/dev/null; } && vpp_render qa "$BUILD/video-context.json" "$BUILD/plan.md")
 QA_PROMPT_FOR() { local SP_PREVIEW_URL=$1; sp_render qa; }
 # >>> preview-qa mode (BH-3438): catalog/preview-qa.conf names the projects whose
