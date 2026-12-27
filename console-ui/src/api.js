@@ -46,7 +46,10 @@ async function request(path, init) {
   // refusal (worker/jobs/src/lib/owner-proof.js), a refusal to show the same way.
   // BH-9473: the settings PUT of a claude_auth./runner_lock. row says it in
   // `code` and keeps its readable text in `error`.
-  if ((res.status === 403 && !(body && (body.error === 'owner_only' || body.error === 'human_proof_required'
+  // BH-8920: 403 {error:"forbidden", role, need} is the hosted board's role
+  // refusal (worker/jobs/src/lib/hosted-board.js). `need` tells it from the
+  // plain {error:"forbidden"} of a token check.
+  if ((res.status === 403 && !(body && (body.error === 'owner_only' || (body.error === 'forbidden' && body.need) || body.error === 'human_proof_required'
     || body.code === 'human_proof_required')))
     || (res.status === 404 && body && body.error === 'unauthorized')) {
     throw new AuthError();

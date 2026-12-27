@@ -23,6 +23,10 @@ trap 'command -v pp_release >/dev/null 2>&1 && pp_release; true' EXIT
 # shellcheck source=bin/lib/pool-underuse.sh
 . "$HARNESS/bin/lib/pool-underuse.sh" 2>/dev/null \
   || . "$(dirname "${BASH_SOURCE[0]}")/lib/pool-underuse.sh" 2>/dev/null || true
+# BH-11869: a queued row whose ticket is closed leaves the queue.
+# shellcheck source=bin/lib/pool-closed-ticket.sh
+. "$HARNESS/bin/lib/pool-closed-ticket.sh" 2>/dev/null \
+  || . "$(dirname "${BASH_SOURCE[0]}")/lib/pool-closed-ticket.sh" 2>/dev/null || true
 # BH-8318: the guest size and memory of a pool machine (rows vm_size, vm_memory_mb).
 # shellcheck source=bin/lib/pool-vm-size.sh
 . "$HARNESS/bin/lib/pool-vm-size.sh" 2>/dev/null \

@@ -1,0 +1,3 @@
+[
+    {"path": "prepush-red.stamp", "class": "box-local", "authority": "the throttle stamp of the `prepush red pushed` line of bin/pipeline-health.sh (BH-11803)", "note": "state/prepush-red.stamp, one line: the epoch of the last GET /api/prepush-red/count. Written and read only by the `prepush red pushed` block of bin/pipeline-health.sh, overwritten once per PREPUSH_RED_EVERY seconds, so it never grows. The count itself is in the jobs DB (stage_events). Losing it costs one extra GET and one extra log line. Machine-local, never carried"}
+]

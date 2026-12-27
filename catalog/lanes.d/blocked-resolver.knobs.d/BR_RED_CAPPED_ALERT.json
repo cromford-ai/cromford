@@ -1,0 +1,11 @@
+{
+  "env": "BR_RED_CAPPED_ALERT",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "switch",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11869-red-capped-alert.sh",
+  "note": "BH-11869: 1 = a PR that is red and has no fix rounds left gets one warn alert per head, with the failing check and its first error line. 0 = off: no look and no alert. Settings row `lane.blocked-resolver.br_red_capped_alert`."
+}

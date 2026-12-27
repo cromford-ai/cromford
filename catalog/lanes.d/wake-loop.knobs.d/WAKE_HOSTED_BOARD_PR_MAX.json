@@ -1,0 +1,12 @@
+{
+  "env": "WAKE_HOSTED_BOARD_PR_MAX",
+  "read_in": "bin/lib/wake-class-hosted-board-pr.sh",
+  "type": "int",
+  "default": 10,
+  "min": 0,
+  "max": 100,
+  "unit": "launches",
+  "zero_means": "off",
+  "required": false,
+  "note": "BH-8923: settings row lane.wake-loop.wake_hosted_board_pr_max. The most bin/hosted-board-pr-link.sh runs that the hosted-board-pr wake class starts in one drain, one per (project, ticket key, PR number, opened|merged) of a hosted-board PR link. An item over the cap waits in state/hosted-board-pr-deferred/ for the next bin/hosted-board-deliver.sh run; one held line per drain. 0 = no starts and nothing queued. A value that is not a number is 10. Read by wc_hosted_board_pr_dispatch as ${WAKE_HOSTED_BOARD_PR_MAX:-10}."
+}

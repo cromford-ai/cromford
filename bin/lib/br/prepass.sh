@@ -309,6 +309,10 @@ br_prepass() {
             || say "$key/$rkey: the retired_aged flag was not written — this row comes back once its age resets"; }
         fi
       fi
+      # BH-11869: an ABANDONED row the conductor still lists is an open PR that
+      # no rung will touch again. brca_note looks at it once per window.
+      [ "$src/$roc" = conductor/ABANDONED ] && command -v brca_note >/dev/null 2>&1 \
+        && brca_note "$key" "$rkey" "$reason" "${url:--}" "${rec:--}" "${tkey:--}" abandoned
       continue
     fi
     # THE FIX CAP, computed here the way br_fix_cap computes it, from numbers

@@ -1,0 +1,37 @@
+# ── Heads pushed red by the pre-push gate, per project (BH-11803) ───────
+# The builder's pre-push gate runs prepush.fix_rounds same-session fix rounds.
+# At the bound with prepush.at_bound=push it pushes the head red and posts one
+# `prepush-red` stage event on the build's job. GET /api/prepush-red/count
+# counts those events per project over PREPUSH_RED_DAYS. A build with no job
+# claim posts no event, so this is a count of the window, never a full count.
+# One GET per PREPUSH_RED_EVERY seconds, one line in logs/pipeline-health.log.
+# A measurement only, never a page. A count it could not take reads
+# `unknown (<why>)`, never none.
+# >>> prepush red pushed (BH-11803) (tests/prepush-rounds.bh-11803-test.sh runs this block)
+# knob: catalog/lanes.d/pipeline-health.knobs.d/PREPUSH_RED_EVERY.json
+PRP_STAMP="$H/state/prepush-red.stamp"
+PRP_EVERY="${PREPUSH_RED_EVERY:-3600}"; case "$PRP_EVERY" in ''|*[!0-9]*) PRP_EVERY=3600 ;; esac
+# knob: catalog/lanes.d/pipeline-health.knobs.d/PREPUSH_RED_DAYS.json
+PRP_D="${PREPUSH_RED_DAYS:-7}"
+{ [[ "$PRP_D" =~ ^[0-9]+$ ]] && [ "$PRP_D" -ge 1 ] && [ "$PRP_D" -le 30 ]; } || PRP_D=7
+if command -v _jobs_req >/dev/null 2>&1 \
+   && [ $(( NOW - $(cat "$PRP_STAMP" 2>/dev/null || echo 0) )) -ge "$PRP_EVERY" ]; then
+  echo "$NOW" > "$PRP_STAMP"
+  PRP_WHY=""; PRP_LINE=""
+  if ! PRP_JSON=$(_jobs_req GET "/api/prepush-red/count?days=$PRP_D" 2>/dev/null); then
+    PRP_WHY="no answer from GET /api/prepush-red/count"
+  elif ! PRP_LINE=$(printf '%s' "$PRP_JSON" | jq -er '
+      if (.projects | type) == "array"
+         and all(.projects[]; (.project | type) == "string" and (.count | type) == "number")
+      then (if (.projects | length) == 0 then "none"
+            else [.projects[] | "\(.project)=\(.count)"] | join(" ") end)
+      else error("not a count") end' 2>/dev/null); then
+    PRP_WHY="answer not a prepush-red count"
+  fi
+  if [ -z "$PRP_WHY" ]; then
+    echo "$(STAMP) prepush red pushed ${PRP_D}d: $PRP_LINE" >> "$H/logs/pipeline-health.log"
+  else
+    echo "$(STAMP) prepush red pushed ${PRP_D}d: unknown ($PRP_WHY)" >> "$H/logs/pipeline-health.log"
+  fi
+fi
+# <<< prepush red pushed

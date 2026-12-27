@@ -1,0 +1,2 @@
+applies: always
+- **D75 A stub suite and a fix round name what they touch.** A suite that writes a stub of a `bin/` hub script (for example `cat > "$H/bin/agent-call.sh"`) carries one `# hub-load: <reason>` line. A fix round that adds or changes a path adds it to the plan's `## Files to touch`; for a changed test of another ticket it also adds the `## Tests that must change` line and the `TEST-CHANGE:` lines in the plan and the PR body.

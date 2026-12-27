@@ -1,0 +1,10 @@
+{
+  "env": "PREPUSH_RED_DAYS",
+  "type": "int",
+  "default": 7,
+  "min": 1,
+  "max": 30,
+  "unit": "days",
+  "zero_means": null,
+  "note": "BH-11803: days that the 'prepush red pushed' line in logs/pipeline-health.log counts heads pushed red by the pre-push gate for (GET /api/prepush-red/count?days=N, per project). Out of range or not a whole number falls back to 7."
+}

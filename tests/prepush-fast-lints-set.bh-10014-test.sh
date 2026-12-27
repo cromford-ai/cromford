@@ -15,7 +15,9 @@
 #   S2  a named suite that is not a file: a rc 127 row, the run ends rc 2
 #   S3  a DIR that names nothing: rc 2
 #   S4  --set reads no durations file (FAST_LINTS_DURATIONS points at nothing)
-#   S5  the real catalog names 4 suites, each an existing tests/ file
+#   S5  the real catalog names 6 entries, each an existing file: the 4 suites
+#       of BH-10014 and 2 bin/lib/ checks CI runs (BH-11803: hub-load-scan,
+#       gh-reason-diff)
 #   S6  bin/prepush-gate.sh's fast-lints row runs the catalog set
 #   S7  bin/lib/rb/pr.sh, block mode, fast-lints could-not-run: the push goes
 #       on, the PR body names it (rc 124 named as a timeout), and
@@ -83,7 +85,7 @@ for f in "$CAT"/*.txt; do
     n=$((n + 1)); [ -f "$DIR/$s" ] || missing="$missing $s"
   done < <(awk '/^[[:space:]]*(#|$)/ { next } { print $1 }' "$f")
 done
-[ "$n" = 4 ] && [ -z "$missing" ] && ok || bad "S5: the catalog must name 4 existing suites (named $n, missing:${missing:- none})"
+[ "$n" = 6 ] && [ -z "$missing" ] && ok || bad "S5: the catalog must name 6 existing entries (named $n, missing:${missing:- none})"
 
 # S6 the gate row
 grep -q "fast-lints 'bin/fast-lints.sh --run --set catalog/prepush-fast-lints.d " "$DIR/bin/prepush-gate.sh" && ok \

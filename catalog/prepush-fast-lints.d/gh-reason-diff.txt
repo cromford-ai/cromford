@@ -1,0 +1,3 @@
+# BH-11803: a fast check the pre-push gate runs (bin/fast-lints.sh --run --set): CI's per-PR GH_REASON check.
+# It caught a lint-red head in CI that the box pushed (2026-12-15: #11782).
+bin/lib/gh-reason-diff.sh

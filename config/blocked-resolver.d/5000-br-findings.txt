@@ -147,6 +147,7 @@ br_fix_terminal() {
     command -v br_xpr_terminal >/dev/null 2>&1 && { br_xpr_terminal "$@"; return $?; }
     br_xpr_parked "$1/$2 [${3:-}]: external PR — never closed or rebuilt; left for the author"; return 3
   fi
+  command -v brca_note >/dev/null 2>&1 && brca_note "$1" "$2" "${3:-}" "${4:-}" "${5:-}" "${6:--}" terminal   # BH-11869: a red PR with no round left is named once
   case "${3:-}" in
     review-changes-requested)
       br_review_cleared "$1" "$2" "$3" "$4" && return 0

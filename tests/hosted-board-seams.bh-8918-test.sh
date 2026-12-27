@@ -12,6 +12,12 @@
 #      exits 0 with its one line, and exits 0 silently under its lane-off flag
 #   S5 the jobs-client verb prints its usage, rc 2, on no subcommand
 #
+# TEST-CHANGE (BH-8920): wave 3 fills the members seams. The route file
+# hosted-board-members.js and the screen board/members.js move from
+# ROUTE_SEAMS/UI_SEAMS to JS_SOURCES: S1 still parses them, and S2/S3 keep
+# every check on the seams that are still empty (intake, webhooks, Board.js,
+# list-view, ticket-actions, intake screen).
+#
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/hosted-board-seams.bh-8918-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
@@ -28,9 +34,10 @@ JS_SOURCES=(
   "$REPO/worker/jobs/src/routes/retention.d/bh-8918-hosted-board.js"
   "$REPO/worker/jobs/test/lib/d1-tx.bh-8918.js"
   "$REPO/tests/lib/hosted-board-worker.bh-8918.mjs"
+  "$REPO/worker/jobs/src/routes/hosted-board-members.js"
+  "$REPO/console-ui/src/screens/board/members.js"
 )
 ROUTE_SEAMS=(
-  "$REPO/worker/jobs/src/routes/hosted-board-members.js"
   "$REPO/worker/jobs/src/routes/hosted-board-intake.js"
   "$REPO/worker/jobs/src/routes/hosted-board-webhooks.js"
 )
@@ -41,7 +48,6 @@ UI_SOURCES=(
   "$REPO/console-ui/src/screens/board/ticket-actions.js"
 )
 UI_SEAMS=(
-  "$REPO/console-ui/src/screens/board/members.js"
   "$REPO/console-ui/src/screens/board/intake.js"
 )
 SH_SOURCES=(
@@ -67,8 +73,15 @@ jq -e '.id == "board-intake"' "$LANE" >/dev/null && ok || bad "S1 $LANE is not t
 for f in "${ROUTE_SEAMS[@]}"; do
   fam=$(basename "$f" .js)
   n=$(node --input-type=module -e "const m = await import('file://$f'); process.stdout.write(String(Array.isArray(m.routes) ? m.routes.length : -1));" 2>"$T/err")
-  [ "$n" = 0 ] && ok || bad "S2 $fam: routes is not an empty list (got [$n] $(cat "$T/err"))"
   frag=$(shopt -s globstar dotglob nullglob; for p in "$REPO"/worker/jobs/test/route-table.d/**/*-"$fam".txt; do printf '%s\n' "$p"; done | wc -l)
+  # TEST-CHANGE (BH-8923): wave 6 of #7913 filled this seam
+  if [ "$fam" = hosted-board-webhooks ]; then
+    case "$n" in ''|*[!0-9]*) bad "S2 $fam: routes is not a list (got [$n] $(cat "$T/err"))" ;;
+      *) [ "$n" -gt 0 ] && ok || bad "S2 $fam: wave 6 filled this seam, but routes is empty" ;; esac
+    [ "$frag" -eq 1 ] && ok || bad "S2 $fam: expected 1 route-table fragment, got $frag"
+    continue
+  fi
+  [ "$n" = 0 ] && ok || bad "S2 $fam: routes is not an empty list (got [$n] $(cat "$T/err"))"
   [ "$frag" -eq 0 ] && ok || bad "S2 $fam has a route-table fragment; a seam mounts nothing"
 done
 

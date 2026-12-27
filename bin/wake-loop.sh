@@ -347,6 +347,11 @@ class_on() {
 # approval.decided notify): the C0 markers and the conductor live on the hub.
 [ "$IS_HUB" = 1 ] && class_on client-approval && ALL_KINDS="${ALL_KINDS:+$ALL_KINDS,}client-approval"
 # <<< client-approval wakes (BH-11645)
+# >>> hosted-board-pr wakes (BH-8923)
+# The armed hub claims every repo's `hosted-board-pr` rows (the inbound PR link
+# of the hosted board): the close-out it runs is a hub job.
+[ "$IS_HUB" = 1 ] && class_on hosted-board-pr && ALL_KINDS="${ALL_KINDS:+$ALL_KINDS,}hosted-board-pr"
+# <<< hosted-board-pr wakes (BH-8923)
 
 exec 9>"$H/locks/wake-loop.lock"
 flock -n 9 || exit 0
@@ -1134,6 +1139,18 @@ drain() {
         continue ;;
     esac
     # <<< client-approval wakes (BH-11645)
+    # >>> hosted-board-pr wakes (BH-8923). Acked on every box, never an issue
+    # key and never `unknown kind`. On the armed hub, for a fleet repo whose
+    # event starts are on, the class collects (project, KEY, PR, action).
+    case "$kind" in
+      hosted-board-pr)
+        if [ "$IS_HUB" = 1 ] && class_on hosted-board-pr && command -v wc_hosted_board_pr_row >/dev/null 2>&1 \
+           && project=$(repo_project "$repo") && es_on "$project"; then
+          wc_hosted_board_pr_row "$project" "$kind" "$key" "$event" "$repo" "$id" || true
+        fi
+        continue ;;
+    esac
+    # <<< hosted-board-pr wakes (BH-8923)
     # THE HOOK IS ORG-WIDE ON PURPOSE (one hook, no per-repo bookkeeping to keep
     # in sync with fleet.conf), so deliveries for repos the fleet does not run
     # are the NORMAL case rather than an error. Named ONCE PER REPO PER DRAIN

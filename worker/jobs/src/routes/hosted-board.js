@@ -7,8 +7,13 @@
 // never runs here. Every route but GET health checks its OWN credential with
 // authHostedBoard (../lib/hosted-board.js): a hosted_board_tokens row, never
 // HARNESS_SECRET. A system token opens its own project, an operator token opens
-// any. Every query binds the path project, so a ticket of another project is
-// "no such ticket".
+// any. A member session cookie `hbm` (BH-8920) opens its own project with the
+// member's role. Every query binds the path project, so a ticket of another
+// project is "no such ticket".
+//
+// ROLES (BH-8920). Every route names its action; `authed` and `roleAllows`
+// (ROLE_RULES in ../lib/hosted-board.js) decide, BEFORE the body is read and
+// before any write. A refusal is 403 {"error":"forbidden","role":...,"need":<action>}.
 //
 // WRITES. Every POST is one env.DB.batch: the Idempotency-Key row first (when
 // the request carries a key), then the write, then its event row. D1 runs a
@@ -21,8 +26,10 @@ import { json } from "../lib/http.js";
 import {
   BOARDS_SQL, BOARD_SQL, LIST_SQL, LIST_AFTER_SQL, CURSOR_SQL, TICKET_BY_ID_SQL, TICKET_BY_KEY_SQL,
   COMMENTS_SQL, MAX_NUMBER_SQL, EVENT_INSERT_SQL, STATUSES, TURNS, ASSIGNEE_KINDS,
-  authHostedBoard, unauthorized, knobs, idemBegin, idemStatement, idemRaceAnswer, relations, ticketOut, commentOut,
+  authed, knobs, idemBegin, idemStatement, idemRaceAnswer, relations, ticketOut, commentOut,
 } from "../lib/hosted-board.js";
+import { routes as memberRoutes } from "./hosted-board-members.js";
+import { fanOutStmt } from "../lib/hosted-board-webhooks.js";
 
 const P = "^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})";
 const SEG = "([^/]+)";
@@ -71,21 +78,11 @@ function mirrored(row) {
   });
 }
 
-// Wraps a handler with the token check. The handler gets the actor.
-function authed(handler) {
-  return async (ctx) => {
-    const project = ctx.m[1];
-    const actor = await authHostedBoard(ctx.req, ctx.env, project);
-    if (!actor) return unauthorized();
-    return handler({ ...ctx, project, actor });
-  };
-}
-
 // The POST frame: body read once, Idempotency-Key replay or conflict, then
 // `write` returns { status, body, stmts } (stmts = the batch without the idem
 // row) or a Response (a 4xx, a 200 with no write, or the create loop's answer).
-function posted(write) {
-  return authed(async (ctx) => {
+function posted(action, write) {
+  return authed(action, async (ctx) => {
     const { req, env, path, project } = ctx;
     const raw = await req.text();
     const body = parse(raw);
@@ -108,9 +105,16 @@ function posted(write) {
 // write. A batch that fails on the idem row lost the race to a twin: replay
 // its answer. out.onError may answer another failure (a Response, or null for
 // "retry"); anything else is rethrown.
+//
+// The last statement of out.stmts is always the write's event INSERT. The
+// fan-out (BH-8923) follows it in the same batch: one pending delivery per
+// live webhook subscription whose filter matches that event. It reads the
+// event by last_insert_rowid(), so nothing may go between the two; a failed
+// fan-out rolls back the write.
 async function commit(ctx, out) {
   const { env, project, t, req, path, idemKey: key, idemHash: hash } = ctx;
-  const stmts = key ? [idemStatement(env, project, key, req.method, path, hash, out.status, out.body, t), ...out.stmts] : out.stmts;
+  const write = [...out.stmts, fanOutStmt(env, project, t)];
+  const stmts = key ? [idemStatement(env, project, key, req.method, path, hash, out.status, out.body, t), ...write] : write;
   try {
     await env.DB.batch(stmts);
   } catch (e) {
@@ -206,14 +210,14 @@ export const routes = [
   ],
   [
     "GET", re("\\/boards"),
-    authed(async ({ env, project }) => {
+    authed("read", async ({ env, project }) => {
       const rows = (await env.DB.prepare(BOARDS_SQL).bind(project).all()).results || [];
       return json(200, { boards: rows.map((b) => ({ id: b.id, name: b.name, keyPrefix: b.key_prefix, capabilities: ["dependencies"] })) });
     }),
   ],
   [
     "GET", re(`\\/boards\\/${SEG}\\/tickets`),
-    authed(async ({ env, project, m, url }) => {
+    authed("read", async ({ env, project, m, url }) => {
       const boardId = seg(m[2]);
       const [k, board] = await Promise.all([
         knobs(env),
@@ -235,10 +239,10 @@ export const routes = [
       return json(200, { tickets: page.map((r) => ticketOut(r, rel)), nextCursor: more ? page[page.length - 1].id : null });
     }),
   ],
-  ["POST", re(`\\/boards\\/${SEG}\\/tickets`), posted(createTicket)],
+  ["POST", re(`\\/boards\\/${SEG}\\/tickets`), posted("create", createTicket)],
   [
     "GET", re(`\\/tickets\\/${SEG}`),
-    authed(async ({ env, project, m }) => {
+    authed("read", async ({ env, project, m }) => {
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
@@ -251,7 +255,7 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/comments`),
-    posted(async ({ env, project, m, body, actor, t }) => {
+    posted("comment", async ({ env, project, m, body, actor, t }) => {
       const k = await knobs(env);
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
@@ -269,7 +273,7 @@ export const routes = [
         stmts: [
           env.DB.prepare(`INSERT INTO hosted_board_comments (id, project, ticket_id, author_kind, author_id, author_name, body, is_internal, created_at)
             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`)
-            .bind(cid, project, row.id, actor.role, actor.actorId, actor.actorName, body.body, body.isInternal === true ? 1 : 0, t),
+            .bind(cid, project, row.id, actor.memberId ? "person" : actor.role, actor.actorId, actor.actorName, body.body, body.isInternal === true ? 1 : 0, t),
           env.DB.prepare(`UPDATE hosted_board_tickets SET comment_count=comment_count+1, last_activity_at=?1, updated_at=?1
             WHERE id=?2 AND project=?3`).bind(t, row.id, project),
           event(env, project, row.id, "commented", actor, { commentId: cid }, t),
@@ -279,7 +283,7 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/move`),
-    posted(async ({ env, project, m, body, actor, t }) => {
+    posted("move", async ({ env, project, m, body, actor, t }) => {
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
@@ -300,7 +304,7 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/turn`),
-    posted(async ({ env, project, m, body, actor, t }) => {
+    posted("turn", async ({ env, project, m, body, actor, t }) => {
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
@@ -320,7 +324,7 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/assign`),
-    posted(async ({ env, project, m, body, actor, t }) => {
+    posted("assign", async ({ env, project, m, body, actor, t }) => {
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
@@ -341,6 +345,8 @@ export const routes = [
       };
     }),
   ],
+  // BH-8920: the member routes (./hosted-board-members.js), before the catch-all.
+  ...memberRoutes,
   // Anything else under the prefix: this worker's 404, not the bearer's 401.
   ["*", /^\/api\/hosted-board\//, unknown],
 ];

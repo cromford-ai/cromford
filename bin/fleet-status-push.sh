@@ -764,18 +764,25 @@ if [ -r "$HUB_LEASE_FILE" ]; then
   HUB_HOLDER_TXT=$(jq -r 'if (.holder|type) == "string" then .holder else "" end' "$HUB_LEASE_FILE" 2>/dev/null || echo "")
   HUB_LEASE_UPDATED=$(jq -r '.updated_at // ""' "$HUB_LEASE_FILE" 2>/dev/null || echo "")
   HUB_LEASE_AGE=-1
+  # BH-11869: the clock is read AFTER the file. NOW is minutes old here and the
+  # hub renews the lease once a minute, so NOW made a healthy lease "unknown".
+  HUB_LEASE_NOW=$(date +%s)
+  # HUB_LEASE_SKEW_S: catalog/lanes.d/fleet-status-push.knobs.d/HUB_LEASE_SKEW_S.json (fallback 300)
+  HUB_SKEW="${HUB_LEASE_SKEW_S:-300}"; case "$HUB_SKEW" in ''|*[!0-9]*) HUB_SKEW=300 ;; esac
   if [ -n "$HUB_LEASE_UPDATED" ]; then
     HUB_LEASE_EPOCH=$(date -u -d "$HUB_LEASE_UPDATED" +%s 2>/dev/null || date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$HUB_LEASE_UPDATED" +%s 2>/dev/null)
     case "$HUB_LEASE_EPOCH" in
       ''|*[!0-9]*) HUB_LEASE_AGE=-1 ;;
-      *) HUB_LEASE_AGE=$(( NOW - HUB_LEASE_EPOCH )) ;;
+      *) HUB_LEASE_AGE=$(( HUB_LEASE_NOW - HUB_LEASE_EPOCH ))
+         [ "$HUB_LEASE_AGE" -lt 0 ] && [ "$HUB_LEASE_AGE" -ge "-$HUB_SKEW" ] && HUB_LEASE_AGE=0 ;;
     esac
   fi
   if [ -z "$HUB_HOLDER_TXT" ]; then
     LEASE_ALERT="holder null"
   elif [ "$HUB_LEASE_AGE" -lt 0 ]; then
-    # -1 is the "updated_at did not parse" sentinel above; a negative age from a
-    # future stamp is the same unknown. Never silently healthy.
+    # -1 is the "updated_at did not parse" sentinel above; a stamp more than
+    # HUB_LEASE_SKEW_S ahead of the clock is the same unknown. A smaller lead is
+    # a renewal between two clocks, which is healthy (BH-11869).
     LEASE_ALERT="lease age unknown (holder $HUB_HOLDER_TXT)"
   elif [ "$HUB_LEASE_AGE" -ge 600 ]; then
     LEASE_ALERT="lease stale (age ${HUB_LEASE_AGE}s, holder $HUB_HOLDER_TXT)"

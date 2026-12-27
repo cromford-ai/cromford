@@ -123,7 +123,10 @@ case_WL2() { # the hub claims every repo's lead-land and launches lead-review-la
   # TEST-CHANGE (BH-11645): the default-on wake class client-approval makes the
   # hub also claim every repo's client-approval rows (the board's
   # approval.decided notify). The body is still pinned exactly.
-  [ "$(jq -c .kinds_all_repos <<<"$b")" = '["pr","checks","lead-land","client-approval"]' ] || { echo "WL2 hub claim body: $b"; return 1; }
+  # TEST-CHANGE (BH-8923): and, through the default-on wake class hosted-board-pr
+  # (the hosted board's inbound PR link), every repo's hosted-board-pr rows.
+  # Still pinned exactly, one kind longer.
+  [ "$(jq -c .kinds_all_repos <<<"$b")" = '["pr","checks","lead-land","client-approval","hosted-board-pr"]' ] || { echo "WL2 hub claim body: $b"; return 1; }
   [ "$(calls lead-review-land)" = 1 ] || { echo "WL2 lead-review-land launched $(calls lead-review-land) time(s): $(LOG)"; return 1; }
   ! grep -q 'another box owns the repo' <<<"$(LOG)" || { echo "WL2 dropped as foreign: $(LOG)"; return 1; }
   ! grep -q 'wake-loop.lock' "$H/calls/lead-review-land.fds" || { echo "WL2 land holds the loop lock"; return 1; }

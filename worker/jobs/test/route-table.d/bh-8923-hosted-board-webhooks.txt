@@ -1,0 +1,11 @@
+# BH-8923 (BH-7913.6): outgoing webhooks of the hosted board. GATED
+# (HARNESS_SECRET bearer): list, add, revoke, test-send, delivery list per
+# project, and the drain and the dead-alert confirm the hub lane
+# bin/hosted-board-deliver.sh calls.
+GET re:/^\/api\/hosted-board-webhooks\/p\/([a-z0-9][a-z0-9-]{0,62})$/
+POST re:/^\/api\/hosted-board-webhooks\/p\/([a-z0-9][a-z0-9-]{0,62})$/
+POST re:/^\/api\/hosted-board-webhooks\/p\/([a-z0-9][a-z0-9-]{0,62})\/([^/]+)\/revoke$/
+POST re:/^\/api\/hosted-board-webhooks\/p\/([a-z0-9][a-z0-9-]{0,62})\/([^/]+)\/test$/
+GET re:/^\/api\/hosted-board-webhooks\/p\/([a-z0-9][a-z0-9-]{0,62})\/([^/]+)\/deliveries$/
+POST /api/hosted-board-webhooks/drain
+POST /api/hosted-board-webhooks/dead-alerted

@@ -1,0 +1,11 @@
+{
+  "env": "HUB_LEASE_SKEW_S",
+  "type": "int",
+  "default": 300,
+  "min": 0,
+  "max": 3600,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/fleet-status-push.sh",
+  "note": "BH-11869: a hub lease stamp ahead of this box's clock by at most this many seconds reads as age 0. A larger lead is 'lease age unknown'. 0 = any lead is unknown. Settings row `lane.fleet-status-push.hub_lease_skew_s`."
+}

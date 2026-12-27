@@ -63,6 +63,7 @@ import { LaneRunsScreen, LaneRunListScreen, LaneRunScreen } from './screens/Lane
 import { UnblockScreen } from './screens/Unblock.js';
 import { FactoryScreen } from './screens/Factory.js';
 import { ConnectionsScreen } from './screens/Connections.js';
+import { BoardMembersScreen } from './screens/board/members.js';
 import { ErrorBoundary } from './ui/ErrorBoundary.js';
 
 export const FleetContext = createContext(null);
@@ -132,6 +133,9 @@ export const ROUTES = [
   ['/utilization', UtilizationScreen],
   // Tracker connections (BH-7924). Also at /settings/fleet/connections.
   ['/connections', ConnectionsScreen],
+  // The people on a project's hosted product board (BH-8920). Its accept-invite
+  // page (/board/:project/accept) is not a row: main.js renders it bare.
+  ['/board/:project/members', BoardMembersScreen],
   // App sends /settings and /settings/appearance to the settings shell
   // (resolveRoute below, BH-7938). These two rows stay as the fallback the
   // ROUTES readers in the tests pin.

@@ -4590,6 +4590,7 @@ br_fix_terminal() {
     command -v br_xpr_terminal >/dev/null 2>&1 && { br_xpr_terminal "$@"; return $?; }
     br_xpr_parked "$1/$2 [${3:-}]: external PR — never closed or rebuilt; left for the author"; return 3
   fi
+  command -v brca_note >/dev/null 2>&1 && brca_note "$1" "$2" "${3:-}" "${4:-}" "${5:-}" "${6:--}" terminal   # BH-11869: a red PR with no round left is named once
   case "${3:-}" in
     review-changes-requested)
       br_review_cleared "$1" "$2" "$3" "$4" && return 0
@@ -6048,7 +6049,7 @@ br_opt_family_store() {
 
 br_adjudicate() {
   local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6"
-  local st n slug head evidence prompt adj verdict issue prefix df silent ck dslug dnum
+  local st n slug head evidence prompt adj verdict issue prefix df silent ck dslug dnum drc=0
   local report adj_cases adj_prefix="" ilc_f="" ilc_rc=2 ilc_n ilc_arc
   st=$(br_load "$p" "$rkey"); n=$(br_num "$st" adjudications)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" adjudicate adjudications)
@@ -6097,15 +6098,13 @@ br_adjudicate() {
       # THE RULING BINDS TO THE HEAD READ BEFORE THE DIFF (BH-9437), and a head that moved during the read buys nothing.
       head=$(br_pr_field "$url" .head.sha 'head sha' | tr 'A-F' 'a-f')
       [ -n "$head" ] || { rm -f "$df"; say "$p/$rkey [iron-law]: the PR head is UNVERIFIABLE — adjudication not bought this tick, retried next tick"; return 0; }
-      if ! gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null; then
-        rm -f "$df"
-        say "$p/$rkey [iron-law]: the PR diff is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — adjudication not bought this tick, retried next tick"
-        return 0
-      fi
+      if command -v brpd_diff >/dev/null 2>&1; then brpd_diff "$url" "$dslug" "$dnum" "$head" "$p" "$df" || drc=$?; else GH_REASON=record-miss:pr-diff gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null || drc=75; fi   # BH-11869: a refused diff (406) is read locally
+      case "$drc" in 0|3) ;; *) rm -f "$df"; say "$p/$rkey [iron-law]: the PR diff is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — adjudication not bought this tick, retried next tick"; return 0 ;; esac
       [ "$(br_pr_field "$url" .head.sha 'head sha' | tr 'A-F' 'a-f')" = "$head" ] || { rm -f "$df"; say "$p/$rkey [iron-law]: the head moved during the diff read — adjudication not bought, retried next tick"; return 0; }
     fi
     evidence="The merge gate's iron-law scan flagged added lines in this diff. The flagged lines with 30 lines of context each:
 $(br_ironlaw_context "$df")"
+    [ "$drc" != 3 ] || evidence="$evidence"$'\n\n'"$MC_DIFF_UNSCANNED binary file(s) were not scanned; this ruling does not cover them."
     # The fingerprints of exactly the diff this ruling reads (BH-4474). Kept
     # for the ACCEPT arm; rc 2 (hit set unknown) leaves nothing to record.
     if command -v ilc_hits >/dev/null 2>&1 && ilc_f=$(mktemp); then
@@ -7158,8 +7157,8 @@ br_one() {
   # THE CI REPAIR CAP (Lane D, bin/lib/br/opt/cirepair.sh): rc 0 parked this
   # tick, rc 3 already parked (a terminal: no rung, no slot), else the ladder.
   if [ "$action" != data-lane-release ] && command -v br_opt_ci_cap_rung >/dev/null 2>&1; then
-    BR_READMEMO_LIVE=0 br_opt_ci_cap_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
-    case "$?" in 0) br_reset_token; return 0 ;; 3) br_quiet ci-parked; br_reset_token; return 3 ;; esac
+    local cicap=0; BR_READMEMO_LIVE=0 br_opt_ci_cap_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || cicap=$?
+    case "$cicap" in 0|3) ! command -v brca_note >/dev/null 2>&1 || brca_note "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ci-cap; [ "$cicap" = 0 ] || br_quiet ci-parked; br_reset_token; return "$cicap" ;; esac   # brca_note: BH-11869
   fi
   # THE AGE LADDER'S RE-PLAN (BH-3935, bin/lib/br/opt/stale.sh): rc 0 acted
   # this tick, rc 3 a terminal (no rung, no slot). A stale park NEVER reaches
@@ -7197,6 +7196,7 @@ br_one() {
     lfix=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && lfix=$(brff_used "$st" "$reason" "$lfix")   # BH-11152: this reason's family only
     action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$lfix" "$(br_fix_cap "$st" "$reason" "$p")")
     say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$lfix/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
+    [ "$action" = rebuild-fresh ] && command -v brca_note >/dev/null 2>&1 && brca_note "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" terminal   # BH-11869: this rung does not pass br_fix_terminal
     # RUNG 1b SITS IN FRONT OF THE LADDER'S ANSWER, never instead of it: the
     # displaced action rides into br_regen_rung and is dispatched by it in this
     # same tick whenever the free merge landed nothing (br_regen_ladder). It

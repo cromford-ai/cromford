@@ -1,0 +1,4 @@
+# PREPUSH RED (BH-11803): the count of heads a build pushed while its local
+# pre-push gate was still red at the fix-round bound, per project. Read by
+# bin/pipeline-health.sh once an hour.
+GET /api/prepush-red/count

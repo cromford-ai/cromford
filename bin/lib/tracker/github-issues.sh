@@ -22,6 +22,16 @@ if ! command -v gh_rest_issue_list >/dev/null 2>&1 && [ -r "$_trk_gh_here/../gh-
 fi
 unset _trk_gh_here
 
+# The write log and the dry-run test, as bin/lib/tracker.sh defines them. A
+# script that sources this adapter alone (bin/lead-enqueue.sh) had neither, so
+# TRK_DRY=1 still wrote (BH-11869). A caller's own definition is kept.
+declare -F _trk_logw >/dev/null || _trk_logw() {
+  [ -n "${TRK_LOG:-}" ] && printf '%s\n' "$1" >> "$TRK_LOG"
+  [ "${TRK_DRY:-0}" = 1 ] && printf 'DRYRUN %s\n' "$1"
+  return 0
+}
+declare -F _trk_dry >/dev/null || _trk_dry() { [ "${TRK_DRY:-0}" = 1 ]; }
+
 # The labels expression bin/lib/fc-issues.sh and bin/kind-gate.sh read with:
 # gh's [{"name":"x"}] and a bare ["x"] both.
 _TRK_GH_LABELS='[(.labels // [])[]? | if type=="object" then (.name // "") else tostring end]'

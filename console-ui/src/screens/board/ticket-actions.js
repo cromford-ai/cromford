@@ -20,12 +20,15 @@ import { api, AuthError } from '../../api.js';
 import { useApi } from '../../lib/hooks.js';
 import { Skeleton, ErrorBox } from '../../ui/primitives.js';
 import { safeHttpsUrl } from '../../lib/format.js';
-import { HB_STATUSES, HB_TURNS, assigneeLabel, newIdemKey } from '../../lib/hosted-board.js';
+import { HB_STATUSES, HB_TURNS, assigneeLabel, newIdemKey, roleRefusal } from '../../lib/hosted-board.js';
 
 export const ASSIGNEE_KINDS = ['person', 'agent'];
 
-// The answer text of a refused write: the 409 `reason`, else the server error.
+// The answer text of a refused write: the role on a 403, the 409
+// `reason`, else the server error.
 export function refusalText(e) {
+  const refused = roleRefusal(e);
+  if (refused) return refused;
   if (e && e.body && typeof e.body.reason === 'string' && e.body.reason) return e.body.reason;
   if (e && e.status === 400 && e.body && e.body.error) return `${e.body.error} is not valid`;
   return `failed: ${e && e.message ? e.message : String(e)}`;

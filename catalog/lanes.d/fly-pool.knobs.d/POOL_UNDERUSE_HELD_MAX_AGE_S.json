@@ -1,0 +1,11 @@
+{
+  "env": "POOL_UNDERUSE_HELD_MAX_AGE_S",
+  "type": "int",
+  "default": 3600,
+  "min": 0,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/lib/pool-underuse.sh",
+  "note": "BH-11869: a queued row whose .held marker was seen inside this time is not counted as work that the pool could build in the under-used alert. 0 = off: every held row is counted. Settings row `lane.fly-pool.pool_underuse_held_max_age_s`."
+}

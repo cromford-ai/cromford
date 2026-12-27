@@ -164,6 +164,7 @@ The hourly retention lane (`bin/d1-retention.sh`, `POST /api/retention/run`)
 deletes events and Idempotency-Key rows past their window.
 `retention.dry_run` applies. Tickets and comments are never deleted. They
 archive by `archived_at`.
+Outgoing webhooks and the inbound PR link: [HOSTED-BOARD-WEBHOOKS.md](HOSTED-BOARD-WEBHOOKS.md).
 
 ## Where it lives
 
@@ -179,8 +180,10 @@ archive by `archived_at`.
   `console-ui/src/lib/hosted-board.js`, the hosted pane in
   `console-ui/src/screens/Kanban.js`, and the proxy
   `console-ui/functions/api/hosted-board/[[path]].js`.
-- Seams for later waves (empty): `worker/jobs/src/routes/hosted-board-{members,intake,webhooks}.js`,
-  `console-ui/src/screens/board/{members,intake}.js`,
+- Members, roles, invites and the member session (BH-8920, wave 3):
+  [HOSTED-BOARD-MEMBERS.md](HOSTED-BOARD-MEMBERS.md).
+- Seams for later waves (empty): `worker/jobs/src/routes/hosted-board-intake.js`,
+  `console-ui/src/screens/board/intake.js`,
   `bin/hosted-board-intake.sh` (lane `board-intake`, no cron line).
 - Product names are checked by the name guard (`bin/name-guard.py`, see
   [PRODUCT-BOARD-PROVENANCE.md](PRODUCT-BOARD-PROVENANCE.md)).

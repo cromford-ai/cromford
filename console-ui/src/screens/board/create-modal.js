@@ -17,7 +17,7 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { html } from '../../router.js';
 import { api, AuthError } from '../../api.js';
 import { Modal } from '../../ui/Modal.js';
-import { newIdemKey } from '../../lib/hosted-board.js';
+import { newIdemKey, roleRefusal } from '../../lib/hosted-board.js';
 
 // The server's 400 {error:<name>} names the body field; the form shows it
 // under the field that sends it. Any other name is a form-level alert.
@@ -126,7 +126,9 @@ export function CreateTicketModal({ project, board, tickets = [], onCreated, onC
       if (e instanceof AuthError) window.dispatchEvent(new CustomEvent('dash:unauthorized'));
       const name = e && e.status === 400 && e.body && e.body.error;
       const field = name && FIELD_OF[name];
-      if (field) setErrs({ field: { [field]: `${field} is not valid` }, form: null });
+      const refused = roleRefusal(e);
+      if (refused) setErrs({ field: {}, form: refused });
+      else if (field) setErrs({ field: { [field]: `${field} is not valid` }, form: null });
       else if (name) setErrs({ field: {}, form: `${name} is not valid` });
       else setErrs({ field: {}, form: `create failed: ${errText(e)}. Try again; the retry is the same request.` });
     }

@@ -1590,6 +1590,8 @@ mc_rebase() {
            mc_log "$url rebase: PUSH_NOREQ_UNHELD $mqwhy on ${head:0:8} — no queue request, Mergify only waits on its queue conditions; ${new:0:8} is pushed (BH-11635)"
          else
            mc_log "$url rebase: SKIP_PUSH mergify-queue: $mqwhy on ${head:0:8} — the rebase result ${new:0:8} is dropped, nothing pushed (BH-8021)"
+           # BH-11869: mc_rebase_gate starts no second rebase of this head for MC_SKIPPUSH_RETRY_S.
+           mc_attempt_put "skippush $slug#$(mc_num_of_url "$url") $head $(mc_now)"
            mc_rebase_cleanup "$repo" "$wt" "$cloned"
            [ "$mqdist" = distinct ] && return 9
            return 3
@@ -4622,6 +4624,22 @@ mc_dirty_lib_load() {
   command -v mc_dirty_unheld >/dev/null 2>&1
 }
 
+# mc_skippush_recent <key> <head> — rc 0 when a rebase of this head was dropped
+#   at its push (SKIP_PUSH, the `skippush <key> <head> <epoch>` mark) less than
+#   MC_SKIPPUSH_RETRY_S seconds ago. No mark, an old one, a mark that is not a
+#   time, or the knob at 0: rc 1. (BH-11869)
+mc_skippush_recent() {
+  local win at now
+  # MC_SKIPPUSH_RETRY_S: catalog/lanes.d/merge-conductor.knobs.d/MC_SKIPPUSH_RETRY_S.json (fallback 21600)
+  win="${MC_SKIPPUSH_RETRY_S:-21600}"
+  case "$win" in ''|*[!0-9]*) win=21600 ;; esac
+  [ "$win" -gt 0 ] || return 1
+  at=$(mc_attempt_tail skippush "$1" "$2")
+  case "$at" in ''|*[!0-9]*) return 1 ;; esac
+  now=$(mc_now)
+  [ "$(( now - at ))" -lt "$win" ]
+}
+
 # mc_rebase_gate <what> — BH-8035. The one question each conductor rebase
 #   spawn asks first: does another lane own this PR? <what> names the spawn
 #   (land, eject, needs-rebase) in the log line. It reads pr_worker's row
@@ -4640,7 +4658,17 @@ mc_rebase_gate() {
   if [ "${PROVIDER:-}" = mergify ] && command -v mc_mergify_holds >/dev/null 2>&1; then
     why=$(mc_mergify_holds "$SLUG" "$URL" "$HEAD" "${RAWLBL:-}"); rc=$?
     case "$rc" in
-      0) # BH-9438 item 6: a DIRTY PR that Mergify only waits on is not held
+      0) # BH-11869: the last rebase of this head was dropped at its push
+         # because Mergify held the PR. The next one ends the same way, so both
+         # "not held" arms below wait until the mark is old.
+         if mc_skippush_recent "$KEY" "$HEAD"; then
+           MC_RBG_WHY=mergify-queue; mark="rbgate $KEY $HEAD $MC_RBG_WHY"
+           mc_attempt_has "$mark" 2>/dev/null \
+             || mc_log "$KEY LAND_SKIP mergify-queue: $why on ${HEAD:0:8} — the last rebase of this head was dropped at its push, no $what rebase for ${MC_SKIPPUSH_RETRY_S:-21600}s after it (BH-11869)"
+           mc_attempt_put "$mark"
+           return 1
+         fi
+         # BH-9438 item 6: a DIRTY PR that Mergify only waits on is not held
          # (bin/lib/mc-dirty-rebase.sh); it goes on to the migration hold check.
          if mc_dirty_lib_load && mc_dirty_unheld "$what" "$why"; then
            MC_RBG_WHY=""

@@ -1,0 +1,11 @@
+{
+  "env": "BR_RED_CAPPED_TEXT_CHARS",
+  "type": "int",
+  "default": 240,
+  "min": 40,
+  "max": 1000,
+  "unit": "characters",
+  "zero_means": null,
+  "read_in": "bin/blocked-resolver.d/bh-11869-red-capped-alert.sh",
+  "note": "BH-11869: the longest error line that the red-capped alert carries. Settings row `lane.blocked-resolver.br_red_capped_text_chars`."
+}

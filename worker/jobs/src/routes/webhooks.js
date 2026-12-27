@@ -20,6 +20,7 @@ import {
 } from "../lib/tracker-webhooks.js";
 import { mapMergeQueueDelivery } from "../lib/merge-queue-intake.js";
 import { recordGithubGate } from "../lib/pr-gate-intake.js";
+import { recordHostedBoardPrLinks } from "../lib/hosted-board-pr-link.js";
 import { recordPrRecord, prRecordStmts, prCloseAfterWake } from "../lib/pr-record-intake.js";
 import { recordIssueRecord, issueRecordStmts } from "../lib/issue-record-intake.js";
 import {
@@ -160,6 +161,12 @@ async function githubDelivery(env, t, event, raw, deliveryId) {
   // Keyed on the delivery id, so none means no row. Never throws, and the
   // response below is unchanged either way.
   await recordGithubGate(env, t, event, payload, deliveryId);
+  // BH-8923: a `Fixes <KEY>` line for a hosted-board ticket links the PR
+  // (comment, event, one wake for the closeout). Before the self-app and
+  // no-wake exits, so a PR the fleet's own App opens links too. Once per
+  // (PR, action, key) through its own ledger. Never throws; the answer below
+  // is unchanged either way.
+  await recordHostedBoardPrLinks(env, t, event, payload);
   const w = githubWakeOf(event, payload); // BH-10218: wakeOf + `repository`
   let wakes = Boolean(w && w.key);
   // BH-11227: a watched delivery that wakes no lane writes one `cache` row

@@ -1,0 +1,36 @@
+{
+  "id": "hosted-board-deliver",
+  "name": "hosted-board deliver (drain the outgoing webhook deliveries of the hosted board, one alert per dead delivery)",
+  "scope": "hub",
+  "script": "bin/hosted-board-deliver.sh",
+  "cadence": "* * * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-hosted-board-deliver",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "HOSTED_BOARD_WEBHOOK_TIMEOUT_S",
+      "read_in": "bin/hosted-board-deliver.sh",
+      "type": "int",
+      "default": 130,
+      "min": 5,
+      "max": 600,
+      "unit": "seconds",
+      "zero_means": null,
+      "required": false,
+      "note": "BH-8923: settings row lane.hosted-board-deliver.hosted_board_webhook_timeout_s. The client limit of the drain call and of `jobs-client.sh hosted-board-webhook test`. The worker answers after its sends end, so keep it above hosted_board.webhook_claim_s (120), which bounds one drain. Read as ${HOSTED_BOARD_WEBHOOK_TIMEOUT_S:-130}."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/hosted-board-deliver.log"
+  }
+}

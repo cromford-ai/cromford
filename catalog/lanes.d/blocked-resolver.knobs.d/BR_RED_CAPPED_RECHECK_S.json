@@ -1,0 +1,11 @@
+{
+  "env": "BR_RED_CAPPED_RECHECK_S",
+  "type": "int",
+  "default": 21600,
+  "min": 0,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/blocked-resolver.d/bh-11869-red-capped-alert.sh",
+  "note": "BH-11869: the shortest time between two GitHub looks at one PR with no fix rounds left. A look that finds the PR green, or a log that cannot be read, is made again after this time. 0 = look every tick. Settings row `lane.blocked-resolver.br_red_capped_recheck_s`."
+}

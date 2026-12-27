@@ -43,6 +43,19 @@ brlad_ila_rule_mark() {
   return 0
 }
 
+# brlad_diff <url> <slug> <num> <head|-> <project> <out-file> — rc 0 the diff was
+#   read: brpd_diff (bh-11869-pr-diff.sh, the API then a local git diff; its
+#   rc 3, binary files with no text, is a read here), or the API alone when
+#   that fragment is off.
+brlad_diff() {
+  local rc=0
+  if command -v brpd_diff >/dev/null 2>&1; then
+    brpd_diff "$@" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ]; return
+  fi
+  GH_REASON=record-miss:pr-diff gh_rest GET "repos/$2/pulls/$3" -H "Accept: application/vnd.github.v3.diff" > "$6" 2>/dev/null
+}
+
 # brlad_ila_head_n <p> <rkey> <url> <record-json> <n> — the adjudication count
 #   for THIS head, in BRLAD_N. Called by br_adjudicate for iron-law only.
 #   BRLAD_N=0 buys one adjudication for a moved head whose hits changed; every
@@ -66,7 +79,7 @@ brlad_ila_head_n() {
   num=$(mc_num_of_url "$url"); [ -n "$num" ] || return 0
   command -v ilc_hits >/dev/null 2>&1 && command -v ilc_covered >/dev/null 2>&1 || return 0
   df=$(mktemp) || return 0
-  if ! gh_rest GET "repos/$slug/pulls/$num" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null; then
+  if ! brlad_diff "$url" "$slug" "$num" "$cur" "$p" "$df"; then
     rm -f "$df"
     say "$p/$rkey [iron-law]: the diff of the moved head ${cur:0:8} is unreadable — held, no fix round, retried next tick (BH-9437)"
     return 0
@@ -123,7 +136,7 @@ brlad_ila_note_rules() {
   slug=$(br_slug_of_url "$url") || return 0
   num=$(mc_num_of_url "$url"); [ -n "$slug" ] && [ -n "$num" ] || return 0
   df=$(mktemp) || return 0
-  if ! gh_rest GET "repos/$slug/pulls/$num" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null; then
+  if ! brlad_diff "$url" "$slug" "$num" - "$p" "$df"; then
     rm -f "$df"
     say "$p/$rkey [iron-law]: the PR diff could not be read — the REJECT note has no RULES line (BH-9696)"
     return 0

@@ -1055,8 +1055,9 @@ CKPT_SQUASH_WIP || CKPT_SQUASH_REFUSED pr
 # queue (9 of 10 rounds lost on 2026-10-16, about 35 min each) stops the push
 # on the box. A checkout without an executable bin/prepush-gate.sh is not
 # gated (every other project). The gate's rc is not read: its summary.tsv is,
-# row by row. RED gets one fix round on the box, then, still red, stops the push (exit 6, REVIEW_BLOCKED, the text
-# names each component and its findings). COULD-NOT-RUN never stops it and
+# row by row. RED gets up to prepush.fix_rounds fix rounds on the box (BH-11803), then, still red, stops the push (exit 6, REVIEW_BLOCKED, the text
+# names each component and its findings; with row prepush.at_bound = push the
+# head is pushed red and named in the PR). COULD-NOT-RUN never stops it and
 # never reads as green: it is logged and goes into the PR body.
 # A stale schema-fragment stamp (a rebase moved main) is restamped once
 # (bin/prepush-gate.sh --restamp, one commit, no SQL change) and the gate runs
@@ -1075,7 +1076,10 @@ if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
   _PPG="$BUILD/prepush-gate"
   # BH-11442: the gate run is timed off the soft-cap clock (ps_gate_run,
   # bin/lib/pool-stage.sh); no lib, the old command.
+  # BH-11803: _PPG_SECS sums the wall time of every gate run (the time line).
+  _PPG_SECS=0
   _ppg_run() {
+    local _ppg_t0=$SECONDS
     # BH-11618: the checkout's gate gets the progress lib and this project's
     # stall windows (HARNESS_SGP_LIB, HARNESS_SGP_ROWS), so it can run each
     # component under sgp_run. No harness root: no prefix.
@@ -1090,6 +1094,7 @@ if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
     else
       ${_ppg_env[@]+"${_ppg_env[@]}"} bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
     fi
+    _PPG_SECS=$((${_PPG_SECS:-0} + SECONDS - _ppg_t0))
   }
   _ppg_ids() { awk -F'\t' -v s="$1" '$2 == s { printf "%s%s%s", (n++ ? ", " : ""), $1, ($5 != $1 && s == "red" ? " [" $5 "]" : "") }' "$_PPG/summary.tsv" 2>/dev/null; }
   # BH-7210: catalog/ci-suite-durations.tsv is git-ignored (BH-5518), so a fresh
@@ -1109,20 +1114,60 @@ if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
     _ppg_run
   fi
   _PPG_RED=$(_ppg_ids red)
-  # ONE fix round on the box before a red stops the push (the rules-pack prepr
-  # pattern, BH-3513): the findings go to the fix model, then the gate runs again.
-  # Only in block mode, and only where the builder's CC runner exists.
-  if [ -n "$_PPG_RED" ] && [ "$_PPG_MODE" = block ] && command -v CC >/dev/null 2>&1; then
-    echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE red=[${_PPG_RED}] -> one fix round" >> "$BUILD/pipeline.log"
-    CC fix "${FIX_MODEL:-}" 1800 "$BUILD/prepush-fix-run.txt" "The pre-push gate is red on branch ${BRANCH:-HEAD} in: $_PPG_RED. The findings are in $BUILD/prepush-gate.txt (and per component in $_PPG/). Fix every red finding in the repo. Never weaken, skip or delete a test to get green. A stale schema fragment stamp is fixed with 'bin/prepush-gate.sh --restamp --base $BASE'. Run 'bin/prepush-gate.sh --base $BASE' to check your work. Commit your work. Do NOT push." || true
+  # BH-11803: up to prepush.fix_rounds fix rounds on the box before a red stops
+  # the push (bin/lib/prepush-rounds.sh). Each round goes back to this build's
+  # own execute session (resumed, LADDER_RESUME_SID) with the exact finding
+  # lines; no resumable session is a fresh fix call. Only in block mode, and
+  # only where the builder's CC runner exists. No lib on HARNESS: the values
+  # before BH-11803 (1 round, a fresh fix call, block at the bound).
+  _PPRD=0
+  [ -n "${HARNESS:-}" ] && [ -r "$HARNESS/bin/lib/prepush-rounds.sh" ] && . "$HARNESS/bin/lib/prepush-rounds.sh" 2>/dev/null \
+    && command -v pprd_rounds >/dev/null 2>&1 && _PPRD=1
+  _PPG_ROUNDS=1; [ "$_PPRD" = 1 ] && _PPG_ROUNDS=$(pprd_rounds)   # fallback 1: row prepush.fix_rounds
+  _ppg_fto=1800; command -v pv_int >/dev/null 2>&1 && _ppg_fto=$(pv_int fix_timeout_s 60 7200 1800)   # fallback: row run_build.verify.fix_timeout_s
+  _ppg_r=0
+  while [ -n "$_PPG_RED" ] && [ "$_PPG_MODE" = block ] && command -v CC >/dev/null 2>&1 && [ "$_ppg_r" -lt "$_PPG_ROUNDS" ]; do
+    _ppg_r=$((_ppg_r + 1))
+    _ppg_sid=""; [ "$_PPRD" = 1 ] && _ppg_sid=$(pprd_session "$BUILD")
+    echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE round $_ppg_r/$_PPG_ROUNDS session=${_ppg_sid:-fresh} red=[${_PPG_RED}]" >> "$BUILD/pipeline.log"
+    if [ "$_PPRD" = 1 ]; then
+      _ppg_brief=$(pprd_brief "$BUILD/prepush-gate.txt" "$_PPG_RED" "${BRANCH:-HEAD}" "$BASE" "$_ppg_r" "$_PPG_ROUNDS")
+    else
+      _ppg_brief="The pre-push gate is red on branch ${BRANCH:-HEAD} in: $_PPG_RED. The findings are in $BUILD/prepush-gate.txt (and per component in $_PPG/). Fix every red finding in the repo. Never weaken, skip or delete a test to get green. A stale schema fragment stamp is fixed with 'bin/prepush-gate.sh --restamp --base $BASE'. Run 'bin/prepush-gate.sh --base $BASE' to check your work. Commit your work. Do NOT push."
+    fi
+    if [ -n "$_ppg_sid" ]; then
+      LADDER_RESUME_SID="$_ppg_sid" CC fix "${EXECUTE_MODEL:-${FIX_MODEL:-}}" "$_ppg_fto" "$BUILD/prepush-fix-run-$_ppg_r.txt" "$_ppg_brief" || true
+    else
+      CC fix "${FIX_MODEL:-}" "$_ppg_fto" "$BUILD/prepush-fix-run-$_ppg_r.txt" "$_ppg_brief" || true
+    fi
     _ppg_run
     _PPG_RED=$(_ppg_ids red)
-  fi
+  done
+  # The time the gate runs added to this build, against prepush.time_budget_s.
+  # A NOTE line, never a stop (BH-11582: no total-time kill).
+  _ppg_bud=300; [ "$_PPRD" = 1 ] && _ppg_bud=$(pprd_budget_s)   # fallback 300: row prepush.time_budget_s
+  if [ "$_PPRD" = 1 ]; then _ppg_word=$(pprd_budget_verdict "$_PPG_SECS" "$_ppg_bud"); elif [ "$_PPG_SECS" -le "$_ppg_bud" ]; then _ppg_word=within; else _ppg_word=over; fi
+  echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE time=${_PPG_SECS}s budget=${_ppg_bud}s $_ppg_word" >> "$BUILD/pipeline.log"
   _PPG_CNR=$(_ppg_ids could-not-run)
   [ -s "$_PPG/summary.tsv" ] || _PPG_CNR="the gate itself (no summary.tsv; see prepush-gate.txt)"
   echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE red=[${_PPG_RED}] could-not-run=[${_PPG_CNR}]" >> "$BUILD/pipeline.log"
+  # BH-11803: still red at the bound in block mode. Row prepush.at_bound = push
+  # sends the head out red: the PR body section and one PR comment (the
+  # `prepush red comment` span) name each red check, one line goes to the box's
+  # logs/prepush-gate.log and one prepush-red stage event to the job (the
+  # counter, GET /api/prepush-red/count). Any other value, or no lib: block.
+  PPG_RED_PUSHED=""; PPG_RED_ROUNDS="$_ppg_r"
+  _ppg_atb=block
+  [ -n "$_PPG_RED" ] && [ "$_PPG_MODE" = block ] && [ "$_PPRD" = 1 ] && _ppg_atb=$(pprd_at_bound)   # fallback block: row prepush.at_bound
   if [ -n "$_PPG_RED" ] && [ "$_PPG_MODE" = warn ]; then
     PREPR_SECTION="${PREPR_SECTION:-}"$'\n## Pre-push gate: red (mode warn)\n\n'"The pre-push gate was red in: $_PPG_RED. prepush.gate_mode is warn, so the push went on. See prepush-gate.txt in the build dir."$'\n'
+  elif [ -n "$_PPG_RED" ] && [ "$_ppg_atb" = push ]; then
+    PPG_RED_PUSHED="$_PPG_RED"
+    PREPR_SECTION="${PREPR_SECTION:-}$(pprd_section "$_PPG_RED" "$_ppg_r")"$'\n'
+    _ppg_rhead=$(git rev-parse HEAD 2>/dev/null) || _ppg_rhead=unknown
+    echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE red at the bound ($_ppg_r round(s)), prepush.at_bound=push: the push goes on red=[${_PPG_RED}]" >> "$BUILD/pipeline.log"
+    [ -n "${HARNESS:-}" ] && [ -d "$HARNESS/logs" ] && echo "$(STAMP) PREPUSH-RED-PUSHED project=$PROJECT key=$KEY head=${_ppg_rhead:0:12} ids=$_PPG_RED rounds=$_ppg_r" >> "$HARNESS/logs/prepush-gate.log"
+    type LIVE >/dev/null 2>&1 && { LIVE prepush-red PREPUSH_RED_PUSHED "head=${_ppg_rhead:0:12} rounds=$_ppg_r red=$_PPG_RED" || true; }
   elif [ -n "$_PPG_RED" ]; then
     { echo "The pre-push gate is red in: $_PPG_RED"; grep -v '^prepush-gate: .* green ' "$BUILD/prepush-gate.txt" | sed -n '1,60p'; } > "$BUILD/prepush-gate-block.txt"
     [ -x "$HARNESS/bin/alert-line.sh" ] && "$HARNESS/bin/alert-line.sh" --project "$PROJECT" \
@@ -2119,6 +2164,21 @@ if type LIVE >/dev/null 2>&1; then
   fi
 fi
 # <<< live emit pr
+# >>> prepush red comment (BH-11803)
+# The head went out red at the pre-push round bound (PPG_RED_PUSHED, set by the
+# `prepush gate` span when prepush.at_bound is push): one PR comment names each
+# red check. A failed write is one pipeline.log line, never fatal: the PR body
+# section names the checks too.
+if [ -n "${PPG_RED_PUSHED:-}" ] && [ -n "${PR_URL:-}" ]; then
+  _ppc_head=$(git rev-parse HEAD 2>/dev/null) || _ppc_head=unknown
+  if command -v pprd_comment >/dev/null 2>&1 \
+     && prr_write "$PRR_SLUG" "$PRR_NUM" comment - gh pr comment "$PR_URL" --body "$(pprd_comment "$PPG_RED_PUSHED" "${PPG_RED_ROUNDS:-1}" "$_ppc_head")" >/dev/null 2>>"$BUILD/gh-stderr.log"; then   # gh-guard-allow: a write, not a decision read
+    echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-RED comment posted on $PR_URL red=[$PPG_RED_PUSHED]" >> "$BUILD/pipeline.log"
+  else
+    echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-RED comment not posted on $PR_URL red=[$PPG_RED_PUSHED] (see gh-stderr.log)" >> "$BUILD/pipeline.log"
+  fi
+fi
+# <<< prepush red comment (BH-11803)
 # <<< pr open
 
 # --- Phase 7: the PR is an ARTIFACT of this claim -----------------------------

@@ -1,0 +1,11 @@
+{
+  "env": "MC_SKIPPUSH_RETRY_S",
+  "type": "int",
+  "default": 21600,
+  "min": 0,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/rebase.sh",
+  "note": "BH-11869: after a rebase of a head ends SKIP_PUSH mergify-queue, the same head gets no new rebase for this time while Mergify holds the PR. 0 = off: it is rebased on each pass as before. Settings row `lane.merge-conductor.mc_skippush_retry_s`."
+}

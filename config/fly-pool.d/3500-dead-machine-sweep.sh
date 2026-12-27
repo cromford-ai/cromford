@@ -170,6 +170,8 @@ fi
 # before. Nothing takes turns, and since 2026-09-14 nothing is capped either
 # unless someone wrote a number down (see the budget just below).
 if [ "${POOL_SPAWN:-1}" = 0 ]; then exit 0; fi
+# BH-11869: rows of closed tickets go before any gate that can stop the tick, and before the queue is counted.
+command -v pool_closed_ticket_sweep >/dev/null 2>&1 && pool_closed_ticket_sweep
 # The lane-failure hold (2026-09-23, see POOL_LANE_FAIL_HOLD_S): while it stands
 # a new machine would only meet the same exhausted lane, so nothing is spawned.
 if HOLDWHY=$(pool_spawn_held); then

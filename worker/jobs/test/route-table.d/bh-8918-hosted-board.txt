@@ -11,4 +11,17 @@ POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/tickets\/([^/]+)\/comm
 POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/tickets\/([^/]+)\/move$/
 POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/tickets\/([^/]+)\/turn$/
 POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/tickets\/([^/]+)\/assign$/
+# BH-8920: the member routes of hosted-board-members.js, spread before the
+# catch-all. Each checks its own credential and role (or, for accept, the
+# signed invite token).
+GET re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/me$/
+GET re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/members$/
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/members\/invite$/
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/members\/([^/]+)\/role$/
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/members\/([^/]+)\/revoke$/
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/invites\/accept$/
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/session\/sign-out$/
+# BH-8920 T5: TEST ONLY. Answers the catch-all 404 body unless the test flag,
+# a non-production HARNESS_ENV and the secret header all hold.
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/test-session$/
 * re:/^\/api\/hosted-board\//

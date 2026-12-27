@@ -79,7 +79,7 @@ brf_slug() {
   printf '%s' "$s"
 }
 
-# br_family_key <reason> <rec> <url> -> "<slug>:<shape12>", or NOTHING.
+# br_family_key <reason> <rec> <url> [project] -> "<slug>:<shape12>", or NOTHING.
 #
 # The ledger key is the (slug, sha1(normalized flagged lines)) fingerprint —
 # never a PR url, never a head sha, never a record path, because those are what
@@ -90,7 +90,7 @@ brf_slug() {
 # all print nothing, and nothing matches nothing: the park takes today's
 # per-PR adjudication. Absent is never approved.
 br_family_key() {
-  local reason="${1:-}" rec="${2:--}" url="${3:--}" lines shape slug df dslug dnum
+  local reason="${1:-}" rec="${2:--}" url="${3:--}" lines shape slug df dslug dnum drc=0
   command -v sha1sum >/dev/null 2>&1 || return 0
   case "$reason" in
     iron-law)
@@ -102,10 +102,11 @@ br_family_key() {
       df=$(mktemp) || return 0
       dslug=$(br_slug_of_url "$url") || dslug=""
       dnum=$(mc_num_of_url "$url")
-      if [ -z "$dslug" ] || [ -z "$dnum" ] \
-         || ! gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" >"$df" 2>/dev/null; then
-        rm -f "$df"; return 0
-      fi
+      # BH-11869: brpd_diff falls back to a local git diff when the API refuses.
+      if [ -z "$dslug" ] || [ -z "$dnum" ]; then drc=75
+      elif command -v brpd_diff >/dev/null 2>&1; then brpd_diff "$url" "$dslug" "$dnum" - "${4:-}" "$df" || drc=$?
+      else GH_REASON=record-miss:pr-diff gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" >"$df" 2>/dev/null || drc=75; fi
+      if [ "$drc" != 0 ] && [ "$drc" != 3 ]; then rm -f "$df"; return 0; fi
       lines=$(brf_flagged "$df"); rm -f "$df" ;;
     test-tamper)
       slug=test-tamper
@@ -118,7 +119,7 @@ br_family_key() {
   brf_sanitize "$slug:$shape"
 }
 
-# brf_key_for <reason> <rec> <url> — br_family_key, memoised, ANSWERED IN
+# brf_key_for <reason> <rec> <url> [project] — br_family_key, memoised, ANSWERED IN
 # $BRF_KEY rather than on stdout. Both hooks are called by br_adjudicate
 # directly and never inside a `$( )`, so a global set here reaches the record
 # hook of the SAME row and dies with that row's subshell — which is what makes
@@ -235,7 +236,7 @@ br_opt_family_pre() {
   # than record an ACCEPT (a TEST-CHANGE block, then a resume or a fresh
   # rebuild). Carrying a tamper ruling that way would silently drop the park.
   [ "$reason" = iron-law ] || return 1
-  brf_key_for "$reason" "$rec" "$url"; key="${BRF_KEY:-}"
+  brf_key_for "$reason" "$rec" "$url" "$p"; key="${BRF_KEY:-}"
   [ -n "$key" ] || return 1
   row=$(brf_store_get "$key") || return 1
   [ -n "$row" ] || return 1
@@ -294,7 +295,7 @@ br_opt_family_pre() {
 br_opt_family_record() {
   local p="$1" rkey="$2" reason="$3" rec="${4:--}" url="${5:--}" verdict="${6:-}" key
   [ "$verdict" = ACCEPT ] || return 0
-  brf_key_for "$reason" "$rec" "$url"; key="${BRF_KEY:-}"
+  brf_key_for "$reason" "$rec" "$url" "$p"; key="${BRF_KEY:-}"
   [ -n "$key" ] || return 0
   brf_store_put "$key" "$p" "$rkey" "$url"
   return 0

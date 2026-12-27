@@ -183,7 +183,7 @@ test('an unknown path matches nothing, so the entry point can 404 it', () => {
 
 // The bearer is checked between the open table and the gated one, so a route in
 // the wrong table is a route with the wrong credential.
-test('only the three tracker webhooks, the two ci-durations routes, the two ci-test-tiers routes, the three suite-ledger routes, the board webhook and the ten hosted-board routes are open; each webhook is open to every method', () => {
+test('only the three tracker webhooks, the two ci-durations routes, the two ci-test-tiers routes, the three suite-ledger routes, the board webhook and the eighteen hosted-board routes are open; each webhook is open to every method', () => {
   // BH-4079 added Jira and Linear beside GitHub; each carries its own HMAC.
   // Sentry/PagerDuty intake is out of scope, so no other /webhooks/* opens.
   // BH-5653: the ci-durations pair carries its own scoped bearer
@@ -202,6 +202,11 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
   // TEST-CHANGE (BH-11459): the suite-ledger family gains the two load-map
   // routes (PUT /api/suite-results/loads, POST /api/suite-results/loads/hits),
   // each checking credentialClass() itself. Every earlier assertion stays.
+  // TEST-CHANGE (BH-8920): the hosted-board family gains the seven member rows
+  // of hosted-board-members.js (me, members, invite, role, revoke, accept,
+  // sign-out), spread before its catch-all row, and the test-only
+  // test-session row (T5: the catch-all 404 body unless flag, non-production
+  // HARNESS_ENV and secret all hold). Every earlier assertion stays.
   const HB = '^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})';
   assert.deepEqual(OPEN_ROUTES.map(sigOf), ['* /webhooks/github', '* /webhooks/jira', '* /webhooks/linear',
     'POST /api/ci/suite-durations', 'GET /api/ci/suite-durations',
@@ -213,7 +218,12 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
     `GET re:/${HB}\\/boards\\/([^/]+)\\/tickets$/`, `POST re:/${HB}\\/boards\\/([^/]+)\\/tickets$/`,
     `GET re:/${HB}\\/tickets\\/([^/]+)$/`, `POST re:/${HB}\\/tickets\\/([^/]+)\\/comments$/`,
     `POST re:/${HB}\\/tickets\\/([^/]+)\\/move$/`, `POST re:/${HB}\\/tickets\\/([^/]+)\\/turn$/`,
-    `POST re:/${HB}\\/tickets\\/([^/]+)\\/assign$/`, '* re:/^\\/api\\/hosted-board\\//']);
+    `POST re:/${HB}\\/tickets\\/([^/]+)\\/assign$/`,
+    `GET re:/${HB}\\/me$/`, `GET re:/${HB}\\/members$/`, `POST re:/${HB}\\/members\\/invite$/`,
+    `POST re:/${HB}\\/members\\/([^/]+)\\/role$/`, `POST re:/${HB}\\/members\\/([^/]+)\\/revoke$/`,
+    `POST re:/${HB}\\/invites\\/accept$/`, `POST re:/${HB}\\/session\\/sign-out$/`,
+    `POST re:/${HB}\\/test-session$/`,
+    '* re:/^\\/api\\/hosted-board\\//']);
   // The hosted-board prefix row must not take a gated route: the admin family
   // and every other /api/* path stay behind the bearer.
   for (const path of ['/api/hosted-board-admin/setup', '/api/hosted-board-admin/revoke', '/api/hosted-board', '/api/jobs']) {

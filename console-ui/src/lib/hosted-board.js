@@ -19,6 +19,7 @@ const base = (project) => `${HB_PREFIX}${enc(project)}`;
 
 // The one literal form of each console path this wave adds.
 export const boardHref = (project) => `/board/${enc(project)}`;
+export const membersHref = (project) => `${boardHref(project)}/members`;
 export const ticketHref = (project, key) => `/t/${enc(key)}?project=${enc(project)}`;
 
 // A key that passes the proxy's ^[A-Za-z0-9._:-]{8,128}$.
@@ -30,9 +31,16 @@ export function newIdemKey() {
   return `hb-${[...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
+// The text of a role refusal (403 forbidden, from ROLE_RULES in the worker), or
+// null for any other failure.
+export const roleRefusal = (e) => (e && e.status === 403 && e.body && e.body.error === 'forbidden'
+  ? `Your role (${e.body.role || 'unknown'}) cannot do this.` : null);
+
 // hostedBoardApi({get, request}) -> the hb* calls. `request(path, init)` is
-// api.js's own request: it throws AuthError on 403, and Error with .status and
-// .body on any other failure, so a 409 keeps its `reason`.
+// api.js's own request: it throws AuthError on a
+// lost session (403), and Error with .status and
+// .body on any other failure, so a 409 keeps its `reason` and
+// a role refusal (403 forbidden) keeps its `role`.
 export function hostedBoardApi({ get, request }) {
   const keyed = (path, payload, key) => {
     if (!key) return Promise.reject(new Error('a hosted-board write needs an idempotency key'));

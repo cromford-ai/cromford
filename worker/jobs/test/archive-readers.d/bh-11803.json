@@ -1,0 +1,16 @@
+{
+ "ticket": "BH-11803",
+ "note": "The pushed-red counter (src/routes/prepush-red.js, GET /api/prepush-red/count). Its one caller, bin/pipeline-health.sh, asks for PREPUSH_RED_DAYS days (default 7, refused outside 1..30), inside stage_events' 90-day hot floor (retention.stage_events.days), so it stays on the hot store. The route has no upper cap on days: a hand call for more than the hot floor counts the hot rows only. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/prepush-red.js",
+   "line_hint": 32,
+   "match": "FROM stage_events e JOIN jobs j ON j.id = e.job_id",
+   "table": "stage_events",
+   "window": "30 d (the caller's PREPUSH_RED_DAYS, 1..30, default 7)",
+   "window_days": 30,
+   "class": "narrow",
+   "status": "hot-only"
+  }
+ ]
+}

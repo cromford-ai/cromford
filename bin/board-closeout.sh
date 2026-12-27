@@ -62,6 +62,16 @@
 # (bin/lib/prod-red-defer.sh) it exits 4 before any request. The RESULT stays
 # unmarked, and the sweep posts it after the next green deploy.
 #
+# PR LINK MODE (BH-8923). bin/hosted-board-pr-link.sh writes a record dir with
+# a RESULT line and an empty `pr-link` file for an inbound PR link of the
+# hosted board (a PR line `Fixes <KEY>`). With that file this script skips two
+# things and nothing else: the client-court guard (the newest comment is the
+# worker's system link comment, so the guard would refuse every link; a
+# person's PR that names the ticket is the team acting on it), and its own
+# comment POST (the worker already wrote `PR: <url>`, so comment-then-move
+# still holds). The release-model, review-probe and production-red rules and
+# the move POST are the same. Without the file every path is unchanged.
+#
 # exit 0 posted · 3 switched off · 4 not a close-out this lane words, or a
 # merged close-out that waits for a green deploy · 1 could not post (the caller
 # leaves the relay path to carry it, exactly as today).
@@ -88,6 +98,7 @@ command -v builder_direct_on >/dev/null 2>&1 || { say "bin/lib/builder-direct.sh
 [ -s "$BUILD/RESULT" ] || { say "no RESULT in $BUILD"; exit 4; }
 
 RLINE=$(head -1 "$BUILD/RESULT")
+PR_LINK=0; [ -e "$BUILD/pr-link" ] && PR_LINK=1
 # Already carries the marker: this build has been closed out once. Posting again
 # would put a second comment on a client's ticket, which is the one failure this
 # whole path must not have.
@@ -151,7 +162,8 @@ VERIFIED="The repo's own build and test suite ran green in this build, and an ad
 # A finished build must not close-out a ticket that is still waiting on the
 # client, not ready, or whose newest comment is from the harness/system. The
 # gate is fail-open OK, so a broken fetch never blocks a legitimate close-out.
-GB=$("$BIN/triage-gate.sh" "$PROJECT" --buildable "$TICKET" 2>/dev/null) || GB="OK"
+GB=OK
+[ "$PR_LINK" = 1 ] || GB=$("$BIN/triage-gate.sh" "$PROJECT" --buildable "$TICKET" 2>/dev/null) || GB="OK"
 case "$GB" in
   BLOCKED*) say "client-court, not posting ($GB)"; exit 4 ;;
 esac
@@ -322,7 +334,9 @@ if [ "$RP_HOLD" = 1 ]; then
 fi
 BODY_HTML="<p>$(esc "$LEAD")</p>${WHAT_HTML}${SLICE_HTML}${LINKS_HTML}<p>Code: <a href=\"$(esc "$PR_URL")\">$(esc "$PR_URL")</a></p><p>$(esc "$VERIFIED")</p>"
 
-RESP=$(CURL -X POST -d "$(jq -nc --arg b "$BODY_HTML" '{body:$b}')" \
+# PR link mode (BH-8923): the worker wrote the link comment; no second one.
+RESP='{"comment":"pr-link"}'
+[ "$PR_LINK" = 1 ] || RESP=$(CURL -X POST -d "$(jq -nc --arg b "$BODY_HTML" '{body:$b}')" \
   "$PROD$PREFIX/tickets/$TICKET/comments" 2>/dev/null)
 # A board that answers with anything other than a comment object has NOT taken
 # the comment, and saying so is the whole point: the caller then leaves the

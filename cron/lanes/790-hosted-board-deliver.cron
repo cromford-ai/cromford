@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── HOSTED-BOARD DELIVER (BH-8923) ──────────────────────────────────────────
+# Every minute. One POST /api/hosted-board-webhooks/drain: the worker sends the
+# due outgoing webhook deliveries of the hosted board, signed, and records
+# delivered, a retry with backoff, or dead. One alert line per dead delivery
+# (bin/alert-line.sh --id hosted-board-webhook-dead-<id>). An empty drain is 3
+# D1 statements. It gates no other lane. Kill: flags/lane-off-hosted-board-deliver
+# (pending rows then wait). Log: logs/hosted-board-deliver.log.
+* * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/hosted-board-deliver.sh >/dev/null 2>&1

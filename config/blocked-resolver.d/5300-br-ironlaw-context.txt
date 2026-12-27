@@ -32,7 +32,7 @@ br_opt_family_store() {
 
 br_adjudicate() {
   local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6"
-  local st n slug head evidence prompt adj verdict issue prefix df silent ck dslug dnum
+  local st n slug head evidence prompt adj verdict issue prefix df silent ck dslug dnum drc=0
   local report adj_cases adj_prefix="" ilc_f="" ilc_rc=2 ilc_n ilc_arc
   st=$(br_load "$p" "$rkey"); n=$(br_num "$st" adjudications)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" adjudicate adjudications)
@@ -81,15 +81,13 @@ br_adjudicate() {
       # THE RULING BINDS TO THE HEAD READ BEFORE THE DIFF (BH-9437), and a head that moved during the read buys nothing.
       head=$(br_pr_field "$url" .head.sha 'head sha' | tr 'A-F' 'a-f')
       [ -n "$head" ] || { rm -f "$df"; say "$p/$rkey [iron-law]: the PR head is UNVERIFIABLE — adjudication not bought this tick, retried next tick"; return 0; }
-      if ! gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null; then
-        rm -f "$df"
-        say "$p/$rkey [iron-law]: the PR diff is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — adjudication not bought this tick, retried next tick"
-        return 0
-      fi
+      if command -v brpd_diff >/dev/null 2>&1; then brpd_diff "$url" "$dslug" "$dnum" "$head" "$p" "$df" || drc=$?; else GH_REASON=record-miss:pr-diff gh_rest GET "repos/$dslug/pulls/$dnum" -H "Accept: application/vnd.github.v3.diff" > "$df" 2>/dev/null || drc=75; fi   # BH-11869: a refused diff (406) is read locally
+      case "$drc" in 0|3) ;; *) rm -f "$df"; say "$p/$rkey [iron-law]: the PR diff is UNVERIFIABLE (HTTP $GH_REST_STATUS${GH_REST_REASON:+ $GH_REST_REASON}) — adjudication not bought this tick, retried next tick"; return 0 ;; esac
       [ "$(br_pr_field "$url" .head.sha 'head sha' | tr 'A-F' 'a-f')" = "$head" ] || { rm -f "$df"; say "$p/$rkey [iron-law]: the head moved during the diff read — adjudication not bought, retried next tick"; return 0; }
     fi
     evidence="The merge gate's iron-law scan flagged added lines in this diff. The flagged lines with 30 lines of context each:
 $(br_ironlaw_context "$df")"
+    [ "$drc" != 3 ] || evidence="$evidence"$'\n\n'"$MC_DIFF_UNSCANNED binary file(s) were not scanned; this ruling does not cover them."
     # The fingerprints of exactly the diff this ruling reads (BH-4474). Kept
     # for the ACCEPT arm; rc 2 (hit set unknown) leaves nothing to record.
     if command -v ilc_hits >/dev/null 2>&1 && ilc_f=$(mktemp); then

@@ -447,8 +447,8 @@ br_one() {
   # THE CI REPAIR CAP (Lane D, bin/lib/br/opt/cirepair.sh): rc 0 parked this
   # tick, rc 3 already parked (a terminal: no rung, no slot), else the ladder.
   if [ "$action" != data-lane-release ] && command -v br_opt_ci_cap_rung >/dev/null 2>&1; then
-    BR_READMEMO_LIVE=0 br_opt_ci_cap_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey"
-    case "$?" in 0) br_reset_token; return 0 ;; 3) br_quiet ci-parked; br_reset_token; return 3 ;; esac
+    local cicap=0; BR_READMEMO_LIVE=0 br_opt_ci_cap_rung "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" || cicap=$?
+    case "$cicap" in 0|3) ! command -v brca_note >/dev/null 2>&1 || brca_note "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" ci-cap; [ "$cicap" = 0 ] || br_quiet ci-parked; br_reset_token; return "$cicap" ;; esac   # brca_note: BH-11869
   fi
   # THE AGE LADDER'S RE-PLAN (BH-3935, bin/lib/br/opt/stale.sh): rc 0 acted
   # this tick, rc 3 a terminal (no rung, no slot). A stale park NEVER reaches
@@ -486,6 +486,7 @@ br_one() {
     lfix=$(br_num "$st" fixrounds); command -v brff_used >/dev/null 2>&1 && lfix=$(brff_used "$st" "$reason" "$lfix")   # BH-11152: this reason's family only
     action=$(br_ladder_rung "$class" "$(br_num "$st" mechanicals)" "$lfix" "$(br_fix_cap "$st" "$reason" "$p")")
     say "$p/$rkey [$reason/$class]: ladder rung: $action (shape=$(br_shape "$st") mechanical=$(br_num "$st" mechanicals)/$MAX_MECHANICAL fix=$lfix/$(br_fix_cap "$st" "$reason" "$p") rebuilds=$(br_num "$st" rebuilds)/$(br_rebuild_cap "$st"))"
+    [ "$action" = rebuild-fresh ] && command -v brca_note >/dev/null 2>&1 && brca_note "$p" "$rkey" "$reason" "$url" "$rec" "$tkey" terminal   # BH-11869: this rung does not pass br_fix_terminal
     # RUNG 1b SITS IN FRONT OF THE LADDER'S ANSWER, never instead of it: the
     # displaced action rides into br_regen_rung and is dispatched by it in this
     # same tick whenever the free merge landed nothing (br_regen_ladder). It

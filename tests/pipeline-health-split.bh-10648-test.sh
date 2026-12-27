@@ -10,7 +10,7 @@
 #       row, 3 tab fields, mode 755; bash -n on the render
 #   P3  the fragment set: NNNN-<slug>.txt or README.md only, 20 or more
 #       fragments, none over 200 lines; a re-cut with the registry's `# cut:`
-#       line gives the same names and bytes
+#       line gives the same names and bytes for the cut (NN00) fragments
 #   P4  --write in a scratch copy keeps the bytes and gives mode 755
 #   M1  mutant: a registry row that says 644 makes the P4 mode check fail
 #   P5  tests/split-overlap.bh-9704-test.sh with the pipeline-health SO_*
@@ -135,11 +135,20 @@ case "$CUTCMD" in
   *) bad "P3: $PREG must carry a '# cut: bin/render-split.sh --cut $PH ...' line, got [$CUTCMD]" ;;
 esac
 if [ -n "$CUTCMD" ]; then
+  # The re-cut judges the CUT fragments (NN00-<slug>.txt) only. A block added
+  # after the cut is a new fragment numbered between its neighbours
+  # (config/pipeline-health.d/README.md: `2950-<slug>.txt`), and a re-cut
+  # never makes such a name, so the re-cut runs on the render of the NN00
+  # fragments alone. P1 and --check still pin the render to every fragment.
+  # (BH-11803 added the first such fragment, 4850; before, P3 was red for any
+  # add, against its own P5 case.)
   scratch "$G"; rm -f "$G/$PD"/[0-9]*.txt
+  ( LC_ALL=C; set +f; for f in "$DIR/$PD"/[0-9][0-9]00-*.txt; do cat "$f"; done ) > "$G/$PH"
   eval "set -- ${CUTCMD#bin/render-split.sh }"
   rs --root "$G" "$@"
-  [ "$RC" = 0 ] && diff -r -x README.md "$G/$PD" "$DIR/$PD" >/dev/null && ok \
-    || bad "P3: a re-cut from the '# cut:' line must give the committed fragments byte for byte, rc=$RC err=[$ERR] $(diff -rq -x README.md "$G/$PD" "$DIR/$PD" 2>&1 | head -5)"
+  P3X=(-x README.md -x '[0-9][0-9][1-9][0-9]-*' -x '[0-9][0-9][0-9][1-9]-*')
+  [ "$RC" = 0 ] && diff -r "${P3X[@]}" "$G/$PD" "$DIR/$PD" >/dev/null && ok \
+    || bad "P3: a re-cut from the '# cut:' line must give the committed NN00 fragments byte for byte, rc=$RC err=[$ERR] $(diff -rq "${P3X[@]}" "$G/$PD" "$DIR/$PD" 2>&1 | head -5)"
 fi
 
 # ============================== P4 write keeps mode ==============================

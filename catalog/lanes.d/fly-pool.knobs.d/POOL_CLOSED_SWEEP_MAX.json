@@ -1,0 +1,11 @@
+{
+  "env": "POOL_CLOSED_SWEEP_MAX",
+  "type": "int",
+  "default": 20,
+  "min": 0,
+  "max": 500,
+  "unit": "rows",
+  "zero_means": "off",
+  "read_in": "bin/lib/pool-closed-ticket.sh",
+  "note": "BH-11869: how many queued rows, whose ticket is not in the open listing, the pool tick reads one by one to find closed tickets. The next tick starts after the last row read. 0 = off: no sweep. Settings row `lane.fly-pool.pool_closed_sweep_max`."
+}

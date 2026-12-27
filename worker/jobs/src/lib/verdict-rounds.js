@@ -5,7 +5,8 @@
 // /api/jobs/:id/artifacts). A lead BLOCK landed in the `verdicts` table alone,
 // so a reader of the history saw the builder's APPROVE as the last word on a
 // PR the lead had blocked. recordLeadRound appends the lead round to the PR's
-// ledger job; currentVerdicts answers the newest round per PR url.
+// ledger job; currentVerdicts answers the standing verdict per PR url: a lead or
+// human row on the PR's newest head wins over a builder round there (BH-11869).
 //
 // The standing job_artifacts(kind=verdict) row is NOT changed here: every
 // merge gate reads it, and the lead gate fact rides lib/pr-gate-intake.js.
@@ -81,24 +82,77 @@ export function verdictState(verdict, by) {
 // takes the bare columns from the row that holds MAX(h.id). Index use:
 // idx_artifacts_ref for the IN list, idx_verdict_history_job for the join
 // (test V13, EXPLAIN QUERY PLAN at 20,000 artifacts and 120,000 rounds).
+// A lead round whose verdicts row was retracted is no round (BH-11869). The CASE
+// keeps json_extract off a builder round's detail, which need not be JSON.
+// sql-ident-ok: LEAD_ROUND_SQL_LIST is a constant list of literal words
 export const CURRENT_VERDICTS_SQL =
   `SELECT a.artifact_ref AS pr, MAX(h.id) AS id, h.verdict, h.source, h.reviewed_sha, h.created_at,
           COUNT(*) AS rounds
      FROM job_artifacts a JOIN verdict_history h ON h.job_id=a.job_id
     WHERE a.artifact_kind='pr_url' AND a.artifact_ref IN (SELECT value FROM json_each(?1))
+      AND COALESCE(CASE WHEN h.source IN (${LEAD_ROUND_SQL_LIST}) AND json_valid(h.detail)
+                        THEN json_extract(h.detail,'$.verdicts_id') END, 0)
+          NOT IN (SELECT verdict_id FROM verdict_retractions)
     GROUP BY a.artifact_ref
     LIMIT ?2`;
+
+// The newest standing row per PR, head and source (BH-11869). ?1 is one JSON
+// array of {url, repo, pr}. A PR that no ledger job tracks is not answered (the
+// same rule as the history select). Index use: idx_artifacts_ref for the
+// tracked check, idx_verdicts_pr_head for the join, the rowid of
+// verdict_retractions (test S9, EXPLAIN QUERY PLAN at 100,000 verdicts).
+// CROSS JOIN fixes the order: the asked PRs drive, at most the cap of them.
+// sql-ident-ok: LEAD_ROUND_SQL_LIST is a constant list of literal words
+export const STANDING_ROWS_SQL =
+  `SELECT json_extract(q.value,'$.url') AS url, MAX(v.id) AS id, v.verdict, v.source,
+          v.head_sha AS reviewed_sha, v.created_at
+     FROM json_each(?1) q
+     CROSS JOIN verdicts v ON v.repo=json_extract(q.value,'$.repo') AND v.pr=json_extract(q.value,'$.pr')
+    WHERE v.source IN (${LEAD_ROUND_SQL_LIST})
+      AND v.id NOT IN (SELECT verdict_id FROM verdict_retractions)
+      AND EXISTS (SELECT 1 FROM job_artifacts a
+                   WHERE a.artifact_kind='pr_url' AND a.artifact_ref=json_extract(q.value,'$.url'))
+    GROUP BY q.key, v.head_sha, v.source`;
+
+// pickStanding(round, rows) — the one record a PR shows. The PR's head is the
+// sha of its newest record, by time; a tie is the round's. On that head a human
+// row wins, then a lead row. A risk-tier row is no reviewer: it shows only when
+// it is itself the newest record. A newest round with no sha names no head, so
+// the newest reviewer row stands. Else the round.
+export function pickStanding(round, rows) {
+  const newer = (a, b) => (!b || String(a.created_at) > String(b.created_at) ? a : b);
+  const newest = rows.reduce((n, r) => newer(r, n), round || null);
+  const last = (list, source) => list.filter((r) => r.source === source).sort((a, b) => b.id - a.id)[0];
+  const on = newest && newest.reviewed_sha ? rows.filter((r) => r.reviewed_sha === newest.reviewed_sha) : rows;
+  const human = last(on, "human");
+  const lead = last(on, "lead");
+  if (newest && newest.reviewed_sha) return human || lead || newest;
+  return [human, lead].filter(Boolean).sort((a, b) => b.id - a.id)[0] || newest;
+}
+
+const PR_URL_RE = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/;
 
 export async function currentVerdicts(env, prs) {
   const out = {};
   if (!prs.length) return out;
-  await ensureTable(env, "verdict_history");
-  const res = await env.DB.prepare(CURRENT_VERDICTS_SQL).bind(JSON.stringify(prs), prs.length).all();
-  for (const r of (res && res.results) || []) {
+  await Promise.all(["verdict_history", "verdicts", "verdict_retractions"].map((name) => ensureTable(env, name)));
+  const asked = prs.map((url) => [url, PR_URL_RE.exec(url)]).filter(([, m]) => m)
+    .map(([url, m]) => ({ url, repo: m[1], pr: Number(m[2]) }));
+  const [hist, standing] = await Promise.all([
+    env.DB.prepare(CURRENT_VERDICTS_SQL).bind(JSON.stringify(prs), prs.length).all(),
+    env.DB.prepare(STANDING_ROWS_SQL).bind(JSON.stringify(asked)).all(),
+  ]);
+  const rounds = new Map(((hist && hist.results) || []).map((r) => [r.pr, r]));
+  const rows = new Map();
+  for (const r of (standing && standing.results) || []) rows.set(r.url, [...(rows.get(r.url) || []), r]);
+  for (const url of prs) {
+    const round = rounds.get(url);
+    const r = pickStanding(round, rows.get(url) || []);
+    if (!r) continue;
     const by = roundBy(r.source);
-    out[r.pr] = {
+    out[url] = {
       verdict: r.verdict, by, state: verdictState(r.verdict, by),
-      reviewed_sha: r.reviewed_sha ?? null, at: r.created_at ?? null, rounds: Number(r.rounds) || 0,
+      reviewed_sha: r.reviewed_sha ?? null, at: r.created_at ?? null, rounds: Number(round && round.rounds) || 0,
     };
   }
   return out;
