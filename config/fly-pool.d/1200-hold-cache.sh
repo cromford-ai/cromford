@@ -45,6 +45,14 @@ pool_ai_listing_page() {
   return 0
 }
 
+# pool_hold_issue_read <n> — one issue, in pool_rest_read's shape, with the hold
+# read's cut (BH-7942). The knob it sets is lane-only (BH-7436, BH-11903), so a
+# lib that needs this read (bin/lib/pool-closed-ticket.sh) calls this function.
+pool_hold_issue_read() {
+  local POOL_GH_READ_TIMEOUT_S="${POOL_HOLD_READ_TIMEOUT_S:-45}"
+  pool_rest_read "repos/$POOL_SLUG/issues/$1" "${POOL_SLUG_TOK:-}"
+}
+
 # pool_hold_list_prime — the open ai-build issue listing, once per process,
 # into _POOL_HOLD_LKEY[<n>]. _POOL_HOLD_LIST says how it went: ok, truncated
 # (the page cap was reached on a full page; later issues miss) or

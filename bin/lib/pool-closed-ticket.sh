@@ -9,9 +9,8 @@
 # sweep asks the one question before any of those gates.
 #
 # Sourced by bin/fly-pool.sh, never executed. It reads the caller's P QDIR PDIR
-# PMARKS POOL_SLUG POOL_SLUG_TOK and calls its pool_gates_applicable,
-# pool_hold_cache_knobs, pool_hold_list_prime, pool_rest_read, QROW,
-# pool_hold_clear and say.
+# PMARKS and calls its pool_gates_applicable, pool_hold_cache_knobs,
+# pool_hold_list_prime, pool_hold_issue_read, QROW, pool_hold_clear and say.
 #
 # READS. The open ai-build listing is the one the HOLD gate primes, so it adds
 # no call. A ticket in it is open. Every other ticket is only a CANDIDATE (the
@@ -56,7 +55,7 @@ pool_closed_ticket_sweep() {
     [ "$tried" -lt "$max" ] || break
     tried=$((tried + 1)); last="$key"
     # The same cut as every other hold read (BH-7942, POOL_HOLD_READ_TIMEOUT_S).
-    out=$(POOL_GH_READ_TIMEOUT_S="${POOL_HOLD_READ_TIMEOUT_S:-45}" pool_rest_read "repos/$POOL_SLUG/issues/$n" "${POOL_SLUG_TOK:-}")
+    out=$(pool_hold_issue_read "$n")
     code=$(head -n 1 <<<"$out")
     # A read that was cut or got no status line: the next ones would cost the
     # tick a timeout each. The rest waits, and the next tick starts after this row.

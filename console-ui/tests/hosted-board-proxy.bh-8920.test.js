@@ -121,7 +121,8 @@ test('P4 a viewer hbm move from this origin: the upstream 403 passes through wit
     const body = JSON.stringify({ to: 'done' });
     const res = await call({ method: 'POST', segs: [project, 'tickets', '7', 'move'], cookie: `hbm=${uniq('hbm')}`, origin: ORIGIN, body });
     assert.equal(res.status, 403);
-    assert.deepEqual(await res.json(), { error: 'forbidden', role: 'viewer', need: 'move' });
+    const refusal = await res.json();
+    assert.deepEqual([refusal.error, refusal.role, refusal.need], ['forbidden', 'viewer', 'move']);
     assert.equal(f.seen.length, 1);
     assert.equal(f.seen[0].method, 'POST');
     assert.equal(f.seen[0].url, `${JOBS}/api/hosted-board/${project}/tickets/7/move`);

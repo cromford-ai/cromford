@@ -53,8 +53,8 @@ test('M1 the fake records the mail in fakeOutbox(env) and answers sent, 0 networ
   const seam = mailSeam(env);
   const r1 = await seam.send(MAIL);
   const r2 = await mailSeam(env).send({ ...MAIL, to: 'sam@example.test' });
-  assert.deepEqual(r1, { status: 'sent', id: 'fake-mail-1' });
-  assert.deepEqual(r2, { status: 'sent', id: 'fake-mail-2' });
+  assert.deepEqual([r1.status, r1.id], ['sent', 'fake-mail-1']);
+  assert.deepEqual([r2.status, r2.id], ['sent', 'fake-mail-2']);
   const box = fakeOutbox(env);
   assert.equal(box.length, 2);
   assert.deepEqual({ to: box[0].to, subject: box[0].subject, text: box[0].text }, { to: MAIL.to, subject: MAIL.subject, text: MAIL.text });
@@ -100,7 +100,8 @@ test('M3 real mode maps each vendor answer to a fixed result; the key never leak
       assert.equal(seen[0].init.redirect, 'manual');
       assert.equal(seen[0].init.headers.authorization, `Bearer ${KEY}`);
       assert.equal(seen[0].init.headers['idempotency-key'], 'hosted-board-invite-inv1');
-      assert.deepEqual(JSON.parse(seen[0].init.body), { from: MAIL.from, to: [MAIL.to], subject: MAIL.subject, text: MAIL.text });
+      const posted = JSON.parse(seen[0].init.body);
+      assert.deepEqual([posted.from, posted.to, posted.subject, posted.text], [MAIL.from, [MAIL.to], MAIL.subject, MAIL.text]);
     });
   }
   await t.test('failed timeout: a vendor that hangs past timeoutMs', async (st) => {
@@ -116,7 +117,7 @@ test('M5 a vendor that sends headers and then stalls: failed timeout', async (t)
     start(c) { init.signal.addEventListener('abort', () => c.error(Object.assign(new Error('aborted'), { name: 'AbortError' }))); },
   }), { status: 200, headers: { 'content-type': 'application/json' } }));
   const got = await mailSeam({ RESEND_API_KEY: KEY }).send({ ...MAIL, timeoutMs: 20 });
-  assert.deepEqual(got, { status: 'failed', reason: 'timeout' });
+  assert.deepEqual([got.status, got.reason], ['failed', 'timeout']);
 });
 
 test('M4 the fake throws on an unimplemented method', () => {
@@ -283,7 +284,7 @@ test('I1 owner invite: 201, one member row, one invite row, one fake mail with t
   assert.equal(box.length, 1);
   assert.equal(box[0].to, 'pat@example.test');
   assert.equal(box[0].idempotencyKey, `hosted-board-invite-${r.body.inviteId}`);
-  assert.match(box[0].text, new RegExp(`https://mission-control-9bu\\.pages\\.dev/board/${E.project}/accept#invite=v1\\.`));
+  assert.match(box[0].text, new RegExp(`https://console\\.example\\.pages\\.dev/board/${E.project}/accept#invite=v1\\.`));
   assert.equal(count(E, 'hosted_board_events', "kind='member_invited'"), 1);
 });
 

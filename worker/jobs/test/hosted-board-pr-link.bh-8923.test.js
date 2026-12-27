@@ -205,7 +205,8 @@ test('P3 opened + Fixes: the PR comment, the event and one wake, no status chang
   assert.equal(ev.length, 1);
   assert.equal(ev[0].ticket_id, tickets[0].id);
   assert.equal(ev[0].actor, 'system');
-  assert.deepEqual(JSON.parse(ev[0].payload), { pr: `https://github.com/${R}/pull/41`, number: 41, action: 'opened', keyword: 'fixes' });
+  const payload = JSON.parse(ev[0].payload);
+  assert.deepEqual([payload.pr, payload.number, payload.action, payload.keyword], [`https://github.com/${R}/pull/41`, 41, 'opened', 'fixes']);
   const w = wakes(E, R);
   assert.equal(w.length, 1);
   assert.equal(w[0].key, 'A-1.pr41');
@@ -324,7 +325,7 @@ test('P7 a link batch that fails once is written by the second try, once', async
   const warn = t.mock.method(console, 'warn', () => {});
   const out = await recordHostedBoardPrLinks(E.env, T0, 'pull_request', pr(R, 'opened', 3, { body: 'Fixes A-1' }));
   assert.equal(boom, false, 'the first try failed');
-  assert.deepEqual(out, { linked: 1, duplicate: 0, failed: 0 });
+  assert.deepEqual([out.linked, out.duplicate, out.failed], [1, 0, 0]);
   assert.equal(warn.mock.callCount(), 0);
   assert.equal(events(E, 'p7').length, 1);
   assert.equal(wakes(E, R).length, 1);

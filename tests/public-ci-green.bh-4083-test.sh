@@ -18,6 +18,7 @@
 # Run from anywhere: tests/public-ci-green.bh-4083-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/node-tap-failures.sh" || exit 1
 # BH-4080: scratch.sh points deployment-defaults consumers at THIS checkout's
 # bin/lib/deployment.sh. The mirror's scripts must read the mirror's own,
 # sanitized copy, or its crontab regeneration looks for unsanitized box names.
@@ -136,7 +137,9 @@ for s in "$T"/ci/*.sh; do
   ( cd "$M" && RUNNER_TEMP="$T/rt" bash --noprofile --norc -eo pipefail "$s" ) > "$T/step.out" 2>&1
   rc=$?
   if [ "$rc" -eq 0 ]; then ok
-  else bad "4 ci.yml step '$name' exited $rc in the public tree:"; tail -25 "$T/step.out"; fi
+  else bad "4 ci.yml step '$name' exited $rc in the public tree:"
+    # A node step's last 25 lines are its summary; the failing test is above.
+    node_tap_failures "$T/step.out"; tail -25 "$T/step.out"; fi
 done
 [ "$SEEN_SYNTAX" = 1 ] && ok || bad "4 ci.yml has no bash -n syntax step"
 [ "$SEEN_SC" = 1 ] && ok || bad "4 ci.yml has no shellcheck step"
