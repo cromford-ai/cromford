@@ -35,7 +35,7 @@
 
 import { json } from "../lib/http.js";
 import {
-  authed, authHostedBoard, unauthorized, memberKnobs, sha256Hex, memberCookie, MEMBER_COOKIE,
+  authed, authHostedBoard, unauthorized, reservedName, memberKnobs, sha256Hex, memberCookie, MEMBER_COOKIE,
   MEMBERS_LIST_SQL, MEMBER_BY_EMAIL_SQL, MEMBER_BY_ID_SQL, PENDING_INVITES_SQL, INVITE_BY_ID_SQL,
   INVITES_REVOKE_SQL, REINVITE_SQL, SUPERSEDE_SQL, REINVITE_MEMBER_SQL, REINVITE_EVENT_SQL,
   SESSIONS_REVOKE_SQL, EVENT_INSERT_SQL, ACCEPT_CLAIM_SQL, ACCEPT_SESSION_SQL,
@@ -209,6 +209,7 @@ async function invite({ req, env, project, actor, t }) {
   let displayName = email;
   if (body.displayName !== undefined && body.displayName !== null) {
     if (typeof body.displayName !== "string" || body.displayName.trim() === "" || body.displayName.trim().length > k.displayNameMax) return bad("displayName");
+    if (reservedName(body.displayName)) return bad("displayName"); // BH-11901: a name the gates read as the harness
     displayName = body.displayName.trim();
   }
 

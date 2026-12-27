@@ -27,6 +27,7 @@ import {
   BOARDS_SQL, BOARD_SQL, LIST_SQL, LIST_AFTER_SQL, CURSOR_SQL, TICKET_BY_ID_SQL, TICKET_BY_KEY_SQL,
   COMMENTS_SQL, MAX_NUMBER_SQL, EVENT_INSERT_SQL, STATUSES, TURNS, ASSIGNEE_KINDS,
   authed, knobs, idemBegin, idemStatement, idemRaceAnswer, relations, ticketOut, commentOut,
+  seesInternal, forActor, withoutHidden,
 } from "../lib/hosted-board.js";
 import { routes as memberRoutes } from "./hosted-board-members.js";
 import { fanOutStmt } from "../lib/hosted-board-webhooks.js";
@@ -130,10 +131,12 @@ function event(env, project, ticketId, kind, actor, payload, t) {
   return env.DB.prepare(EVENT_INSERT_SQL).bind(project, ticketId, kind, actor.actorId, JSON.stringify(payload), t);
 }
 
-// The answer after an update: the row with `patch` applied, in contract shape.
-async function updated(env, project, row, patch) {
+// The answer after an update: the row with `patch` applied, in contract shape,
+// with the comment count `actor` may see.
+async function updated(env, project, actor, row, patch) {
   const next = { ...row, ...patch };
-  return ticketOut(next, await relations(env, project, [next]), true);
+  const [rel, [seen]] = await Promise.all([relations(env, project, [next]), forActor(env, project, actor, [next])]);
+  return ticketOut(seen, rel, true);
 }
 
 // ── create ──────────────────────────────────────────────────────────────────
@@ -217,7 +220,7 @@ export const routes = [
   ],
   [
     "GET", re(`\\/boards\\/${SEG}\\/tickets`),
-    authed("read", async ({ env, project, m, url }) => {
+    authed("read", async ({ env, project, actor, m, url }) => {
       const boardId = seg(m[2]);
       const [k, board] = await Promise.all([
         knobs(env),
@@ -235,14 +238,14 @@ export const routes = [
       }
       const more = rows.length > k.listPageMax;
       const page = more ? rows.slice(0, k.listPageMax) : rows;
-      const rel = await relations(env, project, page);
-      return json(200, { tickets: page.map((r) => ticketOut(r, rel)), nextCursor: more ? page[page.length - 1].id : null });
+      const [rel, seen] = await Promise.all([relations(env, project, page), forActor(env, project, actor, page)]);
+      return json(200, { tickets: seen.map((r) => ticketOut(r, rel)), nextCursor: more ? page[page.length - 1].id : null });
     }),
   ],
   ["POST", re(`\\/boards\\/${SEG}\\/tickets`), posted("create", createTicket)],
   [
     "GET", re(`\\/tickets\\/${SEG}`),
-    authed("read", async ({ env, project, m }) => {
+    authed("read", async ({ env, project, actor, m }) => {
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
@@ -250,7 +253,10 @@ export const routes = [
         env.DB.prepare(COMMENTS_SQL).bind(project, row.id).all(),
         relations(env, project, [row]),
       ]);
-      return json(200, { ...ticketOut(row, rel, true), comments: (comments.results || []).map(commentOut) });
+      const all = comments.results || [];
+      // BH-11901: a member gets no internal comment, and the count agrees.
+      const shown = seesInternal(actor) ? all : all.filter((c) => Number(c.is_internal) === 0);
+      return json(200, { ...ticketOut(withoutHidden(row, all.length - shown.length), rel, true), comments: shown.map(commentOut) });
     }),
   ],
   [
@@ -264,6 +270,7 @@ export const routes = [
       if (refused) return refused;
       if (blank(body.body) || body.body.length > k.commentMax) return bad("body");
       if (body.isInternal !== undefined && typeof body.isInternal !== "boolean") return bad("isInternal");
+      if (body.isInternal === true && !seesInternal(actor)) return bad("isInternal"); // BH-11901: tokens only
       const cid = crypto.randomUUID();
       // A comment never flips the turn: status, waiting_on, triage_verdict and
       // title are not in this UPDATE (docs/BOARD-API-CONTRACT.md).
@@ -290,10 +297,10 @@ export const routes = [
       const refused = mirrored(row);
       if (refused) return refused;
       if (!STATUSES.has(body.toStatus)) return bad("toStatus");
-      if (body.toStatus === row.status) return json(200, await updated(env, project, row, {}));
+      if (body.toStatus === row.status) return json(200, await updated(env, project, actor, row, {}));
       return {
         status: 200,
-        body: await updated(env, project, row, { status: body.toStatus, updated_at: t, last_activity_at: t }),
+        body: await updated(env, project, actor, row, { status: body.toStatus, updated_at: t, last_activity_at: t }),
         stmts: [
           env.DB.prepare("UPDATE hosted_board_tickets SET status=?1, updated_at=?2, last_activity_at=?2 WHERE id=?3 AND project=?4")
             .bind(body.toStatus, t, row.id, project),
@@ -313,7 +320,7 @@ export const routes = [
       if (!TURNS.has(body.to)) return bad("to");
       return {
         status: 200,
-        body: await updated(env, project, row, { waiting_on: body.to, turn_changed_at: t, updated_at: t }),
+        body: await updated(env, project, actor, row, { waiting_on: body.to, turn_changed_at: t, updated_at: t }),
         stmts: [
           env.DB.prepare("UPDATE hosted_board_tickets SET waiting_on=?1, turn_changed_at=?2, updated_at=?2 WHERE id=?3 AND project=?4")
             .bind(body.to, t, row.id, project),
@@ -336,7 +343,7 @@ export const routes = [
       if (!clear && (!ASSIGNEE_KINDS.has(kind) || blank(who))) return bad("assignee");
       return {
         status: 200,
-        body: await updated(env, project, row, { assignee_kind: kind, assignee_id: who, updated_at: t }),
+        body: await updated(env, project, actor, row, { assignee_kind: kind, assignee_id: who, updated_at: t }),
         stmts: [
           env.DB.prepare("UPDATE hosted_board_tickets SET assignee_kind=?1, assignee_id=?2, updated_at=?3 WHERE id=?4 AND project=?5")
             .bind(kind, who, t, row.id, project),

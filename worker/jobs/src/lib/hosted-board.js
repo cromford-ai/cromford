@@ -30,6 +30,11 @@ export const CHILDREN_SQL = `SELECT parent_id, id, key, status FROM hosted_board
   WHERE project=?1 AND parent_id IN (SELECT value FROM json_each(?2)) AND archived_at IS NULL ORDER BY number`;
 export const COMMENTS_SQL = `SELECT id, author_id, author_name, body, is_internal, created_at FROM hosted_board_comments
   WHERE project=?1 AND ticket_id=?2 AND archived_at IS NULL ORDER BY created_at, id`;
+// The internal comments of one page of tickets (?2 a JSON array of ticket ids),
+// one grouped read. Index: idx_hosted_board_comments_ticket.
+export const HIDDEN_COUNT_SQL = `SELECT ticket_id, COUNT(*) AS n FROM hosted_board_comments
+  WHERE project=?1 AND ticket_id IN (SELECT value FROM json_each(?2)) AND is_internal=1 AND archived_at IS NULL
+  GROUP BY ticket_id`;
 export const MAX_NUMBER_SQL = "SELECT COALESCE(MAX(number), 0) AS n FROM hosted_board_tickets WHERE project=?1 AND board_id=?2";
 export const IDEM_READ_SQL = "SELECT request_hash, status, response_body FROM hosted_board_idem WHERE project=?1 AND idem_key=?2";
 export const IDEM_INSERT_SQL = `INSERT INTO hosted_board_idem (project, idem_key, method, path, request_hash, status, response_body, created_at)
@@ -251,6 +256,19 @@ export function roleAllows(actor, action) {
   return ROLE_RULES[action].includes(role);
 }
 
+// Who may write, read and count internal comments: a token actor only. No
+// member role does, owner included (to give owners that right, add a named
+// action to ROLE_RULES). Only a token has exactly null here, so an actor with
+// no memberId field reads as a member and sees less, not more.
+export const seesInternal = (actor) => actor.memberId === null;
+
+// Display names a member may not carry, because lanes read them as the
+// harness's own writes: the single words are SELF_ACTORS in bin/triage-gate.sh
+// (compared in lowercase), the full name is SELF_NAME in
+// bin/merged-ticket-advance.sh. The whole name must match: "Pat System" is fine.
+const RESERVED_NAMES = new Set(["system", "harness", "system harness"]);
+export const reservedName = (name) => RESERVED_NAMES.has(name.trim().replace(/\s+/g, " ").toLowerCase());
+
 export const forbidden = (actor, action) => json(403, { error: "forbidden", role: actor.role, need: action });
 
 export const unauthorized = () => json(401, { error: "unauthorized" });
@@ -335,6 +353,20 @@ export async function relations(env, project, rows) {
     children.get(r.parent_id).push({ id: r.id, key: r.key, status: r.status });
   }
   return { deps, children };
+}
+
+// A ticket row whose count leaves out `n` internal comments. Never below 0: a
+// comment can land between the ticket read and the comments read.
+export const withoutHidden = (row, n) => ({ ...row, comment_count: Math.max(0, Number(row.comment_count) - n) });
+
+// `rows` as `actor` may count them: unchanged, with no read, for a token actor;
+// for a member each count leaves out the internal comments (one statement for
+// the whole page).
+export async function forActor(env, project, actor, rows) {
+  if (seesInternal(actor) || rows.length === 0) return rows;
+  const hidden = (await env.DB.prepare(HIDDEN_COUNT_SQL).bind(project, JSON.stringify(rows.map((r) => r.id))).all()).results || [];
+  const by = new Map(hidden.map((r) => [r.ticket_id, Number(r.n)]));
+  return rows.map((r) => withoutHidden(r, by.get(r.id) || 0));
 }
 
 // The contract shape of one ticket row. `full` adds the description. blocked is

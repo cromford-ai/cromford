@@ -85,8 +85,8 @@ a route is 404 `{"error":"unknown endpoint"}`.
 | `GET /boards` | `{"boards":[{id, name, keyPrefix, capabilities:["dependencies"]}]}` |
 | `GET /boards/{b}/tickets[?cursor=<id>]` | `{"tickets":[…], "nextCursor": <id or null>}`, newest `updatedAt` first |
 | `POST /boards/{b}/tickets` | 201, the ticket. Body `{title, description?, priority?, type?, labels?, parentId?, dependsOn?}` |
-| `GET /tickets/{id or key}` | the ticket at the top level, with `comments` oldest first |
-| `POST /tickets/{id}/comments` | 201 `{id, ticketId, createdAt}`. Body `{body, isInternal?}` |
+| `GET /tickets/{id or key}` | the ticket at the top level, with `comments` oldest first. A member session gets no internal comment, and `commentCount` leaves them out ([HOSTED-BOARD-MEMBERS.md](HOSTED-BOARD-MEMBERS.md), "Internal comments") |
+| `POST /tickets/{id}/comments` | 201 `{id, ticketId, createdAt}`. Body `{body, isInternal?}`. `isInternal: true` from a member session is 400 |
 | `POST /tickets/{id}/move` | 200, the ticket (its `status` echoed). Body `{toStatus}` |
 | `POST /tickets/{id}/turn` | 200, the ticket. Body `{to: "team" or "client"}` |
 | `POST /tickets/{id}/assign` | 200, the ticket. Body `{kind: "person", "agent" or null, id}` |

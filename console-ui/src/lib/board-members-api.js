@@ -73,7 +73,7 @@ export function inviteErrorText(err) {
   const code = err instanceof BoardApiError && err.body ? err.body.error : null;
   if (code === 'email') return 'Enter a valid email address.';
   if (code === 'role') return 'Pick a role: owner, member or viewer.';
-  if (code === 'displayName') return 'The display name is too long.';
+  if (code === 'displayName') return 'This display name is too long or reserved. Use another name.';
   if (code === 'invite_pending') {
     const until = err.body.expiresAt ? ` until ${String(err.body.expiresAt).slice(0, 10)}` : '';
     return `This email already has a pending invite${until}. If the link is lost, revoke them first, then invite them again.`;

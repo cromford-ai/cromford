@@ -26,7 +26,7 @@ Answers:
 
 - 401 `{"error":"unauthorized"}`: no credential opens the path project.
 - 403 `{"error":"forbidden","role":"<role>","need":"<action>"}`: the role may not do the action. The check runs before the body is read and before any write.
-- Invite: 201. 409 `invite_pending` (a live invite for the same email and role, no mail sent; another role supersedes the old invite) or `already_member`. 400 `email`, `role` or `displayName`. A revoked member is re-activated with the new role.
+- Invite: 201. 409 `invite_pending` (a live invite for the same email and role, no mail sent; another role supersedes the old invite) or `already_member`. 400 `email`, `role` or `displayName` (blank, too long, or reserved: `System`, `Harness` and `System Harness`, in any case and spacing, because the lanes read those names as the harness). A revoked member is re-activated with the new role.
 - Accept: 200 and `Set-Cookie: hbm=...`. 400 `invite` (bad signature, other project, malformed). 410 `expired`, `used`, `superseded` or `revoked`.
 - `GET members` answers `{members, truncated}`. Each row has a status: `active`, `invited`, `invite_expired` or `revoked`.
 
@@ -48,6 +48,21 @@ No request can set the role `system`.
 | members.manage | invite, role, revoke | yes | no | no | no |
 
 A role string that is not in the table (for example `"Owner"`) is refused.
+
+## Internal comments
+
+An internal comment (`isInternal: true`) is for the tokens only. No member role
+writes, sees or counts one, owner included. The rule is `seesInternal` in
+`worker/jobs/src/lib/hosted-board.js`.
+
+| Request | `hbm` cookie (owner, member, viewer) | lane or operator token |
+|---|---|---|
+| POST comment with `isInternal: true` | 400 `{"error":"isInternal"}`, no row (a viewer gets the 403 first) | 201 |
+| GET ticket | public comments only; `commentCount` counts those | every comment |
+| GET tickets list, and the move, turn and assign answers | `commentCount` counts public comments only | the full count |
+
+An internal comment still moves `updatedAt` and `lastActivityAt`, so a member can
+see that a ticket changed, but not why.
 
 ## Credentials
 
