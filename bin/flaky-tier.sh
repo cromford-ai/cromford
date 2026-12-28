@@ -260,7 +260,20 @@ ft_file_ticket() {
   say "$s: filed $key"
   return 0
 }
+# BH-11760: every active row names the person who answers for it, settings row
+# ci.quarantine.owner.flaky-tier. No row or an unreadable one: no ticket and no
+# row this tick (one deduplicated alert); the steps below still run.
+QOWNER=""
 if [ "${#TODO[@]}" -gt 0 ]; then
+  qorc=0; QOWNER=$(metric_flake_quarantine_owner flaky-tier 2>/dev/null) || qorc=$?
+  if [ "$qorc" != 0 ] || [ -z "$QOWNER" ]; then
+    QOWNER=""
+    say "quarantine owner row ci.quarantine.owner.flaky-tier $([ "$qorc" = 2 ] && echo missing || echo unreadable); ${#TODO[@]} candidate(s) not quarantined"
+    _ft_alert --id "flaky-tier-owner-missing" --severity warn \
+      "flaky-tier $SLUG: settings row ci.quarantine.owner.flaky-tier $([ "$qorc" = 2 ] && echo is missing || echo is unreadable or not a login); nothing quarantined this tick"
+  else _ft_alert --resolve --id "flaky-tier-owner-missing" "flaky-tier: quarantine owner row readable again"; fi
+fi
+if [ "${#TODO[@]}" -gt 0 ] && [ -n "$QOWNER" ]; then
   for s in "${TODO[@]}"; do
     n=$(count_of "$s"); mark="<!-- harness-flaky-quarantine: $s -->"
     first=$(awk -F'\t' -v s="$s" '$1 == s && (m == "" || $3 < m) { m = $3 } END { print m }' "$HEADS")
@@ -276,7 +289,7 @@ if [ "${#TODO[@]}" -gt 0 ]; then
     if ! ft_file_ticket "$s" "$B"; then say "skip $s: $FT_WHY; no row without a ticket"; continue; fi
     case "$FT_T" in [0-9]*|new) T="#$FT_T" ;; *) T="$FT_T" ;; esac
     if _ft_do "put $s active=1 (fix $T)" metric_flake_quarantine_put "$SLUG" "$s" 1 \
-         "auto (flaky-tier): $n flaky heads since $first; fix $T" flaky-tier; then
+         "auto (flaky-tier): $n flaky heads since $first; fix $T" flaky-tier "$QOWNER"; then
       QUAR=$((QUAR+1)); say "quarantined $s ($n heads, fix $T)"
     else say "row write failed for $s; $T stays open and is reused next tick"; fi
   done

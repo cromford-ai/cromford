@@ -50,7 +50,8 @@ const call = (DB, path, { method = 'GET', body } = {}) => {
 };
 const put = (DB, body) => call(DB, '/api/metrics/flakes/quarantine', { method: 'PUT', body });
 const count = (db, table) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
-const OK = { repo: 'o/r', test: 't1', active: 1, reason: 'flaky on the runner', actor: 'operator' };
+// BH-11760: an active=1 write names its owner (the route 400s without one).
+const OK = { repo: 'o/r', test: 't1', active: 1, reason: 'flaky on the runner', actor: 'operator', owner: 'operator' };
 
 test('BH-2632 flake quarantine routes', async (t) => {
   const probe = await open();

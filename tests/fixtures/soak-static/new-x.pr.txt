@@ -1,0 +1,5 @@
+#!/bin/bash
+echo start
+sleep 2
+f=/tmp/bh-fixed
+exit 0

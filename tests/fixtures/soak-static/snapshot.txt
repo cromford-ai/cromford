@@ -1,0 +1,5 @@
+; S-SNAPSHOT: the suite-reach snapshot shape (bin/suite-reach-check.sh:247).
+; An interpolated $WF_HOLD under a /tmp snapshot is a literal /tmp path; the
+; unexpanded variable is not.
+snap-literal	fixed-id	exec "/tmp/suite-reach-snap.Ab12Cd/tests/lib/wf-hold" 60
+snap-var	-	exec "$WF_HOLD" 60

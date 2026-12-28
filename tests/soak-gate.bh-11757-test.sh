@@ -255,10 +255,11 @@ knobs ci.soak.enabled.zz=maybe
 kgate "$r" --base base --project zz
 has "K4 bad enabled zz -> fallback off" 'soak: off \(ci\.soak\.enabled\.zz=0, fallback\)'
 
-# ---- seam: bin/lib/soak-static.sh defines the placeholder soak_static_check ----
+# ---- seam: the seam is defined and is clean on no added lines ----
 SEAM="$DIR/bin/lib/soak-static.sh"
-SEAM_OUT=$(bash -c '. "$1" && soak_static_check tests/x.sh HEAD; echo "rc=$?"' _ "$SEAM" 2>&1)
-[ "$SEAM_OUT" = "rc=0" ] && ok || bad "seam: placeholder soak_static_check said: $SEAM_OUT"
+r=$(mkrepo seam)
+SEAM_OUT=$(cd "$r" && bash -c '. "$1" && soak_static_check tests/x.sh HEAD; echo "rc=$?"' _ "$SEAM" 2>&1)
+[ "$SEAM_OUT" = "rc=0" ] && ok || bad "seam: soak_static_check on no added lines said: $SEAM_OUT"
 
 # ---- R1 + R5 ----
 r=$(mkrepo r1); branch "$r"
@@ -314,7 +315,7 @@ OUT=$(cd "$r" && HARNESS_TEST_SANDBOX=1 bash "$GB/bin/soak-gate.sh" --base base 
 rc_is "R3 clean rc" 0
 has "R3 clean line" 'soak: 7/7 passed tests/s\.sh'
 [ "$(sort -u "$T/r3.args")" = "tests/s.sh base" ] && ok || bad "R3: seam args were: $(cat "$T/r3.args")"
-# The shipped placeholder, unchanged: rc 0.
+# The shipped seam, on a clean file: rc 0.
 rm -f "$GB/bin/lib/soak-static.sh"
 scratch_install_closure bin/soak-gate.sh "$GB" > "$T/r3.closure" || bad "R3: closure reinstall failed"
 OUT=$(cd "$r" && HARNESS_TEST_SANDBOX=1 bash "$GB/bin/soak-gate.sh" --base base 2>&1); RC=$?
@@ -322,7 +323,7 @@ rc_is "R3 placeholder rc" 0
 
 # ---- R4: a run with no progress is could-not-run, never a pass ----
 r=$(mkrepo r4); branch "$r"
-put "$r" tests/hang.sh 'echo run >> "$(dirname "$0")/../hang.count"; exec "'"$WF_HOLD"'" 60'   # determinism: ok the hang IS the fixture; the 2 s stall window stops it
+put "$r" tests/hang.sh 'echo run >> "$(dirname "$0")/../hang.count"; exec "$WF_HOLD" 60'   # determinism: ok the hang IS the fixture; the 2 s stall window stops it
 commit "$r" r4
 OUT=$(cd "$r" && HARNESS_TEST_SANDBOX=1 HARNESS_SGP_ROWS="suite_stall_s=2 suite_stall_cpu_s=0 suite_stall_cpu_only_s=0" \
   bash "$GATE" --base base 2>&1); RC=$?

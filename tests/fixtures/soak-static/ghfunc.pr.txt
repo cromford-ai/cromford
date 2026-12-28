@@ -1,0 +1,3 @@
+#!/bin/bash
+gh() { echo "[]"; }
+x=$(gh api repos/x)

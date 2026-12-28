@@ -438,8 +438,22 @@ mrb_act_notmerge() {
   return "$rc"
 }
 
+# _mrb_qowner <slug> — prints the person who answers for this lane's
+# quarantines, settings row ci.quarantine.owner.main-red-bisect (BH-11760).
+# No row, an unreadable one or no reader: rc 1 and one deduplicated warn alert.
+_mrb_qowner() {
+  local o orc=0
+  if command -v metric_flake_quarantine_owner >/dev/null 2>&1; then
+    o=$(metric_flake_quarantine_owner main-red-bisect 2>/dev/null) || orc=$?
+  else orc=1; fi
+  if [ "$orc" = 0 ] && [ -n "$o" ]; then printf '%s' "$o"; return 0; fi
+  _mrb_alert warn "main-red-bisect-owner-missing" \
+    "settings row ci.quarantine.owner.main-red-bisect $([ "$orc" = 2 ] && echo is missing || echo is unreadable or not a login); red suites on $1 main are not quarantined, fix them by hand"
+  return 1
+}
+
 _mrb_notmerge() { # <tmp> <episode>
-  local d="$1" ep="$2" k slug red green run suites bisect g12 max hash fkey s rc=0 runurl sum
+  local d="$1" ep="$2" k slug red green run suites bisect g12 max hash fkey s rc=0 runurl sum qown=""
   local -a all=() q=() rows=()
   for k in slug red green run suites bisect; do printf -v "$k" '%s' "$(_mrb_kv "$ep" "$k")"; done
   read -ra all <<<"$suites"
@@ -464,9 +478,12 @@ _mrb_notmerge() { # <tmp> <episode>
     for s in "${q[@]}"; do rows+=("- $s: not quarantined (${#q[@]} suites, cap $max)"); done
     _mrb_alert critical "main-red-quarantine-cap:$slug:$g12" \
       "${#q[@]} suites red on $slug main with no culprit merge, over the quarantine cap of $max; nothing quarantined, fix by hand: ${q[*]}"
+  elif [ "${#q[@]}" -gt 0 ] && ! qown=$(_mrb_qowner "$slug"); then
+    # BH-11760: no owner row, no quarantine; the ticket still names each suite.
+    for s in "${q[@]}"; do rows+=("- $s: not quarantined (no quarantine owner: settings row ci.quarantine.owner.main-red-bisect)"); done
   else
     for s in ${q[@]+"${q[@]}"}; do
-      if metric_flake_quarantine_put "$slug" "$s" 1 "not-a-merge red since $g12: $runurl" main-red-bisect; then
+      if metric_flake_quarantine_put "$slug" "$s" 1 "not-a-merge red since $g12: $runurl" main-red-bisect "$qown"; then
         rows+=("- $s: quarantined")
       else rows+=("- $s: quarantine write FAILED"); rc=1; fi
     done

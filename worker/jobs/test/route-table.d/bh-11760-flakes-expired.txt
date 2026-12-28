@@ -1,0 +1,3 @@
+# FLAKE QUARANTINE TERMS (BH-11760): quarantines past their deadline, read by
+# the BH-11761 expire sweep. Gated by the bearer.
+GET /api/metrics/flakes/quarantine/expired

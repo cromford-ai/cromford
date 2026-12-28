@@ -149,6 +149,20 @@
       "cache_write": 0.0000125,
       "slug": "openai/gpt-6-astra"
     },
+    "gpt-6.3-astra": {
+      "prompt": 0.000008,
+      "completion": 0.00004,
+      "cache_read": 4E-7,
+      "cache_write": 0.00001,
+      "slug": "openai/gpt-6.3-astra"
+    },
+    "openai/gpt-6.3-astra": {
+      "prompt": 0.000008,
+      "completion": 0.00004,
+      "cache_read": 4E-7,
+      "cache_write": 0.00001,
+      "slug": "openai/gpt-6.3-astra"
+    },
     "gpt-5.6-sol": {
       "prompt": 0.000004,
       "completion": 0.00002,

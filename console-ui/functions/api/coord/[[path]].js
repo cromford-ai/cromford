@@ -26,7 +26,7 @@ import { boxOpsHeaders } from '../../_lib/box-ops-proof.js';
 import { readOnlyRefusal } from '../../_lib/qa-session.js';
 import { qaRead } from '../../_lib/qa-read-proxy.js'; // BH-9263: a QA session's GET
 import { importTheme, CUSTOM_KEY_RE, CUSTOM_PREFIX } from '../../../src/theme/custom.js';
-import { isStr, isScalar, jsonError } from '../../_lib/coord-writes.js';
+import { isStr, isScalar, jsonError, stampOwner } from '../../_lib/coord-writes.js';
 import { checkWrites } from '../../_lib/coord-writes-compose.js';
 import { FRAGMENT_WRITES } from '#coord-writes';
 
@@ -152,9 +152,9 @@ const WRITES = [
   // BH-2563 (BH-2511.0): the Costs page's cap edit, a PUT to `cost-caps` exactly
   // (never cost-caps/seed, which is hub-bearer only); strings only.
   { method: 'PUT', path: 'cost-caps', body: ['key', 'value', 'reason'], ok: isStr },
-  // BH-2634: the /ci QUARANTINE toggle, a PUT to `metrics/flakes/quarantine`
-  // exactly (never the `metrics/flakes` ledger). The worker audits every change.
-  { method: 'PUT', path: 'metrics/flakes/quarantine', body: ['repo', 'test', 'active', 'reason'] },
+  // BH-2634: the /ci QUARANTINE toggle, a PUT to `metrics/flakes/quarantine` exactly (never the
+  // `metrics/flakes` ledger); the worker audits it. BH-11760: an ON's owner is stamped (stampOwner).
+  { method: 'PUT', path: 'metrics/flakes/quarantine', body: ['repo', 'test', 'active', 'reason'], stampOwner: true },
   // BH-2513 (and the next three rows): the Controls editors' PUTs (review-gate/thresholds, rules,
   // retry-policies, contracts). needsReason: a blank or non-string reason is a
   // 400 here. DELETE rules and PUT review-gate stay off the table.
@@ -456,9 +456,7 @@ export async function onRequest(context) {
     let sent = null;
     try { sent = JSON.parse(await request.text()); } catch { sent = null; }
     if (!sent || typeof sent !== 'object' || Array.isArray(sent)) {
-      return new Response(JSON.stringify({ error: `a ${request.method} to /api/coord/${rest} must carry a JSON object body` }), {
-        status: 400, headers: { 'content-type': 'application/json' }
-      });
+      return jsonError(400, `a ${request.method} to /api/coord/${rest} must carry a JSON object body`);
     }
     if (row.reasonRequired && (typeof sent.reason !== 'string' || !sent.reason.trim())) return jsonError(400, 'reason required');
     if (row.needsReason && (typeof sent.reason !== 'string' || sent.reason.trim() === '')) {
@@ -474,6 +472,8 @@ export async function onRequest(context) {
       const built = await row.build(sent, env, actor);
       if (built.error) return built.error;
       init.body = JSON.stringify({ ...built.body, actor });
+    } else if (row.stampOwner) {
+      init.body = JSON.stringify(stampOwner(row, identity, pickBody(sent, row, actor)));
     } else init.body = JSON.stringify(pickBody(sent, row, actor));
   }
 

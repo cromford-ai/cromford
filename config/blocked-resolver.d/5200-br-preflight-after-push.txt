@@ -737,6 +737,7 @@ $live$brief"
     command -v brfr_verify >/dev/null 2>&1 && ! brfr_verify "$wt" "$ST/$p/$ck" "$out" && vrc=1   # BH-9472: the reproduced CI test, re-run on the round's tree; still-red or could-not-run refuses the push
     fi   # BH-9906: the steps above run only while the verify budget lasts
   } > "$out" 2>&1
+  command -v brlr_retry >/dev/null 2>&1 && brlr_retry "$p" "$ck" "$wt" "$out"   # BH-11899: a lint is the only red: back to the agent's session, then the verify again (bh-11803-lint-retry)
   # BH-9906: a step that timed out (agent rc 0) is not a red round: no baseline, no rung, the agent's commit kept.
   [ "$rc" = 0 ] && command -v brvb_is_timeout >/dev/null 2>&1 && brvb_is_timeout "$out" && { brvb_verify_timeout_exit "$p" "$ck" "$rkey" "$reason" "$url" "${head:-}" "$out"; return 0; }
   command -v brvb_forget >/dev/null 2>&1 && brvb_forget "$p" "$ck"   # BH-9906: a verification that ran to its end (green or red) uses up the agent record; only a timeout keeps it
@@ -964,9 +965,8 @@ $(head -c 4000 "$unaddr")" >/dev/null 2>&1 || true
     br_fix_push_note "$p" "$ck" "$url" "$(git -C "$wt" rev-parse HEAD)" "${head:-}"
     command -v brlad_rereview_ask >/dev/null 2>&1 && brlad_rereview_ask "$p" "$ck" "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$reason"   # BH-9437: ask for a re-review of the pushed head
     # The body's live-CI block now names the pushed head (BH-1794).
-    command -v br_preflight_after_push >/dev/null 2>&1 \
-      && br_preflight_after_push "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$p" "$ck"
-    command -v br_sg_after_push >/dev/null 2>&1 && br_sg_after_push "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$ST/$p/$ck.selection-gate"   # BH-8062
+    command -v br_preflight_after_push >/dev/null 2>&1 && br_preflight_after_push "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$p" "$ck"
+    command -v br_sg_after_push >/dev/null 2>&1 && br_sg_after_push "$slug" "$url" "$(git -C "$wt" rev-parse HEAD)" "$ST/$p/$ck.selection-gate"; command -v brlr_after_push >/dev/null 2>&1 && brlr_after_push "$p" "$ck" "$url" "$(git -C "$wt" rev-parse HEAD)"   # BH-8062; BH-11899: a head pushed red at the bound: one PR comment, one count
     # An external PR's comment is extfix.sh's template (BH-4668); a box without
     # that module posts the generic one.
     if [ "${BR_XPR_ACTIVE-}" = 1 ] && command -v br_xpr_round_comment >/dev/null 2>&1; then

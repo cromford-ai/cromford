@@ -93,7 +93,7 @@ flaky-detect example-org/project-3 — window 14d since 2026-08-29
   2      .github/workflows/e2e.yml               nav > opens the client drawer
 ```
 
-### `bin/flaky-quarantine.sh <project> [--apply]`
+### `bin/flaky-quarantine.sh <project> [--apply --owner <login>]`
 Proposes entries for the repo's `ci/flaky.txt` — every test at or above `--min`
 (default 3) distinct flaky heads in the window that is not already listed.
 
@@ -103,6 +103,26 @@ silently switch off a repo's own alarms. Nothing is written until someone types
 `--apply`, and even then it only opens a **pull request** on a new
 `chore/quarantine-flaky-*` branch. A human merges it, sees the diff, and owns
 the decision. It never pushes a default branch and never merges.
+
+`--apply` needs `--owner <login>` (BH-11760): the person who owns the fix.
+
+    bin/flaky-quarantine.sh project-3 --apply --owner <login>
+
+With no owner, or an owner that is not 1-128 chars of `A-Z a-z 0-9 . _ @ -`,
+it exits 2 before any GitHub call. After the PR opens, it writes one quarantine
+row per new test through `PUT /api/metrics/flakes/quarantine`, with the login as
+the actor and the owner. The worker refuses (400) an active=1 write with no
+owner and never uses the actor in its place. The lanes that quarantine on their
+own (flaky-tier, flaky-e2e, main-red-bisect) send the login in settings row
+`ci.quarantine.owner.<lane>` (seeded `operator`); with no row, or an unreadable
+one, the lane quarantines nothing and raises one warn alert
+(`<lane>-owner-missing`). The /ci ON toggle sends the Access-verified person as
+owner; with Cloudflare Access off the ON is refused with a message that says
+so. The worker sets each row's deadline to now + settings row
+`ci.quarantine.max_days` (default 7). The script prints
+`quarantine rows: <ok> of <n> written (owner <login>)` and exits 1 when a row
+was not written. The /ci FLAKES table shows OWNER and DEADLINE and marks an
+overdue row OVERDUE; `GET /api/metrics/flakes/quarantine/expired` lists them.
 
 ### The merge conductor
 `mc_flake_rerun` (in `bin/lib/merge-conductor-lib.sh`, called from the REDS
@@ -418,4 +438,5 @@ lands in `ci_flakes` as `tests/<x>.sh` instead of `job:<shard>`. Pinned by
   known-flaky or quarantined gets the one rerun instead of a strike. It is still
   one rerun per head.
 - **`bin/flaky-quarantine.sh` may propose `tests/*.sh` names** when run by hand
-  on cromford. It is dry-run by default, and `--apply` only opens a PR.
+  on cromford. It is dry-run by default, and `--apply --owner <login>` only opens a PR
+  and writes its quarantine rows.

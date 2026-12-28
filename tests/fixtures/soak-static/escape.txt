@@ -1,0 +1,3 @@
+; the escape: a soak-ok marker with a reason skips the line
+e-reason	-	sleep 2 # soak-ok: real child wait
+e-no-reason	sleep	sleep 2 # soak-ok:

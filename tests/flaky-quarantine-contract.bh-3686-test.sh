@@ -155,6 +155,25 @@ fn 0 '{"ok":true}' metric_flake_quarantine_put example-org/x '' 1 "why" flaky-ti
 fn 0 '{"ok":true}' metric_flake_quarantine_put example-org/x tests/a.sh 1 "why" ''; RC=$?
 [ "$RC" -eq 1 ] && [ "$(reqs)" = 0 ] && ok || bad "J4 empty actor: rc=$RC reqs=$(reqs)"
 
+# --- J5 (BH-11760): the owner travels as `owner`; the lane owner row reader --
+rm -f "$T/req.log"
+fn 0 '{"ok":true}' metric_flake_quarantine_put example-org/x tests/a.sh 1 "why" flaky-tier operator; RC=$?
+[ "$RC" -eq 0 ] && [ "$(sed -n 2p "$T/req.log" | jq -c -S . 2>/dev/null)" = '{"active":1,"actor":"flaky-tier","owner":"operator","reason":"why","repo":"example-org/x","test":"tests/a.sh"}' ] \
+  && ok || bad "J5 owner body: rc=$RC $(sed -n 2p "$T/req.log")"
+rm -f "$T/req.log"
+OUT=$(fn 0 '{"setting":{"key":"ci.quarantine.owner.flaky-tier","value":"operator"}}' metric_flake_quarantine_owner flaky-tier); RC=$?
+[ "$RC" -eq 0 ] && [ "$OUT" = operator ] && [ "$(sed -n 1p "$T/req.log")" = "GET /api/settings/ci.quarantine.owner.flaky-tier" ] \
+  && ok || bad "J5 owner row: rc=$RC out='$OUT' req='$(sed -n 1p "$T/req.log")'"
+OUT=$(fn 0 '{"setting":null}' metric_flake_quarantine_owner flaky-tier); RC=$?
+[ "$RC" -eq 2 ] && [ -z "$OUT" ] && ok || bad "J5 no row: rc=$RC out='$OUT'"
+OUT=$(fn 7 '' metric_flake_quarantine_owner flaky-tier); RC=$?
+[ "$RC" -ne 0 ] && [ "$RC" -ne 2 ] && [ -z "$OUT" ] && ok || bad "J5 outage: rc=$RC out='$OUT'"
+OUT=$(fn 0 '{"setting":{"value":"a b"}}' metric_flake_quarantine_owner flaky-tier); RC=$?
+[ "$RC" -eq 1 ] && [ -z "$OUT" ] && ok || bad "J5 not a login: rc=$RC out='$OUT'"
+rm -f "$T/req.log"
+fn 0 '{"setting":{"value":"x"}}' metric_flake_quarantine_owner 'Bad Lane'; RC=$?
+[ "$RC" -eq 1 ] && [ "$(reqs)" = 0 ] && ok || bad "J5 bad lane: rc=$RC reqs=$(reqs)"
+
 # --- S1: the ft_release stub releases nothing --------------------------------
 printf 't1\t1\tflaky-tier\tu\twhy\n' > "$T/rows.tsv"
 OUT=$( (

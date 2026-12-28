@@ -82,7 +82,7 @@ test('H1: FLAKE RATE says its 7 day window; every CI header keeps aria-sort', ()
     history: loaded({ changes: CHANGES_CI }),
   });
   const all = ths(full);
-  assert.equal(all.length, 6 + 4 + 4, 'repos + flakes + history headers');
+  assert.equal(all.length, 6 + 4 + 2 + 4, 'repos + flakes + flake terms (OWNER, DEADLINE, BH-11760) + history headers');
   for (const th of all) assert.match(th, /^<th\b[^>]*aria-sort="/, th);
   both(full);
 });

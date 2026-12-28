@@ -53,9 +53,14 @@ cat > "$H/bin/jobs-client.sh" <<EOF
 #!/bin/bash
 # shellcheck source=/dev/null
 . "$DIR/bin/lib/jobs/cost.sh"
+# BH-11760: the REAL setting_get reads the lane's owner row through _jobs_req.
+. "$DIR/bin/lib/jobs/settings.sh"
 _jobs_req() {
   echo "JOBS \$1 \$2 \${3:-}" >> "$CALLS"
   case "\$1 \$2" in
+    "GET /api/settings/ci.quarantine.owner.flaky-tier")
+      [ -f "$FX/owner.fail" ] && return 1
+      if [ -f "$FX/owner.none" ]; then echo '{"setting":null}'; else echo '{"setting":{"value":"qa-owner"}}'; fi ;;
     "GET /api/metrics/flakes/quarantine?"*) [ -f "$FX/rows.fail" ] && return 1; cat "$FX/rows.json" ;;
     "GET /api/metrics/flakes?"*) [ -f "$FX/flakes.fail" ] && return 1; cat "$FX/flakes.json" ;;
     "PUT /api/metrics/flakes/quarantine")
@@ -150,6 +155,8 @@ PUTS=$(cnt '^JOBS PUT /api/metrics/flakes/quarantine')
 PUTL=$(grep '^JOBS PUT' "$CALLS")
 case "$PUTL" in *'"active":1'*'"actor":"flaky-tier"'*) ok ;; *) bad "F1: PUT body '$PUTL'" ;; esac
 case "$PUTL" in *'fix #41'*) ok ;; *) bad "F1: PUT reason lacks fix #41: '$PUTL'" ;; esac
+# BH-11760: the owner is settings row ci.quarantine.owner.flaky-tier, never the actor.
+[ "$(printf '%s' "${PUTL#JOBS PUT /api/metrics/flakes/quarantine }" | jq -r .owner)" = qa-owner ] && ok || bad "F1: PUT owner: '$PUTL'"
 case "$PUTL" in *'3 flaky heads'*) ok ;; *) bad "F1: repeat head counted twice: '$PUTL'" ;; esac
 LP=$(grep -n "^GH POST repos/$SLUG/issues tok" "$CALLS" | cut -d: -f1); LU=$(grep -n '^JOBS PUT' "$CALLS" | cut -d: -f1)
 [ -n "$LP" ] && [ -n "$LU" ] && [ "$LP" -lt "$LU" ] && ok || bad "F1: POST line $LP not before PUT line $LU"
@@ -177,6 +184,16 @@ reset; three tests/a-test.sh ac; printf '%s' '-' > "$FX/var"; run bash "$LANE" c
 [ "$(cnt "^GH PATCH repos/$SLUG/actions/variables/CI_QUARANTINE tok=admin")" = 1 ] && [ "$(cnt '^GH POST repos/.*/actions/variables ')" = 0 ] \
   && ok || bad "F1c: $(grep variables "$CALLS")"
 [ "$(cat "$FX/var")" = tests/a-test.sh ] && ok || bad "F1c: variable='$(cat "$FX/var")'"
+
+# ── F1o (BH-11760): no owner row => no ticket, no row, one warn; the rest runs ──
+for why in none fail; do
+  reset; three tests/a-test.sh ao; printf '%s' '-' > "$FX/var"; touch "$FX/owner.$why"; run bash "$LANE" cromford; RC=$?
+  [ "$RC" = 0 ] && ok || bad "F1o $why rc=$RC: $(cat "$T/out")"
+  [ "$(cnt '^JOBS PUT')" = 0 ] && [ "$(cnt "^GH POST repos/$SLUG/issues")" = 0 ] && ok || bad "F1o $why: wrote a ticket or row: $(cat "$CALLS")"
+  [ "$(cnt '^ALERT --id flaky-tier-owner-missing --severity warn')" = 1 ] && ok || bad "F1o $why: owner alert count $(cnt 'flaky-tier-owner-missing')"
+  grep -q 'ci.quarantine.owner.flaky-tier' "$T/out" && ok || bad "F1o $why: the tick must name the row: $(cat "$T/out")"
+  grep -c 'candidates=1 quarantined=0 .* projection=same$' "$H/logs/flaky-tier.log" >/dev/null && ok || bad "F1o $why: projection must still run: $(tail -1 "$H/logs/flaky-tier.log")"
+done
 
 # ── F2: two heads => nothing ─────────────────────────────────────────────────
 reset; fl 2026-09-26 tests/a-test.sh f1; fl 2026-09-27 tests/a-test.sh f2; printf '%s' '-' > "$FX/var"

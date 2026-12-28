@@ -1,0 +1,11 @@
+; class sleep: a sleep with a numeric literal
+sl-2	sleep	sleep 2
+sl-0.5	sleep	  sleep 0.5 ;
+sl-1s	sleep	sleep 1s
+sl-quoted-hash	sleep	echo "a # b"; sleep 1
+sl-backoff	-	sleep "$BACKOFF"
+sl-var	-	sleep $X
+sl-comment	-	# sleep 2
+sl-trailing	-	echo hi  # then sleep 2
+sl-flag	-	run --sleep 2
+sl-func	-	sleep_s 2

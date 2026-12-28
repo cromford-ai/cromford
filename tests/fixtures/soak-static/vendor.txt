@@ -1,0 +1,11 @@
+; class vendor: a vendor host, or gh api in command position with no gh fake
+v-github	vendor	curl https://api.github.com/x
+v-slack-eq	vendor	u=hooks.slack.com/services/x
+v-slack	vendor	u="hooks.slack.com/services/x"
+v-anthropic	vendor	u="https://api.anthropic.com/v1"
+v-clerk	vendor	u="https://api.clerk.dev/v1"
+v-gh-api	vendor	x=$(gh api repos/x)
+v-gh-api-cmd	vendor	gh api repos/x
+v-not-host	-	u="https://myapi.github.company/x"
+v-host-suffix	-	u="https://api.github.com.example/x"
+v-gh-in-text	-	echo "use gh api to read"

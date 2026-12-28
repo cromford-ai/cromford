@@ -1,0 +1,10 @@
+{
+  "env": "BR_LINT_RETRY_MIN_S",
+  "type": "int",
+  "default": 120,
+  "min": 60,
+  "max": 1800,
+  "unit": "seconds",
+  "read_in": "bin/blocked-resolver.d/bh-11803-lint-retry.sh",
+  "note": "BH-11899: the least time an agent call gets in a fix round's lint retry. The call may use the verify budget that is left, minus the time the first verify took. Under this many seconds no call is made and the red lint refuses the push, as before the retry: in less than 2 minutes a session cannot read a finding, edit and commit. The number of calls is the row prepush.fix_rounds; what a head still red after them does is the row prepush.at_bound."
+}

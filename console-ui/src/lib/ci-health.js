@@ -60,11 +60,15 @@ const SYNTHETIC = /^(job|workflow):/;
 // One row per test of `repo`: its flaky heads in the window, or an active
 // quarantine (so a quarantine can always be turned OFF). Red-only tests are not
 // flaky and are left out. null when the flakes read failed.
-export function flakeRows(flakes, quarantine, repo) {
+// BH-11760: a row also carries the active quarantine row's `owner` and
+// `deadline` (null on a legacy row), and `overdue` when it is quarantined with
+// a deadline before `nowMs`.
+export function flakeRows(flakes, quarantine, repo, nowMs = Date.now()) {
   const f = list(flakes, 'flakes');
   if (!f) return null;
   const q = list(quarantine, 'rows');
-  const on = new Set((q || []).filter((r) => r.repo === repo && isActive(r)).map((r) => r.test));
+  const active = new Map((q || []).filter((r) => r.repo === repo && isActive(r)).map((r) => [r.test, r]));
+  const on = new Set(active.keys());
   const tests = new Map([...on].map((t) => [t, { heads: new Set(), lastDay: null }]));
   for (const r of f) {
     if (r.repo !== repo || r.kind !== 'flake') continue;
@@ -75,7 +79,11 @@ export function flakeRows(flakes, quarantine, repo) {
   }
   const rows = [...tests].map(([test, t]) => {
     const quarantined = q ? on.has(test) : null;
-    return { test, flakyHeads: t.heads.size, lastDay: t.lastDay, quarantined, toggleable: quarantined !== null && !SYNTHETIC.test(test) };
+    const qr = (quarantined && active.get(test)) || {};
+    const owner = qr.owner || null;
+    const deadline = qr.deadline || null;
+    const overdue = Boolean(deadline) && Date.parse(deadline) < nowMs;
+    return { test, flakyHeads: t.heads.size, lastDay: t.lastDay, quarantined, toggleable: quarantined !== null && !SYNTHETIC.test(test), owner, deadline, overdue };
   });
   return { rows, capped: f.length >= FLAKES_LIMIT };
 }
@@ -118,6 +126,12 @@ export function makeQuarantineAction({ confirm: ask, put, reload, onMsg, onPendi
       onMsg({ ok: true, text: `${row.test} quarantine ${next ? 'ON' : 'OFF'} for ${repo}` });
       reload();
     } catch (e) {
+      // BH-11760: an ON needs an owner, which the proxy stamps from the
+      // Access-verified person only; without one the worker answers 400.
+      if (e && e.status === 400 && /^owner required/.test(String(e.message))) {
+        onMsg({ ok: false, text: `quarantine ON for ${row.test} refused — it needs an owner, and this console session has no verified person (Cloudflare Access is not on). Sign in through Access, or run bin/flaky-quarantine.sh --apply --owner <login>.` });
+        return;
+      }
       onMsg({ ok: false, text: `quarantine failed — ${e && e.message ? e.message : String(e)}` });
     } finally {
       inFlight.delete(key);

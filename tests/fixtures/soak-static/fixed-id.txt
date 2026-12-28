@@ -1,0 +1,17 @@
+; class fixed-id: a literal /tmp path, a literal port, a literal BH id on a live jobs write
+fx-tmp	fixed-id	out=/tmp/bh-fixed
+fx-quoted-tmp	fixed-id	exec "/tmp/scratch.abc123/hold" 60
+fx-localhost	fixed-id	curl -s http://localhost:8787/x
+fx-127	fixed-id	curl -s 127.0.0.1:9100/x
+fx-port-flag	fixed-id	node srv.js --port 9000
+fx-port-env	fixed-id	PORT=3000 node srv.js
+fx-jobs-req	fixed-id	_jobs_req POST /api/x '{"key":"BH-42"}'
+fx-wrangler	fixed-id	wrangler d1 execute jobs --remote --command "DELETE FROM x WHERE k='BH-7'"
+fx-mktemp-d	-	d=$(mktemp -d)
+fx-pid	-	f=/tmp/x.$$
+fx-template	-	f=$(mktemp /tmp/x.XXXXXX)
+fx-tmpdir	-	f=${TMPDIR:-/tmp}/x
+fx-port-0	-	node srv.js localhost:0
+fx-bh-echo	-	echo "BH-123 done"
+fx-bh-test	-	[ "$k" = BH-42 ] && echo ok
+fx-var-tmp	-	f="$T/tmp/a"

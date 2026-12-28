@@ -1,0 +1,3 @@
+#!/bin/bash
+printf "#!/bin/bash\n" > "$T/fakebin/gh"
+x=$(gh api repos/x)

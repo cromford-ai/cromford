@@ -1,0 +1,2 @@
+# tests/jobs-client-modules.d/30-BH-11760.tsv — the lane quarantine owner row reader (settings row ci.quarantine.owner.<lane>).
+cost	metric_flake_quarantine_owner

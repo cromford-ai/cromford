@@ -11,6 +11,7 @@
 import { json, d1Guarded } from "../lib/http.js";
 import {
   str,
+  ensureColumns,
 } from "../lib/core.js";
 
 export const routes = [
@@ -89,6 +90,14 @@ export const routes = [
   // runs as one transaction: there is never a flip without its audit row. A
   // toggle to the state already held still writes the audit row (every call is
   // an operator action) and answers changed:false.
+  //
+  // BH-11760 (the terms of a quarantine): every active=1 row has an owner and
+  // a deadline. owner, when sent, is 1-128 chars, else a 400; an active=1
+  // write with no owner is a 400 and writes nothing. deadline, when sent, is
+  // YYYY-MM-DDTHH:MM:SSZ and later than now, else a 400; it defaults to
+  // now + ci.quarantine.max_days and is capped there (deadline_capped:true).
+  // A re-PUT of active=1 on an active row keeps its deadline unless one is
+  // sent, so a lane cannot push the expiry out forever. active=0 keeps both.
   [
     "PUT", "/api/metrics/flakes/quarantine",
     async ({ env, t, body }) => {
@@ -104,7 +113,29 @@ export const routes = [
       const active = { 0: 0, 1: 1, true: 1, false: 0 }[
         typeof body.active === "number" || typeof body.active === "boolean" ? String(body.active) : ""];
       if (active === undefined) return json(400, { error: "active must be 0, 1, true or false" });
+      const ownerSent = body.owner !== undefined && body.owner !== null;
+      const ownerIn = ownerSent ? reqText(body.owner, 128) : null;
+      if (ownerSent && !ownerIn) return json(400, { error: "owner must be 1-128 chars" });
+      // An active=1 write names the person who answers for it; the actor is
+      // never used in its place (a renewal of an owned row included).
+      if (active === 1 && !ownerIn) return json(400, { error: "owner required on active=1: the person who answers for this quarantine" });
+      // active=0 sends NULL unless an owner was sent, so COALESCE keeps the row's owner.
+      const owner = ownerIn;
+      const deadlineSent = body.deadline !== undefined && body.deadline !== null;
+      if (deadlineSent && !isUtcSecond(body.deadline)) {
+        return json(400, { error: "deadline must be YYYY-MM-DDTHH:MM:SSZ" });
+      }
+      if (deadlineSent && !(body.deadline > t)) return json(400, { error: "deadline must be later than now" });
       return d1Guarded("flaky_quarantine", async () => {
+        await ensureColumns(env, "flaky_quarantine");
+        let deadline = null;
+        let capped = false;
+        if (active === 1) {
+          const cap = addDays(t, await quarantineMaxDays(env));
+          deadline = deadlineSent ? body.deadline : cap;
+          if (deadline > cap) { deadline = cap; capped = true; }
+        }
+        const setDeadline = active === 1 && deadlineSent ? 1 : 0;
         const [before, , , after] = await env.DB.batch([
           env.DB.prepare("SELECT active FROM flaky_quarantine WHERE repo=?1 AND test=?2").bind(repo, test),
           env.DB.prepare(
@@ -112,16 +143,25 @@ export const routes = [
              SELECT ?1, ?2, (SELECT active FROM flaky_quarantine WHERE repo=?1 AND test=?2), ?3, ?4, ?5, ?6`
           ).bind(repo, test, active, actor, reason, t),
           env.DB.prepare(
-            `INSERT INTO flaky_quarantine (repo, test, active, actor, reason, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6)
+            `INSERT INTO flaky_quarantine (repo, test, active, actor, reason, updated_at, owner, deadline)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
              ON CONFLICT(repo, test) DO UPDATE SET
-               active=excluded.active, actor=excluded.actor, reason=excluded.reason, updated_at=excluded.updated_at`
-          ).bind(repo, test, active, actor, reason, t),
+               active=excluded.active, actor=excluded.actor, reason=excluded.reason, updated_at=excluded.updated_at,
+               owner=COALESCE(?7, flaky_quarantine.owner),
+               deadline=CASE
+                 WHEN ?3=0 THEN flaky_quarantine.deadline
+                 WHEN ?9=1 THEN ?8
+                 WHEN flaky_quarantine.active=1 AND flaky_quarantine.deadline IS NOT NULL
+                   THEN flaky_quarantine.deadline
+                 ELSE ?8 END`
+          ).bind(repo, test, active, actor, reason, t, owner, deadline, setDeadline),
           env.DB.prepare("SELECT * FROM flaky_quarantine WHERE repo=?1 AND test=?2").bind(repo, test),
         ]);
         const prev = (before.results || [])[0];
         const row = (after.results || [])[0] || null;
-        return json(200, { ok: true, row, changed: prev === undefined ? true : prev.active !== active });
+        const out = { ok: true, row, changed: prev === undefined ? true : prev.active !== active };
+        if (capped) out.deadline_capped = true;
+        return json(200, out);
       });
     },
   ],
@@ -139,6 +179,9 @@ export const routes = [
         return json(400, { error: "active must be 0 or 1" });
       }
       return d1Guarded("flaky_quarantine", async () => {
+        // BH-11760: owner and deadline exist on every row (NULL on a legacy
+        // row). Memoized per isolate, so a warm GET adds no statement.
+        await ensureColumns(env, "flaky_quarantine");
         const where = [];
         const binds = [];
         if (repo) { binds.push(repo); where.push(`repo=?${binds.length}`); }
@@ -178,7 +221,31 @@ export const routes = [
   ],
 ];
 
-const QUARANTINE_CAP = 2000;
+export const QUARANTINE_CAP = 2000;
+
+// BH-11760: fallback of settings row ci.quarantine.max_days (seeded 7 by
+// schema.d/202612270523-bh-11760-quarantine-terms.sql). A missing row, or a
+// value that is not an integer from 1 to 365, uses this fallback.
+const QUARANTINE_MAX_DAYS_FALLBACK = 7;
+
+async function quarantineMaxDays(env) {
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key='ci.quarantine.max_days'").first();
+  const v = r ? String(r.value).trim() : "";
+  const n = /^[0-9]+$/.test(v) ? Number(v) : NaN;
+  return n >= 1 && n <= 365 ? n : QUARANTINE_MAX_DAYS_FALLBACK;
+}
+
+// A real UTC instant to the second, in the exact form nowIso() writes, so a
+// text compare with updated_at and with now is a time compare.
+function isUtcSecond(v) {
+  if (typeof v !== "string" || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/.test(v)) return false;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) && new Date(ms).toISOString().replace(/\.[0-9]{3}Z$/, "Z") === v;
+}
+
+function addDays(iso, days) {
+  return new Date(Date.parse(iso) + days * 86400e3).toISOString().replace(/\.[0-9]{3}Z$/, "Z");
+}
 
 // A required text field: trimmed, and null when absent, blank, not a string,
 // or longer than max. Never sliced to fit (str() in core.js slices).

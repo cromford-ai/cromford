@@ -150,6 +150,10 @@ case "\$m \$p" in
     printf '%s' "\$d" | jq -r '"\(.kind) \(.key) \(.status) \(.detail // "")"' >> "$T/calls.ledger"
     printf '%s' "\$d" | jq -r '"ledger \(.status)"' >> "$T/events"
     answer '{"ok":true}' 200 ;;
+  "GET /api/settings/ci.quarantine.owner.main-red-bisect")
+    # BH-11760: the lane's owner row; STUB_OWNER=none is no row, fail a 500.
+    case "\${STUB_OWNER:-}" in none) answer '{"setting":null}' 200 ;; fail) answer '{}' 500 ;; esac
+    answer '{"setting":{"key":"ci.quarantine.owner.main-red-bisect","value":"qa-owner"}}' 200 ;;
   "PUT /api/metrics/flakes/quarantine")
     printf '%s\n' "\$d" >> "$T/calls.qput"
     answer '{"ok":true}' "\${STUB_QPUT_STATUS:-200}" ;;
@@ -431,6 +435,7 @@ eq "A2 no pulls POST" "$(count "$T/calls.gh" '^POST repos/o/r/pulls$')" 0
 eq "A2 no push" "$(lines "$T/pushes")" 0
 eq "A2 one quarantine PUT" "$(lines "$T/calls.qput")" 1
 eq "A2 PUT row" "$(jq -c '[.repo,.test,.active,.actor]' "$T/calls.qput" 2>/dev/null)" '["o/r","tests/clock-test.sh",1,"main-red-bisect"]'
+eq "A2 PUT owner (BH-11760)" "$(jq -r '.owner' "$T/calls.qput" 2>/dev/null)" "qa-owner"
 eq "A2 PUT reason" "$(jq -r '.reason' "$T/calls.qput" 2>/dev/null)" "not-a-merge red since aaaaaaaaaaaa: https://github.com/o/r/actions/runs/4343"
 eq "A2 one issue POST" "$(count "$T/calls.gh" '^POST repos/o/r/issues$')" 1
 I=$(payload 'POST repos/o/r/issues')
@@ -457,6 +462,17 @@ STUB_QPUT_STATUS=500 act mrb_act_notmerge "$NEP"
 [ "$RC" != 0 ] && ok || bad "A2b: a failed quarantine PUT must not be rc 0"
 eq "A2b issue still POSTed once" "$(count "$T/calls.gh" '^POST repos/o/r/issues$')" 1
 has "A2b body says so" "$(jq -r '.body' "$(payload 'POST repos/o/r/issues')" 2>/dev/null)" "quarantine write FAILED"
+
+# ── A2o (BH-11760): no owner row, or an unreadable one ──────────────────────
+for why in none fail; do
+  fresh
+  STUB_OWNER=$why act mrb_act_notmerge "$NEP"
+  eq "A2o $why rc" "$RC" 0
+  eq "A2o $why no quarantine PUT" "$(lines "$T/calls.qput")" 0
+  eq "A2o $why one owner warn" "$(count "$T/calls.alert" '^--severity warn --id main-red-bisect-owner-missing ')" 1
+  eq "A2o $why ticket filed" "$(count "$T/calls.gh" '^POST repos/o/r/issues$')" 1
+  has "A2o $why body says so" "$(jq -r '.body' "$(payload 'POST repos/o/r/issues')" 2>/dev/null)" "not quarantined (no quarantine owner"
+done
 
 # ── A5: a protected suite ───────────────────────────────────────────────────
 fresh
@@ -497,6 +513,9 @@ eq "A5c one critical" "$(count "$T/calls.alert" '^--severity critical ')" 1
 rm -f "$T/calls.qput"
 metric_flake_quarantine_put o/r tests/a.sh 1 why me; eq "W1 rc" "$?" 0
 eq "W1 body" "$(cat "$T/calls.qput" 2>/dev/null)" '{"repo":"o/r","test":"tests/a.sh","active":1,"reason":"why","actor":"me"}'
+rm -f "$T/calls.qput"
+metric_flake_quarantine_put o/r tests/a.sh 1 why me owner1; eq "W1 owner rc" "$?" 0
+eq "W1 owner body (BH-11760)" "$(cat "$T/calls.qput" 2>/dev/null)" '{"repo":"o/r","test":"tests/a.sh","active":1,"reason":"why","actor":"me","owner":"owner1"}'
 rm -f "$T/calls.qput"
 metric_flake_quarantine_put o/r tests/a.sh 2 why me; eq "W1 active=2 rc" "$?" 1
 eq "W1 active=2 no request" "$(lines "$T/calls.qput")" 0

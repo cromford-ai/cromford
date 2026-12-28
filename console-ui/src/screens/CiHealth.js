@@ -161,6 +161,17 @@ export const historyColumns = [
   { key: 'reason', label: 'REASON', flex: true, cell: (c) => html`<span style="overflow-wrap:anywhere">${c.reason || '—'}</span>` },
 ];
 
+// BH-11760: a quarantine row's terms. OWNER and DEADLINE sort on their own
+// values (a legacy row with neither sinks); an overdue row gets OVERDUE here
+// and its row class in the FLAKES table.
+export const flakeTermColumns = [
+  { key: 'owner', label: 'OWNER', sort: (r) => r.owner, cell: (r) => r.owner || '—' },
+  {
+    key: 'deadline', label: 'DEADLINE', sort: (r) => r.deadline,
+    cell: (r) => (r.deadline ? html`${String(r.deadline).slice(0, 10)}${r.overdue ? html` <span class="tag tag--bad">OVERDUE</span>` : null}` : '—')
+  },
+];
+
 export function CiHealthView({
   health, flakes, quarantine, repo, repoFlakes, repoQuarantine, open, onOpen, history, onToggle, pending, msg, reverts,
   reuse, reuseRuns, reuseDay, onReuseDay, reuseRun, onReuseRun, queueWaste, openDay, onOpenDay, nowMs,
@@ -200,17 +211,18 @@ export function CiHealthView({
             : !r.toggleable ? 'the worker quarantines single tests, not a whole job: or workflow:' : undefined}
           onClick=${() => onToggle(repo, r)}>${r.quarantined ? 'OFF' : 'ON'}</button>`
     },
+    ...flakeTermColumns,
   ];
 
   const flakesBody = () => {
     if (!settled(repoFlakes, repoQuarantine)) return html`<${Skeleton} rows=${3} height=${20}/>`;
-    const fr = flakeRows(ok(repoFlakes), ok(repoQuarantine), repo);
+    const fr = flakeRows(ok(repoFlakes), ok(repoQuarantine), repo, nowMs ?? Date.now());
     if (!fr) return html`<${ErrorBox} error=${errText(repoFlakes)} onRetry=${repoFlakes.reload}/>`;
     return html`
       ${!ok(repoQuarantine) ? note(`quarantine unreadable: ${errText(repoQuarantine)}`) : null}
       ${fr.capped ? note(`first ${FLAKES_LIMIT} flake rows only, heads may be missing`) : null}
-      <${SortableTable} columns=${flakeColumns} rows=${fr.rows} rowKey=${(r) => r.test}
-        defaultSort="flakyHeads" defaultDir="desc"
+      <${SortableTable} wide columns=${flakeColumns} rows=${fr.rows} rowKey=${(r) => r.test}
+        rowClass=${(r) => (r.overdue ? 'row--warn row--overdue' : '')} defaultSort="flakyHeads" defaultDir="desc"
         empty=${html`<${Empty} title=${`no flaky tests for ${repo} in the last ${FLAKE_WINDOW_DAYS} days`}/>`}/>`;
   };
 

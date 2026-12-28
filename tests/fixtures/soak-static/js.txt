@@ -1,0 +1,7 @@
+; a .test.js file: // comments, // soak-ok escape, :// is not a comment
+j-sleep	sleep	await sleep(500);
+j-sleep-space	sleep	await sleep( 250 );
+j-comment	-	// sleep 2
+j-escape	-	await sleep(500); // soak-ok: real wait
+j-url	fixed-id	const u = "http://localhost:8787";
+j-template	vendor	const u = `https://api.github.com/${x}`;

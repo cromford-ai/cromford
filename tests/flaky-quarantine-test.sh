@@ -110,7 +110,7 @@ grep -q 'already in' "$T/out.txt" \
 
 # ── 5. --apply opens a PR on a NEW branch, and never touches main ───────────
 rm -f "$T/have.txt"
-run demo --apply
+run demo --apply --owner operator
 grep -q 'POST repos/example-org/demo-os/git/refs' "$T/writes.txt" \
   && ok || bad "--apply must create a branch: $(cat "$T/writes.txt")"
 grep -qE 'ref=refs/heads/chore/quarantine-flaky-' "$T/writes.txt" \

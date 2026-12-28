@@ -85,6 +85,9 @@ reset() {
   set_row flaky_e2e.project-3.variable E2E_QUARANTINE
   set_row flaky_e2e.project-3.protected "$PROT"
   set_row flaky_e2e.project-3.spec_root e2e/
+  # BH-11760: the owners of the two lanes' active rows.
+  set_row ci.quarantine.owner.flaky-e2e qa-owner
+  set_row ci.quarantine.owner.flaky-tier qa-owner
 }
 set_row() { printf '%s\t%s\n' "$1" "$2" >> "$FX/settings.tsv"; }
 del_row() { awk -F'\t' -v k="$1" '$1 != k' "$FX/settings.tsv" > "$FX/s.tmp" && mv "$FX/s.tmp" "$FX/settings.tsv"; }
@@ -258,7 +261,7 @@ tier; RC=$?
 K1H=$(h16 'e2e/q1.spec.ts > q1')
 grep -q "^CURL POST /boards/b1/tickets idem=flake-$K1H-g1 origin=harness_triage$" "$CALLS" && ok || bad "F1 headers: $(grep 'CURL POST' "$CALLS")"
 [ "$(qactive)" = "pw:e2e/q1.spec.ts > q1" ] && ok || bad "Q1 active rows: '$(qactive)'"
-jq -e '.[] | select(.test == "pw:e2e/q1.spec.ts > q1") | .actor == "flaky-e2e" and (.reason | contains("3 flaky shas since 2026-11-26; file e2e/q1.spec.ts; ticket board:t1 FX-1"))' "$FX/q.json" >/dev/null \
+jq -e '.[] | select(.test == "pw:e2e/q1.spec.ts > q1") | .actor == "flaky-e2e" and .owner == "qa-owner" and (.reason | contains("3 flaky shas since 2026-11-26; file e2e/q1.spec.ts; ticket board:t1 FX-1"))' "$FX/q.json" >/dev/null \
   && ok || bad "Q1 row: $(cat "$FX/q.json")"
 LP=$(grep -n '^CURL POST /boards/b1/tickets' "$CALLS" | cut -d: -f1); LU=$(grep -n '^JOBS PUT /api/metrics/flakes/quarantine' "$CALLS" | head -n 1 | cut -d: -f1)
 [ -n "$LP" ] && [ -n "$LU" ] && [ "$LP" -lt "$LU" ] && ok || bad "Q1 ticket line $LP not before row line $LU"
@@ -270,6 +273,18 @@ jq -e '.tickets[0].title | contains("[flake-'"$K1H"'-g1]")' "$FX/board.json" >/d
 : > "$CALLS"; tier
 [ "$(posts)" = 0 ] && [ "$(cnt '^JOBS PUT')" = 0 ] && [ "$(cnt '^GH PATCH\|^GH POST')" = 0 ] && ok || bad "Q7 tick 2 wrote: $(grep -E 'POST|PATCH|PUT' "$CALLS")"
 grep -q 'candidates=0 quarantined=0 filed=0 .* projection=same$' <<<"$(tickline)" && ok || bad "Q7 tick line: $(tickline)"
+
+# Q1o (BH-11760): no owner row (or an unreadable one) => no ticket, no row,
+# one warn; release and projection still run.
+for why in none fail; do
+  reset; three e2e/q1.spec.ts q1 a1
+  if [ "$why" = none ]; then del_row ci.quarantine.owner.flaky-e2e; else touch "$FX/fail.settings.ci.quarantine.owner.flaky-e2e"; fi
+  tier; RC=$?
+  [ "$RC" = 0 ] && ok || bad "Q1o $why lane rc=$RC: $(cat "$T/out")"
+  [ "$(posts)" = 0 ] && [ "$(cnt '^JOBS PUT')" = 0 ] && ok || bad "Q1o $why wrote: $(grep -E 'POST|PUT' "$CALLS")"
+  [ "$(cnt '^ALERT.*--id flaky-e2e-owner-missing --severity warn')" = 1 ] && ok || bad "Q1o $why owner alerts: $(grep ALERT "$CALLS")"
+  grep -q 'candidates=1 quarantined=0 filed=0 protected=0 held=1 released=0 projection=' <<<"$(tickline)" && ok || bad "Q1o $why tick line: $(tickline)"
+done
 
 # Q2 two shas; Q3 already active => nothing.
 reset; fl 2026-11-26 e2e/q2.spec.ts q2 b1; fl 2026-11-27 e2e/q2.spec.ts q2 b2

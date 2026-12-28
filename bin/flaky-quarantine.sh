@@ -1,5 +1,5 @@
 #!/bin/bash
-# bin/flaky-quarantine.sh <project|owner/repo> [--apply] [--min N] [--days N]
+# bin/flaky-quarantine.sh <project|owner/repo> [--apply --owner <login>] [--min N] [--days N]
 #
 # Proposes quarantine entries for a repo's ci/flaky.txt from the ci_flakes
 # ledger: every test that flaked on at least --min DISTINCT heads inside the
@@ -19,7 +19,14 @@
 # test stopped failing. See docs/FLAKY-TESTS.md for the runner snippet.
 #
 #   bin/flaky-quarantine.sh project-3              # what it WOULD add
-#   bin/flaky-quarantine.sh project-3 --apply      # opens the PR
+#   bin/flaky-quarantine.sh project-3 --apply --owner <login>   # opens the PR
+#
+# --apply needs --owner <login> (BH-11760), checked before any GitHub call.
+# After the PR opens, one quarantine row per new test goes through
+# metric_flake_quarantine_put with <login> as the actor and as the owner (the
+# worker refuses an active=1 row with no owner) and the worker sets its deadline. The script prints
+# `quarantine rows: <ok> of <n> written (owner <login>)` and exits 1 when any
+# row was not written.
 set -uo pipefail
 H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
@@ -37,18 +44,27 @@ if [ -f "$HENV/global.env" ]; then set -a; # shellcheck disable=SC1091
 . "$H/bin/lib/flaky.sh"
 
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
-TARGET=""; APPLY=0; DAYS="$FLAKY_WINDOW_DAYS"; MIN="$FLAKY_MIN"
+TARGET=""; APPLY=0; OWNER=""; DAYS="$FLAKY_WINDOW_DAYS"; MIN="$FLAKY_MIN"
 QFILE="${FLAKY_QUARANTINE_FILE:-ci/flaky.txt}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1; shift ;;
+    --owner) OWNER="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
     --days)  DAYS="${2:-14}"; shift 2 ;;
     --min)   MIN="${2:-3}"; shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) [ -n "$TARGET" ] || TARGET="$1"; shift ;;
   esac
 done
-[ -n "$TARGET" ] || { echo "usage: flaky-quarantine.sh <project|owner/repo> [--apply] [--min N] [--days N]" >&2; exit 2; }
+USAGE="usage: flaky-quarantine.sh <project|owner/repo> [--apply --owner <login>] [--min N] [--days N]"
+[ -n "$TARGET" ] || { echo "$USAGE" >&2; exit 2; }
+# BH-11760: the owner is the person who answers for the quarantine. Checked
+# here, before any GitHub call, so a bad --apply writes nothing anywhere.
+if [ "$APPLY" = 1 ]; then
+  [[ "$OWNER" =~ ^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,127}$ ]] || {
+    echo "flaky-quarantine: --apply needs --owner <login> (1-128 chars of A-Z a-z 0-9 . _ @ -), got '${OWNER}'" >&2
+    echo "$USAGE" >&2; exit 2; }
+fi
 case "$DAYS" in ''|*[!0-9]*) DAYS=14 ;; esac
 case "$MIN"  in ''|*[!0-9]*) MIN=3 ;; esac
 case "$TARGET" in
@@ -158,3 +174,29 @@ echo "  PR: $PRURL"
 echo "$(STAMP) $SLUG quarantine: $(grep -c . <<<"$NEW") entr(ies) proposed on $BR -> $PRURL" >> "$LOG"
 command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
 command -v gh_repo_token_reset >/dev/null 2>&1 && gh_repo_token_reset
+
+# ── 4. the quarantine rows, only after the PR exists (BH-11760) ─────────────
+# One row per new test through the jobs route, the owner as the actor. A row
+# counts as written only when its put returned rc 0 (the route answered 200).
+NNEW=$(grep -c . <<<"$NEW"); QOK=0; QRC=0
+case "$PRURL" in
+  */pull/[0-9]*)
+    if command -v metric_flake_quarantine_put >/dev/null 2>&1; then
+      while IFS= read -r N; do
+        [ -n "$N" ] || continue
+        if metric_flake_quarantine_put "$SLUG" "$N" 1 "proposed in $PRURL" "$OWNER" "$OWNER"; then
+          QOK=$((QOK+1))
+        else
+          echo "  quarantine row not written: $N"
+        fi
+      done <<<"$NEW"
+      QLINE="quarantine rows: $QOK of $NNEW written (owner $OWNER)"
+      [ "$QOK" = "$NNEW" ] || { QLINE="$QLINE; $((NNEW-QOK)) not written"; QRC=1; }
+    else
+      QLINE="quarantine rows: $QOK of $NNEW written (owner $OWNER); not written (no jobs client)"; QRC=1
+    fi ;;
+  *) QLINE="quarantine rows: $QOK of $NNEW written (owner $OWNER); not written (no PR url)"; QRC=1 ;;
+esac
+echo "  $QLINE"
+echo "$(STAMP) $SLUG $QLINE" >> "$LOG"
+exit "$QRC"

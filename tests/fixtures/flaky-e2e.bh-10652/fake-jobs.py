@@ -91,13 +91,16 @@ if method == "PUT" and p == "/api/metrics/flakes/quarantine":
     if fail("qput"):
         sys.exit(1)
     b = json.loads(body)
+    # BH-11760: the real route refuses an active=1 write with no owner.
+    if b["active"] == 1 and not b.get("owner"):
+        sys.exit(22)
     rows = load("q.json", [])
     before = None
     for r in rows:
         if r["repo"] == b["repo"] and r["test"] == b["test"]:
             before = r["active"]
     rows = [r for r in rows if not (r["repo"] == b["repo"] and r["test"] == b["test"])]
-    rows.append({"repo": b["repo"], "test": b["test"], "active": b["active"], "actor": b["actor"], "reason": b["reason"], "updated_at": NOW})
+    rows.append({"repo": b["repo"], "test": b["test"], "active": b["active"], "actor": b["actor"], "reason": b["reason"], "updated_at": NOW, "owner": b.get("owner")})
     save("q.json", rows)
     ch = load("changes.json", [])
     ch.append({"repo": b["repo"], "test": b["test"], "before_active": before, "after_active": b["active"], "actor": b["actor"], "reason": b["reason"], "at": NOW})

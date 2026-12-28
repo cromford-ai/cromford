@@ -1,0 +1,20 @@
+[
+    {
+        "id": "blocked-resolver-lint-retry",
+        "script": "bin/blocked-resolver.d/bh-11803-lint-retry.sh",
+        "marker": "agent-call.sh\" execute \"$p\"",
+        "kind": "agent-call",
+        "lane": "blocked-resolver",
+        "stage": "execute",
+        "project": "$p",
+        "runners": [
+            "ladder"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "one call per lint-retry round, only while a verify-repair lint is still red; pprd_rounds caps the rounds, and no call starts with less than BR_LINT_RETRY_MIN_S of the round's verify budget left",
+        "deterministic_candidate": null,
+        "note": "BH-11899: a fix round whose verify is red only on lints goes back to the fix agent, with the lint findings, before the push. Same route as the round's own call (AGENT_CALL_ROLE=build.execute.fallback); resumes that session when it is known."
+    }
+]

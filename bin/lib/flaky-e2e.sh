@@ -514,7 +514,7 @@ fe_tier() {
   awk -F'\t' -v OFS='\t' '{ n[$1]++; f[$1] = $4; if (!($1 in d) || $3 < d[$1]) d[$1] = $3 }
     END { for (t in n) print t, n[t], f[t], d[t] }' "$W/heads" | LC_ALL=C sort -t$'\t' -k2,2nr -k1,1 > "$W/counts"
   awk -F'\t' '$2 == "1" && $1 ~ /^pw:/ { print $1 }' "$W/rows" > "$W/active"
-  local nactive slots t n file first why gen h16 idem tk tid tkey how reason
+  local nactive slots t n file first why gen h16 idem tk tid tkey how reason qown="" qorc
   nactive=$(wc -l < "$W/active"); slots=$((MAX - nactive)); [ "$slots" -lt 0 ] && slots=0
 
   # 3-4. candidates: protected, kill switch, cap; the ticket FIRST, then the row.
@@ -527,6 +527,18 @@ fe_tier() {
       if why=$(fe_protected "$file" "$prot" "$sroot"); then protn=$((protn+1)); _fe_say "protected: $t ($file: $why)"; continue; fi
       if [ "$MAX" = 0 ]; then held=$((held+1)); _fe_say "held: $t (kill switch E2E_QUARANTINE_MAX=0)"; continue; fi
       if [ "$slots" -le 0 ]; then held=$((held+1)); _fe_say "held: $t (cap E2E_QUARANTINE_MAX=$MAX reached)"; continue; fi
+      # BH-11760: the row names its owner, settings row ci.quarantine.owner.flaky-e2e,
+      # read once per tick. No row or an unreadable one: no ticket, no row, one
+      # deduplicated alert; release and projection still run. `-` = no owner.
+      if [ -z "$qown" ]; then
+        qorc=0; qown=$(metric_flake_quarantine_owner flaky-e2e 2>/dev/null) || qorc=$?
+        if [ "$qorc" != 0 ] || [ -z "$qown" ]; then
+          qown="-"
+          _fe_alert --id "flaky-e2e-owner-missing" --severity warn \
+            "flaky-e2e $slug: settings row ci.quarantine.owner.flaky-e2e $([ "$qorc" = 2 ] && echo is missing || echo is unreadable or not a login); no Playwright test quarantined this tick"
+        else _fe_alert --resolve --id "flaky-e2e-owner-missing" "flaky-e2e: quarantine owner row readable again"; fi
+      fi
+      if [ "$qown" = "-" ]; then held=$((held+1)); _fe_say "held: $t (no quarantine owner: settings row ci.quarantine.owner.flaky-e2e)"; continue; fi
       gen=$(fe_generation "$slug" "$t") || { _fe_say "skip $t: quarantine history unreadable"; continue; }
       h16=$(_fe_h16 "${t#pw:}"); idem="flake-$h16-g$gen"
       printf 'Flaky E2E test quarantined: %.150s [%s]\n' "${t#pw:}" "$idem" > "$W/title"
@@ -547,7 +559,7 @@ fe_tier() {
       [ "$how" = new ] && filed=$((filed+1))
       _fe_say "$t: ticket $tkey ($how, $idem)"
       reason="auto (flaky-e2e): $n flaky shas since $first; file $file; ticket board:$tid $tkey"
-      if _fe_do "put $t active=1 ($tkey)" metric_flake_quarantine_put "$slug" "$t" 1 "$reason" flaky-e2e; then
+      if _fe_do "put $t active=1 ($tkey)" metric_flake_quarantine_put "$slug" "$t" 1 "$reason" flaky-e2e "$qown"; then
         quar=$((quar+1)); slots=$((slots-1)); _fe_say "quarantined $t ($n shas, ticket $tkey)"
       else _fe_say "row write failed for $t; ticket $tkey stays and the next tick reuses it"; fi
     done < "$W/counts"

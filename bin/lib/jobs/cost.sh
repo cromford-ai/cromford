@@ -651,18 +651,37 @@ metric_flake_quarantine_rows() {
   [ -z "$out" ] || printf '%s\n' "$out"
 }
 
-# metric_flake_quarantine_put <repo> <test> <active 0|1> <reason> <actor> —
+# metric_flake_quarantine_put <repo> <test> <active 0|1> <reason> <actor> [owner] —
 #   set one quarantine row through the PUT shape above. Repo (cut as above),
 #   test and actor must be non-empty and active 0 or 1, else rc 1 with no
-#   request. Prints nothing; the rc is _jobs_req's.
+#   request. A non-empty owner is sent as `owner` (BH-11760: the worker
+#   refuses an active=1 write with no owner, and never uses the actor in its
+#   place); an empty one is left out, which only an active=0 write may do.
+#   Prints nothing; the rc is _jobs_req's.
 metric_flake_quarantine_put() {
-  local repo="${1:-}" test="${2:-}" active="${3:-}" reason="${4:-}" actor="${5:-}" body
+  local repo="${1:-}" test="${2:-}" active="${3:-}" reason="${4:-}" actor="${5:-}" owner="${6:-}" body
   repo=$(printf '%s' "$repo" | tr -dc 'A-Za-z0-9._/-')
   [ -n "$repo" ] && [ -n "$test" ] && [ -n "$actor" ] || return 1
   case "$active" in 0|1) ;; *) return 1 ;; esac
-  body=$(jq -nc --arg r "$repo" --arg t "$test" --arg a "$active" --arg w "$reason" --arg c "$actor" \
-    '{repo:$r,test:$t,active:($a|tonumber),reason:$w,actor:$c}' 2>/dev/null) || return 1
+  body=$(jq -nc --arg r "$repo" --arg t "$test" --arg a "$active" --arg w "$reason" --arg c "$actor" --arg o "$owner" \
+    '{repo:$r,test:$t,active:($a|tonumber),reason:$w,actor:$c} + (if $o == "" then {} else {owner:$o} end)' 2>/dev/null) || return 1
   _jobs_req PUT /api/metrics/flakes/quarantine "$body" >/dev/null
+}
+
+# metric_flake_quarantine_owner <lane> — the person who answers for the
+#   quarantines <lane> writes: settings row ci.quarantine.owner.<lane>
+#   (BH-11760, seeded by worker/jobs/schema.d/202612270524-bh-11760-quarantine-owners.sql).
+#   rc 0 + the login; rc 2 no row; rc 1 unreadable (no settings client, an
+#   outage) or a value that is not a login (1-128 of A-Z a-z 0-9 . _ @ -).
+#   There is no code fallback: a lane with no owner writes no active row.
+metric_flake_quarantine_owner() {
+  local lane="${1:-}" v rc=0
+  case "$lane" in ''|*[!a-z0-9-]*) return 1 ;; esac
+  command -v setting_get >/dev/null 2>&1 || return 1
+  v=$(setting_get "ci.quarantine.owner.$lane") || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  [[ "$v" =~ ^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,127}$ ]] || return 1
+  printf '%s' "$v"
 }
 
 # ci_health_put <repo> <metric> <payload-json> — upsert the newest snapshot for

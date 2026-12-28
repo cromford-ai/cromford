@@ -27,3 +27,19 @@ export const isScalar = (k, v) => typeof v === 'string' || (k !== 'action' && ty
 
 export const jsonError = (status, error) =>
   new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } });
+
+// stampOwner(row, identity, body) — a `stampOwner: true` row (BH-11760, the
+// /ci QUARANTINE toggle) gets `owner` = the Access-verified person, and only
+// on an ON (active 1 or true) with access 'on'. Any owner the browser sent
+// was already dropped by the row's allowlist, so the browser never names it.
+// Without a verified person no owner travels and the worker answers 400
+// "owner required on active=1"; an OFF never carries one. Returns body.
+export function stampOwner(row, identity, body) {
+  if (!row || !row.stampOwner || !body || typeof body !== 'object') return body;
+  delete body.owner;
+  const on = body.active === 1 || body.active === true;
+  if (on && identity && identity.access === 'on' && typeof identity.actor === 'string' && identity.actor) {
+    body.owner = identity.actor;
+  }
+  return body;
+}

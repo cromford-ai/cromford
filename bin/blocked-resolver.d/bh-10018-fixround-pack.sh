@@ -95,10 +95,11 @@ frpk_brief() {
   printf '\n\nTHE RULES PACK WAS RED ON THE LAST ROUND (bin/rules-pack.sh, the pack CI'"'"'s lint job runs). The harness runs it again after you and will not push while it is red. Reproduce it with `bin/rules-pack.sh --runner local --base origin/main --skip determinism`. Fix what each line names; if a line names a plan (plan-diff-bind), update the plan'"'"'s `## Files to touch`:\n%s' "$(head -40 "$1/findings.txt")"
 }
 
-# frpk_round_brief <out-dir> <p> <ck> — the round's brief tail: the red pack of the last round (frpk_brief), its red pre-push fast lints (frfl_brief, BH-10756, from the sibling <ck>.fast-lints dir), then the last failed round's verify (BH-9437).
+# frpk_round_brief <out-dir> <p> <ck> — the round's brief tail: the red pack of the last round (frpk_brief), its red pre-push fast lints (frfl_brief, BH-10756, from the sibling <ck>.fast-lints dir), then the last failed round's verify (BH-9437), then the plan-paths rule (brlr_plan_paths_brief, BH-11899).
 frpk_round_brief() {
   frpk_brief "${1:-}"
   declare -F frfl_brief >/dev/null 2>&1 && frfl_brief "${1%.rules-pack}.fast-lints"   # BH-10756: the red pre-push fast lints of the last round
   declare -F brlad_prev_verify_brief >/dev/null 2>&1 && brlad_prev_verify_brief "${2:-}" "${3:-}"
+  declare -F brlr_plan_paths_brief >/dev/null 2>&1 && brlr_plan_paths_brief   # BH-11899
   return 0
 }
