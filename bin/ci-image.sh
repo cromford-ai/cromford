@@ -46,6 +46,8 @@ INPUTS=(
   console-ui/package-lock.json
   console-ui/package.json
   fly/testhost/node-install.sh
+  harness-core/package-lock.json
+  harness-core/package.json
   worker/jobs/package-lock.json
   worker/jobs/package.json
 )

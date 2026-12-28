@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["test/typecheck-negative/bad-fixture.js"],
+  "exclude": ["node_modules"]
+}

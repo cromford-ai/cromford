@@ -1,0 +1,3 @@
+# BH-11340: the DORA period worker test imports the console-ui period and dora libs.
+console-ui/src/lib/dora.js	worker	worker/jobs/test/dora-period.bh-11340.test.js reads console-ui/src/lib/dora.js (BH-11340)
+console-ui/src/lib/period.js	worker	worker/jobs/test/dora-period.bh-11340.test.js reads console-ui/src/lib/period.js (BH-11340)

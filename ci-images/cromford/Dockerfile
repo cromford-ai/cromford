@@ -85,7 +85,7 @@ RUN set -eux; \
     rm -rf /tmp/sc.tar.xz "/tmp/shellcheck-v${SHELLCHECK_VERSION}"; \
     shellcheck --version | grep -qw "$SHELLCHECK_VERSION"
 
-# The two node_modules trees, from their lockfiles. bin/ci-node-modules.sh
+# The three node_modules trees, from their lockfiles. bin/ci-node-modules.sh
 # links the checkout's node_modules to these only when .lock-sha256 equals the
 # checkout's lockfile hash, written here in the form it reads.
 COPY worker/jobs/package.json worker/jobs/package-lock.json /opt/ci/node/worker-jobs/
@@ -93,4 +93,7 @@ RUN set -eux; cd /opt/ci/node/worker-jobs; npm ci --no-audit --no-fund; \
     sha256sum package-lock.json | cut -d' ' -f1 > .lock-sha256
 COPY console-ui/package.json console-ui/package-lock.json /opt/ci/node/console-ui/
 RUN set -eux; cd /opt/ci/node/console-ui; npm ci --no-audit --no-fund; \
+    sha256sum package-lock.json | cut -d' ' -f1 > .lock-sha256
+COPY harness-core/package.json harness-core/package-lock.json /opt/ci/node/harness-core/
+RUN set -eux; cd /opt/ci/node/harness-core; npm ci --no-audit --no-fund; \
     sha256sum package-lock.json | cut -d' ' -f1 > .lock-sha256

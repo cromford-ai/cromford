@@ -1,0 +1,18 @@
+{
+  "name": "@example-org/harness-core",
+  "version": "0.1.0",
+  "description": "Typed ports of harness shell arithmetic, behind one JSON-in/JSON-out CLI (bin/hc.mjs).",
+  "type": "module",
+  "license": "Apache-2.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json && node test/typecheck-negative.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

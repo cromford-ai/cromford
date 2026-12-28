@@ -10,6 +10,7 @@ import { json } from "../lib/http.js";
 import {
   ensureColumns, computeDora,
 } from "../lib/core.js";
+import { RANGE_PARAMS, doraRange } from "../lib/dora-period.js";
 
 export const routes = [
   // ── DORA (2026-09-12, the operator: "the next bottleneck measured, not felt") ──
@@ -47,6 +48,10 @@ export const routes = [
   [
     "GET", "/api/metrics/dora",
     async ({ env, url, t }) => {
+      // ?from=&to=, ?series= and ?format=csv (the DORA part of #9306) run the
+      // period path in lib/dora-period.js. With none of them the body below
+      // runs as it always has: same statements, same payload.
+      if (RANGE_PARAMS.some((p) => url.searchParams.has(p))) return doraRange({ env, url, t });
       await ensureColumns(env, "jobs");
       const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 14, 1), 90);
       const wantProject = (url.searchParams.get("project") || "").trim() || null;

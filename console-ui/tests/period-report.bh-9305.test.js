@@ -11,8 +11,9 @@
 //     Print button that calls window.print; a back link returns to /costs with
 //     the period; period-report.css holds @media print and main.js loads it.
 //     With no `from`, the page uses the default period (useLogPeriod).
-// PR2 screen=dora (a null seam), screen=junk and no screen show "No period
-//     report for this screen yet" and send no period read.
+// PR2 a null seam (dora, set to null by the test: BH-11340 filled the last
+//     one), screen=junk and no screen show "No period report for this screen
+//     yet" and send no period read.
 // Each test seeds its own rows; the clock is pinned (determinism lint).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -234,7 +235,11 @@ test('PR1d: with no from, the page uses the default period', async () => {
   assert.match(text(page), /PERIOD REPORT · COSTS/);
 });
 
-test('PR2: a null seam, an unknown screen and no screen say "No period report for this screen yet"', async () => {
+test('PR2: a null seam, an unknown screen and no screen say "No period report for this screen yet"', async (t) => {
+  // Every seam is filled since BH-11340, so the null seam is made here.
+  const filled = REPORTS.dora;
+  t.after(() => { REPORTS.dora = filled; });
+  REPORTS.dora = null;
   for (const q of [`screen=dora&${WQ}`, `screen=junk&${WQ}`, WQ]) {
     setUrl(`/reports/period?${q}`);
     const calls = pageFetch();

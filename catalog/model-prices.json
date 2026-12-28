@@ -1,6 +1,12 @@
 {
   "updated_at": "2026-11-10T04:30:06Z",
   "source": "openrouter/api/v1/models",
+  "budget_basis": {
+    "prompt_per_mtok": 15,
+    "completion_per_mtok": 75,
+    "output_share": 0.15,
+    "note": "BH-10690. The tripwire price basis of _budget_for in bin/agent-call.sh (the manifest-cap branch): USD per million prompt and completion tokens, and the share of the cap counted as completion. It is the conservative budget basis, not the price of any model. The shell literals in _budget_for equal these values; the typed path (HC_BUDGET_IMPL=typed) reads them from here and passes them to harness-core/bin/hc.mjs budget-for."
+  },
   "per_token": {
     "claude-fable-5-1": {
       "prompt": 0.00001,

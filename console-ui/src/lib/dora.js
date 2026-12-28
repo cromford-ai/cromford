@@ -147,3 +147,40 @@ export function basisNote(row) {
   }
   return parts.join(' · ');
 }
+
+// ── the period helpers (BH-11340) ─────────────────────────────────────────
+
+// doraDelta(cur, prev) -> cur - prev, or null when either side is not a
+// number. A delta against "not measured" is not a delta; showing one would
+// turn a missing period into a fall to zero. Rounded to 4 places so a rate
+// delta reads 0.15, not 0.15000000000000002.
+export function doraDelta(cur, prev) {
+  const ok = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  if (!ok(cur) || !ok(prev)) return null;
+  return Number((Number(cur) - Number(prev)).toFixed(4));
+}
+
+const fmtCount = (v) => String(v);
+
+// doraSeriesCharts(series) -> the four PeriodChart specs of the DORA screen,
+// in order, each with the formatter of its unit. A missing series is [].
+export function doraSeriesCharts(series) {
+  const s = series || {};
+  return [
+    { key: 'merges', title: 'MERGES', format: fmtCount },
+    { key: 'lead_time_p50_s', title: 'START TO MERGE, MEDIAN', format: fmtSeconds },
+    { key: 'change_failure_rate', title: 'FAILED CHANGES', format: fmtRate },
+    { key: 'time_to_restore_p50_s', title: 'TIME TO RESTORE, MEDIAN', format: fmtSeconds }
+  ].map((c) => ({ ...c, series: Array.isArray(s[c.key]) ? s[c.key] : [] }));
+}
+
+// legacyDaysPeriod(days, nowMs) -> the period of an old /dora?days=N link: an
+// open range from N days before now (floored to the minute, so a re-render in
+// the same minute asks the same range), or null when N is not 1..90.
+export function legacyDaysPeriod(days, nowMs) {
+  if (typeof days !== 'string' || !/^\d{1,2}$/.test(days)) return null;
+  const n = Number(days);
+  if (n < 1 || n > 90) return null;
+  const from = Math.floor(nowMs / 60000) * 60000 - n * 86400000;
+  return { from: new Date(from).toISOString().replace(/\.\d{3}Z$/, 'Z'), to: null, bucket: 'auto', compare: false };
+}

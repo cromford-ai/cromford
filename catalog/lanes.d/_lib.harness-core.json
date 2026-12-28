@@ -1,0 +1,30 @@
+{
+  "libs": [
+    {
+      "id": "harness-core",
+      "file": "bin/agent-call.sh",
+      "note": "BH-10690. The typed path of _budget_for in bin/agent-call.sh (the manifest-cap branch). The shell answer is always computed first. With HC_BUDGET_IMPL=typed, harness-core/bin/hc.mjs budget-for computes the budget from the budget_basis block of catalog/model-prices.json; on any failure (no node, no CLI, no budget_basis, rc != 0, a bad answer) the shell answer is used and one line goes to logs/harness-core.log. Applied by agent-call.sh with lib_env_apply harness-core, right after context-kill-mode.",
+      "knobs": [
+        {
+          "env": "HC_BUDGET_IMPL",
+          "type": "string",
+          "default": "shell",
+          "zero_means": null,
+          "required": false,
+          "note": "Which implementation answers the manifest-cap budget: `typed` asks harness-core/bin/hc.mjs budget-for; any other value (default `shell`) keeps the awk answer only. Read as ${HC_BUDGET_IMPL:-shell}."
+        },
+        {
+          "env": "HC_TIMEOUT_S",
+          "type": "int",
+          "default": 5,
+          "min": 1,
+          "max": 60,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "note": "The timeout of one hc.mjs budget-for call on the typed path. A timeout falls back to the shell answer with one log line. Read as ${HC_TIMEOUT_S:-5}."
+        }
+      ]
+    }
+  ]
+}

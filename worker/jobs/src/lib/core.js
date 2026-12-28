@@ -1585,6 +1585,14 @@ export function computeDora({
   // window is a measured zero, a failed read is no measurement at all, and the
   // payload must not render them the same way.
   launches = [], launchesError = null, launchesCapped = false,
+  // BH-11340: `detail: true` adds the per-row arrays a period series and a CSV
+  // are built from. Off by default, so no existing caller's payload changes.
+  detail = false,
+  // BH-11340: a CLOSED period ends before the restore of its last failure and
+  // the deploy of its last merge may have happened. These are the merge and the
+  // verified deploy rows after it, used ONLY to find that restore and that
+  // deploy: they are in no count, rate, departure or detail row.
+  laterMerges = [], laterDeploys = [],
 }) {
   const sinceMs = doraMs(since) ?? (now - days * 86400000);
 
@@ -1659,7 +1667,7 @@ export function computeDora({
   const deployTimesByRepo = new Map();   // repo -> verified instants, ascending
   const departuresByProject = new Map(); // project -> Set of deploy keys
   const failedByProject = new Map();     // project -> count of departures that never arrived
-  for (const d of deploys) {
+  for (const [d, later] of [...deploys.map((r) => [r, false]), ...laterDeploys.map((r) => [r, true])]) {
     if (!d) continue;
     const key = String(d.key || "");
     const repo = doraDeployRepo(key);
@@ -1674,11 +1682,14 @@ export function computeDora({
     const at = doraMs(detail.verified_at) ?? doraMs(detail.failed_at) ?? doraMs(d.created_at);
     if (at === null || at < sinceMs) continue;
     if (d.status !== "verified") {
+      if (later) continue;
       failedByProject.set(project, (failedByProject.get(project) || 0) + 1);
       continue;
     }
-    if (!departuresByProject.has(project)) departuresByProject.set(project, new Set());
-    departuresByProject.get(project).add(key);
+    if (!later) {
+      if (!departuresByProject.has(project)) departuresByProject.set(project, new Set());
+      departuresByProject.get(project).add(key);
+    }
     if (!deployTimesByRepo.has(repo)) deployTimesByRepo.set(repo, []);
     deployTimesByRepo.get(repo).push(at);
     for (const raw of Array.isArray(detail.prs) ? detail.prs : []) {
@@ -1751,6 +1762,17 @@ export function computeDora({
     mergedByRepo.get(repo).push(row);
   }
 
+  // repo -> its first merge after the period (ms). "The next merge into the
+  // same repo" is the whole restore rule, so no project filter applies here.
+  const laterMergeByRepo = new Map();
+  for (const m of laterMerges) {
+    const repo = doraRepo(String((m && m.key) || ""));
+    const at = doraMs(m && m.created_at);
+    if (!repo || at === null) continue;
+    const prev = laterMergeByRepo.get(repo);
+    if (prev === undefined || at < prev) laterMergeByRepo.set(repo, at);
+  }
+
   // ── failures ──────────────────────────────────────────────────────────────
   // Keyed on the PR, so one PR carrying two findings is one bad merge.
   const failures = [];
@@ -1773,7 +1795,7 @@ export function computeDora({
     if (!badByProject.has(project)) badByProject.set(project, new Set());
     badByProject.get(project).add(key);
     const at = doraMs(o.created_at);
-    if (at !== null) failures.push({ project, repo, pr: url, outcome: o.outcome, at });
+    if (at !== null) failures.push({ project, repo, pr: url, outcome: o.outcome, at, key });
   }
 
   // ── time to restore ───────────────────────────────────────────────────────
@@ -1784,16 +1806,20 @@ export function computeDora({
   // incident's. It is still the only restore signal this fleet writes down.
   const ttrByProject = new Map();
   const unrestored = new Map();
+  const restores = [];
   for (const f of failures) {
-    const after = (mergedByRepo.get(f.repo) || [])
+    const inside = (mergedByRepo.get(f.repo) || [])
       .filter((r) => r.merged_ms > f.at)
       .sort((a, b) => a.merged_ms - b.merged_ms)[0];
-    if (!after) {
+    const restoredMs = inside ? inside.merged_ms : laterMergeByRepo.get(f.repo);
+    if (restoredMs === undefined || restoredMs <= f.at) {
       unrestored.set(f.project, (unrestored.get(f.project) || 0) + 1);
+      restores.push({ key: f.key, at: f.at, ttr_s: null });
       continue;
     }
     if (!ttrByProject.has(f.project)) ttrByProject.set(f.project, []);
-    ttrByProject.get(f.project).push(Math.round((after.merged_ms - f.at) / 1000));
+    ttrByProject.get(f.project).push(Math.round((restoredMs - f.at) / 1000));
+    restores.push({ key: f.key, at: f.at, ttr_s: Math.round((restoredMs - f.at) / 1000) });
   }
 
   // ── launch lead time ──────────────────────────────────────────────────────
@@ -2039,6 +2065,13 @@ export function computeDora({
         }]
         : []),
     ],
+    ...(detail ? {
+      detail: {
+        changes: landed,
+        failures: failures.map((f) => ({ key: f.key, at: f.at })),
+        restores,
+      },
+    } : {}),
   };
 }
 

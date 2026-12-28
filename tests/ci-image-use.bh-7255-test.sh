@@ -314,8 +314,8 @@ NB="$T/n"; mkdir -p "$NB/bin"
 printf '#!%s\necho "$*" >> "%s/npm.calls"\nexit 0\n' "$BASH_BIN" "$NB" > "$NB/bin/npm"; chmod +x "$NB/bin/npm"
 # R1: the stamp lines the Dockerfile runs, extracted and executed here.
 STAMPS=$(grep -E '> \.lock-sha256$' "$DF" | sed 's/^[[:space:]]*//')
-[ "$(grep -c . <<<"$STAMPS")" = 2 ] && [ "$(sort -u <<<"$STAMPS" | grep -c .)" = 1 ] && ok \
-  || bad "R1: the Dockerfile must stamp both trees with one identical line: $STAMPS"
+[ "$(grep -c . <<<"$STAMPS")" = 3 ] && [ "$(sort -u <<<"$STAMPS" | grep -c .)" = 1 ] && ok \
+  || bad "R1: the Dockerfile must stamp the three trees (worker/jobs, console-ui, harness-core) with one identical line: $STAMPS"
 STAMP=${STAMPS%%$'\n'*}
 nfix() {  # nfix <case> -> $NC: a checkout pkg dir + a baked tree stamped by the Dockerfile's line
   NC="$NB/$1"; mkdir -p "$NC/co/worker/jobs" "$NC/baked/worker-jobs/node_modules"

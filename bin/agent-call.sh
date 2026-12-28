@@ -566,6 +566,9 @@ command -v cost_live_boundary_push >/dev/null 2>&1 || cost_live_boundary_push() 
 # ALERT OR KILL (BH-9536): lib.context-kill-mode.* rows become CONTEXT_KILL_MODE,
 # _MODE_KILL_STAGES, _ALERT_X and _ALERT_MAX, which context_meter reads.
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply context-kill-mode; } || true
+# TYPED BUDGET (BH-10690): lib.harness-core.* rows become HC_BUDGET_IMPL and
+# HC_TIMEOUT_S, which _budget_for reads.
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply harness-core; } || true
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply runner-fastfail; } || true
 # OWN-ACCOUNT PINS (BH-1657): which Claude account a project is pinned to, by
 # label, from the settings row account.<project> (env ACCOUNT_OWN_PROJECTS only
@@ -1206,7 +1209,48 @@ _budget_for() { # _budget_for <stage> [project] [runner]
   # build-tier budget. Real case: execute/anyproj/claude matches nothing,
   # because build-execute pins codex.
   if [ -n "$cap" ] && [ "$cap" != null ]; then
-    awk -v c="$cap" -v f="$fl" 'BEGIN{b=c/1e6*15 + (c*0.15)/1e6*75; if (b<f) b=f; printf "%.2f", b}'
+    local sb
+    sb=$(awk -v c="$cap" -v f="$fl" 'BEGIN{b=c/1e6*15 + (c*0.15)/1e6*75; if (b<f) b=f; printf "%.2f", b}')
+    # THE TYPED PORT, OPT-IN (BH-10690). HC_BUDGET_IMPL=typed (settings row
+    # lib.harness-core.hc_budget_impl; any other value is shell) asks
+    # harness-core/bin/hc.mjs budget-for for this number, priced from the
+    # budget_basis block of catalog/model-prices.json. The shell answer above
+    # comes first, so a failed typed call prints it and appends one line to
+    # logs/harness-core.log: the budget is never empty. This stays inside the
+    # function body, because tests/outcome-contracts-test.sh extracts the body alone.
+    if [ "${HC_BUDGET_IMPL:-shell}" = typed ]; then
+      local hc_bin="${HC_BIN:-$HARNESS/harness-core/bin/hc.mjs}" hc_px="${HC_MODEL_PRICES:-}" hc_in hc_out hc_rc hc_why=""
+      # Fallback 5 s, the default of settings row lib.harness-core.hc_timeout_s (1..60).
+      local hc_to="${HC_TIMEOUT_S:-5}"
+      case "$hc_to" in ''|*[!0-9]*) hc_to=5 ;; esac
+      { [ "$hc_to" -ge 1 ] && [ "$hc_to" -le 60 ]; } || hc_to=5
+      if [ -z "$hc_px" ]; then
+        hc_px="$HARNESS/catalog/model-prices.json"
+        [ -r /root/harness-checkout/catalog/model-prices.json ] && hc_px=/root/harness-checkout/catalog/model-prices.json
+      fi
+      if ! command -v node >/dev/null 2>&1; then hc_why=no-node
+      elif [ ! -r "$hc_bin" ]; then hc_why=no-cli
+      elif ! hc_in=$(jq -ce --argjson c "$cap" --argjson f "$fl" \
+             '.budget_basis | select(type == "object") | {cap_tokens: $c, floor_usd: $f, prices: .}' "$hc_px" 2>/dev/null); then
+        hc_why=no-prices
+      else
+        if command -v timeout >/dev/null 2>&1; then
+          hc_out=$(printf '%s' "$hc_in" | timeout "$hc_to" node "$hc_bin" budget-for 2>/dev/null); hc_rc=$?
+        else
+          hc_out=$(printf '%s' "$hc_in" | node "$hc_bin" budget-for 2>/dev/null); hc_rc=$?
+        fi
+        if [ "$hc_rc" -ne 0 ]; then hc_why="rc=$hc_rc"
+        else
+          hc_out=$(printf '%s' "$hc_out" | jq -r '.budget_usd | strings' 2>/dev/null)
+          [[ "$hc_out" =~ ^[0-9]+\.[0-9]{2}$ ]] || hc_why=bad-output
+        fi
+      fi
+      if [ -z "$hc_why" ]; then printf '%s' "$hc_out"; return; fi
+      mkdir -p "$HARNESS/logs" 2>/dev/null
+      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) budget-for typed failed ($hc_why) stage=$st lane=$st/${pj:-*}/${rn:-*}; used shell result $sb" \
+        >> "$HARNESS/logs/harness-core.log" 2>/dev/null
+    fi
+    printf '%s' "$sb"
     return
   fi
   if [ -r "$CONTEXT_BUDGETS" ]; then

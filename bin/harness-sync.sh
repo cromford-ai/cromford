@@ -306,6 +306,9 @@ fi
 # agent-core/ before bin/ too: bin/staff-core.mjs imports ../agent-core/src
 # relative to itself, so the package must be live before its reader (BH-5561).
 [ -d "$CHECKOUT/agent-core" ] && rsync -a --delete "$CHECKOUT/agent-core/" "$HARNESS/agent-core/" 2>>"$LOG"
+# harness-core/ before bin/ too (BH-10690): bin/agent-call.sh _budget_for runs
+# $HARNESS/harness-core/bin/hc.mjs. --exclude node_modules/ keeps a box's install.
+[ -d "$CHECKOUT/harness-core" ] && rsync -a --delete --exclude node_modules/ "$CHECKOUT/harness-core/" "$HARNESS/harness-core/" 2>>"$LOG"
 # mcp/ before bin/ too (BH-8748): ubq_batch_failure (bin/lib/unblock/collectors/
 # queue.sh) runs $HARNESS/mcp/tools/batch-failure.mjs. Without this copy the
 # hub had no tool file and every red merge batch was read as queue-unreadable.
