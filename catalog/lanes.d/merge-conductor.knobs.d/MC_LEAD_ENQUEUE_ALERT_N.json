@@ -1,0 +1,11 @@
+{
+  "env": "MC_LEAD_ENQUEUE_ALERT_N",
+  "type": "int",
+  "default": 6,
+  "min": 0,
+  "max": 100,
+  "unit": "failures",
+  "zero_means": "off",
+  "read_in": "bin/merge-conductor.d/bh-11923-lead-enqueue.sh",
+  "note": "BH-11923: failed bin/lead-enqueue.sh runs in a row (rc 1, 4 or 75) on one PR head before one warn alert. A gate refusal (rc 3) is not a failure. 0 = off: no alert. Settings row: lane.merge-conductor.mc_lead_enqueue_alert_n."
+}

@@ -1,0 +1,11 @@
+{
+  "env": "BR_ADJ_NOTASKED_MAX",
+  "type": "int",
+  "default": 3,
+  "min": 0,
+  "max": 100,
+  "unit": "calls",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11923-adj-verdict.sh",
+  "note": "BH-11923: iron-law adjudication calls in a row on one head that were refused or failed (not asked) before one warn alert. Retries continue. 0 = off: no alert. Settings row: lane.blocked-resolver.br_adj_notasked_max."
+}

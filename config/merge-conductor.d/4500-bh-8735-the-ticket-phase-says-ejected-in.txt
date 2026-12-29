@@ -5,6 +5,7 @@
             mclc_put ejected "$P" "$SLUG" "${QBR:-}" "${QKEY##*#}" "$QHEAD" "$QLCW"
           fi
           [ "$MERGES" = 1 ] && command -v mc_qr_owe >/dev/null 2>&1 && mc_qr_owe "$SLUG" "$QKEY" "$QHEAD" "${QEC%%$'\t'*}"   # BH-10201: the leave is on record
+          command -v mc_shr_ejected >/dev/null 2>&1 && mc_shr_ejected "$SLUG" "$QKEY" "$QHEAD"   # BH-11923: a head tested alone, before any PR of this tick is judged
           # >>> batch victim (BH-9253)
           # A head already requeued solo that is out again: the solo run
           # ejected it. `bvreejected` ends mc_bv_requeue_live, so the head reads

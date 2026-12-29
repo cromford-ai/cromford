@@ -257,7 +257,7 @@ run_tick() { ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$T/h" HARNESS_SECRET=
   bash "$T/h/bin/merge-conductor.sh" >/dev/null 2>"$T/tick.err" ) || { echo "tick rc=$? stderr:"; cat "$T/tick.err"; }; }
 state_of()  { awk -F'\t' -v k="$1" '$1==k {print $2}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 reason_of() { awk -F'\t' -v k="$1" '$1==k {print $7}' "$T/h/state/merge-conductor/pr-state.tsv"; }
-requeues()  { grep -c '@mergifyio requeue' "$T/comments.txt"; }
+requeues()  { grep -c '@mergifyio queue' "$T/comments.txt"; }
 payload_reads() { grep -c 'api --paginate repos/example-org/mgfy-os/issues/31/comments' "$T/gh-calls.txt"; }
 touch "$T/h/flags/merge-conductor-actions" "$T/h/flags/merge-conductor-merge"
 
@@ -282,7 +282,7 @@ setup() {
 #      exactly one requeue, logged and counted.
 setup merge-queue $((NOW-600)) "$H2"
 run_tick
-[ "$(requeues)" = 1 ] && ok || bad "C1: exactly one @mergifyio requeue must be posted (got $(requeues); comments: $(cat "$T/comments.txt"); log: $(grep -o 'mgfy-os#31.*' "$CLOG" | tail -3))"
+[ "$(requeues)" = 1 ] && ok || bad "C1: exactly one @mergifyio queue must be posted (got $(requeues); comments: $(cat "$T/comments.txt"); log: $(grep -o 'mgfy-os#31.*' "$CLOG" | tail -3))"
 grep -q 'labels/dequeued' "$T/label-removes.txt" && ok || bad "C1: the requeue goes through mc_requeue_mergify, which clears Mergify's dequeued label first (got: $(cat "$T/label-removes.txt"))"
 grep -q "STALE_DEQUEUE_REQUEUED $K31 $H2" "$CLOG" && ok || bad "C1: one STALE_DEQUEUE_REQUEUED line (log: $(grep -o 'mgfy-os#31.*' "$CLOG" | tail -3))"
 grep -rqs '^staledequeue_requeue 1$' "$T/h/state/merge-conductor/tick" && ok || bad "C1: the staledequeue_requeue counter must read 1 ($(grep -rs staledequeue "$T/h/state/merge-conductor/tick" | head -2))"

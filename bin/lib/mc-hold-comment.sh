@@ -13,7 +13,12 @@
 #   to it (the test seam). Always returns 0: it never fails the caller.
 #
 # mc_hold_comment_clears <kind>
-#   Prints the line saying what clears a hold of that kind and returns 0.
+#   Prints the line saying what clears a hold of that kind and returns 0. It
+#   names only ways out that code reads (BH-11923): each one has a case in
+#   tests/hold-exits.bh-11923-test.sh, and a new one with no case is red there.
+#   ticket-hold covers a HOLD on the PR too: to_lane_hold answers for both.
+#   lead-mergify leaves the conductor out when MC_LEAD_ENQUEUE is 0 (row
+#   lane.merge-conductor.mc_lead_enqueue).
 #   Prints nothing and returns 1 for any other kind. The kinds: ticket-hold,
 #   pr-hold, hold-label, lead, lead-mergify, dep-hold, hotfix, tightened,
 #   provenance, iron-law, migration.
@@ -234,17 +239,21 @@ mc_hold_comment() {
 }
 
 mc_hold_comment_clears() {
+  local le="${MC_LEAD_ENQUEUE:-1}"
   case "${1-}" in
-    ticket-hold)  echo "RESUME on the ticket" ;;
+    ticket-hold)  echo "RESUME on the ticket, or RESUME on this PR when the HOLD is on this PR" ;;
     pr-hold)      echo "RESUME on this PR" ;;
     hold-label)   echo "remove the hold label" ;;
     lead)         echo "a lead or human MERGE on this head" ;;
-    lead-mergify) echo "the lead lands it, or runs \`bin/lead-enqueue.sh <owner/repo> <n> <head40>\` on the hub to send the queue scopes and add the merge-queue label" ;;
+    lead-mergify)
+      command -v _mc_rqc_knob >/dev/null 2>&1 && le=$(_mc_rqc_knob MC_LEAD_ENQUEUE 1)
+      [ "$le" = 0 ] || printf 'the conductor queues this head on a later tick while the lead MERGE stands, or '
+      echo "run \`bin/lead-enqueue.sh <owner/repo> <n> <head40>\` on the hub, or a new head with a lead MERGE when this head failed in the merge queue" ;;
     dep-hold)     echo "the named dependency closes" ;;
     hotfix)       echo "the hotfix migration proof" ;;
     tightened)    echo "the repo's review-tighten park is lifted" ;;
     provenance)   echo "a claude head-bound re-review of this head" ;;
-    iron-law)     echo "the flagged lines removed, or a lead MERGE on this head" ;;
+    iron-law)     echo "a new head without the flagged lines, or an adjudicated ACCEPT on this head" ;;
     migration)    echo "the named migrations applied in production, then the conductor re-checks on its next pass" ;;
     *) return 1 ;;
   esac

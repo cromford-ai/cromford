@@ -10,6 +10,11 @@ Prints exactly one token: ABSORB (all deltas are self-authored comment churn)
 or RUN (anything else, including any doubt). FAIL-OPEN: every unexpected shape
 or error prints RUN — a wrong ABSORB misses a client, a wrong RUN costs cents.
 
+An assign moves only lastActivityAt, like our own comment. On a hosted board
+(BH-12021) buildRequestedAt is the time a PERSON assigned a builder agent: later
+than the newest comment, it is a RUN. So is agentsError, a board that could not
+read its agents. A lane's assign serves no such field and stays absorbed.
+
 Env in: GATE_OLD, GATE_NEW (fingerprint JSON files: {boardId: [ticket,...]}),
 BASE, BP, TOKEN (board API), SELF_ACTORS (comma-separated author names).
 
@@ -52,6 +57,17 @@ def newest_comment_author(ticket_detail):
     if isinstance(a, dict):
         return a.get("name") or a.get("displayName")
     return a or c.get("authorName")
+
+
+def person_assigned(ticket_detail):
+    """True when the assign of a person is the newest turn, or that is unknown.
+    Times are compared to the second; a tie is our comment's."""
+    t = ticket_detail.get("ticket", ticket_detail)
+    if t.get("agentsError") is True:
+        return True
+    at = str(t.get("buildRequestedAt") or "")[:19]
+    comments = t.get("comments") or ticket_detail.get("comments") or []
+    return at > max((str(c.get("createdAt") or "")[:19] for c in comments), default="")
 
 
 def is_count(v):
@@ -115,10 +131,12 @@ def main():
                  "-H", "User-Agent: curl/8",
                  f"{base}{bp}/tickets/{tid}"],
                 capture_output=True, timeout=25, check=True)
-            author = newest_comment_author(json.loads(out.stdout))
+            detail = json.loads(out.stdout)
+            author = newest_comment_author(detail)
+            assigned = person_assigned(detail)
         except Exception:
             run()
-        if author not in self_actors:
+        if assigned or author not in self_actors:
             run()
 
     print("ABSORB")

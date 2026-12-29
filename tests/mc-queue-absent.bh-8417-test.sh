@@ -110,7 +110,7 @@ H="$HARNESS"
 . "$FRAG" || exit 1
 export TMPDIR="$T"
 mc_now() { printf '%s\n' "$CLK"; }
-# The @mergifyio requeue post, stubbed at its verb: FX/rq-rc is its rc.
+# The @mergifyio queue post, stubbed at its verb: FX/rq-rc is its rc.
 FX="$T/fx"; mkdir -p "$FX"
 mc_requeue_mergify() { printf '%s %s %s\n' "$1" "$2" "$3" >> "$FX/requeue.log"; local rc; rc=$(cat "$FX/rq-rc" 2>/dev/null || echo 0); [ "$rc" = 0 ] || echo "fixture refusal"; return "$rc"; }
 RQ() { grep -c . "$FX/requeue.log" 2>/dev/null || true; }
@@ -153,7 +153,7 @@ mkdir -p "$MC_STATE_DIR/queue-absent"; printf '%s %s\n' "$((CLK - 302400))" "$HE
 mc_queue_absent_check
 [ "$(RQ)" = 1 ] && ok || bad "A1 one requeue ($(RQ))"
 [ "$(PG)" = 1 ] && ok || bad "A1 one page ($(PG))"
-grep -q "not in Mergify queue 5040m (label merge-queue present, Mergify status 2026-10-26T07:21:47Z); @mergifyio requeue posted and acknowledged" "$T/alerts.txt" && ok || bad "A1 the page names the reason ($(cat "$T/alerts.txt"))"
+grep -q "not in Mergify queue 5040m (label merge-queue present, Mergify status 2026-10-26T07:21:47Z); @mergifyio queue posted and acknowledged" "$T/alerts.txt" && ok || bad "A1 the page names the reason ($(cat "$T/alerts.txt"))"
 grep -q "ROW DISAGREES WITH GITHUB: queue" "$MC_LOG" && ok || bad "A1 the DISAGREES line"
 grep -q "^requeued $KEY $HEADQ " "$MC_ATTEMPTS" && ok || bad "A1 the shared requeued mark is written"
 [ "$STATE" = QUEUED ] && [[ "$WHY" == "requeued on c0194621"* ]] && ok || bad "A1 an acknowledged requeue keeps QUEUED with the reason ($STATE / $WHY)"
@@ -199,7 +199,7 @@ grep -q "QUEUE_ABSENT_WOULD_REQUEUE" "$MC_LOG" && ok || bad "A6 one WOULD line"
 
 # A7 — the requeue was posted but not witnessed.
 RESET; status "$((CLK - 60))"; pw; printf 3 > "$FX/rq-rc"; absent_long; mc_queue_absent_check
-[ "$(RQ)" = 1 ] && [ "$STATE" = WAIT_CI ] && grep -q "requeue posted, not yet witnessed" "$T/alerts.txt" && ok || bad "A7 unwitnessed: WAIT_CI and the page says so ($STATE; $(cat "$T/alerts.txt"))"
+[ "$(RQ)" = 1 ] && [ "$STATE" = WAIT_CI ] && grep -q "@mergifyio queue posted, not yet witnessed" "$T/alerts.txt" && ok || bad "A7 unwitnessed: WAIT_CI and the page says so ($STATE; $(cat "$T/alerts.txt"))"
 
 # K1-K3 — the knob through lane_knob.
 mkdir -p "$T/reg/catalog" && cp -r "$DIR/catalog/lanes.d" "$T/reg/catalog/" || exit 1

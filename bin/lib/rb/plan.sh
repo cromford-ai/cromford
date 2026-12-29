@@ -1036,6 +1036,10 @@ if [ ! -e "$BUILD/prebuild-repro.txt" ] && [ -x "$HARNESS/bin/prebuild-repro.sh"
   case "$PRR_RC" in
     10) RESULT "BUILD_DEFERRED repro NOT_REPRODUCED — commented on the ticket, waiting on the client"; touch "$BUILD/COMMENTED"; exit 3 ;;
     11) rm -f "$BUILD/prebuild-repro.txt"; RESULT "BUILD_DEFERRED repro NOT_REPRODUCED but the board comment failed — retrying next offer"; exit 3 ;;
+    # BH-11924: the suite of a nightly ticket is green on current main.
+    12) . "$HARNESS/bin/lib/nightly-recheck.sh" 2>/dev/null; RESULT "$(nr_result "$BUILD")"
+        if grep -qx 'state=closed' "$BUILD/nightly-recheck.txt" 2>/dev/null; then touch "$BUILD/COMMENTED"; else rm -f "$BUILD/prebuild-repro.txt"; fi
+        exit 3 ;;
   esac
 fi
 command -v pr_brief_line >/dev/null 2>&1 && REPRO_BRIEF_LINE="$(pr_brief_line "$BUILD")"

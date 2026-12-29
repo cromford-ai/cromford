@@ -225,7 +225,7 @@ mc_requeue_mergify example-org/mgfy-os "$U31" "$H1" >/dev/null; RC=$?
 [ "$RC" = 0 ] && ok || bad "B1: with Mergify witnessing the entry the requeue must succeed (rc $RC)"
 grep -q 'labels/dequeued' "$T/label-removes.txt" && ok || bad "B1: Mergify's dequeued label must come off (got: $(cat "$T/label-removes.txt"))"
 grep -q 'labels\[\]=merge-queue' "$T/label-adds.txt" && ok || bad "B1: our trigger label must go back on (got: $(cat "$T/label-adds.txt"))"
-grep -q '@mergifyio requeue' "$T/comments.txt" && ok || bad "B1: the requeue COMMAND is what re-embarks a dequeued PR (got: $(cat "$T/comments.txt"))"
+grep -q '@mergifyio queue' "$T/comments.txt" && ok || bad "B1: the requeue COMMAND is what re-embarks a dequeued PR (got: $(cat "$T/comments.txt"))"
 
 # B2 — a DELETE the API refuses for any reason but 404 stops everything.
 : > "$T/label-adds.txt"; : > "$T/label-removes.txt"; : > "$T/comments.txt"
@@ -237,11 +237,14 @@ OUT=$(mc_requeue_mergify example-org/mgfy-os "$U31" "$H1"); RC=$?
 [ -n "$OUT" ] && ok || bad "B2: the failure must say why, for the log line"
 : > "$T/dqfail"
 
-# B3 — the plain enqueue is byte-identical: three args still say `queue`.
-: > "$T/comments.txt"; printf 'dequeued\n' > "$T/labels"
+# B3 — the plain enqueue: three args say `queue`. Both paths post the same
+# command since BH-11923, so the difference is the `dequeued` label: only the
+# re-entry takes it off.
+: > "$T/comments.txt"; : > "$T/label-removes.txt"; printf 'dequeued\n' > "$T/labels"
 mc_enqueue_mergify example-org/mgfy-os "$U31" "$H1" >/dev/null
 grep -q '@mergifyio queue' "$T/comments.txt" && ok || bad "B3: an ordinary enqueue must still post @mergifyio queue (got: $(cat "$T/comments.txt"))"
-grep -q '@mergifyio requeue' "$T/comments.txt" && bad "B3: and must not have become a requeue" || ok
+grep -q 'labels/dequeued' "$T/label-removes.txt" && bad "B3: and must not have become a requeue (it took Mergify's label off)" || ok
+[ "$(grep -c '@mergifyio' "$T/comments.txt")" = 1 ] && ok || bad "B3: exactly one command (got: $(cat "$T/comments.txt"))"
 
 # ============================================================================
 # C. The re-entry arm, through the real conductor
@@ -305,7 +308,7 @@ grep -q 'labels\[\]=merge-queue' "$T/label-adds.txt" \
   && ok || bad "C4: a PR carrying Mergify's dequeued label must be re-queued even with no local ejection mark (got: $(cat "$T/label-adds.txt"))"
 grep -q 'labels/dequeued' "$T/label-removes.txt" \
   && ok || bad "C4: and the dequeued label has to COME OFF — Mergify keeps a dequeued PR out on the same head until it is re-embarked (got: $(cat "$T/label-removes.txt"))"
-grep -q '@mergifyio requeue' "$T/comments.txt" \
+grep -q '@mergifyio queue' "$T/comments.txt" \
   && ok || bad "C4: it is a re-entry, not a first enqueue (got: $(cat "$T/comments.txt"))"
 grep -qE "^requeued $K31 $H1 [0-9]+$" "$A" \
   && ok || bad "C4: and it is recorded, so the label alone cannot buy a second one (attempts: $(cat "$A"))"

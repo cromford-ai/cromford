@@ -694,6 +694,8 @@ contested_gate() { # <ticket-id or KEY> -> OK | BLOCKED contested=<path> winner=
 # `[AI Triage]` on a ticket the board itself says is triageVerdict=ready AND
 # waitingOn=team is not a reason to block. Anything else by that actor (a
 # close-out, a note, a check-in) still is: that is the self-write guard.
+# On a hosted board it has one more (BH-12021): a person assigned a builder agent
+# after that comment, so the assign is the newest turn (person_assigned_raw).
 # unassigned_raw <ticket json> — rc 0 when the hosted board has a live builder
 # agent and the ticket is not assigned to one (BH-8921).
 unassigned_raw() {
@@ -701,6 +703,25 @@ unassigned_raw() {
   [ "$(printf '%s' "$1" | jq -r '
      (.assignTrigger? // .ticket.assignTrigger? // false) == true
      and ((.assignee? // .ticket.assignee? // {}) | (.kind? == "agent" and .role? == "builder") | not)' 2>/dev/null)" = true ]
+}
+# person_assigned_raw <ticket json> — rc 0 when a person assigned a builder agent
+# later than the newest comment (BH-12021). The worker decides who is a person
+# and serves the time as buildRequestedAt. Compared to the second; a tie is no.
+person_assigned_raw() {
+  case "${BP:-}" in /api/hosted-board/*) ;; *) return 1 ;; esac
+  [ "$(printf '%s' "$1" | jq -r '
+     (.buildRequestedAt? // .ticket.buildRequestedAt? // "" | tostring | .[:19]) as $b
+     | ([(.comments? // .ticket.comments? // [])[] | .createdAt // "" | tostring | .[:19]] | max // "") as $c
+     | $b != "" and $b > $c' 2>/dev/null)" = true ]
+}
+# agents_unknown_raw <ticket json> — rc 0 when the hosted board could not read the
+# project's agents (agentsError with no assignTrigger), so the assignee question
+# has no answer (BH-12021).
+agents_unknown_raw() {
+  case "${BP:-}" in /api/hosted-board/*) ;; *) return 1 ;; esac
+  [ "$(printf '%s' "$1" | jq -r '
+     (.agentsError? // .ticket.agentsError? // false) == true
+     and (.assignTrigger? // .ticket.assignTrigger? // false) != true' 2>/dev/null)" = true ]
 }
 buildable_gate() {
   local tid="${1:-}"
@@ -746,6 +767,7 @@ buildable_gate() {
   # --assigned: the other reasons below must not hide this one from a caller
   # that asks only about the assignee (bin/lib/assign-gate.sh).
   if [ "${ASSIGNED_ONLY:-0}" = 1 ]; then
+    if agents_unknown_raw "$raw"; then echo "$unread"; return 0; fi
     if unassigned_raw "$raw"; then echo "BLOCKED not-assigned-to-builder"; else echo "OK"; fi
     return 0
   fi
@@ -774,6 +796,10 @@ buildable_gate() {
   # first line is the answer; nothing, no lib, a failed temp file or
   # flags/inapp-deps-off falls through to the checks below, as today. The
   # function's rc never decides: a printed line is the answer either way.
+  # `BLOCKED unreadable` is kept for the end: a reason that the ticket itself
+  # gives must not be hidden by it, because bin/lib/dispatch-court.sh reads
+  # unreadable as a go (BH-12021).
+  local deps_unread=""
   if [ -z "$b" ] && [ -z "${GH_ISSUES_REPO:-}" ] && [ -z "${TRK_GATE:-}" ]; then
     for _P in "$(dirname "$0")/lib/inapp-deps.sh" "$HARNESS/bin/lib/inapp-deps.sh"; do
       # shellcheck source=/dev/null
@@ -790,7 +816,11 @@ buildable_gate() {
         _ida=${_ida%%$'\n'*}
       fi
       [ -n "$_idf" ] && rm -f "$_idf"
-      [ -n "$_ida" ] && { echo "$_ida"; return 0; }
+      case "$_ida" in
+        "") ;;
+        "BLOCKED unreadable") deps_unread="$_ida" ;;
+        *) echo "$_ida"; return 0 ;;
+      esac
     fi
   fi
   # <<< inapp deps buildable
@@ -831,7 +861,8 @@ buildable_gate() {
 
   local comments newest_name newest_uid newest_is_internal a newest_head board_verdict=0
   comments=$(printf '%s' "$raw" | jq -c '(.comments? // .ticket.comments? // .data.comments? // []) | sort_by(.createdAt // .created_at // "") | reverse' 2>/dev/null) || comments=""
-  if [ -n "$comments" ] && [ "$(printf '%s' "$comments" | jq 'length' 2>/dev/null)" -gt 0 ]; then
+  if [ -n "$comments" ] && [ "$(printf '%s' "$comments" | jq 'length' 2>/dev/null)" -gt 0 ] \
+     && ! person_assigned_raw "$raw"; then
     newest_name=$(printf '%s' "$comments" | jq -r '.[0].author.name? // .[0].author? // ""' 2>/dev/null)
     newest_uid=$(printf '%s' "$comments" | jq -r '.[0].author.userId? // ""' 2>/dev/null)
     newest_is_internal=$(printf '%s' "$comments" | jq -r '.[0].isInternal? // false' 2>/dev/null)
@@ -870,9 +901,10 @@ buildable_gate() {
   # (bin/board-closeout.sh): both name this reason. It is checked last, so a
   # ticket whose newest comment is ours keeps the self-write reason, and the
   # shard guard drops it as before.
+  if agents_unknown_raw "$raw"; then echo "$unread"; return 0; fi
   if unassigned_raw "$raw"; then echo "BLOCKED not-assigned-to-builder"; return 0; fi
   # <<< agent assign trigger
-  echo "OK"; return 0
+  echo "${deps_unread:-OK}"; return 0
 }
 
 if [ "$MODE" = "--buildable" ] || [ "$MODE" = "--buildable-strict" ] || [ "$MODE" = "--assigned" ]; then

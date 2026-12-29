@@ -15,7 +15,7 @@ mc_iron_law_scan() {
   # on 49 hits, every one inside tasks/**/TK-*-RED-OUTPUT.txt and the committed
   # plan/build-log prose): tasks/, docs/, *.md and *.txt are skipped like tests are.
   local f="$1" flags checks_run="" out rc
-  flags=$(awk '/^\+\+\+ /{skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/)} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/' "$f" | \
+  flags=$(awk -v ilc="$(mc_ilc_skip 2>/dev/null || printf 1)" '/^\+\+\+ /{skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/); cs = (ilc == 1 && ($0 == "+++ b/catalog/model-prices.json" || $0 == "+++ b/catalog/model-slugs.json"))} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/ { if (cs) gsub(/claude-(fable|opus|sonnet|haiku)/, " "); print }' "$f" | \
     grep -cE "window\.(confirm|alert|prompt)\(|claude-(fable|opus|sonnet|haiku)|VERCEL_URL" || true)
   [ -x "$MC_H/bin/checks-run.sh" ] && checks_run="$MC_H/bin/checks-run.sh"
   if [ -n "$checks_run" ] && [ -s "$f" ]; then

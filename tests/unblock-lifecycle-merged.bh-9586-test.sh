@@ -9,7 +9,8 @@
 # a fake `gh` on PATH (act.sh). prr_write is the real bin/lib/pr-record-write.sh
 # with no jobs record path (PR_RECORD_WRITES=0). Every case seeds its own dir.
 #
-#   C1-C4  the collector: merge_sha and base_ref on the record, one read per row
+#   C1-C5  the collector: merge_sha and base_ref on the record, one read per row,
+#          no record for an open ejected PR (BH-11923)
 #   R1-R8  U14-MERGED over the records, and its negatives
 #   A1-A10 act.sh settle_merged: compare, transition, label, refusals
 #   E1     end to end: the BH-9460 / PR 9508 shape -> collector -> rules -> act
@@ -108,7 +109,7 @@ seed() {
   jq -nc --arg h "$HEAD9508" --arg m "$MERGE9508" --arg b "$(H40 9621aaaa)" --arg c "$(H40 9622bbbb)" '{
     "9508": {number: 9508, state: "closed", merged: true, merge_commit_sha: $m, head: {sha: $h}, base: {ref: "main"}, labels: [{name: "merge-queue"}]},
     "9621": {number: 9621, state: "closed", merged: true, merge_commit_sha: null, head: {sha: $b}, base: {ref: "main"}, labels: []},
-    "9622": {number: 9622, state: "open", merged: false, merge_commit_sha: "not-a-sha", head: {sha: $c}, base: {}, labels: []}}' > "$F/pulls.json"
+    "9622": {number: 9622, state: "closed", merged: false, merge_commit_sha: "not-a-sha", head: {sha: $c}, base: {}, labels: []}}' > "$F/pulls.json"
   touch "$F/pull.fail.9623"
 }
 collect() {
@@ -128,11 +129,17 @@ check "C1 merged pull: merge_sha (40 hex) and base_ref main" \
   "$(field "$F" BH-9460 '[.pr, .pr_state, .merged, .head, .merge_sha, .base_ref, .labels]')" \
   "[9508,\"closed\",true,\"$HEAD9508\",\"$MERGE9508\",\"main\",[\"merge-queue\"]]"
 check "C2 merge_commit_sha null -> merge_sha null; base_ref kept" "$(field "$F" BH-9621 '[.merge_sha, .base_ref]')" '[null,"main"]'
+# TEST-CHANGE (BH-11923): PR 9622 is closed in the seed; an open one gives no record (C5).
 check "C2 merge_commit_sha not 40 hex, no base.ref -> both null" "$(field "$F" BH-9622 '[.merge_sha, .base_ref]')" '[null,null]'
 check "C3 unread pull -> merge_sha, base_ref, merged null, unknown pull" "$(field "$F" BH-9623 '[.merge_sha, .base_ref, .merged, .unknown]')" '[null,null,null,["pull"]]'
 check "C4 one GitHub read per ejected row with a PR, nothing else" "$(sort "$F/ghrest.log" | tr '\n' ' ')" \
   "GET repos/$R/pulls/9508 GET repos/$R/pulls/9621 GET repos/$R/pulls/9622 GET repos/$R/pulls/9623 "
 grep -v '"collector-meta"' "$F/out.jsonl" > "$T/records.jsonl"
+F="$T/c5"; seed "$F"
+jq -c '."9622".state = "open" | ."9621".state = "open"' "$F/pulls.json" > "$F/p" && mv "$F/p" "$F/pulls.json"
+collect "$F"
+check "C5 open, not merged (BH-9622): no record" "$(field "$F" BH-9622 .kind)" ""
+check "C5 open with merged true (a half-updated read, BH-9621): the record is emitted" "$(field "$F" BH-9621 '[.pr_state, .merged]')" '["open",true]'
 budget C
 
 # ═════ R: U14-MERGED over the records ════════════════════════════════════════
@@ -155,10 +162,13 @@ check "R1 closed, merged, sha, base, label on -> U14-MERGED" "$(rule BH-9701)" U
 check "R1 action settle_merged {ticket_key, merge_sha, base_ref}, class lifecycle-settle" \
   "$(jq -c 'select(.subject == "cromford:BH-9701") | [.decision, .action, .pr, .class]' "$T/r.dec")" \
   "[\"act\",{\"name\":\"settle_merged\",\"args\":{\"ticket_key\":\"BH-9701\",\"merge_sha\":\"$MERGE9508\",\"base_ref\":\"main\"}},9508,\"lifecycle-settle\"]"
-check "R1 no requeue and no rebuild for a merged PR" "$(jq -r 'select(.action.name == "requeue" or .action.name == "rebuild") | .subject' "$T/r.dec" | tr '\n' ' ')" "cromford:BH-9704 "
+check "R1 no requeue and no rebuild for a merged PR" "$(jq -r 'select(.action.name == "requeue" or .action.name == "rebuild") | .subject' "$T/r.dec" | tr '\n' ' ')" ""
 check "R2 same with labels [] -> U14-MERGED" "$(rule BH-9702)" U14-MERGED
 check "R3 closed, not merged -> U12" "$(rule BH-9703)" U12
-check "R4 open, not merged -> U14-REQUEUE" "$(rule BH-9704)" U14-REQUEUE
+# TEST-CHANGE (BH-11923): U14-REQUEUE is removed; the merge conductor owns an open
+# ejected PR and the collector gives no record for it (C5). A record made by hand
+# reaches only the fallback, never U14-MERGED.
+check "R4 open, not merged -> not U14-MERGED, the fallback U12" "$(rule BH-9704)" U12
 check "R5 merged, merge_sha null -> U12" "$(rule BH-9705)" U12
 check "R6 pull unread (merged null) -> not U14-MERGED" "$( [ "$(rule BH-9706)" != U14-MERGED ] && echo not)" not
 check "R7 ticket-abandoned with merged true -> not U14-MERGED" "$( [ "$(rule BH-9707)" != U14-MERGED ] && echo not)" not

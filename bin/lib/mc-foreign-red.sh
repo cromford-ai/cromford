@@ -91,6 +91,10 @@
 # BH-4080: HARNESS_REPO's default lives in the deployment defaults home.
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$(dirname "${BASH_SOURCE[0]}")/deployment.sh}" || return 1
+# BH-11923: the report line of Mergify's current comment format. Absent, the
+# text scan below reads alone, as before (dqr_jq is never defined).
+# shellcheck source=bin/lib/mc-dequeue-report.sh
+. "${BASH_SOURCE[0]%/*}/mc-dequeue-report.sh" 2>/dev/null || true
 FR_PAYLOAD_RE='-\*- Mergify Payload -\*-(?<p>[\s\S]*?)-\*- Mergify Payload End -\*-'
 FR_WHY=""; FR_LINE=""; FR_VERDICT=""; FR_FLAKES=""; FR_CKEY=""
 # The job in .github/workflows/harness-ci.yml that runs bin/ci-plan.sh; its log
@@ -163,19 +167,31 @@ fr_mergify_only_unstable() {
 #        Vercel build or a commit status has none, and dropping it would let
 #        the Actions runs alone clear the batch (#3798 round 3, N3). A list
 #        with no bullet at all is the same: nothing to attribute it to.
+#        A comment with a report line (`dqr`, BH-11923) is judged on the
+#        report's own list: rc 2 when a check has no Actions run, or when the
+#        report counts more failing checks than it lists.
 #   The comment is picked by (created_at, id), never updated_at: Mergify edits
 #   older status comments after newer ones exist (BH-3480).
 fr_dequeue_batch() {
-  local slug="$1" num="$2" head="$3" raw line d s ids k chk
+  local slug="$1" num="$2" head="$3" raw line d s ids k chk dq
   mc_rest_var raw gh_rest_issue_comments "$slug" "$num" 1000 || return 2
-  line=$(jq -r --arg re "$FR_PAYLOAD_RE" '
+  dq='def dqr: null; '
+  declare -F dqr_jq >/dev/null 2>&1 && dq=$(dqr_jq)
+  line=$(jq -r --arg re "$FR_PAYLOAD_RE" "$dq"'
     [ .[] | select(type == "object" and (.user.login // "") == "mergify[bot]"
                    and ((.body // "") | type == "string") and ((.body // "") | test($re)))
           | select(((.body | capture($re).p | fromjson? | .state) // "") == "dequeued") ]
     | sort_by([(.created_at // ""), (.id // 0)]) | last
     | if . == null then "NONE" else
         .body as $b
-        | (([$b | scan("on draft #([0-9]+)")] | last // [""]) | .[0]) as $d
+        | ((.id // "" | tostring) + "@" + (.updated_at // "")) as $k
+        | ($b | dqr) as $r
+        | if $r != null then
+            [$r.draft, $r.sha,
+             ([$r.links[] | scan("/actions/runs/([0-9]+)") | .[0]] | unique | join(" ")), $k,
+             (if $r.count > ($r.checks | length) or any($r.links[]; test("/actions/runs/[0-9]+") | not) then "bad" else "ok" end)]
+          else
+        (([$b | scan("on draft #([0-9]+)")] | last // [""]) | .[0]) as $d
         | ([$b | scan("Left the queue\\*\\*[^\\n]*? at `([0-9a-fA-F]{7,40})`")] | last // [""] | .[0]) as $s
         | ($b | split("Failing checks:") | if length > 1 then (.[1] | split("\n## ") | .[0]) else "" end) as $fc
         | ([$fc | scan("/actions/runs/([0-9]+)") | .[0]] | unique | join(" ")) as $ids
@@ -184,8 +200,7 @@ fr_dequeue_batch() {
            elif ($bul | length) == 0 then "bad"
            elif any($bul[]; test("/actions/runs/[0-9]+") | not) then "bad"
            else "ok" end) as $chk
-        | ((.id // "" | tostring) + "@" + (.updated_at // "")) as $k
-        | [$d, $s, $ids, $k, $chk] | map(if . == "" then "-" else . end) | @tsv end' <<<"$raw" 2>/dev/null) || return 2
+        | [$d, $s, $ids, $k, $chk] end | map(if . == "" then "-" else . end) | @tsv end' <<<"$raw" 2>/dev/null) || return 2
   [ "$line" = NONE ] && return 1
   # Empty fields go out as `-`: a tab is whitespace to `read`, so two in a row
   # would collapse and shift every later field left.

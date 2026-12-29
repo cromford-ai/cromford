@@ -382,8 +382,8 @@ run_tick() { ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$T/h" HARNESS_SECRET=
 state_of()  { awk -F'\t' -v k="$K" '$1==k {print $2}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 reason_of() { awk -F'\t' -v k="$K" '$1==k {print $7}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 cnt() { local n; n=$(grep -c -- "$1" "$2" 2>/dev/null); echo "${n:-0}"; }
-# A requeue write: our merge-queue label back on, or a `@mergifyio requeue` comment.
-requeues() { cat "$T/label-adds.txt" "$T/comments.txt" 2>/dev/null | grep -cE "issues/$N/(labels -f labels\[\]=merge-queue|comments.*@mergifyio requeue)"; }
+# A requeue write: our merge-queue label back on, or a `@mergifyio queue` comment.
+requeues() { cat "$T/label-adds.txt" "$T/comments.txt" 2>/dev/null | grep -cE "issues/$N/(labels -f labels\[\]=merge-queue|comments.*@mergifyio queue)"; }
 row() { echo "$(state_of) '$(reason_of)'"; }
 touch "$T/h/flags/merge-conductor-actions" "$T/h/flags/merge-conductor-merge"
 
@@ -417,7 +417,7 @@ no_culprit() { # no_culprit <case>
 reset_case ok ok ok ok ok missing ok ok
 jobs_of "$T/jobs-$RUN1.json" "$S5:cancelled" "${FANINS_RED[@]}"
 run_tick
-[ "$(requeues)" = 1 ] && ok || bad "N1: exactly one @mergifyio requeue (got $(requeues); row $(row))"
+[ "$(requeues)" = 1 ] && ok || bad "N1: exactly one @mergifyio queue (got $(requeues); row $(row))"
 [ "$(state_of)" = QUEUED ] && ok || bad "N1: the row is QUEUED (got $(row))"
 [ "$(cnt "NOVERDICT_RETRY $K $H" "$CLOG")" = 1 ] && ok || bad "N1: NOVERDICT_RETRY logged once (log: $(grep -o "mgfy-os#$N .*" "$CLOG" | tail -5))"
 grep -q "NOVERDICT_RETRY $K $H — draft #6316 run $RUN1: shard(s) 5/8 left no verdict" "$CLOG" && ok || bad "N1: the log line names the draft, the run and the shard"

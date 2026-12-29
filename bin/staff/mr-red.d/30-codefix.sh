@@ -18,13 +18,17 @@
 # the issue: failed issue-post-unread, which is final. Any other approach = mrf_dispatch codefix, rc 3 (the payload rides in
 # the row when a mr-red run of the project is already live; mrf_drain).
 # WORK (pool; it also takes a payload any lever dispatches with lever codefix,
-# target_kind pr or main):
+# target_kind pr or main). A payload of kind fix-main-red comes from the freeze
+# lever (40-freeze.sh, _mrf_handoff): mrr_codefix_main_red maps its red sha to the
+# head and its target (the hotfix issue, never a PR) to main, then the same steps
+# run. A red or fingerprint that is no sha = failed bad-payload.
 #   1 mrf_work_start: still needed, a usable base, a same-repo head, no hold on
 #     the ticket (else declined); a worktree at the payload head (else failed
 #     no-clone or no-worktree).
 #   2 the red/green commands from fixed forms (mrf_verify_cmds). None =
 #     declined no-repro-command (merge-conflict mode goes on without one, but
-#     a failed job log it cannot read = failed logs-unread); green on the
+#     a failed job log it cannot read = failed logs-unread; so does a red main,
+#     whose logs the hub has not read); green on the
 #     unfixed tree = declined not-red-here; a check that cannot run = failed
 #     check-could-not-run. No agent call in those cases.
 #   3 the model: lane_role_model stage.mr-red-fix. No route = not-configured.
@@ -76,7 +80,8 @@
 #     branch mr-red/<n>-<fp12>, a replacement PR (Supersedes #<n>), a
 #     comment with <!-- mr-red:replacement <fp12> --> and #<n> closed
 #     (evidence old_pr_closed: false = GitHub did not close it).
-#     target_kind main = Mr Red's own PR from mr-red/main-<fp12>. Own PRs get
+#     target_kind main = Mr Red's own PR from mr-red/main-<fp12>; its body
+#     starts with `Red main: #<n>` when the payload names a hotfix issue. Own PRs get
 #     staff.mr-red.own_pr_labels, never the merge-queue label; Mr Red never
 #     merges.
 #   8 one `TEST-CHANGE: <file>: <why> (Mr Red, <KEY>)` line per test edit in
@@ -295,7 +300,26 @@ _mrr_cf_spend_claim() {
 
 # mrr_codefix_work <payload> — one payload in a subshell (its worktree goes on
 # its EXIT), then the queued rows of the same repo (mrf_drain).
-mrr_codefix_work() { local pay; if pay=$(mrf_payload "$1"); then ( _mrr_cf_work1 "$pay" ); fi; mrf_drain "$1"; return 0; }
+# The kind is read after mrf_payload: a slim argument has none.
+mrr_codefix_work() {
+  local pay fn=_mrr_cf_work1
+  if pay=$(mrf_payload "$1"); then
+    ! jq -e '.kind == "fix-main-red"' <<<"$pay" >/dev/null 2>&1 || fn=mrr_codefix_main_red
+    ( "$fn" "$pay" )
+  fi
+  mrf_drain "$1"; return 0
+}
+
+# mrr_codefix_main_red <payload> — a red main from the freeze lever, in the fields
+# that _mrr_cf_work1 reads. The target of the payload is the hotfix issue.
+mrr_codefix_main_red() {
+  local pay
+  pay=$(jq -ce 'select((.fingerprint | type) == "string" and (.fingerprint | test("^[0-9a-f]{64}$")) and (.red | type) == "string" and (.red | test("^[0-9a-f]{40}$")))
+    | .issue = (if (.target // "" | test("^#[0-9]+$")) then .target else null end)
+    | .target = "main" | .target_kind = "main" | .head = .red | .head_ref = "" | .base = "main" | .ticket = ""' <<<"$1" 2>/dev/null) \
+    || { mrf_patch "$(jq -r '.action_key // ""' <<<"$1")" failed '{"why":"bad-payload"}'; return 0; }
+  _mrr_cf_work1 "$pay"
+}
 _mrr_cf_work1() {
   local pay="$1" key kind project repo n tk ticket body cmds red_at green_at model to root pf out rc report rkind
   local changed tc rs diag tests_ok=1 f sha pid tip lease="" pr_url="" ref fp12 base auth tlines mode conflicted="" logn why pre agent_committed=false verb left ckey try res=green opc="" lmin
@@ -337,6 +361,8 @@ _mrr_cf_work1() {
     # every path the agent changes against it, not only the conflicted ones.
     git -C "$MRF_WT" -c core.quotePath=false ls-files -s > "$MRF_WTD/index.pre" 2>/dev/null || { git -C "$MRF_WT" merge --abort >/dev/null 2>&1; mrf_patch "$key" failed '{"why":"index-unread"}'; return 0; }
   else
+    # For a PR the hub read every log before the dispatch. For main nobody did.
+    [ -s "$cmds" ] || [ "$kind" != main ] || [ "${MRF_LOGS_OK:-0}" = 1 ] || { mrf_patch "$key" failed '{"why":"logs-unread"}'; return 0; }
     [ -s "$cmds" ] || { mrf_patch "$key" declined '{"why":"no-repro-command"}'; return 0; }
     res=$(mrf_run_checks "$MRF_WT" "$cmds")
     [ "$res" != norun ] || { mrf_norun_row "$key" '{}'; return 0; }
@@ -522,7 +548,7 @@ _mrr_cf_deliver() {
   # A machine that comes back late: the row is closed, so another try may run.
   mrf_row_open "$pay" "$red_at" "$green_at" || return 0
   if [ "$kind" = main ]; then
-    _mrr_cf_own_pr "$pay" "mr-red/main-$fp12$try" main "Mr Red: fix main red $(jq -r '.checks[0] // ""' <<<"$pay")" "$tlines" "" || { _mrr_cf_own_pr_failed; return 0; }
+    _mrr_cf_own_pr "$pay" "mr-red/main-$fp12$try" main "Mr Red: fix main red $(jq -r '.checks[0] // ""' <<<"$pay")" "$tlines" "$(jq -r 'if .issue then "Red main: \(.issue)" else "" end' <<<"$pay")" || { _mrr_cf_own_pr_failed; return 0; }
   elif mrf_push "$MRF_WT" "$ref" "$lease"; then
     while IFS= read -r f; do
       [ -n "$f" ] && mrf_pr_body_line "$repo" "$n" "$f" "<!-- mr-red:test-change ${key:0:12} $(printf '%s' "$f" | cut -d: -f2 | tr -d ' ') -->"

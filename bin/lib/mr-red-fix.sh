@@ -672,13 +672,14 @@ mrf_work_start() {
 # /api/lane-runs still answers 400 to one argument over its byte limit. The
 # payload then rides in the row (evidence.payload) and the argument is
 # {lever, action_key, project, repo, target, fingerprint, payload_in_row: true},
-# which mrf_payload reads back on the pool.
+# which mrf_payload reads back on the pool by fingerprint and the row's target. The
+# row of a target_kind main payload has target main; its payload can name an issue.
 _mrf_send() { # _mrf_send <lever> <payload> [stored] — rc as mrr_dispatch; stored = the row has it already
   local rc
   JOBS_HTTP=""; mrr_dispatch "$1" "$2"; rc=$?
   [ "$rc" = 1 ] && [ "${JOBS_HTTP:-}" = 400 ] || return "$rc"
   [ "${3:-}" = stored ] || mrf_patch "$(jq -r .action_key <<<"$2")" "" "$(jq -c '{payload: .}' <<<"$2")" || return 1
-  mrr_dispatch "$1" "$(jq -c '{lever, action_key, project, repo, target, fingerprint, payload_in_row: true}' <<<"$2")"
+  mrr_dispatch "$1" "$(jq -c '{lever, action_key, project, repo, target: (if .target_kind == "main" then "main" else .target end), fingerprint, payload_in_row: true}' <<<"$2")"
 }
 
 mrf_payload() {

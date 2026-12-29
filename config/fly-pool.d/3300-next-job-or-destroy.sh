@@ -45,6 +45,12 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
     REUSE_OK=0
     say "$MID: its account ${MACCT:-?} just ran out — destroying instead of reusing (the next spawn re-leases)"
   fi
+  # ...and never reuse a machine whose own Claude account cannot serve, or no
+  # longer belongs to this project (BH-11924).
+  if [ "$REUSE_OK" = 1 ] && command -v pi_own_ok >/dev/null 2>&1 && ! pi_own_ok "${MACCT:-default}" "${P:-}"; then
+    REUSE_OK=0
+    say "$MID: its account ${MACCT:-default} cannot serve — destroying instead of reusing"
+  fi
   # ...and never reuse a machine whose GitHub token answered 401 (BH-5025.2).
   if [ "$REUSE_OK" = 1 ] && [ "${TOKFAIL:-0}" = 1 ]; then
     REUSE_OK=0
@@ -127,6 +133,8 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
       NHF=$(jq -r '.hotfix // false' "$NJ" 2>/dev/null); case "$NHF" in true) NHF=true ;; *) NHF=false ;; esac
       NFS=$(jq -r '.fresh_spawn // false' "$NJ" 2>/dev/null); case "$NFS" in true) ;; *) NFS=false ;; esac
       [ -n "$NKEY" ] || continue
+      # BH-11924: a held ticket stays queued; other rows go on.
+      command -v pi_row_held >/dev/null 2>&1 && pi_row_held "$NKEY" && continue
       # never the key we just reaped (the runner detects new work partly by
       # key change), never a key already running elsewhere in the pool
       [ "$NKEY" = "$KEY" ] && continue

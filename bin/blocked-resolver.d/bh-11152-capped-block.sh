@@ -38,14 +38,16 @@
 # conductor parks a green head that the queue ejected for failing checks as
 # BLOCKED_HUMAN `queue-dequeued: checks (<names>)` (bin/merge-conductor.d/
 # bh-11152-eject-handoff.sh). brqd_note writes the record's `.dequeue` brief
-# (the failing checks, the batch run, and an autopilot BLOCK comment for the
-# head) before the fix round hops to a box; br_fix_round reads `.dequeue.brief`.
+# (the failing checks, the batch run, the last BR_EJECT_LOG_BYTES bytes of the
+# failed run's log, and an autopilot BLOCK comment for the head) before the fix round hops to a box; br_fix_round reads `.dequeue.brief`.
 # brqd_ladder sends that park straight to the fix round.
 #
 # KNOBS (catalog/lanes.d/blocked-resolver.knobs.d/):
 #   BR_CAPPED_BLOCK_WAIVE=1  0 = the supersede guard declines as before, and
 #                            the stall bound pages but never abandons
 #   BR_REPLAN_STALL_TICKS=2  2..12 refused ticks before the ABANDONED
+#   BR_EJECT_LOG_BYTES=6000  bytes of the failed run's log in the .dequeue brief
+#                            (BH-11923); 0 = no log lines
 # Kill switch: BR_OPT_OFF=bh-11152-capped-block.
 
 # _brcb_knob <ENV> <value> <default> <lo> <hi> — a whole number in [lo, hi];
@@ -192,7 +194,7 @@ _brqd_names() {
 #   record; rc 1 not a conductor queue-dequeued park, a brief for this head is
 #   already there, or the write failed.
 brqd_note() {
-  local p="$1" ck="$2" rkey="$3" url="$4" row head w names st run="" body brief slug num
+  local p="$1" ck="$2" rkey="$3" url="$4" row head w names st run="" body brief slug num bytes log
   row=$(_brqd_row "$url") || return 1
   IFS=$'\t' read -r head w <<<"$row"
   st=$(br_load "$p" "$ck")
@@ -204,6 +206,20 @@ brqd_note() {
   command -v br_eject_runs >/dev/null 2>&1 && run=$(br_eject_runs "$url" "$head" 2>/dev/null | head -1 | awk '{ print $1 }')
   brief="The merge queue ejected head ${head:0:12}. These checks failed in the batch build: $names. Batch run: ${run:-not read}. The head is green alone; the failure exists only merged onto current main. Merge origin/main and make these checks pass."
   slug=$(br_slug_of_url "$url"); num=$(mc_num_of_url "$url")
+  # BH-11923: the tail of the failed job's log, so the round starts at the failure.
+  # BR_EJECT_LOG_BYTES: catalog/lanes.d/blocked-resolver.knobs.d/BR_EJECT_LOG_BYTES.json (fallback 6000, 0 = off)
+  bytes=$(_brcb_knob BR_EJECT_LOG_BYTES "${BR_EJECT_LOG_BYTES:-6000}" 6000 0 50000)
+  if [ "$bytes" -gt 0 ] && command -v br_ci_log >/dev/null 2>&1; then
+    log=$(br_ci_log "$slug" "$head" "$num" </dev/null)
+    # Only the run headers and no log text: the read failed.
+    [ -n "$(sed '/^--- failing /d' <<<"$log" | tr -d '[:space:]')" ] || log=""
+    if [ -n "$log" ]; then brief="$brief
+
+The last log lines of the failed run:
+
+$(tail -c "$bytes" <<<"$log")"
+    else brief="$brief The log lines: not read."; fi
+  fi
   if command -v bvb_autopilot_comment >/dev/null 2>&1 && body=$(bvb_autopilot_comment "$slug" "$num" "$head" </dev/null) && [ -n "$body" ]; then
     brief="$brief
 

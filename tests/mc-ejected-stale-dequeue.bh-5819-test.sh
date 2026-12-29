@@ -178,7 +178,7 @@ run_tick() { ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$T/h" HARNESS_SECRET=
   bash "$T/h/bin/merge-conductor.sh" >/dev/null 2>"$T/tick.err" ) || { echo "tick rc=$? stderr:"; cat "$T/tick.err"; }; }
 state_of()  { awk -F'\t' -v k="$1" '$1==k {print $2}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 reason_of() { awk -F'\t' -v k="$1" '$1==k {print $7}' "$T/h/state/merge-conductor/pr-state.tsv"; }
-requeues()  { grep -c '@mergifyio requeue' "$T/comments.txt"; }
+requeues()  { grep -c '@mergifyio queue' "$T/comments.txt"; }
 payload_reads() { grep -c 'api --paginate repos/example-org/mgfy-os/issues/31/comments' "$T/gh-calls.txt"; }
 touch "$T/h/flags/merge-conductor-actions" "$T/h/flags/merge-conductor-merge"
 

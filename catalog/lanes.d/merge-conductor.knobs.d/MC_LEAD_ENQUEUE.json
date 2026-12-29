@@ -1,0 +1,11 @@
+{
+  "env": "MC_LEAD_ENQUEUE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "flag",
+  "zero_means": "off",
+  "read_in": "bin/merge-conductor.d/bh-11923-lead-enqueue.sh",
+  "note": "BH-11923: rule A. 1 = the conductor runs bin/lead-enqueue.sh for a lead-unpinned PR, with every gate of that tool. 0 = off: the PR waits for a person to run the tool. Settings row: lane.merge-conductor.mc_lead_enqueue."
+}

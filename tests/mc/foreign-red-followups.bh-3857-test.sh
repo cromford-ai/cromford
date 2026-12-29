@@ -306,7 +306,7 @@ reset_case() {
 }
 not_requeued() { # not_requeued <case>
   [ ! -s "$T/label-adds.txt" ] && ok || bad "$1: no merge-queue label may go on (got: $(cat "$T/label-adds.txt"))"
-  grep -q '@mergifyio requeue' "$T/comments.txt" && bad "$1: no @mergifyio requeue (got: $(cat "$T/comments.txt"))" || ok
+  grep -q '@mergifyio queue' "$T/comments.txt" && bad "$1: no @mergifyio queue (got: $(cat "$T/comments.txt"))" || ok
   grep -qE "^requeued $K31 " "$A" && bad "$1: no requeued mark (attempts: $(cat "$A"))" || ok
   grep -q 're-queued:' "$T/attr-comments.txt" && bad "$1: no re-queued comment (got: $(cat "$T/attr-comments.txt"))" || ok
   [ ! -s "$T/merges.txt" ] && ok || bad "$1: nothing merges (got: $(cat "$T/merges.txt"))"

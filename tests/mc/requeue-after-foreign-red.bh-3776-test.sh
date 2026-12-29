@@ -308,7 +308,7 @@ reset_case() {
 }
 not_requeued() { # not_requeued <case>
   [ ! -s "$T/label-adds.txt" ] && ok || bad "$1: no merge-queue label may go on (got: $(cat "$T/label-adds.txt"))"
-  grep -q '@mergifyio requeue' "$T/comments.txt" && bad "$1: no @mergifyio requeue (got: $(cat "$T/comments.txt"))" || ok
+  grep -q '@mergifyio queue' "$T/comments.txt" && bad "$1: no @mergifyio queue (got: $(cat "$T/comments.txt"))" || ok
   grep -qE "^requeued $K31 " "$A" && bad "$1: no requeued mark (attempts: $(cat "$A"))" || ok
   grep -q 're-queued:' "$T/attr-comments.txt" && bad "$1: no re-queued comment (got: $(cat "$T/attr-comments.txt"))" || ok
   [ ! -s "$T/merges.txt" ] && ok || bad "$1: nothing merges (got: $(cat "$T/merges.txt"))"
@@ -322,7 +322,7 @@ reset_case
 run_tick
 [ "$(cnt 'labels/dequeued' "$T/label-removes.txt")" = 1 ] && ok || bad "R1: the dequeued label must come off once (got: $(cat "$T/label-removes.txt"))"
 [ "$(cnt 'labels\[\]=merge-queue' "$T/label-adds.txt")" = 1 ] && ok || bad "R1: the merge-queue label must go on once (got: $(cat "$T/label-adds.txt"))"
-[ "$(cnt '@mergifyio requeue' "$T/comments.txt")" = 1 ] && ok || bad "R1: exactly one @mergifyio requeue (got: $(cat "$T/comments.txt"))"
+[ "$(cnt '@mergifyio queue' "$T/comments.txt")" = 1 ] && ok || bad "R1: exactly one @mergifyio queue (got: $(cat "$T/comments.txt"))"
 [ "$(grep -cE "^requeued $K31 $H1 [0-9]+$" "$A")" = 1 ] && ok || bad "R1: exactly one requeued mark (attempts: $(cat "$A"))"
 [ "$(state_of "$K31")" = QUEUED ] && ok || bad "R1: the row must reach QUEUED (got $(state_of "$K31"), reason '$(reason_of "$K31")')"
 [ "$(grep -c "^$SENT_FOREIGN" "$T/attr-comments.txt")" = 1 ] && ok || bad "R1: exactly one PR comment starting '$SENT_FOREIGN' (got: $(cat "$T/attr-comments.txt"))"
@@ -418,7 +418,7 @@ not_requeued R5
 reset_case CLEAN; echo acked > "$T/ckmode"
 run_tick
 [ "$(state_of "$K31")" = QUEUED ] && ok || bad "R5-control: raw CLEAN and an untouched suite still re-queues, the BH-636 path (got $(state_of "$K31"), '$(reason_of "$K31")')"
-[ "$(cnt '@mergifyio requeue' "$T/comments.txt")" = 1 ] && ok || bad "R5-control: one requeue (got: $(cat "$T/comments.txt"))"
+[ "$(cnt '@mergifyio queue' "$T/comments.txt")" = 1 ] && ok || bad "R5-control: one requeue (got: $(cat "$T/comments.txt"))"
 
 # ============================================================================
 # R6 — the dequeue comment is about an OLDER head: unknown, not re-queued.
@@ -801,7 +801,7 @@ case "$(reason_of "$K31")" in *"could not be read this tick"*) ok ;; *) bad "HOL
 reset_case CLEAN; echo acked > "$T/ckmode"; echo none > "$T/logmode"
 run_tick
 [ "$(state_of "$K31")" = QUEUED ] && ok || bad "HOLD-unknown: raw CLEAN + unknown still re-queues, BH-636 (got $(state_of "$K31"), '$(reason_of "$K31")')"
-[ "$(cnt '@mergifyio requeue' "$T/comments.txt")" = 1 ] && ok || bad "HOLD-unknown: one requeue (got: $(cat "$T/comments.txt"))"
+[ "$(cnt '@mergifyio queue' "$T/comments.txt")" = 1 ] && ok || bad "HOLD-unknown: one requeue (got: $(cat "$T/comments.txt"))"
 
 # ============================================================================
 # R19 — ANY EXACT MATCH IS A TOUCH. A failing name that is not path-shaped (a
@@ -1085,7 +1085,7 @@ for ms in CLEAN UNSTABLE; do
   [ ! -s "$T/flake-puts.txt" ] && ok || bad "F2-$ms: no flake row (got: $(cat "$T/flake-puts.txt"))"
   if [ "$ms" = CLEAN ]; then
     [ "$(state_of "$K31")" = QUEUED ] && ok || bad "F2-CLEAN: BH-636 re-queues raw CLEAN (got $(state_of "$K31"), '$(reason_of "$K31")')"
-    [ "$(cnt '@mergifyio requeue' "$T/comments.txt")" = 1 ] && ok || bad "F2-CLEAN: one requeue (got: $(cat "$T/comments.txt"))"
+    [ "$(cnt '@mergifyio queue' "$T/comments.txt")" = 1 ] && ok || bad "F2-CLEAN: one requeue (got: $(cat "$T/comments.txt"))"
   else
     not_requeued F2-UNSTABLE
     run_tick HARNESS_REPO=example-org/mgfy-os

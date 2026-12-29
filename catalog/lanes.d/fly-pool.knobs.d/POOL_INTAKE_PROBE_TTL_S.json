@@ -1,0 +1,12 @@
+{
+  "env": "POOL_INTAKE_PROBE_TTL_S",
+  "type": "int",
+  "default": 300,
+  "min": 60,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/lib/pool-intake.sh",
+  "note": "BH-11924: seconds between two login probes of one Claude account (one free GET each, bin/pool-intake-sweep.sh). A word older than 3 of these is unknown, and an unknown does not hold work."
+}

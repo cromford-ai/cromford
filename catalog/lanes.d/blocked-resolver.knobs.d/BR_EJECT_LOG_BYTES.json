@@ -1,0 +1,11 @@
+{
+  "env": "BR_EJECT_LOG_BYTES",
+  "type": "int",
+  "default": 6000,
+  "min": 0,
+  "max": 50000,
+  "unit": "bytes",
+  "zero_means": "off",
+  "read_in": "bin/blocked-resolver.d/bh-11152-capped-block.sh",
+  "note": "BH-11923: bytes of the failed job's log tail that the fix-round brief of a head the merge queue ejected carries. 0 = off: the brief has no log lines. Settings row: lane.blocked-resolver.br_eject_log_bytes."
+}

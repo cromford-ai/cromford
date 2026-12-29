@@ -228,6 +228,11 @@ for f in "$H"/flags/fly-pool-*; do
   case "$f" in *fly-pool-app-*) continue;; esac   # app-name flag, not a project
   TICK_PROJECTS+=("${f##*fly-pool-}")
 done
+# BH-11924: probe the Claude logins and own the intake alerts, once, before the
+# project ticks read the answer. Its failure never stops a tick.
+if [ "${#TICK_PROJECTS[@]}" -gt 0 ] && [ -x "$H/bin/pool-intake-sweep.sh" ]; then
+  HARNESS="$H" "$H/bin/pool-intake-sweep.sh" "${TICK_PROJECTS[@]}" || true
+fi
 # >>> fleet slot allocator (BH-7877)
 # One grant file per project in state/fly-pool-alloc/ when the row
 # lane.fly-pool.fleet_slots is set; bin/fly-pool.sh clamps its spawn budget to

@@ -248,7 +248,7 @@ grep -q 'tick cromford mode=shadow collectors=4 ' "$H/logs/unblock.log" && ok ||
 R1=$(recs); G1=$(gh_calls)
 [ "$G1" -gt 0 ] && ok || bad "L1 tick 1 must read the gated inputs from GitHub (got $G1 calls)"
 eq "L1 tick 1 kinds" "$(jq -r .kind "$FXT/records.jsonl" | sort | uniq -c | awk '{print $2"="$1}' | grep -E '^(lead-block-unrouted|stale-change-request|pr-approved-idle|ticket-)' | tr '\n' ' ')" \
-  "lead-block-unrouted=2 pr-approved-idle=4 stale-change-request=2 ticket-ejected=1 ticket-plan-blocked=1 "
+  "lead-block-unrouted=2 pr-approved-idle=4 stale-change-request=2 ticket-plan-blocked=1 "
 [ -s "$CACHE/3-reviews.json" ] && [ -s "$CACHE/3-comments.json" ] && [ -s "$CACHE/repo-closed-list.json" ] && ok \
   || bad "L1 tick 1 fills the caches: $(ls "$CACHE" 2>/dev/null | tr '\n' ' ')"
 cp "$FXT/records.jsonl" "$T/rec-record.jsonl"
@@ -350,8 +350,11 @@ eq "L8 0 pulls/<n> GitHub reads" "$(grep -cE 'pulls/[0-9]+( |$)' "$FXT/gh-calls.
 eq "L8 0 branch GitHub reads" "$(cnt 'state=open&head=' "$FXT/gh-calls.txt")" 0
 eq "L8 BH-20 has its ticket branch PR #10 from the record" \
   "$(jq -c 'select(.ticket_key == "BH-20") | [.has_pr, .pr, .head, .pr_source]' "$FXT/records.jsonl")" "[true,10,\"$(jq -r '.[9].head' "$FXT/prs.json")\",\"rest\"]"
-eq "L8 BH-7's ejected PR #7 from the record" \
-  "$(jq -c 'select(.ticket_key == "BH-7") | [.pr, .pr_state, .merged, .head == null]' "$FXT/records.jsonl")" '[7,"open",false,false]'
+# TEST-CHANGE (BH-11923): the merge conductor owns an ejected ticket with an open PR, so
+# BH-7 gives no record. conductor_owned=1 is written only when the PR was read as open,
+# not merged and with a full head sha: the same fields that this case pinned before.
+eq "L8 BH-7's ejected PR #7 from the record: open, so the conductor's" \
+  "$(jq -c 'select(.ticket_key == "BH-7")' "$FXT/records.jsonl" | grep -c .) $(grep ' records=' "$H/logs/unblock.log" | grep -o 'conductor_owned=[0-9]*' | tail -1)" "0 conductor_owned=1"
 eq "L8 the per-tick memo: one branch list read" "$(cnt 'state=open&need=head_sha,head_ref$' "$FXT/jobs.log")" 1
 
 # ═════ L10: a pr wake for #99 makes the closed list due, nothing else ════════

@@ -1,0 +1,11 @@
+{
+  "env": "MC_REQUEUE_REASK_S",
+  "type": "int",
+  "default": 240,
+  "min": 30,
+  "max": 86400,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/merge-conductor.d/bh-11923-same-head.sh",
+  "note": "BH-11923: the age of the last queue command on a head before the command is posted again, while Mergify has not confirmed the requeue and MC_REQUEUE_CONFIRM_ALERT_MIN has not passed. Settings row: lane.merge-conductor.mc_requeue_reask_s."
+}

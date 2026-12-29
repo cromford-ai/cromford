@@ -1,0 +1,12 @@
+{
+  "env": "FLY_DISPATCH_COURT_READS",
+  "read_in": "bin/lib/dispatch-court.sh",
+  "type": "int",
+  "default": 10,
+  "min": 1,
+  "max": 200,
+  "unit": "ticket reads per project and tick",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-12021. How many queued tickets one dispatcher tick asks the client-court gate about, per project. A tick that stops at the limit goes on from there on the next tick, so N jobs are asked within ceil(N / limit) ticks. A refused hotfix job uses one read in every tick, so keep the value above the number of hotfix jobs that wait. Read as ${FLY_DISPATCH_COURT_READS:-10}; a value that is not a whole number of 1 or more reads as 10."
+}

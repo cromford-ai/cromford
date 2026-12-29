@@ -6030,7 +6030,7 @@ br_ironlaw_context() {
   printf '%s' "$lines"
 }
 
-# ADJUDICATE. One review-stage call, one word back. This rung exists because the
+# ADJUDICATE. One review-stage call, one JSON verdict back. This rung exists because the
 # two gates it serves are DETECTORS, not verdicts: the iron-law scan matches a
 # pattern in added lines, and the test-tamper scanner counts deleted test names.
 # Both are right often enough to be worth keeping and wrong often enough that
@@ -6050,7 +6050,7 @@ br_opt_family_store() {
 br_adjudicate() {
   local p="$1" rkey="$2" reason="$3" url="$4" rec="$5" tkey="$6"
   local st n slug head evidence prompt adj verdict issue prefix df silent ck dslug dnum drc=0
-  local report adj_cases adj_prefix="" ilc_f="" ilc_rc=2 ilc_n ilc_arc
+  local report adj_cases adj_prefix="" ilc_f="" ilc_rc=2 ilc_n ilc_arc adj_rc=0
   st=$(br_load "$p" "$rkey"); n=$(br_num "$st" adjudications)
   n=$(br_cap_rows "$p" "$rkey" "$reason" "$n" "$url" adjudicate adjudications)
   [ "$reason" = iron-law ] && command -v brlad_ila_head_n >/dev/null 2>&1 && brlad_ila_head_n "$p" "$rkey" "$url" "$st" "$n" && n=$BRLAD_N   # BH-9437: one ruling per head
@@ -6147,17 +6147,17 @@ $evidence
 
 Rule on it. A gate hit is not automatically a violation: a doc comment that CITES an iron law is compliance, a seed row in scripts/migrations that carries a model string IS the DB-driven pattern the law prescribes, a test asserting against the pattern is the test doing its job, and a test case that was RETITLED or SPLIT was not deleted. Equally, a real violation is a real violation however plausible the surrounding code looks, and a test whose assertion was removed to make something pass is never acceptable.
 
-Write your reasoning, then the LAST LINE of your answer must be exactly one word: ACCEPT (the flagged change is legitimate and this build may proceed) or REJECT (the gate was right)."
+Write your reasoning, then end your answer with one JSON object and nothing after it: {\"verdict\": \"ACCEPT\", \"reason\": \"<one or two sentences>\"}. The verdict is exactly ACCEPT (the flagged change is legitimate and this build may proceed) or REJECT (the gate was right). The reason is never empty."
   # COUNTED ON REACHING THE CALL, not on getting an answer back (BH-1468): an
   # adjudication that came back empty was billed exactly like one that ruled.
   br_count llm
   HARNESS="$H" timeout -k 60 "$ADJ_TIMEOUT" "$H/bin/agent-call.sh" review "$p" "$adj_model" "$ADJ_TIMEOUT" \
-    "$ST/$p/$rkey.adjudication-run.txt" "$prompt" >>"$LOG" 2>&1 || true
-  # agent-call.sh writes the model's answer to its OUT file and prints nothing on
-  # stdout: the verdict lives in the run file. Reading stdout here left a 0-byte
-  # adjudication.md and four unanimous ACCEPTs re-bought every tick (2026-09-14).
+    "$ST/$p/$rkey.adjudication-run.txt" "$prompt" >>"$LOG" 2>&1 || adj_rc=$?
+  # The verdict lives in agent-call.sh's OUT file, never on stdout (2026-09-14). BH-11923: a refused or failed call is "not asked".
   adj="$ST/$p/$rkey.adjudication-run.txt"
-  verdict=$(tail -5 "$adj" 2>/dev/null | grep -oE '^[[:space:]]*(ADJUDICATION:[[:space:]]*)?(ACCEPT|REJECT)[[:space:]]*$' | grep -oE 'ACCEPT|REJECT' | tail -1)
+  if command -v br_adj_verdict >/dev/null 2>&1; then br_adj_verdict "$adj" "$adj_rc"; verdict="${ADJ_V#none}"
+  else verdict=$(tail -5 "$adj" 2>/dev/null | grep -oE '^[[:space:]]*(ADJUDICATION:[[:space:]]*)?(ACCEPT|REJECT)[[:space:]]*$' | grep -oE 'ACCEPT|REJECT' | tail -1); fi   # the module is off: a bare word only
+  [ "$verdict" != notasked ] || { br_adj_notasked "$p" "$rkey" "$reason" "$url" "$tkey" "${head:--}"; [ -z "$ilc_f" ] || rm -f "$ilc_f"; return 0; }
   # Post it where the ticket's reader is. A ruling nobody can see is the same as
   # no ruling — this whole change is about parks that happened in silence.
   if [ -n "$url" ] && [ "$url" != "-" ]; then
@@ -6220,7 +6220,7 @@ Write your reasoning, then the LAST LINE of your answer must be exactly one word
         # hub holds only the artifacts) we carry it to the NEXT build instead —
         # bin/run-build.sh's plan stage consumes state/build-notes/<p>/<key>.md.
         local just; just=$(printf 'TEST-CHANGE: adjudicated ACCEPT by bin/blocked-resolver.sh on %s. %s\n' \
-          "$(STAMP)" "$(grep -vE '^[[:space:]]*(ACCEPT|REJECT)[[:space:]]*$' "$adj" 2>/dev/null | tail -20 | tr '\n' ' ' | head -c 900)")
+          "$(STAMP)" "$({ br_adj_reason "$adj" 2>/dev/null || grep -vE '^[[:space:]]*(ACCEPT|REJECT)[[:space:]]*$' "$adj" 2>/dev/null | tail -20; } | tr '\n' ' ' | head -c 900)")
         if [ -n "$rec" ] && [ "$rec" != "-" ] && [ -d "$rec" ] && [ -s "$rec/plan.md" ] && [ "${rec##*/pool-}" = "${rec##*/}" ]; then
           printf '\n%s\n' "$just" >> "$rec/plan.md"
           # run-build refuses an empty ticket id, so it comes from the record
@@ -6325,7 +6325,7 @@ Write your reasoning, then the LAST LINE of your answer must be exactly one word
           && : > "$rec/.adjudicate-noverdict-paged"
       fi
       silent=$(br_load "$p" "$rkey" \
-        | jq -r '[.attempts[]?.action] | reverse | (map(. == "adjudicate-noverdict") | index(false) // length)' 2>/dev/null)
+        | jq -r '[.attempts[]?.action | select(. != "adjudicate-notasked")] | reverse | (map(. == "adjudicate-noverdict") | index(false) // length)' 2>/dev/null)
       case "$silent" in ''|*[!0-9]*) silent=0 ;; esac
       if [ "$silent" -ge "$ADJ_NOVERDICT_MAX" ]; then
         ck=$(br_cap_key "$p" "$rkey" "$tkey")

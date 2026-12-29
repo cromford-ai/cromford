@@ -42,6 +42,15 @@ build proceeds. Then:
 6. Only on not-reproduced or already-fixed, `pr_stop`: rc 10 rewrites the record as
    `stop <not-reproduced|already-fixed> <drive reason>` and exits 10. rc 11 exits 11. Any other rc exits 0.
 
+## Exit 12: a nightly ticket that is green (BH-11924)
+
+Before step 1, `bin/lib/nightly-recheck.sh` runs the suite of a nightly ticket on
+current main. Green gives exit 12: the runner commented with the proof and closed
+the ticket, or GitHub refused the close (`nightly-recheck.txt` in the build dir
+says which). The build ends `BUILD_DEFERRED nightly-green …`. A ticket that is not
+a nightly ticket, a red suite or a suite that could not run goes on to step 1.
+The knob is `NIGHTLY_RECHECK`; `REPRO_GATE=0` does not turn it off.
+
 ## The record
 
 `$BUILD/prebuild-repro.txt`, written only by `pr_record` (tmp file then `mv`), exactly three lines:

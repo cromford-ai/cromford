@@ -15,7 +15,7 @@
 #   R1  #7750 pages `STUCK: 89xm` (within 10 min of 898m), not 6408m
 #   R2  the #7750 page carries `CI run <id> hung` and the `github:` facts
 #   R3  one cancel POST for the hung run
-#   R4  #7646 pages `not in Mergify queue`, and exactly ONE @mergifyio requeue
+#   R4  #7646 pages `not in Mergify queue`, and exactly ONE @mergifyio queue
 #   R5  the #7646 row carries the DISAGREES line in the log
 #   R6  a second tick: no second requeue, no second cancel, no second page
 #   R7  the read budget: on a tick where no arm acts, the GitHub GETs are the
@@ -195,7 +195,7 @@ P50=$(page50)
 [ "$(n "$FX/cancels.txt")" = 1 ] && grep -q "actions/runs/18786401/cancel" "$FX/cancels.txt" && ok || bad "R3 one cancel POST for run 18786401 ($(cat "$FX/cancels.txt" 2>/dev/null))"
 P46=$(page46)
 [[ "$P46" == *"not in Mergify queue 5040m (label merge-queue present, Mergify status "* ]] && ok || bad "R4 #7646 pages not in Mergify queue (page: ${P46:-none}; log: $(grep '#7646' "$CLOG" | tail -6))"
-[ "$(n "$FX/queue-posts.txt")" = 1 ] && grep -q "@mergifyio requeue" "$FX/queue-posts.txt" && ok || bad "R4 exactly one @mergifyio requeue ($(cat "$FX/queue-posts.txt" 2>/dev/null))"
+[ "$(n "$FX/queue-posts.txt")" = 1 ] && grep -q "@mergifyio queue" "$FX/queue-posts.txt" && ok || bad "R4 exactly one @mergifyio queue ($(cat "$FX/queue-posts.txt" 2>/dev/null))"
 grep -q "$SLUG#7646 ROW DISAGREES WITH GITHUB: queue" "$CLOG" && ok || bad "R5 the DISAGREES line"
 grep -q "$SLUG#7750 WAIT_CI github: open mergeState=BLOCKED head=fe37f152@" "$CLOG" && ok || bad "R5 the WAIT_CI log line carries the github facts"
 # R7b — and on the acting tick, still one actions/runs read per PR.

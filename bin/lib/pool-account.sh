@@ -30,9 +30,11 @@
 # `set -a; . global.env` would actually use, so an append would silently keep the
 # project-6 token — hence grep -v + append + mv, never >>.
 #
-# FAIL-OPEN, ALWAYS. Every path returns 0 and every failure ships the bundle
-# exactly as it arrived (the project-6 token), because a launch refused for lack
-# of an account is a build that does not happen. Two exceptions fail closed and
+# FAIL-OPEN. Every path returns 0 and every failure ships the bundle exactly as
+# it arrived (the project-6 token). The lease itself never refuses a launch. The
+# hold when no account of a project can serve is one step earlier, at the pool's
+# intake (bin/lib/pool-intake.sh, BH-11924), and pi_account_ok there is the one
+# account filter the lease scan below also asks. Two exceptions fail closed and
 # strip the token: a project pinned to its own account (BH-1657) and a project
 # whose settings row claude_auth.<project> is api-key (BH-9718, answer
 # name=apikey:<project> reason=api_key, no lease). Unarmed, this touches nothing at
@@ -486,6 +488,7 @@ pool_account_others_ok() {
     [ -r "$(_pa_token_file "$a")" ] || continue
     account_cooling claude "$a" && continue
     account_headroom "$a" "" || continue
+    command -v pi_account_ok >/dev/null 2>&1 && ! pi_account_ok "$a" "${2:-${P:-}}" && continue
     return 0
   done
   return 1
@@ -595,7 +598,10 @@ _pa_metered() { # <account> <model>
     metered)    printf '%s' "${five:-}"; return 0 ;;
     unreadable) return 0 ;;
     capped)     printf 'capped%s' "${detail:+:$detail}"; return 1 ;;
-    *)          printf 'no_meter'; return 1 ;;
+    *)          # BH-11924: `default` is known empty, so an account with no numbers is
+                # the better guess: rank it with an empty meter, as `unreadable`.
+                [ "${PI_DEFAULT_EMPTY:-0}" = 1 ] && return 0
+                printf 'no_meter'; return 1 ;;
   esac
 }
 
@@ -760,6 +766,8 @@ pool_account_lease() {
     _acct_models_allow "${ACCT_MODELS[$a]:-}" "$model" || continue
     account_cooling claude "$a" && { printf 'x\tcooling\n'; continue; }
     account_headroom "$a" "$model" || { printf 'x\tcapped\n'; continue; }
+    # BH-11924: a refused login, or an account that another project is pinned to.
+    command -v pi_account_ok >/dev/null 2>&1 && ! pi_account_ok "$a" "$project" && { printf 'x\tintake\n'; continue; }
     # on a refusal $five carries the drop class, not a meter
     five=$(_pa_metered "$a" "$model") || { printf 'x\t%s\n' "${five:-no_meter}"; continue; }
     lv=$(pool_account_leases "$a")

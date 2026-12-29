@@ -12,6 +12,8 @@ IN:  title, body/description, status (in-app) or state (GitHub), priority
      by identity: id/name/size, never a signed URL's query string), and every
      comment that is NOT ours as (id, author, body). An edit, a deletion or a
      new comment by anyone else moves the digest.
+     A hosted board's buildRequestedAt too (BH-12021): the time a person assigned
+     a builder agent. Absent, it adds no key.
 OUT: labels other than priority ones, assignees, milestone, comment counts,
      every timestamp, waitingOn, triageVerdict, turn, and our own comments.
      A human's waitingOn flip TO the team is not lost: bin/lib/triage-signal.sh
@@ -54,7 +56,7 @@ Input:
   gh     {"issue": <REST issue>, "comments": [<REST comment>, ...]}
 
 Any shape it does not recognise, a comments field that is not a list, a JSON
-error, or more than 300 GitHub comments: rc 1 and nothing on stdout. The caller
+error, a hosted board that could not read its agents (agentsError, BH-12021), or more than 300 GitHub comments: rc 1 and nothing on stdout. The caller
 then dispatches — an unread thread is never "unchanged".
 """
 import hashlib
@@ -148,6 +150,8 @@ def inapp(doc):
         if isinstance(doc.get(k), dict):
             t = doc[k]
             break
+    if t.get("agentsError") is True:
+        fail()  # an assign by a person may be missing
     comments = t.get("comments")
     if not isinstance(comments, list):
         comments = doc.get("comments")
@@ -180,6 +184,8 @@ def inapp(doc):
                 if r:
                     reasons.append(str(r))
         sig["video"] = {"check": vck, "reasons": reasons}
+    if t.get("buildRequestedAt"):
+        sig["buildRequestedAt"] = t["buildRequestedAt"]
     return sig
 
 

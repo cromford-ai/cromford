@@ -1,0 +1,12 @@
+{
+  "env": "NIGHTLY_RECHECK",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/lib/nightly-recheck.sh",
+  "note": "BH-11924: 1 = a build of a nightly ticket first runs its suite on current main, and again when the execute session changed nothing; a green run closes the ticket with the proof. 0 = no recheck."
+}

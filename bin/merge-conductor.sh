@@ -1789,6 +1789,7 @@ pr_worker() {
       mc_log "$KEY not re-queued: a standing CHANGES_REQUESTED (lead/human BLOCK)$([ "$CRRC" = 2 ] && printf ' could not be ruled out (reviews unreadable)') — the block gate owns this row"
     fi
   fi
+  MC_RQC_OK=0            # BH-11923: 1 = Mergify confirmed a requeue of this head in this tick
   MC_EJH_REQUEUE_DUE=0   # BH-11152: 1 = the arm below means to requeue this head (mc_ejh_apply leaves it)
   if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$CRHOLD" = 0 ] && \
      { mc_ejection_live "$KEY" "$HEAD" \
@@ -1799,7 +1800,11 @@ pr_worker() {
     command -v ec_head_why >/dev/null 2>&1 && QS2=$(ec_head_why "$SLUG" "$NUM" "$HEAD") && [ -n "$QS2" ] && EJWHY="queue-ejected: $QS2 — push a fix; the next head is enqueued on its own merits"
     # A batch victim requeued solo on this head (BH-9253) is not parked while
     # the solo run is in the queue: its `reejected` line predates the requeue.
-    if command -v mc_bv_requeue_live >/dev/null 2>&1 && mc_bv_requeue_live "$KEY" "$HEAD"; then
+    # A requeue Mergify has not confirmed (BH-11923, the bh-11923-same-head
+    # fragment) comes first: it asks again, or reads that the head is out again.
+    if command -v mc_rqc_retry >/dev/null 2>&1 && mc_rqc_retry; then
+      :
+    elif command -v mc_bv_requeue_live >/dev/null 2>&1 && mc_bv_requeue_live "$KEY" "$HEAD"; then
       STATE=WAIT_CI; WHY="batch-victim: requeued solo on ${HEAD:0:8}, waiting for Mergify to acknowledge — never re-queued twice"
     elif [ "${EJN:-0}" -ge 2 ]; then
       STATE=BLOCKED_HUMAN; WHY="queue-ejected-twice"
@@ -1821,8 +1826,8 @@ pr_worker() {
     # BH-3719, writes the mark) is not put back: a fix round owns it, and the
     # fixed head is a new sha this mark does not match. Named once per head.
     elif mc_attempt_has "dqwculprit $KEY $HEAD" 2>/dev/null; then
-      STATE=WAIT_CI; WHY="dequeue-watch named this head the culprit of its batch; a fix round owns it"
-      mc_attempt_has "dqwculpritlog $KEY $HEAD" 2>/dev/null || { mc_attempt_put "dqwculpritlog $KEY $HEAD"; mc_log "DQW_CULPRIT $KEY $HEAD — not re-queued: dequeue-watch named it the culprit and a fix round owns it"; }
+      STATE=WAIT_CI; WHY="dequeue-watch named this head the culprit of its batch; a fix round owns it"; mc_attempt_has "shrculprit $KEY $HEAD" 2>/dev/null && WHY="the culprit of a failed batch on ${HEAD:0:8}: only a new head clears it"   # BH-11923: mc_shr_apply wrote it
+      mc_attempt_has "dqwculpritlog $KEY $HEAD" 2>/dev/null || { mc_attempt_put "dqwculpritlog $KEY $HEAD"; mc_log "DQW_CULPRIT $KEY $HEAD — not re-queued: $WHY"; }
     # A CULPRIT HEAD IS NEVER RE-QUEUED (BH-5819, the operator 2026-10-08 on #5430):
     # #5221/#5281/#5301 came back into batch #5455 on the same heads that had
     # failed. Only a new head clears it. A bystander keeps the requeue below
@@ -1832,11 +1837,16 @@ pr_worker() {
       mc_attempt_has "ejectedheldlog $KEY $HEAD" 2>/dev/null || { mc_attempt_put "ejectedheldlog $KEY $HEAD"; mc_log "EJECTED_HELD $KEY $HEAD — not re-queued: this head was ejected, and only a new head clears an ejection"; }
     elif [ "$MGABLE" != MERGEABLE ] || [ "$VERDICT" != APPROVE ] || [ "$REVIEWED" != "$HEAD" ]; then
       STATE=WAIT_CI; WHY="$EJWHY"
+    # Whose failure it is (BH-11923, the bh-11923-same-head fragment): the
+    # culprit is parked for its fix round, an unclear head is tested alone once,
+    # and SHR_WORD=innocent sends this head straight to the requeue below.
+    elif SHR_WORD=""; command -v mc_shr_apply >/dev/null 2>&1 && mc_shr_apply; then
+      :
     # A head that failed its batch is held while it carries that patch (BH-8186);
     # mc_fbh_apply sets STATE and WHY. A clear lets the gate below decide.
     elif command -v mc_fbh_apply >/dev/null 2>&1 && mc_fbh_apply; then
       :
-    elif ! { FR_STATE=""; if command -v bej_reentry_gate >/dev/null 2>&1; then bej_reentry_gate "$SLUG" "$NUM" "$KEY" "$URL" "$HEAD" "$MSTATE"
+    elif [ "$SHR_WORD" != innocent ] && ! { FR_STATE=""; if command -v bej_reentry_gate >/dev/null 2>&1; then bej_reentry_gate "$SLUG" "$NUM" "$KEY" "$URL" "$HEAD" "$MSTATE"
              else fr_reentry_gate "$SLUG" "$NUM" "$KEY" "$URL" "$HEAD" "$MSTATE"; fi; }; then
       # BH-3776: CLEAN, or UNSTABLE only through Mergify's own leftover checks,
       # and a batch failure that is not this PR's (bin/lib/mc-foreign-red.sh).
@@ -1864,7 +1874,8 @@ pr_worker() {
     # The pre-queue gate before the requeue (BH-6161): the head merged onto
     # current main must pass a run dispatched after its ejection. Before the
     # budget, so a held head spends no requeue unit (the READY arm's order).
-    elif command -v ec_requeue_gate >/dev/null 2>&1 \
+    # Not for a head judged innocent (BH-11923): it goes back at once.
+    elif [ "$SHR_WORD" != innocent ] && command -v ec_requeue_gate >/dev/null 2>&1 \
          && ! ec_requeue_gate "$SLUG" "$NUM" "$URL" "$HEAD" "$PBASE" "$(ec_last_at "$SLUG" "$NUM" "$HEAD")"; then
       case "$EC_PQ_WORD" in
         red)    STATE=BLOCKED_HUMAN; WHY="$EC_PQ_WHY" ;;
@@ -1882,7 +1893,7 @@ pr_worker() {
       mc_requeued_record "$KEY" "$HEAD"
       RQERR=$(mc_requeue_mergify "$SLUG" "$URL" "$HEAD"); RQRC=$?
       case "$RQRC" in
-        0|2) STATE=QUEUED; WHY="requeued on ${HEAD:0:8} after a flake ejection"
+        0|2) STATE=QUEUED; WHY="requeued on ${HEAD:0:8} after a flake ejection"; MC_RQC_OK=1
              command -v mc_fbh_clear >/dev/null 2>&1 && mc_fbh_clear "$KEY" "$HEAD" bystander
              mc_attempt_clear crdequeue "$KEY" "$HEAD" 2>/dev/null   # BH-2275: back in after a cleared CR
              mc_log "REQUEUED $KEY $HEAD — dequeued label off, $MC_MERGIFY_LABEL back on, Mergify acknowledged; its batch build decides from here"
@@ -1914,13 +1925,14 @@ pr_worker() {
   fi
   # ---- a stale Mergify dequeue on a freshly approved head (BH-3480) -------
   # Our merge-queue label plus a row that was QUEUED last tick reads as "in the
-  # queue" (mc_mergify_inqueue) even after Mergify dequeued the PR, and a plain
-  # `@mergifyio queue` does nothing on a dequeued PR. sdq_arm reads Mergify's
+  # queue" (mc_mergify_inqueue) even after Mergify dequeued the PR, and our label
+  # does not put a dequeued PR back. sdq_arm reads Mergify's
   # payload and requeues ONCE per head when a verdict newer than the dequeue
   # binds it, on BH-636's requeue mark and tick budget. Only for a labelled PR
   # Mergify is not visibly holding (no queued/checking label), so a queued PR
   # costs no read. MC_QUEUE_REENTRY=0 switches it off with the BH-636 arm.
-  if [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && [ "${CRHOLD:-0}" = 0 ] \
+  # Not for a head whose requeue was confirmed above (MC_RQC_OK, BH-11923).
+  if [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && [ "${CRHOLD:-0}" = 0 ] && [ "${MC_RQC_OK:-0}" = 0 ] \
      && [ "${MC_QUEUE_REENTRY:-1}" != 0 ] && [ "${PSTATE:-}" = OPEN ] \
      && { [ "$STATE" = READY ] || [ "$STATE" = QUEUED ]; } \
      && grep -qE "(^|,)$MC_MERGIFY_LABEL(,|\$)" <<<"${RAWLBL:-}" \
@@ -2573,16 +2585,19 @@ pr_worker() {
         return 0
       fi
       # <<< prequeue defer
-      # A CLEARED LEAD PR IS NEVER LABEL-ENQUEUED (BH-1606). Mergify queues the head
-      # the PR has at pick-up, so a label cannot carry the lead verdict's pin. The
-      # lead lands it, or the native queue / a direct merge (both pinned). Said once
-      # per (PR, head); all three texts name the lead's next step (BH-11815).
+      # A CLEARED LEAD PR GOES IN THROUGH bin/lead-enqueue.sh ONLY (BH-1606, BH-11923):
+      # Mergify queues the head the PR has at pick-up, so the tool reads the head and
+      # the lead verdict again right before the label. mc_lead_enqueue_step runs it; the
+      # note comes first, because the tool's gate 3 reads it. Not queued: the lead's next
+      # step (BH-11815) is said once per (PR, head), and the next tick tries again.
       if [ "${MC_LEAD_CLEARED:-0}" = 1 ] && [ "$PROVIDER" = mergify ]; then
         LE_HINT=""; command -v mc_lead_enqueue_hint >/dev/null 2>&1 && LE_HINT=$(mc_lead_enqueue_hint "$KEY" "$HEAD")
-        mc_attempt_has "leadmergify $KEY $HEAD" 2>/dev/null || { mc_attempt_put "leadmergify $KEY $HEAD"
-          mc_log "$KEY lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}: $URL"; }
+        LE_WHY="lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}"
+        mc_ready_why "$KEY" "$HEAD" lead-unpinned "$LE_WHY" logged
+        command -v mc_lead_enqueue_step >/dev/null 2>&1 && mc_lead_enqueue_step && return 0
+        mc_attempt_has "leadmergify $KEY $HEAD" 2>/dev/null || { mc_attempt_put "leadmergify $KEY $HEAD"; mc_log "$KEY $LE_WHY: $URL"; }
         command -v mc_hold_comment >/dev/null 2>&1 && mc_hold_comment "$KEY" "$HEAD" lead-mergify "lead PR cleared but a Mergify label cannot be pinned to this head; left for the lead${LE_HINT:+; $LE_HINT}"
-        mc_ready_why "$KEY" "$HEAD" lead-unpinned "lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}" logged
+        mc_ready_why "$KEY" "$HEAD" lead-unpinned "$LE_WHY" logged   # last: the hold comment writes its own kind
         return 0
       fi
       # A HELD PR IS NOT RE-ASKED EVERY TICK (BH-2199). The hold below (rc 3,
@@ -3128,6 +3143,7 @@ tick_project() {
             mclc_put ejected "$P" "$SLUG" "${QBR:-}" "${QKEY##*#}" "$QHEAD" "$QLCW"
           fi
           [ "$MERGES" = 1 ] && command -v mc_qr_owe >/dev/null 2>&1 && mc_qr_owe "$SLUG" "$QKEY" "$QHEAD" "${QEC%%$'\t'*}"   # BH-10201: the leave is on record
+          command -v mc_shr_ejected >/dev/null 2>&1 && mc_shr_ejected "$SLUG" "$QKEY" "$QHEAD"   # BH-11923: a head tested alone, before any PR of this tick is judged
           # >>> batch victim (BH-9253)
           # A head already requeued solo that is out again: the solo run
           # ejected it. `bvreejected` ends mc_bv_requeue_live, so the head reads
@@ -3207,6 +3223,8 @@ tick_project() {
         # queue-ejected-twice park (rc 1) gets the fix round as before.
         # BH-9695: else a park with no named cause gets its one Mergify event
         # read and one more requeue (rc 0); rc 2 (a budget) waits a tick.
+        # BH-11923: first, the culprit mark of a head that this park is about.
+        command -v mc_shr_parked >/dev/null 2>&1 && mc_shr_parked "$SLUG" "$QKEY" "$QHEAD" "$QWHY"
         case "$QWHY" in queue-ejected-twice*)
           # BH-9438: a park labelled `unknown (no Mergify dequeue reason)`
           # before BH-9229 is re-read once; a conflict (rc 0) goes to the

@@ -1,0 +1,12 @@
+{
+  "env": "NIGHTLY_AUTO_CLOSE",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/ci-plan-settings.sh",
+  "note": "BH-11924: projected into the repo Actions variable NIGHTLY_AUTO_CLOSE. 1 = a green night closes the nightly ticket of each suite that passed (bin/nightly-close.sh) and the next red night opens the same ticket again (bin/nightly-ticket.sh). 0 = neither. An unset variable is read as 1."
+}

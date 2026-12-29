@@ -4,8 +4,9 @@
 #
 # On a hosted board whose project has a builder agent, only a ticket assigned to
 # a builder agent starts a build. bin/triage-gate.sh owns that rule; this lib asks
-# it, for each place that starts a build: the launch (bin/lib/rb/gates.sh), the
-# pool spawn (bin/fly-pool.sh) and both picks of bin/fly-dispatch.sh.
+# it for the launch (bin/lib/rb/gates.sh) and the pool spawn (bin/fly-pool.sh).
+# Both picks of bin/fly-dispatch.sh ask the whole gate instead, through
+# bin/lib/dispatch-court.sh, with the same exemption for repair rows (BH-12021).
 #
 # assign_refused <project> <ticket-id> [KEY] — rc 0 only when the gate answers
 # exactly `BLOCKED not-assigned-to-builder` to --assigned, the mode that no other

@@ -94,10 +94,12 @@ function Thread({ comments }) {
 const isBuilder = (a) => Boolean(a && a.kind === 'agent' && a.role === 'builder');
 
 // A lane's comment is not a person's turn: while it is the newest one, the gate
-// answers newest-comment-system, also for a ticket that a builder has.
-function newestIsLane(comments) {
-  const c = (comments || []).reduce((a, b) => (!a || String(b.createdAt) >= String(a.createdAt) ? b : a), null);
-  return Boolean(c && c.author && c.author.userId === 'system'); // the role of a lane token
+// answers newest-comment-system, also for a ticket that a builder has. A person's
+// later assign to the builder (buildRequestedAt, BH-12021) starts the build.
+function waitsForComment(t) {
+  const c = (t.comments || []).reduce((a, b) => (!a || String(b.createdAt) >= String(a.createdAt) ? b : a), null);
+  if (!c || !c.author || c.author.userId !== 'system') return false; // the role of a lane token
+  return !(t.buildRequestedAt && String(t.buildRequestedAt).slice(0, 19) > String(c.createdAt).slice(0, 19));
 }
 
 function AssigneeChip({ a }) {
@@ -190,7 +192,7 @@ function Panel({ project, t, reload }) {
           <${Alert} text=${aw.err}/>
           ${t.assignTrigger && !isBuilder(t.assignee) ? html`
             <span class="section__note" data-testid="hb-assign-note">No build starts for this ticket yet. Assign it to a builder agent to start one.</span>` : null}
-          ${t.assignTrigger && isBuilder(t.assignee) && newestIsLane(t.comments) ? html`
+          ${t.assignTrigger && isBuilder(t.assignee) && waitsForComment(t) ? html`
             <span class="section__note" data-testid="hb-comment-note">The newest comment is by the harness. Add a comment to start the build.</span>` : null}
         </div>
       </div>

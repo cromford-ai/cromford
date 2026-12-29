@@ -284,6 +284,9 @@ esac
 # bin/lib/execute-empty.sh. The model's text never goes on the RESULT line, which
 # readers match by substring: the line stays the fixed text it always was.
 command -v ee_on_empty >/dev/null 2>&1 || . "${HARNESS:-/nonexistent}/bin/lib/execute-empty.sh" 2>/dev/null || true
+# BH-11924: a nightly ticket with nothing to change is rechecked on current main
+# before any EXECUTE_EMPTY below; green closes it and is not counted as empty.
+command -v nr_on_empty >/dev/null 2>&1 || . "${HARNESS:-/nonexistent}/bin/lib/nightly-recheck.sh" 2>/dev/null || true
 # BH-9021: the head ORIGIN holds after CKPT_STOP's last checkpoint push.
 # bin/lane-checkpoint.sh moves refs/remotes/origin/$BRANCH only when a push
 # landed, so an unpushed commit is not progress. Fixed text: two shas, no model text.
@@ -312,6 +315,7 @@ if [ -f "$BUILD/execute-run.txt.noprogress" ]; then
     EE_NP_PASS=1
   else
     STAGE_LANE_DEFER execute "$BUILD/execute-run.txt"
+    command -v nr_on_empty >/dev/null 2>&1 && nr_on_empty "$BUILD" && { RESULT "$NR_RESULT"; exit 3; }
     command -v ee_on_empty >/dev/null 2>&1 && ee_on_empty "$BUILD" EXECUTE_NO_PROGRESS
     RESULT "EXECUTE_EMPTY EXECUTE_NO_PROGRESS: ${NP_RULE:-?} after ${NP_EL:-?}s, ${NP_TOT:-?} of ${NP_CAP:-?} context tokens, 0 files changed — transcript in execute-transcript.md$EE_HEADS"
     exit 5
@@ -319,6 +323,7 @@ if [ -f "$BUILD/execute-run.txt.noprogress" ]; then
 fi
 git diff --quiet "$BASE"...HEAD 2>/dev/null && {
   STAGE_LANE_DEFER execute "$BUILD/execute-run.txt"
+  command -v nr_on_empty >/dev/null 2>&1 && nr_on_empty "$BUILD" && { RESULT "$NR_RESULT"; exit 3; }
   command -v ee_on_empty >/dev/null 2>&1 && ee_on_empty "$BUILD"
   RESULT "EXECUTE_EMPTY no changes produced"; exit 5; }
 # ...and a branch carrying ONLY checkpoints is EXECUTE_EMPTY too. The session
@@ -331,6 +336,7 @@ git diff --quiet "$BASE"...HEAD 2>/dev/null && {
 # writes "<KEY>: work recovered from N lane checkpoint(s)" for an all-wip branch.
 if [ "$(CKPT_NONWIP_COUNT)" = 0 ] && [ -z "${EE_NP_PASS:-}" ]; then
   STAGE_LANE_DEFER execute "$BUILD/execute-run.txt"
+  command -v nr_on_empty >/dev/null 2>&1 && nr_on_empty "$BUILD" && { RESULT "$NR_RESULT"; exit 3; }
   command -v ee_on_empty >/dev/null 2>&1 && ee_on_empty "$BUILD"
   RESULT "EXECUTE_EMPTY the execute session committed nothing of its own — $(CKPT_WIP_COUNT) lane checkpoint(s) are pushed on $BRANCH and the next build of $KEY resumes from them (or force it with TARGET_BRANCH=$BRANCH)$EE_HEADS"
   exit 5

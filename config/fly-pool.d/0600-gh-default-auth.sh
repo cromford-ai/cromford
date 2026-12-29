@@ -171,6 +171,9 @@ command -v gh_default_auth_for_project >/dev/null 2>&1 && { gh_default_auth_for_
 # flags/pool-account-routing-off — this defines functions and changes nothing.
 # shellcheck source=bin/lib/pool-account.sh
 [ -r "$HARNESS/bin/lib/pool-account.sh" ] && . "$HARNESS/bin/lib/pool-account.sh"
+# BH-11924: does this project have a Claude account that can serve? Absent: open.
+# shellcheck source=bin/lib/pool-intake.sh
+[ -r "$HARNESS/bin/lib/pool-intake.sh" ] && . "$HARNESS/bin/lib/pool-intake.sh"
 # Which url on a reaped record is that record's OWN pr (BH-848). Guarded the same
 # way: absent, the reap block keeps its first-url grep.
 # shellcheck source=bin/lib/result-pr-url.sh

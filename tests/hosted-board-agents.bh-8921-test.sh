@@ -191,13 +191,16 @@ assign hbagents "$U" null null
 eq "T-7 spawn, unassigned after the enqueue" "$(spawn "$U" HA-2)" 1
 
 # ── T-8 the dispatcher's two picks: HA-1 (unassigned) is first in both ─────
-mkdir -p "$T/q"; assign hbagents "$A" '"agent"' '"builder"'
+# The picks ask the whole client-court question (BH-12021), and the newest comment
+# of $A is a close-out by a lane. So HA-2 is a fresh ticket with no comment.
+mkdir -p "$T/q"; A=$(ticket hbagents); assign hbagents "$A" '"agent"' '"builder"'
+( cd "$REPO" && scratch_install_closure bin/lib/dispatch-court.sh "$H" ) >/dev/null || bad "setup: could not install dispatch-court.sh"
 jq -nc --arg t "$U" '{key:"HA-1",ticket_id:$t}' > "$T/q/HA-1.json"
 jq -nc --arg t "$A" '{key:"HA-2",ticket_id:$t}' > "$T/q/HA-2.json"
 span "next job pick" bin/fly-dispatch.sh > "$T/pick.sh"; span "rows pick" bin/fly-dispatch.sh > "$T/rows.sh"
 pick() { # pick <file|rows>
   ( p=hbagents; qdir="$T/q"; STATE_DIR="$T/st"; BIN="$H/bin"; rows_only=0; next_job=""; : > "$T/say"
-    mkdir -p "$STATE_DIR"; say() { echo "$2" >> "$T/say"; }; . "$H/bin/lib/assign-gate.sh"
+    mkdir -p "$STATE_DIR"; say() { echo "$2" >> "$T/say"; }; . "$H/bin/lib/dispatch-court.sh"
     queue_row_job_file() { printf '{}' > "$2"; }
     rlist=$(printf 'x\tHA-1\t%s\tx\tx\tx\t1\tx\tx\tx\t{}\nx\tHA-2\t%s\tx\tx\tx\t1\tx\tx\tx\t{}\n' "$U" "$A")
     f() { . "$T/pick.sh"; if [ "$1" = rows ]; then rows_only=1; . "$T/rows.sh"; fi; }; f "$1"

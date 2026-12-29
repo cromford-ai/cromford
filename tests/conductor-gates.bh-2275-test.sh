@@ -226,7 +226,7 @@ queued_row() { # queued_row <pr> — the conductor's own QUEUED row, label on, a
     "$1" 1790000000 "$(head_of "$1")" "$(head_of "$1")" "$(head_of "$1" | cut -c1-8)" "$1" >> "$ROWS"
 }
 dequeues_of() { grep -c -- "issues/$1/comments.*@mergifyio dequeue" "$T/queue-cmds.txt" 2>/dev/null; }
-requeues_of() { grep -c -- "issues/$1/comments.*@mergifyio requeue" "$T/queue-cmds.txt" 2>/dev/null; }
+requeues_of() { grep -c -- "issues/$1/comments.*@mergifyio queue" "$T/queue-cmds.txt" 2>/dev/null; }
 removes_of()  { grep -c -- "issues/$1/labels/merge-queue" "$T/label-removes.txt" 2>/dev/null; }
 
 # ── D1: a lead CR on a QUEUED PR ─────────────────────────────────────────────
@@ -246,7 +246,7 @@ grep -qx dequeued "$T/labels-41" && ok || bad "D1 setup: the fixture's Mergify m
 # no second dequeue, no requeue, no label add (review of #2277).
 : > "$T/label-adds.txt"; open_list; MC_PR_PARALLEL=1 run_tick
 [ "$(dequeues_of 41)" = 1 ] && ok || bad "D1: the dequeue is posted ONCE per (PR, head) (got $(dequeues_of 41))"
-[ "$(requeues_of 41)" = 0 ] && ok || bad "D1: no @mergifyio requeue while the lead CR stands (cmds: $(cat "$T/queue-cmds.txt"))"
+[ "$(requeues_of 41)" = 0 ] && ok || bad "D1: no @mergifyio queue while the lead CR stands (cmds: $(cat "$T/queue-cmds.txt"))"
 [ "$(asks_of 41)" = 0 ] && ok || bad "D1: a lead-blocked PR is not put back in the queue (asks: $(cat "$T/label-adds.txt"))"
 grep -q 'example-org/mgfy-os#41 REQUEUED' "$CLOG" && bad "D1: the log must not say REQUEUED: $(grep 'REQUEUED' "$CLOG")" || ok
 [ "$(state_of 'example-org/mgfy-os#41')" != QUEUED ] && ok || bad "D1: the row must not be back in QUEUED (got QUEUED)"
@@ -254,7 +254,7 @@ grep -q 'example-org/mgfy-os#41 REQUEUED' "$CLOG" && bad "D1: the log must not s
 # ── D4: the CR clears — the PR goes back in, and settles when Mergify merges it ──
 # The lead approves on the same head. The dequeued label is still on, so the
 # BH-636 re-entry is what puts it back: dequeued off, merge-queue on,
-# @mergifyio requeue, QUEUED. Then Mergify merges it and the row settles.
+# @mergifyio queue, QUEUED. Then Mergify merges it and the row settles.
 jq -c '. + [{id:5308896760, user:{login:"operator", type:"User"}, author_association:"OWNER",
    state:"APPROVED", commit_id:"'"$(head_of 41)"'", submitted_at:"2026-09-24T20:03:16Z",
    html_url:"https://github.com/example-org/mgfy-os/pull/41#pullrequestreview-5308896760", body:"fixed"}]' \
@@ -272,6 +272,8 @@ reset_fixture none
 OPEN_PRS=41 open_list; MC_PR_PARALLEL=1 run_tick     # the silent queue holds it READY, label on
 [ "$(state_of 'example-org/mgfy-os#41')" = READY ] && grep -qx 'merge-queue' "$T/labels-41" && ok \
   || bad "D2 setup: PR 41 must be held READY with our label on (state '$(state_of 'example-org/mgfy-os#41')', labels $(cat "$T/labels-41"))"
+D2ASKS=$(requeues_of 41)   # BH-11923: the first enqueue posts the same command, before the CR
+[ "$D2ASKS" = 1 ] && ok || bad "D2 setup: the first enqueue asks once (got $D2ASKS)"
 lead_cr 41 "$(head_of 41)"
 OPEN_PRS=41 open_list; MC_PR_PARALLEL=1 run_tick
 [ "$(dequeues_of 41)" = 1 ] && ok || bad "D2: a held PR that gets a lead CR is dequeued once (got $(dequeues_of 41): $(cat "$T/queue-cmds.txt"))"
@@ -279,7 +281,7 @@ OPEN_PRS=41 open_list; MC_PR_PARALLEL=1 run_tick
 grep -q 'example-org/mgfy-os#41 MERGE_REFUSED block-gate: standing CHANGES_REQUESTED' "$CLOG" && ok || bad "D2: the block gate still refuses it"
 OPEN_PRS=41 open_list; MC_PR_PARALLEL=1 run_tick
 [ "$(dequeues_of 41)" = 1 ] && ok || bad "D2: still ONE dequeue after another tick (got $(dequeues_of 41))"
-[ "$(requeues_of 41)" = 0 ] && ok || bad "D2: no @mergifyio requeue while the lead CR stands (cmds: $(cat "$T/queue-cmds.txt"))"
+[ "$(requeues_of 41)" = "$D2ASKS" ] && ok || bad "D2: no new @mergifyio queue while the lead CR stands (cmds: $(cat "$T/queue-cmds.txt"))"
 [ ! -s "$T/merge-calls.txt" ] && ok || bad "D2: nothing merges (merge calls: $(cat "$T/merge-calls.txt"))"
 
 # ── D3: no CR, a QUEUED PR is left alone ────────────────────────────────────

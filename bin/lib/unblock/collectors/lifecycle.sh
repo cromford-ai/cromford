@@ -27,10 +27,16 @@
 #      lane.unblock.gh_source, key <repo>#<pr>@pull:lifecycle, need
 #      labels,merge_commit_sha: the record holds no merge commit, so a merged
 #      PR is a record miss and GitHub is read (U14-MERGED keeps its merge_sha).
+# ONE OWNER FOR AN OPEN EJECTED PR (BH-11923): the merge conductor
+# (bin/merge-conductor.d/bh-11923-same-head.sh) decides if its head goes back in
+# the queue. An ejected row whose PR was read as open, not merged, with a full
+# head sha makes NO record, so no rule requeues it and no U12 card is sent. The
+# log line counts these rows (conductor_owned=<n>). mc_qr_pass
+# (MC_QUEUE_RETURN_MAX) alerts on a PR that does not return.
 # UNKNOWN IS NOT FALSE: a failed read 2 or 3 sets its fields to null and names
 # it in `unknown` (history, pull). A null never matches a U14 predicate.
 #
-# One record per kept row:
+# One record per kept row that the conductor does not own:
 #   {kind: ticket-ejected | ticket-abandoned | ticket-plan-blocked,
 #    family: "lifecycle", project, repo, subject_kind: "build",
 #    subject: "<project>:<KEY>", ticket_key, phase, episode (= phase_at),
@@ -117,7 +123,7 @@ unblock_collect_lifecycle() {
   local tmp
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/ucl.XXXXXX") || { _ucl_log "$project: mktemp failed; 0 records"; return 1; }
   local -a unreadable=()
-  local row key phase hist pull pr unk nhist=0 npull=0 out=""
+  local row key phase hist pull pr unk nhist=0 npull=0 nown=0 out=""
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     key=$(jq -r .ticket_key <<<"$row"); phase=$(jq -r .phase <<<"$row")
@@ -140,6 +146,8 @@ unblock_collect_lifecycle() {
       if [ "$rc" != 0 ] || ! jq -e 'type == "object" and (.head.sha | type) == "string"' >/dev/null 2>&1 <<<"$pull"; then
         echo "lifecycle.sh: $project $key pull #$pr unread (rc $rc, status ${GH_REST_STATUS:-000}, reason ${GH_REST_REASON:-none})" >&2
         pull=null; unk=$(jq -c '. + ["pull"]' <<<"$unk"); unreadable+=("pull#$pr")
+      elif jq -e '.state == "open" and .merged == false and (.head.sha | test("^[0-9a-f]{40}$"))' >/dev/null 2>&1 <<<"$pull"; then
+        nown=$((nown + 1)); continue   # the conductor's row (the header, ONE OWNER)
       fi
     fi
     out+=$(jq -c -n --argjson r "$row" --arg p "$project" --arg repo "$slug" --argjson ev "$hist" \
@@ -165,7 +173,7 @@ unblock_collect_lifecycle() {
   jq -nc --argjson n "$seen" --argjson t "$((seen - kept))" \
     --argjson u "$(printf '%s\n' ${unreadable[@]+"${unreadable[@]}"} | jq -R . | jq -sc 'map(select(. != ""))')" \
     '{kind: "collector-meta", family: "lifecycle", rows_seen: $n, truncated: $t, unreadable: $u}'
-  _ucl_log "$project rows=$seen records=$kept truncated=$((seen - kept)) history=$nhist pulls=$npull"
+  _ucl_log "$project rows=$seen records=$((kept - nown)) truncated=$((seen - kept)) conductor_owned=$nown history=$nhist pulls=$npull"
   return 0
 }
 

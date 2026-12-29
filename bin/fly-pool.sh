@@ -873,6 +873,9 @@ command -v gh_default_auth_for_project >/dev/null 2>&1 && { gh_default_auth_for_
 # flags/pool-account-routing-off — this defines functions and changes nothing.
 # shellcheck source=bin/lib/pool-account.sh
 [ -r "$HARNESS/bin/lib/pool-account.sh" ] && . "$HARNESS/bin/lib/pool-account.sh"
+# BH-11924: does this project have a Claude account that can serve? Absent: open.
+# shellcheck source=bin/lib/pool-intake.sh
+[ -r "$HARNESS/bin/lib/pool-intake.sh" ] && . "$HARNESS/bin/lib/pool-intake.sh"
 # Which url on a reaped record is that record's OWN pr (BH-848). Guarded the same
 # way: absent, the reap block keeps its first-url grep.
 # shellcheck source=bin/lib/result-pr-url.sh
@@ -4006,6 +4009,12 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
     REUSE_OK=0
     say "$MID: its account ${MACCT:-?} just ran out — destroying instead of reusing (the next spawn re-leases)"
   fi
+  # ...and never reuse a machine whose own Claude account cannot serve, or no
+  # longer belongs to this project (BH-11924).
+  if [ "$REUSE_OK" = 1 ] && command -v pi_own_ok >/dev/null 2>&1 && ! pi_own_ok "${MACCT:-default}" "${P:-}"; then
+    REUSE_OK=0
+    say "$MID: its account ${MACCT:-default} cannot serve — destroying instead of reusing"
+  fi
   # ...and never reuse a machine whose GitHub token answered 401 (BH-5025.2).
   if [ "$REUSE_OK" = 1 ] && [ "${TOKFAIL:-0}" = 1 ]; then
     REUSE_OK=0
@@ -4088,6 +4097,8 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
       NHF=$(jq -r '.hotfix // false' "$NJ" 2>/dev/null); case "$NHF" in true) NHF=true ;; *) NHF=false ;; esac
       NFS=$(jq -r '.fresh_spawn // false' "$NJ" 2>/dev/null); case "$NFS" in true) ;; *) NFS=false ;; esac
       [ -n "$NKEY" ] || continue
+      # BH-11924: a held ticket stays queued; other rows go on.
+      command -v pi_row_held >/dev/null 2>&1 && pi_row_held "$NKEY" && continue
       # never the key we just reaped (the runner detects new work partly by
       # key change), never a key already running elsewhere in the pool
       [ "$NKEY" = "$KEY" ] && continue
@@ -5103,9 +5114,12 @@ for MF in "$POOL"/*.json; do
   # The max account this machine is spending, by NAME (2026-09-14). Absent = it
   # shipped the project-6 token, and every account path below then no-ops.
   MACCT=$(jq -r '.auth_account // ""' "$MF" 2>/dev/null)
+  MACCT_RAW="$MACCT"   # BH-11924: apikey:<project> and own:<label> too
   case "$MACCT" in null|*[!a-z0-9._-]*) MACCT="" ;; esac
   # 1 once the reap below has cooled MACCT and read the cooldown back (BH-1853).
   ACOOLED=""
+  # 1 once the reap below has marked an exhausted `default` empty (BH-11924).
+  DMARKED=""
   # 1 once the reap below has read a token-401 deferral (BH-5025.2). Reset per
   # machine: next_job_or_destroy reads it, and it must never reach the next one.
   TOKFAIL=0
@@ -5356,6 +5370,20 @@ for MF in "$POOL"/*.json; do
               command -v account_cooling >/dev/null 2>&1 && account_cooling claude "$MACCT" && ACOOLED=1
               command -v pool_account_unpin >/dev/null 2>&1 && pool_account_unpin "$P" "$KEY" "$MACCT"
               say "account $MACCT ran out on $MID during $KEY — cooled down on the hub${XRESET:+ until $(date -u -d "@$XRESET" '+%Y-%m-%d %H:%MZ' 2>/dev/null || echo "$XRESET")} and unpinned; the next launches skip it" ;;
+          esac ;;
+      esac
+    fi
+    # BH-11924: `default` and a pinned label have no cooldown file, so an empty
+    # one was tried again on the next launch. The intake keeps its own mark.
+    if command -v pi_mark_empty >/dev/null 2>&1; then
+      case "$RLINE" in
+        *RUNNER_EXHAUSTED*|*seen=*account-exhausted*)
+          XRUN=$(printf '%s\n' "$RLINE" | sed -n 's/.* exhausted=\([a-z0-9,._-]*\).*/\1/p' | head -1)
+          XRESET=$(printf '%s\n' "$RLINE" | sed -n 's/.* resets_at=\([0-9][0-9]*\).*/\1/p' | head -1)
+          case ",${XRUN:-claude}," in
+            *,claude,*) pi_mark_empty "${MACCT_RAW:-default}" "$XRESET" "$P" || say "$KEY: the empty mark of ${MACCT_RAW:-default} was not written"
+              # Verified, as ACOOLED is: the hold decision below trusts this.
+              [ -z "$MACCT_RAW" ] && ! pi_own_ok default "$P" && DMARKED=1 ;;
           esac ;;
       esac
     fi
@@ -5898,8 +5926,9 @@ for MF in "$POOL"/*.json; do
         # lease, holding the whole project would only park healthy machines.
         # This machine is destroyed below (its token is the exhausted account)
         # and the next spawn re-leases. Anything else holds, exactly as before.
-        if [ "${ACOOLED:-}" = 1 ] && command -v pool_account_others_ok >/dev/null 2>&1 && pool_account_others_ok "$MACCT"; then
-          HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: account $MACCT ran out ($LWHY). It is cooled on the hub and another account can serve, so there is no project hold: the ticket is requeued with its deferral count unchanged ($DNEXT), $MID is destroyed rather than reused, and the next spawn takes a fresh lease. Evidence: $LOCAL"
+        # BH-11924: the same for `default`: its empty mark keeps the next spawn off it.
+        if { [ "${ACOOLED:-}" = 1 ] || [ "${DMARKED:-}" = 1 ]; } && command -v pool_account_others_ok >/dev/null 2>&1 && pool_account_others_ok "$MACCT"; then
+          HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: account ${MACCT:-default} ran out ($LWHY). It is cooled on the hub and another account can serve, so there is no project hold: the ticket is requeued with its deferral count unchanged ($DNEXT), $MID is destroyed rather than reused, and the next spawn takes a fresh lease. Evidence: $LOCAL"
         elif pool_spawn_hold_set "$KEY: $LWHY"; then
           HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: the RUNNER LANE failed, not the ticket ($LWHY). The ticket is requeued with its deferral count unchanged ($DNEXT), and this project's pool spawns and reuses NOTHING for ${POOL_LANE_FAIL_HOLD_S}s (state/pool/$P/_spawn-hold — remove it to lift the hold early; with pool_state_rows on, run bin/pool-state.sh lift-hold $P, which lifts the file and the row). Evidence: $LOCAL"
         fi
@@ -6751,10 +6780,21 @@ else
   # is how "the pool is keeping up" stops being a guess (the operator, 2026-09-14).
   say "pool $P: queued=$QUEUED running=$LIVE spawning=$BUDGET cap=$CAPTXT$HOT_TXT"
 fi
+# BH-11924: while no Claude account of this project can serve, its tickets wait on
+# purpose (the spawn loop skips them), so neither page below may count them.
+PI_CLOSED=0
+if command -v pi_verdict >/dev/null 2>&1; then
+  if ! pi_verdict "$P"; then
+    PI_CLOSED=1
+    say "intake closed for $P: no Claude account can serve ($PI_WHY); $(pi_waiting "$P") ticket(s) stay queued"
+  elif [ "$PI_UNKNOWN" = 1 ]; then
+    say "intake open for $P: no account has a fresh meter with room, and an unknown does not hold work"
+  fi
+fi
 # BH-7107: queued work, no slot and nothing building for POOL_STALL_ALERT_S pages once an hour, with its cause.
-command -v pool_stall_tick >/dev/null 2>&1 && pool_stall_tick
+command -v pool_stall_tick >/dev/null 2>&1 && { if [ "$PI_CLOSED" = 1 ]; then QUEUED=0 pool_stall_tick; else pool_stall_tick; fi; }
 # BH-7382: queued > POOL_UNDERUSE_QUEUE_MIN and building < POOL_UNDERUSE_PCT of capacity for POOL_UNDERUSE_ALERT_S pages once an hour.
-command -v pool_underuse_tick >/dev/null 2>&1 && pool_underuse_tick
+command -v pool_underuse_tick >/dev/null 2>&1 && { if [ "$PI_CLOSED" = 1 ]; then QUEUED=0 pool_underuse_tick; else pool_underuse_tick; fi; }
 # BH-6536: a ticket held in the review column by a human step says why it is not queued.
 command -v nh_sd_stage_lines >/dev/null 2>&1 && while IFS=$'\t' read -r SK _ SST _ SRE; do
   [ -e "$QDIR/$SK.json" ] || say "pool $P: $SK not queued :: $SST: $SRE"
@@ -7397,8 +7437,9 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # THIS machine, replaces the token line, and drops an fp->label overlay beside
   # the bundle so the machine's own cost rows carry the account name.
   #
-  # It cannot refuse a launch: unarmed, saturated or broken, it answers `default`
-  # and the bundle ships exactly the bytes it ships today.
+  # The lease cannot refuse a launch: unarmed, saturated or broken, it answers
+  # `default` and the bundle ships exactly the bytes it ships today. The one
+  # refusal is below: a `default` that is known not to serve (BH-11924).
   # BEFORE THE LAUNCH (BH-7215): there is no machine id yet, so the lease is
   # taken under a pre-launch id and pool_account_rebind moves it to the machine
   # id right after `fly machine run`. Every reap path then frees it by machine
@@ -7436,6 +7477,13 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
           && mv "$TMP/global.env.or" "$TMP/global.env" && chmod 600 "$TMP/global.env" 2>/dev/null
         say "$KEY: another claude account can serve, so OpenRouter is off on this machine (OPENROUTER_FALLBACK=off)"
       fi
+    elif command -v pi_default_refused >/dev/null 2>&1 && pi_default_refused "$KEY" "$P" "$PAREASON"; then
+      # BH-11924: no lease, and `default` is known to be refused or empty. No
+      # lease was taken, no machine exists: hand the row back with its counts.
+      say "$KEY: no account lease (${PAREASON:-no answer}) and the default token cannot serve ($PI_FAULT) — no machine spawned, job stays queued"
+      rm -rf "$TMP"
+      pool_spawn_cap_unrecord "$KEY" "$SPAWNCAPTS"
+      pool_unclaim "$KEY" "no Claude account can take $KEY now"; return 1
     else
       # >>> default-token line (BH-10141)
       # Name the token that ships, not an account: the first 8 hex of the sha256
@@ -7801,6 +7849,7 @@ if ! command -v pll_take >/dev/null 2>&1; then
   pll_used() { echo 0; }; pll_held_line() { :; }
 fi
 PLL_LIMIT=$(pll_limit); PLL_HELD=0
+PI_SLOT_WAIT=0   # BH-11924: rows that wait for a lease because `default` cannot serve
 # BH-8780: a tick that starts with the sync streak at its max launches one probe.
 PSS_TICK_TRIPPED=0; command -v pss_tick_gate >/dev/null 2>&1 && pss_tick_gate
 TICK_KEYS=" "
@@ -7852,7 +7901,12 @@ pool_walk_spawn() {
   local JF_HOT="$1" JF="$2" KEY="$3" TICKET="$4" ATT="$5" SDTH="$6" SSB="$7" SDEF
   # BH-8915: a launch slot first. A row whose decision started before another
   # project took the last slot is held here: nothing is claimed, it stays queued.
+  # BH-11924: ...and before it a lease slot, when `default` cannot serve.
+  if command -v pi_slot_held >/dev/null 2>&1; then
+    pi_slot_held "$KEY" && { PI_SLOT_WAIT=$((PI_SLOT_WAIT + 1)); return 0; }
+  fi
   pll_take || { PLL_HELD=$((PLL_HELD + 1)); return 0; }
+  command -v pi_slot_take >/dev/null 2>&1 && pi_slot_take
   # A release in the gate rewrote the file (BH-5967): the machine carries the
   # reset count, not the one read above.
   SDEF=$(jq -r '.deferrals // 0' "$JF" 2>/dev/null); case "$SDEF" in ''|*[!0-9]*) SDEF=0 ;; esac
@@ -7918,6 +7972,9 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
     QUAR+=("$(basename "$JF") (key='$KEY' ticket='$TICKET')")
     continue
   fi
+  # BH-11924: no Claude account of this project can serve. The ticket keeps its
+  # row, its place and its counts; nothing is claimed.
+  command -v pi_row_held >/dev/null 2>&1 && pi_row_held "$KEY" && continue
   # skip jobs already running in the pool
   grep -ls "\"key\": *\"$KEY\"" "$POOL"/*.json >/dev/null 2>&1 && continue
   # >>> machines rows (BH-1035)
@@ -7940,6 +7997,9 @@ for JF in $(hotfix_first $(ls -tr "$QDIR"/*.json 2>/dev/null)); do
   if command -v dm_job_admit >/dev/null 2>&1 && ! dm_job_admit "$JF"; then
     DM_HELD="${DM_HELD:+$DM_HELD }$KEY"; continue
   fi
+  # BH-11924: the good accounts are at their lease cap and `default` cannot serve.
+  # The row waits before any claim or GitHub read; `continue`, so an RB- row runs.
+  command -v pi_slot_held >/dev/null 2>&1 && pi_slot_held "$KEY" && { PI_SLOT_WAIT=$((PI_SLOT_WAIT + 1)); continue; }
   # BH-8915: the launch limit, after the local filters and before any decision,
   # so a row that cannot launch this tick costs no GitHub read. With verdicts
   # out, wait for them first: a pending row may take the last slot. `continue`,
@@ -8010,6 +8070,7 @@ else
 fi
 # BH-8915: one line, only when the launch limit held a row. NOT "pool $P: ...".
 pll_held_line
+[ "$PI_SLOT_WAIT" -gt 0 ] && say "intake: $PI_SLOT_WAIT ticket(s) of $P wait for a free account lease: every account that can serve is at its lease cap and the default token cannot serve"
 if [ -n "$_POOL_RB_WAIT" ]; then
   say "rebase rows: $(wc -w <<<"$_POOL_RB_WAIT" | tr -d ' ') past pool_rb_max_per_tick=$_POOL_RB_MAX wait for the next tick ($_POOL_RB_WAIT)"
 fi

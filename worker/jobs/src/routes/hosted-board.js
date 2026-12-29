@@ -31,7 +31,7 @@ import {
 } from "../lib/hosted-board.js";
 import { routes as memberRoutes } from "./hosted-board-members.js";
 import { fanOutStmt } from "../lib/hosted-board-webhooks.js";
-import { agentsOf, withAgents, mentionsAgent, mentionWakeStmt } from "../lib/hosted-board-agents.js";
+import { agentsOf, ticketAgents, withAgents, mentionsAgent, mentionWakeStmt } from "../lib/hosted-board-agents.js";
 
 const P = "^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})";
 const SEG = "([^/]+)";
@@ -253,7 +253,7 @@ export const routes = [
       const [comments, rel, agents] = await Promise.all([
         env.DB.prepare(COMMENTS_SQL).bind(project, row.id).all(),
         relations(env, project, [row]),
-        agentsOf(env, project, t),
+        ticketAgents(env, project, row, t),
       ]);
       const all = comments.results || [];
       // BH-11901: a member gets no internal comment, and the count agrees.

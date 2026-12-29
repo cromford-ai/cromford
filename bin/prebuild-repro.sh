@@ -8,6 +8,8 @@
 # exit 0  proceed with the build (every skip, every cannot-drive, every error)
 # exit 10 stopped: the stop stage commented on the ticket
 # exit 11 a stop was wanted but the board comment failed
+# exit 12 a nightly ticket whose suite is green on current main (BH-11924):
+#         closed, or the close was refused ($BUILD/nightly-recheck.txt says which)
 #
 # FAILS OPEN. No `set -e` and no ERR trap: kind-gate's rc 3 is expected, and
 # every stage rc is branched on explicitly. Nothing here maps to a stop except
@@ -34,6 +36,13 @@ rec() { pr_record "$BUILD" "$PROJECT" "$KEY" "$@"; }
 knob() {
   if command -v lane_knob >/dev/null 2>&1; then lane_knob prebuild-repro "$1" "$PROJECT"; else printf '%s' "$2"; fi
 }
+
+# 0. A nightly ticket is rechecked on current main first (BH-11924). Its own
+# switch is NIGHTLY_RECHECK; REPRO_GATE=0 does not turn it off.
+if . "$HARNESS/bin/lib/nightly-recheck.sh" 2>/dev/null; then
+  nr_recheck "$PROJECT" "$TICKET" "$KEY" "$BUILD"
+  case "$?" in 10|11) rec skip nightly-green "$(sed -n 's/^suite=//p' "$BUILD/nightly-recheck.txt")"; exit 12 ;; esac
+fi
 
 # 1. The switch.
 [ "$(knob REPRO_GATE 1)" = 0 ] && { rec skip knob-off -; exit 0; }

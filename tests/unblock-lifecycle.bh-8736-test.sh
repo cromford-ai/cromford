@@ -26,7 +26,8 @@
 # arm launches before the transition -> A1 and A3 red; ignore lane-alert's rc
 # in ask -> A7 red; drop UB_ACT_CARD from ubt_record -> T3 and P1 red; drop the
 # 4b block in unblock-reply.sh -> P1 red; the stuck-work gate always on -> W1
-# red; requeue without the phase write -> A8 red.
+# red; requeue without the phase write -> A8 red; emit the open ejected PR again
+# (BH-11923) -> C1, R0, R1 and T1 red.
 #
 # Run: HARNESS_TEST_SANDBOX=1 bash tests/unblock-lifecycle.bh-8736-test.sh
 set -uo pipefail
@@ -132,7 +133,7 @@ seed() {
     "BH-9106": [{id: 11, to_phase: "abandoned"}, {id: 12, to_phase: "planned", actor: "lifecycle"}, {id: 13, to_phase: "abandoned"}]}' > "$F/history.json"
   jq -nc --arg a "$(H40 9101aaaa)" --arg b "$(H40 9102bbbb)" --arg c "$(H40 9103cccc)" '{
     "9101": {number: 9101, state: "open", merged: false, head: {sha: $a}, labels: [{name: "merge-queue"}, {name: "ai-build"}]},
-    "9102": {number: 9102, state: "closed", merged: false, head: {sha: $b}, labels: []},
+    "9102": {number: 9102, state: "closed", merged: false, head: {sha: $b}, labels: [{name: "merge-queue"}, {name: "ai-build"}]},
     "9103": {number: 9103, state: "closed", merged: true, head: {sha: $c}, labels: []}}' > "$F/pulls.json"
 }
 # collect <fx dir> [env...] — the shipped collector, in a subshell. stdout =
@@ -156,11 +157,16 @@ export PATH="$FB:$OLDPATH"
 F="$T/c1"; seed "$F"; export FXT="$F"
 collect "$F"
 check "C1 rc 0" "$(cat "$F/rc")" 0
-check "C1 9 records (building filtered) + 1 meta" "$(jq -s 'map(select(.kind != "collector-meta")) | length' "$F/out.jsonl") $(tail -n1 "$F/out.jsonl" | jq -r .kind)" "9 collector-meta"
+# TEST-CHANGE (BH-11923): the merge conductor is the one owner of an ejected
+# ticket whose PR is open, so BH-9101 gives no record. The record fields BH-9101
+# pinned are pinned on BH-9102 (closed PR).
+check "C1 8 records (building and the open ejected PR filtered) + 1 meta" "$(jq -s 'map(select(.kind != "collector-meta")) | length' "$F/out.jsonl") $(tail -n1 "$F/out.jsonl" | jq -r .kind)" "8 collector-meta"
 check "C1 kinds by phase" "$(jq -rs 'map(select(.kind != "collector-meta")) | map(.kind) | unique | join(",")' "$F/out.jsonl")" "ticket-abandoned,ticket-ejected,ticket-plan-blocked"
 check "C1 building BH-9110 gives no record" "$(rec_of "$F" BH-9110)" ""
-check "C1 BH-9101 fields" "$(field "$F" BH-9101 '[.family, .subject_kind, .subject, .episode, .stall_at, .pr, .head[0:8], .pr_state, .merged, .labels, .unknown]')" \
-  '["lifecycle","build","cromford:BH-9101","2026-10-28T08:01:00Z","2026-10-28T08:01:00Z",9101,"9101aaaa","open",false,["merge-queue","ai-build"],[]]'
+check "C1 ejected with an open PR (BH-9101): no record, counted in the log line" \
+  "$(rec_of "$F" BH-9101)|$(grep -c 'cromford rows=9 records=8 truncated=0 conductor_owned=1 history=6 pulls=3$' "$HARNESS/logs/unblock.log")" "|1"
+check "C1 BH-9102 fields" "$(field "$F" BH-9102 '[.family, .subject_kind, .subject, .episode, .stall_at, .pr, .head[0:8], .pr_state, .merged, .labels, .unknown]')" \
+  '["lifecycle","build","cromford:BH-9102","2026-10-28T08:02:00Z","2026-10-28T08:02:00Z",9102,"9102bbbb","closed",false,["merge-queue","ai-build"],[]]'
 check "C1 BH-9107 carries the stored question" "$(field "$F" BH-9107 '[.question, .age_min, .threshold_min, .rebuild_max]')" '["Which fee field does the rep set?",1673,1440,1]'
 check "C1 BH-9106 abandons 2, BH-9105 abandons 1" "$(field "$F" BH-9106 .abandons) $(field "$F" BH-9105 .abandons)" "2 1"
 check "C1 meta rows_seen 9, truncated 0" "$(tail -n1 "$F/out.jsonl" | jq -c '[.rows_seen, .truncated, .unreadable]')" '[9,0,[]]'
@@ -173,7 +179,7 @@ check "C6 GitHub reads: pulls/9101 9102 9103 only" "$(sort "$F/ghrest.log" | tr 
   "GET repos/example-org/cromford/pulls/9101 GET repos/example-org/cromford/pulls/9102 GET repos/example-org/cromford/pulls/9103 "
 # the contract entry drops the meta line
 E=$( env FXT="$F" bash -c '. "$1/fakejobs.sh"; . "$1/lifecycle-stub.sh"; . "$2/bin/lib/unblock/collectors/lifecycle.sh"; ub_collect_lifecycle cromford example-org/cromford' _ "$T" "$SRC" | jq -rs 'map(.kind) | [length, (map(select(. == "collector-meta")) | length)] | @tsv' )
-check "C1 ub_collect_lifecycle: 9 records, 0 meta" "$E" $'9\t0'
+check "C1 ub_collect_lifecycle: 8 records, 0 meta" "$E" $'8\t0'
 cp "$F/out.jsonl" "$T/c1-records.jsonl"
 
 F="$T/c2"; seed "$F"; export FXT="$F"; echo 1 > "$F/stuck.rc"
@@ -197,7 +203,13 @@ check "C3 meta names the unread reads" "$(tail -n1 "$F/out.jsonl" | jq -c .unrea
 F="$T/c4"; seed "$F"; export FXT="$F"; touch "$F/pull.fail.9101"
 collect "$F"
 check "C4 PR unread: head, pr_state, merged null, unknown names pull" "$(field "$F" BH-9101 '[.pr, .head, .pr_state, .merged, .unknown]')" '[9101,null,null,null,["pull"]]'
+check "C4 PR unread: the record is still emitted, 0 conductor_owned" "$(rec_of "$F" BH-9101 | wc -l | tr -d ' ') $(tail -n1 "$HARNESS/logs/unblock.log" | grep -o 'conductor_owned=[0-9]*')" "1 conductor_owned=0"
 check "C4 the failed PR read logs its gh_rest status" "$(grep -c 'BH-9101 pull #9101 unread (rc 1, status 000' "$F/err")" 1
+# An open PR with an answer that is not whole is not the conductor's: the head
+# must be a full sha and merged must be the boolean false.
+jq -c '."9101".head.sha = "9101aaaa"' "$F/pulls.json" > "$F/p" && mv "$F/p" "$F/pulls.json"; rm -f "$F/pull.fail.9101"
+collect "$F"
+check "C4 open PR, the head is not a full sha: the record is emitted" "$(field "$F" BH-9101 '[.pr_state, .merged, .head]')" '["open",false,null]'
 # Task 1a (r2): gh_rest writes to a temp dir, never inside $( ); the dir is gone after each run.
 check "C4 no ucl.* temp dir left (c1, c4)" "$(find "$T/c1/tmp" "$T/c4/tmp" -maxdepth 1 -name 'ucl.*' | wc -l | tr -d ' ')" 0
 check "L1 gh-rest-no-subshell lint passes with collectors/lifecycle.sh on the tree" \
@@ -221,19 +233,20 @@ grep -v '"collector-meta"' "$T/c1-records.jsonl" > "$T/r.jsonl"
 HARNESS="$SRC" bash -c '. "$1/bin/lib/unblock/rules.sh"; ub_rules_eval "$2"' _ "$SRC" "$RULES" < "$T/r.jsonl" > "$T/r.dec" 2>"$T/r.err"
 rule() { jq -r --arg s "cromford:$1" 'select(.subject == $s) | .rule_id // "null"' "$T/r.dec"; }
 dk() { jq -r --arg s "cromford:$1" 'select(.subject == $s) | .decision_key' "$T/r.dec"; }
-check "R0 one decision per record" "$(grep -c . "$T/r.dec")" 9
+check "R0 one decision per record" "$(grep -c . "$T/r.dec")" 8
+# TEST-CHANGE (BH-11923): U14-REQUEUE is removed. An ejected ticket with an open
+# PR has one owner, the merge conductor: no record, no decision, no U12 card.
+check "R1 ejected, open PR (BH-9101) -> 0 decisions, so no requeue and no card" "$(jq -c 'select(.subject == "cromford:BH-9101")' "$T/r.dec" | grep -c .)" 0
+check "R1 no shipped rule has the id U14-REQUEUE" "$(cat "$RULES"/*.json | jq -r '.id? // empty' | grep -c '^U14-REQUEUE$')" 0
+check "R1 no shipped rule requeues a stuck ticket" "$(cat "$RULES"/*.json | jq -r 'select(.match?.kind == "ticket-ejected" and .action?.name == "requeue") | .id' | grep -c .)" 0
 # rules.sh hashes the key values (the word id is the rule id) and then the rule id.
-WANT=$(printf 'cromford\x1fBH-9101\x1f2026-10-28T08:01:00Z\x1fU14-REQUEUE\x1fU14-REQUEUE' | sha256sum | cut -d' ' -f1)
-check "R1 ejected, open PR labelled merge-queue -> U14-REQUEUE" "$(rule BH-9101)" U14-REQUEUE
-check "R1 key = sha of project, ticket, episode, rule" "$(dk BH-9101)" "$WANT"
-check "R1 action requeue {ticket_key}, pr and head on the decision" \
-  "$(jq -c --arg s cromford:BH-9101 'select(.subject == $s) | [.decision, .action, .pr, .head[0:8], .subject_kind, .class]' "$T/r.dec")" \
-  '["act",{"name":"requeue","args":{"ticket_key":"BH-9101"}},9101,"9101aaaa","build","queue-requeue"]'
+WANT=$(printf 'cromford\x1fBH-9105\x1f2026-10-28T08:05:00Z\x1fU14-REBUILD\x1fU14-REBUILD' | sha256sum | cut -d' ' -f1)
+check "R1 key = sha of project, ticket, episode, rule" "$(dk BH-9105)" "$WANT"
 # closed and merged PRs have a head, so U12 keys them (subject, head); no requeue.
-check "R2 ejected, PR closed -> U12 card, not U14-REQUEUE" "$(rule BH-9102)" U12
-check "R2 ejected, PR merged -> U12 card, not U14-REQUEUE" "$(rule BH-9103)" U12
-check "R2 only BH-9101 gets a requeue" "$(jq -r 'select(.action.name == "requeue") | .subject' "$T/r.dec" | tr '\n' ' ')" "cromford:BH-9101 "
-check "R2 ejected, no PR in history -> not U14-REQUEUE" "$(rule BH-9104)" null
+check "R2 ejected, PR closed -> U12 card" "$(rule BH-9102)" U12
+check "R2 ejected, PR merged -> U12 card" "$(rule BH-9103)" U12
+check "R2 no ticket gets a requeue" "$(jq -r 'select(.action.name == "requeue") | .subject' "$T/r.dec" | tr '\n' ' ')" ""
+check "R2 ejected, no PR in history -> no rule" "$(rule BH-9104)" null
 check "R3 abandoned once -> U14-REBUILD {key}" \
   "$(jq -c --arg s cromford:BH-9105 'select(.subject == $s) | [.rule_id, .action, .class]' "$T/r.dec")" '["U14-REBUILD",{"name":"rebuild","args":{"key":"BH-9105"}},"triage-launch"]'
 check "R4 abandoned twice -> escalate, no rule, no rebuild" \
@@ -250,9 +263,9 @@ F="$T/r-rb0"; seed "$F"; export FXT="$F"; collect "$F" UNBLOCK_LIFECYCLE_REBUILD
 grep -v '"collector-meta"' "$F/out.jsonl" | HARNESS="$SRC" bash -c '. "$1/bin/lib/unblock/rules.sh"; ub_rules_eval "$2"' _ "$SRC" "$RULES" > "$T/r0.dec"
 check "R4 rebuild_max 0 -> the first abandon escalates" "$(jq -r 'select(.subject == "cromford:BH-9105") | .rule_id // "null"' "$T/r0.dec")" null
 # a new episode is a new key
-jq -c 'if .ticket_key == "BH-9101" then .episode = "2026-10-28T11:00:00Z" else . end' "$T/r.jsonl" \
+jq -c 'if .ticket_key == "BH-9105" then .episode = "2026-10-28T11:00:00Z" else . end' "$T/r.jsonl" \
   | HARNESS="$SRC" bash -c '. "$1/bin/lib/unblock/rules.sh"; ub_rules_eval "$2"' _ "$SRC" "$RULES" > "$T/r2.dec"
-check "R1 a new phase_at gives a new decision key" "$( [ "$(jq -r 'select(.subject == "cromford:BH-9101") | .decision_key' "$T/r2.dec")" != "$WANT" ] && echo new)" new
+check "R1 a new phase_at gives a new decision key" "$( [ "$(jq -r 'select(.subject == "cromford:BH-9105") | .decision_key' "$T/r2.dec")" != "$WANT" ] && echo new)" new
 budget R
 
 # ═════ A: act.sh ═════════════════════════════════════════════════════════════
@@ -465,27 +478,29 @@ tickline() { grep ' tick cromford mode=' "$1/h/logs/unblock.log" 2>/dev/null | t
 
 C=$(mktick t1) || exit 1; mode "$C" act
 tick "$C" UNBLOCK_ACT=1
-check "T1 3 claims, each subject_kind build" "$(jq -rs 'map(.subject_kind) | join(",")' "$C/fx/claims.log")" "build,build,build"
-check "T1 the claims are U14-REQUEUE, U14-REBUILD, U14-ASK" "$(jq -rs 'map(.rule_id) | sort | join(",")' "$C/fx/claims.log")" "U14-ASK,U14-REBUILD,U14-REQUEUE"
-check "T1 act: 1 requeue, 1 launch, 1 alert, 2 transitions (in_queue, planned)" \
-  "$(cnt . "$C/fx/mc.log") $(cnt . "$C/fx/launch.log") $(cnt . "$C/fx/alerts.log") $(jq -rs 'map(.to_phase) | sort | join(",")' "$C/fx/transitions.log")" "1 1 1 in_queue,planned"
+# TEST-CHANGE (BH-11923): the ejected row (BH-9301, open PR) is the conductor's.
+check "T1 2 claims, each subject_kind build" "$(jq -rs 'map(.subject_kind) | join(",")' "$C/fx/claims.log")" "build,build"
+check "T1 the claims are U14-REBUILD, U14-ASK" "$(jq -rs 'map(.rule_id) | sort | join(",")' "$C/fx/claims.log")" "U14-ASK,U14-REBUILD"
+check "T1 BH-9301 (ejected, open PR) was read and left to the conductor" "$(grep -c 'pulls/9301' "$C/fx/ghrest.log") $(grep -c 'conductor_owned=1' "$C/h/logs/unblock.log")" "1 1"
+check "T1 act: 0 requeues, 1 launch, 1 alert (the ask card), 1 transition (planned)" \
+  "$(cnt . "$C/fx/mc.log") $(cnt . "$C/fx/launch.log") $(cnt . "$C/fx/alerts.log") $(jq -rs 'map(.to_phase) | sort | join(",")' "$C/fx/transitions.log")" "0 1 1 planned"
 check "T1 0 model calls" "$(cnt . "$C/fx/agentcall.log")" 0
-case "$(tickline "$C")" in *"collectors=1 unwired=0 failed=0 records=3 decisions=3 claimed=3 rows=3 deferred=0"*) ok "T1 tick line" ;;
+case "$(tickline "$C")" in *"collectors=1 unwired=0 failed=0 records=2 decisions=2 claimed=2 rows=2 deferred=0"*) ok "T1 tick line" ;;
   *) no "T1 tick line" "$(tickline "$C") $(head -c 800 "$C/tick.out")" ;; esac
 ASKREC=$(jq -c 'select(.outcome == "escalated")' "$C/fx/records.log")
 check "T3 the ask record: outcome escalated with the card" "$(jq -c '[.outcome, (.card.id | test("^u-")), .card.lifecycle, (.card.text | contains("Keep the old fee column?"))]' <<<"$ASKREC")" \
   '["escalated",true,{"project":"cromford","ticket_key":"BH-9303"},true]'
-check "T4 the requeue record carries no card" "$(jq -c 'select(.outcome_detail | startswith("requeued")) | [.outcome, .outcome_detail, has("card")]' "$C/fx/records.log")" '["done","requeued; phase in_queue",false]'
+check "T4 no record of a requeue" "$(jq -c 'select(.outcome_detail | startswith("requeued"))' "$C/fx/records.log" | grep -c .)" 0
 check "T4 the rebuild record carries no card" "$(jq -c 'select(.outcome_detail == "launched") | has("card")' "$C/fx/records.log")" false
 # T2: the same stuck answer again
 cp "$C/fx/claims.log" "$C/claims1"; : > "$C/fx/order.log"
 tick "$C" UNBLOCK_ACT=1
-check "T2 second tick: 3 claims answer 409, 0 new actions" \
-  "$(( $(cnt . "$C/fx/claims.log") - 3 )) $(cnt . "$C/fx/mc.log") $(cnt . "$C/fx/launch.log") $(cnt . "$C/fx/alerts.log") $(cnt . "$C/fx/transitions.log") $(cnt . "$C/fx/records.log")" "3 1 1 1 2 3"
+check "T2 second tick: 2 claims answer 409, 0 new actions" \
+  "$(( $(cnt . "$C/fx/claims.log") - 2 )) $(cnt . "$C/fx/mc.log") $(cnt . "$C/fx/launch.log") $(cnt . "$C/fx/alerts.log") $(cnt . "$C/fx/transitions.log") $(cnt . "$C/fx/records.log")" "2 0 1 1 1 2"
 case "$(tickline "$C")" in *"claimed=0 rows=0"*) ok "T2 tick line claimed=0" ;; *) no "T2 tick line claimed=0" "$(tickline "$C")" ;; esac
 jq -c '.rows[2].phase_at = "2026-10-28T10:30:00Z"' "$C/fx/stuck.json" > "$C/fx/s.tmp" && mv "$C/fx/s.tmp" "$C/fx/stuck.json"
 tick "$C" UNBLOCK_ACT=1
-check "T2 a new phase_at for BH-9303: one new claim and one new card" "$(cnt . "$C/fx/alerts.log") $(cnt . "$C/fx/records.log")" "2 4"
+check "T2 a new phase_at for BH-9303: one new claim and one new card" "$(cnt . "$C/fx/alerts.log") $(cnt . "$C/fx/records.log")" "2 3"
 budget T
 
 C=$(mktick t-c2) || exit 1; mode "$C" act
@@ -500,8 +515,8 @@ check "C2 lib absent: 0 claims" "$(cnt . "$C/fx/claims.log")" 0
 
 C=$(mktick t-shadow) || exit 1; mode "$C" shadow
 tick "$C"
-check "A5 the shadow tick: 3 would rows, 0 alerts, 0 transitions, 0 launches" \
-  "$(jq -rs 'map(.outcome) | join(",")' "$C/fx/records.log") $(cnt . "$C/fx/alerts.log") $(cnt . "$C/fx/transitions.log") $(cnt . "$C/fx/launch.log")" "would,would,would 0 0 0"
+check "A5 the shadow tick: 2 would rows (BH-11923: the open ejected PR gives none), 0 alerts, 0 transitions, 0 launches" \
+  "$(jq -rs 'map(.outcome) | join(",")' "$C/fx/records.log") $(cnt . "$C/fx/alerts.log") $(cnt . "$C/fx/transitions.log") $(cnt . "$C/fx/launch.log")" "would,would 0 0 0"
 budget "T shadow"
 
 # ═════ P: bin/unblock-reply.sh ═══════════════════════════════════════════════

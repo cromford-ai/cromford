@@ -247,10 +247,21 @@ else
   # is how "the pool is keeping up" stops being a guess (the operator, 2026-09-14).
   say "pool $P: queued=$QUEUED running=$LIVE spawning=$BUDGET cap=$CAPTXT$HOT_TXT"
 fi
+# BH-11924: while no Claude account of this project can serve, its tickets wait on
+# purpose (the spawn loop skips them), so neither page below may count them.
+PI_CLOSED=0
+if command -v pi_verdict >/dev/null 2>&1; then
+  if ! pi_verdict "$P"; then
+    PI_CLOSED=1
+    say "intake closed for $P: no Claude account can serve ($PI_WHY); $(pi_waiting "$P") ticket(s) stay queued"
+  elif [ "$PI_UNKNOWN" = 1 ]; then
+    say "intake open for $P: no account has a fresh meter with room, and an unknown does not hold work"
+  fi
+fi
 # BH-7107: queued work, no slot and nothing building for POOL_STALL_ALERT_S pages once an hour, with its cause.
-command -v pool_stall_tick >/dev/null 2>&1 && pool_stall_tick
+command -v pool_stall_tick >/dev/null 2>&1 && { if [ "$PI_CLOSED" = 1 ]; then QUEUED=0 pool_stall_tick; else pool_stall_tick; fi; }
 # BH-7382: queued > POOL_UNDERUSE_QUEUE_MIN and building < POOL_UNDERUSE_PCT of capacity for POOL_UNDERUSE_ALERT_S pages once an hour.
-command -v pool_underuse_tick >/dev/null 2>&1 && pool_underuse_tick
+command -v pool_underuse_tick >/dev/null 2>&1 && { if [ "$PI_CLOSED" = 1 ]; then QUEUED=0 pool_underuse_tick; else pool_underuse_tick; fi; }
 # BH-6536: a ticket held in the review column by a human step says why it is not queued.
 command -v nh_sd_stage_lines >/dev/null 2>&1 && while IFS=$'\t' read -r SK _ SST _ SRE; do
   [ -e "$QDIR/$SK.json" ] || say "pool $P: $SK not queued :: $SST: $SRE"

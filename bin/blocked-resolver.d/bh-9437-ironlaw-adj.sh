@@ -175,7 +175,7 @@ brlad_ila_hold() {
         adj="$ST/$p/$rkey.adjudication-run.txt"
         mkdir -p "$NOTES/$p" 2>/dev/null
         printf 'ADJUDICATED REJECT by bin/blocked-resolver.sh on %s: the iron-law gate was right about %s at %s. The flagged change is REJECTED; do not make it again. RULING: %s\n' \
-          "$(STAMP)" "${url:--}" "${cur:0:12}" "$(grep -vE '^[[:space:]]*(ACCEPT|REJECT)[[:space:]]*$' "$adj" 2>/dev/null | tail -20 | tr '\n' ' ' | head -c 900)" > "$NOTES/$p/$tkey.md"
+          "$(STAMP)" "${url:--}" "${cur:0:12}" "$({ br_adj_reason "$adj" 2>/dev/null || grep -vE '^[[:space:]]*(ACCEPT|REJECT)[[:space:]]*$' "$adj" 2>/dev/null | tail -20; } | tr '\n' ' ' | head -c 900)" > "$NOTES/$p/$tkey.md"
         brlad_ila_note_rules "$p" "$rkey" "$url" "$NOTES/$p/$tkey.md"
         command -v bn_put >/dev/null 2>&1 && ! bn_put "$p" "$tkey" "$NOTES/$p/$tkey.md" \
           && say "$p/$rkey [iron-law]: the REJECT note is NOT in the DB — only hub/pool builds will see it"

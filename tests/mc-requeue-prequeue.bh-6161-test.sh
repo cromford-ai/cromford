@@ -172,8 +172,8 @@ run_tick() { ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$T/h" HARNESS_SECRET=
 state_of()  { awk -F'\t' -v k="$1" '$1==k {print $2}' "$MCD/pr-state.tsv"; }
 reason_of() { awk -F'\t' -v k="$1" '$1==k {print $7}' "$MCD/pr-state.tsv"; }
 requeues()  { grep -cE "^requeued $K31 " "$A"; }
-# A requeue write: our merge-queue label back on, or a `@mergifyio requeue` comment.
-posts()     { cat "$T/label-adds.txt" "$T/comments.txt" 2>/dev/null | grep -cE 'labels\[\]=merge-queue|@mergifyio requeue'; }
+# A requeue write: our merge-queue label back on, or a `@mergifyio queue` comment.
+posts()     { cat "$T/label-adds.txt" "$T/comments.txt" 2>/dev/null | grep -cE 'labels\[\]=merge-queue|@mergifyio queue'; }
 gate_calls() { [ -r "$T/resolve-calls" ] && wc -l < "$T/resolve-calls" || echo 0; }
 gate_lines() { grep -c "REQUEUE_PREQUEUE $K31 " "$CLOG"; }
 # hook <word> — the pq_resolve hook answers <word> (red names tests/a.sh) and

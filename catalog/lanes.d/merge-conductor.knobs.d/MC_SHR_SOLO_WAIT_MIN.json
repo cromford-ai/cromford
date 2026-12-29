@@ -1,0 +1,11 @@
+{
+  "env": "MC_SHR_SOLO_WAIT_MIN",
+  "type": "int",
+  "default": 60,
+  "min": 1,
+  "max": 1440,
+  "unit": "minutes",
+  "zero_means": null,
+  "read_in": "bin/merge-conductor.d/bh-11923-same-head.sh",
+  "note": "BH-11923: how long an ejected head with no clear culprit waits for a pending solo re-run of its batch before it is requeued alone once. Settings row: lane.merge-conductor.mc_shr_solo_wait_min."
+}

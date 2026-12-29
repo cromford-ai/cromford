@@ -22,6 +22,14 @@
 #     said when it cannot be read) and the suite's log tail. The create
 #     searches again first (a live trk_file_once), so a ticket that appeared
 #     since the dry search gets the comment, never a second issue.
+#   - no OPEN ticket, but the newest closed one with that title and marker was
+#     closed by a green night (BH-11924): it is opened again, as the App, with a
+#     `Red again` comment, and gets ai-build back if it lost it. The proof is a
+#     bot comment with `<!-- harness-nightly-green:<suite> -->`
+#     (bin/nightly-close.sh) at most one hour before its closed_at. A ticket
+#     that a person or a merged PR closed gets a new issue, as before. A closed
+#     ticket or thread that cannot be read is `skipped-unreadable`; a refused
+#     reopen files nothing and exits 1. NIGHTLY_AUTO_CLOSE=0 turns this off.
 #   - NT_SEARCH_PACE_S (default 2) seconds pass between two seam calls (nt_pace),
 #     so a mass-red night stays under GitHub's search limit.
 #   - at most NT_MAX_NEW (default 10) new issues a run. A suite past the cap is
@@ -46,7 +54,7 @@
 #
 # Every decision is one row in <verdict-dir>/ticket-requests.tsv (rewritten
 # each run): `suite<TAB>range<TAB>action<TAB>url`, action one of
-# new|comment|over-cap|skipped-unreadable|run-level, url `-` when none (the
+# new|comment|reopened|over-cap|skipped-unreadable|run-level, url `-` when none (the
 # run-level row's suite is `-`). A row is written AFTER GitHub answers; a
 # refused create or comment writes no row. stderr ends with
 # `nightly-ticket: filed <k> new, <c> comments, <o> over cap`.
@@ -211,6 +219,38 @@ wgh() {
   return 1
 }
 
+# nt_reopen <title> <marker> <comment-file> — the ticket a green night closed is
+# opened again (BH-11924, the header). rc 0: decided, NT_ACT is set. rc 1: there
+# is no such ticket, so the caller goes on to the create. It runs before the cap:
+# a reopen is not a new issue.
+NT_GREEN_WINDOW_S=3600   # a constant: the green marker must be at most this long before the close (one nightly-close run)
+nt_reopen() {
+  local title="$1" mk="$2" cf="$3" suite rows id at since gf="$WORK/nt-green" rf="$WORK/nt-closed"
+  case "$mk" in "<!-- harness-nightly-red:"*" -->") suite="${mk#<!-- harness-nightly-red:}"; suite="${suite% -->}" ;; *) return 1 ;; esac
+  [ "${NIGHTLY_AUTO_CLOSE:-1}" != 0 ] && [ "${TRK_ADAPTER:-github-issues}" = github-issues ] || return 1
+  nt_pace
+  rows=$(tracker_search "$title" 2>/dev/null) || { NT_ACT=unreadable; return 0; }
+  id=$(jq -r --arg t "$title" '[.[] | select(.state == "closed" and .title == $t) | .id | tonumber] | max // empty' <<<"$rows" 2>/dev/null)
+  [ -n "$id" ] || return 1
+  TRK_SLUG="$REPO" trk_gh_issue_raw "$id" > "$rf" 2>/dev/null || { NT_ACT=unreadable; return 0; }
+  jq -e --arg m "$mk" '.state == "closed" and ((.body // "") | contains($m))' "$rf" >/dev/null 2>&1 || return 1
+  at=$(date -u -d "$(jq -r '.closed_at // empty' "$rf")" +%s 2>/dev/null) && [ -n "$at" ] || return 1
+  since=$(date -u -d "@$((at - NT_GREEN_WINDOW_S))" +%Y-%m-%dT%H:%M:%SZ)
+  TRK_SLUG="$REPO" trk_gh_comments_since "$id" "$since" > "$gf" 2>/dev/null \
+    && jq -e 'type == "array"' "$gf" >/dev/null 2>&1 || { NT_ACT=unreadable; return 0; }
+  jq -e --arg m "<!-- harness-nightly-green:$suite -->" 'any(.[]; .user.type == "Bot" and ((.body // "") | contains($m)))' "$gf" >/dev/null 2>&1 || return 1
+  NT_NUM="$id"; NT_URL="$SERVER/$REPO/issues/$id"
+  if [ -z "${NT_APP_TOKEN:-}" ]; then wgh; NT_ACT=refused; return 0; fi
+  if ! GH_TOKEN="$NT_APP_TOKEN" TRK_SLUG="$REPO" trk_gh_transition "$id" open >/dev/null 2>&1; then NT_ACT=reopen-failed; return 0; fi
+  NT_ACT=reopened
+  sed '1s/^Still red on/Red again on/' "$cf" > "$WORK/nt-again.md"
+  TRK_SLUG="$REPO" trk_gh_comment "$id" "$WORK/nt-again.md" >/dev/null 2>&1 \
+    || { echo "nightly-ticket: reopened #$id but the comment was refused" >&2; RC=1; }
+  jq -e '[.labels[]? | if type == "object" then .name else . end] | index("ai-build") != null' "$rf" >/dev/null 2>&1 \
+    || GH_TOKEN="$NT_APP_TOKEN" TRK_SLUG="$REPO" trk_gh_label_add "$id" ai-build >/dev/null 2>&1 || NT_LM=ai-build
+  return 0
+}
+
 # nt_file <title> <marker> <body-file> <comment-file> <cap 0|1> — one ticket
 # through the filer seam (bin/lib/trk-file.sh, BH-11535). The ticket is the
 # open issue whose title EQUALS <title> and whose body holds <marker>.
@@ -223,8 +263,8 @@ wgh() {
 #   creates once, labelled ai-build (the label added once when GitHub dropped
 #   it). A ticket that appeared between A and B gets the comment instead.
 # Not in $( ): the tracker context trk_file_once sets stays in this shell for
-# tracker_comment. Sets NT_ACT (comment|comment-failed|new|overcap|refused|
-# unreadable|failed), NT_NUM, NT_URL, NT_LM (labels the seam could not add).
+# tracker_comment. Sets NT_ACT (comment|comment-failed|new|reopened|
+# reopen-failed|overcap|refused|unreadable|failed), NT_NUM, NT_URL, NT_LM (labels the seam could not add).
 nt_file() {
   local title="$1" mk="$2" bf="$3" cf="$4" cap="$5" tf="$WORK/nt-title" o="$WORK/nt-out" rc=0 act id
   NT_ACT=failed; NT_NUM=""; NT_URL=""; NT_LM=""
@@ -235,6 +275,7 @@ nt_file() {
   act=$(jq -r '.action // empty' "$o" 2>/dev/null)
   if [ "$rc" != 0 ] || { [ "$act" != existing ] && [ "$act" != would-create ]; }; then NT_ACT=unreadable; return 0; fi
   if [ "$act" = would-create ]; then
+    nt_reopen "$title" "$mk" "$cf" && return 0
     if [ "$cap" = 1 ] && [ "$NEWN" -ge "$MAX_NEW" ]; then NT_ACT=overcap; return 0; fi
     if [ -z "${NT_APP_TOKEN:-}" ]; then wgh; NT_ACT=refused; return 0; fi
     nt_pace
@@ -300,6 +341,14 @@ while read -r SUITE SRC SHARD _; do
       printf '%s (rc %s): comment on %s\n' "$SUITE" "$SRC" "$NT_URL" >> "$WORK/done" ;;
     comment-failed)
       echo "nightly-ticket: could not comment on #$NT_NUM for $SUITE" >&2; RC=1 ;;
+    reopened)
+      row "$SUITE" "$RANGE" reopened "$NT_URL"
+      COMN=$((COMN + 1))
+      echo "nightly-ticket: reopened #$NT_NUM"
+      printf '%s (rc %s): opened again %s\n' "$SUITE" "$SRC" "$NT_URL" >> "$WORK/done"
+      [ -z "$NT_LM" ] || { echo "nightly-ticket: reopened #$NT_NUM but could not label it ai-build" >&2; RC=1; } ;;
+    reopen-failed)
+      echo "nightly-ticket: could not reopen #$NT_NUM for $SUITE; no second ticket was filed" >&2; RC=1 ;;
     overcap)
       printf '%s (rc %s)\n' "$SUITE" "$SRC" >> "$WORK/overcap" ;;
     new)

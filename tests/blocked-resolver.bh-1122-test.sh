@@ -83,6 +83,8 @@ cat > "$H/bin/agent-call.sh" <<EOF
 #!/bin/bash
 printf 'call %s %s %s\n' "\$1" "\$2" "\$5" >> "$T/agent.txt"
 printf 'the reasoning, such as it was\n%s\n' "\${ADJ_VERDICT:-}" > "\$5"
+# BH-11923: \$ADJ_REFUSED = a call agent-call.sh refused before a model ran.
+[ -z "\${ADJ_REFUSED:-}" ] || { printf 'AGENT_CALL_REFUSED %s\n' "\$ADJ_REFUSED" > "\$5"; exit 74; }
 exit 0
 EOF
 chmod +x "$H/bin/agent-call.sh"
@@ -393,6 +395,38 @@ BRENV=()
   || bad "the verdict spends its counter (adjudications=$(STATEJSON tproj o-tproj-7 | jq -r .adjudications))"
 [ "$(NALERT 'STALLED')" = 0 ] && ok \
   || bad "and nothing pages a stall: $(cat "$T/alerts.txt")"
+
+# 2b. NOT ASKED IS NOT SILENCE (BH-11923). Two silent answers, then a refused
+#     call: no stall, no comment, no counter. The third silent answer stalls. And
+#     a JSON verdict rules through the whole lane.
+mkdir -p "$H/bin/blocked-resolver.d"
+cp "$DIR/bin/blocked-resolver.d/bh-11923-adj-verdict.sh" "$H/bin/blocked-resolver.d/"
+CLEAN; JOBS_OK
+ROWADD "o/tproj#7" "$NOW" "iron-law: hardcoded claude-opus-5 in src/agent.ts" \
+       "https://github.com/o/tproj/pull/7"
+BRENV=(ADJ_VERDICT=)
+RUN; RUN
+BRENV=("ADJ_REFUSED=call-guard-repeat-fixture")
+RUN
+BRENV=()
+[ "$(NAGENT)" = 3 ] && [ "$(STATEJSON tproj tproj-TK-7 | jq -r '.outcome // ""')" != STALLED ] && ok \
+  || bad "a refused call must not be the third silent answer (agent calls $(NAGENT), outcome '$(STATEJSON tproj tproj-TK-7 | jq -r .outcome)')"
+[ "$(STATEJSON tproj o-tproj-7 | jq -r '[.attempts[].action | select(startswith("adjudicate"))] | join(",")')" = "adjudicate-noverdict,adjudicate-noverdict,adjudicate-notasked" ] && ok \
+  || bad "the refused call is on the trail as not asked (attempts: $(STATEJSON tproj o-tproj-7 | jq -c '[.attempts[].action]'))"
+[ "$(STATEJSON tproj o-tproj-7 | jq -r '.adjudications // 0')" = 0 ] && ok || bad "a refused call spends no counter"
+BRENV=(ADJ_VERDICT=)
+RUN
+BRENV=()
+[ "$(STATEJSON tproj tproj-TK-7 | jq -r .outcome)" = STALLED ] && ok \
+  || bad "the third silent answer stalls: the refused call did not reset the count (outcome '$(STATEJSON tproj tproj-TK-7 | jq -r .outcome)')"
+CLEAN; JOBS_OK
+ROWADD "o/tproj#7" "$NOW" "iron-law: hardcoded claude-opus-5 in src/agent.ts" \
+       "https://github.com/o/tproj/pull/7"
+BRENV=('ADJ_VERDICT={"verdict":"REJECT","reason":"a hardcoded model"}')
+RUN
+BRENV=()
+[ "$(STATEJSON tproj o-tproj-7 | jq -r '"\(.adjudications) \([.attempts[] | select(.action == "adjudicate") | .detail[:6]] | join(","))"')" = "1 REJECT" ] && ok \
+  || bad "a JSON REJECT is a ruling through the whole lane: $(STATEJSON tproj o-tproj-7 | jq -c '{adjudications, a: [.attempts[].action]}')"
 
 # ============================================================================
 # 3. OLDEST HAND-OFF FIRST. pr-state.tsv is read in FILE order, so the row that

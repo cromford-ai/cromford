@@ -14,6 +14,8 @@
 #           against a stub curl (logs every URL) and a stub gh on a scratch
 #           tree; F1 is the no-dependency fast path; G6 drives
 #           bin/preplan-candidates.sh; K1 is the kill switch.
+#           G7c: a failed listing does not hide waitingOn, the verdict or the
+#           newest comment, and court_ask (bin/lib/dispatch-court.sh) refuses.
 #   M1-M2   mutants of the scratch core.sh the suite must catch (D1).
 # Every decompose-child body comes out of fc_child_footer | _fcb_html (D4).
 # No network, no model.
@@ -276,6 +278,20 @@ eq "G7 listing 500, strict" "$(gate t2 --buildable-strict)" "BLOCKED unreadable"
 eq "G7 listing 500, plain" "$(gate t2)" "OK"
 echo 200 > "$T/fixture/listing.code"; echo 'not json' > "$T/fixture/listing.json"
 eq "G7b listing not JSON, strict" "$(gate t2 --buildable-strict)" "BLOCKED unreadable"
+
+# G7c (BH-12021): a dependency read that failed does not hide a reason that the
+# ticket itself gives, and the dispatcher (court_ask) then refuses the job.
+court() { ( STATE_DIR="$T/state"; BIN="$T/bin"; say() { :; }; . "$DIR/bin/lib/dispatch-court.sh"; court_ask x-os t2 TK-2; echo "$?/$COURT_READS" ); }
+held() { # held <why> <strict answer> <court rc> <jq mutation>
+  reset; echo 500 > "$T/fixture/listing.code"; ticket "$T/fixture/ticket-t2.json" t2 TK-2 todo "$CHILD_BODY" "$4"
+  eq "G7c listing 500, $1: strict" "$(gate t2 --buildable-strict)" "$2"
+  eq "G7c listing 500, $1: court_ask, one gate run" "$(court)" "$3/1"
+}
+held "no other reason" "BLOCKED unreadable" 0 '.waitingOn = null'
+held "the client has the turn" "BLOCKED waitingOn=client" 1 '.waitingOn = "client"'
+held "not ready" "BLOCKED triageVerdict=needs_clarification" 1 '.triageVerdict = "needs_clarification"'
+held "the newest comment is internal" "BLOCKED newest-comment-system" 1 \
+  '.comments = [{body:"a note", isInternal:true, createdAt:"2026-10-02T00:00:00Z", author:{name:"Ops"}}]'
 
 for s in review in_progress done; do
   reset; ticket "$T/fixture/ticket-t2.json" t2 TK-2 "$s" "$CHILD_BODY"

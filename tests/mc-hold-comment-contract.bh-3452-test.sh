@@ -94,7 +94,10 @@ for k in $KINDS; do
     ticket-hold) case "$out" in *RESUME*ticket*) ok ;; *) bad "C5 ticket-hold line: $out" ;; esac ;;
     pr-hold)     case "$out" in *RESUME*PR*) ok ;; *) bad "C5 pr-hold line: $out" ;; esac ;;
     hold-label)  case "$out" in *label*) ok ;; *) bad "C5 hold-label line: $out" ;; esac ;;
-    iron-law)    case "$out" in *MERGE*) ok ;; *) bad "C5 iron-law line: $out" ;; esac ;;
+    # TEST-CHANGE (BH-11923): this required the word MERGE. No code reads a lead
+    # MERGE as an iron-law acceptance (#11867 waited on it), so the line must name
+    # the two ways out that are read, and must not name that one.
+    iron-law)    case "$out" in *MERGE*) bad "C5 iron-law line names a MERGE: $out" ;; *"new head"*ACCEPT*) ok ;; *) bad "C5 iron-law line: $out" ;; esac ;;
   esac
 done
 

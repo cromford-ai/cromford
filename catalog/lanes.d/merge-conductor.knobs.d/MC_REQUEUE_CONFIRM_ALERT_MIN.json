@@ -1,0 +1,11 @@
+{
+  "env": "MC_REQUEUE_CONFIRM_ALERT_MIN",
+  "type": "int",
+  "default": 60,
+  "min": 1,
+  "max": 10080,
+  "unit": "minutes",
+  "zero_means": null,
+  "read_in": "bin/merge-conductor.d/bh-11923-same-head.sh",
+  "note": "BH-11923: how long a requeue may stay unconfirmed by Mergify before one warn alert per PR head. After it, the command is posted again only every MC_MERGIFY_REASK_S. Settings row: lane.merge-conductor.mc_requeue_confirm_alert_min."
+}

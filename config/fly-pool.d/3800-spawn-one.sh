@@ -312,8 +312,9 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # THIS machine, replaces the token line, and drops an fp->label overlay beside
   # the bundle so the machine's own cost rows carry the account name.
   #
-  # It cannot refuse a launch: unarmed, saturated or broken, it answers `default`
-  # and the bundle ships exactly the bytes it ships today.
+  # The lease cannot refuse a launch: unarmed, saturated or broken, it answers
+  # `default` and the bundle ships exactly the bytes it ships today. The one
+  # refusal is below: a `default` that is known not to serve (BH-11924).
   # BEFORE THE LAUNCH (BH-7215): there is no machine id yet, so the lease is
   # taken under a pre-launch id and pool_account_rebind moves it to the machine
   # id right after `fly machine run`. Every reap path then frees it by machine
@@ -351,6 +352,13 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
           && mv "$TMP/global.env.or" "$TMP/global.env" && chmod 600 "$TMP/global.env" 2>/dev/null
         say "$KEY: another claude account can serve, so OpenRouter is off on this machine (OPENROUTER_FALLBACK=off)"
       fi
+    elif command -v pi_default_refused >/dev/null 2>&1 && pi_default_refused "$KEY" "$P" "$PAREASON"; then
+      # BH-11924: no lease, and `default` is known to be refused or empty. No
+      # lease was taken, no machine exists: hand the row back with its counts.
+      say "$KEY: no account lease (${PAREASON:-no answer}) and the default token cannot serve ($PI_FAULT) — no machine spawned, job stays queued"
+      rm -rf "$TMP"
+      pool_spawn_cap_unrecord "$KEY" "$SPAWNCAPTS"
+      pool_unclaim "$KEY" "no Claude account can take $KEY now"; return 1
     else
       # >>> default-token line (BH-10141)
       # Name the token that ships, not an account: the first 8 hex of the sha256

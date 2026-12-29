@@ -1,0 +1,13 @@
+# tests/mc/expected-map.d/BH-11923.tsv — BH-11923: the knob reader for
+# MC_IRONLAW_CATALOG_SKIP in bin/lib/mc/classify.sh; origin=lib because it is
+# a new module function.
+classify	mc_ilc_skip	lib
+# BH-11923: rule B, the same-head guard of both queue writers.
+queue	mc_shr_on	lib
+queue	mc_same_head_hold	lib
+queue	_mc_shr_affirm	lib
+# BH-11923: the "asked, not confirmed" mark.
+queue	mc_rqwait_on	lib
+queue	mc_rqwait_clear	lib
+# BH-11923: which failed queue attempt comes next.
+queue	mc_rq_failed_next	lib

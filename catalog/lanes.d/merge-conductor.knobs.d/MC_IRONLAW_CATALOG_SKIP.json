@@ -1,0 +1,11 @@
+{
+  "env": "MC_IRONLAW_CATALOG_SKIP",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": "flag",
+  "zero_means": "off",
+  "read_in": "bin/lib/mc/classify.sh",
+  "note": "BH-11923: rule C. 1 = the iron-law scan does not count a model string in catalog/model-prices.json or catalog/model-slugs.json. Native dialogs and the Vercel URL variable still count there, and no other file is skipped. 0 = off: a model string counts in these two files too. A stored scan answer for an unchanged head can last MC_READ_MEMO_TTL_SECS after a change. Settings row: lane.merge-conductor.mc_ironlaw_catalog_skip."
+}

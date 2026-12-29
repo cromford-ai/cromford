@@ -46,6 +46,7 @@
       mc_log "$KEY not re-queued: a standing CHANGES_REQUESTED (lead/human BLOCK)$([ "$CRRC" = 2 ] && printf ' could not be ruled out (reviews unreadable)') — the block gate owns this row"
     fi
   fi
+  MC_RQC_OK=0            # BH-11923: 1 = Mergify confirmed a requeue of this head in this tick
   MC_EJH_REQUEUE_DUE=0   # BH-11152: 1 = the arm below means to requeue this head (mc_ejh_apply leaves it)
   if [ "$STATE" = READY ] && [ "$QUEUE" = 1 ] && [ "$CRHOLD" = 0 ] && \
      { mc_ejection_live "$KEY" "$HEAD" \
@@ -56,7 +57,11 @@
     command -v ec_head_why >/dev/null 2>&1 && QS2=$(ec_head_why "$SLUG" "$NUM" "$HEAD") && [ -n "$QS2" ] && EJWHY="queue-ejected: $QS2 — push a fix; the next head is enqueued on its own merits"
     # A batch victim requeued solo on this head (BH-9253) is not parked while
     # the solo run is in the queue: its `reejected` line predates the requeue.
-    if command -v mc_bv_requeue_live >/dev/null 2>&1 && mc_bv_requeue_live "$KEY" "$HEAD"; then
+    # A requeue Mergify has not confirmed (BH-11923, the bh-11923-same-head
+    # fragment) comes first: it asks again, or reads that the head is out again.
+    if command -v mc_rqc_retry >/dev/null 2>&1 && mc_rqc_retry; then
+      :
+    elif command -v mc_bv_requeue_live >/dev/null 2>&1 && mc_bv_requeue_live "$KEY" "$HEAD"; then
       STATE=WAIT_CI; WHY="batch-victim: requeued solo on ${HEAD:0:8}, waiting for Mergify to acknowledge — never re-queued twice"
     elif [ "${EJN:-0}" -ge 2 ]; then
       STATE=BLOCKED_HUMAN; WHY="queue-ejected-twice"

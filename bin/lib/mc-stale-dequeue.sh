@@ -8,8 +8,10 @@
 # 02:03 and said so in its payload comment. A fix was pushed at 03:36 and
 # re-approved, and the PR still carried our merge-queue label, so the conductor
 # read the row as QUEUED (mc_mergify_inqueue: our label plus a row that was
-# QUEUED last tick). Mergify ignores a plain `@mergifyio queue` on a dequeued
-# PR, and nothing posted `@mergifyio requeue` until a person did at 03:45.
+# QUEUED last tick). Our label does not put a dequeued PR back, and nothing
+# posted a queue command until a person did at 03:45. Since BH-11923 that
+# command is `@mergifyio queue` (mc_requeue_mergify), and the row is QUEUED only
+# when Mergify confirms it; mc_rqc_retry asks again on a later tick.
 #
 # THE RULE. A PR carrying merge-queue (and neither of Mergify's own queued /
 # checking labels), whose newest Mergify payload says `dequeued`, is requeued
@@ -197,11 +199,11 @@ sdq_arm() {
           0|2) STATE=QUEUED; WHY="requeued on ${HEAD:0:8} after a stale Mergify dequeue"
                mc_count_inc "$P" staledequeue_requeue >/dev/null
                command -v mclc_put >/dev/null 2>&1 && mclc_put in_queue "$P" "$SLUG" "${BR:-}" "$NUM" "$HEAD" "requeued on ${HEAD:0:8} after a stale Mergify dequeue"
-               mc_log "STALE_DEQUEUE_REQUEUED $KEY $HEAD — Mergify dequeued it at $(date -u -d "@$pt" +%H:%MZ), a newer verdict binds this head, @mergifyio requeue posted and acknowledged" ;;
+               mc_log "STALE_DEQUEUE_REQUEUED $KEY $HEAD — Mergify dequeued it at $(date -u -d "@$pt" +%H:%MZ), a newer verdict binds this head, @mergifyio queue posted and acknowledged" ;;
           3)   STATE=WAIT_CI; WHY="requeued on ${HEAD:0:8}, awaiting Mergify's witness"
                mc_log "REQUEUE_UNWITNESSED $KEY $HEAD — ${rqerr:-Mergify acknowledged nothing}. The row waits; it is NOT merged directly" ;;
           *)   STATE=WAIT_CI; WHY="dequeued by Mergify; the requeue was refused"
-               mc_log "REQUEUE_FAILED $KEY $HEAD — ${rqerr:-the requeue was refused}; this head keeps its requeue mark and is not tried again" ;;
+               mc_log "REQUEUE_FAILED $KEY $HEAD — ${rqerr:-the requeue was refused}; this head keeps its requeue mark; $(mc_rq_failed_next "$KEY" "$HEAD")" ;;
         esac
       fi ;;
     resolver)

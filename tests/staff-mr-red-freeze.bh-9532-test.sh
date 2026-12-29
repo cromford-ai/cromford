@@ -629,8 +629,10 @@ eq "AT3-real-merge: its payload is lever codefix, kind fix-main-red, the hotfix 
   "codefix fix-main-red #9516 $RED9516 $GREEN12 9499"
 eq "AT3-real-merge: the freeze stays live" "$(live)" 1
 
-# codefix-not-loaded: the same inputs with the real codefix lever, which has no pool side for a red main = declined + not-configured, rc 0.
+# codefix-not-loaded: the same inputs with a codefix lever that has no pool side for a red main = declined + not-configured, rc 0.
+# TEST-CHANGE (BH-12004): the real lever has that pool side now, so this case takes it out of the scratch copy.
 world9516 codefix-nl compare-real-merge.json
+printf 'unset -f mrr_codefix_main_red\n' >> "$H/bin/staff/mr-red.d/30-codefix.sh"
 tick
 eq "codefix-not-loaded: 0 clear calls, 0 lane-run rows" "$(clears) $(jget "SELECT count(*) AS n FROM lane_runs" | jq -r '.[0].n')" "0 0"
 eq "codefix-not-loaded: declined real-merge, then not-configured no-codefix-lever" \

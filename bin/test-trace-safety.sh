@@ -756,6 +756,9 @@ if [ -n "$LOADS" ] && git -C "$ROOT" ls-files > "$WORK/tracked.txt" 2>/dev/null;
   TRACKED_LIST="$WORK/tracked.txt"
 fi
 
+# shellcheck source=bin/lib/suite-skip.sh
+. "$SELF_DIR/lib/suite-skip.sh" 2>/dev/null || suite_skipped() { return 1; }
+
 # ── run every test, read every trace ────────────────────────────────────────
 NTESTS=0; NEXIT=0; NHIT=0; NNOTRUN=0
 TIMEOUT_NAMES=""; NOTRUN_NAMES=""
@@ -806,6 +809,8 @@ for TEST_PATH in "${TESTS[@]}"; do
     RC=$?
     echo "--- ${TEST_PATH#"$ROOT"/} rc=$RC $((SECONDS - T0))s"
     [ "$RC" -eq 0 ] || print_redacted "$ERRF"
+    # BH-11924: an rc 0 that only skipped is not a pass (bin/nightly-close.sh).
+    if [ "$RC" -eq 0 ] && suite_skipped "$ERRF"; then echo "SUITE-SKIP $REL"; fi
   else
     ( cd "$ROOT" && exec 199>"$TRACE" \
       && ${DFL_PIPE[@]+"${DFL_PIPE[@]}"} env -u HARNESS -u H -u HARNESS_CHECKOUT -u SCRATCH -u T \

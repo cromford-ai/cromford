@@ -92,8 +92,10 @@ FLY_DISPATCH_WIP="${FLY_DISPATCH_WIP:-1}"
 # One owner per ticket (BH-1526): the claim below asks the ticket's HOLD first.
 # shellcheck source=bin/lib/ticket-ownership.sh
 [ -r "$BIN/lib/ticket-ownership.sh" ] && . "$BIN/lib/ticket-ownership.sh" 2>/dev/null
-# assign_refused (BH-8921): a missing lib leaves the picks as they were.
-[ -r "$BIN/lib/assign-gate.sh" ] && . "$BIN/lib/assign-gate.sh" 2>/dev/null
+# court_ask (BH-12021): with no lib the picks ask nothing, and the client-court
+# guard before the claim asks about the picked job only.
+# shellcheck source=bin/lib/dispatch-court.sh
+[ -r "$BIN/lib/dispatch-court.sh" ] && . "$BIN/lib/dispatch-court.sh" 2>/dev/null
 
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 log()   { echo "$(STAMP) [fly-dispatch${1:+/$1}] ${2:-$1}"; }
@@ -601,8 +603,16 @@ dispatch_project() {
   # `DM_MODE` stays set for the rows pick below.
   DM_MODE=normal; _njdm=""
   command -v dm_read >/dev/null 2>&1 && dm_read "$p"
-  for _nj in $( { [ "$hf_on" = 1 ] && grep -l '"hotfix": *true' "$qdir"/*.json 2>/dev/null | grep -v '\.failed\.json$' | sort
-                  ls -1 "$qdir"/*.json 2>/dev/null | grep -v '\.failed\.json$' | sort; } | awk '!seen[$0]++' ); do
+  # CLIENT COURT (BH-12021): a job that the gate refuses is skipped the same way.
+  # Nobody has to answer or assign it, so it must not stop the jobs behind it.
+  # Hotfix jobs first, then the others from the cursor of the last tick. When the
+  # rows are the queue, this pick is thrown away, so it asks nothing.
+  _njct=0; [ "${rows_only:-0}" != 1 ] && command -v court_ask >/dev/null 2>&1 && _njct=1
+  _njlast=""
+  _njhot=$([ "$hf_on" = 1 ] && grep -l '"hotfix": *true' "$qdir"/*.json 2>/dev/null | grep -v '\.failed\.json$' | sort)
+  for _nj in $( { printf '%s\n' "$_njhot"
+                  ls -1 "$qdir"/*.json 2>/dev/null | grep -v '\.failed\.json$' | sort \
+                    | if [ "$_njct" = 1 ]; then court_order "$p"; else cat; fi; } | awk '!seen[$0]++' ); do
     _njt=$(jq -r '.ticket_id // ""' "$_nj" 2>/dev/null) || _njt=""
     if [ -n "$_njt" ] && command -v to_build_hold >/dev/null 2>&1 \
        && _njh=$(to_build_hold "$p" "$_njt" "$(basename "$_nj" .json)"); then
@@ -612,13 +622,16 @@ dispatch_project() {
     if command -v dm_job_admit >/dev/null 2>&1 && ! dm_job_admit "$_nj"; then
       _njdm="$_njdm $(basename "$_nj" .json)"; continue
     fi
-    # Skipped like a HOLD (BH-8921): nobody has to assign it, so it must not stop the rows behind it.
-    if command -v assign_refused >/dev/null 2>&1 && assign_refused "$p" "$_njt" "$(basename "$_nj" .json)"; then
-      say "$p" "not assigned to a builder agent, skipping $(basename "$_nj" .json) — it stays queued"
-      continue
+    if [ "$_njct" = 1 ]; then
+      court_ask "$p" "$_njt" "$(basename "$_nj" .json)"
+      case $? in
+        2) break ;;
+        1) grep -qxF -- "$_nj" <<<"$_njhot" || _njlast=$(basename "$_nj" .json); continue ;;
+      esac
     fi
     next_job="$_nj"; break
   done
+  [ "$_njct" = 1 ] && court_end "$p" "$_njlast"
   [ -n "$_njdm" ] && say "$p" "DISPATCH-MODE hotfix-only, skipping:$_njdm — they stay queued"
   # <<< next job pick
 
@@ -645,6 +658,8 @@ dispatch_project() {
     next_job=""
     rm -rf "$rowdir"; mkdir -p "$rowdir"
     local _rk _rtid _ratt _rmeta _rhot _rtid_pick="" _ratt_pick="" _rmeta_pick="" _rdm="" _rcg=""
+    local _rhots="" _rrest="" _rline="" _rct=0 _rlast=""
+    command -v court_ask >/dev/null 2>&1 && _rct=1
     while IFS="$(printf '\t')" read -r _ _rk _rtid _ _ _ratt _ _ _ _rmeta; do
       [ -n "${_rk:-}" ] || continue
       # A key already live on a pool machine is not queued work (TK-70,
@@ -661,22 +676,27 @@ dispatch_project() {
         _rdm="$_rdm $_rk"; continue
       fi
       _rhot=$(printf '%s' "${_rmeta:-}" | jq -r '.hotfix // false' 2>/dev/null)
-      # Only a row this loop would pick is asked, so a tick reads up to the first
-      # assigned row and the hotfix rows (BH-8921).
-      if { [ -z "$row_key" ] || { [ "$hf_on" = 1 ] && [ "$_rhot" = true ]; }; } \
-         && command -v assign_refused >/dev/null 2>&1 && assign_refused "$p" "$_rtid" "$_rk"; then
-        say "$p" "not assigned to a builder agent, skipping $_rk — it stays queued"
-        continue
-      fi
-      if [ "$hf_on" = 1 ] && [ "$_rhot" = true ]; then
-        row_key="$_rk"; _rtid_pick="$_rtid"; _ratt_pick="$_ratt"; _rmeta_pick="$_rmeta"; break
-      fi
-      [ -n "$row_key" ] && continue
-      row_key="$_rk"; _rtid_pick="$_rtid"; _ratt_pick="$_ratt"; _rmeta_pick="$_rmeta"
+      _rline=$(printf '%s\t%s\t%s\t%s' "$_rk" "$_rtid" "$_ratt" "${_rmeta:-}")
+      if [ "$hf_on" = 1 ] && [ "$_rhot" = true ]; then _rhots="$_rhots$_rline"$'\n'; else _rrest="$_rrest$_rline"$'\n'; fi
     done <<ROWPICK
 $rlist
 ROWPICK
     [ -n "$_rdm" ] && say "$p" "DISPATCH-MODE hotfix-only, skipping rows:$_rdm — they stay queued"
+    # The row form of the file pick's client-court skip (BH-12021): the hotfix
+    # rows, then the others from the cursor. The first row that may go is it.
+    [ "$_rct" = 1 ] && _rrest=$(printf '%s' "$_rrest" | court_order "$p")
+    while IFS="$(printf '\t')" read -r _rk _rtid _ratt _rmeta; do
+      [ -n "${_rk:-}" ] || continue
+      if [ "$_rct" = 1 ]; then
+        court_ask "$p" "$_rtid" "$_rk"
+        case $? in
+          2) break ;;
+          1) [[ $'\n'"$_rhots" == *$'\n'"$_rk"$'\t'* ]] || _rlast="$_rk"; continue ;;
+        esac
+      fi
+      row_key="$_rk"; _rtid_pick="$_rtid"; _ratt_pick="$_ratt"; _rmeta_pick="$_rmeta"; break
+    done <<<"$_rhots$_rrest"
+    [ "$_rct" = 1 ] && court_end "$p" "$_rlast"
     if [ -n "$row_key" ] && command -v queue_row_job_file >/dev/null 2>&1; then
       # rc 3 (an unusable rebase object) has already closed the row and said so
       # once in the top loop; there is simply nothing to dispatch this tick.
@@ -691,7 +711,11 @@ ROWPICK
     # (4) queue empty + machine started a while -> stop (belt-and-braces; runner
     # idle-exits on its own after 10m, this covers a stuck-awake machine).
     if [ "$st" = "started" ]; then
-      say "$p" "queue empty, machine started — requesting stop (belt-and-braces)"
+      if command -v court_ask >/dev/null 2>&1 && [ "$COURT_READS" -gt 0 ]; then
+        say "$p" "no queued job may start (client-court), machine started — requesting stop"
+      else
+        say "$p" "queue empty, machine started — requesting stop (belt-and-braces)"
+      fi
       "$BIN/fly-api.sh" "$p" stop >/dev/null 2>&1 || true
     fi
     return 0
@@ -755,7 +779,9 @@ ROWPICK
   # not be handed to a builder. The gate is fail-open OK, so a broken fetch
   # never blocks a legitimate dispatch. Leave the job in the queue; the triage
   # tick will re-evaluate the ticket.
-  if [ -n "$ticket_id" ]; then
+  # With bin/lib/dispatch-court.sh the pick has asked about this job already, and
+  # a ticket is read once per tick (BH-12021).
+  if [ -n "$ticket_id" ] && ! command -v court_ask >/dev/null 2>&1; then
     local gb
     gb=$("$BIN/triage-gate.sh" "$p" --buildable "$ticket_id" 2>/dev/null) || gb="OK"
     case "$gb" in

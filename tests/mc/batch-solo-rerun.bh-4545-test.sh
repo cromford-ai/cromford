@@ -203,7 +203,7 @@ PQD="$T/h/state/merge-conductor/prequeue"
 key_of() { printf '%s#%s' "$SLUG" "$1"; }
 state_of()  { awk -F'\t' -v k="$(key_of "$1")" '$1==k {print $2}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 reason_of() { awk -F'\t' -v k="$(key_of "$1")" '$1==k {print $7}' "$T/h/state/merge-conductor/pr-state.tsv"; }
-requeues_of()  { local n; n=$(grep -c "issues/$1/comments.*@mergifyio requeue" "$T/comments.txt" 2>/dev/null); echo "${n:-0}"; }
+requeues_of()  { local n; n=$(grep -c "issues/$1/comments.*@mergifyio queue" "$T/comments.txt" 2>/dev/null); echo "${n:-0}"; }
 labeladds_of() { local n; n=$(grep -c "issues/$1/labels" "$T/label-adds.txt" 2>/dev/null); echo "${n:-0}"; }
 dispatches() { local n; n=$(grep -c '^workflow run prequeue-gate.yml' "$T/dispatch.txt" 2>/dev/null); echo "${n:-0}"; }
 fpkey()    { printf '%s/%s_%s_%s_%s_%s' "$PQD" "${SLUG//\//_}" "$1" "$(cat "$T/head-$1")" "$BASE40" "$FP"; }

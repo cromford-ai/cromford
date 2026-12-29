@@ -56,15 +56,18 @@
         return 0
       fi
       # <<< prequeue defer
-      # A CLEARED LEAD PR IS NEVER LABEL-ENQUEUED (BH-1606). Mergify queues the head
-      # the PR has at pick-up, so a label cannot carry the lead verdict's pin. The
-      # lead lands it, or the native queue / a direct merge (both pinned). Said once
-      # per (PR, head); all three texts name the lead's next step (BH-11815).
+      # A CLEARED LEAD PR GOES IN THROUGH bin/lead-enqueue.sh ONLY (BH-1606, BH-11923):
+      # Mergify queues the head the PR has at pick-up, so the tool reads the head and
+      # the lead verdict again right before the label. mc_lead_enqueue_step runs it; the
+      # note comes first, because the tool's gate 3 reads it. Not queued: the lead's next
+      # step (BH-11815) is said once per (PR, head), and the next tick tries again.
       if [ "${MC_LEAD_CLEARED:-0}" = 1 ] && [ "$PROVIDER" = mergify ]; then
         LE_HINT=""; command -v mc_lead_enqueue_hint >/dev/null 2>&1 && LE_HINT=$(mc_lead_enqueue_hint "$KEY" "$HEAD")
-        mc_attempt_has "leadmergify $KEY $HEAD" 2>/dev/null || { mc_attempt_put "leadmergify $KEY $HEAD"
-          mc_log "$KEY lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}: $URL"; }
+        LE_WHY="lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}"
+        mc_ready_why "$KEY" "$HEAD" lead-unpinned "$LE_WHY" logged
+        command -v mc_lead_enqueue_step >/dev/null 2>&1 && mc_lead_enqueue_step && return 0
+        mc_attempt_has "leadmergify $KEY $HEAD" 2>/dev/null || { mc_attempt_put "leadmergify $KEY $HEAD"; mc_log "$KEY $LE_WHY: $URL"; }
         command -v mc_hold_comment >/dev/null 2>&1 && mc_hold_comment "$KEY" "$HEAD" lead-mergify "lead PR cleared but a Mergify label cannot be pinned to this head; left for the lead${LE_HINT:+; $LE_HINT}"
-        mc_ready_why "$KEY" "$HEAD" lead-unpinned "lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}" logged
+        mc_ready_why "$KEY" "$HEAD" lead-unpinned "$LE_WHY" logged   # last: the hold comment writes its own kind
         return 0
       fi

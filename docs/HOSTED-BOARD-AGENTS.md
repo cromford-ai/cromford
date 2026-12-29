@@ -35,10 +35,12 @@ answer 409 `managed_by_settings` for it.
 
 ## The build trigger
 
-`GET tickets/<id>` adds two things:
+`GET tickets/<id>` adds four things:
 
 - `assignee.role` and `assignee.name`, when the assignee is a live agent member.
 - `assignTrigger: true`, when the project has a live builder agent.
+- `buildRequestedAt`, the time of the newest assign, when a person made it and the ticket is with that builder agent (BH-12021). A person is the operator token (the console) or a person member. The lane token is not, so a lane cannot start its own build. The time comes from `hosted_board_events`, so it goes away after the retention of that table (180 days).
+- `agentsError: true`, when a read of the agents or the member sync failed. The ticket read still answers 200, and the worker logs one line. With no failure the field is absent. `GET members` and a comment with an `@` still fail when the sync fails.
 
 `bin/triage-gate.sh <project> --buildable <id>` reads them from the ticket that it
 already fetched. It is the last check, after the client turn, the verdict and the
@@ -49,17 +51,39 @@ newest comment.
 | Assigned to an agent with the role `builder` | `OK` |
 | Not assigned, or assigned to a person, a reviewer, a researcher or an unknown agent | `BLOCKED not-assigned-to-builder` |
 | The project has no live builder agent | `OK`, as before |
+| The newest comment is by a lane, and no person assigned a builder after it | `BLOCKED newest-comment-system` |
+| The newest comment is by a lane, and a person assigned a builder after it | `OK` |
+| `agentsError` with no `assignTrigger` | `BLOCKED unreadable` with `--buildable-strict`, else `OK` |
 
 What still works for a ticket with that answer:
 
-- Triage reads it. `bin/lib/rt/shards.sh` keeps a changed ticket in the tick, and every start refuses it through `bin/lib/assign-gate.sh`: the launch (`bin/run-build.sh`) writes no queue row, and `bin/fly-dispatch.sh` and `bin/fly-pool.sh` skip a queued job and take the next one. The job stays in the queue until the assign. The refusal asks only about the assignee (`bin/triage-gate.sh <project> --assigned <id>`), so a harness comment, a client turn or a verdict does not hide it. A running build is not stopped by a reassign; one that needs a second pool machine waits in the queue until a builder agent has the ticket again.
+- Triage reads it. `bin/lib/rt/shards.sh` keeps a changed ticket in the tick, and every start refuses it: the launch (`bin/run-build.sh`) writes no queue row, and `bin/fly-dispatch.sh` and `bin/fly-pool.sh` skip a queued job and take the next one. The job stays in the queue until the assign. The launch and the pool ask only about the assignee (`bin/lib/assign-gate.sh`, `bin/triage-gate.sh <project> --assigned <id>`), so a harness comment, a client turn or a verdict does not hide it. A running build is not stopped by a reassign; one that needs a second pool machine waits in the queue until a builder agent has the ticket again.
 - A build that is already done posts its close-out (`bin/board-closeout.sh`), for example when a person took the ticket over.
 
-An assign moves `lastActivityAt`, so the next tick sees it.
+An assign moves `lastActivityAt`, so the next tick sees it. The self-write check
+(`bin/gate-selfwrite.py`) and the signal digest (`bin/triage-signal.py`) read
+`buildRequestedAt` too, so an assign by a person after a lane comment is a change
+and an assign by a lane is not.
 
-If the newest comment on the ticket is by a lane, the answer is
-`BLOCKED newest-comment-system`, also for a ticket assigned to a builder. Add a
-comment after the assign, for example `@builder please start`.
+One assign starts one round: the comment that the lane writes is newer than the
+assign, and the gate then answers `BLOCKED newest-comment-system` again. Times are
+compared to the second. If the assign and the lane comment have the same second,
+the lane comment counts. Assign the ticket again.
+
+## The dispatcher queue
+
+`bin/fly-dispatch.sh` asks `--buildable-strict` about each queued job
+(`bin/lib/dispatch-court.sh`). It skips a job with any `BLOCKED` answer and asks
+the next one. The job stays in the queue. An answer it could not read is a go.
+If only the `Blocked by` read fails, the gate still makes its other checks, and
+answers `BLOCKED unreadable` only when none of them blocks.
+This applies to every in-app board, not only to hosted boards.
+
+- A tick reads each ticket at most once.
+- A tick reads at most `FLY_DISPATCH_COURT_READS` tickets per project. Settings row: `lane.fly-dispatch.fly_dispatch_court_reads`, default 10.
+- A tick that stops at the limit writes the last key to `state/fly/<project>.court`. The next tick starts after it. So N jobs are asked within ceil(N / limit) ticks. A pick or a full pass removes the file.
+- Hotfix jobs are asked first in every tick. A refused hotfix job uses one read each time, so keep the limit above the number of hotfix jobs that wait.
+- Log lines in `logs/fly-dispatch.log`: `client-court, skipping <KEY> (<why>)` and `client-court: stopped at the limit after <n> ticket reads`.
 
 ## Mentions
 
@@ -77,10 +101,10 @@ A mention does not assign the ticket.
 
 ## Screens
 
-- `/t/<KEY>?project=<project>`: the assignee chip shows the kind, the id, the name and the role. A builder is green. If the project has a builder agent and the ticket is not assigned to one, a note next to ASSIGN says that no build starts yet.
+- `/t/<KEY>?project=<project>`: the assignee chip shows the kind, the id, the name and the role. A builder is green. If the project has a builder agent and the ticket is not assigned to one, a note next to ASSIGN says that no build starts yet. If a builder has the ticket, the newest comment is by a lane and no person assigned a builder after it, the note asks for a comment.
 - `/board/<project>/members`: an agent row shows its role as text. It has no role select and no REVOKE button.
 
 ## Where it lives
 
 - `worker/jobs/src/lib/hosted-board-agents.js`: the row, the sync, the mention and the wake. No new table: agents are rows of `hosted_board_members`.
-- Tests: `worker/jobs/test/hosted-board-agents.bh-8921.test.js`, `tests/hosted-board-agents.bh-8921-test.sh`, `console-ui/tests/board-agent-members.bh-8921.test.js`.
+- Tests: `worker/jobs/test/hosted-board-agents.bh-8921.test.js`, `tests/hosted-board-agents.bh-8921-test.sh`, `console-ui/tests/board-agent-members.bh-8921.test.js`. For BH-12021: `worker/jobs/test/hosted-board-assign.bh-12021.test.js`, `tests/hosted-board-assign.bh-12021-test.sh`, `tests/fly-dispatch-court.bh-12021-test.sh`, `console-ui/tests/board-assign-note.bh-12021.test.js`.

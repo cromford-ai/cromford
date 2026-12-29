@@ -51,12 +51,16 @@ case "\$a" in
     n=\${a##*/pulls/}; n=\${n%% *}
     [ -f "\$LE_FX/pr-fail" ] || [ -f "\$LE_FX/pr-fail-\$n" ] && { restpr --raw 502 '{"message":"fixture outage"}'; exit 0; }
     read -r st sha < "\$LE_FX/pr-\$n" 2>/dev/null || { st=OPEN; sha=$HA; }
-    restpr "\$st" "\$sha" ticket/fixture-\$n main ;;
+    restpr "\$st" "\$sha" ticket/fixture-\$n main "\$(cat "\$LE_FX/labels-\$n" 2>/dev/null)" ;;
+  "api -i -X GET repos/$SLUG/commits/"*"/check-runs"*) restpr --raw 200 '{"check_runs":[]}' ;;
   "api -i -X POST repos/$SLUG/issues/"*"/labels"*)
     [ -f "\$LE_FX/label-fail" ] && { restpr --raw 422 '{"message":"fixture label refusal"}'; exit 0; }
     n=\${a#*/issues/}; n=\${n%%/*}
     l=\${a##*labels[]=}; l=\${l%% *}
     printf 'LABEL %s %s\n' "\$n" "\$l" >> "\$LE_FX/calls"
+    # Mergify takes the PR and puts its own label on: since BH-11923 the tool
+    # says QUEUED only after that.
+    printf '%s,queued' "\$l" > "\$LE_FX/labels-\$n"
     restpr --raw 200 '[{"name":"merge-queue"}]' ;;
   *) exit 1 ;;
 esac

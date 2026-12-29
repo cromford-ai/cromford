@@ -166,6 +166,10 @@ _ptr_route_file() {
 _ptr_file_alert() {
   local exp=$1 now=$2 r="${HARNESS:-${H:-}}" dir day mk m when
   [ -n "$r" ] || return 0
+  # BH-11924: bin/expiry-alert.sh reads this same date and alerts once at each
+  # day count. This daily line is for a box without it, or with it switched off.
+  # The switch is a claude-auth-check row, so it is asked for by that lane's name.
+  [ -x "$r/bin/expiry-alert.sh" ] && [ "$(_ptr_knob claude-auth-check EXPIRY_ALERT)" != 0 ] && return 0
   dir="$r/state/testhost-route"
   day=$(date -u -d "@$now" +%Y%m%d 2>/dev/null) || return 0
   mkdir -p "$dir" 2>/dev/null || return 0

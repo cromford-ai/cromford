@@ -171,9 +171,12 @@ for MF in "$POOL"/*.json; do
   # The max account this machine is spending, by NAME (2026-09-14). Absent = it
   # shipped the project-6 token, and every account path below then no-ops.
   MACCT=$(jq -r '.auth_account // ""' "$MF" 2>/dev/null)
+  MACCT_RAW="$MACCT"   # BH-11924: apikey:<project> and own:<label> too
   case "$MACCT" in null|*[!a-z0-9._-]*) MACCT="" ;; esac
   # 1 once the reap below has cooled MACCT and read the cooldown back (BH-1853).
   ACOOLED=""
+  # 1 once the reap below has marked an exhausted `default` empty (BH-11924).
+  DMARKED=""
   # 1 once the reap below has read a token-401 deferral (BH-5025.2). Reset per
   # machine: next_job_or_destroy reads it, and it must never reach the next one.
   TOKFAIL=0
@@ -424,6 +427,20 @@ for MF in "$POOL"/*.json; do
               command -v account_cooling >/dev/null 2>&1 && account_cooling claude "$MACCT" && ACOOLED=1
               command -v pool_account_unpin >/dev/null 2>&1 && pool_account_unpin "$P" "$KEY" "$MACCT"
               say "account $MACCT ran out on $MID during $KEY — cooled down on the hub${XRESET:+ until $(date -u -d "@$XRESET" '+%Y-%m-%d %H:%MZ' 2>/dev/null || echo "$XRESET")} and unpinned; the next launches skip it" ;;
+          esac ;;
+      esac
+    fi
+    # BH-11924: `default` and a pinned label have no cooldown file, so an empty
+    # one was tried again on the next launch. The intake keeps its own mark.
+    if command -v pi_mark_empty >/dev/null 2>&1; then
+      case "$RLINE" in
+        *RUNNER_EXHAUSTED*|*seen=*account-exhausted*)
+          XRUN=$(printf '%s\n' "$RLINE" | sed -n 's/.* exhausted=\([a-z0-9,._-]*\).*/\1/p' | head -1)
+          XRESET=$(printf '%s\n' "$RLINE" | sed -n 's/.* resets_at=\([0-9][0-9]*\).*/\1/p' | head -1)
+          case ",${XRUN:-claude}," in
+            *,claude,*) pi_mark_empty "${MACCT_RAW:-default}" "$XRESET" "$P" || say "$KEY: the empty mark of ${MACCT_RAW:-default} was not written"
+              # Verified, as ACOOLED is: the hold decision below trusts this.
+              [ -z "$MACCT_RAW" ] && ! pi_own_ok default "$P" && DMARKED=1 ;;
           esac ;;
       esac
     fi
@@ -966,8 +983,9 @@ for MF in "$POOL"/*.json; do
         # lease, holding the whole project would only park healthy machines.
         # This machine is destroyed below (its token is the exhausted account)
         # and the next spawn re-leases. Anything else holds, exactly as before.
-        if [ "${ACOOLED:-}" = 1 ] && command -v pool_account_others_ok >/dev/null 2>&1 && pool_account_others_ok "$MACCT"; then
-          HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: account $MACCT ran out ($LWHY). It is cooled on the hub and another account can serve, so there is no project hold: the ticket is requeued with its deferral count unchanged ($DNEXT), $MID is destroyed rather than reused, and the next spawn takes a fresh lease. Evidence: $LOCAL"
+        # BH-11924: the same for `default`: its empty mark keeps the next spawn off it.
+        if { [ "${ACOOLED:-}" = 1 ] || [ "${DMARKED:-}" = 1 ]; } && command -v pool_account_others_ok >/dev/null 2>&1 && pool_account_others_ok "$MACCT"; then
+          HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: account ${MACCT:-default} ran out ($LWHY). It is cooled on the hub and another account can serve, so there is no project hold: the ticket is requeued with its deferral count unchanged ($DNEXT), $MID is destroyed rather than reused, and the next spawn takes a fresh lease. Evidence: $LOCAL"
         elif pool_spawn_hold_set "$KEY: $LWHY"; then
           HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[pool/$P] $KEY: the RUNNER LANE failed, not the ticket ($LWHY). The ticket is requeued with its deferral count unchanged ($DNEXT), and this project's pool spawns and reuses NOTHING for ${POOL_LANE_FAIL_HOLD_S}s (state/pool/$P/_spawn-hold — remove it to lift the hold early; with pool_state_rows on, run bin/pool-state.sh lift-hold $P, which lifts the file and the row). Evidence: $LOCAL"
         fi

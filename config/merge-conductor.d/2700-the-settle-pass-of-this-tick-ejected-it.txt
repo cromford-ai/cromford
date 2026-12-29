@@ -9,8 +9,8 @@
     # BH-3719, writes the mark) is not put back: a fix round owns it, and the
     # fixed head is a new sha this mark does not match. Named once per head.
     elif mc_attempt_has "dqwculprit $KEY $HEAD" 2>/dev/null; then
-      STATE=WAIT_CI; WHY="dequeue-watch named this head the culprit of its batch; a fix round owns it"
-      mc_attempt_has "dqwculpritlog $KEY $HEAD" 2>/dev/null || { mc_attempt_put "dqwculpritlog $KEY $HEAD"; mc_log "DQW_CULPRIT $KEY $HEAD — not re-queued: dequeue-watch named it the culprit and a fix round owns it"; }
+      STATE=WAIT_CI; WHY="dequeue-watch named this head the culprit of its batch; a fix round owns it"; mc_attempt_has "shrculprit $KEY $HEAD" 2>/dev/null && WHY="the culprit of a failed batch on ${HEAD:0:8}: only a new head clears it"   # BH-11923: mc_shr_apply wrote it
+      mc_attempt_has "dqwculpritlog $KEY $HEAD" 2>/dev/null || { mc_attempt_put "dqwculpritlog $KEY $HEAD"; mc_log "DQW_CULPRIT $KEY $HEAD — not re-queued: $WHY"; }
     # A CULPRIT HEAD IS NEVER RE-QUEUED (BH-5819, the operator 2026-10-08 on #5430):
     # #5221/#5281/#5301 came back into batch #5455 on the same heads that had
     # failed. Only a new head clears it. A bystander keeps the requeue below
@@ -20,11 +20,16 @@
       mc_attempt_has "ejectedheldlog $KEY $HEAD" 2>/dev/null || { mc_attempt_put "ejectedheldlog $KEY $HEAD"; mc_log "EJECTED_HELD $KEY $HEAD — not re-queued: this head was ejected, and only a new head clears an ejection"; }
     elif [ "$MGABLE" != MERGEABLE ] || [ "$VERDICT" != APPROVE ] || [ "$REVIEWED" != "$HEAD" ]; then
       STATE=WAIT_CI; WHY="$EJWHY"
+    # Whose failure it is (BH-11923, the bh-11923-same-head fragment): the
+    # culprit is parked for its fix round, an unclear head is tested alone once,
+    # and SHR_WORD=innocent sends this head straight to the requeue below.
+    elif SHR_WORD=""; command -v mc_shr_apply >/dev/null 2>&1 && mc_shr_apply; then
+      :
     # A head that failed its batch is held while it carries that patch (BH-8186);
     # mc_fbh_apply sets STATE and WHY. A clear lets the gate below decide.
     elif command -v mc_fbh_apply >/dev/null 2>&1 && mc_fbh_apply; then
       :
-    elif ! { FR_STATE=""; if command -v bej_reentry_gate >/dev/null 2>&1; then bej_reentry_gate "$SLUG" "$NUM" "$KEY" "$URL" "$HEAD" "$MSTATE"
+    elif [ "$SHR_WORD" != innocent ] && ! { FR_STATE=""; if command -v bej_reentry_gate >/dev/null 2>&1; then bej_reentry_gate "$SLUG" "$NUM" "$KEY" "$URL" "$HEAD" "$MSTATE"
              else fr_reentry_gate "$SLUG" "$NUM" "$KEY" "$URL" "$HEAD" "$MSTATE"; fi; }; then
       # BH-3776: CLEAN, or UNSTABLE only through Mergify's own leftover checks,
       # and a batch failure that is not this PR's (bin/lib/mc-foreign-red.sh).
@@ -52,7 +57,8 @@
     # The pre-queue gate before the requeue (BH-6161): the head merged onto
     # current main must pass a run dispatched after its ejection. Before the
     # budget, so a held head spends no requeue unit (the READY arm's order).
-    elif command -v ec_requeue_gate >/dev/null 2>&1 \
+    # Not for a head judged innocent (BH-11923): it goes back at once.
+    elif [ "$SHR_WORD" != innocent ] && command -v ec_requeue_gate >/dev/null 2>&1 \
          && ! ec_requeue_gate "$SLUG" "$NUM" "$URL" "$HEAD" "$PBASE" "$(ec_last_at "$SLUG" "$NUM" "$HEAD")"; then
       case "$EC_PQ_WORD" in
         red)    STATE=BLOCKED_HUMAN; WHY="$EC_PQ_WHY" ;;

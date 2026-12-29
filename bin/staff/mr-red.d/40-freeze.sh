@@ -12,6 +12,9 @@
 # APPROACH  lift:<red12> (main-red) or relabel:<red12> (freeze-relabel),
 #        lift:<red12>:issue when a lift:<red12> try declined before the hotfix
 #        issue was filed (evidence no_issue) and the issue is there now;
+#        lift:<red12>[:issue]:r<k> when the codefix row of this red ended for a
+#        transient reason and mrr_next_try allows retry k: a new tick row, so the
+#        hand-off runs again. All of them go
 #        through mru_try: :t<n> after a failed try; <base>:spent past
 #        staff.mr-red.unblock_tries (the act then writes declined tries-spent).
 # ACT, class main-red (the lift):
@@ -21,9 +24,12 @@
 #      The last green sha is the `last green \`<sha>\`` of its body.
 #   2  green known: GET repos/<slug>/compare/<green>...<red>, mru_real_merges.
 #      Real merges = an outcome row `declined {reason: real-merge, merges,
-#      green, red}`; then mrr_dispatch codefix (when a codefix lever defines
-#      mrr_codefix_main_red) with kind fix-main-red and the bisect ledger row, rc
-#      3; no codefix lever = an outcome row `not-configured {reason:
+#      green, red}`; then the hand-off (_mrf_handoff, when a codefix lever
+#      defines mrr_codefix_main_red): one codefix row (target main, target_kind
+#      main, this item's fingerprint), then mrf_dispatch codefix with kind
+#      fix-main-red, rc 3. That row owns the work: the spend claim, the kept fix,
+#      the retries, the stale sweep and the queue in the row all key on it. No
+#      codefix lever = an outcome row `not-configured {reason:
 #      no-codefix-lever}`, rc 0. No real merge = rule (a).
 #   3  green unknown or the compare undecided (truncated): rule (b): the red
 #      run's failed job logs (at most gh_page_max jobs), mru_log_failing_tests,
@@ -100,7 +106,7 @@ _mrf_issue() {
 
 # ── approach ─────────────────────────────────────────────────────────────────
 mrr_freeze_approach() {
-  local it="${1:-}" base a rows
+  local it="${1:-}" base a rows next
   case "$(jq -r '.class // ""' <<<"$it")" in
     main-red)
       base="lift:$(jq -r '.head[0:12]' <<<"$it")"
@@ -108,7 +114,10 @@ mrr_freeze_approach() {
         rows=$(mrr_actions_get "fingerprint=$(jq -r .fingerprint <<<"$it")&lever=freeze&limit=100") || return 1
         jq -e --arg b "$base" '.actions | any((.approach == $b or (.approach | startswith($b + ":t"))) and .evidence.no_issue == true)' \
           <<<"$rows" >/dev/null 2>&1 && base="$base:issue"
-      fi ;;
+      fi
+      # The code fix of this red may be tried again: a new row, so the act runs.
+      next=$(mrr_next_try "$(_mrf_main_item "$it")" codefix codefix)
+      [[ $next =~ ^codefix(:r[0-9]+)$ ]] && base="$base${BASH_REMATCH[1]}" ;;
     freeze-relabel) base="relabel:$(jq -r '.head[0:12]' <<<"$it")" ;;
     *) return 1 ;;
   esac
@@ -187,11 +196,59 @@ _mrf_bisect() {
   jq -c --arg k "$key" '{key: $k} + .' <<<"$row" 2>/dev/null || echo null
 }
 
+# _mrf_main_item <it> — the item as the code-fix lever names it: target_kind main
+# (the collector writes branch).
+_mrf_main_item() { jq -c '.target = "main" | .target_kind = "main"' <<<"$1"; }
+
+# _mrf_failed_runs <run_url> <W> — the red run's failed jobs as the code-fix lever
+# reads them, from the jobs list that _mrf_tests wrote. No run id in the URL = [].
+# rc 1 = the jobs list did not read: that is never "no failed job".
+_mrf_failed_runs() {
+  [[ $1 =~ /actions/runs/[0-9]+ ]] || { echo '[]'; return 0; }
+  jq -ce 'if (.jobs | type) == "array" then [.jobs[] | select(.conclusion | IN("failure", "timed_out")) | {id, conclusion, html_url}]
+    else error("shape") end' "$2/jobs.json" 2>/dev/null
+}
+
+# _mrf_handoff <it> <freeze key> <fields-json> <W> — give this red main to the
+# code-fix lever. <fields-json> = {issue, green, merges, tests, bisect}. The
+# codefix row is on record, and dispatched, before the enqueue: a fast pool run's
+# end is never overwritten. rc 3 handed over (now or before), rc 0 nothing to hand
+# over (the fix has its end, or its tries are spent: evidence codefix: spent), rc
+# 1 a read or a write failed.
+_mrf_handoff() {
+  local it key="$2" f="$3" W="$4" a runs body out ckey st pay max rc
+  it=$(_mrf_main_item "$1") || return 1
+  a=$(mrr_next_try "$it" codefix codefix)
+  case "$a" in
+    codefix|codefix:r*) ;;
+    spent) mrr_action_patch "$key" '{"evidence_json":{"codefix":"spent"}}' >/dev/null || return 1; return 0 ;;
+    *) _mrf_log "the codefix rows of this red did not read; no hand-off"; return 1 ;;
+  esac
+  runs=$(_mrf_failed_runs "$(jq -r '.run_url // ""' <<<"$it")" "$W") || { _mrf_log "the red run's jobs did not read; no hand-off"; return 1; }
+  body=$(jq -c --arg a "$a" --arg k "$key" --argjson f "$f" '{lever: "codefix", target, target_kind, fingerprint, repo, project, approach: $a,
+    state: "started", dry_run: 0, red_check: (.checks[0] // null), evidence_json: {head, checks, freeze: $k[0:12], issue: $f.issue}}' <<<"$it") || return 1
+  out=$(mrr_action_post "$body") || { _mrf_log "the codefix row was not recorded (HTTP ${JOBS_HTTP:-none}); no hand-off"; return 1; }
+  read -r ckey st < <(jq -r '"\(.action.action_key) \(.action.state)"' <<<"$out" 2>/dev/null)
+  [[ ${ckey:-} =~ ^[0-9a-f]{64}$ ]] || return 1
+  case "$st" in started) ;; dispatched) return 3 ;; *) return 0 ;; esac
+  max=$(staff_knob mr-red payload_runs_max 60)   # fallback 60; row staff.mr-red.payload_runs_max
+  pay=$(jq -c --arg k "$ckey" --arg a "$a" --argjson f "$f" --argjson runs "$runs" --argjson n "$max" '
+    {lever: "codefix", action_key: $k, approach: $a, project, repo, target: ($f.issue // "main"), target_kind, kind: "fix-main-red",
+     fingerprint, head, red: .head, green: $f.green, checks, failed_runs: $runs, run_url, merges: $f.merges[:$n], tests: $f.tests[:$n], bisect: $f.bisect}
+    + (if ($f.merges | length) > $n then {merges_total: ($f.merges | length)} else {} end)
+    + (if ($f.tests | length) > $n then {tests_total: ($f.tests | length)} else {} end)' <<<"$it") || return 1
+  mrr_action_patch "$ckey" '{"state":"dispatched"}' >/dev/null || return 1
+  mrf_dispatch codefix "$pay"; rc=$?
+  case "$rc" in 0|3) return 3 ;; esac
+  mrr_action_patch "$ckey" '{"state":"dispatch-failed"}' >/dev/null
+  return 1
+}
+
 _mrf_lift() {
-  local it="$1" act="$2" W="$3" slug red name run project key rc issue="" green="" merges mrc rule tests
-  local look now cov un reason body out pay ev at
+  local it="$1" act="$2" W="$3" slug red name run key rc issue="" green="" merges mrc rule tests
+  local look now cov un reason body out ev at
   slug=$(jq -r .repo <<<"$it"); red=$(jq -r .head <<<"$it"); name=$(jq -r '.name // ""' <<<"$it")
-  run=$(jq -r '.run_url // ""' <<<"$it"); project=$(jq -r '.project // ""' <<<"$it")
+  run=$(jq -r '.run_url // ""' <<<"$it")
   key=$(jq -r '.action_key // ""' <<<"$act")
   [[ $name =~ ^main-red- ]] || { mru_outcome "$it" freeze "$(jq -r .approach <<<"$act"):declined" declined 0 '{"reason":"no-freeze-name"}' >/dev/null || return 1; return 0; }
 
@@ -215,19 +272,14 @@ _mrf_lift() {
       ev=$(jq -nc --arg g "$green" --arg r "$red" --arg m "$merges" \
         '{reason: "real-merge", merges: ($m | split("\n") | map(select(. != "") | tonumber)), green: $g, red: $r}')
       mru_outcome "$it" freeze "$(jq -r .approach <<<"$act"):declined" declined 0 "$ev" >/dev/null || return 1
-      # Not mrr_codefix_work: it takes a PR item (fingerprint, head, checks), and
-      # this payload has none of them. A lever that fixes a red main defines
-      # mrr_codefix_main_red (BH-9541).
+      # A lever that fixes a red main defines mrr_codefix_main_red.
       if ! declare -F mrr_codefix_main_red >/dev/null; then
         mru_outcome "$it" freeze "$(jq -r .approach <<<"$act"):nc" not-configured 0 '{"reason":"no-codefix-lever"}' >/dev/null || return 1
         return 0
       fi
-      pay=$(jq -nc --arg k "$key" --arg p "$project" --arg s "$slug" --arg t "${issue:+#$issue}" --arg r "$red" --arg g "$green" \
-        --argjson ev "$ev" --argjson b "$(_mrf_bisect "$slug" "$red" "$tests")" --arg ts "$tests" '
-        {lever: "codefix", action_key: $k, project: $p, repo: $s, target: (if $t == "" then "main" else $t end),
-         kind: "fix-main-red", red: $r, green: $g, merges: $ev.merges, tests: ($ts | split("\n") | map(select(. != ""))), bisect: $b}')
-      mrr_dispatch codefix "$pay"; rc=$?
-      case "$rc" in 0|3) return 3 ;; *) return 1 ;; esac
+      _mrf_handoff "$it" "$key" "$(jq -nc --arg i "${issue:+#$issue}" --argjson ev "$ev" --argjson b "$(_mrf_bisect "$slug" "$red" "$tests")" --arg ts "$tests" '
+        {issue: (if $i == "" then null else $i end), green: $ev.green, merges: $ev.merges, tests: ($ts | split("\n") | map(select(. != ""))), bisect: $b}')" "$W"
+      return $?
     fi
     [ "$mrc" = 0 ] && rule=a
   fi

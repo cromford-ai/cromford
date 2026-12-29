@@ -21,6 +21,10 @@
 #
 # Pure functions take no clock and make no network call: callers pass the epoch.
 
+# BH-11923: the report line of Mergify's current comment format. Absent, the
+# text scan below reads alone, as before (dqr_jq is never defined).
+# shellcheck source=bin/lib/mc-dequeue-report.sh
+. "${BASH_SOURCE[0]%/*}/mc-dequeue-report.sh" 2>/dev/null || true
 FBH_PAYLOAD_RE='-\*- Mergify Payload -\*-(?<p>[\s\S]*?)-\*- Mergify Payload End -\*-'
 
 # fbh_now — epoch seconds. MC_FAILED_BATCH_NOW pins it (the test clock seam).
@@ -108,12 +112,16 @@ fbh_checks_text() {
 #        by updated_at (Mergify edits old ones), has state `dequeued`
 #   rc 1 there is no payload comment, or the newest one is not a dequeue
 #   rc 2 the JSON could not be read
-#   code: dequeue_reason.code. left sha: the last "Left the queue … at `<sha>`"
-#   line. draft: the last "on draft #N". checks: dequeue_reason.checks (strings,
-#   or objects with a name), else the "Failing checks:" bullets.
+#   code: dequeue_reason.code. The other fields come from the comment's report
+#   line when it has one (`dqr`, BH-11923). Else:
+#   left sha: the last "Left the queue … at `<sha>`" line. draft: the last "on
+#   draft #N". checks: dequeue_reason.checks (strings, or objects with a name),
+#   else the "Failing checks:" bullets.
 fbh_parse() {
-  local raw="$1" line
-  line=$(jq -r --arg re "$FBH_PAYLOAD_RE" '
+  local raw="$1" line dq
+  dq='def dqr: null; '
+  declare -F dqr_jq >/dev/null 2>&1 && dq=$(dqr_jq)
+  line=$(jq -r --arg re "$FBH_PAYLOAD_RE" "$dq"'
     def enc: gsub("%"; "%25") | gsub(" "; "%20") | gsub("\t"; "%09") | gsub(","; "%2C");
     if type != "array" then error("not a comment list") else . end
     | [ .[] | select(type == "object" and (.user.login // "") == "mergify[bot]"
@@ -124,7 +132,9 @@ fbh_parse() {
         | (($b | capture($re).p | fromjson?) // {}) as $p
         | if (($p | type) != "object") or (($p.state // "") != "dequeued") then "NONE" else
             (($p.dequeue_reason.code // "") | if type == "string" then . else "" end) as $code
-            | ([$b | scan("Left the queue\\*\\*[^\\n]*? at `([0-9a-fA-F]{7,40})`")] | last // [""] | .[0] | ascii_downcase) as $s
+            | ($b | dqr) as $r
+            | if $r != null then [$code, $r.sha, $r.draft, ([$r.checks[] | enc] | join(","))] else
+              ([$b | scan("Left the queue\\*\\*[^\\n]*? at `([0-9a-fA-F]{7,40})`")] | last // [""] | .[0] | ascii_downcase) as $s
             | ([$b | scan("on draft #([0-9]+)")] | last // [""] | .[0]) as $d
             | ([ ($p.dequeue_reason.checks // [])[]?
                  | if type == "string" then . elif type == "object" then (.name // "") else "" end
@@ -134,7 +144,7 @@ fbh_parse() {
                    | split("\n")[] | select(test("^[[:space:]]*[-*] "))
                    | ((capture("`(?<c>[^`]+)`") | .c) // "") | select(. != "") ] end) as $cs
             | ([$cs[] | enc] | join(",")) as $c
-            | [$code, $s, $d, $c] | map(if . == "" then "-" else . end) | @tsv
+            | [$code, $s, $d, $c] end | map(if . == "" then "-" else . end) | @tsv
           end
       end' <<<"$raw" 2>/dev/null) || return 2
   [ -n "$line" ] || return 2

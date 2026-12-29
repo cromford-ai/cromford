@@ -55,9 +55,9 @@ const REVOKE_SQL = "UPDATE hosted_board_members SET revoked_at=?3, updated_at=?3
 const CHANGED_EVENT_SQL = `INSERT INTO hosted_board_events (project, ticket_id, kind, actor, payload, at)
   SELECT ?1, '', ?2, 'settings', ?3, ?4 WHERE changes() > 0`;
 
-// The live agents of a project, [{handle, id, role, name}], after the members
-// are made equal to the row. Two reads in one batch; it writes only a difference.
-export async function agentsOf(env, project, t) {
+// The live agents of a project, [{handle, id, role, name}], and the statements
+// that make the members equal to the row. Two reads in one batch, no write.
+async function planAgents(env, project, t) {
   const [s, m] = await env.DB.batch([
     env.DB.prepare(ROW_SQL).bind(`hosted_board_agents.${project}`),
     env.DB.prepare(AGENT_MEMBERS_SQL).bind(project),
@@ -67,8 +67,9 @@ export async function agentsOf(env, project, t) {
   if (want === null) {
     console.warn(`hosted-board: settings row hosted_board_agents.${project} is not valid; the agent members did not change`);
     const prefix = memberId(project, "");
-    return [...have.values()].filter((r) => r.revoked_at === null)
+    const agents = [...have.values()].filter((r) => r.revoked_at === null)
       .map((r) => ({ handle: r.id.slice(prefix.length), id: r.id, role: r.role, name: r.display_name }));
+    return { agents, stmts: [] };
   }
   const live = want.map((a) => ({ ...a, id: memberId(project, a.handle) }));
   const stmts = [];
@@ -83,20 +84,85 @@ export async function agentsOf(env, project, t) {
     if (r.revoked_at !== null || keep.has(r.id)) continue;
     pair(env.DB.prepare(REVOKE_SQL).bind(r.id, project, t), "agent_revoked", { memberId: r.id });
   }
-  if (stmts.length) await env.DB.batch(stmts);
-  return live;
+  return { agents: live, stmts };
 }
 
-// What GET ticket adds: the role and name of an agent assignee that is a live
-// member, and assignTrigger when the project has a live builder agent.
-// bin/triage-gate.sh reads both.
-export function withAgents(ticket, agents) {
+// The live agents, after the members are made equal to the row. It writes only a
+// difference, and throws when a read or the write fails.
+export async function agentsOf(env, project, t) {
+  const { agents, stmts } = await planAgents(env, project, t);
+  if (stmts.length) await env.DB.batch(stmts);
+  return agents;
+}
+
+// The newest assign of one ticket and who made it (BH-12021).
+// idx_hosted_board_events_ticket(project, ticket_id, at), read backwards.
+export const LAST_ASSIGN_SQL = `SELECT e.actor, e.payload, e.at, m.kind AS member_kind FROM hosted_board_events e
+  LEFT JOIN hosted_board_members m ON m.id = e.actor AND m.project = e.project
+  WHERE e.project=?1 AND e.ticket_id=?2 AND e.kind='assigned' ORDER BY e.at DESC, e.id DESC LIMIT 1`;
+
+// What the ticket read needs of the agents: { agents, assign, error }. It never
+// throws, so a failed sync does not fail the read. A failed write keeps the
+// agents of the row; a failed read gives none. `row` is the ticket row; the
+// assign is read only for an agent assignee.
+export async function ticketAgents(env, project, row, t) {
+  const errors = [];
+  const sync = async () => {
+    let agents = [];
+    try {
+      const plan = await planAgents(env, project, t);
+      agents = plan.agents;
+      if (plan.stmts.length) await env.DB.batch(plan.stmts);
+    } catch (e) {
+      errors.push(e);
+    }
+    return agents;
+  };
+  const last = async () => {
+    if (row.assignee_kind !== "agent") return null;
+    try {
+      return await env.DB.prepare(LAST_ASSIGN_SQL).bind(project, row.id).first();
+    } catch (e) {
+      errors.push(e);
+      return null;
+    }
+  };
+  const [agents, assign] = await Promise.all([sync(), last()]);
+  if (errors.length) {
+    console.warn(`hosted-board: the agents of ${project} did not sync for ticket ${row.id}: ${errors.map((e) => String(e && e.message)).join("; ")}`);
+  }
+  return { agents, assign, error: errors.length > 0 };
+}
+
+// The time of `assign` when a person made it and it names this assignee, else
+// null. A person is the operator token or a person member of the project. The
+// lane token ('system') and an unknown actor are not.
+function personAssignAt(assign, assignee) {
+  if (!assign || !(assign.actor === "operator" || assign.member_kind === "person")) return null;
+  let p;
+  try {
+    p = JSON.parse(assign.payload);
+  } catch {
+    return null;
+  }
+  return p && p.kind === assignee.kind && p.id === assignee.id ? assign.at : null;
+}
+
+// What GET ticket adds, from ticketAgents: the role and name of an agent
+// assignee that is a live member; assignTrigger when the project has a live
+// builder agent; buildRequestedAt, the time a person assigned the builder that
+// has the ticket; agentsError when a read or the sync failed. The readers are
+// bin/triage-gate.sh, bin/gate-selfwrite.py and bin/triage-signal.py.
+export function withAgents(ticket, { agents, assign, error }) {
   const out = { ...ticket };
   const a = ticket.assignee;
   if (a && a.kind === "agent") {
     const hit = agents.find((x) => x.handle === a.id || x.id === a.id);
     if (hit) out.assignee = { ...a, role: hit.role, name: hit.name };
+    const at = hit && hit.role === BUILDER ? personAssignAt(assign, a) : null;
+    if (at) out.buildRequestedAt = at;
   }
+  if (error) out.agentsError = true;
   if (agents.some((x) => x.role === BUILDER)) out.assignTrigger = true;
   return out;
 }

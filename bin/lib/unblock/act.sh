@@ -355,8 +355,8 @@ _ub_requeue() {
   esac
 }
 
-# _ub_requeue_phase — after a requeue answered rc 0. With a ticket_key
-# (U14-REQUEUE) the ticket moves ejected -> in_queue, actor lifecycle (#8731's
+# _ub_requeue_phase — after a requeue answered rc 0. With a ticket_key (no
+# shipped rule passes one since BH-11923) the ticket moves ejected -> in_queue, actor lifecycle (#8731's
 # owner map gives every move out of ejected to lifecycle). The requeue happened
 # whatever the phase write answers, so the outcome stays done.
 _ub_requeue_phase() {

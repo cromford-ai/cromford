@@ -20,7 +20,7 @@
 #      MC_QUEUE_ABSENT_AFTER_S (row
 #      lane.merge-conductor[.<project>].mc_queue_absent_after_s, fallback
 #      1800; the clock is $MC_STATE_DIR/queue-absent/<key>_<head>) reconciles
-#      the row: ONE `@mergifyio requeue` per (PR, head) through the
+#      the row: ONE `@mergifyio queue` per (PR, head) through the
 #      `requeued` mark it shares with BH-636 and BH-3480 (mark first, then the
 #      post), then ONE page per (PR, head) (`qabsentpage`) with the reason
 #      `not in Mergify queue <n>m (label merge-queue present, Mergify status
@@ -117,11 +117,11 @@ mc_queue_absent_check() {
     mc_requeued_record "$KEY" "$HEAD"
     rqerr=$(mc_requeue_mergify "$SLUG" "$URL" "$HEAD"); rqrc=$?
     case "$rqrc" in
-      0|2) page="$res; @mergifyio requeue posted and acknowledged (once per head)"
+      0|2) page="$res; @mergifyio queue posted and acknowledged (once per head)"
            STATE=QUEUED; WHY="requeued on ${HEAD:0:8}: it was not in the Mergify queue"; rm -f "$f" ;;
-      3)   page="$res; @mergifyio requeue posted, not yet witnessed (${rqerr:-no acknowledgement})"
+      3)   page="$res; @mergifyio queue posted, not yet witnessed (${rqerr:-no acknowledgement})"
            STATE=WAIT_CI; WHY="requeued on ${HEAD:0:8}, awaiting Mergify's witness" ;;
-      *)   page="$res; requeue failed: ${rqerr:-refused} (not tried again on this head)"
+      *)   page="$res; requeue failed: ${rqerr:-refused} ($(mc_rq_failed_next "$KEY" "$HEAD"))"
            STATE=WAIT_CI; WHY="not in the Mergify queue; the requeue was refused" ;;
     esac
     mc_log "QUEUE_ABSENT_REQUEUE $KEY $HEAD rc=$rqrc — $page"

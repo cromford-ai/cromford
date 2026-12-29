@@ -41,7 +41,7 @@
 #     RE-QUEUE each PR the row lists or the label was on: Mergify stamps
 #     `dequeued` on a PR that leaves the queue and does not take it back by
 #     itself, so the label removal alone resumes nothing. mc_requeue_mergify
-#     removes `dequeued` and posts `@mergifyio requeue`. It is called without
+#     removes `dequeued` and posts `@mergifyio queue`. It is called without
 #     mc_requeued_record, so a pause costs no PR its one BH-636 requeue. One
 #     `qpaused <slug>#<n> <head>` conductor mark first, so the conductor holds
 #     the PR one tick while Mergify takes it back (bin/merge-conductor.d/

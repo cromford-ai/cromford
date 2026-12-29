@@ -277,7 +277,7 @@ run_tick() { ( cd "$T" && PATH="$T/fakebin:$PATH" HARNESS="$T/h" HARNESS_SECRET=
 state_of()  { awk -F'\t' -v k="$1" '$1==k {print $2}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 reason_of() { awk -F'\t' -v k="$1" '$1==k {print $7}' "$T/h/state/merge-conductor/pr-state.tsv"; }
 key_of() { printf 'example-org/mgfy-os#%s' "$1"; }
-requeues_of() { local n; n=$(grep -c "issues/$1/comments.*@mergifyio requeue" "$T/comments.txt" 2>/dev/null); echo "${n:-0}"; }
+requeues_of() { local n; n=$(grep -c "issues/$1/comments.*@mergifyio queue" "$T/comments.txt" 2>/dev/null); echo "${n:-0}"; }
 labeladds_of() { local n; n=$(grep -c "issues/$1/labels" "$T/label-adds.txt" 2>/dev/null); echo "${n:-0}"; }
 pr_comments_of() { local n; n=$(grep -c "^<<PR $1>>" "$T/attr-comments.txt" 2>/dev/null); echo "${n:-0}"; }
 culprit_comments_of() { # the culprit comment's own sentence, per PR
@@ -315,20 +315,20 @@ requeued_list() { # the rows after an acknowledged requeue: our label back, Merg
 }
 not_requeued() { # not_requeued <case> <pr>
   [ "$(labeladds_of "$2")" = 0 ] && ok || bad "$1: no merge-queue label on #$2 (got: $(cat "$T/label-adds.txt"))"
-  [ "$(requeues_of "$2")" = 0 ] && ok || bad "$1: no @mergifyio requeue on #$2 (got: $(cat "$T/comments.txt"))"
+  [ "$(requeues_of "$2")" = 0 ] && ok || bad "$1: no @mergifyio queue on #$2 (got: $(cat "$T/comments.txt"))"
   grep -qE "^requeued $(key_of "$2") " "$A" && bad "$1: no requeued mark on #$2" || ok
   [ ! -s "$T/merges.txt" ] && ok || bad "$1: nothing merges (got: $(cat "$T/merges.txt"))"
 }
 
 # ============================================================================
 # 1 — BYSTANDER: a multi-PR batch, not named, the job-named check, Mergify-only
-#     UNSTABLE. Exactly one requeue (label + @mergifyio requeue), QUEUED; a
+#     UNSTABLE. Exactly one requeue (label + @mergifyio queue), QUEUED; a
 #     second tick posts nothing. (Red on main: WAIT_CI push a fix for good.)
 # ============================================================================
 reset_case
 add_pr 4121 "$H4121" "[$(fx_comment 4121 "$BYSTANDER_EDIT")]"
 run_tick
-[ "$(requeues_of 4121)" = 1 ] && ok || bad "1: exactly one @mergifyio requeue (got: $(cat "$T/comments.txt"); state $(state_of "$(key_of 4121)") '$(reason_of "$(key_of 4121)")')"
+[ "$(requeues_of 4121)" = 1 ] && ok || bad "1: exactly one @mergifyio queue (got: $(cat "$T/comments.txt"); state $(state_of "$(key_of 4121)") '$(reason_of "$(key_of 4121)")')"
 [ "$(labeladds_of 4121)" = 1 ] && ok || bad "1: exactly one merge-queue label add (got: $(cat "$T/label-adds.txt"))"
 [ "$(state_of "$(key_of 4121)")" = QUEUED ] && ok || bad "1: the row is QUEUED (got $(state_of "$(key_of 4121)"), '$(reason_of "$(key_of 4121)")')"
 grep -q "REQUEUED $(key_of 4121) $H4121" "$CLOG" && ok || bad "1: REQUEUED in the log"

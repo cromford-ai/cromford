@@ -79,6 +79,10 @@ BEJ_SOLO_WORD=""; BEJ_IMPACT_UNIT=""; BEJ_IMPACT_N=""; BEJ_IMPACT_LINE=""
 # Absent, the gate below decides exactly as before (nv_gate is never defined).
 # shellcheck source=bin/lib/mc-noverdict.sh
 . "${BASH_SOURCE[0]%/*}/mc-noverdict.sh" 2>/dev/null || true
+# BH-11923: the report line of Mergify's current comment format. Absent, the
+# text scan below reads alone, as before (dqr_jq is never defined).
+# shellcheck source=bin/lib/mc-dequeue-report.sh
+. "${BASH_SOURCE[0]%/*}/mc-dequeue-report.sh" 2>/dev/null || true
 
 # _bej_knob <ENV> <default> — a merge-conductor lane knob for this project, a
 #   non-negative integer, else the default (the _fr_knob pattern).
@@ -99,11 +103,15 @@ _bej_dec() { local s="${1//%20/ }"; s="${s//%2C/,}"; printf '%s' "${s//%25/%}"; 
 #   rc 0 the newest dequeued mergify[bot] comment is bound to this head
 #   rc 1 there is none, or it is about another head
 #   rc 2 the JSON could not be read
-#   draft and named come from the LAST `Checks failed` line (Mergify appends
-#   one per bisect round; the last is the verdict). No network, no clock.
+#   The fields come from the comment's report line when it has one (`dqr`,
+#   BH-11923). Else draft and named come from the LAST `Checks failed` line
+#   (Mergify appends one per bisect round; the last is the verdict). No
+#   network, no clock.
 bej_parse_dequeue() {
-  local raw="$1" head="$2" line d n s c l
-  line=$(jq -r --arg re "$BEJ_PAYLOAD_RE" '
+  local raw="$1" head="$2" line d n s c l dq
+  dq='def dqr: null; '
+  declare -F dqr_jq >/dev/null 2>&1 && dq=$(dqr_jq)
+  line=$(jq -r --arg re "$BEJ_PAYLOAD_RE" "$dq"'
     def enc: gsub("%"; "%25") | gsub(" "; "%20") | gsub(","; "%2C");
     [ .[] | select(type == "object" and (.user.login // "") == "mergify[bot]"
                    and ((.body // "") | type == "string") and ((.body // "") | test($re)))
@@ -111,7 +119,11 @@ bej_parse_dequeue() {
     | sort_by([(.created_at // ""), (.id // 0)]) | last
     | if . == null then "NONE" else
         .body as $b
-        | ([$b | split("\n")[] | select(test("\\*\\*Checks failed\\*\\*"))] | last // "") as $cf
+        | ($b | dqr) as $r
+        | if $r != null then
+            [$r.draft, (if $r.named then "1" else "0" end), $r.sha, ([$r.checks[] | enc] | join(",")), ($r.links | join(","))]
+          else
+        ([$b | split("\n")[] | select(test("\\*\\*Checks failed\\*\\*"))] | last // "") as $cf
         | (($cf | capture("on draft #(?<d>[0-9]+)") | .d) // "") as $d
         | (if ($cf | test("identified as the failing PR")) then "1" else "0" end) as $n
         | ([$b | scan("Left the queue\\*\\*[^\\n]*? at `([0-9a-fA-F]{7,40})`")] | last // [""] | .[0]) as $s
@@ -122,7 +134,7 @@ bej_parse_dequeue() {
                 | select(.c != "")] as $bul
         | ([$bul[] | .c | enc] | join(",")) as $c
         | ([$bul[] | .u] | join(",")) as $l
-        | [$d, $n, $s, $c, $l] | map(if . == "" then "-" else . end) | @tsv end' <<<"$raw" 2>/dev/null) || return 2
+        | [$d, $n, $s, $c, $l] end | map(if . == "" then "-" else . end) | @tsv end' <<<"$raw" 2>/dev/null) || return 2
   [ -n "$line" ] || return 2
   [ "$line" = NONE ] && return 1
   IFS=$'\t' read -r d n s c l <<<"$line"
@@ -139,21 +151,25 @@ bej_parse_dequeue() {
 #   is skipped. Pure: reads the JSON only (BH-6000 part 5).
 #   rc 0 printed at least one line, 1 none, 2 the JSON could not be read.
 bej_eject_runs_parse() {
-  local raw="$1" slug="${2:-}" n="${3:-2}" out
+  local raw="$1" slug="${2:-}" n="${3:-2}" out dq
   case "$n" in ''|*[!0-9]*) n=2 ;; esac
-  out=$(jq -r --arg re "$BEJ_PAYLOAD_RE" --arg repo "https://github.com/$slug" --argjson n "$n" '
+  dq='def dqr: null; '
+  declare -F dqr_jq >/dev/null 2>&1 && dq=$(dqr_jq)
+  out=$(jq -r --arg re "$BEJ_PAYLOAD_RE" --arg repo "https://github.com/$slug" --argjson n "$n" "$dq"'
     [ .[]? | select(type == "object" and (.user.login // "") == "mergify[bot]"
                     and ((.body // "") | type == "string") and ((.body // "") | test($re)))
            | select(((.body | capture($re).p | fromjson? | .state) // "") == "dequeued") ]
     | sort_by([(.created_at // ""), (.id // 0)]) | reverse | .[:$n][]
     | .created_at as $at
     | .body as $b
+    | ($b | dqr) as $r
     | ([$b | split("\n")[] | select(test("\\*\\*Checks failed\\*\\*"))] | last // "") as $cf
-    | (($cf | capture("on draft #(?<d>[0-9]+)") | .d) // "") as $d
+    | (if $r != null then $r.draft else (($cf | capture("on draft #(?<d>[0-9]+)") | .d) // "") end) as $d
     | ($b | split("Failing checks:") | if length > 1 then (.[1] | split("\n## ") | .[0]) else "" end) as $fc
-    | $fc | split("\n")[] | select(test("^[[:space:]]*[-*] "))
-    | { c: ((capture("`(?<c>[^`]+)`") | .c) // ""),
-        u: ((capture("\\]\\((?<u>https?://[^)[:space:]]+)\\)") | .u) // "") }
+    | (if $r != null then range($r.checks | length) | { c: $r.checks[.], u: ($r.links[.] | if . == "-" then "" else . end) }
+       else $fc | split("\n")[] | select(test("^[[:space:]]*[-*] "))
+        | { c: ((capture("`(?<c>[^`]+)`") | .c) // ""),
+            u: ((capture("\\]\\((?<u>https?://[^)[:space:]]+)\\)") | .u) // "") } end)
     | select(.c != "")
     | (if .u != "" then .u elif ($d != "" and $repo != "https://github.com/") then "\($repo)/pull/\($d)" else "" end) as $url
     | select($url != "")

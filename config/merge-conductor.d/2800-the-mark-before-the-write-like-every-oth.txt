@@ -5,7 +5,7 @@
       mc_requeued_record "$KEY" "$HEAD"
       RQERR=$(mc_requeue_mergify "$SLUG" "$URL" "$HEAD"); RQRC=$?
       case "$RQRC" in
-        0|2) STATE=QUEUED; WHY="requeued on ${HEAD:0:8} after a flake ejection"
+        0|2) STATE=QUEUED; WHY="requeued on ${HEAD:0:8} after a flake ejection"; MC_RQC_OK=1
              command -v mc_fbh_clear >/dev/null 2>&1 && mc_fbh_clear "$KEY" "$HEAD" bystander
              mc_attempt_clear crdequeue "$KEY" "$HEAD" 2>/dev/null   # BH-2275: back in after a cleared CR
              mc_log "REQUEUED $KEY $HEAD — dequeued label off, $MC_MERGIFY_LABEL back on, Mergify acknowledged; its batch build decides from here"
@@ -37,13 +37,14 @@
   fi
   # ---- a stale Mergify dequeue on a freshly approved head (BH-3480) -------
   # Our merge-queue label plus a row that was QUEUED last tick reads as "in the
-  # queue" (mc_mergify_inqueue) even after Mergify dequeued the PR, and a plain
-  # `@mergifyio queue` does nothing on a dequeued PR. sdq_arm reads Mergify's
+  # queue" (mc_mergify_inqueue) even after Mergify dequeued the PR, and our label
+  # does not put a dequeued PR back. sdq_arm reads Mergify's
   # payload and requeues ONCE per head when a verdict newer than the dequeue
   # binds it, on BH-636's requeue mark and tick budget. Only for a labelled PR
   # Mergify is not visibly holding (no queued/checking label), so a queued PR
   # costs no read. MC_QUEUE_REENTRY=0 switches it off with the BH-636 arm.
-  if [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && [ "${CRHOLD:-0}" = 0 ] \
+  # Not for a head whose requeue was confirmed above (MC_RQC_OK, BH-11923).
+  if [ "$QUEUE" = 1 ] && [ "$PROVIDER" = mergify ] && [ "${CRHOLD:-0}" = 0 ] && [ "${MC_RQC_OK:-0}" = 0 ] \
      && [ "${MC_QUEUE_REENTRY:-1}" != 0 ] && [ "${PSTATE:-}" = OPEN ] \
      && { [ "$STATE" = READY ] || [ "$STATE" = QUEUED ]; } \
      && grep -qE "(^|,)$MC_MERGIFY_LABEL(,|\$)" <<<"${RAWLBL:-}" \

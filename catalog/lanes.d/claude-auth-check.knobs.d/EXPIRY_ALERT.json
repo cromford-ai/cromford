@@ -1,0 +1,12 @@
+{
+  "env": "EXPIRY_ALERT",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "required": false,
+  "read_in": "bin/expiry-alert.sh",
+  "note": "BH-11924: 1 = one alert before each stored *_EXPIRES or *_EXPIRES_AT date in the env dir, at each day count of EXPIRY_ALERT_DAYS. 0 = off, and the test-host route token's own daily alert (bin/lib/pool-testhost-route.sh) works as before."
+}

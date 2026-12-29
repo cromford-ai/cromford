@@ -178,7 +178,7 @@ brnc_decline() {
 
 # brnc_settle <p> <ck> <rkey> <reason> <url> [slug] — the requeue of the last
 #   no-change head. Prints one answer, always rc 0:
-#     requeued            `@mergifyio requeue` posted, Mergify's witness seen
+#     requeued            `@mergifyio queue` posted, Mergify's witness seen
 #     requeued awaiting   posted, the witness not seen yet (row WAIT_CI)
 #     queued              Mergify already holds the head (row QUEUED), or this
 #                         head was already requeued: 0 requeues

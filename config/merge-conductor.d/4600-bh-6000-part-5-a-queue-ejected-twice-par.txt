@@ -5,6 +5,8 @@
         # queue-ejected-twice park (rc 1) gets the fix round as before.
         # BH-9695: else a park with no named cause gets its one Mergify event
         # read and one more requeue (rc 0); rc 2 (a budget) waits a tick.
+        # BH-11923: first, the culprit mark of a head that this park is about.
+        command -v mc_shr_parked >/dev/null 2>&1 && mc_shr_parked "$SLUG" "$QKEY" "$QHEAD" "$QWHY"
         case "$QWHY" in queue-ejected-twice*)
           # BH-9438: a park labelled `unknown (no Mergify dequeue reason)`
           # before BH-9229 is re-read once; a conflict (rc 0) goes to the

@@ -752,5 +752,7 @@ if [ $((10#$HOUR % 6)) -eq 0 ]; then
     done
   done
 fi
+# BH-11924: one alert 7 days and one 1 day before each stored expiry date.
+[ -x "$H/bin/expiry-alert.sh" ] && HARNESS="$H" "$H/bin/expiry-alert.sh" >/dev/null 2>&1
 account_pin_sweep
 exit 0

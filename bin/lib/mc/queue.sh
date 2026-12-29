@@ -204,6 +204,54 @@ _mc_qc_affirm() {
   return 4
 }
 
+# mc_shr_on — rc 0 unless MC_SAME_HEAD_RULE is 0 (BH-11923, rule B): the
+#   settings row lane.merge-conductor.mc_same_head_rule, else the env var, else
+#   the knob's catalog default (1). A value that is not 0, or no value, is on.
+mc_shr_on() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob merge-conductor MC_SAME_HEAD_RULE "${P:-}" 2>/dev/null)
+  [ "${v:-${MC_SAME_HEAD_RULE:-}}" != 0 ]
+}
+
+# mc_same_head_hold <key> <head> — rc 0 when this head may not enter the queue
+#   (BH-11923): it is the culprit of a failed merge batch (`dqwculprit <key>
+#   <head>`), and only a new head clears that. The mark holds the sha, so a new
+#   head never matches it. The two callers _mc_qc_affirm exempts (the
+#   batch-resolve train, a console merge by the operator) are exempt here too.
+mc_same_head_hold() {
+  case "${MC_QC_EXEMPT:-}" in train|console) return 1 ;; esac
+  mc_shr_on || return 1
+  mc_attempt_has "dqwculprit $1 $2" 2>/dev/null
+}
+
+# _mc_shr_affirm <slug> <url> <head> — mc_same_head_hold for the two queue
+#   writers, before their first write. rc 0 go on; rc 4 refused, nothing
+#   written, stdout is the refusal, one mc_log line.
+_mc_shr_affirm() {
+  mc_same_head_hold "$1#$(mc_num_of_url "$2")" "$3" || return 0
+  printf 'refused: culprit head: only a new head clears it (%s)' "${3:0:12}"
+  command -v mc_log >/dev/null 2>&1 && mc_log "SAME_HEAD_REFUSED culprit head ${3:0:12} — NOT labelled or asked, only a new head clears it: $2"
+  return 4
+}
+
+# mc_rqwait_on / mc_rqwait_clear <key> <head> — the mark `rqwait <key> <head>`
+#   (BH-11923): the queue was asked for this head and Mergify has not confirmed
+#   it. mc_requeue_mergify and bin/lead-enqueue.sh write it before their first
+#   write; a confirmation, a merge or a newer dequeue clears it. While it
+#   stands, no reader takes our own label as "in the queue".
+mc_rqwait_on() { mc_attempt_has "rqwait $1 $2" 2>/dev/null; }
+mc_rqwait_clear() {
+  mc_rqwait_on "$1" "$2" || return 0
+  mc_attempt_clear rqwait "$1" "$2" 2>/dev/null || true
+}
+
+# mc_rq_failed_next <key> <head> — what follows a requeue that failed, for the
+#   log line and the page. A write that failed left `rqwait`, so mc_rqc_retry
+#   asks again; a refusal (rc 4) left none.
+mc_rq_failed_next() {
+  if mc_rqwait_on "$1" "$2"; then printf 'a later tick asks again'; else printf 'not tried again on this head'; fi
+}
+
 # mc_issue_comments_read <owner/repo> <n> [max] (BH-11117) — a PR's comment
 #   list, with the stdout and rc of gh_rest_issue_comments. It calls
 #   mc_issue_comments (the issue record, bin/merge-conductor.d/bh-11117-issue-record.sh)
@@ -552,12 +600,15 @@ mc_mergify_holds() {
 #   still carries its failed queue check and "Dequeued …" line, and reading
 #   those as an acknowledgement would stamp the row QUEUED and let the next
 #   settle pass count the same failure as a second ejection. Dropped first.
+#   BH-11923: three more titles are answers to our command and not a place in
+#   the queue, so FRESH drops them too: "Another queue action already ran",
+#   "Waiting for queue conditions to match", "No queue conditions matching".
 mc_mergify_witness() {
   local slug="$1" url="$2" head="$3" chk lab rc
   chk=$(mc_mergify_check_live "$slug" "$url" "$head"); rc=$?
   [ "$rc" = 0 ] || return "$rc"
   [ "${MC_WITNESS_FRESH:-0}" = 1 ] \
-    && chk=$(printf '%s\n' "$chk" | grep -viE '^[^|]*\|(failure|cancelled|timed_out|action_required|startup_failure|stale)\||^[^|]*\|[^|]*\|dequeued' | sed '/^$/d' || true)
+    && chk=$(printf '%s\n' "$chk" | grep -viE '^[^|]*\|(failure|cancelled|timed_out|action_required|startup_failure|stale)\||^[^|]*\|[^|]*\|(dequeued|another queue action already ran|waiting for queue conditions|no queue conditions matching)' | sed '/^$/d' || true)
   [ -n "$chk" ] && return 0
   lab=$(mc_pr_view "$url" .LABELS 2>/dev/null); rc=$?
   [ "$rc" = 0 ] || return "$rc"
@@ -1466,19 +1517,23 @@ mc_mergify_ask_due() {
 #         around the queue (a direct merge there is a lead action), and the
 #         console Merge button acks a terminal refusal.
 #   rc 1  a real failure: gh refused the write (missing label, no permission).
-#   rc 4  a human lead verdict is required; nothing written; stdout is the
-#         refusal (BH-3806, below).
+#   rc 4  a human lead verdict is required (BH-3806, below), or the head is the
+#         culprit of a failed batch (BH-11923); nothing written; stdout is the
+#         refusal.
 #
 # The three polls are the transient budget. Mergify posts its check within
 # seconds when the product is live, so "still nothing after three" means the
 # condition is standing, not slow.
 #   THE COMMAND IS THE 4th ARGUMENT (BH-636), defaulting to what every existing
-#   caller sends, so the re-entry path can ask for `@mergifyio requeue` — the
-#   only thing that re-embarks a PR Mergify dequeued on the same head — through
-#   this one function instead of a second copy of the label+comment+witness
-#   dance.
+#   caller sends, so the re-entry path can send another command through this
+#   one function instead of a second copy of the label+comment+witness dance.
+#   Since BH-11923 the re-entry sends the same `@mergifyio queue`.
+#   A head with `rqwait` (BH-11923) is read in FRESH mode here too, and rc 0 or
+#   2 clears that mark.
 mc_enqueue_mergify() {
   local slug="$1" url="$2" head="$3" cmd="${4:-@mergifyio queue}" err n vsnote=""
+  # BH-11923: a culprit head is refused before anything is published or asked.
+  _mc_shr_affirm "$slug" "$url" "$head" || return 4
   # BH-3348: the `lead-verdict` commit status FIRST, on the head being asked
   # for. Every caller reaches this only after its own head-bound verdict, and
   # cromford's queue_conditions require the status, so without it Mergify
@@ -1621,7 +1676,9 @@ mc_enqueue_mergify() {
   # CLEARED the moment Mergify answers (witnessed or merged): the ledger only
   # ever holds an ask nobody acknowledged, so a later legitimate ask on the same
   # head (a PR the queue took and later let go) is never swallowed.
-  local askf; askf=$(mc_mergify_ask_file "$slug" "$url")
+  local askf key; askf=$(mc_mergify_ask_file "$slug" "$url")
+  key="$slug#$(mc_num_of_url "$url")"
+  local fresh="${MC_WITNESS_FRESH:-0}"; mc_rqwait_on "$key" "$head" && fresh=1
   if mc_mergify_ask_due "$askf" "$head" "$cmd"; then
     # The post is mc_mergify_command (C2): as a PAT, never the App, whose
     # commands Mergify ignores. Recorded only when that post succeeded.
@@ -1638,8 +1695,8 @@ mc_enqueue_mergify() {
   case "$step" in ''|*[!0-9]*) step=0 ;; esac
   case "$limit" in ''|*[!0-9]*) limit=0 ;; esac
   while :; do
-    [ "$(mc_queue_state "$url" "$head")" = merged ] && { rm -f "$askf" 2>/dev/null; return 2; }
-    mc_mergify_witness "$slug" "$url" "$head" && { rm -f "$askf" 2>/dev/null; return 0; }
+    [ "$(mc_queue_state "$url" "$head")" = merged ] && { rm -f "$askf" 2>/dev/null; mc_rqwait_clear "$key" "$head"; return 2; }
+    MC_WITNESS_FRESH="$fresh" mc_mergify_witness "$slug" "$url" "$head" && { rm -f "$askf" 2>/dev/null; mc_rqwait_clear "$key" "$head"; return 0; }
     [ "$waited" -ge "$limit" ] && break
     sleep "$step"; waited=$((waited + step))
     [ "$step" -le 0 ] && break   # fixtures: one pass, no wait
@@ -1652,7 +1709,8 @@ mc_enqueue_mergify() {
 # mc_requeue_mergify <owner/repo> <pr-url> <head-sha> — PUT A DEQUEUED PR BACK.
 #   Return codes are mc_enqueue_mergify's, unchanged (0 witnessed, 2 merged
 #   meanwhile, 3 label on but nothing acknowledged, 1 refused, 4 a human lead
-#   verdict is required and nothing was labelled or asked), so the caller has
+#   verdict is required, or the head is a batch culprit (BH-11923), and nothing
+#   was labelled or asked), so the caller has
 #   one ladder to read; stdout is the reason on a refusal.
 #
 #   IT TOUCHES MERGIFY'S OWN LABEL, WHICH NOTHING ELSE HERE DOES. mc_dequeue_label
@@ -1663,19 +1721,39 @@ mc_enqueue_mergify() {
 #   so. A 404 is the label already being gone, which is the desired state and not
 #   a failure; ANY other refusal stops the whole thing, because a PR carrying
 #   `merge-queue` AND `dequeued` is a PR nobody queues and nobody can read.
+#
+#   THE COMMAND IS `@mergifyio queue` (BH-11923, the operator 2026-12-27). On #11807 our
+#   label alone left a dequeued PR out of the queue; the queue command put it
+#   back. rc 0 is Mergify's own confirmation in FRESH mode, never our label.
+#
+#   `rqwait <key> <head>` is written before the first write and is cleared by rc
+#   0 and 2 (in mc_enqueue_mergify). rc 1, rc 3 and a crash leave it, so
+#   mc_rqc_retry (bin/merge-conductor.d/bh-11923-same-head.sh) asks again on a
+#   later tick. rc 4 wrote nothing: it removes the mark this call wrote, and
+#   keeps one an earlier ask left, except on a culprit head. The first ask of a
+#   head also removes the ask ledger: an old ask of the first enqueue is the
+#   same command, and it must not swallow this one.
 mc_requeue_mergify() {
-  local slug="$1" url="$2" head="$3" n err
-  n=$(mc_num_of_url "$url")
+  local slug="$1" url="$2" head="$3" n err key had=0 rc=0
+  n=$(mc_num_of_url "$url"); key="$slug#$n"
+  # BH-11923: a culprit head goes back only as a new head, from any caller.
+  _mc_shr_affirm "$slug" "$url" "$head" || { mc_rqwait_clear "$key" "$head"; return 4; }
   # BH-8935: decided BEFORE the dequeued label DELETE, so a refusal writes
   # nothing; QC_OK then carries the decision into the inner enqueue.
   _mc_qc_affirm "$slug" "$url" "$head" || return 4
+  if mc_rqwait_on "$key" "$head"; then had=1; else
+    err=$(mc_mergify_ask_file "$slug" "$url"); [ -z "$err" ] || rm -f "$err" 2>/dev/null
+    mc_attempt_put "rqwait $key $head"
+  fi
   if ! err=$(prr_write "$slug" "$n" labels - gh api -X DELETE "repos/$slug/issues/$n/labels/dequeued" 2>&1 >/dev/null); then
     case "$err" in
       *404*|*"Not Found"*|*"Label does not exist"*) : ;;
       *) printf 'the dequeued label could not be removed (%s)' "$(head -1 <<<"$err")"; return 1 ;;
     esac
   fi
-  QC_OK="$slug#$n@$head" MC_WITNESS_FRESH=1 mc_enqueue_mergify "$slug" "$url" "$head" "${MC_MERGIFY_REQUEUE_CMD:-@mergifyio requeue}"
+  QC_OK="$slug#$n@$head" MC_WITNESS_FRESH=1 mc_enqueue_mergify "$slug" "$url" "$head" "${MC_MERGIFY_REQUEUE_CMD:-@mergifyio queue}" || rc=$?
+  [ "$rc" = 4 ] && [ "$had" = 0 ] && mc_rqwait_clear "$key" "$head"
+  return "$rc"
 }
 
 # mc_queue_inactive_alert <owner/repo> <url> — ONE alert per repo per UTC day for
@@ -1865,6 +1943,10 @@ $MC_CRDEQUEUE_TAG" >/dev/null 2>&1 \
 # authoritative because GitHub's PR list is eventually consistent. A head we
 # have since PUT BACK is not ejected any more (mc_ejection_live, BH-636) — the
 # bare mark would have made a requeued PR unable to ever read as queued again.
+#
+# A HEAD WITH `rqwait` (BH-11923) IS NOT QUEUED UNTIL MERGIFY SAYS SO: neither
+# the previous row nor a check from before the ask counts. The answer that
+# confirms it clears the mark.
 mc_mergify_inqueue() {
   local slug="$1" key="$2" url="$3" head="$4" labels="${5:-}" prev="${6:-}"
   mc_ejection_live "$key" "$head" && return 1
@@ -1873,8 +1955,12 @@ mc_mergify_inqueue() {
   # straight back in QUEUED, and the next settle pass would count our own
   # dequeue as an ejection strike. Cleared by the next witnessed enqueue.
   mc_attempt_has "crdequeue $key $head" 2>/dev/null && return 1
-  grep -qE '(^|,)(queued|checking)(,|$)' <<<"$labels" && return 0
+  grep -qE '(^|,)(queued|checking)(,|$)' <<<"$labels" && { mc_rqwait_clear "$key" "$head"; return 0; }
   grep -qE "(^|,)$MC_MERGIFY_LABEL(,|\$)" <<<"$labels" || return 1
+  if mc_rqwait_on "$key" "$head"; then
+    MC_WITNESS_FRESH=1 mc_mergify_witness "$slug" "$url" "$head" || return $?
+    mc_rqwait_clear "$key" "$head"; return 0
+  fi
   [ "$prev" = QUEUED ] && return 0
   # A head we re-queued is witnessed only by something newer than the failure
   # it was ejected on (BH-3776, see mc_mergify_witness).

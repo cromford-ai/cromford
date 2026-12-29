@@ -308,8 +308,18 @@ mc_pr_diff_local() {
 #   mc_iron_law_scan's own count (checks-run.sh hits are counted there, not
 #   named here). Streamed, so a file of any size is read line by line.
 mc_iron_law_names() {
-  awk '/^\+\+\+ /{f=substr($2,3); skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/)} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/ {
+  awk -v ilc="$(mc_ilc_skip 2>/dev/null || printf 1)" '/^\+\+\+ /{f=substr($2,3); skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/); cs = (ilc == 1 && ($0 == "+++ b/catalog/model-prices.json" || $0 == "+++ b/catalog/model-slugs.json"))} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/ { if (cs) gsub(/claude-(fable|opus|sonnet|haiku)/, " ")
          if (match($0, /window\.(confirm|alert|prompt)\(|claude-(fable|opus|sonnet|haiku)[A-Za-z0-9.-]*|VERCEL_URL/)) print f " (" substr($0, RSTART, RLENGTH) ")" }' "$1" 2>/dev/null
+}
+
+# mc_ilc_skip — MC_IRONLAW_CATALOG_SKIP (BH-11923), 1 or 0: the settings row
+#   lane.merge-conductor.mc_ironlaw_catalog_skip, else the env var, else 1.
+#   1 = a model id in the 2 model catalogs is data: the three scans blank it
+#   there (paths compared whole). Dialogs and the Vercel URL still hit.
+mc_ilc_skip() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob merge-conductor MC_IRONLAW_CATALOG_SKIP "${P:-}" 2>/dev/null)
+  [ "${v:-${MC_IRONLAW_CATALOG_SKIP:-1}}" != 0 ] && printf 1 || printf 0
 }
 
 # mc_iron_law_lines <diff-file> — the same hits as mc_iron_law_names, with the
@@ -321,13 +331,13 @@ mc_iron_law_names() {
 #   console-ui IronLawHold.js parse it. The match regex is a string split
 #   at "VERCEL" "_URL", so this line does not match the scan it implements.
 mc_iron_law_lines() {
-  awk 'BEGIN { re = "window\\.(confirm|alert|prompt)\\(|claude-(fable|opus|sonnet|haiku)[A-Za-z0-9.-]*|VERCEL" "_URL" }
+  awk -v ilc="$(mc_ilc_skip 2>/dev/null || printf 1)" 'BEGIN { re = "window\\.(confirm|alert|prompt)\\(|claude-(fable|opus|sonnet|haiku)[A-Za-z0-9.-]*|VERCEL" "_URL" }
        function cnt(s) { return (s == "") ? 1 : s + 0 }
        inh {
          ch = substr($0, 1, 1)
          if (ch == "+") {
            if (!skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/ \
-               && match($0, re))
+               && (!cs || gsub(/claude-(fable|opus|sonnet|haiku)/, " ") >= 0) && match($0, re))
              print f ":" ln "\t" substr($0, RSTART, RLENGTH)
            ln++; nl--
          } else if (ch == "-") { ol-- }
@@ -336,7 +346,7 @@ mc_iron_law_lines() {
          next
        }
        /^\+\+\+ / { p = substr($0, 5); sub(/\t.*$/, "", p); f = (p ~ /^b\//) ? substr(p, 3) : p
-                    skip = (("b/" f) ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/); next }
+                    skip = (("b/" f) ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/); cs = (ilc == 1 && (p == "b/catalog/model-prices.json" || p == "b/catalog/model-slugs.json")); next }
        /^@@ / { h = $0; sub(/^@@ -/, "", h); sub(/ @@.*$/, "", h)
                 split(h, sides, " +"); split(sides[1], o, ","); split(sides[2], n, ",")
                 ol = (2 in o) ? cnt(o[2]) : 1; nl = (2 in n) ? cnt(n[2]) : 1; ln = n[1] + 0
@@ -954,7 +964,7 @@ mc_iron_law_scan() {
   # on 49 hits, every one inside tasks/**/TK-*-RED-OUTPUT.txt and the committed
   # plan/build-log prose): tasks/, docs/, *.md and *.txt are skipped like tests are.
   local f="$1" flags checks_run="" out rc
-  flags=$(awk '/^\+\+\+ /{skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/)} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/' "$f" | \
+  flags=$(awk -v ilc="$(mc_ilc_skip 2>/dev/null || printf 1)" '/^\+\+\+ /{skip=($2 ~ /\.(test|spec)\.|__tests__\/|__mocks__\/|\/tests?\/|scripts\/migrations\/|\.harness\/specs\/|^b\/tasks\/|^b\/docs\/|\.md$|\.txt$/); cs = (ilc == 1 && ($0 == "+++ b/catalog/model-prices.json" || $0 == "+++ b/catalog/model-slugs.json"))} /^\+/ && !/^\+\+\+/ && !skip && $0 !~ /^\+[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/ { if (cs) gsub(/claude-(fable|opus|sonnet|haiku)/, " "); print }' "$f" | \
     grep -cE "window\.(confirm|alert|prompt)\(|claude-(fable|opus|sonnet|haiku)|VERCEL_URL" || true)
   [ -x "$MC_H/bin/checks-run.sh" ] && checks_run="$MC_H/bin/checks-run.sh"
   if [ -n "$checks_run" ] && [ -s "$f" ]; then

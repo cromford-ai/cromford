@@ -1,0 +1,12 @@
+{
+  "env": "EXPIRY_ALERT_DAYS",
+  "type": "string",
+  "default": "7,1",
+  "min": null,
+  "max": null,
+  "unit": null,
+  "zero_means": null,
+  "required": false,
+  "read_in": "bin/expiry-alert.sh",
+  "note": "BH-11924: the days before an expiry date at which bin/expiry-alert.sh alerts, comma-separated whole numbers. Only the smallest one already crossed is sent. A value with no usable number is read as 7,1."
+}

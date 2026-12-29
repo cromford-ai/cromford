@@ -146,6 +146,7 @@ tests/gh-page-reads.bh-10467-test.sh:generic-api-key:50
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:43
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:464
 tests/gh-token-live-test.sh:generic-api-key:26
+tests/hosted-board-assign.bh-12021-test.sh:curl-auth-header:52
 tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:175
 tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:350
 tests/hub-move.bh-7715-test.sh:generic-api-key:134
@@ -170,14 +171,15 @@ tests/lane-run-image.bh-7516-test.sh:generic-api-key:210
 tests/lane-run-image.bh-7516-test.sh:generic-api-key:210
 tests/lane-wake-gate.bh-9072-test.sh:generic-api-key:165
 tests/lane-wake-map.bh-9073-test.sh:generic-api-key:311
-tests/lead-enqueue.bh-11601-test.sh:generic-api-key:121
-tests/lead-enqueue.bh-11601-test.sh:generic-api-key:121
+tests/lead-enqueue.bh-11601-test.sh:generic-api-key:125
+tests/lead-enqueue.bh-11601-test.sh:generic-api-key:125
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:38
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:114
 tests/lead-review-report.bh-8945-test.sh:generic-api-key:55
 tests/lead-review-report.bh-8945-test.sh:generic-api-key:145
 tests/lead-reviews-lib.bh-1948-test.sh:generic-api-key:104
 tests/lib-root-records.bh-2613-test.sh:generic-api-key:296
+tests/lib/bh-11923-rig.sh:generic-api-key:227
 tests/lib/box-move-fixture.bh-8322.sh:generic-api-key:23
 tests/lib/box-move-isolation-fixture.bh-8325.sh:generic-api-key:27
 tests/lib/human-gate-harness.sh:generic-api-key:53
@@ -260,6 +262,8 @@ tests/run-decompose-fresh-token-test.sh:generic-api-key:55
 tests/run-decompose-fresh-token-test.sh:generic-api-key:62
 tests/run-decompose-inapp-deps-test.sh:generic-api-key:50
 tests/run-decompose.bh-1340-test.sh:generic-api-key:72
+tests/same-head-rule.bh-11923-test.sh:generic-api-key:228
+tests/same-head-rule.bh-11923-test.sh:generic-api-key:228
 tests/scale-fakes.bh-7906-test.sh:generic-api-key:102
 tests/scope-trk-route.bh-8449-test.sh:generic-api-key:47
 tests/secret-literals-token-length.bh-1124-test.sh:github-app-token:59

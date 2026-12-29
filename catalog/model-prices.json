@@ -57,6 +57,20 @@
       "cache_write": 0.000005,
       "slug": "anthropic/claude-opus-5.5"
     },
+    "claude-opus-5-6": {
+      "prompt": 0.000004,
+      "completion": 0.00002,
+      "cache_read": 2E-7,
+      "cache_write": 0.000005,
+      "slug": "anthropic/claude-opus-5.6"
+    },
+    "claude-sonnet-5-6": {
+      "prompt": 0.000002,
+      "completion": 0.00001,
+      "cache_read": 1E-7,
+      "cache_write": 0.0000025,
+      "slug": "anthropic/claude-sonnet-5.6"
+    },
     "claude-sonnet-5-5": {
       "prompt": 0.000002,
       "completion": 0.00001,
@@ -126,6 +140,20 @@
       "cache_read": 2E-7,
       "cache_write": 0.000005,
       "slug": "anthropic/claude-opus-5.5"
+    },
+    "anthropic/claude-opus-5.6": {
+      "prompt": 0.000004,
+      "completion": 0.00002,
+      "cache_read": 2E-7,
+      "cache_write": 0.000005,
+      "slug": "anthropic/claude-opus-5.6"
+    },
+    "anthropic/claude-sonnet-5.6": {
+      "prompt": 0.000002,
+      "completion": 0.00001,
+      "cache_read": 1E-7,
+      "cache_write": 0.0000025,
+      "slug": "anthropic/claude-sonnet-5.6"
     },
     "anthropic/claude-sonnet-5.5": {
       "prompt": 0.000002,
