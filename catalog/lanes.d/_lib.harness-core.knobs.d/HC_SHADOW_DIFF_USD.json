@@ -1,0 +1,11 @@
+{
+  "env": "HC_SHADOW_DIFF_USD",
+  "type": "float",
+  "default": 0.005,
+  "min": 0,
+  "unit": "USD",
+  "zero_means": "record every difference",
+  "required": false,
+  "note": "In shadow, two amounts that differ by more than this are recorded as a difference. Read by bin/lib/harness-core.sh as ${HC_SHADOW_DIFF_USD:-0.005}.",
+  "read_in": "bin/lib/harness-core.sh"
+}

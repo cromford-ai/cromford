@@ -58,7 +58,8 @@ test('BH-11760 quarantine terms: columns, index, knobs', async (t) => {
     const rows = Object.fromEntries(db.prepare(
       "SELECT key, value FROM settings WHERE key IN ('ci.quarantine.max_days','ci.quarantine.expired_limit')").all()
       .map((r) => [r.key, r.value]));
-    assert.deepEqual(rows, { 'ci.quarantine.max_days': '7', 'ci.quarantine.expired_limit': '200' });
+    assert.equal(rows['ci.quarantine.max_days'], '7');
+    assert.equal(rows['ci.quarantine.expired_limit'], '200');
   });
 
   await t.test('E-EXPLAIN: both expired reads use idx_flaky_quarantine_deadline on 10,000 rows', async () => {

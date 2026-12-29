@@ -116,7 +116,7 @@ SH
 # The coordination client: a ledger that answers what was put, and the
 # deploy_queue rows verbs (on only when $HARNESS/rows-on exists).
 cat > "$T/bin/jobs-client.sh" <<'SH'
-setting_get() { return 1; }
+setting_get() { return 2; }
 job_ledger_put() { printf '%s\t%s\t%s\t%s\n' "${1:-}" "${2:-}" "${3:-}" "${4:-}" >> "$HARNESS/calls/ledger"; }
 job_ledger_get() {
   local s

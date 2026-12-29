@@ -1,0 +1,16 @@
+{
+ "ticket": "BH-8846",
+ "note": "The nightly video dedup read (src/routes/video-dedup.js, GET /api/metrics/video-dedup). It reads one stage of one UTC day of cost_rows; its lane asks for yesterday, far inside cost_rows' hot floor, so it stays on the hot store. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/video-dedup.js",
+   "line_hint": 23,
+   "match": "FROM cost_rows",
+   "table": "cost_rows",
+   "window": "one UTC day (yesterday by default)",
+   "window_days": 1,
+   "class": "narrow",
+   "status": "hot-only"
+  }
+ ]
+}

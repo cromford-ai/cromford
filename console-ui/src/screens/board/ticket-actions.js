@@ -89,6 +89,26 @@ function Thread({ comments }) {
     </ol>`;
 }
 
+// BH-8921: who the ticket is assigned to. The server adds name and role only
+// for a live agent member; a builder is green, because that assign starts a build.
+const isBuilder = (a) => Boolean(a && a.kind === 'agent' && a.role === 'builder');
+
+// A lane's comment is not a person's turn: while it is the newest one, the gate
+// answers newest-comment-system, also for a ticket that a builder has.
+function newestIsLane(comments) {
+  const c = (comments || []).reduce((a, b) => (!a || String(b.createdAt) >= String(a.createdAt) ? b : a), null);
+  return Boolean(c && c.author && c.author.userId === 'system'); // the role of a lane token
+}
+
+function AssigneeChip({ a }) {
+  const named = a && a.name && a.name.toLowerCase() !== String(a.id).toLowerCase() ? ` (${a.name})` : '';
+  return html`
+    <span class=${`tag${isBuilder(a) ? ' tag--green' : ''}`} data-testid="hb-assignee">
+      ${a ? `${assigneeLabel(a)}${named}` : 'unassigned'}
+      ${a && a.role ? html`<b data-testid="hb-assignee-role" style="white-space:nowrap">${`role ${a.role}`}</b>` : null}
+    </span>`;
+}
+
 function Panel({ project, t, reload }) {
   const [comment, setComment] = useState('');
   const [toStatus, setToStatus] = useState(t.status);
@@ -116,14 +136,13 @@ function Panel({ project, t, reload }) {
 
   const mirrored = t.source && t.source !== 'hosted';
   const ext = mirrored ? safeHttpsUrl(t.externalUrl) : null;
-  const assignee = assigneeLabel(t.assignee);
 
   return html`
     <div class="hb-actions">
       <div class="hb-actions__now">
         <span class="tag" data-testid="hb-status">${`status: ${t.status}`}</span>
         <span class="tag" data-testid="hb-turn-now">${`turn: ${t.waitingOn || 'none'}`}</span>
-        <span class="tag" data-testid="hb-assignee">${assignee || 'unassigned'}</span>
+        <${AssigneeChip} a=${t.assignee}/>
         ${mirrored ? html`
           <span class="tag tag--warn" data-testid="hb-mirrored">
             ${`mirrored from ${t.source}`}
@@ -169,6 +188,10 @@ function Panel({ project, t, reload }) {
           <button type="button" class="btn btn--sm" disabled=${aw.busy || !who.trim()} onClick=${assign}>ASSIGN</button>
           <button type="button" class="btn btn--sm" disabled=${aw.busy || !t.assignee} onClick=${unassign}>UNASSIGN</button>
           <${Alert} text=${aw.err}/>
+          ${t.assignTrigger && !isBuilder(t.assignee) ? html`
+            <span class="section__note" data-testid="hb-assign-note">No build starts for this ticket yet. Assign it to a builder agent to start one.</span>` : null}
+          ${t.assignTrigger && isBuilder(t.assignee) && newestIsLane(t.comments) ? html`
+            <span class="section__note" data-testid="hb-comment-note">The newest comment is by the harness. Add a comment to start the build.</span>` : null}
         </div>
       </div>
 

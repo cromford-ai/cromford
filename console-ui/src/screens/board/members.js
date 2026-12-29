@@ -168,15 +168,17 @@ export function BoardMembersScreen({ project }) {
   const role = state.me && state.me.role;
   const manage = canManage(role);
 
+  // BH-8921: an agent row comes from settings row hosted_board_agents.<project>,
+  // so this screen shows it and does not change it.
   const columns = [
     { key: 'name', label: 'NAME', sort: (m) => m.displayName,
       cell: (m) => html`<button type="button" class="cell-name" data-testid="member-name"
         aria-expanded=${openId === m.id ? 'true' : 'false'}
         style="background:none;border:0;padding:0;color:inherit;cursor:pointer;text-decoration:underline;font:inherit"
         onClick=${() => setOpenId(openId === m.id ? null : m.id)}>${m.displayName}</button>` },
-    { key: 'email', label: 'EMAIL', sort: (m) => m.email, cell: (m) => m.email || '—' },
+    { key: 'email', label: 'EMAIL', sort: (m) => m.email, cell: (m) => m.email || (m.kind === 'agent' ? 'agent' : '—') },
     { key: 'role', label: 'ROLE', sort: (m) => m.role,
-      cell: (m) => (manage && m.status !== 'revoked'
+      cell: (m) => (manage && m.kind !== 'agent' && m.status !== 'revoked'
         ? html`<select class=${FIELD} data-testid="role-select" aria-label=${`role of ${m.displayName}`}
             value=${m.role} onChange=${(e) => changeRole(m, e.target.value)}>
             ${MEMBER_ROLES.map((r) => html`<option key=${r} value=${r}>${r}</option>`)}
@@ -189,7 +191,7 @@ export function BoardMembersScreen({ project }) {
   ];
   if (manage) {
     columns.push({ key: 'actions', label: 'ACTIONS', sort: null,
-      cell: (m) => (m.status === 'revoked' ? '' : html`<button type="button" class="btn btn--sm btn--danger" onClick=${() => revoke(m)}>REVOKE</button>`) });
+      cell: (m) => (m.kind === 'agent' || m.status === 'revoked' ? '' : html`<button type="button" class="btn btn--sm btn--danger" onClick=${() => revoke(m)}>REVOKE</button>`) });
   }
 
   let body;

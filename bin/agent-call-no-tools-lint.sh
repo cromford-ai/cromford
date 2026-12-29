@@ -2,7 +2,8 @@
 # bin/agent-call-no-tools-lint.sh [--base <ref>] [root]
 #
 # The agent-call-no-tools delta lint (BH-7276): an added bin/agent-call.sh call
-# in bin/**/*.sh must run with AGENT_CALL_NO_TOOLS=1, or carry a reviewed
+# in bin/**/*.sh must run with AGENT_CALL_NO_TOOLS=1 or under a policy
+# (AGENT_CALL_UNTRUSTED=<id>, BH-11966), or carry a reviewed
 # `# agent-call-tools: <reason>` marker on the line above it.
 #
 # WHY: a classifier prompt that carries a job log, a PR body or a fetched page
@@ -34,8 +35,14 @@
 #      function; for a top-level call, a column-0 `export` earlier in the file.
 #   c. the line directly above the command is `# agent-call-tools: <reason>`
 #      and the trimmed reason is 10 characters or more.
-# REMOVAL: a file whose diff removes more AGENT_CALL_NO_TOOLS=1 tokens than it
-# adds, and adds no valid marker, is a finding at the first removed line.
+#   d. a literal AGENT_CALL_UNTRUSTED=<id> (bare or quoted) is in the same
+#      logical command, before the script name, and the scanned checkout has
+#      catalog/untrusted-lanes.d/<id>.json. A variable or an earlier export
+#      is not accepted: the policy must be readable at the call.
+# REMOVAL: a file whose diff removes more lines with AGENT_CALL_NO_TOOLS=1 or a
+# literal AGENT_CALL_UNTRUSTED=<id> than it adds (an added policy counts when
+# its file exists), and adds no valid marker, is a finding at the first removed
+# line.
 # DELTA ONLY: a line already on the fork is never judged.
 #
 # BLIND SPOTS (a line lint, by design):
@@ -87,10 +94,19 @@ awk '
 [ -s "$TMP/lines" ] || exit 0
 
 # Shared awk helpers: code() is a line with its comment removed, flag() finds
-# the literal AGENT_CALL_NO_TOOLS=1, marker() returns the marker reason or "".
+# the literal AGENT_CALL_NO_TOOLS=1, pol() returns the id of a literal
+# AGENT_CALL_UNTRUSTED=<id> or "", known() says its policy file exists, and
+# marker() returns the marker reason or "".
+IDS=$(cd "$ROOT/catalog/untrusted-lanes.d" 2>/dev/null && for f in *.json; do [ -r "$f" ] && printf '%s ' "${f%.json}"; done)
 AWK_LIB='
 function code(s) { if (s ~ /^[ \t]*#/) return ""; sub(/(^|[ \t])#.*$/, "", s); return s }
 function flag(s) { return s ~ /(^|[^A-Za-z0-9_])AGENT_CALL_NO_TOOLS=(1|"1"|\0471\047)([^A-Za-z0-9_]|$)/ }
+function pol(s) {
+  if (!match(s, /(^|[^A-Za-z0-9_])AGENT_CALL_UNTRUSTED=([a-z0-9][a-z0-9-]*|"[a-z0-9][a-z0-9-]*"|\047[a-z0-9][a-z0-9-]*\047)([ \t]|$)/)) return ""
+  s = substr(s, RSTART, RLENGTH); sub(/^.*=/, "", s); gsub(/["\047 \t]/, "", s); return s
+}
+function known(id) { return id != "" && index(" " IDS, " " id " ") > 0 }
+function before(s) { return match(s, /\/agent-call\.sh/) ? substr(s, 1, RSTART) : s }
 function iscall(s) { return code(s) ~ /\/agent-call\.sh["\047]?[ \t]+[^ \t#|;&)]/ }
 function marker(s) {
   if (s !~ /^[ \t]*# agent-call-tools:/) return "\001"
@@ -103,7 +119,7 @@ awk -F'\t' '$1 == "+" { print $2 }' "$TMP/lines" | sort -u > "$TMP/files"
 while IFS= read -r P; do
   [ -r "$ROOT/$P" ] || die2 "cannot read $ROOT/$P"
   awk -F'\t' -v P="$P" '$1 == "+" && $2 == P { print $3 }' "$TMP/lines" > "$TMP/added"
-  awk -v P="$P" "$AWK_LIB"'
+  awk -v P="$P" -v IDS="$IDS" "$AWK_LIB"'
     FNR == NR { want[$1 + 0] = 1; next }
     { L[FNR] = $0; nl = FNR }
     END {
@@ -111,7 +127,7 @@ while IFS= read -r P; do
         if (!(N in want) || !iscall(L[N])) continue
         S = N; while (S > 1 && L[S - 1] ~ /\\[ \t]*$/) S--
         okay = 0
-        for (i = S; i <= N; i++) if (flag(code(L[i]))) okay = 1
+        for (i = S; i <= N; i++) if (flag(code(L[i])) || known(pol(before(code(L[i]))))) okay = 1
         r = (S > 1) ? marker(L[S - 1]) : "\001"
         if (!okay && r != "\001" && length(r) >= 10) okay = 1
         if (!okay) {
@@ -129,7 +145,7 @@ while IFS= read -r P; do
         }
         if (okay) continue
         if (r != "\001") why = "marker reason \"" r "\" is under 10 characters"
-        else why = "bin/agent-call.sh call without AGENT_CALL_NO_TOOLS=1 in scope or a \"# agent-call-tools: <reason>\" line above it (reason >= 10 chars)"
+        else why = "bin/agent-call.sh call without AGENT_CALL_NO_TOOLS=1 in scope, an AGENT_CALL_UNTRUSTED=<id> with a policy file in the command, or a \"# agent-call-tools: <reason>\" line above it (reason >= 10 chars)"
         printf "%s:%d: agent-call-no-tools: auth-bypass: %s\n", P, N, why
       }
     }
@@ -137,26 +153,29 @@ while IFS= read -r P; do
 done < "$TMP/files"
 
 # ── removed flags ────────────────────────────────────────────────────────────
-awk -F'\t' "$AWK_LIB"'
+awk -F'\t' -v IDS="$IDS" "$AWK_LIB"'
   {
     t = $0; sub(/^[^\t]*\t[^\t]*\t[^\t]*\t/, "", t)
     if (!($2 in seen)) { seen[$2] = 1; order[++k] = $2 }
-    if ($1 == "-" && flag(code(t))) { R[$2]++; if (!($2 in first)) first[$2] = $3 }
-    if ($1 == "+" && flag(code(t))) A[$2]++
+    c = code(t); f = flag(c); id = pol(c)
+    if ($1 == "-" && (f || id != "")) {
+      R[$2]++; if (!($2 in first)) { first[$2] = $3; what[$2] = f ? "AGENT_CALL_NO_TOOLS=1" : "AGENT_CALL_UNTRUSTED=" id }
+    }
+    if ($1 == "+" && (f || known(id))) A[$2]++
     if ($1 == "+") { r = marker(t); if (r != "\001" && length(r) >= 10) M[$2] = 1 }
   }
   END {
     for (i = 1; i <= k; i++) {
       p = order[i]
       if (R[p] + 0 > A[p] + 0 && !(p in M))
-        printf "%s:%d: agent-call-no-tools: auth-bypass: removes AGENT_CALL_NO_TOOLS=1 (%d removed, %d added)\n", p, first[p], R[p], A[p] + 0
+        printf "%s:%d: agent-call-no-tools: auth-bypass: removes %s (%d removed, %d added)\n", p, first[p], what[p], R[p], A[p] + 0
     }
   }
 ' "$TMP/lines" >> "$TMP/out" || die2 "the removal awk failed"
 
 cat "$TMP/out"
 if [ -s "$TMP/out" ]; then
-  echo "agent-call-no-tools: $(grep -c . "$TMP/out") finding(s); a classifier prompt is attacker text, and without AGENT_CALL_NO_TOOLS=1 agent-call runs claude with every tool and --dangerously-skip-permissions" >&2
+  echo "agent-call-no-tools: $(grep -c . "$TMP/out") finding(s); a classifier prompt is attacker text, and without AGENT_CALL_NO_TOOLS=1 or a policy agent-call runs claude with every tool and --dangerously-skip-permissions" >&2
   exit 1
 fi
 exit 0

@@ -53,7 +53,7 @@ test('W1 unknown key 404, bad key 400, no bearer 401', async (t) => {
   const r = await get(o.DB, 'loom:bh8844fixturevideo00000000000001');
   assert.equal(r.status, 404, JSON.stringify(r.body));
   assert.equal(r.body.error, 'not_found');
-  for (const k of ['', 'loom:', 'vimeo:123', 'loom:abc?x=1', 'https://loom.com/share/abc', `loom:${'a'.repeat(129)}`]) {
+  for (const k of ['', 'loom:', 'wistia:123', 'loom:abc?x=1', 'https://loom.com/share/abc', `loom:${'a'.repeat(129)}`]) {
     const b = await get(o.DB, k);
     assert.equal(b.status, 400, `key ${JSON.stringify(k)}: ${JSON.stringify(b.body)}`);
   }
@@ -123,7 +123,7 @@ test('W4 bad PUT bodies are 400 and write no row', async (t) => {
     const r = await put(o.DB, body('loom:w4', 1, ctx));
     assert.equal(r.status, 400, `context ${JSON.stringify(ctx)}: ${JSON.stringify(r.body)}`);
   }
-  assert.equal((await put(o.DB, body('vimeo:1', 1, PARTIAL))).status, 400);
+  assert.equal((await put(o.DB, body('wistia:1', 1, PARTIAL))).status, 400);
   assert.equal((await put(o.DB, { complete: 1, context: PARTIAL })).status, 400);
   assert.equal((await put(o.DB, body('loom:w4', 'yes', PARTIAL))).status, 400);
   assert.equal(o.db.prepare('SELECT COUNT(*) AS n FROM video_contexts').get().n, 0);

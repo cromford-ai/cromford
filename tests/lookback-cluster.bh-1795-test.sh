@@ -54,6 +54,8 @@ fresh() {
   cp "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/lanes-registry.sh" "$DIR/bin/lib/env-path.sh" \
      "$DIR/bin/lib/lookback-common.sh" "$H/bin/lib/"
   [ -r "$LIBF" ] && cp "$LIBF" "$H/bin/lib/"
+  # The call is fenced (BH-11966), so the lib needs both untrusted-input libs.
+  scratch_install_closure bin/lib/untrusted-lane.sh "$H" >/dev/null || bad "closure untrusted-lane"
   cp "$PROMPTF" "$H/catalog/prompts/"
   cp "$REG" "$H/catalog/lanes.json"
   cat > "$H/bin/lib/lane-model.sh" <<'SH'
@@ -207,7 +209,7 @@ has "PP1 items ride" "$P" '"id":"x1"'
 fresh; LONG=$(printf 'x%.0s' $(seq 1 500))
 jq --arg r "$LONG" '.items[0].reason = $r' "$FX/bundle.json" > "$T/long.json"
 BUNDLE="$T/long.json" unit STUB_ANSWER="$FX/answer-e0.json"
-eq "PP2 reason cut to 300" "$(awk '/^## Items/{f=1;next} f' "$T/prompt.1" | jq -r 'select(.id=="r1")|.reason|length' 2>&1)" 300
+eq "PP2 reason cut to 300" "$(awk '/^## Items/{f=1;next} f && /^[{]/' "$T/prompt.1" | jq -r 'select(.id=="r1")|.reason|length' 2>&1)" 300
 # P1: no prompt file -> rc 75, no spend
 fresh; rm -f "$H/catalog/prompts/lookback-cluster.md"; unit STUB_ANSWER="$FX/answer-c1.json"
 eq "P1 rc" "$RC" 75

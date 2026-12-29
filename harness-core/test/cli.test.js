@@ -46,7 +46,7 @@ test('C2b a path-shaped command name is not a command', () => {
   assert.equal(r.body.field, 'command');
 });
 
-for (const name of ['cost-row', 'classify']) {
+for (const name of ['classify']) {
   test(`C3 ${name} exits 2 "not built"`, () => {
     const r = hc([name], '{}');
     assert.equal(r.status, 2);

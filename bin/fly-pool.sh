@@ -709,6 +709,8 @@ fp_mc_lib_load() {
 # HOLD gate for the spawn loop (BH-1075)
 # shellcheck source=bin/lib/hold.sh
 [ -r "$HARNESS/bin/lib/hold.sh" ] && . "$HARNESS/bin/lib/hold.sh"
+# shellcheck source=bin/lib/assign-gate.sh
+[ -r "$HARNESS/bin/lib/assign-gate.sh" ] && . "$HARNESS/bin/lib/assign-gate.sh"
 # >>> issue record (BH-11117) (tests/issue-record-pool-mc.bh-11117-test.sh runs this block)
 # The pool's two comment-list reads go through the issue record
 # (bin/lib/issue-record.sh irr_read): the hold read of a ticket the ai-build
@@ -2743,6 +2745,13 @@ pool_spawn_decision() {
       # Clearing it here deleted and re-wrote the hold row on every tick.
       [ -f "$(pool_terminal_path "$KEY")" ] || pool_hold_clear "$KEY" || true ;;
   esac
+  # >>> assign gate (BH-8921)
+  # 1b. A hosted-board ticket can lose its builder agent after the enqueue (BH-8921).
+  if command -v assign_refused >/dev/null 2>&1 && BIN="$HARNESS/bin" assign_refused "$P" "$TICKET" "$KEY"; then
+    say "skipping $KEY: not assigned to a builder agent — it stays queued"
+    return 1
+  fi
+  # <<< assign gate
   # 2. Existing open PR for this branch: comment once and park the queue file.
   pr_exists_for_key_rest "$KEY"
   _pr_rc=$?

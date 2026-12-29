@@ -10,6 +10,8 @@
 #        triage-gate.sh <project> --thread <tid> -> one ticket's thread as JSON (TRIAGE-STATE), rc 1 = none
 #        triage-gate.sh <project> --buildable-strict <tid> -> --buildable, but a read that fails is
 #                                  BLOCKED unreadable (TRIAGE-STATE launches fail closed)
+#        triage-gate.sh <project> --assigned <tid> -> only the assignee question of --buildable:
+#                                  BLOCKED not-assigned-to-builder or OK (BH-8921)
 # Always exits 0. FAIL-OPEN: any fetch/parse problem prints RUN — a broken gate
 # spends money, never misses a ticket. ONE fail-CLOSED exception (BH-1955): on
 # the generic in-app arm, an env file whose token/base cannot be resolved to
@@ -76,7 +78,7 @@ GATE="$HARNESS/state/$PROJECT.gate.json"
 # until the libs below are sourced (tgr_relay_run). Any unknown answer (no row,
 # an outage, no client, no lib, over the cap) still answers RUN.
 RR_JSON_PENDING=0
-if [ "$MODE" != "--signal" ] && [ "$MODE" != "--thread" ] && [ "$MODE" != "--buildable-strict" ] && ls "$HARNESS/state/remote-results/$PROJECT/"*.json >/dev/null 2>&1; then
+if [ "$MODE" != "--signal" ] && [ "$MODE" != "--thread" ] && [ "$MODE" != "--buildable-strict" ] && [ "$MODE" != "--assigned" ] && ls "$HARNESS/state/remote-results/$PROJECT/"*.json >/dev/null 2>&1; then
   RR_JSON_PENDING=1
 fi
 PENDING="$HARNESS/state/$PROJECT.gate.pending"
@@ -296,7 +298,7 @@ case "$REG_ARM" in
             command -v _bc_alert >/dev/null 2>&1 \
               && _bc_alert "$PROJECT" "the $_TK tracker context did not load (${TRK_CTX_MISSING:-context}${_TKW:+: $_TKW})" triage-gate
             case "$MODE" in
-              --buildable|--buildable-strict) echo "BLOCKED token-unresolved" ;;
+              --buildable|--buildable-strict|--assigned) echo "BLOCKED token-unresolved" ;;
               --pending|--signal|--thread) exit 1 ;;
               --seed) echo "SEED-FAILED (the $_TK tracker context did not load)" ;;
               *) echo "SKIP token-unresolved" ;;
@@ -341,7 +343,7 @@ case "$REG_ARM" in
           _bc_alert "$PROJECT" "$HENV/$PROJECT.env sets $_EMPTY_VAR to an empty value" triage-gate
         fi
         case "$MODE" in
-          --buildable|--buildable-strict) echo "BLOCKED token-unresolved" ;;
+          --buildable|--buildable-strict|--assigned) echo "BLOCKED token-unresolved" ;;
           --pending)   exit 1 ;;
           --signal|--thread) exit 1 ;;
           *)           echo "SKIP token-unresolved" ;;
@@ -683,7 +685,8 @@ contested_gate() { # <ticket-id or KEY> -> OK | BLOCKED contested=<path> winner=
 # have no waitingOn/triageVerdict, so they are always OK here.
 # Reasons, in the order they are checked: dependencies (a board that serves the
 # dependency primitive said `blocked: true` — keys named), waitingOn=client,
-# triageVerdict=<verdict>, newest-comment-system.
+# triageVerdict=<verdict>, newest-comment-system, not-assigned-to-builder (a
+# hosted board whose project has a builder agent, BH-8921).
 # newest-comment-system has ONE exemption (BH-3970): the board OS writes its own
 # `[AI Triage] …` verdict as the same internal system actor the harness writes
 # with, so on its own that note read as our write and starved every ticket the
@@ -691,13 +694,21 @@ contested_gate() { # <ticket-id or KEY> -> OK | BLOCKED contested=<path> winner=
 # `[AI Triage]` on a ticket the board itself says is triageVerdict=ready AND
 # waitingOn=team is not a reason to block. Anything else by that actor (a
 # close-out, a note, a check-in) still is: that is the self-write guard.
+# unassigned_raw <ticket json> — rc 0 when the hosted board has a live builder
+# agent and the ticket is not assigned to one (BH-8921).
+unassigned_raw() {
+  case "${BP:-}" in /api/hosted-board/*) ;; *) return 1 ;; esac
+  [ "$(printf '%s' "$1" | jq -r '
+     (.assignTrigger? // .ticket.assignTrigger? // false) == true
+     and ((.assignee? // .ticket.assignee? // {}) | (.kind? == "agent" and .role? == "builder") | not)' 2>/dev/null)" = true ]
+}
 buildable_gate() {
   local tid="${1:-}"
   [ -n "$tid" ] || { echo "OK"; return 0; }
   # Contested holds are local files, so this runs BEFORE the GitHub-Issues
   # early return below — those boards have holds too, they just have no
   # waitingOn/triageVerdict to fetch.
-  local _cg; _cg=$(contested_gate "$tid")
+  local _cg=""; [ "${ASSIGNED_ONLY:-0}" = 1 ] || _cg=$(contested_gate "$tid")
   case "$_cg" in BLOCKED*) echo "$_cg"; return 0 ;; esac
   [ -n "${GH_ISSUES_REPO:-}" ] && { echo "OK"; return 0; }
   # The client-court guard reads a read it could not make as OK (fail-open, it
@@ -730,6 +741,13 @@ buildable_gate() {
   esac
   if [ "${BUILDABLE_STRICT:-0}" = 1 ] && ! printf '%s' "$raw" | jq -e 'type=="object"' >/dev/null 2>&1; then
     echo "$unread"; return 0
+  fi
+
+  # --assigned: the other reasons below must not hide this one from a caller
+  # that asks only about the assignee (bin/lib/assign-gate.sh).
+  if [ "${ASSIGNED_ONLY:-0}" = 1 ]; then
+    if unassigned_raw "$raw"; then echo "BLOCKED not-assigned-to-builder"; else echo "OK"; fi
+    return 0
   fi
 
   # DEPENDENCIES FIRST (BH-815). A blocked ticket is not buildable whatever the
@@ -841,11 +859,25 @@ buildable_gate() {
   if [ "$(printf '%s' "$raw" | jq -r '.ticket.ownUnknown? // false' 2>/dev/null)" = true ]; then
     echo "$unread"; return 0
   fi
+
+  # >>> agent assign trigger (BH-8921, docs/HOSTED-BOARD-AGENTS.md)
+  # On a hosted board, "assigned to a builder agent" starts a build. Both fields
+  # are in the ticket read above (no new call): assignTrigger is true only when
+  # the project has a live builder agent, and assignee.role is set only for a
+  # live agent member. No assignTrigger (no builder agent, an older worker) or a
+  # jq failure falls through to today's checks. Triage still sees the ticket
+  # (bin/lib/rt/shards.sh) and a finished build still closes out
+  # (bin/board-closeout.sh): both name this reason. It is checked last, so a
+  # ticket whose newest comment is ours keeps the self-write reason, and the
+  # shard guard drops it as before.
+  if unassigned_raw "$raw"; then echo "BLOCKED not-assigned-to-builder"; return 0; fi
+  # <<< agent assign trigger
   echo "OK"; return 0
 }
 
-if [ "$MODE" = "--buildable" ] || [ "$MODE" = "--buildable-strict" ]; then
+if [ "$MODE" = "--buildable" ] || [ "$MODE" = "--buildable-strict" ] || [ "$MODE" = "--assigned" ]; then
   [ "$MODE" = "--buildable-strict" ] && BUILDABLE_STRICT=1
+  [ "$MODE" = "--assigned" ] && ASSIGNED_ONLY=1
   TID="${3:-}"
   buildable_gate "$TID"
   exit 0

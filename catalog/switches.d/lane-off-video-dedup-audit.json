@@ -1,0 +1,1 @@
+{"name":"lane-off-video-dedup-audit","readers":["bin/video-dedup-audit.sh"],"box_scoped":false,"what":"turns off the nightly video dedup audit lane (BH-8846): no video-dedup read and no alert"}

@@ -60,7 +60,10 @@ FD=docs/PR-OWNERSHIP.d
 # dff2bd0a16ddf62b to the render of that text and the fragment count is 14.
 # TEST-CHANGE (BH-11969): the enroll re-check set names WAIT_LEAD (10-hooks.md),
 # so the pin moved from 4d7fd53773115301 to the render of that text.
-BASE_SHA=e906dcf9e292c12c
+# TEST-CHANGE (BH-11983): the stranded re-check names HEAD_MOVED and WAIT_REVIEW
+# and its two guards, and long lines are wrapped (10-hooks.md), so the pin moved
+# from e906dcf9e292c12c to the render of that text.
+BASE_SHA=19ef5a3fdea02759
 STEP='lane renders generate and their sources validate'
 
 PASS=0; FAIL=0

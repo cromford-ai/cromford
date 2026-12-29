@@ -1,0 +1,8 @@
+[
+  {
+    "path": "deploy-stop",
+    "class": "cache",
+    "authority": "the deploy_stop ledger row (BH-11925)",
+    "note": "state/deploy-stop/<project>: this box's copy of that project's deploy stop, written and removed by bin/lib/deploy-revert.sh (dr_stop, dr_clear_stop, dr_stopped). Read only when the ledger does not answer. At most one file per project."
+  }
+]

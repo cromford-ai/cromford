@@ -162,6 +162,9 @@ if [ "$SHARD_ON" = 1 ]; then
   # 1 = on); 0 checks one unit at a time. No triage_shard_concurrency (a rig
   # that runs this block alone) or no temp directory: one at a time, as before.
   # A worker that dies leaves no answer, and the unit stays (fail-open).
+  # BH-8921: a board unit that is only not assigned to a builder agent stays. The
+  # assign starts a BUILD; triage still has to read a new or mentioned ticket.
+  # bin/fly-dispatch.sh refuses the launch until the assign.
   if [ -s "$SHARD_UNITS" ]; then
     _filtered=$(mktemp)
     _blocked=""
@@ -219,8 +222,10 @@ if [ "$SHARD_ON" = 1 ]; then
       while IFS='	' read -r _k _cls _line; do
         _ci=$((_ci+1)); _gb="OK"
         [ -r "$_cdir/$_ci" ] && _gb=$(<"$_cdir/$_ci")
-        case "$_gb" in
-          BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
+        case "$_cls:$_gb" in
+          "board:BLOCKED not-assigned-to-builder") printf '%s	%s	%s
+' "$_k" "$_cls" "$_line" >> "$_filtered" ;;
+          *:BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
           *) printf '%s	%s	%s
 ' "$_k" "$_cls" "$_line" >> "$_filtered" ;;
         esac
@@ -229,8 +234,10 @@ if [ "$SHARD_ON" = 1 ]; then
     else
       while IFS='	' read -r _k _cls _line; do
         _rt_court_one "$_k" "$_cls"
-        case "$_gb" in
-          BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
+        case "$_cls:$_gb" in
+          "board:BLOCKED not-assigned-to-builder") printf '%s	%s	%s
+' "$_k" "$_cls" "$_line" >> "$_filtered" ;;
+          *:BLOCKED*) _blocked="$_blocked $_k ($_gb)" ;;
           *) printf '%s	%s	%s
 ' "$_k" "$_cls" "$_line" >> "$_filtered" ;;
         esac

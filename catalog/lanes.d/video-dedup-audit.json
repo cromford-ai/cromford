@@ -1,0 +1,34 @@
+{
+  "id": "video-dedup-audit",
+  "name": "video dedup audit",
+  "scope": "hub",
+  "script": "bin/video-dedup-audit.sh",
+  "cadence": "50 4 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-video-dedup-audit",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "VIDEO_DEDUP_RATIO_MAX",
+      "type": "float",
+      "default": 1.2,
+      "min": 1,
+      "max": 100,
+      "unit": "ratio",
+      "zero_means": null,
+      "note": "BH-8846: billed Deepgram requests of one day divided by the distinct (media key, step) pairs. A ratio ABOVE this sends one warn alert (id video-dedup-ratio). 1.2 is the ticket's number. A value that is not a number falls back to 1.2 and the run log says so."
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/video-dedup-audit.log"
+  }
+}

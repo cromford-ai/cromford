@@ -1,0 +1,3 @@
+[
+    {"path": "untrusted-hook-settings", "class": "cache", "authority": "the policy file catalog/untrusted-lanes.d/<id>.json (BH-11966)", "note": "state/untrusted-hook-settings/<id>.json: the claude --settings file that wires bin/untrusted-tool-guard.py to one policy. ul_call_check (bin/lib/untrusted-lane.sh) writes it tmp+mv before each policy call that allows a tool; the content depends only on the harness root and the policy id. One file per policy, no growth, no retention job. Losing it costs nothing: the next call writes it again. Machine-local, never carried"}
+]

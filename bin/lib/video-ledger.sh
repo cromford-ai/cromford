@@ -8,8 +8,8 @@
 # and the same Deepgram call again. This lib checks and claims the media key in
 # the fleet once-ledger BEFORE any spend, and replays a paid result on any box.
 #
-# TWO STORES, one subject (the media key: loom:<id>, youtube:<id>,
-# upload:<id>, ghasset:<uuid>; never a URL):
+# TWO STORES, one subject (the media key, vl_key_ok below: a provider and its
+# id, or att:<sha256 of the bytes>; never a URL):
 #   ledgers (kind video_media, PK (kind, key)) — the state: working (claimed),
 #     retry (failed, attempts < video.max_attempts), and the terminals ok,
 #     empty, failed, unavailable. Detail:
@@ -19,6 +19,9 @@
 #     and the still times. The ledger detail is cut at 4,000 characters, so the
 #     text cannot live there.
 #   ledgers kind video_media_ask — the one ask per media key (terminal asked).
+#   ledgers kind video_media_alias (BH-8846) — key <project>/upload:<attachment
+#     id>, status linked, detail to=att:<sha256>: which bytes a board attachment
+#     has, so a box does not download it to find its key. It allows no spend.
 #
 # MODES. vl_mode is `fleet` when the jobs client is loaded (job_ledger_claim)
 # and JOBS_URL and HARNESS_SECRET are set; else `none`, and every function
@@ -46,6 +49,7 @@ command -v cost_append >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/cost-row.sh" 2
 
 VL_KIND=video_media
 VL_ASK_KIND=video_media_ask
+VL_ALIAS_KIND=video_media_alias
 VL_TERMINAL=ok,empty,failed,unavailable
 # The stale_s range that the worker's POST /api/ledger/claim accepts
 # (worker/jobs/src/routes/ledger.js). Not a knob: a value outside it is a 400.
@@ -73,9 +77,38 @@ vl_mode() {
   fi
 }
 
-# vl_key_ok <key> — rc 0 for a media key the store accepts (the route's regex).
+# vl_key_ok <key> — rc 0 for a media key the store accepts: the KEY_RE of
+# worker/jobs/src/routes/video-contexts.js and video-frames.js. upload is the
+# attachment key from before BH-8846; paid rows still have it.
 vl_key_ok() {
-  [[ "${1:-}" =~ ^(loom|youtube|upload|ghasset):[A-Za-z0-9_-]{1,128}$ ]]
+  [[ "${1:-}" =~ ^(loom|youtube|upload|ghasset|gdrive|zoom|fathom|vimeo|att):[A-Za-z0-9_-]{1,128}$ ]]
+}
+
+# vl_att_ok <key> — rc 0 for the content key of an attachment.
+vl_att_ok() { [[ "${1:-}" =~ ^att:[0-9a-f]{64}$ ]]; }
+
+# vl_alias_get <project>/upload:<id> — prints att:<sha256>. rc 0 found, 2 no
+#   alias (also a value that is not a content key, and mode none), 1 the ledger
+#   did not answer.
+vl_alias_get() {
+  local row rc=0 to
+  [ "$(vl_mode)" = fleet ] || return 2
+  row=$(job_ledger_row "$VL_ALIAS_KIND" "${1:-}") || rc=$?
+  case "$rc" in 0) ;; 2) return 2 ;; *) return 1 ;; esac
+  [ "$(jq -r '.status // empty' <<<"$row" 2>/dev/null)" = linked ] || return 2
+  to=$(_vl_field "$(jq -r '.detail // empty' <<<"$row" 2>/dev/null)" to)
+  vl_att_ok "$to" || return 2
+  printf '%s' "$to"
+}
+
+# vl_alias_put <project>/upload:<id> <att:sha256> — rc 0 written, or mode none
+#   (there is no fleet to tell); rc 1 not written.
+vl_alias_put() {
+  vl_att_ok "${2:-}" || return 1
+  [ "$(vl_mode)" = fleet ] || return 0
+  job_ledger_put "$VL_ALIAS_KIND" "${1:-}" linked "to=$2" >/dev/null && { vc_log "alias $1 $2"; return 0; }
+  vc_log "alias $1 not written"
+  return 1
 }
 
 # _vl_field <detail> <name> — one field of the detail string.

@@ -8,7 +8,7 @@ merge authority applies to these PRs like any other.
 
 | # | Workstream | Status | Where |
 |---|-----------|--------|-------|
-| 1 | Post-deploy verification: prod QA smoke + error watch + auto-revert | NOT STARTED | harness (new bin/post-deploy-verify.sh + deploy-train integration; needs per-app Sentry read) |
+| 1 | Post-deploy verification: live check, signed-in check, error watch, auto-revert | PARTIAL (BH-11925). Built: the deploy train's revert, `observe-only` for every project. After a failed deploy the train records the merges it would revert and opens no PR. NOT built: the live check after a deploy, the coverage table per project, the monthly revert drill, and the error watch (Sentry). No real revert has run through this code. A project's `act` row does nothing until its live check and the drill exist and pass | harness (`bin/lib/deploy-revert.sh`, `bin/deploy-train.sh`, `bin/deploy-stop.sh`). Mode row: `deploy_watch.mode.<project>` = `off`, `observe` or `act`. Steps: docs/notes/2026-12-28-BH-11925-revert-library.md |
 | 2 | Earned-autonomy dial: metrics set per-project tier scope | PARTIAL — the DEMOTION half shipped (Wave D). The first graduation step is merged with BH-1668 (live proof pending until the first unattended enqueue is observed on a real board): a tier-2 PR on a Mergify repo that the conductor classified READY, with an APPROVE on its head, the required check green and `mergeable_state` clean, enqueues itself (`@mergifyio queue` under a PAT, once per head; `MC_AUTOENQUEUE`, docs/MERGE-CONDUCTOR.md section 4). Per-project tier-scope graduation is still not built | harness (reopen-metrics.sh now iterates fleet.conf + reads GitHub-Issues reopens; run-build tier gate forces tier-2 above `REOPEN_DEMOTE_RATE`. Knobs: `REOPEN_DEMOTE_RATE`=0.15, `REOPEN_MIN_SAMPLE`=10, `REOPEN_EXTRA_LENS`=0, `REPAIR_TIER_MAX`=2, `REPAIR_TIER_ENFORCE`=0 (the repair-round demoter, SDLC item 3: counted and recorded on every build, disarmed until `REPAIR_TIER_ENFORCE=1` is set in `env/global.env`), `SCOPE_GATE_ENFORCE`=0 (the scope-gate demoter, SDLC item 4: the diff is classified against the plan's file list on every build and only the `protected` verdict is demotion-eligible, disarmed until `SCOPE_GATE_ENFORCE=1` is set in the same file). `KIND_GATE_ENFORCE`=0 (the bug-flow demoter, SDLC item 7: every build is classified `bug|feature|copy|migration|infra` and recorded, and a bug whose plan carries no complete `## Reproduction` is demotion-eligible — the same flag also arms the copy skips, so it withholds a merge AND removes verification, which is why it ships disarmed). Nothing here can WIDEN autonomy — post-merge review / tier-1 expansion stays out until the fleet-wide rate has weeks of data) |
 | 3 | Ephemeral staging with synthetic seed data | NOT STARTED | app-side; investigation tickets per board |
 | 4 | CI for the harness repo | SHIPPED in this PR (.github/workflows/harness-ci.yml) | this repo |
@@ -20,8 +20,8 @@ merge authority applies to these PRs like any other.
 | 10 | Structural anomaly gates on build records | NOT STARTED | harness (RESULT anomalies as structured severity entries; sweep/watchers refuse on unacknowledged warnings, explicit acknowledge step with resolution — the stale-note starvation, formalized). From the Riker review |
 
 Sequencing: 4+8 first (this PR), then 5 and 7 (mechanical, high leverage), then
-2 (needs 14d of reopen baseline, collecting since 2026-08-19), then 1 (largest
-harness build), 3 and 6 ride the app boards at their own pace.
+2 (needs 14d of reopen baseline, collecting since 2026-08-19), then 1 (the revert
+is built, observe-only; the live check and the drill are next), 3 and 6 ride the app boards at their own pace.
 
 One-shot analyses (not workstreams): determinism audit of our own pipeline
 (Riker's pivot-audit method — which LLM stage decisions are ~deterministic

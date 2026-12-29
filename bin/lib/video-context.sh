@@ -4,7 +4,7 @@
 #
 # One format, one writer. vc_normalize turns a board's ticket answer into the
 # block below; vc_fallback makes the same block on this box when the board has
-# no video fields and the ticket links a Loom, a YouTube video or an upload.
+# no video fields and the ticket links or attaches a video or audio file.
 #
 #   {source: "board"|"fallback"|"none", videoCheck, listConfirmed, note,
 #    videos: [{n, id, status, statusReason, transcript, lines: [{atSec, text}],
@@ -68,6 +68,9 @@ vc_knob() {
 # The fleet ledger and the paid-result store (BH-8844).
 # shellcheck source=video-ledger.sh
 . "${BASH_SOURCE[0]%/*}/video-ledger.sh" || return 1
+# The source kinds and the content key of an attachment (BH-8846).
+# shellcheck source=video-sources.sh
+. "${BASH_SOURCE[0]%/*}/video-sources.sh" || return 1
 # The choice of stills, their fleet store and the `## Video frames` block (BH-8845).
 # shellcheck source=video-frames.sh
 . "${BASH_SOURCE[0]%/*}/video-frames.sh" || return 1
@@ -206,8 +209,14 @@ vc_alert_resolve() {
 # ticket links or attaches, first seen first, no key twice. Read: the title,
 # the body, the description, every comment body and every attachment (ticket
 # and comment). Skipped: fenced code blocks, and comments by a bot (our own
-# comments quote links). Keys: loom:<id>, youtube:<id>, upload:<attachment id>,
-# ghasset:<uuid>; never a signed URL.
+# comments quote links). Keys: loom:<id>, youtube:<id>, ghasset:<uuid>,
+# gdrive:<id>, gdrive-folder:<id> (not a video, see vc_fallback), zoom:<path id,
+# or its sha256 when the key rule refuses it>, fathom:<id>, vimeo:<digits>, and
+# upload:<attachment id>, which vc_fallback turns into att:<sha256>. The key
+# never holds a passcode, a Vimeo hash or a signed URL. The url of a Zoom link
+# keeps pwd= and the one of a Vimeo link its hash, because the download needs
+# them: write down _vc_source_url of it, never the url. When a key is linked
+# twice and only the later link has the passcode or hash, that url is used.
 vc_scan_links() {
   python3 -I - "${1:-}" <<'PY'
 import json, re, sys, hashlib
@@ -232,15 +241,58 @@ PATS = [
     ("youtube", re.compile(B + r"(?:https?://)?youtu\.be/([A-Za-z0-9_-]{6,})")),
     ("ghasset", re.compile(B + r"(?:https?://)?github\.com/user-attachments/assets/([0-9a-fA-F-]{36})")),
 ]
+# The kinds of BH-8846. Q is the rest of the link: the query, up to a character
+# that ends a link in prose or markdown.
+Q = r"(\?[^\s<>\"'`)\]]*)?"
+GID = r"([A-Za-z0-9_-]{28,128})(?![A-Za-z0-9_-])"
+NUM = r"([0-9]{6,20})(?![A-Za-z0-9])"
+VHASH = r"(?:/([0-9a-f]{10})(?![A-Za-z0-9]))?"
+H = B + r"(?:https?://)?"
+def param(q, name):
+    # &amp; is how a link looks in an HTML body. Only the ampersand is decoded:
+    # html.unescape would also change a value such as x&copy=1.
+    m = re.search(r"[?&]%s=([^&#]*)" % name, re.sub(r"&(?:amp|#0*38|#x0*26);", "&", q or "", flags=re.I))
+    return m.group(1) if m else ""
+def drive(m):
+    return "gdrive:" + m.group(1), "gdrive", "https://drive.google.com/file/d/%s/view" % m.group(1), False
+def drive_uc(m):
+    v = param(m.group(1), "id")
+    return drive(re.match(GID, v)) if re.fullmatch(GID, v) else None
+def folder(m):
+    return "gdrive-folder:" + m.group(1), "gdrive-folder", "https://drive.google.com/drive/folders/%s" % m.group(1), False
+def zoom(m):
+    host, how, pid = m.group(1).lower(), m.group(2), m.group(3).rstrip(".")
+    if not pid:
+        return None
+    key = pid if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", pid) else hashlib.sha256(pid.encode()).hexdigest()
+    # A link at the end of a sentence: its last dot or comma is not the passcode.
+    pwd = param(m.group(4), "pwd").rstrip(".,;:")
+    return "zoom:" + key, "zoom", "https://%s/rec/%s/%s%s" % (host, how, pid, "?pwd=" + pwd if pwd else ""), bool(pwd)
+def fathom(m):
+    return "fathom:" + m.group(1), "fathom", "https://fathom.video/share/" + m.group(1), False
+def vimeo(m):
+    h = m.group(2) or ""
+    return "vimeo:" + m.group(1), "vimeo", "https://vimeo.com/" + m.group(1) + ("/" + h if h else ""), bool(h)
+def vimeo_player(m):
+    h = param(m.group(2), "h")
+    h = h if re.fullmatch(r"[0-9a-f]{10}", h) else ""
+    return "vimeo:" + m.group(1), "vimeo", "https://vimeo.com/" + m.group(1) + ("/" + h if h else ""), bool(h)
+MORE = [
+    (re.compile(H + r"(?:drive|docs)\.google\.com/file/(?:u/[0-9]+/)?d/" + GID), drive),
+    (re.compile(H + r"(?:drive|docs)\.google\.com/uc" + Q), drive_uc),
+    (re.compile(H + r"drive\.google\.com/drive/(?:u/[0-9]+/)?folders/" + GID), folder),
+    (re.compile(H + r"((?:[A-Za-z0-9-]+\.)?zoom\.us)/rec/(share|play)/([\w.-]+)" + Q, re.A), zoom),
+    (re.compile(H + r"(?:www\.)?fathom\.video/share/([A-Za-z0-9_-]{6,128})(?![A-Za-z0-9_-])"), fathom),
+    (re.compile(H + r"(?:www\.)?vimeo\.com/(?:channels/[A-Za-z0-9_-]+/|manage/videos/)?" + NUM + VHASH), vimeo),
+    (re.compile(H + r"player\.vimeo\.com/video/" + NUM + Q), vimeo_player),
+]
 URLS = {"loom": "https://www.loom.com/share/%s", "youtube": "https://www.youtube.com/watch?v=%s",
         "ghasset": "https://github.com/user-attachments/assets/%s"}
-VEXT = re.compile(r"\.(mp4|mov|webm|mkv)$", re.I)
-seen = set()
-def emit(key, kind, url):
-    if key in seen:
-        return
-    seen.add(key)
-    print("%s\t%s\t%s" % (key, kind, url))
+VEXT = re.compile(r"\.(mp4|mov|webm|mkv|m4v|mp3|m4a|wav|ogg|oga|opus|aac|flac|amr)$", re.I)
+found = {}   # key -> (kind, url, the url holds a passcode or a hash), in first-seen order
+def emit(key, kind, url, secret=False):
+    if key not in found or (secret and not found[key][2]):
+        found[key] = (kind, url, secret)
 def unfence(s):
     out, fence = [], False
     for ln in s.splitlines():
@@ -257,9 +309,14 @@ def scan_text(s):
     hits = []
     for kind, rx in PATS:
         for m in rx.finditer(s):
-            hits.append((m.start(), kind, m.group(1)))
-    for _, kind, vid in sorted(hits):
-        emit("%s:%s" % (kind, vid), kind, URLS[kind] % vid)
+            hits.append((m.start(), "%s:%s" % (kind, m.group(1)), kind, URLS[kind] % m.group(1), False))
+    for rx, make in MORE:
+        for m in rx.finditer(s):
+            hit = make(m)
+            if hit:
+                hits.append((m.start(),) + hit)
+    for h in sorted(hits):
+        emit(*h[1:])
 def scan_att(atts):
     if not isinstance(atts, list):
         return
@@ -269,7 +326,7 @@ def scan_att(atts):
         typ = str(a.get("type") or a.get("mimeType") or a.get("contentType") or "").lower()
         name = str(a.get("name") or a.get("fileName") or a.get("filename") or "")
         url = a.get("url") or a.get("pathname") or ""
-        if not (typ.startswith("video/") or VEXT.search(name)) or not url:
+        if not (typ.startswith(("video/", "audio/")) or VEXT.search(name)) or not url:
             continue
         aid = a.get("id") or hashlib.sha256(str(url).split("?")[0].encode()).hexdigest()[:16]
         emit("upload:%s" % aid, "upload", url)
@@ -289,6 +346,8 @@ for c in comments:
         continue
     scan_text(c.get("body"))
     scan_att(c.get("attachments"))
+for key, (kind, url, _) in found.items():
+    print("%s\t%s\t%s" % (key, kind, url))
 PY
 }
 
@@ -320,7 +379,7 @@ _vc_duration() {
 _vc_download() {
   local kind="$1" url="$2" out="$3" tmo="$4" tok="" rc
   case "$kind" in
-    loom|youtube)
+    loom|youtube|gdrive|zoom|fathom|vimeo)
       # shellcheck source=vendor/ytdlp.sh
       . "$(_vc_lib)/vendor/ytdlp.sh" || return 1
       ytdlp_fetch "$url" "$out" "$tmo"; rc=$?
@@ -331,7 +390,7 @@ _vc_download() {
       [ -n "$tok" ] || return 1
       printf 'header = "Authorization: token %s"\n' "$tok" \
         | curl -sS -f -L -m "$tmo" -K - -o "$out.part" -- "$url" 2>/dev/null && mv -f "$out.part" "$out" ;;
-    upload)
+    upload|att)
       case "$url" in /*) url="${VC_BOARD_BASE:-}$url" ;; esac
       case "$url" in https://*|http://*) ;; *) return 1 ;; esac
       if [ -n "${VC_BOARD_TOKEN:-}" ]; then
@@ -495,9 +554,11 @@ PY
 # VC_REPLAY_ONLY=1: never claim, download or transcribe (the triage read).
 _vc_one() {
   local p="$1" t="$2" n="$3" key="$4" kind="$5" url="$6" build="$7"
-  local r c ff dur status=ready reason="" tmo step i nsteps rc media hdr
+  local surl r c ff dur status=ready reason="" tmo step i nsteps rc media hdr
   local cap dgok tsec capped by_dg by_local by start slen why title ro="" lreason="" f
   r=$(_vc_root)
+  # $url can hold a passcode: it goes to the download only. $surl is written.
+  surl=$(_vc_source_url "$kind" "$url")
   c="$r/state/video-cache/$(_vc_sha "$key")"
   mkdir -p "$c" || return 1
   touch "$c"
@@ -543,11 +604,22 @@ _vc_one() {
         vl_finish "$key" unavailable "$why"
       elif [ "$rc" != 0 ] || [ ! -s "$media" ]; then
         status=problem; reason=download; lreason="download: rc $rc"; vc_alert "$p" "$t" "$key" download "rc $rc"
+      elif [ "$kind" = att ] && [ "att:$(sha256sum < "$media" | cut -c1-64)" != "$key" ]; then
+        # Another box wrote the alias. Its key must name the bytes this box got.
+        rm -f "$media"; why="the bytes differ from the key"
+        status=problem; reason=download; lreason="download: $why"; vc_alert "$p" "$t" "$key" download "$why"
       fi
     fi
     if [ "$status" = ready ]; then
       dur=$(_vc_duration "$ff" "$media")
-      [ -n "$dur" ] || { status=problem; reason=probe; vc_alert "$p" "$t" "$key" probe "no duration"; }
+      if [ "$kind" = gdrive ] && ! _vc_has_av "$ff" "$media"; then
+        # A Drive link can be any file (a PDF, a sheet): a client fact.
+        why="not a video or audio file"
+        status=unavailable; reason="unavailable: $why"
+        vc_log "unavailable $key: $why"
+        vl_finish "$key" unavailable "$why"
+      fi
+      [ -n "$dur" ] || [ "$status" != ready ] || { status=problem; reason=probe; vc_alert "$p" "$t" "$key" probe "no duration"; }
     fi
     title=$(head -n 1 "$media.title" 2>/dev/null)
     # 2. transcript, in steps of video.step_s; every step, nothing dropped.
@@ -630,8 +702,12 @@ _vc_one() {
     fi
     # 3. stills
     if [ "$status" = ready ] && [ ! -s "$c/frames.json" ]; then
-      vc_log "stills $key"
-      if _vc_stills "$ff" "$media" "$dur" "$c/stills" > "$c/frames.tsv"; then
+      if ! _vc_has_video "$ff" "$media"; then
+        # Audio with no picture: no stills to make, and that is not a problem.
+        vc_log "no-picture $key"
+        printf '[]\n' | _vc_put "$c/frames-omitted.json"
+        printf '[]\n' | _vc_put "$c/frames.json"
+      elif vc_log "stills $key"; _vc_stills "$ff" "$media" "$dur" "$c/stills" > "$c/frames.tsv"; then
         jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {atSec: (.[0] | tonumber), file: ("stills/" + (.[1] | split("/") | last))}]' \
           "$c/frames.tsv" | _vc_put "$c/frames.json"
       else
@@ -651,7 +727,7 @@ _vc_one() {
     if [ "$status" = ready ]; then
       # A box cache from before BH-8845 has stills and no list of omitted ones.
       [ -s "$c/frames-omitted.json" ] || printf '[]\n' | _vc_put "$c/frames-omitted.json"
-      jq -n -c --arg key "$key" --arg kind "$kind" --arg url "$url" --arg dur "$dur" \
+      jq -n -c --arg key "$key" --arg kind "$kind" --arg url "$surl" --arg dur "$dur" \
         --slurpfile lines "$c/transcript.json" --slurpfile frames "$c/frames.json" --slurpfile points "$c/points.json" \
         --slurpfile meta "$c/meta.json" --slurpfile omitted "$c/frames-omitted.json" \
         '($meta[0] // {}) as $m
@@ -687,9 +763,9 @@ _vc_one() {
     done
     cp -p "$c"/stills/still-*.jpg "$build/video/$n/" 2>/dev/null
     # A replayed still that the fleet store does not hold is file: null.
-    jq -c --argjson n "$n" --arg b "$build/video/$n" \
+    jq -c --argjson n "$n" --arg b "$build/video/$n" --arg url "$surl" \
       --argjson have "$(find "$build/video/$n" -maxdepth 1 -name 'still-*.jpg' -printf '%f\n' 2>/dev/null | jq -R -s -c 'split("\n") | map(select(length > 0))')" '
-      {n: $n, id: .key, source: .url, status: "ready", statusReason: "",
+      {n: $n, id: .key, source: $url, status: "ready", statusReason: "",
        title: (.title // ""), durationSec: (.durationSec // null),
        transcribedSec: (.transcribedSec // .durationSec // null), capped: (.capped // false),
        transcriber: (.transcriber // "none"),
@@ -702,7 +778,7 @@ _vc_one() {
        listVersion: null, confirmed: false, corrections: []}' "$c/context.json"
   elif [ "$status" = partial ]; then
     # Replay only, and the fleet holds the transcript but no stills or points.
-    jq -c --argjson n "$n" --arg key "$key" --arg url "$url" --slurpfile meta "$c/meta.json" '
+    jq -c --argjson n "$n" --arg key "$key" --arg url "$surl" --slurpfile meta "$c/meta.json" '
       ($meta[0] // {}) as $m
       | {n: $n, id: $key, source: $url, status: "ready", statusReason: "transcript only: no stills or points yet",
          title: ($m.title // ""), durationSec: ($m.durationSec // null),
@@ -711,18 +787,16 @@ _vc_one() {
          lines: ., transcript: ([.[].text] | join(" ")),
          frames: [], points: [], listVersion: null, confirmed: false, corrections: []}' "$c/transcript.json"
   else
-    jq -n -c --argjson n "$n" --arg key "$key" --arg url "$url" --arg st "$status" --arg reason "$reason" \
-      --arg title "$(head -n 1 "$c/media.title" 2>/dev/null)" '
-      {n: $n, id: $key, source: $url, status: $st, statusReason: $reason, title: $title, lines: [], transcript: "",
-        frames: [], points: [], listVersion: null, confirmed: false, corrections: []}'
+    _vc_stub_entry "$n" "$key" "$surl" "$status" "$reason" "$(head -n 1 "$c/media.title" 2>/dev/null)"
   fi
 }
 
 # vc_fallback <project> <ticket> <answer-file> <build> — the block for a ticket
-# with no board video fields, made on this box. No link: the empty block.
-# Always rc 0 with one block on stdout.
+# with no board video fields, made on this box. No link: the empty block. A
+# Drive folder is a stub entry, an attachment gets its content key first, and a
+# key that two links or attachments share gives one entry (BH-8846). Always rc 0 with one block on stdout.
 vc_fallback() {
-  local p="$1" t="$2" ans="$3" build="$4" links n=0 key kind url vids=""
+  local p="$1" t="$2" ans="$3" build="$4" links n=0 key kind url vids="" done_keys=$'\n'
   VC_PROJECT="$p"
   [ -n "$(_vc_root)" ] || { vc_empty; return 0; }
   # A replay-only read (triage) deletes nothing.
@@ -731,7 +805,19 @@ vc_fallback() {
   [ -n "$links" ] || { vc_empty; return 0; }
   while IFS=$'\t' read -r key kind url; do
     [ -n "$key" ] || continue
+    VA_STATUS=""
+    if [ "$kind" = upload ]; then
+      _vc_att_resolve "$p" "$t" "$key" "$url"
+      key="$VA_KEY"; kind="$VA_KIND"
+    fi
+    case "$done_keys" in *$'\n'"$key"$'\n'*) continue ;; esac
+    done_keys+="$key"$'\n'
     n=$((n + 1))
+    if [ "$kind" = gdrive-folder ]; then
+      vids+="$(_vc_folder_entry "$n" "$key" "$url")"$'\n'; continue
+    elif [ -n "$VA_STATUS" ]; then
+      vids+="$(_vc_stub_entry "$n" "$key" "$(_vc_source_url "$kind" "$url")" "$VA_STATUS" "$VA_REASON")"$'\n'; continue
+    fi
     vids+="$(_vc_one "$p" "$t" "$n" "$key" "$kind" "$url" "$build")"$'\n'
   done <<<"$links"
   # unavailable counts as a problem (BH-8844); unread is named in the note.

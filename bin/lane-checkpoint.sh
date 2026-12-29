@@ -119,6 +119,23 @@ secret_in() { # secret_in <porcelain-path>
   return 1
 }
 
+# --- the push -----------------------------------------------------------------
+# _ck_push <branch> <sha> <lease>: pushes the commit id, never the branch name
+# (BH-12001). The stage commits while this runs. A push by name also sent a
+# commit made after <sha> was read, the caller recorded <sha>, and that old
+# record was the lease that git refused for the rest of the build.
+# Refused: when origin's head is ours (an ancestor of <sha>), it is the lease of
+# one more try. Any other head is another writer's and stays.
+_ck_push() {
+  local rc far
+  HOLD_PUSH_LOG="" hold_push "${CK_PROJECT:--}" - "$PWD" origin "$2" "$1" "$3" 2>/dev/null; rc=$?
+  [ "$rc" = 1 ] || return "$rc"
+  far=$(git ls-remote origin "refs/heads/$1" 2>/dev/null | cut -f1)
+  [ -n "$far" ] && [ "$far" != "$3" ] && git merge-base --is-ancestor "$far" "$2" 2>/dev/null || return 1
+  [ "$far" = "$2" ] && return 0
+  HOLD_PUSH_LOG="" hold_push "${CK_PROJECT:--}" - "$PWD" origin "$2" "$1" "$far" 2>/dev/null
+}
+
 # --- one checkpoint -----------------------------------------------------------
 do_checkpoint() { # do_checkpoint <build-dir> <worktree> <branch> <stage>
   local wt="$2" br="$3" stage="${4:-execute}"
@@ -262,8 +279,10 @@ do_checkpoint() { # do_checkpoint <build-dir> <worktree> <branch> <stage>
   # would otherwise keep pushing under them. The hold is read per push.
   # shellcheck source=bin/lib/hold-push.sh
   command -v hold_push >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/lib/hold-push.sh" 2>/dev/null || . "$H/bin/lib/hold-push.sh" 2>/dev/null
-  if HOLD_PUSH_LOG="" hold_push -u "${CK_PROJECT:--}" - "$PWD" origin "$br" "$br" "${remote_sha:-new}" 2>/dev/null; then
+  if _ck_push "$br" "$local_sha" "${remote_sha:-new}"; then
     git update-ref "refs/remotes/origin/$br" "$local_sha" 2>/dev/null || true
+    # What `push -u` writes; it writes nothing for a commit id.
+    git config "branch.$br.remote" origin 2>/dev/null; git config "branch.$br.merge" "refs/heads/$br" 2>/dev/null
     if [ -n "$committed" ]; then
       say "$stage committed $nfiles file(s) as $sha and pushed $br to origin — this tree now survives the machine"
     else

@@ -7,6 +7,10 @@
 # rollback = a revert PR of the batch's merge commits, landed through the
 # merge queue (the sanctioned gate — never a direct push to main), then the
 # hook again. One beat either way on failure; silent success.
+# THE MODE (BH-11925): the settings row deploy_watch.mode (per project
+# deploy_watch.mode.<project>) decides whether that revert happens. The seeded
+# value is `observe`: one deploy_revert row and one warn alert, no PR. With no
+# row at all the train reverts, as before. bin/lib/deploy-revert.sh has the rules.
 # usage: deploy-train.sh <project>
 set -uo pipefail
 PROJECT="${1:?project}"
@@ -161,6 +165,16 @@ if [ "$DQ_ON" = yes ] || [ "$DQR_UNREAD" = yes ] || [ -e "$HOLD_MARK" ]; then
   if [ "$DQ_ON" = no ] && [ "$DQR_UNREAD" = no ]; then rm -f "$HOLD_MARK" "$HOLD_MARK.knob-off"; fi
 fi
 # <<< deploy queue rows (BH-1026.1)
+
+# >>> deploy stop (BH-11925): a failed deploy whose batch holds a migration that
+# is not additive stops this project until a person clears it. Departs nothing.
+# shellcheck source=bin/lib/deploy-revert.sh
+. "$HARNESS/bin/lib/deploy-revert.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/deploy-revert.sh" 2>/dev/null || true
+if command -v dr_stopped >/dev/null 2>&1 && dr_stopped "$PROJECT"; then
+  echo "$(STAMP) [$PROJECT] deploy stop: $DR_STOP_WHY — the train departs nothing until: bin/deploy-stop.sh clear $PROJECT \"<reason>\"" >> "$LOG"
+  exit 0
+fi
+# <<< deploy stop
 
 # Self-sourced departure (2026-09-12): only merges made by THIS box's sweep
 # enqueue here, so a merge armed by a session's watcher that turned the
@@ -470,21 +484,42 @@ if [ "$ROLLBACK" != on ]; then
     '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1
   exit 0
 fi
+# >>> revert mode (BH-11925)
+# observe or off: the decision is written once per target and the lane ends before
+# the gate. A mode that did not answer passes the gate first, so the log still
+# says dup, stale or cap, and then observes.
+observe_only() { # <why, for the log>
+  echo "$(STAMP) [$PROJECT] train FAILED verify (live=${LIVE:-none} target=${TARGET:0:8}) — revert mode $DR_MODE ($1), batch left queued" >> "$LOG"
+  [ "$DR_MODE" = off ] && return 0
+  local base; base=$(dr_batch_base "${LIVE:-}") || base=""
+  dr_observe "$(if [ -n "$base" ]; then dr_migration "$base" "$TARGET"; else echo unproven; fi)" "$FAIL_REASON" || true
+}
+if ! command -v dr_effective_mode >/dev/null 2>&1; then
+  echo "$(STAMP) [$PROJECT] rollback skipped (unknown): bin/lib/deploy-revert.sh did not load — no revert opened" >> "$LOG"
+  "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$PROJECT" --arg akey "rollback-unknown:$PROJECT:${TARGET:0:8}" \
+    --arg l "DEPLOY TRAIN: $PROJECT failed to serve ${TARGET:0:8} and the revert library did not load — no revert opened." \
+    '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1
+  exit 0
+fi
+dr_effective_mode "$PROJECT" act
+if [ "$DR_MODE" != act ] && [ "$DR_MODE_SRC" != unread ]; then observe_only "settings row"; exit 0; fi
+# <<< revert mode
 echo "$(STAMP) [$PROJECT] train FAILED verify (live=$LIVE target=${TARGET:0:8}) — initiating automatic rollback" >> "$LOG"
 command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$SLUG" || true
-# rollback_board <revert PR url> — every reverted merge's ticket gets one
-# comment naming the revert PR and leaves done (BH-4915). The script is once
+# rollback_board <revert PR url> <reverted shas> — every reverted merge's ticket
+# gets one comment naming the revert PR and leaves done (BH-4915). Only the
+# merges the PR reverts: the rest of the batch stays done. The script is once
 # per merge sha by its own marker and ledger row, so a second call for the same
 # PR posts nothing and a refused comment is retried. Never changes the outcome.
 rollback_board() {
-  local rbm="${WT:-$(mktemp -u /tmp/dt-XXXX)}.members"
+  local rbm; rbm=$(mktemp "${TMPDIR:-/tmp}/dt-members.XXXXXX") || return 0
   if [ "$DQ_ROWS" = yes ]; then
-    paste <(printf '%s\n' "$SHAS") <(printf '%s\n' "$BDIRS") > "$rbm" 2>/dev/null
+    paste <(printf '%s\n' "$SHAS") <(printf '%s\n' "$BDIRS")
   else
     while read -r f; do
       [ -n "$f" ] && awk -v OFS='\t' 'NR==1{print $1, $2}' "$DQ/$f" 2>/dev/null
-    done <<<"$BATCH" > "$rbm"
-  fi
+    done <<<"$BATCH"
+  fi | awk -F'\t' -v keep=" $(tr '\n' ' ' <<<"$2")" 'index(keep, " " $1 " ")' > "$rbm"
   [ -x "$HARNESS/bin/deploy-rollback-board.sh" ] \
     && "$HARNESS/bin/deploy-rollback-board.sh" "$PROJECT" "$1" "$FAIL_REASON" "$rbm" >> "$LOG" 2>&1 || true
   rm -f "$rbm"
@@ -505,7 +540,10 @@ if [ -r "$HARNESS/bin/lib/deploy-rollback-guard.sh" ] && . "$HARNESS/bin/lib/dep
       && merge_queue_set "$PROJECT" "$n" dropped "dequeued: stale rollback closed by the deploy train" >/dev/null 2>&1 || true
   done
   if [ "$DRG_RC" != 0 ]; then
-    [ "$DRG_VERDICT" = dup ] && [ -n "$DRG_URL" ] && rollback_board "$DRG_URL"
+    if [ "$DRG_VERDICT" = dup ] && [ -n "$DRG_URL" ]; then
+      if KNOWN=$(dr_reverted_known); then rollback_board "$DRG_URL" "$KNOWN"
+      else echo "$(STAMP) [$PROJECT] the row of $DRG_URL does not say which merges it reverts — no ticket call on this departure" >> "$LOG"; fi
+    fi
     command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
     exit 0
   fi
@@ -518,63 +556,50 @@ else
   exit 0
 fi
 # <<< one rollback per failed target
-# Automatic rollback: revert the batch's merge commits via a PR through the
-# merge queue. Never a direct push to main.
-RB=rollback/$(date -u +%Y%m%d%H%M)
-WT=$(mktemp -d /tmp/dt-XXXX); OK=no
-(cd "$REPO_DIR" && git worktree add -f "$WT" origin/main >/dev/null 2>&1)
-if (cd "$WT" && git checkout -qB "$RB"); then
-  OK=yes
-  while read -r s; do (cd "$WT" && git revert --no-edit "$s" >/dev/null 2>&1) || OK=partial; done <<<"$(tac <<<"$SHAS")"
+if [ "$DR_MODE" != act ]; then
+  observe_only "the mode row did not answer"
+  command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
+  exit 0
 fi
-if [ "$OK" = yes ] && (cd "$WT" && git push -q origin "$RB"); then
-  PRBODY="Automatic rollback (deploy train, per the operator 2026-07-28): production failed to serve ${TARGET:0:8} after the batch below merged. Reverting to restore last known-good.
-
-Reverted: $(tr '\n' ' ' <<<"$SHAS")
-Rollback-Target: $TARGET
-
-🤖 Generated with [Claude Code](https://claude.com/claude-code)"
-  # >>> pr trailers (BH-3987)
-  # The lane opened it. The body goes through a file so the block can be
-  # applied; with no file, the same create reads the plain body from stdin.
-  PRBF="$WT.prbody"
-  { printf '%s\n' "$PRBODY" > "$PRBF"; } 2>/dev/null || { rm -f "$PRBF"; PRBF=""; }
-  [ -r "${HARNESS:-}/bin/lib/pr-trailers.sh" ] && . "$HARNESS/bin/lib/pr-trailers.sh"
-  if [ -n "$PRBF" ] && command -v pr_trailers_apply >/dev/null 2>&1; then
-    pr_trailers_apply "$PRBF" lane:deploy-train none \
-      || echo "$(STAMP) [$PROJECT] pr trailers: could not write $PRBF — PR opened without trailers" >> "$LOG"
-  elif [ -z "$PRBF" ]; then
-    echo "$(STAMP) [$PROJECT] pr trailers: could not write $WT.prbody — PR opened without trailers" >> "$LOG"
-  fi
-  PRURL=$(cd "$WT" && gh pr create -R "$SLUG" -B main -H "$RB" \
-    -t "Rollback: revert failed deploy batch ($(date -u '+%b %d %H:%M'))" \
-    --body-file "${PRBF:--}" <<<"$PRBODY" 2>/dev/null)
-  [ -z "$PRBF" ] || rm -f "$PRBF"
-  # <<< pr trailers
-  NUM=$(grep -oE '[0-9]+$' <<<"$PRURL")
-  if [ -n "$NUM" ]; then
-    drg_record "$NUM" "$PRURL"
-    mkdir -p "$HARNESS/state/merge-queue/$PROJECT"; touch "$HARNESS/state/merge-queue/$PROJECT/$NUM"
-    "$HARNESS/bin/merge-queue.sh" "$PROJECT" >/dev/null 2>&1
-    # The hook is optional (see the VERSION_URL gate above): a bare
-    # "$DEPLOY_HOOK_URL" here died on `set -u` before the beat and the log line.
-    [ -n "${DEPLOY_HOOK_URL:-}" ] && { sleep 10; curl -s --max-time 20 -X POST "$DEPLOY_HOOK_URL" >/dev/null 2>&1; }
-    "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$PROJECT" --arg akey "rollback:$PROJECT:$(date -u +%Y%m%d%H%M)" \
-      --arg l "DEPLOY TRAIN: $PROJECT failed to serve ${TARGET:0:8} — automatic rollback PR $PRURL enqueued${DEPLOY_HOOK_URL:+ and redeploy fired}. Investigate the batch before re-landing." \
-      '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1
-    echo "$(STAMP) [$PROJECT] rollback PR $PRURL enqueued${DEPLOY_HOOK_URL:+ + hook re-fired}" >> "$LOG"
-    # >>> rollback reopens the ticket (BH-4915): a deploy_rollback ledger row
-    # flags it in the daily digest.
-    rollback_board "$PRURL"
-    # <<< rollback reopens the ticket
-  fi
-else
-  "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$PROJECT" --arg akey "rollback-fail:$PROJECT:$(date -u +%Y%m%d%H%M)" \
-    --arg l "DEPLOY TRAIN: $PROJECT failed verify AND automatic revert could not be prepared cleanly ($OK) — human needed. Target ${TARGET:0:8}." \
+# Automatic rollback: revert the merges that explain the failure via a PR through
+# the merge queue. Never a direct push to main, and never the database: a
+# migration that is not additive stops the deploys instead (BH-11925).
+MIG=unproven; BASE0=$(dr_batch_base "${LIVE:-}") && [ -n "$BASE0" ] && MIG=$(dr_migration "$BASE0" "$TARGET")
+case "$MIG" in
+  non-additive|unproven)
+    dr_stop "$PROJECT" "$TARGET" "$FAIL_REASON, and $(dr_migration_why "$MIG")" \
+      && { dr_row_put stopped none "" "$(jq -nc --arg m "$MIG" '{migration:$m, mode:"act"}')" || true; }
+    command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
+    exit 0 ;;
+esac
+PICK=$(dr_pick); RULE=${PICK%% *}; DR_RC=0
+dr_open_pr "${PICK#* }" "Automatic rollback (deploy train, per the operator 2026-07-28): production failed to serve ${TARGET:0:8} after the batch below merged. Reverting to restore last known-good. Culprit rule: $RULE." || DR_RC=$?
+if [ "$DR_RC" = 0 ]; then
+  NUM=$DR_PR; PRURL=$DR_URL; BATCH_SHAS=$SHAS
+  SHAS=$DR_REVERTED; drg_record "$NUM" "$PRURL"; SHAS=$BATCH_SHAS
+  dr_row_put opened "$RULE" "$(tr '\n' ' ' <<<"$DR_REVERTED")" \
+    "$(jq -nc --argjson p "$NUM" --arg u "$PRURL" --arg n "$DR_NOTE" --arg m "$MIG" '{pr:$p, url:$u, note:$n, migration:$m, mode:"act"}')" || true
+  mkdir -p "$HARNESS/state/merge-queue/$PROJECT"; touch "$HARNESS/state/merge-queue/$PROJECT/$NUM"
+  "$HARNESS/bin/merge-queue.sh" "$PROJECT" >/dev/null 2>&1
+  # The hook is optional (see the VERSION_URL gate above): a bare
+  # "$DEPLOY_HOOK_URL" here died on `set -u` before the beat and the log line.
+  [ -n "${DEPLOY_HOOK_URL:-}" ] && { sleep 10; curl -s --max-time 20 -X POST "$DEPLOY_HOOK_URL" >/dev/null 2>&1; }
+  "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$PROJECT" --arg akey "rollback:$PROJECT:$(date -u +%Y%m%d%H%M)" \
+    --arg l "DEPLOY TRAIN: $PROJECT failed to serve ${TARGET:0:8} — automatic rollback PR $PRURL enqueued${DEPLOY_HOOK_URL:+ and redeploy fired}$DR_NOTE. Investigate the batch before re-landing." \
     '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1
-  echo "$(STAMP) [$PROJECT] rollback prep failed ($OK) — escalated" >> "$LOG"
+  echo "$(STAMP) [$PROJECT] rollback PR $PRURL enqueued${DEPLOY_HOOK_URL:+ + hook re-fired}" >> "$LOG"
+  # >>> rollback reopens the ticket (BH-4915): a deploy_rollback ledger row
+  # flags it in the daily digest.
+  rollback_board "$PRURL" "$DR_REVERTED"
+  # <<< rollback reopens the ticket
+elif [ "$DR_RC" = 1 ]; then
+  "$HARNESS/bin/beat.sh" "$(jq -nc --arg p "$PROJECT" --arg akey "rollback-fail:$PROJECT:$(date -u +%Y%m%d%H%M)" \
+    --arg l "DEPLOY TRAIN: $PROJECT failed verify AND automatic revert could not be prepared cleanly ($DR_NOTE) — human needed. Target ${TARGET:0:8}." \
+    '{kind:"fleet_alert",project:$p,akey:$akey,line:$l}')" >/dev/null 2>&1
+  echo "$(STAMP) [$PROJECT] rollback prep failed ($DR_NOTE) — escalated" >> "$LOG"
+else
+  echo "$(STAMP) [$PROJECT] no rollback PR: $DR_NOTE — the next departure tries again" >> "$LOG"
 fi
-(cd "$REPO_DIR" && git worktree remove -f "$WT" >/dev/null 2>&1); rm -rf "$WT"
 command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
 # Keep queue entries so the next train (or a human) retries with full context.
 exit 0

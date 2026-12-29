@@ -1,0 +1,8 @@
+{
+  "env": "HC_COST_IMPL",
+  "type": "string",
+  "default": "shell",
+  "zero_means": null,
+  "required": false,
+  "note": "Which implementation prices a cost row from its tokens: `typed` asks harness-core/bin/hc.mjs cost-row and falls back to the shell price with one log line; `shadow` keeps the shell price, runs both and puts an hc_cost: token on the row's note; any other value (default `shell`) runs the shell only. Read as ${HC_COST_IMPL:-shell}."
+}

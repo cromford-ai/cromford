@@ -19,7 +19,8 @@
 
 import { json, d1Guarded } from "../lib/http.js";
 
-const KEY_RE = /^(loom|youtube|upload|ghasset):[A-Za-z0-9_-]{1,128}$/;
+// The same rule is in vl_key_ok (bin/lib/video-ledger.sh).
+const KEY_RE = /^(loom|youtube|upload|ghasset|gdrive|zoom|fathom|vimeo|att):[A-Za-z0-9_-]{1,128}$/;
 // "/9j/" is the base64 of FF D8 FF, the first three bytes of every JPEG.
 const JPEG_B64_RE = /^\/9j\/[A-Za-z0-9+/]*={0,2}$/;
 // Input validation, not limits on work: a time mark below 10^9 ms (11 days),

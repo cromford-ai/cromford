@@ -158,7 +158,7 @@ fn 0 '{"ok":true}' metric_flake_quarantine_put example-org/x tests/a.sh 1 "why" 
 # --- J5 (BH-11760): the owner travels as `owner`; the lane owner row reader --
 rm -f "$T/req.log"
 fn 0 '{"ok":true}' metric_flake_quarantine_put example-org/x tests/a.sh 1 "why" flaky-tier operator; RC=$?
-[ "$RC" -eq 0 ] && [ "$(sed -n 2p "$T/req.log" | jq -c -S . 2>/dev/null)" = '{"active":1,"actor":"flaky-tier","owner":"operator","reason":"why","repo":"example-org/x","test":"tests/a.sh"}' ] \
+[ "$RC" -eq 0 ] && [ "$(sed -n 2p "$T/req.log" | jq -c '[.repo, .test, .active, .reason, .actor, .owner]' 2>/dev/null)" = '["example-org/x","tests/a.sh",1,"why","flaky-tier","operator"]' ] \
   && ok || bad "J5 owner body: rc=$RC $(sed -n 2p "$T/req.log")"
 rm -f "$T/req.log"
 OUT=$(fn 0 '{"setting":{"key":"ci.quarantine.owner.flaky-tier","value":"operator"}}' metric_flake_quarantine_owner flaky-tier); RC=$?

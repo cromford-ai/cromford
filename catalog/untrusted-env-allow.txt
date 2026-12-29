@@ -1,0 +1,63 @@
+# catalog/untrusted-env-allow.txt — the environment a policy call's session gets
+# (BH-11966). Read by ul_env_drop in bin/lib/untrusted-lane.sh. Every exported
+# name that is not here, and not in the policy's env_extra, is removed.
+# One name per line; a name can end in `*`. A bare `*` or a bad line makes the
+# file unreadable, and an unreadable list refuses the call.
+# No `CLAUDE_CODE_*` and no `ANTHROPIC_*`: the CLI has other tokens there.
+# A name that holds a secret does not belong here. One lane that needs one
+# extra name uses env_extra with env_reason in its own policy file.
+
+# process basics
+PATH
+HOME
+USER
+LOGNAME
+SHELL
+TERM
+LANG
+LANGUAGE
+LC_*
+TZ
+TMPDIR
+PWD
+OLDPWD
+SHLVL
+_
+
+# CLI sign-in and config
+CLAUDE_CODE_OAUTH_TOKEN
+ANTHROPIC_API_KEY
+ANTHROPIC_BASE_URL
+CLAUDE_CONFIG_DIR
+IS_SANDBOX
+
+# CLI behaviour
+CLAUDE_CODE_PROMPT_CACHE_TTL
+CLAUDE_CODE_SHELL_PREFIX
+DISABLE_AUTOUPDATER
+DISABLE_UPDATES
+DISABLE_TELEMETRY
+
+# certificates
+SSL_CERT_FILE
+SSL_CERT_DIR
+NODE_EXTRA_CA_CERTS
+
+# git author pin
+GIT_AUTHOR_NAME
+GIT_AUTHOR_EMAIL
+GIT_COMMITTER_NAME
+GIT_COMMITTER_EMAIL
+
+# inputs of the harness hooks, no secrets
+HARNESS
+HARNESS_LANE
+HARNESS_LANE_PROJECT
+HARNESS_LANE_WT
+AGENT_CMD_LIMIT_S
+AGENT_CMD_TAIL_LINES
+AGENT_CMD_KILL_GRACE_S
+COMPACT_RECHECK_*
+
+# the value of a {NAME} root in a policy
+UL_ROOT_*

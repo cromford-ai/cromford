@@ -71,7 +71,7 @@ test('N1 PUT then GET: the same bytes, a list with no bytes, one row per time', 
 test('N2 bad input is 400, too large is 413, no bearer is 401; none writes a row', async (t) => {
   const o = await fresh(t); if (!o) return;
   const good = jpeg('x');
-  for (const k of ['', 'vimeo:1', 'loom:a?b=1', 'https://loom.com/share/a']) {
+  for (const k of ['', 'wistia:1', 'loom:a?b=1', 'https://loom.com/share/a']) {
     assert.equal((await put(o.DB, body(0, good, k))).status, 400, `PUT key ${k}`);
     assert.equal((await list(o.DB, k)).status, 400, `GET key ${k}`);
   }

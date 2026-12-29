@@ -1,7 +1,7 @@
 #!/bin/bash
 # bin/lib/migration-files.sh — which files in a diff are migration-shaped.
 #
-# Sourceable, side-effect free, safe under the caller's `set -u`: it defines two
+# Sourceable, side-effect free, safe under the caller's `set -u`: it defines three
 # functions, reads one git repo and prints paths. Nothing else.
 #
 # WHY (BH-1355). The migration gate's whole file detection was one pathspec,
@@ -56,4 +56,22 @@ migration_sql_added() {
   local base="${1:-}" dir="${2:-.}"
   git -C "$dir" diff --name-only --diff-filter=A "$base"...HEAD -- \
       'scripts/migrations/*.sql' 2>/dev/null || true
+}
+
+# migration_files_between <base> <sha> <dir> — BH-11925. `<status>\t<path>` for
+# every migration-shaped file that differs between two commits, deletions
+# included (a rename is a D and an A), plus scripts/migrate-*.ts and the SQL of any
+# other migrations folder. For the revert of a deploy, which must know about ALL schema work, so unlike the two
+# functions above it answers rc 1 when the range cannot be read.
+migration_files_between() {
+  git -C "${3:-.}" -c core.quotepath=off diff --name-status --no-renames "$1" "$2" -- \
+      'scripts/migrations/*.sql' \
+      'scripts/migrate-*.ts' \
+      ':(glob)**/migrations/**/*.sql' \
+      'prisma/migrations/**' \
+      'prisma/*.sql' \
+      'prisma/**/*.sql' \
+      'prisma/schema.prisma' \
+      'prisma/schema/*.prisma' \
+    2>/dev/null || return 1
 }

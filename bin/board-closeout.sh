@@ -165,6 +165,9 @@ VERIFIED="The repo's own build and test suite ran green in this build, and an ad
 GB=OK
 [ "$PR_LINK" = 1 ] || GB=$("$BIN/triage-gate.sh" "$PROJECT" --buildable "$TICKET" 2>/dev/null) || GB="OK"
 case "$GB" in
+  # BH-8921: a person took the ticket over while the build ran. That is not the
+  # client's turn, so the finished build still closes out.
+  "BLOCKED not-assigned-to-builder") ;;
   BLOCKED*) say "client-court, not posting ($GB)"; exit 4 ;;
 esac
 

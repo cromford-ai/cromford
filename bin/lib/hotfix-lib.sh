@@ -410,3 +410,15 @@ hotfix_announce() {
   mkdir -p "$mdir" 2>/dev/null && : > "$mark" 2>/dev/null
   return 0
 }
+
+# hotfix_labels_add <slug> <num> <label>... — add labels to a PR in one POST
+# (BH-11925: the revert PR of bin/lib/deploy-revert.sh). rc 1 = not added.
+hotfix_labels_add() {
+  local s="${1:-}" n="${2:-}" t rc=0
+  case "$n" in ''|*[!0-9]*) return 1 ;; esac
+  [ -n "$s" ] && [ $# -ge 3 ] && command -v gh_rest >/dev/null 2>&1 || return 1
+  shift 2; t=$(mktemp "${TMPDIR:-/tmp}/hotfix-labels.XXXXXX") || return 1
+  printf '%s\n' "$@" | jq -Rsc '{labels: (split("\n") | map(select(length > 0)) | unique)}' > "$t" \
+    && gh_rest POST "repos/$s/issues/$n/labels" --input "$t" >/dev/null || rc=1
+  rm -f "$t"; return "$rc"
+}

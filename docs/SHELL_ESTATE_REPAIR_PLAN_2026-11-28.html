@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shell estate repair plan · cromford · 2026-11-28</title>
+<style>
+:root{--bg:#FCFCFC;--ink:#1A1A1A;--mute:#5B6470;--line:#E4E7EB;--card:#FFFFFF;--acc:#2563EB;--accbg:#EFF4FF;--ok:#0F7B4F;--okbg:#E8F6EF;--warn:#A15C00;--warnbg:#FFF4E0;--bad:#B42318;--badbg:#FDECEA}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif}
+nav{position:sticky;top:0;z-index:5;background:rgba(252,252,252,.96);border-bottom:1px solid var(--line);padding:10px 24px;display:flex;gap:6px 16px;flex-wrap:wrap;font-size:13px}
+nav a{color:var(--mute);text-decoration:none;white-space:nowrap}
+nav a:hover{color:var(--acc)}
+nav b{color:var(--ink);margin-right:8px}
+main{max-width:1600px;margin:0 auto;padding:24px}
+h1{font-size:28px;margin:8px 0 4px;letter-spacing:-.01em}
+h2{font-size:20px;margin:40px 0 12px;padding-top:12px;border-top:1px solid var(--line);scroll-margin-top:56px}
+h3{font-size:15px;margin:0 0 6px}
+p,li{max-width:960px}
+.sub{color:var(--mute);margin:0 0 18px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card ul{margin:6px 0 0;padding-left:18px}
+.card li{margin:3px 0}
+.stat b{display:block;font-size:24px;letter-spacing:-.01em}
+.stat span{color:var(--mute);font-size:13px}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;margin-right:6px;background:var(--accbg);color:var(--acc)}
+.pill.ok{background:var(--okbg);color:var(--ok)}
+.pill.warn{background:var(--warnbg);color:var(--warn)}
+.pill.bad{background:var(--badbg);color:var(--bad)}
+.verdict{border-left:4px solid var(--acc);background:var(--accbg);border-radius:8px;padding:14px 18px;margin:14px 0}
+.verdict p{margin:4px 0}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#F5F6F8;font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:#F1F3F5;border-radius:4px;padding:1px 5px;word-break:break-word}
+.src{color:var(--mute);font-size:13px}
+.ws{border-top:3px solid var(--acc)}
+.ws h3{font-size:16px}
+.k{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;margin-top:10px}
+@media (max-width:900px){.g2,.g3,.g4{grid-template-columns:1fr}main{padding:16px}nav{padding:8px 16px}}
+</style>
+</head>
+<body>
+<nav><b>Shell estate plan</b>
+<a href="#verdict">1 Verdict</a><a href="#evidence">2 Evidence</a><a href="#tokens">2b Token cost</a><a href="#better">2c Better way</a><a href="#causes">3 Process causes</a><a href="#principles">4 Principles</a><a href="#work">5 Workstreams</a><a href="#order">6 Order and tickets</a><a href="#metrics">7 Targets</a><a href="#risks">8 Risks</a><a href="#decisions">9 Decisions</a><a href="#method">10 Method</a></nav>
+<main>
+<h1>Shell estate repair plan</h1>
+<p class="sub">cromford at <code>09d9880f9a</code> · 2026-11-28 · status: <span class="pill ok">Approved by the operator 2026-11-28</span> First tickets filed: <a href="https://github.com/example-org/cromford/issues/10657">#10657</a> <a href="https://github.com/example-org/cromford/issues/10658">#10658</a> <a href="https://github.com/example-org/cromford/issues/10659">#10659</a> <a href="https://github.com/example-org/cromford/issues/10660">#10660</a>.</p>
+
+<h2 id="verdict">1. Verdict</h2>
+<div class="verdict">
+<p><b>The principal engineer is partly right.</b> The number of scripts is not the defect. Three other things are.</p>
+<p>1. <b>The process only adds.</b> From September to November the fleet added 5,465 shell files and deleted 58. Four build rules cause this, and no rule removes or merges a file.</p>
+<p>2. <b>Shell holds program logic.</b> State machines, money arithmetic and schedulers are in functions of 800 to 2,198 lines, with state in TSV files that are read by column number.</p>
+<p>3. <b>Shared code is copied.</b> One timestamp function is defined in 163 files. 272 files call <code>flock</code> inline.</p>
+<p><b>A full rewrite is not justified.</b> In a sample of 150 fix commits, 10% had a shell-language cause. 46% were wrong business rules, and those occur in any language. None of the 10 most costly incidents was primarily a shell defect.</p>
+</div>
+<p>The plan: stop the growth first, repair the real defects, merge the copies, then move 3 logic components to typed code and measure before moving more.</p>
+
+<h2 id="evidence">2. Evidence</h2>
+<div class="grid g4">
+<div class="card stat"><b>1,847</b><span>shell scripts in <code>bin/</code>, 458,109 lines (165,638 are comments)</span></div>
+<div class="card stat"><b>3,592</b><span>shell test suites, about 905,000 lines. 3,768 test files carry a ticket key in the name.</span></div>
+<div class="card stat"><b>5,465 : 58</b><span>shell files added : deleted, September to November</span></div>
+<div class="card stat"><b>$42.48</b><span>per merged PR on cromford itself, last 7 days (159 PRs, $6,754 = 39% of fleet spend). Product repos: $11 to $32.</span></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+<div class="tw"><table>
+<tr><th>Finding</th><th class="n">Count</th><th>Where</th></tr>
+<tr><td>Scripts of 1,000 lines or more</td><td class="n">50</td><td><code>blocked-resolver.sh</code> 8,554 · <code>fly-pool.sh</code> 7,134 · <code>lib/mc/rebase.sh</code> 5,396</td></tr>
+<tr><td>Functions of 200 lines or more</td><td class="n">46</td><td><code>pr_worker</code> 2,198 (<code>merge-conductor.sh:526</code>) · <code>run_attempt</code> 1,451 · <code>review_one</code> 982</td></tr>
+<tr><td><code>STAMP()</code> definitions</td><td class="n">163</td><td>149 are identical. <code>log()</code> 93 · <code>say()</code> 81 · <code>die()</code> 27</td></tr>
+<tr><td>Knob readers / int validators</td><td class="n">234 / 90</td><td>216 files / 73 different names</td></tr>
+<tr><td>Files with inline <code>flock</code></td><td class="n">272</td><td>One shared lock file exists (103 lines)</td></tr>
+<tr><td><code>2&gt;/dev/null</code> / <code>|| true</code></td><td class="n">21,244 / 3,114</td><td>All of <code>bin/</code></td></tr>
+<tr><td>"Call the function only if it exists" guards</td><td class="n">4,114</td><td>Cause: <code>bin/</code> syncs per box, not atomically (<code>agent-call.sh:1058</code>)</td></tr>
+<tr><td><code>jq</code> calls / inline Python</td><td class="n">9,930 / 190</td><td>1,130 files / 97 files</td></tr>
+<tr><td>Strict mode <code>set -euo pipefail</code></td><td class="n">18</td><td>673 files use <code>-uo pipefail</code> without <code>-e</code></td></tr>
+</table></div>
+<div class="tw"><table>
+<tr><th>Cause of a fix commit (sample of 150)</th><th class="n">Count</th><th class="n">Share</th></tr>
+<tr><td>Business or logic rule wrong</td><td class="n">69</td><td class="n">46.0%</td></tr>
+<tr><td>Test-only, CI-only, lint compliance</td><td class="n">21</td><td class="n">14.0%</td></tr>
+<tr><td>Not a defect (feature, rebase, rename)</td><td class="n">18</td><td class="n">12.0%</td></tr>
+<tr><td>Wrong assumption about GitHub, Mergify, Fly</td><td class="n">16</td><td class="n">10.7%</td></tr>
+<tr><td><b>Shell language</b> (quoting, exit codes, dates, <code>|| true</code>)</td><td class="n"><b>15</b></td><td class="n"><b>10.0%</b></td></tr>
+<tr><td>Concurrency or file state</td><td class="n">11</td><td class="n">7.3%</td></tr>
+</table>
+<p class="src" style="padding:8px 12px;margin:0">95% interval for the shell share: about 6% to 16%. About 5 of the 15 had a runtime effect; the repo's lints caught the others before merge. Fix density: 1.77 per 1,000 lines in <code>bin/</code>, 0.57 in <code>worker/jobs</code>. That comparison is weak, because <code>bin/</code> holds the business logic and all external calls.</p></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+<div class="card"><span class="pill ok">Good</span><h3 style="display:inline">What is done well. Keep it.</h3>
+<ul>
+<li>Pure decision functions: <code>mc_classify</code> calls nothing.</li>
+<li>Idempotent keys on (PR, head). Memos refuse to store a result that was not read.</li>
+<li>Fail-closed reads: an unread diff is not a clean diff (<code>merge-conductor.sh:1583</code>).</li>
+<li>JSON is built with <code>jq --arg</code> 1,245 times. Only 24 lines build it with <code>printf</code>.</li>
+<li>3,554 suites use one scratch isolation library that refuses to run near a live harness.</li>
+<li>Comments name the incident, the date and the ticket.</li>
+</ul></div>
+<div class="card"><span class="pill bad">Defects found in this read</span>
+<ul>
+<li><code>( flock 9 2&gt;/dev/null</code> does not check the result and has no timeout. 14 places (<code>lib/mc/settle.sh:69</code>, <code>lib/mc/locks.sh:303</code>). On a Linux box with <code>flock</code> the unlocked run is rare; a wait with no limit is the larger risk.</li>
+<li><code>bin/alert-flush.sh:113-119</code> removes alerts from the queue, then posts them, and does not check the HTTP status. A failed post loses the alert. The queue write is not atomic.</li>
+<li>404 of the 766 files that use <code>mktemp</code> have no <code>trap</code>.</li>
+<li>15 no-op fallbacks in <code>merge-conductor.sh:327-354</code>: a missing or misspelled function does nothing and reports nothing.</li>
+<li>Price literals are inline in arithmetic (<code>agent-call.sh:1125</code>).</li>
+</ul></div>
+</div>
+<p class="src"><b>Correction to my first report.</b> I said 35 scripts had no reference. 33 of them are fragment files that a directory glob loads. 2 are truly unreferenced (<code>bin/remediations/hb-unreach.sh</code>, <code>bin/remediations/health-hungmachine.sh</code>). About 38 top-level scripts (5,339 lines) are referenced only by their own tests. Dead code is about 1% of the estate. It is not where the gain is.</p>
+
+<h2 id="tokens">2b. "1+ million lines of bash, of course it takes a lot of tokens"</h2>
+<div class="verdict">
+<p><b>The size is true. The cause is half true.</b> The repo has 458,109 lines of shell in <code>bin/</code> and 925,487 in <code>tests/</code>: 1.38 million lines, about 20 million tokens.</p>
+<p>An agent does not read the repo. It reads the files that its task touches. Total size is not what costs tokens. Three other things are.</p>
+</div>
+<div class="grid g3">
+<div class="card"><h3>1. The files that change most are the largest</h3>
+<div class="tw" style="margin-top:8px"><table>
+<tr><th>File</th><th class="n">Commits</th><th class="n">Tokens</th><th class="n">Comment lines</th></tr>
+<tr><td><code>blocked-resolver.sh</code></td><td class="n">273</td><td class="n">132K</td><td class="n">46%</td></tr>
+<tr><td><code>merge-conductor.sh</code></td><td class="n">258</td><td class="n">63K</td><td class="n">55%</td></tr>
+<tr><td><code>fly-pool.sh</code></td><td class="n">237</td><td class="n">111K</td><td class="n">45%</td></tr>
+<tr><td><code>agent-call.sh</code></td><td class="n">167</td><td class="n">80K</td><td class="n">50%</td></tr>
+<tr><td><code>lib/mc/classify.sh</code></td><td class="n">99</td><td class="n">60K</td><td class="n">49%</td></tr>
+<tr><td><code>lib/mc/rebase.sh</code></td><td class="n">96</td><td class="n">79K</td><td class="n">44%</td></tr>
+</table></div>
+<p class="src">One of these files does not fit in one read. A change inside a 2,198-line function makes the agent read much of it, in each stage.</p></div>
+<div class="card"><h3>2. Each PR runs many stages</h3>
+<ul>
+<li>8.5 build jobs per merged PR on cromford (audit of 2026-11-05). project-6-os: 1.9.</li>
+<li>Each job starts with a new context and reads the same files again.</li>
+<li>38% of fix commits name a review round or a gate finding (353 of 901).</li>
+</ul></div>
+<div class="card"><h3>3. Each stage loads about 42K tokens of rules</h3>
+<ul>
+<li><code>rules/CLAUDE.md</code> 11K · <code>plan-contract.md</code> 10K · <code>build-discipline.md</code> 9K · <code>lead-review-checklist.md</code> 4K · others 8K.</li>
+<li>Most rules do not apply to a given diff.</li>
+<li>Each item in context must justify its cost (Effective Context Engineering for AI Agents, p. 1).</li>
+</ul></div>
+</div>
+<p><b>Is bash itself the cause?</b> Partly. Shell needs more text than a typed language for the same decision (<code>jq</code> pipelines, positional fields, exit-code handling), and it needs long comments because the code does not explain itself: about 45% of the lines in the hot files are comments. But a 130K-token file costs the same tokens in any language. File size, stage count and rule size are the levers.</p>
+<p class="src">Not measured: input tokens per build job by project. The cost rollup has cost per PR, not tokens per stage. Workstream G adds that measure first.</p>
+
+<h2 id="better">2c. Is there a more efficient way?</h2>
+<div class="tw"><table>
+<tr><th>Option</th><th>What it is</th><th>Gain</th><th>Cost and risk</th><th>Verdict</th></tr>
+<tr><td><b>1. Repair in place</b></td><td>Workstreams A to G in this plan.</td><td>Stops growth. Fixes the proven defects. Cuts tokens per stage.</td><td>About 28 sessions. Low risk: each step is proved by existing suites.</td><td><span class="pill ok">Recommended now</span></td></tr>
+<tr><td><b>2. Typed control plane, shell executors</b></td><td>All decisions (merge state machine, scheduler, budgets, queue) run as typed code in the jobs Worker with D1. A box runs only thin shell: clone, call the agent CLI, run tests, report.</td><td>One place for each decision. Unit tests in milliseconds. No sync of logic to boxes. Follows the approved DB coordination spec.</td><td>Large: the 8 logic components are about 35,000 lines. Wrong to start before the 3 ports in workstream E prove the method.</td><td><span class="pill">Target end state</span> Decide after the gate in workstream E</td></tr>
+<tr><td><b>3. Replace own parts with a product</b></td><td>Use a standard product for a part the fleet built: merge queue, job queue, workflow engine, alert routing.</td><td>Deletes code. No maintenance spend on that part.</td><td>Not examined in this read. Each own part holds rules from real incidents; a product may not hold them.</td><td><span class="pill warn">Needs a read first</span> ~1 session, build-or-buy for the 5 largest parts</td></tr>
+<tr><td><b>4. Full rewrite</b></td><td>Write the fleet again in a typed language.</td><td>Clean base.</td><td>Stops delivery for months. Loses rules that exist only in code and comments. 46% of defects are business rules that a rewrite makes again.</td><td><span class="pill bad">Rejected</span></td></tr>
+</table></div>
+<p>The largest single lever is not in the code: the fleet spends 39% of its money on changes to itself (159 merged PRs in 7 days). A merge coordinator, a queue and deterministic gates are the correct design for this work (Dynamic Workflows in Claude Code, p. 40; Building Effective Agents, p. 7). The question for each new harness ticket is whether the added rule gives a measured gain (Building Effective Agents, p. 13).</p>
+
+<h2 id="causes">3. What in the process creates the scripts</h2>
+<div class="tw"><table>
+<tr><th>Rule</th><th>What it says</th><th>Why it exists</th><th>Side effect</th></tr>
+<tr><td><code>build-discipline.md</code> D51, D65<br><code>plan-contract.md</code> §8</td><td>A new case or test goes in a new file named for the ticket.</td><td>20 of 24 merge conflicts that could not be resolved came from shared test files.</td><td>One or more new suites per ticket, for all time. No step joins them after the merge.</td></tr>
+<tr><td>D41, D61</td><td>Each new source file must be named by a shell suite. A node test that imports the file does not count.</td><td>The orphan check, so that no file is without a test.</td><td>A JS file with a full node test also gets a shell suite.</td></tr>
+<tr><td>D42</td><td>A test file is not deleted without a <code>TEST-CHANGE:</code> block.</td><td>An agent must not delete a test to get green.</td><td>Deletion is treated as a risk. 58 files deleted in 3 months.</td></tr>
+<tr><td><code>rules/CLAUDE.md:97</code>, D52</td><td>Never append to a shared index. Write one file per entry.</td><td>Parallel builds conflict on shared lists.</td><td>Correct for registries. Applied to helpers also: each script defines its own <code>STAMP</code>, <code>log</code>, knob reader.</td></tr>
+<tr><td class="src">Missing</td><td colspan="3">No rule says which language new logic uses. No rule makes a plan list the helpers it looked at. No size limit on a function or a file. No expiry for a one-time script (25 <code>-report</code>, 17 <code>-probe</code>, 11 <code>-replay</code>, 4 <code>-backfill</code>). No lane that merges or retires files.</td></tr>
+</table></div>
+<p>Each rule solved a real problem. Together they make "add a file" the path with no resistance and "reuse" or "delete" the path with review risk. The agents follow the rules correctly. The rules are what must change.</p>
+
+<h2 id="principles">4. Principles</h2>
+<div class="grid g3">
+<div class="card"><h3>No rewrite</h3>Shell stays for glue: cron entry points, env loading, calls to <code>git</code>, <code>gh</code>, <code>ssh</code>, <code>flyctl</code>, box setup. Typed code is for decisions and arithmetic only.</div>
+<div class="card"><h3>Keep the conflict protection</h3>An open PR keeps its own per-ticket files. Files are joined only after the merge, by a mechanical step.</div>
+<div class="card"><h3>Refactor and behaviour stay apart</h3>A consolidation PR changes no behaviour. The proof is that the existing suites pass with no edit (Code Review for AI Agents, p. 7).</div>
+<div class="card"><h3>Prove equality before a switch</h3>A port runs beside the old code on real inputs. The old code decides until 100 real cases show 0 differences (Jev &amp; System One Models, p. 12, rule 11.1).</div>
+<div class="card"><h3>No new suite per rule</h3>All estate limits are rows in one file with one checker. The cleanup must not add 20 scripts.</div>
+<div class="card"><h3>Mechanical work is mechanical</h3>Copies are replaced by a codemod script that can run again on a fresh main. A conflict is solved by a new run, not by a hand merge.</div>
+</div>
+
+<h2 id="work">5. Workstreams</h2>
+<div class="grid g2">
+
+<div class="card ws"><span class="pill">A</span><h3 style="display:inline">Stop the growth (process rules)</h3>
+<div class="k">Changes</div>
+<ul>
+<li><b>Language rule.</b> Write the decision in one sentence. If the sentence has only computable terms (compare, count, arithmetic, date, lookup, state change), it is typed code with unit tests. Shell calls it (Jev &amp; System One Models, p. 7, rule 6.1). A new shell function over 60 lines, a new <code>awk</code> money calculation, or a new positional-field record is a review block.</li>
+<li><b>Reuse rule.</b> The plan lists the helpers and scripts it looked at and why none fits. Same form as the existing rule for new tables.</li>
+<li><b>D41 fix.</b> A node test that imports a JS file counts as its test. <code>bin/test-impact.sh orphans</code> reads node imports.</li>
+<li><b>Fold step.</b> When a PR merges, a mechanical step moves its per-ticket suite into the topic suite if no open PR touches that topic. No model call. It runs on the merge event, not on a timer.</li>
+<li><b>Deletion is normal.</b> D42 stays, with two approved reasons added: "folded into &lt;suite&gt;" and "source deleted in this PR".</li>
+<li><b>One-time scripts expire.</b> A report, replay, probe, backfill or study script goes in <code>bin/oneoff/</code> with an <code>EXPIRES:</code> date. The weekly sweep opens one PR that deletes the expired ones.</li>
+<li><b>Estate limits.</b> One file, <code>catalog/estate-limits.json</code>, and one checker. Each number can only go down: helper definitions, files of 1,000 lines or more, functions of 200 lines or more, script count, suite count.</li>
+<li><b>PR footer.</b> Each PR states files added and files deleted. Lead review flags 6 or more new files (Code Review for AI Agents, p. 19).</li>
+</ul>
+<div class="k">Proof</div>New shell files per merged PR fall from about 3 to under 1 in the 2 weeks after the change.
+</div>
+
+<div class="card ws"><span class="pill">B</span><h3 style="display:inline">Reliability repairs</h3>
+<div class="k">Changes</div>
+<ul>
+<li><b>Locks fail closed.</b> One lock function. A failed acquire stops the body and returns non-zero. Each acquire has a timeout (Distributed Task Reliability, p. 7, rule 7.1). Replace the 14 unchecked sites first. Ticket #10658.</li>
+<li><b>Alert queue.</b> An alert stays <code>pending</code> until the post returns 2xx, then it is marked <code>sent</code>. Retries use the same key (Distributed Task Reliability, p. 11, rules 11.1 to 11.3). The whole-file rewrite is removed. Ticket #10659.</li>
+<li><b>Version skew of <code>bin/</code>.</b> <span class="pill warn">Needs a read first</span> My first design (one release directory and a symlink switch) does not cover a long-running lane that sources a library after the switch, or a Fly image built earlier. A read of where skew occurs is in progress. No ticket until it reports.</li>
+<li><b>Dedup store unreadable.</b> <span class="pill warn">Needs a read first</span> A lane that spends money must stop and alert, not fall back to a file (the class of the $1.1K review-prs incident). The read lists which lanes still fall back. No ticket until it reports.</li>
+<li><b>Temp files.</b> One <code>std_mktemp</code> that registers cleanup. Cleanup failure never hides the first error (Code Review for AI Agents, p. 9).</li>
+</ul>
+<div class="k">Proof</div>Each repair has a test that fails on today's code: lock refused, post returns 500, sync interrupted at the half point, D1 returns an error.
+</div>
+
+<div class="card ws"><span class="pill">C</span><h3 style="display:inline">One standard library, then a codemod</h3>
+<div class="k">Changes</div>
+<ul>
+<li><code>bin/lib/std/</code>: <code>log.sh</code> (STAMP, log, say, die), <code>knob.sh</code>, <code>int.sh</code>, <code>lock.sh</code>, <code>tmp.sh</code>, <code>alert.sh</code>. Each has one behaviour test.</li>
+<li>One codemod script per helper. It replaces a local definition only when it is identical to the standard one. The 149 identical <code>STAMP</code> copies go in wave 1. The 14 different ones get a human-readable list and stay until reviewed.</li>
+<li>One PR per directory, so two waves never edit the same file.</li>
+<li>Shellcheck moves from error level to warning level, per file, when a wave touches the file.</li>
+</ul>
+<div class="k">Proof</div>Existing suites pass with no edit. Helper definitions: 163 + 93 + 81 + 27 + 234 + 90 = 688 today, target under 30.
+</div>
+
+<div class="card ws"><span class="pill">D</span><h3 style="display:inline">Test corpus</h3>
+<div class="k">Changes</div>
+<ul>
+<li><b>Fold the backlog.</b> Run the fold step from A over the 3,768 per-ticket files. Target: one suite per topic.</li>
+<li><b>One shared <code>gh</code> fake.</b> About 1,070 suites write their own. 112 use the shared stub. Extend the shared stub, then convert by codemod. A fake is correct here: <code>gh</code> is an external boundary (Code Review for AI Agents, p. 11, rule 10.4).</li>
+<li><b>Source-text pins.</b> About 273 suites assert on source wording with <code>grep</code>. Such a test passes when the code is dead, and fails on a refactor that keeps behaviour. Keep a pin only when it guards a named past regression. Replace or delete the others, and land the behaviour test before the delete (Code Review for AI Agents, p. 11, rules 10.2 and 10.10).</li>
+<li><b>Block slicing.</b> About 194 suites cut marker blocks out of large functions. Workstream E splits those functions; the suites then call the function directly.</li>
+<li><b>Sleeps.</b> 182 suites use <code>sleep</code>. Replace with a poll that has a timeout and an exit code (Agentic QA, p. 9, rule 6.4).</li>
+<li><b>Break-it check.</b> For a 5% sample of the kept suites, break the code and confirm that the suite fails (Agentic QA, p. 13, rule 9.1).</li>
+</ul>
+<div class="k">Proof</div>Suite count from 3,592 to under 1,200. CI runner-minutes per cromford PR measured before and after.
+</div>
+
+<div class="card ws"><span class="pill">E</span><h3 style="display:inline">Move 3 logic components to typed code</h3>
+<div class="k">Target form</div>Pure modules on Node 22, checked by <code>tsc --noEmit</code>, tested with <code>node --test</code>. The repo already has this form in <code>agent-core/</code>, and Node 22 is on each box and each Worker. The shell entry point keeps its name and arguments and calls the module.
+<div class="k">The 3 components, in order</div>
+<ul>
+<li><b>1. Cost and budget arithmetic.</b> <code>agent-call.sh</code> (24 <code>awk</code> float calls, inline prices) and <code>cost-rollup.sh</code>. 4 of the 10 most costly incidents were wrong cost numbers. Prices move to the DB row that <code>update-model-prices</code> already owns.</li>
+<li><b>2. The merge classifier.</b> <code>lib/mc/classify.sh</code>: already a pure function, 14 positional arguments, 99 commits. Lowest risk port, highest test value.</li>
+<li><b>3. The PR row store.</b> The TSV table in <code>lib/mc/settle.sh</code> becomes a table in the jobs Worker with a version column, so a stale write is refused (Distributed Task Reliability, p. 4, rule 4.5). This follows the approved DB coordination spec.</li>
+</ul>
+<div class="k">Method for each</div>
+<ul>
+<li>Record real inputs and outputs of the shell version from production logs.</li>
+<li>Run the new module beside the old one. The old one decides. Log each difference.</li>
+<li>Switch after 100 real cases with 0 differences. Ship ON with a kill switch. Delete the shell version 14 days after the switch.</li>
+</ul>
+<div class="k">Gate before any further port</div>After the 3 ports, compare fix commits and review rounds per month on those components with the 3 months before. Port <code>pr_worker</code>, <code>run_attempt</code>, the blocked-resolver ladder and the fly-pool scheduler only if the numbers fell. Until then, split those functions inside shell into phase functions of under 200 lines.
+</div>
+
+<div class="card ws"><span class="pill">F</span><h3 style="display:inline">Retire dead and one-time scripts</h3>
+<div class="k">Changes</div>
+<ul>
+<li>Delete the 2 unreferenced scripts.</li>
+<li>Review the 38 top-level scripts that only their own tests reference (5,339 lines). Delete, or move to <code>bin/oneoff/</code> with an expiry.</li>
+<li>Add "referenced by production code" to the orphan check, so a script with only a test is reported.</li>
+</ul>
+<div class="k">Proof</div>The orphan report shows 0 scripts without a production caller or an expiry date.
+<div class="k">Size</div>Small. This is the last 1%, not the main work.
+</div>
+
+<div class="card ws"><span class="pill">G</span><h3 style="display:inline">Token cost per stage</h3>
+<div class="k">Changes</div>
+<ul>
+<li><b>Measure first.</b> The cost rollup records input tokens per build job, per stage and per project. Without this number, no change here can be proved (Writing Effective Tools for Agents, p. 1).</li>
+<li><b>Split the 6 hot files.</b> One module per phase, under 600 lines (about 10K tokens). The repo already has the tool: <code>bin/render-split.sh</code> with a fragment directory, used for <code>lib/rb/plan.sh</code>. An agent then reads one phase, not the file.</li>
+<li><b>Comment limit.</b> A comment block is 5 lines or fewer and names its ticket. The incident story goes in the dated note that rule D37 already requires. Applied to a file when it is split.</li>
+<li><b>Rules by diff.</b> A stage loads the core rules and only the rule topics that the diff touches (<code>rules/topics/</code> already holds them in parts). Target: from 42K to under 20K tokens per stage.</li>
+<li><b>Jobs per PR.</b> Report review rounds per PR on cromford each week. The estate work (smaller functions, real unit tests) must lower it; if it does not, the review rules are the next subject.</li>
+</ul>
+<div class="k">Proof</div>Median input tokens per cromford build job, 7 days before and 7 days after each change.
+</div>
+</div>
+
+<h2 id="order">6. Order and tickets</h2>
+<div class="tw"><table>
+<tr><th>#</th><th>Ticket</th><th>Form</th><th>Depends on</th><th>Runs on</th><th class="n">Effort</th></tr>
+<tr><td>1</td><td>A. Process rules (this PR: D71, D72, D73 and the plan <code>## Reuse</code> section). Estate limits, orphan fix and PR files line: #10657</td><td>1 PR + 1 ticket</td><td>None</td><td>Mac session for the rule text, harness for #10657</td><td class="n">~1 session</td></tr>
+<tr><td>2</td><td>B. Reliability repairs: locks #10658, alert queue #10659. Version skew and store-unreadable stop: after the read.</td><td>2 tickets now, 2 after the read</td><td>None</td><td>Harness</td><td class="n">~3 sessions</td></tr>
+<tr><td>3</td><td>C. Standard library and codemod</td><td>Rollout: wave 1 library + codemod tool, then one wave per directory</td><td>B wave 1 (lock function)</td><td>Harness, Sonnet for the codemod waves</td><td class="n">~4 sessions</td></tr>
+<tr><td>4</td><td>A. Fold step on the merge event</td><td>1 ticket</td><td>Ticket 1</td><td>Harness</td><td class="n">~1 session</td></tr>
+<tr><td>5</td><td>D. Test corpus: fold backlog, shared fake, pins, sleeps</td><td>Rollout, 4 waves</td><td>Tickets 3 and 4</td><td>Harness, Sonnet for the mechanical waves</td><td class="n">~5 sessions</td></tr>
+<tr><td>6</td><td>E1. Cost arithmetic to typed code: #10660, waves 1 and 3</td><td>One rollout with ticket 7 (shared package). It ends at shadow mode. The switch is a knob. The delete is a later ticket.</td><td>None</td><td>Harness</td><td class="n">~3 sessions</td></tr>
+<tr><td>7</td><td>E2. Merge classifier to typed code: #10660, waves 2 and 4</td><td>Same rollout</td><td>After #10648 (same file)</td><td>Harness</td><td class="n">~3 sessions</td></tr>
+<tr><td>8</td><td>E3. PR row store to the jobs Worker</td><td>Rollout</td><td>Ticket 7</td><td>Harness</td><td class="n">~4 sessions</td></tr>
+<tr><td>9</td><td>F. Retire dead and one-time scripts</td><td>1 ticket</td><td>Ticket 1</td><td>Harness</td><td class="n">~1 session</td></tr>
+<tr><td>10</td><td>G. Token measure, hot-file split, rules by diff. Cost rows already hold token counts, so the measure is a read first. Open tickets already split hot files: #10648, #9925, #7454.</td><td>Read first, then a rollout for what the open tickets do not cover</td><td>The read</td><td>Harness</td><td class="n">~3 sessions</td></tr>
+<tr><td>11</td><td>Build-or-buy read of the 5 largest parts (option 3)</td><td>Read only, 1 HTML report</td><td>None</td><td>Mac session</td><td class="n">~1 session</td></tr>
+</table></div>
+<div class="tw" style="margin:14px 0"><table>
+<tr><th>Filed 2026-11-28</th><th>Covers</th><th>Form</th></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10657">#10657</a></td><td>A: estate limits on added lines, node test counts for the orphan check, files line in the PR body</td><td>1 ticket</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10658">#10658</a></td><td>B: one lock function with a timeout, 14 sites</td><td>1 ticket</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10659">#10659</a></td><td>B: alert-flush keeps an alert until the console accepts it</td><td>1 ticket</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10661">#10661</a></td><td>B: alert when a spend cap cannot be read or the gate library is missing. The call still runs (decision of 2026-11-28).</td><td>1 ticket</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10669">#10669</a></td><td>B: alert when a lane cannot read the jobs API and continues on local state</td><td>1 ticket</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10664">#10664</a></td><td>C: standard shell library and the helper codemod</td><td>Rollout, 5 waves</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10665">#10665</a></td><td>A + D: fold per-ticket suites after merge, one shared gh fake, source-text pins, sleeps</td><td>Rollout, 5 waves</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10660">#10660</a></td><td>E1 + E2: stage budget, cost row and merge classifier as typed modules, to shadow mode</td><td>Rollout, 4 waves</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10666">#10666</a></td><td>F: expiry for one-time scripts, report and remove scripts with no production caller</td><td>1 ticket</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10667">#10667</a></td><td>G: input tokens per build job, build rules by planned files</td><td>Rollout, 2 waves</td></tr>
+<tr><td><a href="https://github.com/example-org/cromford/issues/10668">#10668</a></td><td>Project names in script code become registry values (41 files, 124 lines)</td><td>1 ticket</td></tr>
+</table></div>
+<p class="src"><b>Not filed.</b> E3 (PR row store to the jobs Worker): after the classifier port is measured. Version skew of <code>bin/</code>: a release switch alone removes about 7% of the existence guards; the design needs a lane that resolves its release once, tarballs from the same release, and a test closure with all of <code>bin/lib</code>. The 3 build-or-buy trials. Deleting the shell versions after the typed switch.</p>
+<p><b>11 tickets, about 29 sessions.</b> Tickets 1, 2, 6, 7 and wave 1 of ticket 10 touch different files and can start together. Ticket 1 goes first in merge order: each day without it adds about 60 shell files.</p>
+<p>Feature tickets on cromford are not held. A codemod wave that conflicts with a feature PR is run again on the new main.</p>
+
+<h2 id="metrics">7. Targets</h2>
+<div class="tw"><table>
+<tr><th>Measure</th><th class="n">Today</th><th class="n">Target</th><th>Checked by</th></tr>
+<tr><td>Shell files added per merged PR</td><td class="n">about 3</td><td class="n">under 1</td><td>PR footer, weekly digest</td></tr>
+<tr><td>Shell files added : deleted, per month</td><td class="n">about 1,800 : 20</td><td class="n">deleted is more than added until suites are under 1,200</td><td>Estate limits</td></tr>
+<tr><td>Test suites</td><td class="n">3,592</td><td class="n">under 1,200</td><td>Estate limits</td></tr>
+<tr><td>Copied helper definitions</td><td class="n">688</td><td class="n">under 30</td><td>Estate limits</td></tr>
+<tr><td>Unchecked lock sites</td><td class="n">14</td><td class="n">0</td><td>Lint</td></tr>
+<tr><td>Existence guards (<code>command -v fn &amp;&amp; fn</code>)</td><td class="n">4,114</td><td class="n">under 400</td><td>Estate limits</td></tr>
+<tr><td>Functions of 200 lines or more</td><td class="n">46</td><td class="n">under 15</td><td>Estate limits</td></tr>
+<tr><td>Largest file in the 20 most-changed</td><td class="n">132K tokens</td><td class="n">under 15K</td><td>Estate limits</td></tr>
+<tr><td>Rules loaded per stage</td><td class="n">about 42K tokens</td><td class="n">under 20K</td><td>Cost rollup</td></tr>
+<tr><td>Share of fleet spend on cromford itself</td><td class="n">39%</td><td class="n">under 20%</td><td>Cost rollup</td></tr>
+<tr><td>Cost per merged PR, cromford (7 days)</td><td class="n">$42.48</td><td class="n">under $25</td><td>Cost rollup</td></tr>
+<tr><td>Build jobs per merged PR, cromford (audit of 2026-11-05)</td><td class="n">8.5</td><td class="n">under 4</td><td>Cost rollup</td></tr>
+</table></div>
+<p class="src">The two cost targets are my estimate, not a measured result. The estate work lowers plan size, review rounds and test time, but the cost audit of 2026-11-05 names other causes too (machine size, repeated prompts).</p>
+
+<h2 id="risks">8. Risks</h2>
+<div class="grid g3">
+<div class="card"><h3>Atomic sync changes each box</h3>A wrong switch stops a box. Roll out to one builder box, then the hub, with the old path kept for 7 days.</div>
+<div class="card"><h3>Folded suites are harder to trace to a ticket</h3>Each folded case keeps a comment with its ticket key. <code>git log</code> keeps the rest.</div>
+<div class="card"><h3>A deleted pin was the only guard</h3>The behaviour test lands first, in a separate PR. The break-it sample checks that kept suites can fail.</div>
+<div class="card"><h3>Fail-closed lanes stop more often</h3>A D1 outage now stops spending lanes and alerts. That is the intended trade: delay, not duplicate spend.</div>
+<div class="card"><h3>Typed ports add a second language to debug</h3>The form is the one <code>agent-core</code> and the Workers already use. Only 3 ports run before the measurement gate.</div>
+<div class="card"><h3>The rule change is in three homes</h3><code>prompts/</code>, <code>rules/CLAUDE.md</code> and the box render must all get it, or the builders keep the old rules.</div>
+</div>
+
+<h2 id="decisions">9. Decisions for the operator</h2>
+<div class="tw"><table>
+<tr><th>Decision</th><th>Recommended</th><th>Reasons</th><th>If no answer</th></tr>
+<tr><td>Language for typed logic</td><td>JavaScript modules with JSDoc types, checked by <code>tsc --noEmit</code>, on Node 22</td><td>Same as <code>agent-core</code> and the Workers. No build step on a box. Logic can move into the jobs Worker later with no rewrite.</td><td>Recommended option</td></tr>
+<tr><td>End state of the architecture</td><td>Option 2 (typed control plane in the jobs Worker, shell executors on boxes) as the target. Decide to proceed only after the 3 ports in workstream E are measured.</td><td>It follows the approved DB coordination spec. The 3 ports test the method at low cost. A commitment now has no data behind it.</td><td>Repair in place only</td></tr>
+<tr><td>Approve the plan</td><td>Approve tickets 1, 2, 6, 7, 11 and wave 1 of ticket 10 now. Approve the others after ticket 1 merges.</td><td>The first 4 are independent and carry the proven defects. The others depend on the new rules.</td><td>Nothing is filed</td></tr>
+<tr><td>Old suites that pin source text</td><td>Delete after a behaviour test exists. Keep a pin only with a named regression.</td><td>A pin cannot catch a behaviour bug. It blocks each refactor in workstreams C and E.</td><td>Keep all pins, workstream D target becomes about 1,800 suites</td></tr>
+</table></div>
+<div class="card" style="margin-top:14px"><h3>Short answer for the principal engineer</h3>
+<p>"You are right that it is too much shell for what it does. About 10% of our fixes had a shell-language cause, so we will not rewrite it. We found that our own build rules add a file per ticket and never remove one. We are changing those rules, merging the copied helpers, and moving the cost arithmetic, the merge classifier and the PR state store to typed code first. We will measure defect rates on those 3 before we move more."</p></div>
+
+<h2 id="method">10. Method and limits</h2>
+<ul>
+<li>Counts come from <code>git ls-files</code>, <code>wc</code> and <code>grep</code> on the checkout at <code>09d9880f9a</code>. Grep counts are approximate.</li>
+<li>The code read sampled 5 large scripts, 4 mid-size files and 3 test files. The other counts are from grep only.</li>
+<li>The defect classes are a judgment from the commit subject and body of 150 of 901 fix commits. No diff was opened.</li>
+<li>Not verified: that hand-written <code>gh</code> fakes differ from the real <code>gh</code>; that real concurrency races are untested; the cost targets in section 7.</li>
+<li>Token numbers are bytes divided by 4. They are estimates, not tokenizer counts.</li>
+<li>Spend numbers are from the console cost roll-up on 2026-11-28 (7 days).</li>
+<li>Books used: Code Review for AI Agents (pp. 4, 5, 7, 9, 11, 19, 21); Agentic QA (pp. 7-9, 13); Distributed Task Reliability for AI Agents (pp. 4-7, 9-13); Jev &amp; System One Models (pp. 7, 9-12); Effective Context Engineering for AI Agents (p. 1); Building Effective Agents (pp. 7, 13); Writing Effective Tools for Agents (p. 1); Dynamic Workflows in Claude Code (p. 40). None of them is about shell. The mapping to this repo is mine.</li>
+</ul>
+</main>
+</body>
+</html>

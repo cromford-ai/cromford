@@ -31,6 +31,7 @@ import {
 } from "../lib/hosted-board.js";
 import { routes as memberRoutes } from "./hosted-board-members.js";
 import { fanOutStmt } from "../lib/hosted-board-webhooks.js";
+import { agentsOf, withAgents, mentionsAgent, mentionWakeStmt } from "../lib/hosted-board-agents.js";
 
 const P = "^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})";
 const SEG = "([^/]+)";
@@ -245,18 +246,20 @@ export const routes = [
   ["POST", re(`\\/boards\\/${SEG}\\/tickets`), posted("create", createTicket)],
   [
     "GET", re(`\\/tickets\\/${SEG}`),
-    authed("read", async ({ env, project, actor, m }) => {
+    authed("read", async ({ env, project, actor, m, t }) => {
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
-      const [comments, rel] = await Promise.all([
+      const [comments, rel, agents] = await Promise.all([
         env.DB.prepare(COMMENTS_SQL).bind(project, row.id).all(),
         relations(env, project, [row]),
+        agentsOf(env, project, t),
       ]);
       const all = comments.results || [];
       // BH-11901: a member gets no internal comment, and the count agrees.
       const shown = seesInternal(actor) ? all : all.filter((c) => Number(c.is_internal) === 0);
-      return json(200, { ...ticketOut(withoutHidden(row, all.length - shown.length), rel, true), comments: shown.map(commentOut) });
+      const ticket = withAgents(ticketOut(withoutHidden(row, all.length - shown.length), rel, true), agents);
+      return json(200, { ...ticket, comments: shown.map(commentOut) });
     }),
   ],
   [
@@ -272,6 +275,10 @@ export const routes = [
       if (body.isInternal !== undefined && typeof body.isInternal !== "boolean") return bad("isInternal");
       if (body.isInternal === true && !seesInternal(actor)) return bad("isInternal"); // BH-11901: tokens only
       const cid = crypto.randomUUID();
+      // BH-8921: a mention of a live agent wakes the ticket once per comment. A
+      // lane (the system token) never wakes, so it cannot wake itself.
+      const wake = actor.role !== "system" && body.body.includes("@") && mentionsAgent(body.body, await agentsOf(env, project, t))
+        ? [mentionWakeStmt(env, project, row.id, cid, t)] : [];
       // A comment never flips the turn: status, waiting_on, triage_verdict and
       // title are not in this UPDATE (docs/BOARD-API-CONTRACT.md).
       return {
@@ -283,6 +290,7 @@ export const routes = [
             .bind(cid, project, row.id, actor.memberId ? "person" : actor.role, actor.actorId, actor.actorName, body.body, body.isInternal === true ? 1 : 0, t),
           env.DB.prepare(`UPDATE hosted_board_tickets SET comment_count=comment_count+1, last_activity_at=?1, updated_at=?1
             WHERE id=?2 AND project=?3`).bind(t, row.id, project),
+          ...wake,
           event(env, project, row.id, "commented", actor, { commentId: cid }, t),
         ],
       };
@@ -343,9 +351,11 @@ export const routes = [
       if (!clear && (!ASSIGNEE_KINDS.has(kind) || blank(who))) return bad("assignee");
       return {
         status: 200,
-        body: await updated(env, project, actor, row, { assignee_kind: kind, assignee_id: who, updated_at: t }),
+        // BH-8921: an assign is activity. The gate's fingerprint holds
+        // lastActivityAt and not the assignee, so this is what starts a tick.
+        body: await updated(env, project, actor, row, { assignee_kind: kind, assignee_id: who, updated_at: t, last_activity_at: t }),
         stmts: [
-          env.DB.prepare("UPDATE hosted_board_tickets SET assignee_kind=?1, assignee_id=?2, updated_at=?3 WHERE id=?4 AND project=?5")
+          env.DB.prepare("UPDATE hosted_board_tickets SET assignee_kind=?1, assignee_id=?2, updated_at=?3, last_activity_at=?3 WHERE id=?4 AND project=?5")
             .bind(kind, who, t, row.id, project),
           event(env, project, row.id, "assigned", actor, { kind, id: who }, t),
         ],

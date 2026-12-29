@@ -13,7 +13,11 @@
 #   2. A jq pre-pass groups the items by shared files[] path, lane and
 #      lookback_reason_family, keeps groups of LOOKBACK_CLUSTER_MIN (2) or more
 #      and hands them to the model as hints.
-#   3. ONE agent-call, stage `lookback`, AGENT_CALL_BUDGET_USD=LOOKBACK_MAX_USD.
+#   3. The groups and items hold client text (BH-11966): both ride in one
+#      ul_fence block, the prompt opens with ui_notice, and the call runs under
+#      the policy `text-only` (no tools, no fleet secret). No fence: one ALERTS
+#      line, no call, no marker, rc 1.
+#      ONE agent-call, stage `lookback`, AGENT_CALL_BUDGET_USD=LOOKBACK_MAX_USD.
 #      Dedup before spend: <run_dir>/cluster-call.<sha1 of .items>.done is
 #      touched right after a rc 0 call, and while it exists the saved
 #      cluster-run.txt is re-parsed instead of paying again. A failed call: one
@@ -66,7 +70,7 @@ lookback_cluster_run() {
   if [ -e "$marker" ]; then
     _lbc_log "cluster: already called for this bundle ($marker), re-parsing the saved answer"
   else
-    local groups items prompt
+    local groups items fenced prompt
     groups=$(jq -c --argjson min "$min" "$(lookback_item_match_jq)"'
       [.items[] | . as $i
         | (((.files // [])[] | {k: "file", v: ., id: $i.id}),
@@ -77,14 +81,22 @@ lookback_cluster_run() {
       | map(select((.item_ids | length) >= $min))
       | sort_by(-(.item_ids | length), .key_kind, .key_value) | .[]' "$bundle")
     items=$(jq -c '.items[] | {id, source, project, lane, files, pr, reason: ((.reason // "") | .[0:300]), comment: (.comment.text? // null)}' "$bundle")
-    prompt="$(cat "$sop")
+    # shellcheck source=untrusted-lane.sh
+    # shellcheck source=untrusted-input.sh
+    if ! { [ -r "$h/bin/lib/untrusted-lane.sh" ] && . "$h/bin/lib/untrusted-lane.sh" \
+           && [ -r "$h/bin/lib/untrusted-input.sh" ] && . "$h/bin/lib/untrusted-input.sh" \
+           && fenced=$(printf '## Candidate groups\n%s\n\n## Items\n%s\n' "$groups" "$items" | ul_fence ticket-thread) \
+           && [ -n "$fenced" ]; }; then
+      HARNESS="$h" "$h/bin/alert-line.sh" "lookback: the untrusted-input fence is not available, clustering not called"
+      _lbc_log "cluster: untrusted-input fence not available, nothing called"
+      return 1
+    fi
+    prompt="$(ui_notice)
 
-## Candidate groups
-$groups
+$(cat "$sop")
 
-## Items
-$items"
-    AGENT_CALL_BUDGET_USD="${LOOKBACK_MAX_USD:-15}" AGENT_CALL_RUNNERS="$runner" "$h/bin/agent-call.sh" lookback lookback "$model" 1800 "$run_dir/cluster-run.txt" "$prompt" >/dev/null
+$fenced"
+    AGENT_CALL_UNTRUSTED=text-only AGENT_CALL_BUDGET_USD="${LOOKBACK_MAX_USD:-15}" AGENT_CALL_RUNNERS="$runner" "$h/bin/agent-call.sh" lookback lookback "$model" 1800 "$run_dir/cluster-run.txt" "$prompt" >/dev/null
     rc=$?
     if [ "$rc" != 0 ]; then
       HARNESS="$h" "$h/bin/alert-line.sh" "lookback: clustering call rc=$rc"

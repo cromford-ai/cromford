@@ -1,0 +1,5 @@
+# The shell libs that worker/jobs/test/video-dedup.bh-8846.test.js runs to write its cost notes (BH-8846).
+bin/lib/video-context.sh	worker	worker/jobs/test/video-dedup.bh-8846.test.js runs vl_cost_row through bin/lib/video-context.sh (BH-8846)
+bin/lib/video-sources.sh	worker	worker/jobs/test/video-dedup.bh-8846.test.js runs vl_cost_row through bin/lib/video-sources.sh (BH-8846)
+bin/lib/video-frames.sh	worker	worker/jobs/test/video-dedup.bh-8846.test.js runs vl_cost_row through bin/lib/video-frames.sh (BH-8846)
+bin/lib/cost-row.sh	worker	worker/jobs/test/video-dedup.bh-8846.test.js runs vl_cost_row through bin/lib/cost-row.sh (BH-8846)

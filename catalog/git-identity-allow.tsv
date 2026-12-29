@@ -20,6 +20,8 @@ bin/lib/mrb-probe.sh	user.email=probe@harness	scratch	the probe's snapshot commi
 bin/lib/rules-pack-snapshot.sh	user.email=rules-pack@harness	scratch	the snapshot commit in a temp tree; nothing pushes it
 bin/lib/mc-prequeue.d/fast-lints.sh	user.email=prequeue@harness	scratch	a dangling commit-tree for the prequeue lint merge; nothing pushes it
 bin/lib/onboard-github.sh	user.email=fixture@example.invalid	scratch	the onboarding self-test fixture repo; nothing pushes it
+bin/lib/deploy-drill-fixture.sh	GIT_AUTHOR_EMAIL=fixture@example.test	scratch	the fake origin of the revert suites (and of the drill, C1), in a temp tree; its only remote is a bare repo beside it (BH-11925)
+bin/lib/deploy-drill-fixture.sh	GIT_COMMITTER_EMAIL=fixture@example.test	scratch	the fake origin of the revert suites (and of the drill, C1), in a temp tree; its only remote is a bare repo beside it (BH-11925)
 bin/lib/archie-fm.sh	user.email=afm@harness	scratch	the isolated runner's base/head snapshot in a mktemp dir; nothing pushes it
 bin/gate.sh	gate@localhost	scratch	wip_commit: a dangling commit-tree of the working tree (temp index, no ref) for the --impacted selector; nothing pushes it
 bin/lib/repair-tests.sh	user.email=verify-repair@localhost	scratch	rt_tree_commit: a dangling commit-tree of the working tree (temp index, no ref) for verify-repair's test selection; nothing pushes it

@@ -11,8 +11,9 @@
 #      source "board". With --build each still is downloaded to
 #      DIR/video/<n>/still-<atSec>.jpg.
 #   3. No video fields: with --build (and no --no-fallback) the fallback in
-#      bin/lib/video-context.sh looks for a Loom, YouTube or uploaded video in
-#      the ticket and makes the context on this box (source "fallback").
+#      bin/lib/video-context.sh looks in the ticket for a video link or a
+#      video or audio attachment (docs/VIDEO-CONTEXT.md has the sources) and
+#      makes the context on this box (source "fallback").
 #   4. Nothing: the empty block and the line "no video data from this board" on
 #      stderr.
 #   With --build, a block whose source is not "none" is also written to
@@ -34,7 +35,8 @@
 #                   `## Video frames` block (vf_render, bin/lib/video-frames.sh,
 #                   BH-8845) when a video has a frame. Then, in fleet mode, one line
 #                   `ASK: <this script> <project> <ticket> --ask-claim <key>`
-#                   per unavailable video whose ask is still open.
+#                   per unavailable video whose ask is still open. No ASK for a
+#                   source that is not a video: to share it publicly does not help.
 #   --ask-claim KEY the one ask per media key (vl_ask_claim): prints CLAIMED
 #                   rc 0 the first time only, ALREADY rc 3 after, DOWN rc 1
 #                   when the ledger does not answer; rc 2 for a bad key.
@@ -169,6 +171,6 @@ if [ "$(vl_mode)" = fleet ]; then
     vl_key_ok "$k" || continue
     [ "$(vl_ask_state "$k")" = open ] || continue
     printf 'ASK: %s/ticket-video-context.sh %s %s --ask-claim %s\n' "$SELF" "$PROJECT" "$TICKET" "$k"
-  done < <(jq -r '.videos[]? | select(.status == "unavailable") | .id // empty' "$CTX" 2>/dev/null)
+  done < <(jq -r '.videos[]? | select(.status == "unavailable" and ((.statusReason // "") | contains("not a video") | not)) | .id // empty' "$CTX" 2>/dev/null)
 fi
 exit 0

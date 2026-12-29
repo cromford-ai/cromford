@@ -1,4 +1,4 @@
-# Video context (BH-10112, BH-8844, BH-8845)
+# Video context (BH-10112, BH-8844, BH-8845, BH-8846)
 
 A client often explains a ticket with a video. Every build lane reads that
 video: the words (a transcript with time marks), a still at each screen change,
@@ -57,19 +57,15 @@ execute, review, QA, PR body) and `bin/lib/plan-validate.py --video-points`.
 
 - Links: `vc_scan_links` reads the title, the body, the description, each
   comment body and each attachment (ticket and comment; `bin/board-fetch.sh`
-  keeps comment attachment metadata). It finds `loom.com/share|embed/<id>`,
-  `youtube.com/watch?v=<id>`, `youtu.be/<id>`, `youtube.com/shorts/<id>`,
-  `github.com/user-attachments/assets/<uuid>`, and attachments of type
-  `video/*` or named `.mp4 .mov .webm .mkv`. Fenced code and bot comments are
-  skipped. Keys: `loom:<id>`, `youtube:<id>`, `upload:<attachment id>`,
-  `ghasset:<uuid>`, never a signed URL.
+  keeps comment attachment metadata). Fenced code and bot comments are skipped.
+  `## Sources (BH-8846)` has the links it finds and their keys.
 - Cache: `state/video-cache/<sha256 of the key>/`. Each step writes its own
   file (temp + rename), so a rerun resumes at the failed step. A finished
   video (`context.json`) is a cache hit: 0 downloads, 0 transcript calls,
   0 model calls. Dirs older than `video.cache_retention_days` are removed at
   each run (`video-cache: pruned <n> dirs` in `logs/video-context.log`).
-- Download: Loom and YouTube through `bin/lib/vendor/ytdlp.sh` (no cookies, no
-  sign-in); uploads by curl with the board token; GitHub assets with the `gh`
+- Download: each provider link through `bin/lib/vendor/ytdlp.sh` (no cookies, no
+  sign-in); attachments by curl with the board token; GitHub assets with the `gh`
   token.
 - Transcript: in steps of `video.step_s` seconds, every step, nothing cut.
   Deepgram (`bin/lib/vendor/deepgram.sh`) when the project env has
@@ -81,6 +77,87 @@ execute, review, QA, PR body) and `bin/lib/plan-validate.py --video-points`.
   transcript goes in steps of `video.points_step_chars` characters; the lists
   merge in order. A cost over `video.cost_alert_usd` alerts; it never stops.
 - A fallback list is `listConfirmed: false`. The notes say `list not confirmed`.
+
+## Sources (BH-8846)
+
+There is no switch: each source works on each board and for GitHub issues.
+
+| Source | Links | Media key |
+|---|---|---|
+| Loom | `loom.com/share|embed/<id>` | `loom:<id>` |
+| YouTube | `youtube.com/watch?v=<id>`, `youtu.be/<id>`, `youtube.com/shorts/<id>` | `youtube:<id>` |
+| Google Drive file | `drive.google.com` or `docs.google.com` `/file/d/<id>`, `/file/u/<n>/d/<id>`, `/uc?id=<id>` | `gdrive:<id>` |
+| Google Drive folder | `drive.google.com/drive/folders/<id>`, `/drive/u/<n>/folders/<id>` | `gdrive-folder:<id>` (not a media key) |
+| Zoom | `<name>.zoom.us/rec/share|play/<path id>` | `zoom:<path id>`, or `zoom:<sha256 of the path id>` when the key rule refuses the id (a dot, or over 128 characters) |
+| Fathom | `fathom.video/share/<id>` | `fathom:<id>` |
+| Vimeo | `vimeo.com/<digits>[/<hash>]`, `/channels/<c>/<digits>`, `/manage/videos/<digits>`, `player.vimeo.com/video/<digits>` | `vimeo:<digits>` |
+| GitHub asset | `github.com/user-attachments/assets/<uuid>` | `ghasset:<uuid>` |
+| Attachment | type `video/*` or `audio/*`, or a name that ends `.mp4 .mov .webm .mkv .m4v .mp3 .m4a .wav .ogg .oga .opus .aac .flac .amr` | `att:<sha256 of the bytes>` |
+
+The key rule is `<provider>:` and 1 to 128 of `[A-Za-z0-9_-]`. It is in three
+places: `vl_key_ok` (`bin/lib/video-ledger.sh`) and `KEY_RE` in
+`worker/jobs/src/routes/video-contexts.js` and `video-frames.js`.
+
+- Token and query variants of one link give one key. The key never holds a
+  passcode, a Vimeo hash or a signed URL.
+- The download needs the Zoom passcode (`pwd=`) and the hash of an unlisted
+  Vimeo video, so the scan keeps them in the URL. When a ticket links one video
+  twice and only the later link has the passcode or hash, that link is used.
+- `_vc_source_url` makes the URL that is written to `source`, `context.json` and
+  the store: no Zoom query, no signed query of an attachment, no Vimeo hash.
+- Passcode: yt-dlp does not read `pwd=`. `ytdlp_fetch` sends the decoded value as
+  `--video-password`, with the URL, on stdin (`--config-locations -`). It is in no
+  argv. The output of yt-dlp is redacted (`[passcode]`) before it is written. The
+  ticket's own text, which the requester typed, still has the link. A passcode
+  written as text beside the link is not read. A wrong or missing passcode is
+  `unavailable`.
+- A Drive folder downloads nothing. Its entry is `unavailable`, reason
+  `folder, not a video`: no ledger row, no alert, no ASK line.
+- A Drive file with no audio and no video stream (a PDF) is `unavailable: not a
+  video or audio file`. It is terminal, with no alert and no ASK line.
+- Audio with no picture gets `frames: []` and no stills step. The transcript and
+  the points run. Cover art is not a picture (`_vc_has_video`).
+
+Attachments (`_vc_att_resolve` in `bin/lib/video-sources.sh`). An attachment id
+is unique only inside one board, and one file can have two ids. The key is the
+hash of the bytes, so the same file is paid once. The order is:
+
+1. The box alias `state/video-cache/<sha256 of <project>/upload:<id>>/att`.
+2. The fleet alias: ledger kind `video_media_alias`, key
+   `<project>/upload:<id>`, status `linked`, detail `to=att:<sha256>`.
+3. A result paid before BH-8846 under `upload:<id>`, only when its stored URL
+   names the same file. Another board can have the same id.
+4. With `--replay-only`: `unread`. Triage never downloads.
+5. The download, the hash and the alias. Then `_vc_one` reads and claims
+   `att:<sha256>`. All spend is after that claim.
+
+A failed attachment download takes no claim, so no attempt is counted and the
+next build tries again. When a box downloads for an alias that another box
+wrote, and the hash differs, the video is `problem download`.
+
+Where each lane reads the ticket:
+
+- **project-1**: `GET /api/board/tickets/<id>` on `os.project-1.example`. Attachments come from the ticket and comment `attachments[]`, fetched with the board token.
+- **project-2**: `GET /api/board/tickets/<id>` on `os.project-2.example`. Attachments as for project-1.
+- **project-3**: `GET /api/feature-board/tickets/<id>` on `os.project-3.example`. Attachments as for project-1.
+- **project-4**: `GET /api/accounting/requests-board/tickets/<id>` on `os.project-4.example`. Attachments as for project-1.
+- **Issues lane**: the GitHub issue and its comments through `gh_rest` (`rbv_issue_json`). An attached file is a `github.com/user-attachments/assets/<uuid>` link, fetched with the `gh` token. It can be audio.
+
+## Nightly audit (BH-8846)
+
+The hub lane `video-dedup-audit` (`bin/video-dedup-audit.sh`, 04:50Z) reads
+`GET /api/metrics/video-dedup` for yesterday. The route counts the billed
+Deepgram rows of `cost_rows` (stage `video-transcript`, source `vendor`) and the
+distinct (media key, step) pairs. The ledger holds one row per key, so it cannot
+count requests.
+
+- Ratio = requests / distinct pairs. A ratio above `VIDEO_DEDUP_RATIO_MAX`
+  (settings row `lane.video-dedup-audit.video_dedup_ratio_max`, fallback 1.2)
+  opens one warn alert, id `video-dedup-ratio`, with the worst pair. The next day
+  at or under it resolves the alert. A day with no request has no ratio.
+- A failed read alerts nothing and resolves nothing (`status=unreadable`).
+- `logs/video-dedup-audit.log` has one line per day.
+- Off: `lane-off-video-dedup-audit`.
 
 ## Ledger and replay (BH-8844)
 
@@ -127,7 +204,7 @@ The box cache is local, and a Fly pool machine starts with an empty one. So
   answer of each step) and `transcript.txt` (`[m:ss] S<n>: words`).
 - Deepgram asks `model=nova-3&diarize=true&utterances=true&punctuate=true&smart_format=true`.
   An utterance with a speaker gets the text prefix `S<n>: `.
-- yt-dlp answers rc 4 for a private, password-protected, removed or missing
+- yt-dlp answers rc 4 for a private, password- or passcode-protected, removed or missing
   video (`ytdlp_unavailable_reason`). A 403, a 429, a bot check or a timeout
   stays rc 1 and is retried.
 
@@ -258,7 +335,8 @@ Triage reads what the fleet holds. It never downloads and never spends.
 - `--replay-only` sets `VC_REPLAY_ONLY=1`: the ledger, the store and the local
   cache only. A video with no paid result is `unread`, and no claim is written.
 - For an open `unavailable` video, the block has one line
-  `ASK: <script> <project> <ticket> --ask-claim <key>`.
+  `ASK: <script> <project> <ticket> --ask-claim <key>`. A folder or a file that
+  is not a video or audio file has none: a public link does not help there.
 - `--ask-claim <key>` claims ledger kind `video_media_ask`. It prints `CLAIMED`
   rc 0 the first time, `ALREADY` rc 3 after that, `DOWN` rc 1 when the ledger
   does not answer, and rc 2 for a bad key. Triage posts the ask only on
@@ -334,7 +412,7 @@ Only the fallback needs ffmpeg and yt-dlp. The board path (the board's
 `videoCheck`/`videos[]` fields) needs neither.
 
 - ffmpeg reads the duration, finds the scene cuts and writes the stills.
-- yt-dlp downloads Loom and YouTube videos. Uploads and GitHub assets use curl.
+- yt-dlp downloads the provider links. Attachments and GitHub assets use curl.
 - A box without a tool gives `status problem`, reason `tool-missing:<tool>`,
   and one alert per video (see `## Alerts`). The build goes on without that
   video's transcript and stills.
@@ -370,7 +448,10 @@ triage asks the requester once (`## Triage`).
 `tests/video-seams.bh-8844-test.sh`,
 `worker/jobs/test/video-contexts.bh-8844.test.js`,
 `tests/video-frames.bh-8845-test.sh`,
-`worker/jobs/test/video-frames.bh-8845.test.js`; contract suite
-`tests/contract/deepgram.bh-10112.contract-test.sh`. The fallback and alert
+`worker/jobs/test/video-frames.bh-8845.test.js`,
+`tests/video-sources.bh-8846-test.sh`, `tests/video-dedup-audit.bh-8846-test.sh`,
+`worker/jobs/test/video-dedup.bh-8846.test.js`; contract suites
+`tests/contract/deepgram.bh-10112.contract-test.sh` and
+`tests/contract/ytdlp.bh-8846.contract-test.sh`. The fallback and alert
 suites need ffmpeg for the cases that cut a real video; without it they print
 SKIP for those cases.

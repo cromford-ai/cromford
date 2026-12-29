@@ -7,6 +7,8 @@
 # HOLD gate for the spawn loop (BH-1075)
 # shellcheck source=bin/lib/hold.sh
 [ -r "$HARNESS/bin/lib/hold.sh" ] && . "$HARNESS/bin/lib/hold.sh"
+# shellcheck source=bin/lib/assign-gate.sh
+[ -r "$HARNESS/bin/lib/assign-gate.sh" ] && . "$HARNESS/bin/lib/assign-gate.sh"
 # >>> issue record (BH-11117) (tests/issue-record-pool-mc.bh-11117-test.sh runs this block)
 # The pool's two comment-list reads go through the issue record
 # (bin/lib/issue-record.sh irr_read): the hold read of a ticket the ai-build

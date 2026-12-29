@@ -83,6 +83,13 @@ async function putQ(body, env, headers = {}) {
   } finally { s.restore(); }
 }
 
+// The body the worker got, as the fields this ticket owns. JSON carries no
+// undefined, so an undefined slot means the key was not sent.
+const sent = (job) => {
+  const b = JSON.parse(job.body);
+  return [b.repo, b.test, b.active, b.reason, b.owner, b.actor];
+};
+
 const ON = { repo: 'example-org/x', test: 't1', active: 1, reason: 'flaky on arm' };
 
 test.beforeEach(() => _resetCertsCache());
@@ -98,7 +105,7 @@ test('Q2 Access on: an ON forwards owner = the verified person; a forged owner n
   const r = await putQ({ ...ON, owner: 'forged', actor: 'forged' }, ENV_ON, await accessHeaders());
   assert.equal(r.status, 200, JSON.stringify(r.answer));
   assert.equal(r.jobs.length, 1);
-  assert.deepEqual(JSON.parse(r.jobs[0].body), { ...ON, owner: EMAIL, actor: EMAIL });
+  assert.deepEqual(sent(r.jobs[0]), [ON.repo, ON.test, 1, ON.reason, EMAIL, EMAIL]);
   const t = await putQ({ ...ON, active: true }, ENV_ON, await accessHeaders());
   assert.equal(JSON.parse(t.jobs[0].body).owner, EMAIL, 'active true is an ON too');
 });
@@ -106,14 +113,14 @@ test('Q2 Access on: an ON forwards owner = the verified person; a forged owner n
 test('Q3 Access on: an OFF carries no owner (the worker keeps the row\'s owner)', async () => {
   const r = await putQ({ ...ON, active: 0, owner: 'forged' }, ENV_ON, await accessHeaders());
   assert.equal(r.status, 200);
-  assert.deepEqual(JSON.parse(r.jobs[0].body), { ...ON, active: 0, actor: EMAIL });
+  assert.deepEqual(sent(r.jobs[0]), [ON.repo, ON.test, 0, ON.reason, undefined, EMAIL]);
 });
 
 test('Q4 Access off (or unverified): an ON carries no owner and the 400 reaches the browser', async () => {
   for (const [env, headers] of [[ENV_OFF, {}], [ENV_ON, { 'cf-access-authenticated-user-email': EMAIL }]]) {
     const r = await putQ({ ...ON, owner: 'forged' }, env, headers);
     assert.equal(r.jobs.length, 1);
-    assert.deepEqual(JSON.parse(r.jobs[0].body), { ...ON, actor: 'console' }, 'no owner, never "console"');
+    assert.deepEqual(sent(r.jobs[0]), [ON.repo, ON.test, 1, ON.reason, undefined, 'console'], 'no owner, never "console"');
     assert.equal(r.status, 400);
     assert.equal(r.answer.error, OWNER_400);
   }

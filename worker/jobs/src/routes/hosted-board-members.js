@@ -42,6 +42,7 @@ import {
   ACCEPT_MEMBER_SQL, ACCEPT_EVENT_SQL, SESSION_SIGN_OUT_SQL,
 } from "../lib/hosted-board.js";
 import { mailSeam } from "../lib/mail-seam.js";
+import { agentsOf } from "../lib/hosted-board-agents.js";
 
 const P = "^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})";
 const SEG = "([^/]+)";
@@ -56,6 +57,11 @@ const EMAIL_MAX = 254; // RFC 5321 path limit: a format rule, not a tunable limi
 const bad = (field) => json(400, { error: field });
 const gone = (why) => json(410, { error: why });
 const noMember = () => json(404, { error: "no such member" });
+// BH-8921: an agent member changes only through settings row hosted_board_agents.<project>.
+const agentManaged = (project) => json(409, {
+  error: "managed_by_settings",
+  reason: `Agent members come from the settings row hosted_board_agents.${project}. Change that row.`,
+});
 
 function seg(s) {
   try {
@@ -190,7 +196,7 @@ async function me({ actor }) {
 }
 
 async function list({ env, project, t }) {
-  const k = await memberKnobs(env);
+  const [k] = await Promise.all([memberKnobs(env), agentsOf(env, project, t)]);
   const rows = (await env.DB.prepare(MEMBERS_LIST_SQL).bind(project, k.membersPageMax + 1).all()).results || [];
   const truncated = rows.length > k.membersPageMax;
   const page = truncated ? rows.slice(0, k.membersPageMax) : rows;
@@ -287,6 +293,7 @@ async function setRole({ req, env, project, actor, t, m }) {
   const id = seg(m[2]);
   const row = id === null ? null : await env.DB.prepare(MEMBER_BY_ID_SQL).bind(id, project).first();
   if (!row) return noMember();
+  if (row.kind === "agent") return agentManaged(project);
   if (row.revoked_at) return json(409, { error: "revoked" });
   await env.DB.batch([
     env.DB.prepare("UPDATE hosted_board_members SET role=?3, updated_at=?4 WHERE id=?1 AND project=?2").bind(row.id, project, body.role, t),
@@ -300,6 +307,7 @@ async function revoke({ env, project, actor, t, m }) {
   const id = seg(m[2]);
   const row = id === null ? null : await env.DB.prepare(MEMBER_BY_ID_SQL).bind(id, project).first();
   if (!row) return noMember();
+  if (row.kind === "agent") return agentManaged(project);
   if (row.revoked_at) return json(200, memberOut(row, null, t));
   await env.DB.batch([
     env.DB.prepare("UPDATE hosted_board_members SET revoked_at=?3, updated_at=?3 WHERE id=?1 AND project=?2 AND revoked_at IS NULL")

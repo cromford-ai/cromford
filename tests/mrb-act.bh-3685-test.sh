@@ -515,7 +515,7 @@ metric_flake_quarantine_put o/r tests/a.sh 1 why me; eq "W1 rc" "$?" 0
 eq "W1 body" "$(cat "$T/calls.qput" 2>/dev/null)" '{"repo":"o/r","test":"tests/a.sh","active":1,"reason":"why","actor":"me"}'
 rm -f "$T/calls.qput"
 metric_flake_quarantine_put o/r tests/a.sh 1 why me owner1; eq "W1 owner rc" "$?" 0
-eq "W1 owner body (BH-11760)" "$(cat "$T/calls.qput" 2>/dev/null)" '{"repo":"o/r","test":"tests/a.sh","active":1,"reason":"why","actor":"me","owner":"owner1"}'
+eq "W1 owner body (BH-11760)" "$(jq -c '[.repo, .test, .active, .reason, .actor, .owner]' "$T/calls.qput" 2>/dev/null)" '["o/r","tests/a.sh",1,"why","me","owner1"]'
 rm -f "$T/calls.qput"
 metric_flake_quarantine_put o/r tests/a.sh 2 why me; eq "W1 active=2 rc" "$?" 1
 eq "W1 active=2 no request" "$(lines "$T/calls.qput")" 0

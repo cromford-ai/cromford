@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── VIDEO DEDUP AUDIT (BH-8846) ──────────────────────────────────────────────
+# Daily at 04:50Z: one read of GET /api/metrics/video-dedup for yesterday (UTC).
+# One warn alert (id video-dedup-ratio) while the Deepgram requests per distinct
+# (media key, step) are above VIDEO_DEDUP_RATIO_MAX (1.2); the next good day
+# resolves it. One log line per day. It gates no other lane.
+# Kill: flags/lane-off-video-dedup-audit. Log: logs/video-dedup-audit.log.
+# docs/VIDEO-CONTEXT.md, "Nightly audit".
+50 4 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/video-dedup-audit.sh >/dev/null 2>&1

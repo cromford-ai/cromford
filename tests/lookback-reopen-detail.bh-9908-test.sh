@@ -358,7 +358,7 @@ env -i PATH="$PATH" HOME="$T" HARNESS="$H" bash -c '
   . "$HARNESS/bin/lib/lookback-cluster.sh" || exit 92
   lookback_cluster_run "$1" "$2"' _ "$T/bundle-c1.json" "$T/crun/clusters.json" > "$T/out" 2>&1
 eq "U2 rc" "$?" 0
-items=$(awk 'f{print} /^## Items$/{f=1}' "$T/prompt.u2" 2>/dev/null | grep -v '^$')
+items=$(awk 'f && /^[{]/ {print} /^## Items$/{f=1}' "$T/prompt.u2" 2>/dev/null)
 eq "U2 every items line is JSON" "$(jq -s 'length' <<<"$items" 2>/dev/null)" 3
 eq "U2 TK-447 line carries pr" "$(jq -rs '.[]|select(.reason!=null)|select(.pr=="'"$PR501"'")|.pr' <<<"$items" 2>/dev/null)" "$PR501"
 eq "U2 TK-447 line carries the comment" "$(jq -rs '[.[]|select(.pr=="'"$PR501"'")][0].comment' <<<"$items" 2>/dev/null)" "Still broken on the client page after the deploy."

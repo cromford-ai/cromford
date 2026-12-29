@@ -552,6 +552,12 @@ if   [ -r "$(dirname "$0")/lib/egress.sh" ]; then . "$(dirname "$0")/lib/egress.
 elif [ -r "$HARNESS/bin/lib/egress.sh" ];    then . "$HARNESS/bin/lib/egress.sh"; fi
 command -v eg_begin >/dev/null 2>&1 || eg_begin() { EG_WRAP=(); }
 command -v eg_end   >/dev/null 2>&1 || eg_end()   { :; }
+# THE UNTRUSTED-INPUT POLICY (BH-11966): AGENT_CALL_UNTRUSTED=<id>, read above
+# the tool fence below. No stub: a call that names a policy on a box without the
+# lib is refused, never run open.
+# shellcheck source=bin/lib/untrusted-lane.sh
+if   [ -r "$(dirname "$0")/lib/untrusted-lane.sh" ]; then . "$(dirname "$0")/lib/untrusted-lane.sh"
+elif [ -r "$HARNESS/bin/lib/untrusted-lane.sh" ];    then . "$HARNESS/bin/lib/untrusted-lane.sh"; fi
 command -v cost_live_on            >/dev/null 2>&1 || cost_live_on()            { CL_OFF=absent; return 1; }
 command -v cost_live_meter         >/dev/null 2>&1 || cost_live_meter()         { return 0; }
 command -v cost_live_boundary_push >/dev/null 2>&1 || cost_live_boundary_push() { return 0; }
@@ -566,8 +572,15 @@ command -v cost_live_boundary_push >/dev/null 2>&1 || cost_live_boundary_push() 
 # ALERT OR KILL (BH-9536): lib.context-kill-mode.* rows become CONTEXT_KILL_MODE,
 # _MODE_KILL_STAGES, _ALERT_X and _ALERT_MAX, which context_meter reads.
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply context-kill-mode; } || true
-# TYPED BUDGET (BH-10690): lib.harness-core.* rows become HC_BUDGET_IMPL and
-# HC_TIMEOUT_S, which _budget_for reads.
+# TYPED BUDGET AND COST (BH-10690, BH-10692): lib.harness-core.* rows become
+# HC_BUDGET_IMPL, HC_COST_IMPL, HC_SHADOW_DIFF_USD and HC_TIMEOUT_S, which
+# _budget_for and ac_cost_row_write read. A box whose sync has not landed the
+# lib gets a stub that prices nothing, so it writes the row it wrote before.
+# shellcheck source=bin/lib/harness-core.sh
+if   [ -r "$(dirname "$0")/lib/harness-core.sh" ]; then . "$(dirname "$0")/lib/harness-core.sh"
+elif [ -r "$HARNESS/bin/lib/harness-core.sh" ];    then . "$HARNESS/bin/lib/harness-core.sh"; fi
+command -v hc_cost_apply >/dev/null 2>&1 || hc_cost_apply() { HC_COST_USD=""; HC_COST_TOKEN=""; }
+command -v hc_note_front >/dev/null 2>&1 || hc_note_front() { printf '%s' "${1:-}"; }
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply harness-core; } || true
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply runner-fastfail; } || true
 # OWN-ACCOUNT PINS (BH-1657): which Claude account a project is pinned to, by
@@ -897,6 +910,25 @@ fi
 # eval lane's bounds in catalog/context-budgets.json. Which is why the env scrub
 # in prompt-eval.sh and the prompt envelope both exist: three layers, and only
 # one of them is currently proven.
+#
+# A POLICY SETS IT TOO (AGENT_CALL_UNTRUSTED=<id>, BH-11966): the file
+# catalog/untrusted-lanes.d/<id>.json gives this call's tools, so the parse and
+# the refusals below apply to it unchanged. A set but EMPTY value is a bad
+# policy: a caller variable that went empty must not start an open session. A
+# bad policy, or a caller tool value that disagrees with it, stops here, before
+# a phase row, a claim or a spend: one alert, rc 78.
+UL_ON=""
+if [ -n "${AGENT_CALL_UNTRUSTED+set}" ]; then
+  UL_WHY="bin/lib/untrusted-lane.sh is missing on this box"
+  if ! command -v ul_call_check >/dev/null 2>&1 || ! ul_call_check; then
+    HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] $STAGE REFUSED: AGENT_CALL_UNTRUSTED: $UL_WHY. Nothing was called and nothing was billed."
+    printf 'AGENT_CALL_REFUSED untrusted policy: %s\n' "$UL_WHY" > "$OUT" 2>/dev/null
+    exit 78
+  fi
+  export -n AGENT_CALL_UNTRUSTED
+  UL_ON=1
+  if [ "$UL_TOOLS" = none ]; then AGENT_CALL_NO_TOOLS=1; else AGENT_CALL_TOOLS="$UL_TOOLS"; fi
+fi
 NO_TOOLS="${AGENT_CALL_NO_TOOLS:-0}"
 
 # TOOL ALLOWLIST (AGENT_CALL_TOOLS, BH-4065). The middle ground between the full
@@ -1100,7 +1132,7 @@ prompt_guard() { # prompt_guard <text>; echoes possibly-truncated text
 # the manifest already has it. Priced at input $15/M plus an output allowance of
 # 15% of the ceiling at $75/M, rounded up, floored at $3. Generous on purpose:
 # a bound that bites normal work is a correctness regression, not a saving.
-_budget_for() { # _budget_for <stage> [project] [runner]
+_budget_for() { # _budget_for <stage> [project] [runner] [shadow-record]
   local st="${1:-}" pj="${2:-}" rn="${3:-}" ov cap
   ov="AGENT_CALL_BUDGET_USD_$(printf '%s' "$st" | tr '[:lower:]-' '[:upper:]_')"
   [ -n "${!ov:-}" ] && { printf '%s' "${!ov}"; return; }
@@ -1218,7 +1250,15 @@ _budget_for() { # _budget_for <stage> [project] [runner]
     # comes first, so a failed typed call prints it and appends one line to
     # logs/harness-core.log: the budget is never empty. This stays inside the
     # function body, because tests/outcome-contracts-test.sh extracts the body alone.
-    if [ "${HC_BUDGET_IMPL:-shell}" = typed ]; then
+    # SHADOW (BH-10692): with HC_BUDGET_IMPL=shadow a 3-argument call stays
+    # shell only. run_attempt asks again after the paid call with
+    # `shadow-record`, and that call prints the note token, not a budget.
+    local hc_rec=""
+    if [ "${4:-}" = shadow-record ]; then
+      { [ "${HC_BUDGET_IMPL:-shell}" = shadow ] && command -v hc_shadow_token >/dev/null 2>&1; } || return 0
+      hc_rec=1
+    fi
+    if [ -n "$hc_rec" ] || [ "${HC_BUDGET_IMPL:-shell}" = typed ]; then
       local hc_bin="${HC_BIN:-$HARNESS/harness-core/bin/hc.mjs}" hc_px="${HC_MODEL_PRICES:-}" hc_in hc_out hc_rc hc_why=""
       # Fallback 5 s, the default of settings row lib.harness-core.hc_timeout_s (1..60).
       local hc_to="${HC_TIMEOUT_S:-5}"
@@ -1245,6 +1285,11 @@ _budget_for() { # _budget_for <stage> [project] [runner]
           [[ "$hc_out" =~ ^[0-9]+\.[0-9]{2}$ ]] || hc_why=bad-output
         fi
       fi
+      if [ -n "$hc_rec" ]; then
+        if [ -n "$hc_why" ]; then printf 'hc_budget:fail:%s' "$hc_why"
+        else hc_shadow_token budget "$sb" "$hc_out" "cap=$cap:floor=$fl"; fi
+        return
+      fi
       if [ -z "$hc_why" ]; then printf '%s' "$hc_out"; return; fi
       mkdir -p "$HARNESS/logs" 2>/dev/null
       echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) budget-for typed failed ($hc_why) stage=$st lane=$st/${pj:-*}/${rn:-*}; used shell result $sb" \
@@ -1253,6 +1298,7 @@ _budget_for() { # _budget_for <stage> [project] [runner]
     printf '%s' "$sb"
     return
   fi
+  [ "${4:-}" = shadow-record ] && return   # no manifest cap: nothing to compare
   if [ -r "$CONTEXT_BUDGETS" ]; then
     # Manifest present, lane absent: say so once a day, then fall to the tier
     # so the call still runs. A lane nobody budgeted is a finding, not a crash.
@@ -2597,8 +2643,32 @@ ac_cost_row_write() {
   if [ "$ROW_SRC" = transcript ] && command -v cost_sub_usd_token >/dev/null 2>&1; then
     local _SUT; _SUT=$(cost_sub_usd_token "${SUB_USD_SEEN:-}") && _RN="$_SUT${_RN:+;$_RN}"
   fi
+  # A COST CASE (BH-10692): the row has tokens and its dollars are
+  # cost_price_tokens' own. A transcript, envelope or vendor figure is not.
+  local _HC_CASE=""
+  [ -n "$IN$OUTT$CR$CW" ] && { [ -z "$USD" ] || [ "${USD_FROM_TABLE:-}" = 1 ]; } && _HC_CASE=1
   _PN=$(cost_row_price "$runner" "$rmodel" "$RC" "$IN" "$OUTT" "$CR" "$CW" "$USD" "$_RN" "${CACHE_TTL_SEEN:-}" "${PRICE_V_SEEN:-}")
   USD="${_PN%%|*}"; _ROW_NOTE="${_PN#*|}"
+  # The typed pricer (bin/lib/harness-core.sh). shadow: the shell price stays
+  # and the note says how the two compare. typed: a valid typed price replaces
+  # it, but never fills a price the shell left blank.
+  if [ -n "$_HC_CASE" ]; then
+    case "${HC_COST_IMPL:-shell}" in
+      shadow|typed)
+        local HC_COST_USD="" HC_COST_TOKEN=""
+        hc_cost_apply "$rmodel" "$IN" "$OUTT" "$CR" "$CW" "${CACHE_TTL_SEEN:-}" "$USD" "$BMODE"
+        if [ "$HC_COST_IMPL" = typed ]; then
+          [ -n "$USD" ] && [ -n "$HC_COST_USD" ] && USD="$HC_COST_USD"
+        elif [ -n "$HC_COST_TOKEN" ]; then
+          _ROW_NOTE=$(hc_note_front "$_ROW_NOTE" "$HC_COST_TOKEN")
+        fi ;;
+    esac
+  fi
+  # The budget verdict of this attempt, on one row only: the advisor row is
+  # written after this one and must not repeat it.
+  if [ -n "${HC_BUDGET_TOKEN:-}" ]; then
+    _ROW_NOTE=$(hc_note_front "$_ROW_NOTE" "$HC_BUDGET_TOKEN"); HC_BUDGET_TOKEN=""
+  fi
   # The model column is what SERVED (a fallback rung, a grok/codex lane); the
   # model the caller asked for rides the note (BH-3986). Last, after the
   # pricer's own token, so the note's 200-char cut can only ever lose this one.
@@ -2645,6 +2715,8 @@ _ac_or_arm()    { _AC_OR_INFLIGHT=1; trap '_ac_or_killed TERM' TERM; trap '_ac_o
 _ac_or_disarm() { _AC_OR_INFLIGHT=0; _AC_OR_PID=""; trap - TERM HUP INT; }
 _ac_or_killed() { # _ac_or_killed <TERM|HUP|INT>
   local sig="$1" n=15 lsig
+  # The row must be on disk before a SIGKILL follows, so it never waits for node.
+  local HC_COST_IMPL=shell
   case "$sig" in HUP) n=1 ;; INT) n=2 ;; esac
   trap - TERM HUP INT                      # a second signal takes the default path
   [ "${_AC_OR_INFLIGHT:-0}" = 1 ] || exit $((128+n))
@@ -2834,6 +2906,8 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # BH-11155: the resume baseline of this leg (claude only), its note token,
   # and the failover cost cap's note token. Empty on every new attempt.
   local RESUME_BASE_LINE="" RESUME_NOTE="" FCC_NOTE=""
+  # BH-10692: 1 when USD is cost_price_tokens' figure (grok), and the budget's shadow token.
+  local USD_FROM_TABLE="" HC_BUDGET_TOKEN=""
   T0=$(date +%s); RC=1; ADV_ATTEMPT=""; ADV_USD=""; ADV_ENV_MODE=""; ADV_ENV_LINE=""
   # THE ACCOUNT SIDECAR IS THIS ATTEMPT'S, NEVER THE LAST ONE'S (BH-1090
   # review). $OUT is keyed on (PR, head) by the merge conductor, so a re-spawn
@@ -3126,8 +3200,16 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # land in $BUILD/egress.log, one line per call in $BUILD/egress-state.txt.
   # Empty EG_WRAP (no row, not a build, or a box that cannot fence — the last
   # one alerts) leaves every argv exactly as it was.
-  local -a EG_WRAP=()
-  eg_begin "$STAGE" "$OUT" "$runner"
+  local -a EG_WRAP=(); local _egrc=0
+  eg_begin "$STAGE" "$OUT" "$runner" || _egrc=$?
+  # rc 78 is "this call must not run without its fence" (BH-11966). $OUT keeps
+  # a billed rung's own text, as at the llm-gate above.
+  if [ "$_egrc" = 78 ]; then
+    eg_end cancelled
+    [ -n "${ANY_RAN:-}" ] || printf 'AGENT_CALL_REFUSED egress fence required and not available on runner %s\n' "$runner" > "$OUT" 2>/dev/null
+    RC=78
+    return 78
+  fi
   case "$runner" in
     claude)
       # Fable stages retry once as opus-5 before the lane fails (the operator 2026-08-04):
@@ -3238,6 +3320,9 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
                 --strict-mcp-config --mcp-config '{"mcpServers":{}}'
                 --model "$cm" --output-format json
                 --max-budget-usd "$(_budget_for "$STAGE" "$PROJECT" "$runner")")
+          # Under a policy no settings source loads: a settings file in the
+          # working directory could turn the tool hook off or add its own.
+          [ -z "$UL_ON" ] || ARGS+=(--setting-sources "")
         else
           ARGS=(-p --dangerously-skip-permissions --model "$cm" --output-format json
                 --max-budget-usd "$(_budget_for "$STAGE" "$PROJECT" "$runner")")
@@ -3303,7 +3388,8 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # Under a tool fence (allowlist or NO_TOOLS) the profile's MCP pair is
         # dropped: its servers are the ones the fence's empty set exists to
         # keep out. Under NO_TOOLS its --setting-sources pair is dropped too
-        # (BH-10531): the base argv already passes the empty one.
+        # (BH-10531), and under a policy: the base argv already passes the
+        # empty one.
         if [ "$TOOL_FENCED" = 1 ] && [ "${#SP_ARGS[@]}" -gt 0 ]; then
           local -a _spk=(); local _i
           for ((_i = 0; _i < ${#SP_ARGS[@]}; _i++)); do
@@ -3311,7 +3397,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
               --strict-mcp-config) ;;
               --mcp-config) _i=$((_i + 1)) ;;
               --setting-sources)
-                if [ "$NO_TOOLS" = 1 ]; then _i=$((_i + 1)); else _spk+=("${SP_ARGS[$_i]}"); fi ;;
+                if [ "$NO_TOOLS" = 1 ] || [ -n "$UL_ON" ]; then _i=$((_i + 1)); else _spk+=("${SP_ARGS[$_i]}"); fi ;;
               *) _spk+=("${SP_ARGS[$_i]}") ;;
             esac
           done
@@ -3378,6 +3464,9 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         #      CLAUDE.md, set above only when the stage text is on the append.
         #      Before the guard, which stays last.
         [ -n "$_srx" ] && [ -f "$_srx" ] && _sets+=("$_srx")
+        #   8. UNTRUSTED TOOL HOOK (BH-11966): bin/untrusted-tool-guard.py in
+        #      front of every tool, for a policy that allows any.
+        [ -n "${UL_HOOK_SETTINGS:-}" ] && _sets+=("$UL_HOOK_SETTINGS")
         # ACT-TIME IRON-LAW GUARD (SDLC item 1, 2026-08-29). A PreToolUse hook
         # that mechanically DENIES the five irreversible families on the build
         # and triage lanes — merging a PR, pushing main, prisma at a live DB, a
@@ -3455,6 +3544,15 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
             # Merge failed: fall back to the LAST file rather than to none. The
             # guard is appended last precisely so the fallback keeps it.
             rm -f "$_settings.tmp.$$" 2>/dev/null
+            # One file would drop the tool hook of an untrusted-input policy
+            # (BH-11966): refuse instead.
+            if [ -n "${UL_HOOK_SETTINGS:-}" ]; then
+              eg_end cancelled
+              echo "$(STAMP) [$PROJECT] $STAGE REFUSED: could not merge ${#_sets[@]} settings files, and the untrusted-input tool hook is one of them. This attempt called nothing." >> "$HARNESS/logs/failovers.log"
+              [ -n "${ANY_RAN:-}" ] || printf 'AGENT_CALL_REFUSED untrusted policy: the settings files could not be merged\n' > "$OUT" 2>/dev/null
+              RC=78
+              return 78
+            fi
             _settings="${_sets[${#_sets[@]}-1]}"
             echo "$(STAMP) [$PROJECT] $STAGE: could not merge ${#_sets[@]} settings files — running with $(basename "$_settings") only." >> "$ALERTS"
           fi
@@ -3533,6 +3631,9 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # (BH-1384): a caller that bounds ITS session must not bound every
         # session that session starts — the responder's act playbook may
         # `setsid run-build.sh`, and a setsid child inherits the environment.
+        # An untrusted-input policy (BH-11966) removes every other name that is
+        # not on catalog/untrusted-env-allow.txt, after the account's exports
+        # and inside the egress wrapper. This launcher keeps its own.
         # Live cost (BH-3481.0) needs the CLI backgrounded too, so its meter can
         # run beside it. cost_live_on is a stub that answers off today.
         cost_live_on && _CL=1
@@ -3558,7 +3659,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           # pipeline's last element — the subshell, which execs into timeout, so
           # a TERM to it is forwarded to the whole process group the CLI runs in
           # (and --kill-after=120 still SIGKILLs a CLI that ignores it).
-          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err" &
+          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; [ -z "$UL_ON" ] || ul_env_args "${#EG_WRAP[@]}" || exit 78; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${UL_ENV_ARGS[@]+"${UL_ENV_ARGS[@]}"} -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err" &
           _CPID=$!
           if [ -n "$_CAP" ] || [ -n "$_DCL" ]; then
             context_meter "$_CPID" "$SESSION_ID" "$_CAP" "$PWD" "$_NPS" "$_NPT" "${_NP_MIN:-0}" "${_NP_PCT:-0}" "$cm" "$(rsb_tokens "$RESUME_BASE_LINE")" "${_NP_IDLE_S:-0}" &
@@ -3573,7 +3674,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           [ -n "$_MPID" ] && { kill "$_MPID" 2>/dev/null; wait "$_MPID" 2>/dev/null; }
           [ -n "$_LPID" ] && { kill "$_LPID" 2>/dev/null; wait "$_LPID" 2>/dev/null; }
         else
-          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err"
+          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; [ -z "$UL_ON" ] || ul_env_args "${#EG_WRAP[@]}" || exit 78; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${UL_ENV_ARGS[@]+"${UL_ENV_ARGS[@]}"} -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err"
           RC=$?
         fi
         if jq -e '.result' "$OUT.json" >/dev/null 2>&1; then
@@ -4186,7 +4287,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # reprice. Only a model the table cannot price keeps the vendor's
         # figure, and with no ticks either it stays blank for cost_row_price.
         _GP=$(cost_price_tokens "$rmodel" "$IN" "$OUTT" "$CR" "$CW") || _GP=""
-        [ -n "$_GP" ] && USD="$_GP"
+        [ -n "$_GP" ] && { USD="$_GP"; USD_FROM_TABLE=1; }
       fi
       ;;
     gemini)
@@ -4322,6 +4423,12 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   fi
   # After the budget check above, which must see the gross envelope total.
   [ "$runner" = claude ] && ac_advisor_envelope_split
+  # Only the claude lane is sent a budget. An early return of _budget_for
+  # prints a plain number: that is not a verdict.
+  if [ "$runner" = claude ] && [ "${HC_BUDGET_IMPL:-shell}" = shadow ]; then
+    HC_BUDGET_TOKEN=$(_budget_for "$STAGE" "$PROJECT" "$runner" shadow-record)
+    case "$HC_BUDGET_TOKEN" in hc_budget:*) ;; *) HC_BUDGET_TOKEN="" ;; esac
+  fi
   ac_cost_row_write "$runner"
   [ "$runner" = claude ] && ac_advisor_row_write
   # After the cost row, so the ledger always has the attempt. A kill or a policy

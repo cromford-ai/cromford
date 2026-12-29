@@ -196,6 +196,13 @@ pool_spawn_decision() {
       # Clearing it here deleted and re-wrote the hold row on every tick.
       [ -f "$(pool_terminal_path "$KEY")" ] || pool_hold_clear "$KEY" || true ;;
   esac
+  # >>> assign gate (BH-8921)
+  # 1b. A hosted-board ticket can lose its builder agent after the enqueue (BH-8921).
+  if command -v assign_refused >/dev/null 2>&1 && BIN="$HARNESS/bin" assign_refused "$P" "$TICKET" "$KEY"; then
+    say "skipping $KEY: not assigned to a builder agent — it stays queued"
+    return 1
+  fi
+  # <<< assign gate
   # 2. Existing open PR for this branch: comment once and park the queue file.
   pr_exists_for_key_rest "$KEY"
   _pr_rc=$?

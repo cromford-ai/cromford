@@ -40,8 +40,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
@@ -294,6 +294,8 @@ tests/trk-file.bh-7923-test.sh:generic-api-key:30
 tests/trk-prompt-render.bh-8450-test.sh:generic-api-key:67
 tests/unblock-card.bh-7725-test.sh:generic-api-key:141
 tests/unblock-change-gate-alert.bh-11153-test.sh:generic-api-key:73
+tests/untrusted-lane.bh-11966-test.sh:generic-api-key:93
+tests/untrusted-lane.bh-11966-test.sh:generic-api-key:94
 tests/wake-loop-lane-rows.bh-9072-test.sh:generic-api-key:27
 tests/webhook-to-triage-linear.bh-8449-test.sh:generic-api-key:44
 tests/wrangler-npx-selfheal.bh-9460-test.sh:generic-api-key:406
@@ -397,6 +399,7 @@ worker/jobs/test/stmt-stats.bh-9076.test.js:generic-api-key:36
 worker/jobs/test/ticket-edges.bh-6977.test.js:generic-api-key:18
 worker/jobs/test/verdict-blocks.bh-9905.test.js:generic-api-key:23
 worker/jobs/test/video-contexts.bh-8844.test.js:generic-api-key:24
+worker/jobs/test/video-dedup.bh-8846.test.js:generic-api-key:19
 worker/jobs/test/video-frames.bh-8845.test.js:generic-api-key:20
 worker/jobs/test/wake-cache.bh-11227.test.js:generic-api-key:22
 worker/jobs/test/web-vault.bh-7595.test.js:generic-api-key:130

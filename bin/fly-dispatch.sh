@@ -92,6 +92,8 @@ FLY_DISPATCH_WIP="${FLY_DISPATCH_WIP:-1}"
 # One owner per ticket (BH-1526): the claim below asks the ticket's HOLD first.
 # shellcheck source=bin/lib/ticket-ownership.sh
 [ -r "$BIN/lib/ticket-ownership.sh" ] && . "$BIN/lib/ticket-ownership.sh" 2>/dev/null
+# assign_refused (BH-8921): a missing lib leaves the picks as they were.
+[ -r "$BIN/lib/assign-gate.sh" ] && . "$BIN/lib/assign-gate.sh" 2>/dev/null
 
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 log()   { echo "$(STAMP) [fly-dispatch${1:+/$1}] ${2:-$1}"; }
@@ -610,6 +612,11 @@ dispatch_project() {
     if command -v dm_job_admit >/dev/null 2>&1 && ! dm_job_admit "$_nj"; then
       _njdm="$_njdm $(basename "$_nj" .json)"; continue
     fi
+    # Skipped like a HOLD (BH-8921): nobody has to assign it, so it must not stop the rows behind it.
+    if command -v assign_refused >/dev/null 2>&1 && assign_refused "$p" "$_njt" "$(basename "$_nj" .json)"; then
+      say "$p" "not assigned to a builder agent, skipping $(basename "$_nj" .json) — it stays queued"
+      continue
+    fi
     next_job="$_nj"; break
   done
   [ -n "$_njdm" ] && say "$p" "DISPATCH-MODE hotfix-only, skipping:$_njdm — they stay queued"
@@ -654,6 +661,13 @@ dispatch_project() {
         _rdm="$_rdm $_rk"; continue
       fi
       _rhot=$(printf '%s' "${_rmeta:-}" | jq -r '.hotfix // false' 2>/dev/null)
+      # Only a row this loop would pick is asked, so a tick reads up to the first
+      # assigned row and the hotfix rows (BH-8921).
+      if { [ -z "$row_key" ] || { [ "$hf_on" = 1 ] && [ "$_rhot" = true ]; }; } \
+         && command -v assign_refused >/dev/null 2>&1 && assign_refused "$p" "$_rtid" "$_rk"; then
+        say "$p" "not assigned to a builder agent, skipping $_rk — it stays queued"
+        continue
+      fi
       if [ "$hf_on" = 1 ] && [ "$_rhot" = true ]; then
         row_key="$_rk"; _rtid_pick="$_rtid"; _ratt_pick="$_ratt"; _rmeta_pick="$_rmeta"; break
       fi

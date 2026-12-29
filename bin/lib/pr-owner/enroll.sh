@@ -14,33 +14,40 @@
 #   PO_REPO_UNREAD=1 when GitHub could not be read for this repo.
 #
 #   Eligible: an ORPHAN nobody owns; an EXTERNAL nobody owns when
-#   PO_ENROLL_EXTERNAL=1; and THE RE-CHECK SET — a READY or WAIT_CI row that this
-#   hook wrote (enrolled-by-owner-sweep, enroll-withdrawn), or a READY, WAIT_CI
-#   or WAIT_LEAD row stranded on a head that is no longer the PR's, past the
-#   grace window, on a PR the
-#   conductor's unkeyed tick does not drive by itself (an EXTERNAL one, or a
-#   branch that is not ticket/* or main-red-revert/*). A row in any other state
-#   is a hand-off (resolver, human, rebase) and is never touched. A target equal
-#   to the row (state AND head) writes nothing.
+#   PO_ENROLL_EXTERNAL=1; and THE RE-CHECK SET: a READY, WAIT_CI or WAIT_LEAD
+#   row that this hook wrote (enrolled-by-owner-sweep, enroll-withdrawn), or a
+#   STRANDED row: READY, WAIT_CI, WAIT_LEAD, HEAD_MOVED or WAIT_REVIEW on a head
+#   that is no longer the PR's, past the grace window, on a PR the conductor's
+#   unkeyed tick does not drive by itself (an EXTERNAL one, or a branch that is
+#   not ticket/* or main-red-revert/*). A row in any other state is a hand-off
+#   (resolver, human, rebase) and is never touched. A target equal to the row
+#   (state AND head) writes nothing.
+#   Two guards keep a stranded re-check off a row a conductor just moved. The
+#   row is already on the head read here (the open list was old): declined. The
+#   row, read again under the lock, is on that head or in a state outside those
+#   five: `enroll-deferred <key> row-moved`, no conductor row written.
 #   READY only when the head (the PR record's row when it is fresh, else read
-#   over REST; bin/lib/pr-owner/prr.sh, BH-8270) is APPROVEd, CI green, mergeable
-#   state clean and not a draft — and then the `enrolled` attempt row is written
-#   FIRST: no attempt row, no READY. Anything else is WAIT_CI, with no attempt
-#   row and no spawn. Both writes are mc_transition under the conductor's own
-#   per-PR lock, taken `flock -n`: a held lock defers to the next tick.
+#   over REST; bin/lib/pr-owner/prr.sh, BH-8270) is APPROVEd, CI green,
+#   mergeable state clean and not a draft. Then the `enrolled` attempt row is
+#   written FIRST: no attempt row, no READY. Anything else is WAIT_CI, with no
+#   attempt row and no spawn. Both writes are mc_transition under the
+#   conductor's own per-PR lock, taken `flock -n`: a held lock defers to the
+#   next tick.
 #   Only a fleet-wide run enrolls (the conductor and its rows live on the hub);
 #   a --repo run records only.
 #   WITHDRAW: with PO_ENROLL_EXTERNAL not 1, an EXTERNAL row in the re-check set
 #   that is READY or ours goes to WAIT_CI enroll-withdrawn, reviewed `-`, so the
 #   backstop stops picking it. Not capped: a kill switch is not rationed.
 #
-# ph_streak <id> <active 0|1> <hours> — rc 0 exactly once when <active> has held
-#   for <hours>, measured on $PH_NOW (the caller's one clock read). The state is
-#   ONE settings row, streak.<id>: `0` | `<since>` | `<since>:fired`. active=0
-#   ends the streak; a fired one is resolved with `lane-alert.sh --resolve --id
-#   <id>` and the row is cleared only after that send succeeded. hours=0, no
-#   PH_NOW or a settings outage: rc 1, nothing written.
-# ph_streak_fired <id> — stamps `:fired`. Call it only after the alert was sent.
+# ph_streak <id> <active 0|1> <hours> — rc 0 exactly once when <active> has
+#   held for <hours>, measured on $PH_NOW (the caller's one clock read). The
+#   state is ONE settings row, streak.<id>: `0` | `<since>` | `<since>:fired`.
+#   active=0 ends the streak; a fired one is resolved with
+#   `lane-alert.sh --resolve --id <id>` and the row is cleared only after that
+#   send succeeded. hours=0, no PH_NOW or a settings outage: rc 1, nothing
+#   written.
+# ph_streak_fired <id> — stamps `:fired`. Call it only after the alert was
+#   sent.
 #
 # Rules: docs/PR-OWNERSHIP.md.
 
@@ -63,24 +70,23 @@ _po_mc_ready() {
 }
 
 po_enroll() {
-  local key="${PO_SLUG:-}#${PO_NUM:-}" recheck=0 pj rc row head ms draft url ci approved=0 new lp lockf
+  local key="${PO_SLUG:-}#${PO_NUM:-}" recheck=0 stranded=0 pj rc row head ms draft url ci approved=0 new lp lockf
   [ -n "${PO_SLUG:-}" ] && [[ "${PO_NUM:-}" =~ ^[0-9]+$ ]] || return 2
-  case "${PO_MC_STATE:-}" in
-    READY|WAIT_CI|WAIT_LEAD)
-      case "${PO_MC_REASON:-}" in
-        enrolled-by-owner-sweep|enroll-withdrawn) recheck=1 ;;
-        *) # THE STRANDED ROW (review F1): the head moved, the row did not.
-          if [[ "${PO_MC_HEAD:-}" =~ ^[0-9a-f]{40}$ ]] && [ "$PO_MC_HEAD" != "${PO_HEAD:-}" ] \
-             && [[ "${PO_MC_SINCE:-}" =~ ^[0-9]+$ ]] && [[ "${PH_NOW:-}" =~ ^[0-9]+$ ]] \
-             && [ $(( PH_NOW - PO_MC_SINCE )) -ge "${PO_GRACE_S:-1800}" ]; then
-            # A harness ticket branch is the unkeyed tick's own: never rewritten here.
-            case "${PO_CLASS:-}:${PO_BRANCH:-}" in
-              EXTERNAL:*) recheck=1 ;;
-              *:ticket/*|*:main-red-revert/*) ;;
-              *) recheck=1 ;;
-            esac
-          fi ;;
-      esac ;;
+  case "${PO_MC_STATE:-}:${PO_MC_REASON:-}" in
+    READY:enrolled-by-owner-sweep|WAIT_CI:enrolled-by-owner-sweep|WAIT_LEAD:enrolled-by-owner-sweep) recheck=1 ;;
+    READY:enroll-withdrawn|WAIT_CI:enroll-withdrawn|WAIT_LEAD:enroll-withdrawn) recheck=1 ;;
+    *) # THE STRANDED ROW (review F1): the head moved, the row did not.
+      if _po_strandable "${PO_MC_STATE:-}" \
+         && [[ "${PO_MC_HEAD:-}" =~ ^[0-9a-f]{40}$ ]] && [ "$PO_MC_HEAD" != "${PO_HEAD:-}" ] \
+         && [[ "${PO_MC_SINCE:-}" =~ ^[0-9]+$ ]] && [[ "${PH_NOW:-}" =~ ^[0-9]+$ ]] \
+         && [ $(( PH_NOW - PO_MC_SINCE )) -ge "${PO_GRACE_S:-1800}" ]; then
+        # A harness ticket branch is the unkeyed tick's own: never rewritten here.
+        case "${PO_CLASS:-}:${PO_BRANCH:-}" in
+          EXTERNAL:*) recheck=1; stranded=1 ;;
+          *:ticket/*|*:main-red-revert/*) ;;
+          *) recheck=1; stranded=1 ;;
+        esac
+      fi ;;
   esac
   case "${PO_CLASS:-}" in
     ORPHAN) [ "${PO_OWNED:-0}" = 1 ] && [ "$recheck" = 0 ] && return 2 ;;
@@ -123,6 +129,8 @@ po_enroll() {
   [ "$(jq -r '.state // empty' <<<"$pj" 2>/dev/null)" = open ] || return 2
   head=$(jq -r '.head.sha // empty' <<<"$pj" 2>/dev/null)
   [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { _po_log "enroll-skipped $key head unreadable"; return 2; }
+  # The open list was old: the row is on the PR's real head, so it is not stranded.
+  if [ "$stranded" = 1 ] && [ "$head" = "$PO_MC_HEAD" ]; then PO_OWNED=1; return 2; fi
   ms=$(jq -r '.mergeable_state // "unknown"' <<<"$pj" 2>/dev/null)
   # GitHub answers false, the PR record 0; anything else is a draft.
   draft=$(jq -r 'if .draft == false or .draft == 0 then "false" else "true" end' <<<"$pj" 2>/dev/null)
@@ -158,17 +166,33 @@ po_enroll() {
   # A held lock is a conductor worker on this PR right now: dedupe, never a wait.
   if [ "$new" = READY ]; then
     ( flock -n 9 || exit 3
+      [ "$stranded" = 1 ] && _po_row_moved "$key" "$head" && exit 4
       mc_transition "$key" READY enrolled-by-owner-sweep "$head" "$head" "$url" APPROVE CLEAN - >/dev/null ) 9>"$lockf" </dev/null
   else
     ( flock -n 9 || exit 3
+      [ "$stranded" = 1 ] && _po_row_moved "$key" "$head" && exit 4
       mc_transition "$key" WAIT_CI enrolled-by-owner-sweep "$head" - "$url" - "${ms^^}" - >/dev/null ) 9>"$lockf" </dev/null
   fi
   rc=$?
+  if [ "$rc" = 4 ]; then _po_log "enroll-deferred $key row-moved"; return 2; fi
   if [ "$rc" != 0 ]; then _po_log "enroll-deferred $key conductor-holds-lock"; return 2; fi
   PO_ENROLL_N=$(( ${PO_ENROLL_N:-0} + 1 )); PO_OWNED=1
   [ "$new" = READY ] && PO_ENROLLED_KEYS="${PO_ENROLLED_KEYS:+$PO_ENROLLED_KEYS,}$key"
   _po_log "enrolled $key $new head=${head:0:8} (approved=$approved ci=$ci merge=$ms draft=$draft)"
   return 0
+}
+
+# _po_strandable <state> — rc 0 = a row in this state waits on a head, so it is
+#   stranded when the PR's head moves. Any other state is a hand-off.
+_po_strandable() { case "${1:-}" in READY|WAIT_CI|WAIT_LEAD|HEAD_MOVED|WAIT_REVIEW) return 0 ;; esac; return 1; }
+
+# _po_row_moved <key> <head> — call it under the per-PR lock. rc 0 = the row, read
+#   again now, is on <head> or left the strandable states: a conductor took the
+#   PR after the sweep read its rows. No row: rc 1.
+_po_row_moved() {
+  local row; row=$(mc_row_get "$1")
+  [ -n "$row" ] || return 1
+  [ "$(cut -f4 <<<"$row")" = "$2" ] || ! _po_strandable "$(cut -f2 <<<"$row")"
 }
 
 # _po_withdraw <key> — the kill switch reached a row this hook (or the conductor)

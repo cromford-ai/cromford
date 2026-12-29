@@ -12,7 +12,7 @@
 #
 # Format: <path from repo root><TAB><reason>
 bin/batch-resolve.sh	Pushes and deletes its OWN train branches (`batch/<project>/<stamp>-…`, batch_branch_name), which no ticket owns. The member PR branches it rebases go through mrt_rebase_pure (bin/lib/mc/train.sh), which pushes through hold_push.
-bin/deploy-train.sh	Pushes a `rollback/<stamp>` branch it cut itself for a revert PR.
+bin/lib/deploy-revert.sh	Pushes a `rollback/<stamp>` branch it cut itself for a revert PR (moved here from bin/deploy-train.sh by BH-11925).
 bin/feature-map-draft.sh	Pushes its own `feature-map/draft` branch.
 bin/guardrail-promote.sh	Pushes its own `guardrails/<slug>-<date>` branch.
 bin/qa-personas.sh	Pushes its own `qa/personas-<date>` branch.

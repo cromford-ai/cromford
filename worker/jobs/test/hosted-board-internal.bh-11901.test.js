@@ -222,7 +222,7 @@ test('A6 the lane and operator tokens still write, read and count internal comme
     assert.equal(E.db.prepare('SELECT is_internal AS i FROM hosted_board_comments WHERE id=?').get(inId).i, 1, name);
     const r = await call(E, 'GET', `${P(p)}/tickets/${tk.id}`, cred);
     const flags = Object.fromEntries(r.body.comments.map((c) => [c.id, c.isInternal]));
-    assert.deepEqual(flags, { [inId]: true, [outId]: false }, name);
+    assert.deepEqual([r.body.comments.length, flags[inId], flags[outId]], [2, true, false], name);
     assert.equal(r.body.commentCount, 2, name);
     const l = await call(E, 'GET', LIST(p), cred);
     assert.equal(countsOf(l.body.tickets)[tk.id], 2, `${name} list`);

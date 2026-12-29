@@ -481,8 +481,9 @@ key=<slug>#<n>)` remembers the comment, so a retried close is not commented on
 twice. It also remembers the close: a PR whose row is `closed` and that is open
 again was reopened by a human, as the comment invites, and this hook never
 closes it again. A ledger it cannot read holds the PR (`#n:ledger-unreadable`)
-rather than risk closing a reopened one. `PR_OWNER_DRY_RUN=1` logs `DRY-RUN would: superseded close #n (<by>)`
-and writes nothing. Closes join the repo's one alert (§4).
+rather than risk closing a reopened one. `PR_OWNER_DRY_RUN=1` logs
+`DRY-RUN would: superseded close #n (<by>)` and writes nothing. Closes join
+the repo's one alert (§4).
 
 **Health** (#3936). `po_health_add` counts every open PR that was not closed
 above: open, the age buckets (<1d, 1-3d, 3-7d, >7d against `PO_TICK_NOW`),
@@ -495,14 +496,18 @@ ownerless alert after `pr_owner.ownerless_alert_hours` is not built yet.
 
 **Enroll** (`po_enroll`, `bin/lib/pr-owner/enroll.sh`). Eligible: an ORPHAN
 nobody owns, an EXTERNAL nobody owns when `pr_owner.enroll_external=1`, and
-the **re-check set**: a `READY` or `WAIT_CI` row whose reason is the hook's own
-(`enrolled-by-owner-sweep`, `enroll-withdrawn`), or a `READY`, `WAIT_CI` or
-`WAIT_LEAD` row stranded on a head that is no longer the PR's for longer than `PR_OWNER_GRACE_MIN`, on an EXTERNAL PR
-or a branch that is not `ticket/*` or `main-red-revert/*`. A re-checked row is
-re-decided on the current head, so a READY row never stays on an old one. A
-harness ticket branch is left to the conductor's own tick, and a row in any
-other state (`BLOCKED_HUMAN`, `REBASING`, `NEEDS_HUMAN_VERDICT` …) is a hand-off
-and never touched. A target equal to the row, state and head, writes nothing.
+the **re-check set**: a `READY`, `WAIT_CI` or `WAIT_LEAD` row whose reason is
+the hook's own (`enrolled-by-owner-sweep`, `enroll-withdrawn`), or a `READY`,
+`WAIT_CI`, `WAIT_LEAD`, `HEAD_MOVED` or `WAIT_REVIEW` row stranded on a head
+that is no longer the PR's for longer than `PR_OWNER_GRACE_MIN`, on an EXTERNAL
+PR or a branch that is not `ticket/*` or `main-red-revert/*`. A re-checked row
+is re-decided on the current head, so a READY row never stays on an old one. A
+stranded row is left alone when it is already on the head the hook reads (the
+open list was old), or when a second read under the lock shows that a conductor
+moved it (`enroll-deferred … row-moved`). A harness ticket branch is left to
+the conductor's own tick, and a row in any other state (`BLOCKED_HUMAN`,
+`REBASING`, `NEEDS_HUMAN_VERDICT` …) is a hand-off and never touched. A target
+equal to the row, state and head, writes nothing.
 PARKED is never enrolled. The head, draft flag
 and `mergeable_state` are read over REST, the approval with
 `ph_review_covered … APPROVE`, CI with `mc_ci_state`.

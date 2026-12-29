@@ -814,6 +814,23 @@ HOLD_STAGE_CHECK() { # HOLD_STAGE_CHECK <stage>
 HOLD_STAGE_CHECK queue
 # <<< held issue skip
 
+# >>> assign gate (BH-8921)
+# A hosted-board ticket that no builder agent has starts no build and writes no
+# queue row. A build that runs already is not stopped by a reassign, and
+# bin/board-closeout.sh closes it out. One that needs a second pool machine
+# waits in the queue until a builder agent has the ticket again.
+if ! command -v assign_refused >/dev/null 2>&1; then
+  if [ -r "$(dirname "$0")/lib/assign-gate.sh" ]; then . "$(dirname "$0")/lib/assign-gate.sh" 2>/dev/null
+  elif [ -r "$HARNESS/bin/lib/assign-gate.sh" ]; then . "$HARNESS/bin/lib/assign-gate.sh" 2>/dev/null
+  fi
+fi
+if command -v assign_refused >/dev/null 2>&1 && BIN="$HARNESS/bin" assign_refused "$PROJECT" "$TICKET" "$KEY"; then
+  echo "$(STAMP) [$PROJECT/$KEY] NOT ASSIGNED to a builder agent — nothing is queued" >> "$BUILD/pipeline.log"
+  RESULT "BUILD_DEFERRED not-assigned-to-builder — assign $KEY to a builder agent to start its build"
+  exit 3
+fi
+# <<< assign gate
+
 # >>> abandoned ticket skip
 # --- AN ABANDONED TICKET IS NEVER QUEUED AGAIN BY A WATCHER (2026-09-23) -------
 # bin/blocked-resolver.sh ends a ladder that could not land a ticket with an

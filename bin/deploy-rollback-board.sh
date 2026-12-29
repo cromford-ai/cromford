@@ -16,8 +16,15 @@
 # a ticket is never moved without the comment that says why.
 #
 # <members-file> is one `<merge sha>\t<build dir>` line per reverted merge.
-# A build dir with no job.json (merge-queue, self-sourced) has no ticket: it
-# gets a `flagged` row keyed "<project> <sha8>" and no tracker call.
+# With no job.json in the build dir (merge-queue, self-sourced), a GitHub-issues
+# project gets its ticket from the merge's PR: the head branch,
+# then the title (rv_ticket_key). No ticket there either, or an in-app board: a
+# `flagged` row keyed "<project> <sha8>" and no tracker call. If GitHub does not
+# answer, no row is written: one alert, and the next failing departure retries.
+#
+# On GitHub Issues a reopened ticket also gets the `ai-build` label (BH-11925),
+# so that triage picks it up. The revert reason in its thread is what the
+# rebuild starts from (bin/lib/revert-reason.sh).
 #
 # EXACTLY ONCE per (project, KEY, merge sha). The batch stays queued after a
 # rollback, so the next departure can fail and roll back the same merges again.
@@ -106,6 +113,26 @@ write_body() {
   fi
 }
 
+# _ticket_from_pr <sha> — for a merge with no build dir on a GitHub-issues
+# project: sets TID, KEY and PR_URL from the PR that carried it. rc 1 = no
+# ticket; rc 75 = GitHub did not answer.
+_ticket_from_pr() {
+  local t rc=0 br ti
+  [ "$(tracker_kind "$PROJECT" 2>/dev/null)" = github-issues ] || return 1
+  # shellcheck source=bin/lib/revert-reason.sh
+  . "$HARNESS/bin/lib/revert-reason.sh" 2>/dev/null && command -v rv_ticket_key >/dev/null 2>&1 || return 75
+  # shellcheck source=bin/lib/gh-rest.sh
+  command -v gh_rest >/dev/null 2>&1 || . "$HARNESS/bin/lib/gh-rest.sh" 2>/dev/null || return 75
+  _drb_context; [ "$ADAPTER_OK" = yes ] || return 1
+  t=$(mktemp "${TMPDIR:-/tmp}/drb-pr.XXXXXX") || return 75
+  GH_REASON=record-miss:merge-pr gh_rest GET "repos/$TRK_SLUG/commits/$1/pulls" > "$t" 2>/dev/null && jq -e 'type == "array"' "$t" >/dev/null 2>&1 || rc=75
+  [ "$rc" != 0 ] || IFS=$'\x1f' read -r PR_URL br ti <<<"$(jq -r '.[0] // empty | [.html_url, .head.ref, (.title | gsub("\n"; " "))] | join("\u001f")' "$t" 2>/dev/null)"
+  rm -f "$t"
+  [ "$rc" = 0 ] || return "$rc"
+  KEY=$(rv_ticket_key "${br:-}" "${ti:-}"); [ -n "$KEY" ] || return 1
+  TID=$(trk_gh_issue_number "$PROJECT" "$KEY") || { TID=""; KEY=""; return 1; }
+}
+
 ADAPTER=""; ADAPTER_OK=""; TARGET_STATUS=""
 # _drb_context — resolve the tracker once, on the first mapped member.
 # Prints nothing; sets ADAPTER_OK to yes, or to the flag status to record. The
@@ -143,10 +170,17 @@ while IFS=$'\t' read -r SHA BD || [ -n "${SHA:-}" ]; do
   [ -n "$SHA" ] || continue
   N=$((N+1)); [ "$N" -le "$MAX" ] || break
   S8="${SHA:0:8}"
-  TID=""; KEY=""
+  TID=""; KEY=""; PR_URL=""
   if [ -n "$BD" ] && [ "$BD" != "-" ] && [ -r "$BD/job.json" ]; then
     TID=$(jq -r '.ticket_id // "" | tostring' "$BD/job.json" 2>/dev/null) || TID=""
     KEY=$(jq -r '.key // "" | tostring' "$BD/job.json" 2>/dev/null) || KEY=""
+  fi
+  LRC=0; [ -n "$TID" ] || _ticket_from_pr "$SHA" || LRC=$?
+  if [ "$LRC" = 75 ]; then
+    say "$S8: GitHub did not say which PR carried it — no ticket call, retried on the next failing departure"
+    "$HARNESS/bin/alert-line.sh" --id "deploy-rollback-$PROJECT-$S8" --project "$PROJECT" \
+      "[$PROJECT] DEPLOY ROLLBACK: $S8 was reverted in $REVERT but its PR could not be read — its ticket still reads done; reopen it by hand, or the next failing departure retries" >/dev/null 2>&1 || true
+    continue
   fi
   if ! [[ "$TID" =~ ^[A-Za-z0-9_.:-]+$ ]] || ! [[ "$KEY" =~ ^[A-Za-z0-9_.-]+$ ]]; then
     LKEY="$PROJECT $S8"
@@ -159,6 +193,7 @@ while IFS=$'\t' read -r SHA BD || [ -n "${SHA:-}" ]; do
   if [ -e "$MARK" ]; then say "$KEY ($S8) already handled (marker)"; continue; fi
   if ledger_handled "$LKEY"; then say "$KEY ($S8) already handled (ledger)"; continue; fi
   MERGE_PR=$(grep -ohE "$PR_RE" "$BD/RESULT" 2>/dev/null | head -1)
+  [ -n "$MERGE_PR" ] || MERGE_PR="$PR_URL"
   _drb_context
   if [ "$ADAPTER_OK" != yes ]; then
     ledger_put "$LKEY" "$ADAPTER_OK" "$(detail "$KEY" "$TID" "$SHA" "$MERGE_PR")"
@@ -177,6 +212,9 @@ while IFS=$'\t' read -r SHA BD || [ -n "${SHA:-}" ]; do
     || say "$KEY: commented, but the marker $MARK could not be written"
   STATUS=reopened
   tracker_transition "$TID" "$TARGET_STATUS" >/dev/null 2>&1 || STATUS=commented-unmoved
+  if [ "$STATUS" = reopened ] && [ "$ADAPTER" = github-issues ]; then
+    tracker_label_add "$TID" ai-build >/dev/null 2>&1 || say "$KEY: opened again, but the ai-build label was refused — triage will not pick it up until it has the label"
+  fi
   ledger_put "$LKEY" "$STATUS" "$(detail "$KEY" "$TID" "$SHA" "$MERGE_PR")"
   if [ "$STATUS" = reopened ]; then say "$KEY: commented and moved to $TARGET_STATUS (revert $REVERT)"
   else say "$KEY: commented, but the move to $TARGET_STATUS did not take — left where it is"; fi

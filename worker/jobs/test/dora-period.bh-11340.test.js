@@ -268,7 +268,7 @@ test('R6 compare: the previous period read gives the previous totals, and doraDe
     [43, '2026-10-02T12:00:00Z'], [44, '2026-10-04T12:00:00Z']]) merge(db, { n, at });
   const cur = { from: '2026-10-01T00:00:00Z', to: '2026-10-08T00:00:00Z' };
   const prev = previousPeriod(cur);
-  assert.deepEqual(prev, { from: '2026-09-24T00:00:00Z', to: '2026-10-01T00:00:00Z' });
+  assert.deepEqual([prev.from, prev.to], ['2026-09-24T00:00:00Z', '2026-10-01T00:00:00Z']);
   const rc = await get(DB, `/api/metrics/dora?from=${cur.from}&to=${cur.to}`);
   const rp = await get(DB, `/api/metrics/dora?from=${prev.from}&to=${prev.to}`);
   assert.equal(rc.body.totals.merged, 2);

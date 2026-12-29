@@ -6,7 +6,7 @@
 // answers 401 before a handler runs.
 //
 // GET /api/video-contexts?key=<media-key>
-//   400 on a key that is not loom|youtube|upload|ghasset:<1-128 of [A-Za-z0-9_-]>.
+//   400 on a key that is not <provider>:<1-128 of [A-Za-z0-9_-]> (KEY_RE).
 //   404 {error:"not_found"}. 200 {key, complete, context, updated_at}, context
 //   parsed back to the object the writer sent. One statement, by the primary key.
 //   Reader: vl_store_get in bin/lib/video-ledger.sh.
@@ -22,7 +22,8 @@
 
 import { json, d1Guarded } from "../lib/http.js";
 
-const KEY_RE = /^(loom|youtube|upload|ghasset):[A-Za-z0-9_-]{1,128}$/;
+// The same rule is in vl_key_ok (bin/lib/video-ledger.sh).
+const KEY_RE = /^(loom|youtube|upload|ghasset|gdrive|zoom|fathom|vimeo|att):[A-Za-z0-9_-]{1,128}$/;
 // Fallback of the settings row video.context_max_chars (seeded 1500000 in
 // schema.d/202612150028-bh-8844-video-contexts.sql).
 const MAX_CHARS_KEY = "video.context_max_chars";
