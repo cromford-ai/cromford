@@ -19,6 +19,8 @@ export PYTHONDONTWRITEBYTECODE=1
 HARNESS=/root/harness
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # --- BH-1132: the lane's one off-switch -------------------------------------
 # flags/all-off, flags/lane-off-alerts-medic, or the D1 pause_flags row of the
@@ -158,7 +160,7 @@ medic_own_rows() {
   return 0
 }
 
-RESP=$(curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open") || exit 0
+RESP=$(curl_auth "$HARNESS_SECRET" -s --max-time 20 "$CONSOLE_URL/api/alerts/open") || exit 0
 jq -e '.alerts' <<<"$RESP" >/dev/null 2>&1 || exit 0
 # >>> alerts db gate (BH-1071)
 # The alerts TABLE, when this box is opted in (flags/alerts-db). Everything it

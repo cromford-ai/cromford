@@ -176,6 +176,7 @@ _lpr_detail() {
 #   LPR_RC (superseded or release) and LPR_DETAIL, rc 1.
 _lpr_live() {
   local live state
+  ! declare -F lr_gh_token >/dev/null 2>&1 || lr_gh_token  # BH-12028: the token of the start can be dead by now
   if ! gh_rest GET "repos/$1/pulls/$2" > "$LPR_WT.lpr.pr" 2>/dev/null \
      || ! live=$(jq -r '.head.sha // empty' "$LPR_WT.lpr.pr" 2>/dev/null) || [ -z "$live" ]; then
     LPR_RC=release; LPR_DETAIL="live head unreadable $4"; return 1

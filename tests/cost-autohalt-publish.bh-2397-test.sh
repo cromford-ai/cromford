@@ -15,8 +15,8 @@
 #   b  flags/cost-autohalt-off                      -> off flag-file
 #   c  env COST_AUTOHALT=0                          -> off env
 #   d  the real row lane.pipeline-health.cost_autohalt=0 -> off settings
-#   e  row "abc" with env 0 -> on default (cb_knob never reads the env when
-#      the row is non-empty, and a non-number is the default)
+#   e  row "abc" counts as no row (BH-11961): env 0 -> off env, no env -> on
+#      default
 #   f  in every case on/off agrees with cb_autohalt_off's own rc
 #   g  a box that is not the hub writes nothing
 #   h  setting_set failing still pauses an over-budget project, logs one line,
@@ -126,7 +126,8 @@ settings '{"lane.pipeline-health.cost_autohalt":"0"}'
 drive 1 0 REAL_LANE_GATE=1;                                    expect d "off settings"
 drive 1 0 REAL_LANE_GATE=1 COST_AUTOHALT=1;                    expect d2 "off settings"
 settings '{"lane.pipeline-health.cost_autohalt":"abc"}'
-drive 1 0 REAL_LANE_GATE=1 COST_AUTOHALT=0;                    expect e "on default"
+drive 1 0 REAL_LANE_GATE=1 COST_AUTOHALT=0;                    expect e "off env"
+drive 1 0 REAL_LANE_GATE=1;                                    expect e1 "on default"
 settings '{}'
 drive 1 0 REAL_LANE_GATE=1;                                    expect e2 "on default"
 drive 1 0 REAL_LANE_GATE=1 COST_AUTOHALT=0;                    expect e3 "off env"

@@ -1,0 +1,99 @@
+# BH-11971: calls that a builder's scripts can reach and that a machine token
+# must not make. `METHOD route: reason`. The policy denies them by default; this
+# list says that somebody decided it. Test P16 fails on a reachable call that is
+# in neither list, and on a line here that is stale.
+# "BH-11972" = the builder slice reads this list and adds a policy row, with a
+# bind, for a call that a builder really needs.
+#
+# Closed by the ticket.
+GET re:/^\/api\/jobs\/([^/]+)\/transcript$/: transcripts are closed
+GET re:/^\/api\/jobs\/([^/]+)\/transcripts$/: transcripts are closed
+POST re:/^\/api\/jobs\/([^/]+)\/transcript$/: transcripts are closed; BH-11972 decides about the write
+GET /api/registry: the registry holds every project
+GET /api/flags: the list holds the flags of every scope
+POST /api/lead-reviews: opens a lead review; needs the lead token
+POST /api/lead-reviews/start: takes a review as a trusted box, the first step to a lead verdict
+POST /api/lead-ticket-verdicts: creates a lead verdict
+#
+# Writes to config that every project shares.
+PUT /api/settings: shared config write
+PUT /api/flags: shared config write
+DELETE /api/flags: shared config write
+PUT /api/catalog: shared config write
+PUT /api/rules: shared config write
+DELETE /api/rules: shared config write
+PUT /api/retry-policies: shared config write
+PUT /api/contracts: shared config write
+PUT /api/cap-flags: shared config write
+PUT /api/review-gate: shared config write
+PUT /api/review-gate/thresholds: shared config write
+PUT /api/routing: shared config write
+PUT /api/route-rules: shared config write
+POST /api/model-prices: shared config write
+PUT /api/model-prices/source: shared config write
+PUT /api/telegram-topics: shared config write
+POST /api/cooldowns: a vendor cooldown stops every project
+#
+# The answer or the row covers every project, or a box, and has no project to bind.
+GET /api/routing: the list holds every project; routing/<p> is open
+GET /api/telegram-topics: rows of every project
+GET /api/boxes: box rows
+POST /api/boxes/backup: box rows
+GET /api/lanes: lane rows of the fleet
+PUT /api/lanes: lane rows of the fleet
+POST /api/lanes/tick: lane rows of the fleet
+PATCH /api/lanes/alert: lane rows of the fleet
+POST /api/lane-wakes/take: lane rows of the fleet
+GET /api/wakes: wakes of every repo
+GET /api/wakes/summary: wakes of every repo
+POST /api/wakes/ack: ids only
+POST /api/wakes/prune: wakes of every repo
+GET /api/closeout-aged: no project on the row
+POST /api/closeout-aged: no project on the row
+GET any:/api/alerts|/api/alerts/families: alerts of every project
+PATCH /api/alerts/state: ids only
+POST /api/alerts/resolve: ids only
+GET /api/participants: machines of the fleet; participants/whoami is open
+GET /api/gh-budget: one budget for the fleet
+GET /api/gh-lane-budget: one budget for the fleet
+POST /api/gh-lane-budget/spend: one budget for the fleet
+GET /api/metrics/gh-ledger: box rows for every project
+POST /api/metrics/gh-ledger: box rows for every project
+POST /api/metrics/burn: one row for the fleet
+POST /api/metrics/cli-versions: box rows
+GET /api/metrics/extra-usage: one account for the fleet
+POST /api/metrics/extra-usage: one account for the fleet
+GET /api/metrics/vendor-spend: vendor accounts of the fleet
+POST /api/metrics/vendor-spend: vendor accounts of the fleet
+#
+# The hub's own lanes: a builder's scripts only define the client function.
+GET /api/deploy-queue: a deploy lane of the hub
+POST /api/deploy-queue: a deploy lane of the hub
+POST /api/deploy-queue/claim: a deploy lane of the hub
+POST /api/deploy-queue/depart: a deploy lane of the hub
+GET /api/merge-trains: the merge conductor's
+PUT /api/merge-trains: the merge conductor's
+GET /api/conductor/held: the merge conductor's
+PUT /api/conductor/held: the merge conductor's
+POST /api/conductor/held/release: the merge conductor's
+PUT /api/machines: the pool dispatcher's; a build stamps its own with pool-state/claim-machine
+PUT /api/machines/observe: the pool dispatcher's
+PATCH re:/^\/api\/machines\/([A-Za-z0-9._-]{1,64})$/ !observe: the pool dispatcher's
+POST /api/fix-rounds/claim: carries a box or an id, no project
+POST /api/fix-rounds/finish: carries a box or an id, no project
+POST /api/fix-rounds/requeue: carries a box or an id, no project
+DELETE /api/call-guard: an operator's reset of a money guard
+DELETE /api/pr-attempts: the merge conductor's reset
+#
+# Closed until the builder slice shows the need and reads the handler.
+GET /api/lead-protected-paths: decides who may merge; BH-11972
+GET /api/metrics/cost-rows: the client asks with no project; BH-11972
+GET /api/metrics/outcomes: BH-11972
+POST /api/metrics/outcomes: BH-11972
+POST /api/metrics/pr-costs: BH-11972
+PUT /api/metrics/flakes: BH-11972
+PUT /api/issue-records: the mirror's writer; BH-11972
+POST /api/issue-record-syncs: the mirror's writer; BH-11972
+POST /api/issue-record-syncs/claim: the mirror's writer; BH-11972
+POST /api/contract-changes: records the approval of a destructive step; BH-11972
+POST /api/review-disprove: changes how a lead BLOCK is read; BH-11972

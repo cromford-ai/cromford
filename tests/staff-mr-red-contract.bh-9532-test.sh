@@ -119,6 +119,8 @@ for spec in bin/staff/mr-red.d/10-culprit.sh:1:match bin/staff/mr-red.d/20-mecha
       ( . "$f" && ! "mrr_${l}_match" '{"item":{}}' ) && ok "seams $p: mrr_${l}_match returns 1" || bad "seams $p: mrr_${l}_match" ;;
     loop) eq "seams $p prints ok" "$( . "$f" && mrr_loop_check fp '#1' culprit none)" ok ;;
     judge) ( . "$f" && mrr_judge_tick ) && ok "seams $p: mrr_judge_tick rc 0" || bad "seams $p: mrr_judge_tick" ;;
+    # TEST-CHANGE (BH-9541): 20-pr-red.sh is no longer a placeholder; with
+    # no fleet.conf repo it reads nothing, so it still prints nothing.
     # TEST-CHANGE (BH-9542): the collectors are filled now and read fleet.conf; FLEET_CONF=/dev/null gives them no repo, so a filled source still prints nothing, rc 0.
     source) out=$(MRR_TICK=1 FLEET_CONF=/dev/null bash "$f"); rc=$?; eq "seams $p prints nothing, rc 0" "$rc:$out" "0:" ;;
   esac
@@ -385,7 +387,9 @@ tick
 has "exit-gh-budget: incomplete=10-drafts" "incomplete=10-drafts" "$(last)"
 eq "exit-gh-budget: 0 rows" "$(nrows)" 0
 eq "exit-gh-budget: 0 claims" "$(nreq '^POST /api/staff/findings/claim')" 0
-eq "exit-gh-budget: 1 rate_limit read, 0 REST reads" "$(grep -c '^api rate_limit' "$GH_CALLS") $(grep -c '^api -i' "$GH_CALLS")" "1 0"
+# TEST-CHANGE (BH-9541): 1 rate_limit read per source that reads GitHub
+# (10-drafts and, since BH-9541, 20-pr-red); still 0 REST reads.
+eq "exit-gh-budget: 1 rate_limit read per source, 0 REST reads" "$(grep -c '^api rate_limit' "$GH_CALLS") $(grep -c '^api -i' "$GH_CALLS")" "2 0"
 eq "exit-gh-budget: 0 metric samples" "$(nreq '^POST /api/staff/levers/metric')" 0
 
 # --- exit-source-unreadable -----------------------------------------------------------

@@ -20,7 +20,7 @@
 #                 a match on page 2 (judge_page_max 2, 150 cleared rows)
 #   spend         50.01 today: 1 beat, 1 judge-spend row done; a second hour:
 #                 still 1 beat; 50.00 on the next day: 0 beats; the tick still
-#                 records its item; no flag, no alert
+#                 records its item; no flag, no alert; a row on lane mr-red adds 0
 #   AT6a          a codefix row loosened tests/x.sh, then a main-red item
 #                 failing tests/x.sh: charged, lesson launched, 1 launch; a
 #                 second tick: still 1 launch
@@ -79,6 +79,10 @@ for f in "$DIR/bin/jobs-client.sh" "$DIR"/bin/staff/mr-red*.sh "$DIR"/bin/staff/
 done
 # The drafts source reads GitHub; this suite feeds its items from 45-fixture.sh.
 rm -f "$H/bin/staff/mr-red-collect.d/10-drafts.sh"
+# TEST-CHANGE (BH-9541): 20-pr-red.sh was a placeholder that read nothing.
+# BH-9541 fills it, and it reads GitHub too (its own suite is
+# tests/staff-mr-red-fix.bh-9541-test.sh), so it leaves this tree like 10-drafts.
+rm -f "$H/bin/staff/mr-red-collect.d/20-pr-red.sh"
 cat > "$H/bin/staff/mr-red-collect.d/45-fixture.sh" <<'EOF'
 #!/bin/bash
 [ -f "${FX_ITEMS:-}" ] && cat "$FX_ITEMS"
@@ -263,21 +267,25 @@ tick
 eq "return-double: a second tick charges nothing more" "$(rowof r1 | jq -r '.[0].charged_minutes')" 60
 
 # --- spend --------------------------------------------------------------------------
+# TEST-CHANGE (BH-9541): the rows were seeded on lane_id 'mr-red', a lane that
+# no caller writes. The fix call writes 'staff-mr-red' (the catalogued lane id),
+# so the rows move there. h7 is a row on the old name: it must add 0.
 RESET; due
 jsql "INSERT INTO cost_rows (box, row_hash, line_no, ts, cost_usd, lane_id, inserted_at) VALUES
-      ('hub','h1',1,'2026-11-11T03:00:00Z',30.00,'mr-red','2026-11-11T03:00:00Z'),
-      ('hub','h2',2,'2026-11-11T04:00:00Z',20.01,'mr-red','2026-11-11T04:00:00Z'),
+      ('hub','h1',1,'2026-11-11T03:00:00Z',30.00,'staff-mr-red','2026-11-11T03:00:00Z'),
+      ('hub','h2',2,'2026-11-11T04:00:00Z',20.01,'staff-mr-red','2026-11-11T04:00:00Z'),
       ('hub','h3',3,'2026-11-11T04:00:00Z',99,'other-lane','2026-11-11T04:00:00Z'),
-      ('hub','h4',4,'2026-11-12T04:00:00Z',25,'mr-red','2026-11-12T04:00:00Z'),
-      ('hub','h5',5,'2026-11-12T05:00:00Z',25,'mr-red','2026-11-12T05:00:00Z')"
-eq "spend: the cost rows are seeded" "$(jget "SELECT count(*) AS n FROM cost_rows" | jq -r '.[0].n')" 5
+      ('hub','h4',4,'2026-11-12T04:00:00Z',25,'staff-mr-red','2026-11-12T04:00:00Z'),
+      ('hub','h5',5,'2026-11-12T05:00:00Z',25,'staff-mr-red','2026-11-12T05:00:00Z'),
+      ('hub','h7',7,'2026-11-11T05:00:00Z',7,'mr-red','2026-11-11T05:00:00Z')"
+eq "spend: the cost rows are seeded" "$(jget "SELECT count(*) AS n FROM cost_rows" | jq -r '.[0].n')" 6
 item pr-red "$RA" '#31' "$(sha fp-spend)" $((NOW0 - 60)) > "$FX_ITEMS"
 tick
 eq "spend: one beat" "$(grep -c . "$T/beats.txt")" 1
 has "spend: the beat line" "Mr Red spent \$50.01 today, over the \$50 tripwire" "$(cat "$T/beats.txt")"
 eq "spend: the beat is a fleet_alert with the day akey" "$(jq -r '"\(.kind) \(.akey)"' "$T/beats.txt")" "fleet_alert mr-red:spend:2026-11-11"
 eq "spend: one judge-spend row, done" "$(jget "SELECT state, target FROM mr_red_actions WHERE lever='judge-spend'" | jq -r 'map("\(.state) \(.target)") | join(",")')" "done spend:2026-11-11"
-has "spend: judge line" "spend=50.01 spend_warn=1" "$(jline)"
+has "spend: judge line (the mr-red row adds 0)" "spend=50.01 spend_warn=1" "$(jline)"
 eq "spend: the tick still records its item" "$(jget "SELECT count(*) AS n FROM mr_red_actions WHERE target='#31'" | jq -r '.[0].n')" 1
 eq "spend: no flag written" "$(ls "$H/flags" | wc -l)" 0
 eq "spend: no alert" "$(grep -c . "$T/alerts.txt")" 0
@@ -291,7 +299,7 @@ has "spend: next day judge line" "spend=50.00 spend_warn=0" "$(jline)"
 # beat rc 0 AND the row done), the row stays started, and the next hour sends
 # no second beat.
 jsql "INSERT INTO cost_rows (box, row_hash, line_no, ts, cost_usd, lane_id, inserted_at) VALUES
-      ('hub','h6',6,'2026-11-13T04:00:00Z',60,'mr-red','2026-11-13T04:00:00Z')"
+      ('hub','h6',6,'2026-11-13T04:00:00Z',60,'staff-mr-red','2026-11-13T04:00:00Z')"
 jfail "PATCH /api/mr-red/actions/"
 TNOW=$((NOW0 + 2 * 86400)) tick
 jfail ""

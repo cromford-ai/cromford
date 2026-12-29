@@ -26,6 +26,7 @@ export BOX_NAME=box-hub
 # The real loop, the real lib, and the real class file under test.
 cp "$DIR/bin/wake-loop.sh"      "$T/bin/wake-loop.sh"
 cp "$DIR/bin/lib/wake-lanes.sh" "$T/bin/lib/wake-lanes.sh"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1   # BH-11971
 cp "$DIR/bin/lib/wake-class-pr-closed.sh" "$T/bin/lib/wake-class-pr-closed.sh"
 
 # The REAL jobs-client: the wake routes go to the stub worker, and flag_active

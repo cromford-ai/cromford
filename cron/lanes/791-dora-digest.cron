@@ -1,0 +1,9 @@
+# @hub-lanes
+
+# ── DORA DIGEST (BH-11921) ───────────────────────────────────────────────────
+# Daily at 07:00Z: the merges, lead time, ticket created to merge (p50, p90, n
+# per project) and unit costs of the last 24 h, one fleet-topic beat and
+# state/dora/<date>.json. It gates no other lane. To read it by hand with no
+# write: bin/dora-digest.sh --print. Kill: flags/lane-off-dora-digest or
+# flags/dora-digest-off. Log: logs/dora-digest.log. docs/DORA.md.
+0 7 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/dora-digest.sh >/dev/null 2>&1

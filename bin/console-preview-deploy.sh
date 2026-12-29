@@ -114,6 +114,8 @@ CO="${HARNESS_CHECKOUT:-/root/harness-checkout}"
 command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit console-preview-deploy
 command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    console-preview-deploy
 . "$H/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-$H}/env"; }; HENV=$(harness_env_dir "$H")
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 CFENV="$HENV/cloudflare.env"
 . "$H/bin/lib/std/log.sh" 2>/dev/null || true
 log() { echo "$(STAMP) console-preview: $*"; }
@@ -347,7 +349,7 @@ qa_one() {
     printf 'FAIL: HARNESS_SECRET is not set on this box — no QA session was minted\nQA COVERAGE: screens=0 flows=0 shots=0\nQA: FAIL\n' > "$out/qa.md"
     return 1
   fi
-  resp=$(curl -sS --max-time 30 -X POST -H "Authorization: Bearer $hs" -H 'content-type: application/json' \
+  resp=$(curl_auth "$hs" -sS --max-time 30 -X POST -H 'content-type: application/json' \
            -d '{"ttl_s":1800}' "${CONSOLE_WORKER_URL:-https://harness-console.$HARNESS_WORKERS_SUBDOMAIN.workers.dev}/api/qa/session" 2>/dev/null) || resp=""
   tok=$(jq -r '.token // empty' <<<"$resp" 2>/dev/null)
   if ! [[ "$tok" =~ ^[0-9]+\.[0-9a-f]{64}$ ]]; then

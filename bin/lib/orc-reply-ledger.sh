@@ -37,6 +37,8 @@
 #   ORC_REPLY_LEDGER_MAX_CHARS 1000..14000 (14000), ORC_CMD_STATUS 0..1 (1).
 # Tests: tests/orchestrate-reply-ledger.bh-4995-test.sh,
 # tests/orchestrate-reply-spool.bh-4995-test.sh.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/curl-auth.sh" 2>/dev/null || true
 ORC="${ORC:-/root/orchestrator}"
 CMD_ID="${CMD_ID:-}"
 RELAY="${RELAY:-0}"
@@ -143,8 +145,8 @@ ledger_reply() { # ledger_reply <text> [error] — no command id: rc 0, nothing 
 cmd_status() { # cmd_status <result> — ack the console command row; never fails, never alerts
   [ -n "$CMD_ID" ] && [ -n "${CONSOLE_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ] || return 0
   [ "$(_orl_knob ORC_CMD_STATUS 0 1 1)" = 1 ] || return 0
-  jq -nc --arg r "$1" '{ok:true,result:$r}' | curl -s --max-time 10 -o /dev/null -X POST \
-    -H 'Content-Type: application/json' -H "Authorization: Bearer $HARNESS_SECRET" \
+  jq -nc --arg r "$1" '{ok:true,result:$r}' | curl_auth "$HARNESS_SECRET" -s --max-time 10 -o /dev/null -X POST \
+    -H 'Content-Type: application/json' \
     --data-binary @- "$CONSOLE_URL/api/commands/$CMD_ID/ack" || true
   return 0
 }

@@ -15,7 +15,10 @@
 #       names that project (bin/project-of.sh --prefix's rule: `pool-` cut,
 #       longest name first, so p1-os builds are not p1's). Each new build is
 #       ONE row in state/metrics-collect/<project>/rows.csv and one line in
-#       <project>/seen.txt; then it rebuilds logs/metrics.csv. Its lock is
+#       <project>/seen.txt; then it rebuilds logs/metrics.csv. A build is
+#       recorded ONE time (BH-11921): its id is looked up in the rows
+#       themselves, the seen files (append-only, never cut) and legacy.csv
+#       (mc_load_ids), so a lost seen file adds no row. Its lock is
 #       locks/metrics-collect-<project>.lock plus locks/metrics-collect.lock
 #       SHARED; either held = one `busy` line, exit 0.
 #   metrics-collect.sh              the whole-fleet run (hand runs): the
@@ -30,6 +33,15 @@
 # is absent, the body of the logs/metrics.csv the pre-BH-5944 lane wrote
 # becomes legacy.csv, and the old state/metrics-seen.txt is only read from then
 # on, so no build is written twice. Log: logs/metrics-collect.log.
+#
+# THE ONE-TIME ROTATION (mc_rotate_once, BH-11921). Before BH-11921 each run
+# recorded the older builds again, so the CSV of a busy box was almost only
+# duplicate lines. The first aggregate keeps the old CSV as
+# state/metrics-collect/archive/metrics-pre-bh-11921.csv.gz and removes the
+# exact duplicate lines from the rows files. That file name is the "done"
+# marker. If the archive cannot be written, logs/metrics.csv stays as it is,
+# one alert (metrics-collect:rotate) names the free space, and the next run
+# tries again; the project rows are still collected.
 set -uo pipefail
 HARNESS="${HARNESS:-/root/harness}"
 H="$HARNESS"
@@ -112,24 +124,44 @@ mc_row() {
   echo "$B,$P,$KEY,$START,$PRAT,$MERGED,$KIND,$SIZE,$FIX,$DEFER,$DUR"
 }
 
-# mc_seen <build> <seen file> — rc 0 when the legacy seen file or <seen file> names it.
-mc_seen() { grep -qxF -- "$1" "$SEEN" 2>/dev/null || grep -qxF -- "$1" "$2" 2>/dev/null; }
+# mc_load_ids <file>... — MC_IDS = every build id already recorded: column 1 of
+# the given rows and seen files, of the old seen file and of the legacy rows
+# (logs/metrics.csv until the cutover has written legacy.csv).
+mc_load_ids() {
+  local src id legacy="$MS/legacy.csv"
+  local -a files=()
+  unset MC_IDS; declare -gA MC_IDS=()
+  [ -e "$legacy" ] || legacy="$CSV"
+  for src in "$@" "$SEEN" "$legacy"; do [ -r "$src" ] && files+=("$src"); done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  while IFS= read -r id; do MC_IDS[$id]=1; done < <(awk -F, '$1 != "" && !s[$1]++ { print $1 }' "${files[@]}")
+}
+
+# mc_dedupe <file> — remove the exact duplicate lines, first one kept, in order.
+# No write when there is none. rc 1 when the new copy could not be put in place.
+mc_dedupe() {
+  [ -f "$1" ] || return 0
+  awk 'seen[$0]++ { f = 1; exit } END { exit !f }' "$1" || return 0
+  if awk '!seen[$0]++' "$1" > "$1.dedupe" && mv "$1.dedupe" "$1"; then return 0; fi
+  rm -f "$1.dedupe"; return 1
+}
 
 # mc_collect <project> — the project's new builds into its own rows.csv.
 mc_collect() {
   local P="$1" d="$MS/$1" D B n=0
   mkdir -p "$d" 2>/dev/null || { say "$P: cannot create $d; nothing collected"; return 1; }
   touch "$d/rows.csv" "$d/seen.txt"
+  mc_dedupe "$d/rows.csv" || say "$P: the duplicate rows of $d/rows.csv could not be removed"
+  mc_load_ids "$d/rows.csv" "$d/seen.txt"
   for D in "$HARNESS/builds/$P"-*/ "$HARNESS/builds/pool-$P"-*/; do
     [ -f "$D/RESULT" ] || continue
-    B=$(basename "$D")
-    mc_seen "$B" "$d/seen.txt" && continue
+    B="${D%/}"; B="${B##*/}"
+    [ -z "${MC_IDS[$B]:-}" ] || continue
     [ "$(mc_project_of "$B")" = "$P" ] || continue
-    # Row first, then seen: a crash between them writes the row again next run
-    # only if the seen line is missing, never loses it.
+    # Row first, then seen: a crash between them loses nothing and adds nothing,
+    # because the row is itself a recorded id.
     mc_row "$D" "$P" >> "$d/rows.csv" && echo "$B" >> "$d/seen.txt" && n=$((n + 1))
   done
-  tail -2000 "$d/seen.txt" > "$d/seen.txt.tmp" && mv "$d/seen.txt.tmp" "$d/seen.txt"
   [ "$n" = 0 ] || say "$P: $n new build row(s)"
   return 0
 }
@@ -141,46 +173,82 @@ mc_unresolved() {
   mkdir -p "$MS" 2>/dev/null || return 1
   pl_agg_lock metrics-collect || { say "unresolved: the agg lock was not free; the next run writes them"; return 1; }
   touch "$f" "$sf"
+  mc_load_ids "$f" "$sf"
   for D in "$HARNESS"/builds/*/; do
-    B=$(basename "$D")
+    B="${D%/}"; B="${B##*/}"
     case "$B" in ext-*|mq-*) continue ;; esac
     [ -f "$D/RESULT" ] || continue
+    [ -z "${MC_IDS[$B]:-}" ] || continue
     mc_project_of "$B" >/dev/null && continue
-    mc_seen "$B" "$sf" && continue
     mc_row "$D" "" >> "$f" && echo "$B" >> "$sf" && n=$((n + 1))
   done
-  tail -2000 "$sf" > "$sf.tmp" && mv "$sf.tmp" "$sf"
   pl_agg_unlock
   [ "$n" = 0 ] || say "unresolved: $n build row(s) no project owns"
   return 0
 }
 
-# mc_aggregate — rebuild logs/metrics.csv from the rows (header comment).
+ARCHIVE="$MS/archive/metrics-pre-bh-11921.csv.gz"
+# mc_cutover — the pre-BH-5944 CSV body becomes legacy.csv, one time.
+mc_cutover() {
+  [ ! -e "$MS/legacy.csv" ] || return 0
+  if [ -s "$CSV" ]; then tail -n +2 "$CSV" > "$MS/legacy.csv.tmp"; else : > "$MS/legacy.csv.tmp"; fi || return 1
+  mv "$MS/legacy.csv.tmp" "$MS/legacy.csv" || return 1
+  say "cutover: $(grep -c . "$MS/legacy.csv") legacy row(s) kept in state/metrics-collect/legacy.csv"
+}
+
+# mc_rotate_once — the one-time rotation (header comment). Under the agg lock,
+# before anything writes logs/metrics.csv. The archive takes its final name
+# LAST, so a crash at any earlier step repeats every step on the same CSV.
+mc_rotate_once() {
+  local tmp="$MS/archive/.metrics-pre-bh-11921.csv.gz.tmp" kb
+  [ ! -e "$ARCHIVE" ] && [ -s "$CSV" ] || return 0
+  if mkdir -p "$MS/archive" 2>/dev/null && gzip -c "$CSV" > "$tmp" 2>/dev/null && gzip -t < "$tmp" 2>/dev/null \
+     && mc_cutover && mc_dedupe "$MS/legacy.csv" && mc_dedupe "$MS/unresolved.csv" \
+     && mv "$tmp" "$ARCHIVE"; then
+    say "rotated: the old logs/metrics.csv is kept in state/metrics-collect/archive/${ARCHIVE##*/}"
+    return 0
+  fi
+  rm -f "$tmp"
+  kb=$(du -k "$CSV" 2>/dev/null | cut -f1)
+  say "rotate: the archive of logs/metrics.csv could not be written; the file is unchanged and the next run tries again"
+  # One alert per run: --dispatch calls the aggregate two times.
+  if [ -z "${MC_ROTATE_ALERTED:-}" ]; then
+    MC_ROTATE_ALERTED=1
+    "$HARNESS/bin/alert-line.sh" --id metrics-collect:rotate --severity warn \
+      "[metrics-collect] logs/metrics.csv could not be rotated, so it is not rebuilt and new builds do not reach it. Needs: up to ${kb:-?} KB free on the filesystem of $MS." >/dev/null 2>&1 || true
+  fi
+  return 1
+}
+
+# mc_aggregate — rebuild logs/metrics.csv from the rows (header comment). The
+# lines are unique even before each project has cleaned its own rows.
 mc_aggregate() {
-  local p
+  local p rc=0
   mkdir -p "$MS" "$HARNESS/logs" 2>/dev/null
   if ! pl_agg_lock metrics-collect; then
     say "aggregate: the agg lock was not free; logs/metrics.csv is unchanged and the next run rebuilds it"
     return 1
   fi
-  if [ ! -e "$MS/legacy.csv" ]; then
-    if [ -s "$CSV" ]; then tail -n +2 "$CSV" > "$MS/legacy.csv.tmp"; else : > "$MS/legacy.csv.tmp"; fi
-    mv "$MS/legacy.csv.tmp" "$MS/legacy.csv" && say "cutover: $(grep -c . "$MS/legacy.csv") legacy row(s) kept in state/metrics-collect/legacy.csv"
-  fi
+  if ! mc_rotate_once || ! mc_cutover; then pl_agg_unlock; return 1; fi
   {
     echo "$HDR"
-    cat "$MS/legacy.csv"
-    for p in $(printf '%s\n' "$MS"/*/rows.csv | sort); do
-      if [ -f "$p" ]; then cat "$p"; fi
-    done
-    if [ -f "$MS/unresolved.csv" ]; then cat "$MS/unresolved.csv"; fi
-  } > "$CSV.tmp.$$" && mv "$CSV.tmp.$$" "$CSV"
+    {
+      cat "$MS/legacy.csv"
+      for p in $(printf '%s\n' "$MS"/*/rows.csv | sort); do
+        if [ -f "$p" ]; then cat "$p"; fi
+      done
+      if [ -f "$MS/unresolved.csv" ]; then cat "$MS/unresolved.csv"; fi
+    } | awk '!seen[$0]++'
+  } > "$CSV.tmp.$$" && mv "$CSV.tmp.$$" "$CSV" || { rc=1; rm -f "$CSV.tmp.$$"; }
   pl_agg_unlock
-  return 0
+  return "$rc"
 }
 
 case "$RUN_MODE" in
   dispatch)
+    # Before the one-time rotation, one aggregate first: the project runs then
+    # read the small legacy file and not the old CSV.
+    [ -e "$ARCHIVE" ] || mc_aggregate
     rc=0; line=$(pl_lane_dispatch metrics-collect 600 "$HARNESS/bin/metrics-collect.sh") || rc=$?
     echo "$(date -u +%FT%TZ) $line"
     mc_unresolved

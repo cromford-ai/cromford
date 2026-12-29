@@ -58,6 +58,8 @@ set -uo pipefail
 H="${HARNESS:-/root/harness}"
 CO="${HARNESS_CHECKOUT:-/root/harness-checkout}"
 . "$H/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-$H}/env"; }; HENV=$(harness_env_dir "$H")
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 CFENV="$HENV/cloudflare.env"
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 JC="$H/bin/jobs-client.sh"
@@ -242,7 +244,7 @@ log "$C7 deployed to $URL"
 # 3. The QA session, minted from the console worker. HARNESS_SECRET stays in a subshell.
 TOKEN=$( hs=$( set -a; . "$HENV/global.env" >/dev/null 2>&1; set +a; printf '%s' "${HARNESS_SECRET:-}" )
   [ -n "$hs" ] || exit 0
-  curl -sS --max-time 30 -X POST -H "Authorization: Bearer $hs" -H 'content-type: application/json' \
+  curl_auth "$hs" -sS --max-time 30 -X POST -H 'content-type: application/json' \
     -d '{"ttl_s":1800}' "${CONSOLE_WORKER_URL:-https://harness-console.${HARNESS_WORKERS_SUBDOMAIN:-}.workers.dev}/api/qa/session" 2>/dev/null \
     | jq -r '.token // empty' 2>/dev/null )
 [[ "$TOKEN" =~ ^[0-9]+\.[0-9a-f]{64}$ ]] || report "NOT_COVERED no QA session minted (POST /api/qa/session; cromford-console #46 must be deployed)"

@@ -78,7 +78,7 @@ mkdir -p "$H/bin/lib" "$H/logs" "$H/state" "$H/locks" "$H/flags" "$H/env" "$T/st
 export HARNESS="$H"
 export PATH="$T/stub:$PATH"
 for s in beat.sh lane-alert.sh alert-digest.sh alert-warn-flush.sh alert_family.py; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
-ln -sf "$DIR/bin/lib/alert-state.sh" "$H/bin/lib/alert-state.sh"
+for s in alert-state.sh curl-auth.sh; do ln -sf "$DIR/bin/lib/$s" "$H/bin/lib/$s"; done
 # Quarantine off puts beat.sh on its direct path: one send == one curl.
 touch "$H/flags/alert-quarantine-disabled" "$H/flags/remediation-disabled"
 printf 'CONSOLE_URL=https://console.invalid\nHARNESS_SECRET=testsecret\n' > "$H/env/global.env"

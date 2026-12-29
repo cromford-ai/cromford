@@ -107,13 +107,25 @@
 #   ticket-meta.json: the text passes through byte for byte. No model.
 
 _PREPR_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# _prepr_cl_settled <first findings> <steps.tsv> — rc 0 when each CI-LOCAL line
+# of the first scan names a step that is PASS in the last run (BH-11993). A run
+# that ends could-not-run for another step still answered for these. rc 1 with
+# no such line, no steps.tsv, or one line whose step has no PASS.
+_prepr_cl_settled() {
+  [ -r "$1" ] && [ -r "$2" ] || return 1
+  awk -F'\t' '
+    NR == FNR { if ($4 == "PASS") pass["CI-LOCAL " $2 " / " $3 ": "] = 1; next }
+    /^CI-LOCAL / { n++; hit = 0; for (p in pass) if (index($0, p) == 1) hit = 1; if (!hit) miss = 1 }
+    END { exit !(n > 0 && !miss) }' "$2" "$1"
+}
+
 # shellcheck source=bin/lib/ci-local-verify.sh
 [ -r "$_PREPR_LIB_DIR/ci-local-verify.sh" ] && . "$_PREPR_LIB_DIR/ci-local-verify.sh"
 # shellcheck source=bin/lib/fresh-main-guards.sh
 [ -r "$_PREPR_LIB_DIR/fresh-main-guards.sh" ] && . "$_PREPR_LIB_DIR/fresh-main-guards.sh"
 
 # The paths that define the CI-LOCAL findings: a fix turn must not edit them.
-_PREPR_CL_RULES='^(bin/ci-local\.sh|bin/ci-local-plan\.py|bin/lib/ci-local-verify\.sh|catalog/ci-local-skip\.d/.*|\.github/workflows/harness-ci\.yml)$'
+_PREPR_CL_RULES='^(bin/ci-local\.sh|bin/ci-local-plan\.py|bin/lib/ci-local-verify\.sh|catalog/ci-local-(skip|last)\.d/.*|\.github/workflows/harness-ci\.yml)$'
 
 # _prepr_log <build> <line>
 _prepr_log() {
@@ -266,8 +278,16 @@ prepr_scan() {
   # CI's lint job, from the tree's own workflow. The pack already ran above.
   : > "$out/ci-local-findings.txt"
   t_cl=$SECONDS
+  # A re-scan runs the steps that were red in the last scan first (BH-11993).
+  # Read here: cl_run clears <out>/ci-local. A tree whose ci-local has no
+  # --first gets none.
+  local cl_first=() cl_step
+  if grep -q -- '--first)' "$wta/bin/ci-local.sh" 2>/dev/null; then
+    while IFS= read -r cl_step; do cl_first+=(--first "$cl_step"); done \
+      < <(awk -F'\t' '$4 == "RED" && $1 != "pack" {print $3}' "$out/ci-local/steps.tsv" 2>/dev/null)
+  fi
   if command -v cl_run >/dev/null 2>&1; then
-    PREPR_SCAN_CILOCAL=$(cl_run "$wta/bin/ci-local.sh" "$wta" "$base" "$out/ci-local" --skip-rules-pack)
+    PREPR_SCAN_CILOCAL=$(cl_run "$wta/bin/ci-local.sh" "$wta" "$base" "$out/ci-local" --skip-rules-pack ${cl_first[@]+"${cl_first[@]}"})
   else
     PREPR_SCAN_CILOCAL=off
   fi
@@ -573,6 +593,8 @@ $(cat "$out/prepr-findings.txt")"
   # re-run after the turn: an unverified fix is not a fix.
   if [ "$cl_first_red" = 1 ] && ! grep -q '^CI-LOCAL ' "$out/prepr-findings.txt" 2>/dev/null; then
     if [ -n "$cl_rules" ]; then cl_why="the fix turn edited ci-local's own rules: $(tr '\n' ' ' <<<"$cl_rules")"
+    elif [ "${PREPR_SCAN_CILOCAL:-}" = could-not-run ] && _prepr_cl_settled "$out/prepr-findings.first.txt" "$out/ci-local/steps.tsv"; then
+      _prepr_log "$build" "PREPR ${label}ci-local ran out before its end; each step that was red passes now (BH-11993)"
     elif [ "${PREPR_SCAN_CILOCAL:-}" != clean ]; then cl_why="ci-local could not re-run after the fix turn (${PREPR_SCAN_CILOCAL:-none})"; fi
   fi
   # cl_why does not depend on PREPR_STATE: a ci-local that could not re-run

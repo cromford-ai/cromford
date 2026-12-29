@@ -24,6 +24,13 @@
 #   --budget S       seconds for the whole run (default CI_LOCAL_BUDGET_S,
 #                    catalog/lanes.d/_lib.ci-local.json). A step that runs past
 #                    the budget, or that has no budget left, is COULD-NOT-RUN.
+#                    The steps that catalog/ci-local-last.d/*.tsv names run
+#                    after all others (BH-11993), so a slow step spends only
+#                    the budget that the quick ones left. File order stays in
+#                    each group; the step numbers do not change.
+#   --first NAME     this step runs before all others, listed slow or not
+#                    (repeatable). The re-scan after a fix turn names the steps
+#                    that were red, so they always get budget (BH-11993).
 #   --list           print the plan, `<n>\t<job>\t<step>\t<action>\t<reason>`,
 #                    and run nothing.
 #
@@ -71,7 +78,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 die2() { echo "ci-local: $*" >&2; echo "ci-local: could-not-run — $*"; exit 2; }
 
 TREE=. BASE=origin/main WORKFLOW="" JOBS="Syntax + shellcheck + config integrity,Test determinism lint"
-STEPS=() SKIP_PACK=0 PACK_ARGS="" OUT="" BUDGET="" LIST=0
+STEPS=() FIRST=() SKIP_PACK=0 PACK_ARGS="" OUT="" BUDGET="" LIST=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --tree) TREE="${2:?--tree needs a dir}"; shift 2 ;;
@@ -79,6 +86,7 @@ while [ $# -gt 0 ]; do
     --workflow) WORKFLOW="${2:?--workflow needs a file}"; shift 2 ;;
     --jobs) JOBS="${2:?--jobs needs names}"; shift 2 ;;
     --step) STEPS+=("${2:?--step needs a name}"); shift 2 ;;
+    --first) FIRST+=("${2:?--first needs a name}"); shift 2 ;;
     --skip-rules-pack) SKIP_PACK=1; shift ;;
     --pack-args) PACK_ARGS="${2-}"; shift 2 ;;
     --out) OUT="${2:?--out needs a dir}"; shift 2 ;;
@@ -175,6 +183,15 @@ if [ "$LIST" = 1 ]; then
   jq -r '.[] | [.n, .job, .step, .action, .reason] | @tsv' "$RT/plan.json"
   exit 0
 fi
+
+# THE RUN ORDER (BH-11993): the --first steps, then the rest, then the slow
+# steps. No row and no --first, or a table that cannot be read, is file order.
+cat "$HERE"/../catalog/ci-local-last.d/*.tsv 2>/dev/null | grep -v '^#' > "$RT/last.tsv"
+jq --rawfile last "$RT/last.tsv" --args '
+    ($last | split("\n") | map(split("\t") | select(length >= 2) | {(.[0] + "\t" + .[1]): true}) | add // {}) as $l
+    | sort_by(if (.step as $s | $ARGS.positional | index($s)) then 0 elif $l[.job + "\t" + .step] then 2 else 1 end)' \
+  ${FIRST[@]+"${FIRST[@]}"} \
+  < "$RT/plan.json" > "$RT/plan.ord" 2>/dev/null && [ -s "$RT/plan.ord" ] && mv -f "$RT/plan.ord" "$RT/plan.json"
 
 # The steps run on a fresh detached worktree of the committed HEAD, as CI's
 # checkout is: git-ignored renders and uncommitted edits in <tree> never change

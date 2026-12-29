@@ -42,6 +42,8 @@ set -uo pipefail
 HARNESS="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # >>> lane gate (BH-1165) — one off-switch and one source of numbers for this
 # lane. lane_gate_or_exit exits 0 when flags/all-off, flags/lane-off-sweep-stale-builds
@@ -77,7 +79,7 @@ exec 9>"$HARNESS/locks/sweep-stale-builds.lock" 2>/dev/null || true
 flock -n 9 2>/dev/null || { say "another sweep is running"; exit 0; }
 
 # ---------- 1. the candidate feed ----------
-FEED=$(curl -sS --max-time 60 -H "Authorization: Bearer $HARNESS_SECRET" \
+FEED=$(curl_auth "$HARNESS_SECRET" -sS --max-time 60 \
   "$CONSOLE_URL/api/builds/stale?hours=$HOURS" 2>&1)
 if ! jq -e '.builds' >/dev/null 2>&1 <<<"$FEED"; then
   say "stale feed unreadable — NOT sweeping. body: $(head -c 300 <<<"$FEED")"
@@ -278,7 +280,7 @@ CLOSED=0; FAILED=0
 while :; do
   BATCH=$(head -100 "$SURVIVORS"); [ -n "$BATCH" ] || break
   BODY=$(cut -f1 <<<"$BATCH" | jq -Rnc '{closed: [inputs | select(. != "")]}')
-  RESP=$(curl -sS --max-time 60 -X POST -H "Authorization: Bearer $HARNESS_SECRET" \
+  RESP=$(curl_auth "$HARNESS_SECRET" -sS --max-time 60 -X POST \
     -H 'Content-Type: application/json' -d "$BODY" "$CONSOLE_URL/api/builds/close" 2>&1)
   if jq -e '.ok == true' >/dev/null 2>&1 <<<"$RESP"; then
     N=$(jq -r '.updated // 0' <<<"$RESP")

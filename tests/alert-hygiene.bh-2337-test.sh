@@ -30,7 +30,7 @@ mkdir -p "$H/bin/lib" "$H/logs" "$H/state" "$H/locks" "$H/flags" "$H/env" "$T/st
 export HARNESS="$H"
 export PATH="$T/stub:$PATH"
 for s in beat.sh lane-alert.sh alert_family.py; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
-ln -sf "$DIR/bin/lib/alert-state.sh" "$H/bin/lib/alert-state.sh"
+ln -sf "$DIR/bin/lib/alert-state.sh" "$DIR/bin/lib/curl-auth.sh" "$H/bin/lib/"
 printf '#!/bin/bash\necho ""\n' > "$H/bin/project-of.sh"; chmod +x "$H/bin/project-of.sh"
 # beat.sh's direct path, so one send == one curl (see alert-state-machine-test).
 touch "$H/flags/alert-quarantine-disabled" "$H/flags/remediation-disabled"

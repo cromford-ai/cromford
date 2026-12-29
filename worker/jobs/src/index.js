@@ -84,6 +84,7 @@ import { bearerOk, json, nowIso, readBody } from "./lib/http.js";
 import { CREATED_TABLES, MACHINE_STATES, MACHINE_TERMINAL } from "./lib/core.js";
 import { matchRoute } from "./lib/router.js";
 import { qaReadOk, qaReadDispatch } from "./lib/qa-read.js"; // BH-9263: the QA read token
+import { machineTokenDispatch } from "./lib/machine-token-policy.js";
 import { ROUTES } from "#routes";
 import { withHarnessSentry } from "./lib/sentry.js";
 import { retryingDb, withOverloadAnswer } from "./lib/d1-overload-answer.js"; // BH-9249: D1 give-up -> 503
@@ -157,6 +158,13 @@ export default withHarnessSentry(withStmtStats({
     // verify a different string than the one that was signed.
     const open = matchRoute(OPEN_ROUTES, req.method, path);
     if (open) return open.handler({ req, env, url, path, t, m: open.m });
+
+    // BH-11971: a one-project machine token (hmt1). Null = not one: the line
+    // below answers as before.
+    if (!bearerOk(req, env) && !qaReadOk(req, env)) {
+      const mt = await machineTokenDispatch({ req, env, url, path, t }, ROUTES);
+      if (mt) return mt;
+    }
 
     if (!bearerOk(req, env)) return qaReadOk(req, env) ? qaReadDispatch({ req, env, url, path, t }, ROUTES) : json(401, { error: "unauthorized" });
 

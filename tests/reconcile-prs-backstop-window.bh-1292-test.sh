@@ -22,6 +22,7 @@ printf 'HARNESS_SECRET=s\nCONSOLE_URL=https://console.test\n' > "$T/env/global.e
 # The real lane and the real backstop library.
 cp "$DIR/bin/reconcile-prs.sh"  "$T/bin/reconcile-prs.sh"
 cp "$DIR/bin/lib/wake-lanes.sh" "$T/bin/lib/wake-lanes.sh"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1   # BH-11971
 chmod +x "$T/bin/reconcile-prs.sh"
 # BH-1583: the lane runs only on the reconcile owner and reads its knobs with no
 # literal; this fixture box is armed as the owner (tests/lib/reconcile-fixture.sh).

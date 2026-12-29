@@ -34,3 +34,10 @@
 # lane_placement.dequeue-watch is fly. 3,13,...: two minutes before the
 # dequeue-watch dispatch at 5,15,... bin/lane-move.sh gate g4 reads its lines.
 3,13,23,33,43,53 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/lane-snapshot-publish.sh --lane dequeue-watch >> /root/harness/logs/lane-snapshot-publish-cron.log 2>&1
+
+# The same publisher for Mr Red's project runs (BH-9541): it applies their
+# write-backs always, and publishes their snapshots once lane_placement.mr-red
+# is fly. 4,14,...: a tick (every 5 minutes) can enqueue a run at any time, so a
+# run starts on a snapshot at most 10 min old (under lane_snapshot.max_age_s,
+# 1200 s). With no snapshot the run ends rc 66.
+4,14,24,34,44,54 * * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/lane-snapshot-publish.sh --lane mr-red >> /root/harness/logs/lane-snapshot-publish-cron.log 2>&1

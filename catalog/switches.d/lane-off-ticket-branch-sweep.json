@@ -1,0 +1,1 @@
+{"name":"lane-off-ticket-branch-sweep","readers":["bin/ticket-branch-sweep.sh"],"box_scoped":false,"what":"turns off the daily cleanup of finished ticket/<key>-rN branches (BH-11921): no read and no delete"}

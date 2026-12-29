@@ -41,6 +41,8 @@ BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$BIN/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-$HARNESS}/env"; }
 HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 DRY=0; MODE=pass; CUR=""; EV_CLOSED=(); EV_QUEUED=()
 REF_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$'
@@ -77,7 +79,7 @@ lc() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 exec 8>"$HARNESS/locks/alerts-merge-resolve.lock"
 flock -w 20 8 2>/dev/null || { say "busy, skipped ($MODE)"; exit 0; }
 
-RESP=$(curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open") || exit 0
+RESP=$(curl_auth "$HARNESS_SECRET" -s --max-time 20 "$CONSOLE_URL/api/alerts/open") || exit 0
 jq -e '.alerts' >/dev/null 2>&1 <<<"$RESP" || exit 0
 
 AW_RE='\[pipeline-health\] ([a-z0-9._-]+): harness PR\(s\) ([#0-9,]+) open >[0-9]+h awaiting merge'
@@ -174,7 +176,7 @@ fi
 # ── 3. decide per row ──────────────────────────────────────────────────────
 post() { # post <route> <json> — rc 0 only on a 2xx
   local code
-  code=$(curl -s --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $HARNESS_SECRET" \
+  code=$(curl_auth "$HARNESS_SECRET" -s --max-time 20 -o /dev/null -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' -d "$2" "$CONSOLE_URL/api/$1" 2>/dev/null) || return 1
   case "$code" in 2??) return 0 ;; *) return 1 ;; esac
 }

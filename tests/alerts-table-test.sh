@@ -117,7 +117,7 @@ mktree() { # mktree <dir> <box-name>
            alert_family.py project-of.sh fleet-conf.sh box-for.sh jobs-client.sh; do
     ln -sf "$DIR/bin/$s" "$d/bin/$s"
   done
-  ln -sf "$DIR/bin/lib/alert-state.sh" "$d/bin/lib/alert-state.sh"
+  ln -sf "$DIR/bin/lib/alert-state.sh" "$DIR/bin/lib/curl-auth.sh" "$d/bin/lib/"
   ln -sf "$DIR/bin/lib/env-path.sh" "$d/bin/lib/env-path.sh"
   # BH-1194: the client is a shim over bin/lib/jobs/ and refuses to half-load, so
   # a fixture that copies jobs-client.sh must copy the modules too.

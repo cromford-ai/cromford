@@ -37,6 +37,9 @@
 #       A6b a line-start inner "VERDICT: MERGE" is unknown to lr_verdict: no verdict
 #   A7  the report's only `VERDICT:` line is its last line
 #   H1  the head moves after part 2: 2 calls, superseded, no verdict
+#   H2  the token of the start dies during the review, the hub has put a new one
+#       in the machine's gh-token file: 5 calls, one verdict; H2b no file: as
+#       before, a release that names the live head and 0 calls
 #   E1  the deadline leaves under 60 s a part: release, 0 calls; E1b the
 #       floor is LEAD_REVIEW_PART_MIN_LEFT_S
 #   E2  agent-call rc 75 on part 3: release, parts 1-2 stay in the ledger
@@ -166,6 +169,11 @@ printf '%s\n%s' "\$out" "\$code"
 EOF
 cat > "$T/fakebin/gh" <<EOF
 #!/bin/bash
+# tok-fixture-old answers the PR read that opens a review, then it is dead (H2).
+if [ "\${GH_TOKEN:-}" = tok-fixture-old ] && [[ "\$*" == */pulls/* ]]; then
+  echo x >> "$T/log/gh-old"
+  [ "\$(wc -l < "$T/log/gh-old")" -le 1 ] || { printf 'HTTP/2 401\r\n\r\n{"message":"Bad credentials"}'; exit 1; }
+fi
 case "\$*" in
   *"-X GET repos/"*"/pulls/"*)
     printf 'HTTP/2 200\r\n\r\n'
@@ -333,6 +341,15 @@ setup 51 "$SHA"; echo 2 > "$T/move.after"; tick
 [ "$(agents)" = 2 ] && ok || bad "H1 calls after the move: $(agents)"
 [ "$(results)" = 1 ] && jq -e '.outcome == "superseded" and (has("verdict") | not) and (.detail | test("head moved to 999999999999 during part review"))' <<<"$(result)" >/dev/null 2>&1 \
   && ok || bad "H1 result: $(result)"
+
+# ── H2: the token of the start dies before part 1, a new one is in the file ──
+printf 'tok-fixture-new\n' > "$T/gh-token"
+setup 51 "$SHA"; tick GH_TOKEN=tok-fixture-old GH_TOKEN_LIVE_FILE="$T/gh-token"
+[ "$(agents)" = 5 ] && jq -e '.outcome == "done" and .verdict == "MERGE"' <<<"$(result)" >/dev/null 2>&1 \
+  && ok || bad "H2 calls $(agents), result: $(result), log: $(grep -a 'live head' "$LLOG")"
+[ "$(wc -l < "$T/log/gh-old")" = 1 ] && ok || bad "H2 reads on the dead token: $(wc -l < "$T/log/gh-old")"
+setup 51 "$SHA"; tick GH_TOKEN=tok-fixture-old GH_TOKEN_LIVE_FILE="$T/no-such-file"
+[ "$(agents)" = 0 ] && grep -q 'live head unreadable before part 1' "$LLOG" && ok || bad "H2b calls $(agents)"
 
 # ── E1: under 60 s a part: release, nothing bought ──
 setup 51 "$SHA"; tick LEAD_REVIEW_DEADLINE_S=200

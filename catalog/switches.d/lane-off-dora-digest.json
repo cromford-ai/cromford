@@ -1,0 +1,1 @@
+{"name":"lane-off-dora-digest","readers":["bin/dora-digest.sh"],"box_scoped":false,"what":"turns off the daily DORA digest lane (BH-11921): no digest file and no beat; --print stops too"}

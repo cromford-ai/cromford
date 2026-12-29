@@ -316,7 +316,9 @@ reset_case BH-8644
 row abc
 run_pool LANE_REGISTRY="$REG"
 grep -q -- '--rootfs-size' <<<"$(runline)" && bad "D4: a bad row must add no --rootfs-size: $(runline)" || ok
-[ "$(notused)" = 1 ] && ok || bad "D4: one 'rootfs row not used' line, got $(notused): $(log)"
+# The lane gate drops a row that is not an int (BH-11961), so its line names the row.
+[ "$(grep -c 'ROOTFS_GB has a settings row that is not a valid int' "$H/logs/lane-gate.log" 2>/dev/null)" = 1 ] && ok \
+  || bad "D4: one lane-gate line for the bad row, got: $(cat "$H/logs/lane-gate.log" 2>&1); pool: $(log)"
 [ "$(helps)" = 0 ] && ok || bad "D4: a bad row must make no help call: $(cat "$T/fly.txt")"
 grep -q 'spawned 1234567890abcd for BH-8644' "$H/logs/fly-pool.log" && ok || bad "D4: the spawn must go ahead: $(log)"
 

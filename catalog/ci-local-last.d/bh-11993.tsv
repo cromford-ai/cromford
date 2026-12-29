@@ -1,0 +1,9 @@
+# catalog/ci-local-last.d/bh-11993.tsv — CI lint steps bin/ci-local.sh runs after all others (BH-11993).
+# <job name>TAB<step name>TAB<reason>. A slow step here spends only the budget the quick steps left. Times: pool builders, 2026-12-28.
+Syntax + shellcheck + config integrity	verification-map index generates and its sources validate	115 to 120 s on a pool builder
+Syntax + shellcheck + config integrity	the derived docs generate and their gates pass	163 s
+Syntax + shellcheck + config integrity	what this PR changes about the files a box installs	184 s
+Syntax + shellcheck + config integrity	lane renders generate and their sources validate	258 to 262 s
+Syntax + shellcheck + config integrity	new-test soak (BH-11757)	it repeats each new test; it ran 108 s and was cut off
+Syntax + shellcheck + config integrity	harness-core typecheck and tests (BH-10690)	a whole typecheck and test run
+Syntax + shellcheck + config integrity	_budget_for suites, shell and typed (BH-10690)	whole suites

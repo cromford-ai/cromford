@@ -34,6 +34,8 @@
 [ -n "${_ALERTS_OPEN_READ_LIB:-}" ] && return 0
 _ALERTS_OPEN_READ_LIB=1
 _AOR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 # shellcheck source=bin/lib/console-pages.sh
 . "$_AOR_DIR/console-pages.sh" 2>/dev/null || true
 # shellcheck source=bin/lib/env-path.sh
@@ -116,7 +118,7 @@ alerts_open_read() {
   if [ "$rc" != 0 ]; then
     [ -n "$AOR_WHY" ] || AOR_WHY=d1-unwritable
     if [ -n "${CONSOLE_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ] \
-       && curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open" > "$w/api.json" 2>/dev/null \
+       && curl_auth "$HARNESS_SECRET" -s --max-time 20 "$CONSOLE_URL/api/alerts/open" > "$w/api.json" 2>/dev/null \
        && jq -e '.alerts | type == "array"' "$w/api.json" >/dev/null 2>&1; then
       jq -c --arg why "$AOR_WHY" '{alerts: .alerts, source: "api", pages: 0, complete: false, why: $why}' \
         "$w/api.json" > "$out" 2>/dev/null && rc=0

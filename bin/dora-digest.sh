@@ -66,6 +66,9 @@
 #                       ledger (GET /api/ledger?kind=merge), GET /api/ci-batches
 #                       and GitHub's closed pulls list for the repos with
 #                       landing activity, and the conductor's attempts.txt.
+#   ticket to merge     bin/dora_ticket_merge.py (BH-11921): ticket created to
+#                       merge, p50 and p90 with n, per project, from the same
+#                       GET /api/metrics/dora (ticket_to_merge=1).
 #
 # OUTPUT:
 #   1. state/dora/<date>.json          (state/dora/<date>-<window>.json when the
@@ -78,7 +81,12 @@
 #      established way a digest reaches the topic without going through alert
 #      quarantine. --no-send writes the files and posts nothing.
 #
-# Cron: hub, daily 07:00Z (the line is in the PR body's fold-ins).
+# --print WRITES NOTHING (BH-11921) when neither --send nor --out-dir is given.
+# The text goes to stdout, the run log to stderr, and no beat, alert or day flag
+# is written. Every lib and child then works in a private root under $WORK
+# (dora_readonly_root), so its caches and ledgers go away with it.
+#
+# Cron: hub, daily 07:00Z (cron/lanes/791-dora-digest.cron, BH-11921).
 # Knobs (env, then the settings row conf.dora-digest.<key lowercased>[.<box>],
 # then flags/dora-digest.conf as KEY=VALUE lines — env wins):
 #   DORA_WINDOW=24h          the trailing window; <n>h or <n>d
@@ -134,7 +142,8 @@
 #   QUOTA_DIR=$H/state/quota
 # Kill switch: settings row switch.dora-digest-off.<box> or switch.dora-digest-off
 # (1 = off), read by lane_switch (bin/lib/lane-switch.sh); flags/dora-digest-off
-# decides only when neither row exists.
+# decides only when neither row exists. The lane switch is lane-off-dora-digest
+# (bin/harness-ctl.sh off dora-digest).
 # Contract + how to re-derive every figure by hand: docs/DORA.md.
 set -uo pipefail
 # BH-1138: no __pycache__ next to bin/*.py. The interpreter writes bytecode
@@ -148,9 +157,10 @@ H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
 BIN="$(cd "$(dirname "$0")" && pwd)"
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
-LOG="$H/logs/dora-digest.log"
+LOG="$H/logs/dora-digest.log"; RUNLOG="$LOG"
 ALERTS="$H/logs/ALERTS.log"
-say() { echo "$(STAMP) $*" >> "$LOG"; }
+RO=0   # 1 = read-only: --print with neither --send nor --out-dir
+say() { if [ "$RO" = 1 ]; then echo "$(STAMP) $*" >&2; else echo "$(STAMP) $*" >> "$LOG"; fi; }
 
 WINDOW=""; SEND=""; PRINT=0; OUTDIR=""
 while [ $# -gt 0 ]; do
@@ -167,8 +177,51 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-mkdir -p "$H/logs" "$H/state" "$H/flags" 2>/dev/null
+[ "$PRINT" = 1 ] && [ "$SEND" != 1 ] && [ -z "$OUTDIR" ] && RO=1
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/dora-digest-XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+# >>> read-only root (BH-11921)
+# WR is the root the libs and children write under. It is $H, or in read-only
+# mode $WORK/root: a link to every top entry of $H, with empty state, logs,
+# flags and locks dirs of its own. The state a lib reads back is copied in. $H
+# stays the real root for the digest's own reads.
+WR="$H"
+dora_readonly_root() {
+  local e n
+  WR="$WORK/root"
+  mkdir -p "$WR/state/registry" && (cd "$WR" && mkdir logs flags locks) || return 1
+  for e in "$H"/*; do
+    n="${e##*/}"
+    case "$n" in state|logs|flags|locks) ;; *) ln -s "$e" "$WR/$n" 2>/dev/null ;; esac
+  done
+  [ -f "$H/state/settings-cache.json" ] && cp -p "$H/state/settings-cache.json" "$WR/state/settings-cache.json" 2>/dev/null
+  [ -f "$H/state/box-name" ] && cp -p "$H/state/box-name" "$WR/state/box-name" 2>/dev/null
+  [ -f "$H/state/box-id" ] && cp -p "$H/state/box-id" "$WR/state/box-id" 2>/dev/null
+  [ -d "$H/state/registry" ] && cp -Rp "$H/state/registry/." "$WR/state/registry/" 2>/dev/null
+  # Every switch file; an alerted-* day stamp is not a switch.
+  find "$H/flags" -maxdepth 1 -type f ! -name 'alerted-*' -exec cp -p {} "$WR/flags/" \; 2>/dev/null
+  # The env dir rule does not follow a linked env/, so the real answer is named.
+  export HARNESS="$WR" HARNESS_ENV_DIR="$HENV"
+  export LANDING_ATTEMPTS="${LANDING_ATTEMPTS:-$H/state/merge-conductor/attempts.txt}"
+}
+if [ "$RO" = 1 ]; then
+  SEND=0; OUTDIR="$WORK/out"; ALERTS=/dev/null; RUNLOG=/dev/null
+  dora_readonly_root || { echo "dora-digest.sh: cannot build the read-only root in $WORK" >&2; exit 1; }
+else
+  mkdir -p "$H/logs" "$H/state" "$H/flags" 2>/dev/null
+fi
+# <<< read-only root
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+
+# >>> lane gate (BH-11921): one off-switch and one source of numbers. A
+# read-only run asks for the pause only: the gate itself records a lane run.
+# shellcheck disable=SC1091
+. "${HARNESS:-/root/harness}/bin/lib/lane-gate.sh" 2>/dev/null || true
+if [ "$RO" = 1 ] && command -v lane_paused >/dev/null 2>&1 && lane_paused dora-digest; then say "paused: ${LANE_PAUSED_WHY:-}"; exit 0; fi
+[ "${RO:-0}" = 1 ] || ! command -v lane_gate_or_exit >/dev/null 2>&1 || lane_gate_or_exit dora-digest
+command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply dora-digest
+# <<< lane gate
 
 # flags/dora-digest.conf — the per-box override file. Parsed, never sourced: this
 # file is config, and a config file that can run code is a second entry point
@@ -204,7 +257,7 @@ if command -v conf_rows >/dev/null 2>&1; then
   DK=""
   while IFS=$'\t' read -r K V; do
     dora_conf_line "$(printf '%s' "$K" | tr '[:lower:]' '[:upper:]')=$V" && DK="$DK $K"
-  done < <(conf_rows dora-digest "$H")
+  done < <(conf_rows dora-digest "$WR")
   # shellcheck disable=SC2086  # the key list, one word per key
   [ -n "$DK" ] && conf_row_note_file dora-digest "$CONF" $DK
 fi
@@ -268,9 +321,6 @@ SINCE_ISO=$(date -u -d "$HOURS hours ago" '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null) \
 DAYS=$(( (HOURS + 23) / 24 ))
 
 mkdir -p "$OUTDIR" 2>/dev/null || { echo "dora-digest.sh: cannot create $OUTDIR" >&2; exit 2; }
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/dora-digest-XXXXXX") || exit 1
-trap 'rm -rf "$WORK"' EXIT
-
 # ---- the ledger read (best source for merges + lead time) --------------------
 # Fail-open in the shape the rest of the fleet uses: no client, no secret, a
 # worker outage or a body that is not json all land on "absent", and the python
@@ -280,7 +330,7 @@ if [ "$LEDGER" = 1 ] && [ -r "$H/bin/jobs-client.sh" ]; then
   # shellcheck source=/dev/null
   . "$H/bin/jobs-client.sh" 2>/dev/null
   if command -v _jobs_req >/dev/null 2>&1; then
-    if _jobs_req GET "/api/metrics/dora?days=$DAYS" > "$WORK/dora.json" 2>/dev/null \
+    if _jobs_req GET "/api/metrics/dora?days=$DAYS&ticket_to_merge=1" > "$WORK/dora.json" 2>/dev/null \
        && [ -s "$WORK/dora.json" ] \
        && jq -e '.projects' "$WORK/dora.json" >/dev/null 2>&1; then
       DORA_JSON="$WORK/dora.json"
@@ -353,6 +403,7 @@ fi
 # ---- project -> repo, from the one registry that records it ------------------
 : > "$WORK/repos.tsv"
 if [ -x "$BIN/fleet-conf.sh" ]; then
+  # project-loop-ok: the loop only writes one project-to-repo line per project (a fleet.conf read); the digest is one report over the whole fleet, so there is no project work to dispatch
   while read -r P; do
     [ -n "$P" ] || continue
     R=$("$BIN/fleet-conf.sh" "$P" repo 2>/dev/null) || R=""
@@ -368,6 +419,12 @@ fi
 GH_BUDGET="${DORA_GH_BUDGET:-1}"
 GHB_FILE=""; GHB_STATUS=off
 if [ "$GH_BUDGET" = 1 ]; then
+  # Read-only: the report reads this ledger and the gh lib appends to it, so the
+  # window's hour files are copied.
+  if [ "$RO" = 1 ] && [ -d "$H/state/gh-rest-ledger" ]; then
+    mkdir -p "$WR/state/gh-rest-ledger"
+    find "$H/state/gh-rest-ledger" -maxdepth 1 -name '*.tsv' -mmin "-$(( (HOURS + 1) * 60 ))" -exec cp -p {} "$WR/state/gh-rest-ledger/" \; 2>/dev/null
+  fi
   M=""
   [ -n "$DORA_JSON" ] && M=$(jq -r '.totals.merged // empty' "$DORA_JSON" 2>/dev/null)
   case "$M" in *[!0-9]*) M="" ;; esac
@@ -399,7 +456,7 @@ fi
 . "$BIN/lib/pr-health.sh" 2>/dev/null || true
 CF_ENV="${DORA_CONFLICTS_REBUILD_ALERT_PER_100:-}"
 if command -v ph_knob >/dev/null 2>&1; then
-  ph_knob conflicts.rebuild_alert_per_100 DORA_CONFLICTS_REBUILD_ALERT_PER_100 40 > "$WORK/cf-threshold" 2>>"$LOG"
+  ph_knob conflicts.rebuild_alert_per_100 DORA_CONFLICTS_REBUILD_ALERT_PER_100 40 > "$WORK/cf-threshold" 2>>"$RUNLOG"
   CF_TH=$(cat "$WORK/cf-threshold" 2>/dev/null)
   [ "${PH_KNOB_SRC:-}" = row ] && CF_SRC=row || CF_SRC=""
 else
@@ -418,7 +475,7 @@ fi
 RV_MIN_N_ENV="${DORA_REVIEW_TIER_REVERT_MIN_N:-}"
 RV_MIN_N=""; RV_MIN_N_SRC=""
 if command -v ph_knob >/dev/null 2>&1; then
-  ph_knob review.tier_revert_min_n DORA_REVIEW_TIER_REVERT_MIN_N 5 > "$WORK/rv-min-n" 2>>"$LOG"
+  ph_knob review.tier_revert_min_n DORA_REVIEW_TIER_REVERT_MIN_N 5 > "$WORK/rv-min-n" 2>>"$RUNLOG"
   RV_MIN_N=$(cat "$WORK/rv-min-n" 2>/dev/null)
   [ "${PH_KNOB_SRC:-}" = row ] && RV_MIN_N_SRC=row
 fi
@@ -452,7 +509,7 @@ fi
 LANDING_LABEL=fix-main-red
 # shellcheck source=lib/main-red-label.sh
 if . "$BIN/lib/main-red-label.sh" 2>/dev/null && command -v main_red_label_resolve >/dev/null 2>&1; then
-  LANDING_LABEL=$(main_red_label_resolve "$H" 2>/dev/null); [ -n "$LANDING_LABEL" ] || LANDING_LABEL=fix-main-red
+  LANDING_LABEL=$(main_red_label_resolve "$WR" 2>/dev/null); [ -n "$LANDING_LABEL" ] || LANDING_LABEL=fix-main-red
 fi
 # <<< landing sources
 
@@ -496,7 +553,7 @@ fi
 # alike. Once per day, the same flag discipline bin/outcome-metrics.sh uses.
 # The digest itself says so by touching the sentinel, rather than this line
 # re-reading the payload through jq: a box without jq must still page.
-if [ -f "$WORK/unmeasurable" ]; then
+if [ "$RO" = 0 ] && [ -f "$WORK/unmeasurable" ]; then
   FLAG="$H/flags/alerted-dora-digest-$(date -u +%Y%m%d)"
   if [ ! -f "$FLAG" ]; then
     touch "$FLAG" 2>/dev/null
@@ -513,7 +570,7 @@ fi
 # every path), set before the line, as the alert above orders it. The read is
 # --cached (the local file): no worker request on a day the flag is already
 # set, so a worker outage adds no ALERTS line of its own here.
-if [ -s "$WORK/conflicts-alert" ]; then
+if [ "$RO" = 0 ] && [ -s "$WORK/conflicts-alert" ]; then
   # shellcheck source=lib/flags.sh
   . "$BIN/lib/flags.sh" 2>/dev/null || true
   CFLAG="alerted-dora-conflicts-$(date -u +%Y%m%d)"
@@ -529,7 +586,7 @@ fi
 # than the margin over the full tier's (one line names every cohort over). The
 # BH-6965 shape: the day flag alerted-dora-review-tiers-<YYYYMMDD> is set first,
 # then bin/alert-line.sh writes the line.
-if [ -s "$WORK/review-alert" ]; then
+if [ "$RO" = 0 ] && [ -s "$WORK/review-alert" ]; then
   # shellcheck source=lib/flags.sh
   . "$BIN/lib/flags.sh" 2>/dev/null || true
   RFLAG="alerted-dora-review-tiers-$(date -u +%Y%m%d)"
@@ -541,7 +598,11 @@ fi
 # <<< review tiers alert line
 
 TEXT=$(head -c "$TEXT_MAX" "$OUT_TXT" 2>/dev/null)
-[ "$PRINT" = 1 ] && printf '%s\n' "$TEXT"
+if [ "$RO" = 1 ]; then
+  # The json is gone when this run ends, so the line that names it is not true.
+  printf '%s\n' "$TEXT" | grep -v "^every number's source"
+  echo "print mode: no file was written"
+elif [ "$PRINT" = 1 ]; then printf '%s\n' "$TEXT"; fi
 
 if [ "$SEND" = 1 ] && [ -n "$TEXT" ] && [ -x "$H/bin/beat.sh" ]; then
   "$H/bin/beat.sh" "$(jq -nc --arg akey "dora-digest:$WINDOW:$DATE_TAG" --arg l "$TEXT" \

@@ -62,7 +62,7 @@ for s in jobs-client.sh triage-map.sh fleet-conf.sh box-for.sh project-of.sh ale
 done
 mkdir -p "$H/bin/lib/jobs"
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
-ln -sf "$DIR/bin/lib/alert-state.sh" "$H/bin/lib/alert-state.sh"
+ln -sf "$DIR/bin/lib/alert-state.sh" "$DIR/bin/lib/curl-auth.sh" "$H/bin/lib/"
 ln -sf "$DIR/bin/lib/env-path.sh" "$H/bin/lib/env-path.sh"
 export FLEET_CONF="$DIR/fleet.conf"
 triage_tick_setup "$H" || exit 1   # BH-5942: the triage lane is a dispatch + per-project runs

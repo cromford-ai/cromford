@@ -41,6 +41,7 @@ Q0=$(snap "$REALQ"); A0=$(snap "$REALA")
 
 cp "$DIR/bin/beat.sh" "$DIR/bin/remediate-agent.sh" "$T/bin/"
 cp "$DIR/bin/lib/lane-switch.sh" "$DIR/bin/lib/lane-gate.sh" "$T/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1   # BH-11971
 cp "$DIR/bin/remediator-settings.json" "$T/bin/"
 cp "$DIR/prompts/remediator.md" "$T/prompts/"
 

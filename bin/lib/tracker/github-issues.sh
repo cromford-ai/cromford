@@ -321,6 +321,18 @@ trk_gh_search_issues() {
   gh_rest GET search/issues -f "q=$1" -F per_page=100
 }
 
+# trk_gh_search_page <q> <page> — one raw page (per_page=100) of GET
+# search/issues for the query <q>, sent as one path with the query in it
+# (bin/staff/mr-red-collect.d/20-pr-red.sh's approved-PR search, BH-9541), so
+# its ETag cache key stays the one the collector used before. <q> is already
+# URL-safe (letters, digits and _.:/+-); the page is 1..99. rc as gh_rest; 1 and
+# no call on a bad <q> or page, or no gh_rest.
+trk_gh_search_page() {
+  command -v gh_rest >/dev/null 2>&1 && [[ "${1:-}" =~ ^[A-Za-z0-9_.:/+-]+$ ]] \
+    && [[ "${2:-}" =~ ^[1-9][0-9]?$ ]] || return 1
+  GH_REASON="${GH_REASON:-}" gh_rest GET "search/issues?q=$1&per_page=100&page=$2"
+}
+
 # trk_gh_sub_issues <n> — one raw page (per_page=100) of issue <n>'s sub-issues
 # and gh_rest's own rc: 44 when the repo has no sub-issues for it
 # (bin/lib/epic-blocker.sh, BH-9513). rc 1 on a bad slug or number.

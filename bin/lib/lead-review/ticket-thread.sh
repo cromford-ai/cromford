@@ -22,6 +22,7 @@ command -v trk_gh_issue_raw >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/../tracke
 # read stay in the caller's shell for its note.
 lr_thread_read() {
   declare -F trk_gh_issue_raw >/dev/null 2>&1 && declare -F trk_gh_comments_first >/dev/null 2>&1 || return 1
+  ! declare -F lr_gh_token >/dev/null 2>&1 || lr_gh_token
   TRK_SLUG="$1" trk_gh_issue_raw "$2" > "$3" 2>/dev/null \
     && jq -e 'type == "object"' "$3" >/dev/null 2>&1 || return 1
   TRK_SLUG="$1" trk_gh_comments_first "$2" > "$4" 2>/dev/null \

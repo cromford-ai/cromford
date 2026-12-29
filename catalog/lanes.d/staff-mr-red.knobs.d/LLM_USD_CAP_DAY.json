@@ -1,0 +1,12 @@
+{
+  "env": "LLM_USD_CAP_DAY",
+  "type": "float",
+  "default": 0,
+  "min": 0,
+  "max": 10000,
+  "unit": "usd",
+  "zero_means": "unlimited",
+  "read_in": "bin/lib/llm-gate.sh",
+  "note": "BH-9541: dollars the staff-mr-red lane (the mr-red-fix agent) may spend in the current UTC day, summed from D1 cost_rows through GET /api/metrics/llm-spend. 0 is no cap here; the fleet row lane.staff-mr-red.llm_usd_cap_day sets it with no deploy.",
+  "settable": true
+}

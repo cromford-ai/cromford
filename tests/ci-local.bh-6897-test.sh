@@ -6,6 +6,11 @@
 #       every catalog/ci-local-skip.d row names a real step and lists `skip`
 #       with its reason; actions/checkout is `skip uses:`; the durations step
 #       runs
+#   O1  (BH-11993) every catalog/ci-local-last.d row names a real step that
+#       runs, and the real lint job runs those steps after all others
+#   O2  (BH-11993) a listed step runs after the others, so a spent budget cuts
+#       it and not the quick step behind it in the file
+#   O3  (BH-11993) --first runs its step before all others, a listed slow one too
 #   L2  an expression the plan cannot evaluate is `unsupported`, rc 2
 #   L3  `if: github.event_name == 'push'` is `skip`
 #   L4  no PyYAML: rc 2, never clean
@@ -92,6 +97,16 @@ while IFS=$'\t' read -r job step why; do
     || bad "L1: skip row '$step' does not list as skip with its reason (a renamed step leaves a stale row)"
 done < <(cat "$DIR"/catalog/ci-local-skip.d/*.tsv)
 [ "$nskip" -ge 4 ] && ok || bad "L1: $nskip skip rows, want at least 4"
+
+# ── O1 (BH-11993): the steps that run last are real steps that run ──────────
+nlast=0
+while IFS=$'\t' read -r job step why; do
+  case "$job" in ''|\#*) continue ;; esac
+  nlast=$((nlast + 1))
+  [ -n "$why" ] && grep -qF "$(printf '\t%s\t%s\trun\t' "$job" "$step")" "$T/l1.tsv" && ok \
+    || bad "O1: last row '$step' has no reason or is no running step (a renamed step leaves a stale row)"
+done < <(cat "$DIR"/catalog/ci-local-last.d/*.tsv 2>/dev/null)
+[ "$nlast" -ge 4 ] && ok || bad "O1: $nlast last rows, want at least 4"
 
 # ── a fixture repo: base has state.txt=green, head has state.txt=red ─────────
 F="$T/fx"; mkdir -p "$F"
@@ -209,6 +224,41 @@ else
   [ "$(state "$T/m5o" "cannot judge on both")" = PREEXISTING ] && [ "$RC" = 0 ] && ok \
     || bad "M5: the mutant did not read PREEXISTING rc 0 ('$(state "$T/m5o" "cannot judge on both")' rc $RC), so T cannot catch it"
 fi
+
+# O2 (BH-11993): "slow" is before "passes 2" and "red late" in the file. Listed
+# in ci-local-last.d it runs after both, so the budget it spends is not theirs.
+O2="$T/o2h"; mkdir -p "$O2/bin/lib" "$O2/catalog/ci-local-skip.d" "$O2/catalog/ci-local-last.d"
+cp "$CL" "$PLAN" "$O2/bin/"; cp "$LIB" "$O2/bin/lib/"
+cat > "$T/o2.yml" <<'YML'
+name: Fixture CI
+on: pull_request
+jobs:
+  j:
+    name: Fixture job
+    runs-on: ubuntu-latest
+    steps:
+      - name: slow
+        run: exec -a bh11993-slow-step tail -f /dev/null
+      - name: passes 2
+        run: "true"
+      - name: red late
+        run: grep -q green state.txt
+YML
+o2() { # o2 <case> [args]: run the fixture, print "<step>=<state>" in run order
+  "$O2/bin/ci-local.sh" --tree "$F" --base "$FBASE" --workflow "$T/o2.yml" --jobs "Fixture job" --skip-rules-pack \
+    --budget 4 --out "$T/$1" "${@:2}" > "$T/$1.stdout" 2>&1; RC=$?
+  awk -F'\t' '{printf "%s%s=%s", (NR > 1 ? "," : ""), $3, $4}' "$T/$1/steps.tsv"
+}
+got=$(o2 o2a)
+[ "$got" = "slow=COULD-NOT-RUN,passes 2=COULD-NOT-RUN,red late=COULD-NOT-RUN" ] && ok || bad "O2: with no last row the run is '$got'"
+printf '# comment\nFixture job\tslow\tit is slow\nOther job\tpasses 2\tnot this job\n' > "$O2/catalog/ci-local-last.d/x.tsv"
+got=$(o2 o2b); o2 o2b > /dev/null
+[ "$got" = "passes 2=PASS,red late=RED,slow=COULD-NOT-RUN" ] && [ "$RC" = 1 ] && ok || bad "O2: with 'slow' listed the run is '$got' rc $RC"
+[ "$(awk -F'\t' '$3 == "slow" {print $1}' "$T/o2b/steps.tsv")" = 1 ] && ok || bad "O2: the step number changed with the run order"
+
+printf 'Fixture job\tpasses 2\tlisted, and still first with --first\n' > "$O2/catalog/ci-local-last.d/x.tsv"
+got=$(o2 o3 --first "red late" --first "passes 2")
+[ "$got" = "passes 2=PASS,red late=RED,slow=COULD-NOT-RUN" ] && ok || bad "O3: with --first the run is '$got'"
 
 # P: a step that runs bin/rules-pack.sh itself and ended PASS (CI's "fast
 # always-lints") makes the trailing pack run SKIP (review finding 4: the pack

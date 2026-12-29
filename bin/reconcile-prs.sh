@@ -7,6 +7,8 @@ set -uo pipefail
 HARNESS="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # >>> lane gate (BH-1165) — one off-switch and one source of numbers for this
 # lane. lane_gate_or_exit exits 0 when flags/all-off, flags/lane-off-reconcile-prs
@@ -136,7 +138,7 @@ rcr_auth() {
   else command -v gh_auth_for_url >/dev/null 2>&1 && gh_auth_for_url "https://github.com/$1/pull/0" || true; fi
 }
 
-RESP=$(curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/builds/unmerged") || exit 0
+RESP=$(curl_auth "$HARNESS_SECRET" -s --max-time 20 "$CONSOLE_URL/api/builds/unmerged") || exit 0
 MERGED="[]"
 CLOSED="[]"
 # BH-1583: ONE closed-PR list read per repo named in the console list, before
@@ -300,8 +302,8 @@ COUNT=$(jq 'length' <<<"$MERGED")
 CCOUNT=$(jq 'length' <<<"$CLOSED")
 post_reconcile() { # post_reconcile <json-body> -> prints the http status, or ""
   local out
-  out=$(curl -s --max-time 20 -w $'\n%{http_code}' -X POST \
-    -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+  out=$(curl_auth "$HARNESS_SECRET" -s --max-time 20 -w $'\n%{http_code}' -X POST \
+    -H 'Content-Type: application/json' \
     -d "$1" "$CONSOLE_URL/api/builds/reconcile" 2>/dev/null)
   local code="${out##*$'\n'}"
   case "$code" in [0-9][0-9][0-9]) printf '%s' "$code" ;; *) printf '' ;; esac

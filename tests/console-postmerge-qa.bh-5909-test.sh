@@ -154,6 +154,8 @@ EOF
 cat > "$T/sbin/curl" <<STUB
 #!/bin/bash
 printf 'curl %s\n' "\$*" >> "$T/calls.log"
+# BH-11971: the header channel (-H @file) is recorded apart from argv.
+p=""; for a in "\$@"; do [ "\$p" = -H ] && case "\$a" in @*) printf 'curlhdr %s\n' "\$(cat "\${a#@}")" >> "$T/calls.log" ;; esac; p=\$a; done
 case "\$*" in
   *"/api/qa/session"*) [ -f "$T/notoken" ] && { echo '{"error":"x"}'; exit 0; }
     printf '{"ok":true,"token":"%s","expires_at":1791700000}\n' "$QATOK" ;;
@@ -301,7 +303,8 @@ grep -qF "$TOK" "$T/out" && bad "M9 the Cloudflare token reached the log on a fa
 reset; touch "$T/notoken"; mkdist "$SA"; runq "$SA" "$QD/dist-$SA"
 case "$(cat "$QD/$SA/verdict" 2>/dev/null)" in "NOT_COVERED no QA session minted"*) ok ;; *) bad "M7 no token: verdict '$(cat "$QD/$SA/verdict" 2>/dev/null)'" ;; esac
 [ "$(cnt '^node ')" = 0 ] && ok || bad "M7 no token: no drive"
-grep -q "^curl .*Authorization: Bearer $HSEC" "$T/calls.log" && ok || bad "M7 the mint carries HARNESS_SECRET from global.env"
+grep -qx "curlhdr Authorization: Bearer $HSEC" "$T/calls.log" && ok || bad "M7 the mint carries HARNESS_SECRET from global.env"
+[ "$(cnt "^curl .*$HSEC")" = 0 ] && ok || bad "M7 HARNESS_SECRET is on curl's command line"
 nosnap && ok || bad "M7 no token: no snapshot left"
 reset; mkdist "$SA"; runq "$SA" "$QD/dist-$SA" CONSOLE_POSTMERGE_QA=0
 [ ! -e "$QD/dist-$SA" ] && [ ! -e "$QD/$SA/verdict" ] && [ "$(cnt '^npx ')" = 0 ] && ok || bad "M7 knob 0: dist removed, no verdict, no deploy"

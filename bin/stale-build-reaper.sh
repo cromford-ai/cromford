@@ -66,6 +66,8 @@ set -uo pipefail
 HARNESS="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # >>> lane gate (BH-1165). Off switch: bin/harness-ctl.sh off stale-build-reaper.
 # lane_env_apply puts this lane's settings rows (catalog/lanes.d/stale-build-reaper.json)
@@ -140,7 +142,7 @@ refuse() {
 }
 
 # ---------- 1. the feed ----------
-FEED=$(curl -sS --max-time "$HTTP_T" -H "Authorization: Bearer $HARNESS_SECRET" \
+FEED=$(curl_auth "$HARNESS_SECRET" -sS --max-time "$HTTP_T" \
   "$CONSOLE_URL/api/builds/stale?hours=$HOURS" 2>&1)
 jq -e '.builds | type == "array"' >/dev/null 2>&1 <<<"$FEED" \
   || refuse "stale-build feed unreadable (body: $(head -c 200 <<<"$FEED" | tr '\n' ' '))"
@@ -325,7 +327,7 @@ while IFS=$'\t' read -r BKEY PROJ TKEY STAGE UPD AGE_M; do
   esac
   # c. mark dead
   BODY=$(jq -nc --arg b "$BKEY" '{closed: [$b]}')
-  RESP=$(curl -sS --max-time "$HTTP_T" -X POST -H "Authorization: Bearer $HARNESS_SECRET" \
+  RESP=$(curl_auth "$HARNESS_SECRET" -sS --max-time "$HTTP_T" -X POST \
     -H 'Content-Type: application/json' -d "$BODY" "$CONSOLE_URL/api/builds/close" 2>&1)
   if jq -e '.ok == true' >/dev/null 2>&1 <<<"$RESP"; then
     # d. one alert, only after the console said ok

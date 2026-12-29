@@ -44,6 +44,8 @@ BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$BIN/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-$HARNESS}/env"; }
 HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 # shellcheck source=bin/lib/alert-state.sh
 . "$BIN/lib/alert-state.sh" || { echo "alerts-hygiene-sweep: cannot load bin/lib/alert-state.sh" >&2; exit 2; }
 command -v jq >/dev/null 2>&1 || { echo "alerts-hygiene-sweep: jq is required" >&2; exit 2; }
@@ -68,7 +70,7 @@ fetch_open() {
   if [ -z "${CONSOLE_URL:-}" ] || [ -z "${HARNESS_SECRET:-}" ]; then
     echo "alerts-hygiene-sweep: CONSOLE_URL / HARNESS_SECRET unset" >&2; return 1
   fi
-  curl -s --max-time 30 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open"
+  curl_auth "$HARNESS_SECRET" -s --max-time 30 "$CONSOLE_URL/api/alerts/open"
 }
 
 RESP=$(fetch_open) || exit 1
@@ -209,7 +211,7 @@ for C in $(cut -f2 "$WORK/class.tsv" | sort -u); do
   for F in "$WORK"/chunk-"$C"-*; do
     [ -s "$F" ] || continue
     BODY=$(jq -nc --argjson ids "$(jq -Rn '[inputs | tonumber]' < "$F")" --arg r "v1-$C" '{ids: $ids, reason: $r}')
-    N=$(curl -s --max-time 30 -X POST -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+    N=$(curl_auth "$HARNESS_SECRET" -s --max-time 30 -X POST -H 'Content-Type: application/json' \
           -d "$BODY" "$CONSOLE_URL/api/alerts/resolve" | jq -r '.resolved // 0' 2>/dev/null)
     case "$N" in ''|*[!0-9]*) N=0 ;; esac
     RES=$((RES + N))

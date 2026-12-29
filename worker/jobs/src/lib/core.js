@@ -1581,6 +1581,9 @@ export const LAUNCH_BASIS = "issue created → first build job registered (jobs.
 export function computeDora({
   days, since, now, project: wantProject,
   merges = [], artifacts = [], outcomes = [], prStates = [], repoMap = [], deploys = [],
+  // BH-11921: null = not asked for, { error } = the read failed, else what
+  // ticketToMerge (lib/ticket-to-merge.js) returned.
+  ticketToMerge = null,
   // `launches` is NULL, not empty, when the read behind it failed: an empty
   // window is a measured zero, a failed read is no measurement at all, and the
   // payload must not render them the same way.
@@ -1866,6 +1869,8 @@ export function computeDora({
   // project with a launch lead time, and leaving it out would drop its rows
   // from the table while totals.launch_lead_time still counted them.
   for (const p of launchByProject.keys()) names.add(p);
+  const ttm = ticketToMerge && !ticketToMerge.error ? ticketToMerge : null;
+  for (const p of ttm ? ttm.by_project.keys() : []) names.add(p);
 
   const projects = [...names].map((name) => {
     const rows = landed.filter((r) => r.project === name);
@@ -1956,6 +1961,7 @@ export function computeDora({
           dropped_n: (launchByProject.get(name) || { dropped: 0 }).dropped,
         },
       }),
+      ...(ttm ? { ticket_to_merge: ttm.by_project.get(name) || ttm.none } : {}),
       merge_lane: {
         ...lane,
         basis: "APPROVE verdict → PR merged",
@@ -2008,6 +2014,7 @@ export function computeDora({
           dropped_n: allLaunchDropped,
         },
       }),
+      ...(ttm ? { ticket_to_merge: ttm.total } : {}),
     },
     // NAMED, not implied. A reader must be able to tell a metric this fleet
     // measures from one it currently cannot, without reading the source.
@@ -2056,6 +2063,14 @@ export function computeDora({
             would_need: "a build claim from a GitHub-Issues project passing issue_created_at as job_open's 7th argument (bin/jobs-client.sh)",
           }]
           : []),
+      ...(ticketToMerge && ticketToMerge.error
+        ? [{
+          metric: "ticket to merge — READ FAILED",
+          missing: "the merge → job → jobs.issue_created_at read on this request",
+          why: ticketToMerge.error,
+          would_need: "a healthy D1 read; the other reads succeeded and are reported above",
+        }]
+        : []),
       ...(launchesCapped
         ? [{
           metric: "launch lead time — PARTIAL",

@@ -8,7 +8,10 @@
   "compatibility_date": "2026-07-01",
   // @sentry/cloudflare imports node:async_hooks and other node: modules
   // (BH-5618). Without this flag wrangler warns and the bundle is wrong.
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public (BH-11971): the beat relay fetches CONSOLE_URL,
+  // another worker on this account's workers.dev zone. Without the flag
+  // Cloudflare answers such a fetch with error 1042.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // BH-4987: src/lib/schema-sql.workerd.js imports the composed schema.sql as
   // text, and CREATED_TABLES (src/lib/core.js) derives from it.
   "rules": [{ "type": "Text", "globs": ["**/*.sql"], "fallthrough": true }],
@@ -38,7 +41,9 @@
   ],
   // BH-5781: seconds an isolate reuses its settings snapshot (0..60, 0 = off).
   // The `settings_cache_ttl_s` settings row overrides it. See src/lib/settings-cache.js.
-  "vars": { "SETTINGS_CACHE_TTL_S": "30" }
+  // BH-11971: CONSOLE_URL is where src/routes/machine-token.js forwards a
+  // builder's beat. Unset = the relay answers 503.
+  "vars": { "SETTINGS_CACHE_TTL_S": "30", "CONSOLE_URL": "https://harness-console.operator.workers.dev" }
   // secrets (wrangler secret put, never in this file):
   //   HARNESS_SECRET — the same bearer every box already holds.
   //   GITHUB_WEBHOOK_SECRET — the HMAC key for POST /webhooks/github, shared

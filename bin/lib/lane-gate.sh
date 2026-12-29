@@ -54,7 +54,9 @@
 # then clamped to the registry's [min,max] — but ONLY when the value came from a
 # settings row. An env value is used as it stands and logged, because trimming
 # what env/global.env already says would change fleet behaviour with nobody
-# deciding. One GET /api/settings per tick fills
+# deciding. A settings row on a knob of type `int` that is not a whole integer
+# counts as absent, with one log line (BH-11961): a lane puts the value into
+# $(( )), and bash runs `a[$(cmd)]` there. One GET /api/settings per tick fills
 # state/settings-cache.json (60s TTL), so a lane reading 26 knobs costs one
 # request, and an unreachable worker degrades to env-then-default.
 #
@@ -84,6 +86,11 @@
 # escape hatch if this file is ever the thing that is wrong), LANE_GATE_SC_ENV=0
 # (BH-7717: never read or write state/lane-gate/settings-cache.env; every load
 # runs jq).
+
+# The tv_* checks (BH-11961), for this file and for every lane that sources it.
+# A box without the file keeps the inline check in _lg_is_int.
+# shellcheck disable=SC1091
+{ [ -r "${BASH_SOURCE[0]%/*}/typed-value.sh" ] && . "${BASH_SOURCE[0]%/*}/typed-value.sh"; } || :
 
 LANE_GATE_CACHE_S="${LANE_GATE_CACHE_S:-60}"
 LANE_GATE_LOG_EVERY_S="${LANE_GATE_LOG_EVERY_S:-3600}"
@@ -1073,7 +1080,7 @@ lane_gate_or_exit() {
 # macOS /bin/bash 3.2: no associative arrays. Each memo entry is a plain shell
 # variable whose NAME encodes its key, read back with ${!name}:
 #   _LG_KM_T_<t>, _LG_KM_E_<t>   triple <t>'s "<reg>|<kind>|<id>" and its env list
-#   _LG_KM_<t>_<field>_<ENV>     one knob field (sa sk rq ad default min max zero_means)
+#   _LG_KM_<t>_<field>_<ENV>     one knob field (sa sk rq ad ty default min max zero_means)
 #   _LG_SK_<key>, _LG_SV_<key>   a settings key exists / its operator value
 # A settings key is encoded `_`→`__`, `.`→`_d`, `-`→`_m` (prefix-free, so two
 # keys never share a name). A key or ENV with any other character is not
@@ -1112,7 +1119,8 @@ _lg_km_get() {
 # _lg_km_load <reg> <lanes|libs> <id> — fill the registry memo for one entry.
 # Fields per knob: sa (settable for _lg_env_apply: false only when
 # .settable==false), sk (lane_knob_settable's reading: .settable as a string,
-# "true" when absent), rq, ad (the default _lg_env_apply exports), and
+# "true" when absent), rq, ad (the default _lg_env_apply exports), ty (the
+# registry `type`, "" when absent; lane_knob checks an `int` row with it), and
 # default/min/max/zero_means (each `// empty`, as _lg_knob_meta answered).
 # _LG_KM_E_<t> is the ordered env list. The first record for an env wins,
 # which is what `head -1` picked before.
@@ -1134,12 +1142,13 @@ _LG_KM_JQ='
       sk: (if has("settable") then (.settable|tostring) else "true" end),
       rq: (if .required==true then "true" else "false" end),
       ad: (if .default==null then "" else (.default|tostring) end),
+      ty: ((.type // null)|s),
       default: ((.default // null)|s), min: ((.min // null)|s),
       max: ((.max // null)|s), zero_means: ((.zero_means // null)|s)}]
   | (reduce .[] as $r ([]; if any(.[]; .e == $r.e) then . else . + [$r] end)) as $u
   | (["_LG_KM_E_" + $t + "=" + (([$u[] | .e + "\n"] | join("")) | @sh)]
      + [$u[] | select(.e | shname) | . as $r
-        | ("sa","sk","rq","ad","default","min","max","zero_means")
+        | ("sa","sk","rq","ad","ty","default","min","max","zero_means")
         | "_LG_KM_" + $t + "_" + . + "_" + $r.e + "=" + ($r[.] | @sh)])
   | join(" ")'
 _lg_km_load() {
@@ -1415,6 +1424,14 @@ _lg_isnum() {
   esac
 }
 
+# _lg_is_int <string> — rc 0 when the WHOLE string is an integer bash can use in
+# $(( )). The inline regex is tv_is's own, for a box with no typed-value.sh.
+_lg_is_int() {
+  if command -v tv_is >/dev/null 2>&1; then tv_is int "$1"; return; fi
+  local LC_ALL=C re='^-?(0|[1-9][0-9]{0,14})$'
+  [[ $1 =~ $re ]]
+}
+
 # _lg_knob_meta <reg> <id> <ENV> <field> — one field of the registry knob entry.
 # default/min/max/zero_means come from the memo (_lg_km_load); any other field
 # is still one jq.
@@ -1605,7 +1622,7 @@ lane_knob_unlimited() {
 # Always prints something and always returns 0: a knob reader that can print
 # nothing is a lane that runs with an empty number.
 lane_knob() {
-  local id="${1:-}" env="${2:-}" p="${3:-}" reg key val def mn mx src was st
+  local id="${1:-}" env="${2:-}" p="${3:-}" reg key val def mn mx src was st ty badrow=""
   [ -n "$id" ] && [ -n "$env" ] || return 0
   _lg_registry >/dev/null; reg=$_LG_REG_OUT
   _lg_settings_refresh
@@ -1622,14 +1639,24 @@ lane_knob() {
   # every knob of every lane on every tick.
   if lane_knob_settable "$id" "$env"; then st=1; else st=0; fi
   if [ "$st" = 1 ]; then
+    # A ROW OF THE WRONG TYPE IS NO ROW (BH-11961): the next rung answers. The
+    # line names the knob and never the value.
+    if _lg_km_get "$reg" "${_LG_KIND:-lanes}" "$id" "$env" ty; then ty=$_LG_MV
+    else ty=$(_lg_knob_meta "$reg" "$id" "$env" type); fi
     if [ -n "$p" ] && _lg_setting_key_set "$id" "$env" "$p"; then
       key=$_LG_KEY
-      if _lg_setting_lookup_set "$key"; then val=$_LG_SVAL; src=settings; else val=""; fi
+      if ! _lg_setting_lookup_set "$key"; then val=""
+      elif [ "$ty" = int ] && ! _lg_is_int "$_LG_SVAL"; then badrow=1
+      else val=$_LG_SVAL; src=settings; fi
     fi
     if [ -z "$val" ] && _lg_setting_key_set "$id" "$env"; then
       key=$_LG_KEY
-      if _lg_setting_lookup_set "$key"; then val=$_LG_SVAL; src=settings; else val=""; fi
+      if ! _lg_setting_lookup_set "$key"; then val=""
+      elif [ "$ty" = int ] && ! _lg_is_int "$_LG_SVAL"; then badrow=1
+      else val=$_LG_SVAL; src=settings; fi
     fi
+    [ -z "$badrow" ] || _lg_log_throttled "type-$id-$env${p:+-$p}" \
+      "[lane-gate] $id${p:+/$p} $env has a settings row that is not a valid int. IGNORED."
   else
     if { [ -n "$p" ] && _lg_setting_key_set "$id" "$env" "$p" && key=$_LG_KEY && _lg_setting_lookup_set "$key"; } \
     || { _lg_setting_key_set "$id" "$env" && key=$_LG_KEY && _lg_setting_lookup_set "$key"; }; then
@@ -1800,6 +1827,9 @@ _lg_env_apply() {
         # lane_knob does the resolving, the clamping and the logging, so one
         # reader cannot see a number the other would have refused.
         v=$(lane_knob "$id" "$e" "$p")
+        # A row that resolved to nothing (it was dropped, and there is no env and
+        # no default) must not start a lane whose script has no literal.
+        if [ -z "$v" ] && [ "$rq" = true ]; then missing="$missing $e"; continue; fi
         export "$e=$v"
         [ "$state" = fresh ] || cached="$cached $e"
         continue

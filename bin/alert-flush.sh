@@ -26,6 +26,8 @@ H="${HARNESS:-/root/harness}"
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$H")
 Q="$H/state/alert-quarantine.jsonl"
 set -a; . $HENV/global.env 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # >>> lane gate (BH-1165) — one off-switch and one source of numbers for this
 # lane. lane_gate_or_exit exits 0 when flags/all-off, flags/lane-off-alert-flush
@@ -69,8 +71,8 @@ if [ "$DB_OK" = 1 ] && [ -n "$ROWS" ]; then
       --arg l "[UNTRIAGED 45m] $RLINE" \
       '{kind:"fleet_alert",project:(if $p == "" then "fleet" else $p end),triaged:true,
         akey:("orclane:" + $id),alertid:$id,severity:$s,line:$l}' 2>/dev/null) || continue
-    CODE=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' -X POST \
-      -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+    CODE=$(curl_auth "$HARNESS_SECRET" -s --max-time 15 -o /dev/null -w '%{http_code}' -X POST \
+      -H 'Content-Type: application/json' \
       -d "$ESC" "$CONSOLE_URL/api/beat" 2>/dev/null)
     # DELIVERED, THEN RECORDED — never the other way round. A non-2xx leaves
     # the claim untouched, so the worker re-offers the row after the lease

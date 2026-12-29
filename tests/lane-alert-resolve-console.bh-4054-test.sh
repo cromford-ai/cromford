@@ -26,7 +26,7 @@ mkdir -p "$H/bin/lib" "$H/logs" "$H/state" "$H/flags" "$H/env" "$T/stub"
 export HARNESS="$H" HARNESS_ENV_DIR="$H/env" LANE_GATE_DISABLE=1
 export PATH="$T/stub:$PATH"
 for s in beat.sh lane-alert.sh alert_family.py project-of.sh fleet-conf.sh; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
-for s in alert-state.sh conf-row.sh env-path.sh; do ln -sf "$DIR/bin/lib/$s" "$H/bin/lib/$s"; done
+for s in alert-state.sh curl-auth.sh conf-row.sh env-path.sh; do ln -sf "$DIR/bin/lib/$s" "$H/bin/lib/$s"; done
 touch "$H/flags/alert-quarantine-disabled" "$H/flags/remediation-disabled"
 printf 'CONSOLE_URL=https://console.invalid\nHARNESS_SECRET=testsecret\n' > "$H/env/global.env"
 cat > "$T/stub/curl" <<STUB

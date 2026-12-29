@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── TICKET BRANCH SWEEP (BH-11921) ───────────────────────────────────────────
+# Daily at 05:50Z: deletes a ticket/<key>-rN branch of a github-issues project
+# when its ticket is closed, no open PR has it as head or base, and no PR of it
+# merged in the last ticket_branch_sweep.merged_keep_days (14) days. Lists only
+# while the settings row ticket_branch_sweep.dry_run is 1 (the seed). One line
+# per run in logs/ticket-branch-sweep.log: read=N deleted=M. It gates no other
+# lane. Kill: flags/lane-off-ticket-branch-sweep.
+50 5 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/ticket-branch-sweep.sh >/dev/null 2>&1

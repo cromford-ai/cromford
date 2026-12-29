@@ -39,7 +39,7 @@ for s in jobs-client.sh triage-map.sh fleet-conf.sh box-for.sh project-of.sh ale
 done
 mkdir -p "$H/bin/lib/jobs"
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
-for s in alert-state.sh env-path.sh brake-ledger.sh; do ln -sf "$DIR/bin/lib/$s" "$H/bin/lib/$s"; done
+for s in alert-state.sh curl-auth.sh env-path.sh brake-ledger.sh; do ln -sf "$DIR/bin/lib/$s" "$H/bin/lib/$s"; done
 # BH-5942: the per-project runner seam, linked like the libs above (a closure
 # would bring bin/lib/lane-gate.sh and its worker reads into the request log).
 for s in llm-lane-project.sh project-lanes.sh; do ln -sf "$DIR/bin/lib/$s" "$H/bin/lib/$s"; done

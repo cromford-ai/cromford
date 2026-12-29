@@ -37,7 +37,8 @@
 #             fleet total, per repo in detail. A tick that wrote an `unread`
 #             line posts nothing (unread is never 0). The previous day's
 #             final sample is posted once (<day>.final marker).
-#   SPEND     GET /api/metrics/llm-spend?lane=mr-red for the UTC day. Over
+#   SPEND     GET /api/metrics/llm-spend?lane=staff-mr-red for the UTC day (the
+#             lane that lever 3's agent call writes, BH-9541). Over
 #             spend_tripwire_usd_day: one judge-spend row per day (the dedupe
 #             store), one warn beat, the row done or failed. Never a stop.
 # One log line: judge slots= returns= loosened= lesson= hourly= cleared_read=
@@ -318,7 +319,7 @@ mrr_judge_tick() {
     fi
     # SPEND
     local sp usd
-    if sp=$(_jobs_req GET "/api/metrics/llm-spend?lane=mr-red&since=${DAY}T00:00:00Z&until=${DAY}T23:59:59Z" 9>&-) \
+    if sp=$(_jobs_req GET "/api/metrics/llm-spend?lane=staff-mr-red&since=${DAY}T00:00:00Z&until=${DAY}T23:59:59Z" 9>&-) \
        && usd=$(jq -er '.usd | numbers' <<<"$sp" 2>/dev/null); then
       SPEND=$(printf '%.2f' "$usd")
       if awk -v u="$usd" -v c="$CAP" 'BEGIN { exit !(u > c) }'; then

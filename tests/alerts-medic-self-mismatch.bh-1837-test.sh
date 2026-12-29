@@ -32,7 +32,7 @@ sed "s|/root/harness|$H|g" "$DIR/bin/alerts-medic.sh" > "$H/bin/alerts-medic.sh"
 chmod +x "$H/bin/alerts-medic.sh"
 for s in triage-map.sh fleet-conf.sh box-for.sh alert_family.py; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
 # BH-5942: the lane runs per project; its runner seam.
-( cd "$DIR" && scratch_install_closure bin/lib/llm-lane-project.sh "$H" ) >/dev/null || exit 1
+( cd "$DIR" && scratch_install_closure bin/lib/llm-lane-project.sh "$H" && scratch_install_closure bin/lib/curl-auth.sh "$H" ) >/dev/null || exit 1
 # BH-5942: rows with no project belong to the cromford run.
 MS="$H/state/alerts-medic/cromford"
 export FLEET_CONF="$DIR/fleet.conf"

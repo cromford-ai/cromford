@@ -63,7 +63,7 @@ for s in jobs-client.sh triage-map.sh fleet-conf.sh box-for.sh project-of.sh ale
   [ -e "$DIR/bin/$s" ] && ln -sf "$DIR/bin/$s" "$H/bin/$s"
 done
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
-for l in alert-state.sh env-path.sh lane-gate.sh conductor-mode.sh lane-caps.sh llm-gate.sh \
+for l in alert-state.sh curl-auth.sh env-path.sh lane-gate.sh conductor-mode.sh lane-caps.sh llm-gate.sh \
          lanes-registry.sh; do
   [ -e "$DIR/bin/lib/$l" ] && ln -sf "$DIR/bin/lib/$l" "$H/bin/lib/$l"
 done

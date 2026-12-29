@@ -40,7 +40,7 @@ mkdir -p "$H/bin/lib/jobs" "$H/bin/lib/mc" "$H/logs" "$H/locks" "$H/env" "$H/bui
 cp "$DIR/bin/reconcile-prs.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/project-of.sh" "$DIR/bin/jobs-client.sh" "$H/bin/"
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
 cp "$DIR"/bin/lib/mc/*.sh "$H/bin/lib/mc/"
-for f in merge-conductor-lib.sh gh-pr-list.sh gh-rest.sh gh-rest-var.sh gh-rest-etag.sh \
+for f in curl-auth.sh merge-conductor-lib.sh gh-pr-list.sh gh-rest.sh gh-rest-var.sh gh-rest-etag.sh \
          lane-gate.sh hub-box.sh reconcile-read.sh reconcile-owner-beat.sh; do
   [ -r "$DIR/bin/lib/$f" ] && cp "$DIR/bin/lib/$f" "$H/bin/lib/"
 done

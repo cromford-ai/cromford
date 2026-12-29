@@ -35,6 +35,8 @@ BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$BIN/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-$HARNESS}/env"; }
 HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 [ "$#" -gt 0 ] || exit 0
 [ -n "${CONSOLE_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
@@ -64,7 +66,7 @@ for A in "$@"; do
 done
 [ "${#CLOSED[@]}" -gt 0 ] || exit 0
 
-RESP=$(curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open") || exit 0
+RESP=$(curl_auth "$HARNESS_SECRET" -s --max-time 20 "$CONSOLE_URL/api/alerts/open") || exit 0
 jq -e '.alerts' >/dev/null 2>&1 <<<"$RESP" || exit 0
 
 IDS=(); ROW_IDS=()
@@ -105,7 +107,7 @@ while IFS=$'\t' read -r ID AKEY LINE; do
 done < <(jq -r '.alerts[] | [(.id|tostring), ((.akey // "") | if . == "" then "-" else . end), ((.line // "") | gsub("[\t\n\r]"; " "))] | @tsv' <<<"$RESP")
 
 [ "${#IDS[@]}" -gt 0 ] || exit 0
-curl -s --max-time 20 -X POST -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+curl_auth "$HARNESS_SECRET" -s --max-time 20 -X POST -H 'Content-Type: application/json' \
   -d "$(printf '%s\n' "${IDS[@]}" | jq -Rn --arg r pr-closed-wake '{ids:[inputs|tonumber], reason:$r}')" \
   "$CONSOLE_URL/api/alerts/resolve" >/dev/null
 echo "$(STAMP) pr-closed wake: resolved ${#IDS[@]} for $*" >> "$LOG"

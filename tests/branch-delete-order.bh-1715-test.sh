@@ -71,6 +71,7 @@ bin/lib/gh-shim/pr-write.sh|gshim_cmd_pr_merge|--delete-branch:b:delbranch|the f
 bin/batch-resolve.sh|delete_train_branch|push .*--delete|a dead TRAIN branch: trains and their members target main, no PR is ever based on one
 bin/batch-resolve.sh|reconcile_creating|push .*--delete|an orphan TRAIN branch no PR was ever opened for
 bin/lib/migration-lane.sh|ml_branch_delete|push .*--delete|a migration-lane BATCH branch (BH-8704): its draft vehicle PR targets main and the lane closes it first, no PR is ever based on one
+bin/lib/ticket-branch-sweep.sh|tbs_delete|push .*--force-with-lease|a ticket/<key>-rN branch of a closed ticket (BH-11921): bin/ticket-branch-sweep.sh keeps every branch that is the head or the base of an open PR, and skips the project when the open-PR list cannot be read in full
 bin/reference-shots.sh|prune|push .*--delete|an orphan harness-shots/<key>-<yyyymmdd> SCREENSHOT branch (BH-6485): one parentless commit of QA images, no PR is ever opened from or based on one, and prune deletes only refs under refs/heads/harness-shots/'
 # sites <file> — "<file>|<function>|<line>" for every code line with a verb.
 sites() {

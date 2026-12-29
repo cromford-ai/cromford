@@ -13,12 +13,15 @@
 # exits 0 has its JSON object lines with an .item printed, and its last
 # `deferred=<n>` line added to the total. A source that exits non-zero (or is
 # out of time) has ALL its output dropped, because a partial read never counts,
-# and its name goes on the incomplete list.
+# and its name goes on the incomplete list. A source that reads repos one by one can
+# exit 0 with an `incomplete=<repo>[,<repo>]` line: its items count, because it
+# printed none of an unread repo, and each repo goes on the list as
+# <source>:<repo>.
 #
 # OUTPUT. The item lines (the bin/staff.sh step-6 shape plus class, repo,
 # target, target_kind, head, checks, fingerprint, project), then
 # `deferred=<n>` when a source deferred items, then `incomplete=<a,b>` when a
-# source failed. EXIT 0 every source read; 3 one or more did not.
+# source failed or named an unread repo. EXIT 0 every source read all; 3 not.
 # Note: docs/notes/2026-11-11-BH-9532-mr-red.md.
 set -uo pipefail
 [ "${MRR_TICK:-}" = 1 ] || exit 0
@@ -42,6 +45,8 @@ for f in "$SELF"/mr-red-collect.d/*.sh; do
   jq -cR 'try fromjson catch empty | select(type == "object" and .item != null)' "$W/out" 2>/dev/null
   d=$(grep -E '^deferred=[0-9]+$' "$W/out" | tail -1 | cut -d= -f2)
   [ -n "$d" ] && DEFERRED=$((DEFERRED + 10#$d))
+  d=$(grep -E '^incomplete=[A-Za-z0-9_./,-]+$' "$W/out" | tail -1 | cut -d= -f2)
+  [ -n "$d" ] && FAILED="${FAILED:+$FAILED,}$name:${d//,/,$name:}"
 done
 [ "$DEFERRED" -gt 0 ] && echo "deferred=$DEFERRED"
 if [ -n "$FAILED" ]; then echo "incomplete=$FAILED"; exit 3; fi

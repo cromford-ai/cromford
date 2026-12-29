@@ -823,6 +823,31 @@ if GH_BUDGET_STATUS == "ok":
     except (OSError, ValueError, AttributeError):
         gh_budget = {"status": "error"}
 
+# >>> ticket to merge block (BH-11921)
+# Ticket created to merge, p50 and p90 with the sample size, per project and for
+# the fleet, from the ledger payload read above. The block is
+# bin/dora_ticket_merge.py; the fleet object holds every fleet.conf project,
+# because a quiet project has no row of its own.
+try:
+    import dora_ticket_merge  # noqa: E402  (bin/ is on sys.path: it is this script's dir)
+except ImportError:
+    dora_ticket_merge = None
+if dora_ticket_merge is None:
+    ticket_merge = {"status": "error", "total": None, "projects": {},
+                    "unavailable": "n/a (bin/dora_ticket_merge.py is not installed)"}
+else:
+    try:
+        ticket_merge = dora_ticket_merge.block(
+            {"projects": list(LED_BY_PROJ.values()), "totals": LED_TOTALS}, list(PROJ_REPO))
+    except Exception as exc:  # noqa: BLE001  (a broken block must not end the digest)
+        ticket_merge = {"status": "error", "total": None, "projects": {},
+                        "unavailable": "n/a (the ticket to merge block failed: %s)"
+                                       % type(exc).__name__}
+fleet["ticket_to_merge"] = ticket_merge
+for r in rows:
+    r["ticket_to_merge"] = ticket_merge["projects"].get(r["project"])
+# <<< ticket to merge block
+
 payload = {
     "generated_at": UNTIL,
     "window": {"arg": WINDOW, "hours": HOURS, "ledger_days": DAYS,
@@ -1126,6 +1151,12 @@ L.append("fleet $: %s total (%s repos + %s other lanes), all-in %s/PR, cash %s, 
             usd(round(sum(non_repo.values()), 2)) if non_repo else ("$0" if FC_OK else "n/a"),
             usd(f["cost"]["per_pr_usd_all_in"]), usd(f["cost"]["cash_usd"]),
             usd(f["cost"]["subscription_usd"]), mins_pp(f["box_test"])))
+# >>> ticket to merge lines (BH-11921)
+if ticket_merge["status"] == "error":
+    L.append("ticket to merge: " + ticket_merge["unavailable"])
+else:
+    L.extend(dora_ticket_merge.text_lines(ticket_merge, MAX_ROWS, dur))
+# <<< ticket to merge lines
 if not rows:
     L.append("no repo had merges, conflicts, rebuilds or spend in this window")
 for r in rows[:MAX_ROWS]:

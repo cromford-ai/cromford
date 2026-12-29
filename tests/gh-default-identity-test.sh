@@ -533,6 +533,7 @@ L="$T/lane"; mkdir -p "$L/bin/lib" "$L/logs" "$L/flags" "$L/locks" "$L/state" "$
 cp "$DIR/bin/main-red-detector.sh" "$DIR/bin/reconcile-prs.sh" "$DIR/bin/gh-token.sh" "$L/bin/"
 cp "$DIR/bin/alert-line.sh" "$L/bin/"  # TEST-CHANGE: BH-2365 — converted writers call bin/alert-line.sh
 cp "$DIR/bin/lib/gh-app-auth.sh" "$DIR/bin/lib/gh-repo-token.sh" "$DIR/bin/lib/gh-budget.sh" "$L/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$L" >/dev/null || exit 1   # BH-11971
 [ -r "$DIR/bin/lib/gh-limit-logger.sh" ] && cp "$DIR/bin/lib/gh-limit-logger.sh" "$L/bin/lib/"
 chmod +x "$L/bin"/*.sh
 cp "$T/env/github-app.env" "$T/env/github-app.pem" "$L/env/" 2>/dev/null

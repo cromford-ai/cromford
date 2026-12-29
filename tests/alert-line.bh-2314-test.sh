@@ -39,7 +39,7 @@ mktree() {
   for s in alert-line.sh alert_family.py project-of.sh fleet-conf.sh box-for.sh; do
     ln -sf "$DIR/bin/$s" "$d/bin/$s"
   done
-  ln -sf "$DIR/bin/lib/alert-state.sh" "$d/bin/lib/alert-state.sh"
+  ln -sf "$DIR/bin/lib/alert-state.sh" "$DIR/bin/lib/curl-auth.sh" "$d/bin/lib/"
   ln -sf "$DIR/bin/lib/conf-row.sh" "$d/bin/lib/conf-row.sh"
   cat > "$d/bin/beat.sh" <<'EOF'
 #!/bin/bash

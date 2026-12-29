@@ -35,6 +35,7 @@ H="$T/h"
 mkdir -p "$H/bin/lib" "$H/logs" "$H/env" "$T/fakebin" "$T/build"
 cp "$DIR/bin/deploy-verify.sh" "$DIR/bin/deploy-request.sh" "$DIR/bin/prod-url.sh" "$DIR/bin/fleet-conf.sh" "$H/bin/"
 cp "$DIR/bin/lib/gh-repo-token.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1   # BH-11971
 [ -f "$DIR/bin/lib/deploy-kind.sh" ] && cp "$DIR/bin/lib/deploy-kind.sh" "$H/bin/lib/"
 [ -f "$DIR/bin/deploy-kind-resolve.sh" ] && cp "$DIR/bin/deploy-kind-resolve.sh" "$H/bin/"
 chmod +x "$H/bin/"*.sh

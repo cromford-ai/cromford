@@ -57,10 +57,11 @@
   # here). No second read.
   # Otherwise the source follows cb_knob.
   # lane_knob falls through to the env and the registry default by itself, so
-  # "settings" means a settings row was really there. A value that is not a
+  # "settings" means a settings row was really there and was a whole number
+  # (lane_knob ignores any other row, BH-11961). A value that is not a
   # number is cb_knob's default, whichever rung it came from.
   cb_autohalt_effective() {
-    local st=on src v key why=""
+    local st=on src v key why="" row=""
     why=$(cb_autohalt_off) && st=off
     if [ "$why" = "flags/cost-autohalt-off" ]; then src=flag-file
     elif [ "${why#settings switch.}" != "$why" ]; then src=settings
@@ -74,7 +75,8 @@
         ''|*[!0-9.]*) src=default ;;
         *) if declare -F _lg_setting_lookup >/dev/null 2>&1 \
               && key=$(_lg_setting_key pipeline-health COST_AUTOHALT 2>/dev/null) \
-              && _lg_setting_lookup "$key" >/dev/null 2>&1; then src=settings
+              && row=$(_lg_setting_lookup "$key" 2>/dev/null) \
+              && _lg_is_int "$row"; then src=settings
            elif [ -n "${COST_AUTOHALT:-}" ]; then src=env
            else src=default; fi ;;
       esac

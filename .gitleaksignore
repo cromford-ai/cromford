@@ -40,9 +40,10 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
+tests/argv-fleet-bearer.bh-11951-test.sh:generic-api-key:35
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:287
@@ -61,7 +62,7 @@ tests/br-pool-fixround-fetch.bh-8458-test.sh:github-pat:137
 tests/builds-retention-settled.bh-7931-test.sh:generic-api-key:290
 tests/call-guard-pending.bh-10452-test.sh:generic-api-key:53
 tests/ci-durations-missing-row.bh-5653-test.sh:curl-auth-header:68
-tests/ci-local.bh-6897-test.sh:generic-api-key:156
+tests/ci-local.bh-6897-test.sh:generic-api-key:171
 tests/claude-autoupdater.bh-9977-test.sh:generic-api-key:80
 tests/claude-autoupdater.bh-9977-test.sh:generic-api-key:179
 tests/claude-cli-pin.bh-9911-test.sh:generic-api-key:49
@@ -108,7 +109,7 @@ tests/execute-resume.bh-9123-test.sh:generic-api-key:130
 tests/execute-resume.bh-9123-test.sh:generic-api-key:130
 tests/execute-ticket-key.bh-11155-test.sh:generic-api-key:135
 tests/execute-ticket-key.bh-11155-test.sh:generic-api-key:135
-tests/fanin.bh-186-test.sh:generic-api-key:323
+tests/fanin.bh-186-test.sh:generic-api-key:324
 tests/fc-board.bh-983-test.sh:generic-api-key:36
 tests/fc-siblings-parallel.bh-5520-test.sh:generic-api-key:377
 tests/filers-dedupe-create-test.sh:generic-api-key:33
@@ -338,6 +339,8 @@ worker/jobs/test/landing-decisions.bh-6744.test.js:generic-api-key:18
 worker/jobs/test/landing-outcome.bh-6745.test.js:generic-api-key:16
 worker/jobs/test/lane-wakes.bh-9072.test.js:generic-api-key:16
 worker/jobs/test/lead-ticket-verdicts.bh-9154.test.js:generic-api-key:24
+worker/jobs/test/machine-token-policy.bh-11951.test.js:generic-api-key:23
+worker/jobs/test/machine-token.bh-11951.test.js:generic-api-key:13
 worker/jobs/test/main-red-state-indexes.bh-4156.test.js:generic-api-key:17
 worker/jobs/test/main-red-state.bh-4156.test.js:generic-api-key:20
 worker/jobs/test/main-red-state.bh-9890.test.js:generic-api-key:14

@@ -19,7 +19,7 @@ phs_mktree() { # phs_mktree <dir>
   for s in alert-line.sh beat.sh alert_family.py project-of.sh fleet-conf.sh box-for.sh pipeline-health.sh; do
     ln -sf "$DIR/bin/$s" "$d/bin/$s"
   done
-  for s in alert-state.sh conf-row.sh env-path.sh gh-repo-token.sh gh-budget.sh gh-pr-list.sh gh-rest.sh gh-rest-var.sh; do
+  for s in curl-auth.sh alert-state.sh conf-row.sh env-path.sh gh-repo-token.sh gh-budget.sh gh-pr-list.sh gh-rest.sh gh-rest-var.sh; do
     ln -sf "$DIR/bin/lib/$s" "$d/bin/lib/$s"
   done
   cat > "$d/bin/jobs-client.sh" <<'JC'

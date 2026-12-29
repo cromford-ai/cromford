@@ -31,6 +31,7 @@ cp "$DIR/bin/reconcile-prs.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/project-of.sh"
 # carries (the shim, its bin/lib/mc/ modules, and gh-rest.sh + its ETag cache).
 cp "$DIR/bin/lib/merge-conductor-lib.sh" "$DIR/bin/lib/gh-pr-list.sh" \
    "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$DIR/bin/lib/gh-rest-etag.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1   # BH-11971
 mkdir -p "$H/bin/lib/mc" && cp "$DIR"/bin/lib/mc/*.sh "$H/bin/lib/mc/"
 # BH-1583: the lane runs only on the reconcile owner and reads its knobs with no
 # literal; this fixture box is armed as the owner (tests/lib/reconcile-fixture.sh).

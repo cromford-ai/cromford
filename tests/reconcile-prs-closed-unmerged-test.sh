@@ -42,6 +42,7 @@ cp "$DIR/bin/jobs-client.sh" "$H/bin/"
 mkdir -p "$H/bin/lib/jobs" && cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
 cp "$DIR/bin/lib/merge-conductor-lib.sh" "$DIR/bin/lib/gh-pr-list.sh" \
    "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$DIR/bin/lib/gh-rest-etag.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1   # BH-11971
 # The lib is a shim over bin/lib/mc/ (BH-477/BH-680): it resolves its modules off
 # BASH_SOURCE and `exit 1`s the CALLER when one is missing — so a fixture that
 # copies the lib without the modules kills reconcile-prs.sh before it runs a line.

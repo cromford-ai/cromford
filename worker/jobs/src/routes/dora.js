@@ -7,6 +7,7 @@
 // src/index.js holds the ordered table that decides which of these runs.
 
 import { json } from "../lib/http.js";
+import { readTicketToMerge, ticketToMerge } from "../lib/ticket-to-merge.js";
 import {
   ensureColumns, computeDora,
 } from "../lib/core.js";
@@ -63,7 +64,7 @@ export const routes = [
       const attrSince = new Date(nowMs - (days + 60) * 86400000)
         .toISOString().replace(/\.\d{3}Z$/, "Z");
 
-      const [merges, artifacts, outcomes, states, queues, deployRows, launchRead] = await Promise.all([
+      const [merges, artifacts, outcomes, states, queues, deployRows, launchRead, ttm] = await Promise.all([
         env.DB.prepare(
           `SELECT key, status, job_id, created_at, updated_at FROM ledgers
             WHERE kind='merge' AND status='merged' AND created_at>=?1
@@ -122,6 +123,17 @@ export const routes = [
             return { rows: null, error: String((e && e.message) || e) };
           }
         })(),
+        // BH-11921: ticket created to merge, only when the caller asks for it
+        // (the console and the budget report do not). Its own try/catch for the
+        // reason above.
+        url.searchParams.get("ticket_to_merge") === "1" ? (async () => {
+          try {
+            const rows = await readTicketToMerge(env.DB, since);
+            return ticketToMerge(wantProject ? rows.filter((r) => r.project === wantProject) : rows);
+          } catch (e) {
+            return { error: String((e && e.message) || e) };
+          }
+        })() : null,
       ]);
 
       const payload = computeDora({
@@ -132,6 +144,7 @@ export const routes = [
         prStates: states.results || [],
         repoMap: queues.results || [],
         deploys: deployRows.results || [],
+        ticketToMerge: ttm,
         launches: launchRead.rows,
         launchesError: launchRead.error,
         launchesCapped: launchRead.rows !== null && launchRead.rows.length >= 3000,

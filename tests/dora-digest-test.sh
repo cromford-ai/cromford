@@ -232,7 +232,9 @@ eq "the ledger was consulted" "$(grep -c 'metrics/dora' "$T/calls/jobs" 2>/dev/n
 # TEST-CHANGE BH-11369: the terms block reads the model price versions once
 # (GET /api/price-audit). The dora fixture has no `rows` array, so the read is
 # refused and the constant-price figure says n/a. The list stays exact.
-eq "the worker reads are a GET on dora days=1, review-tiers days=7, price-audit, then landing decisions per repo" "$(cat "$T/calls/jobs")" "GET /api/metrics/dora?days=1
+# TEST-CHANGE BH-11921: the one dora read asks for ticket created to merge too
+# (ticket_to_merge=1). It is still one read.
+eq "the worker reads are a GET on dora days=1, review-tiers days=7, price-audit, then landing decisions per repo" "$(cat "$T/calls/jobs")" "GET /api/metrics/dora?days=1&ticket_to_merge=1
 GET /api/metrics/review-tiers?days=7
 GET /api/price-audit?kind=model&limit=200
 GET /api/landing-decisions?repo=Org/alpha&limit=200

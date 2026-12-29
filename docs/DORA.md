@@ -13,10 +13,16 @@ has to be assembled by hand is a number nobody checks on the days nobody asks.
 ```
 bin/dora-digest.sh                     # trailing 24h, writes the files, posts the beat
 bin/dora-digest.sh --window 7d         # trailing 7 days
-bin/dora-digest.sh --window 24h --no-send --print   # read-only: prints, posts nothing
+bin/dora-digest.sh --window 24h --print   # read-only: prints, posts nothing, writes no file
 ```
 
-Cron on the hub: daily 07:00Z.
+Cron on the hub: daily 07:00Z (`cron/lanes/791-dora-digest.cron`). Off:
+`flags/lane-off-dora-digest` or `flags/dora-digest-off`; both stop `--print` too.
+
+`--print` with neither `--send` nor `--out-dir` writes nothing under the harness
+root and sends only GET requests (BH-11921). Its libs and children work in a
+temporary root that is removed at the end, and its run log goes to stderr. With
+`--out-dir DIR` or `--send` the files are written as in a normal run.
 
 ## Output
 
@@ -52,9 +58,24 @@ jobs both stamps were readable on, `dropped_n` the number that had only one or
 neither, `basis` the string naming which rows were measured — and
 `totals.launch_lead_time` with the same keys across every project. A payload
 with no `launch_lead_time` key came from an older worker, and the digest prints
-`n/a` for it rather than a zero. As of this change neither end exists yet: the
-columns are here and nullable, the worker that stamps them and the digest that
-reads them are separate tickets.
+`n/a` for it rather than a zero.
+
+**Ticket to merge — `jobs.issue_created_at` → `ledgers(kind='merge').created_at`
+(BH-11921).** How long a ticket takes from the moment it is filed to its merged
+PR: p50, p90 and the sample size, per project, over the digest's window. Each
+merged PR is one sample, so a ticket with two merged PRs gives two. The earliest
+build job on the PR names the ticket (a review job never does), and the start is
+the earliest stamp of any job of that ticket. A merge with no job, no stamp, a
+bad stamp or a negative span is counted in `unmeasured_n` and never in the
+median. The route adds `ticket_to_merge: {p50_s, p90_s, n, unmeasured_n, basis,
+evidence}` to each project and to `totals` only for `ticket_to_merge=1`; without
+it the answer and its 7 reads do not change. A failed read leaves the key out and
+adds a `gaps` line. The parameter also works with `from` and `to` (merges in
+`[from, to)`, the newest `mc.period.csv_row_cap` of them); a `format=csv` answer
+has no such column. The text has one line per project with a sample, `(n=<n> of
+<merges> merges)`, then one `no data:` line that names every fleet.conf project
+with n = 0. In-app board projects have no `issue_created_at`, so they are always
+in that line. `n/a (source ... absent)` means the number was not read at all.
 
 **Conflict rate — `logs/merge-conductor.log`.** DISTINCT PRs entering
 `NEEDS_REBASE` (the state the conductor moves to on `mergeState DIRTY`) over that

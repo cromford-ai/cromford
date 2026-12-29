@@ -52,6 +52,7 @@ cp "$DIR/bin/lib/preplan-lib.sh" "$DIR/bin/lib/dep-verify-lib.sh" "$DIR/bin/lib/
    "$DIR/bin/lib/gh-repo-token.sh" "$DIR/bin/lib/hold.sh" "$DIR/bin/lib/lock-hygiene.sh" \
    "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$DIR/bin/lib/gh-rest-list.sh" \
    "$DIR/bin/lib/env-path.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1   # BH-11971
 ln -sf "$DIR/bin/fleet-conf.sh" "$H/bin/fleet-conf.sh"
 
 cat > "$H/fleet.conf" <<'CONF'

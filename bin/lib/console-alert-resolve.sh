@@ -25,6 +25,8 @@
 [ -n "${_CONSOLE_ALERT_RESOLVE_LIB:-}" ] && return 0
 _CONSOLE_ALERT_RESOLVE_LIB=1
 _CAR_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 console_alert_resolve_akey() {
   local akey="${1:-}" reason="${2:-}" root tmo
@@ -39,13 +41,13 @@ console_alert_resolve_akey() {
     set -a; . "$(harness_env_dir "$root")/global.env" 2>/dev/null; set +a
     [ -n "${CONSOLE_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ] || { printf 'not-configured\n'; exit 2; }
     command -v jq >/dev/null 2>&1 || { printf 'failed\n'; exit 3; }
-    open=$(curl -s --max-time "$tmo" -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open" 2>/dev/null) \
+    open=$(curl_auth "$HARNESS_SECRET" -s --max-time "$tmo" "$CONSOLE_URL/api/alerts/open" 2>/dev/null) \
       || { printf 'failed\n'; exit 3; }
     ids=$(jq -c --arg k "$akey" '[.alerts[]? | select((.akey // "") == $k) | .id]' <<<"$open" 2>/dev/null) \
       || { printf 'failed\n'; exit 3; }
     [ "$(jq 'length' <<<"$ids")" -gt 0 ] || { printf 'not-found\n'; exit 1; }
-    code=$(curl -s --max-time "$tmo" -o /dev/null -w '%{http_code}' -X POST \
-      -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+    code=$(curl_auth "$HARNESS_SECRET" -s --max-time "$tmo" -o /dev/null -w '%{http_code}' -X POST \
+      -H 'Content-Type: application/json' \
       -d "$(jq -nc --argjson ids "$ids" --arg r "$reason" '{ids:$ids, reason:$r}')" \
       "$CONSOLE_URL/api/alerts/resolve" 2>/dev/null) || code=000
     case "$code" in 2??) printf 'resolved\n'; exit 0 ;; *) printf 'failed\n'; exit 3 ;; esac

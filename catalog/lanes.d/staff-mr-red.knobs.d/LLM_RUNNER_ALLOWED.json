@@ -1,0 +1,9 @@
+{
+  "env": "LLM_RUNNER_ALLOWED",
+  "type": "string",
+  "default": "",
+  "zero_means": null,
+  "read_in": "bin/lib/llm-gate.sh",
+  "note": "BH-9541: comma/space list of the ONLY ladder rungs the mr-red-fix agent (bin/staff/mr-red.d/30-codefix.sh) may reach. Empty is every rung, i.e. the stage.mr-red-fix ladder unchanged. A rung outside the list is refused before the call.",
+  "settable": true
+}

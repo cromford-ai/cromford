@@ -32,7 +32,7 @@ export PATH="$T/stub:$PATH"
 # The scripts under test run from the CHECKOUT (that is how harness-sync installs
 # them) against a scratch $HARNESS, so nothing here can touch the live tree.
 for s in beat.sh lane-alert.sh alert-digest.sh alert_family.py; do ln -sf "$DIR/bin/$s" "$H/bin/$s"; done
-ln -sf "$DIR/bin/lib/alert-state.sh" "$H/bin/lib/alert-state.sh"
+ln -sf "$DIR/bin/lib/alert-state.sh" "$DIR/bin/lib/curl-auth.sh" "$H/bin/lib/"
 
 # WHAT "SENT" MEANS HERE. An untriaged fleet_alert is normally parked in
 # state/alert-quarantine.jsonl for the triage lane, which would make every

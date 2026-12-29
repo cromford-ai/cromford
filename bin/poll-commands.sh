@@ -15,6 +15,8 @@ HARNESS=/root/harness
 . "${HARNESS:-/root/harness}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$HARNESS")
 BEAT=$HARNESS/bin/beat.sh
 set -a; . $HENV/global.env 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # >>> lane gate (BH-1165) — one off-switch and one source of numbers for this
 # lane. lane_gate_or_exit exits 0 when flags/all-off, flags/lane-off-poll-commands
@@ -44,7 +46,7 @@ fi
 exec 7>"$HARNESS/locks/poller.lock"
 flock -n 7 || exit 0
 
-API() { curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$@"; }
+API() { curl_auth "$HARNESS_SECRET" -s --max-time 20 "$@"; }
 
 # Pause flags are DB rows as of phase 3, and the file is still the flag. This
 # handler writes BOTH: the file first (so the box is correct even if the next

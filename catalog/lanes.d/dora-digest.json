@@ -1,0 +1,293 @@
+{
+  "id": "dora-digest",
+  "name": "DORA digest",
+  "scope": "hub",
+  "script": "bin/dora-digest.sh",
+  "cadence": "0 7 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-dora-digest",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "DORA_WINDOW",
+      "type": "string",
+      "default": "24h",
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The trailing window of the digest, <n>h or <n>d. NOT settable as a lane knob: the settings row conf.dora-digest.dora_window sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_SEND",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "zero_means": "off",
+      "unit": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "1 posts the digest as one fleet-topic beat, 0 writes the files only. NOT settable as a lane knob: the settings row conf.dora-digest.dora_send sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_LEDGER",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "zero_means": "off",
+      "unit": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "0 skips every worker read; merges then come from the conductor log. NOT settable as a lane knob: the settings row conf.dora-digest.dora_ledger sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_QUOTA_WARN_PCT",
+      "type": "int",
+      "default": 80,
+      "min": 1,
+      "max": 100,
+      "unit": "percent",
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The weekly percent at which an account is called out. NOT settable as a lane knob: the settings row conf.dora-digest.dora_quota_warn_pct sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_MAX_ROWS",
+      "type": "int",
+      "default": 12,
+      "min": 1,
+      "max": 100,
+      "unit": "rows",
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Project lines per block in the message; the json is never cut. NOT settable as a lane knob: the settings row conf.dora-digest.dora_max_rows sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_TEXT_MAX_CHARS",
+      "type": "int",
+      "default": 3500,
+      "min": 200,
+      "max": 4000,
+      "unit": "chars",
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Where the message is cut; latest.txt is complete. NOT settable as a lane knob: the settings row conf.dora-digest.dora_text_max_chars sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_GH_BUDGET",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "zero_means": "off",
+      "unit": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "0 skips bin/gh-budget-report.sh and its line. NOT settable as a lane knob: the settings row conf.dora-digest.dora_gh_budget sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_REVIEW_TIER_REVERT_MARGIN",
+      "type": "string",
+      "default": "",
+      "required": false,
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The review-tiers alert margin, read after the settings row review.tier_revert_margin; empty means 0.02. NOT settable as a lane knob: the settings row conf.dora-digest.dora_review_tier_revert_margin sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_REVIEW_TIER_REVERT_MIN_N",
+      "type": "string",
+      "default": "",
+      "required": false,
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The fewest merges a review cohort needs, read after the settings row review.tier_revert_min_n; empty means 5. NOT settable as a lane knob: the settings row conf.dora-digest.dora_review_tier_revert_min_n sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_CONFLICTS_REBUILD_ALERT_PER_100",
+      "type": "string",
+      "default": "",
+      "required": false,
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The conflicts alert threshold, read after the settings row conflicts.rebuild_alert_per_100; empty means 40. NOT settable as a lane knob: the settings row conf.dora-digest.dora_conflicts_rebuild_alert_per_100 sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_REVIEW_COST_STAGE_RE",
+      "type": "string",
+      "default": "review",
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The cost stages counted as review cost, a case-insensitive pattern. NOT settable as a lane knob: the settings row conf.dora-digest.dora_review_cost_stage_re sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_SUBAGENT_SHARE_DAYS",
+      "type": "int",
+      "default": 7,
+      "min": 1,
+      "max": 90,
+      "unit": "days",
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The days of the subagent share block. NOT settable as a lane knob: the settings row conf.dora-digest.dora_subagent_share_days sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_SUBAGENT_STAGES",
+      "type": "string",
+      "default": "execute",
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The cost stages of the subagent share block, joined with +. NOT settable as a lane knob: the settings row conf.dora-digest.dora_subagent_stages sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_TERMS_DAYS",
+      "type": "int",
+      "default": 7,
+      "min": 1,
+      "max": 90,
+      "unit": "days",
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The days of each window of the terms block. NOT settable as a lane knob: the settings row conf.dora-digest.dora_terms_days sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_TERMS_MAX_ROWS",
+      "type": "int",
+      "default": 5,
+      "min": 1,
+      "max": 100,
+      "unit": "rows",
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Project lines of the terms block. NOT settable as a lane knob: the settings row conf.dora-digest.dora_terms_max_rows sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_TERMS_PRICE_DATE",
+      "type": "string",
+      "default": "2026-11-16",
+      "unit": null,
+      "zero_means": null,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The date whose model prices give the constant-price figure, YYYY-MM-DD. NOT settable as a lane knob: the settings row conf.dora-digest.dora_terms_price_date sets it.",
+      "settable": false
+    },
+    {
+      "env": "DORA_OUT_DIR",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Where the digest files go; empty means state/dora. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "DORA_BUILDS_DIR",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Where builds/<dir>/pipeline.log is read; empty means builds. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "DORA_COST_DIR",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Where fleet-cost.csv is read; empty means state/cost. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "DORA_WASTE_DIR",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Where the waste lane's json is read; empty means state/waste. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "QUOTA_DIR",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Where the account quota json is read; empty means state/quota. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "LANDING_ATTEMPTS",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The conductor's attempts file for the landing block; empty means state/merge-conductor/attempts.txt. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "MODEL_PRICES",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "The model price table for the terms block; empty means state/model-prices.json. A path, NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "PH_KNOB_SRC",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/dora-digest.sh",
+      "note": "Not an input: ph_knob (bin/lib/pr-health.sh) sets it to row, env or default to say where the last knob came from. NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/dora-digest.log"
+  }
+}

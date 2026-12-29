@@ -14,6 +14,8 @@ export PYTHONDONTWRITEBYTECODE=1
 HARNESS="${HARNESS:-/root/harness}"
 . "${HARNESS}/bin/lib/env-path.sh" 2>/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/lib/env-path.sh" 2>/dev/null || harness_env_dir() { printf '%s\n' "${1:-${HARNESS:-/root/harness}}/env"; }; HENV=$(harness_env_dir "$HARNESS")
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true   # curl_auth: the bearer never on argv (BH-11971)
 
 # >>> lane gate (BH-1165) — one off-switch and one source of numbers for this
 # lane. lane_gate_or_exit exits 0 when flags/all-off, flags/lane-off-alerts-groom
@@ -176,7 +178,7 @@ done
 if command -v alerts_open_read >/dev/null 2>&1; then
   alerts_open_read "$OPENF" 2> >(while IFS= read -r _e; do echo "$(STAMP) $_e"; done >> "$LOG") || exit 0
 else
-  curl -s --max-time 20 -H "Authorization: Bearer $HARNESS_SECRET" "$CONSOLE_URL/api/alerts/open" \
+  curl_auth "$HARNESS_SECRET" -s --max-time 20 "$CONSOLE_URL/api/alerts/open" \
     | jq -c '{alerts: .alerts, source: "api", pages: 0, complete: false, why: "no-lib"}' > "$OPENF" 2>/dev/null || exit 0
 fi
 jq -e '.alerts | type == "array"' "$OPENF" >/dev/null 2>&1 || exit 0   # endpoint not shipped yet -> quiet
@@ -350,7 +352,7 @@ if [ "$N" -gt 0 ]; then
   fi
   CH=$((10#$CH))
   for ((K = 0; K < N; K += CH)); do
-    curl -s --max-time 20 -X POST -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+    curl_auth "$HARNESS_SECRET" -s --max-time 20 -X POST -H 'Content-Type: application/json' \
       -d "$(jq -nc --argjson ids "$RESOLVE" --argjson k "$K" --argjson c "$CH" '{ids:$ids[$k:$k+$c]}')" "$CONSOLE_URL/api/alerts/resolve" >/dev/null
   done
   # One request for the whole batch, after the console's. `resolved rows=0` on a

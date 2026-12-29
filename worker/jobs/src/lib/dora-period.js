@@ -22,6 +22,7 @@
 import { json } from "./http.js";
 import { ensureColumns, computeDora, doraStats } from "./core.js";
 import { parseRange, readPeriodKnobs, csvResponse } from "./period.js";
+import { readTicketToMerge, ticketToMerge } from "./ticket-to-merge.js";
 import { firstGiven, seriesParam, formatParam } from "./log-query.js";
 
 // The params that send a request to the period path.
@@ -146,6 +147,8 @@ export function doraSeries(detail, { buckets }) {
 // ensureColumns, ONE knob read, every param validated (a 400 reads no table
 // after the knob read), then the range reads (and `oldest`, JSON only) in one
 // Promise.all. `days` is ignored; `project` filters as on the no-range path.
+// `ticket_to_merge=1` adds one read and one key (BH-11921); a CSV has no such
+// column, so a CSV request does not run the read.
 export async function doraRange({ env, url, t }) {
   const sp = url.searchParams;
   if (!sp.has("from") && !sp.has("to")) {
@@ -170,7 +173,7 @@ export async function doraRange({ env, url, t }) {
   const read = (sql, from) => env.DB.prepare(sql).bind(from, range.to, take).all();
   const readOn = (sql, from) => env.DB.prepare(sql).bind(from, take).all();
 
-  const [merges, artifacts, outcomes, deploys, laterMerges, laterDeploys, launchRead, states, queues, oldestRow] = await Promise.all([
+  const [merges, artifacts, outcomes, deploys, laterMerges, laterDeploys, launchRead, states, queues, oldestRow, ttmRead] = await Promise.all([
     read(SQL.merges, range.from),
     readOn(SQL.artifacts, isoOf(fromMs - ATTR_LOOKBACK_MS)),
     read(SQL.outcomes, range.from),
@@ -191,6 +194,14 @@ export async function doraRange({ env, url, t }) {
     env.DB.prepare(SQL.prStates).all(),
     env.DB.prepare(SQL.repoMap).all(),
     csv ? null : env.DB.prepare(SQL.oldest).first(),
+    // Its own try/catch, as on the no-range path.
+    !csv && sp.get("ticket_to_merge") === "1" ? (async () => {
+      try {
+        return { rows: await readTicketToMerge(env.DB, range.from, { until: range.to, limit: take }), error: null };
+      } catch (e) {
+        return { rows: null, error: String((e && e.message) || e) };
+      }
+    })() : null,
   ]);
 
   const rows = {
@@ -203,6 +214,11 @@ export async function doraRange({ env, url, t }) {
     laterMerges: laterMerges.results || [],
     laterDeploys: laterDeploys.results || [],
   };
+  const ttmFor = (project) => {
+    if (!ttmRead) return null;
+    if (ttmRead.rows === null) return { error: ttmRead.error };
+    return ticketToMerge(project ? ttmRead.rows.filter((r) => r.project === project) : ttmRead.rows);
+  };
   const compute = (project) => computeDora({
     days: (toMs - fromMs) / 86400000, since: range.from, now: toMs, project,
     merges: rows.merges,
@@ -213,6 +229,7 @@ export async function doraRange({ env, url, t }) {
     deploys: rows.deploys,
     laterMerges: rows.laterMerges,
     laterDeploys: rows.laterDeploys,
+    ticketToMerge: ttmFor(project),
     launches: launchRead.rows,
     launchesError: launchRead.error,
     // The legacy flag names the 3000 cap of the no-range path; the gap below
@@ -239,6 +256,7 @@ export async function doraRange({ env, url, t }) {
     ["laterDeploys", "lead time (to deploy) after the period", "earliest"],
   ].filter(([k]) => rows[k].length > cap).map(([k, metric, kept]) => cappedGap(metric, k, cap, kept));
   if (launchRead.rows !== null && launchRead.rows.length > cap) over.push(cappedGap("launch lead time", "launch", cap));
+  if (ttmRead && ttmRead.rows !== null && ttmRead.rows.length > cap) over.push(cappedGap("ticket to merge", "ticket to merge", cap));
   if (over.length) payload.gaps = [...payload.gaps, ...over];
 
   const out = {

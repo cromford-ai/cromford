@@ -612,6 +612,9 @@ cat > "$H/bin/staff/mr-red.d/30-codefix.sh" <<'EOF'
 # fixture stub of the codefix lever (BH-9532.2): it defines its pool side only
 mrr_codefix_match() { return 1; }
 mrr_codefix_work() { return 0; }
+# TEST-CHANGE (BH-9541): the hand-off asks for this function. The real lever has
+# mrr_codefix_work for PR items only and cannot read this payload.
+mrr_codefix_main_red() { return 0; }
 EOF
 tick
 eq "AT3-real-merge: 0 clear calls" "$(clears)" 0
@@ -626,7 +629,7 @@ eq "AT3-real-merge: its payload is lever codefix, kind fix-main-red, the hotfix 
   "codefix fix-main-red #9516 $RED9516 $GREEN12 9499"
 eq "AT3-real-merge: the freeze stays live" "$(live)" 1
 
-# codefix-not-loaded: the same inputs with the placeholder codefix seam = declined + not-configured, rc 0.
+# codefix-not-loaded: the same inputs with the real codefix lever, which has no pool side for a red main = declined + not-configured, rc 0.
 world9516 codefix-nl compare-real-merge.json
 tick
 eq "codefix-not-loaded: 0 clear calls, 0 lane-run rows" "$(clears) $(jget "SELECT count(*) AS n FROM lane_runs" | jq -r '.[0].n')" "0 0"

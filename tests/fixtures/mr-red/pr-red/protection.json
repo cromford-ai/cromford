@@ -1,0 +1,1 @@
+{"_source": "assumed: GET repos/{owner}/{repo}/branches/{branch}/protection/required_status_checks (docs.github.com/rest/branches/branch-protection)", "strict": false, "contexts": ["harness-ci / tests (shard 1)", "lint"], "checks": [{"context": "harness-ci / tests (shard 1)", "app_id": 15368}, {"context": "lint", "app_id": 15368}]}

@@ -3,7 +3,8 @@
 # red minutes. Hub only, every 5 minutes (cron/lanes/781-staff-mr-red.cron).
 #
 #   bin/staff/mr-red.sh tick             one pass: collect, claim, record, act
-#   bin/staff/mr-red.sh work <payload>   the lane-run pool side of a lever
+#   bin/staff/mr-red.sh work <payload> [<project>]
+#                                        the lane-run pool side of a lever
 #
 # TICK, in order (each step that stops writes one log line and exits 0):
 #   1  load the libs; no jq, jobs client, staff-contract.sh, mr-red.sh,
@@ -19,16 +20,22 @@
 #   7  prune the check-run cache: files older than 2 x lookback_h.
 #   8  COLLECT: MRR_TICK=1 bin/staff/mr-red-collect.sh; its deferred= and
 #      incomplete= lines are kept.
+#      At level act, before the items: mrr_stale_sweep (bin/lib/mr-red-loop.sh)
+#      closes the rows that a lost machine left open.
 #   9  per item, at most max_items_tick (the rest are deferred=):
 #      CLAIM  POST /api/staff/findings/claim (agent mr-red). 200 = new, 409
 #             already_claimed by mr-red = repeat (seen_count grows); 409
 #             agent_not_active stops the tick; any other 409 is dropped; a
 #             failed claim is skipped (claim_failed=) and comes back next tick.
 #      PICK   level act: the first bin/staff/mr-red.d/NN-<lever>.sh, in file
-#             order, whose mrr_<lever>_match <item> returns 0 and whose
-#             mrr_loop_check <fp> <target> <lever> <approach> answers ok (any
-#             other answer skips that lever, evidence why=loop:<lever>). Any
-#             other level, or no match = lever observe.
+#             order, whose mrr_<lever>_match <item> returns 0, whose
+#             mrr_next_try <item> <lever> <approach> prints an approach (a new
+#             try, or the row in work: a replay) and whose mrr_loop_check <fp>
+#             <target> <lever> <approach> <item> answers ok. Any other answer
+#             skips that lever, and evidence why names it: spent:<lever> (its
+#             fix did not work on this head), wait:main-ticket (the ticket
+#             cannot be filed now), loop:<lever> (it loops, or a read failed).
+#             Any other level, or no lever left = lever observe.
 #      RECORD POST /api/mr-red/actions BEFORE any act: observe = state
 #             observed (terminal), a lever = state started. existing:true =
 #             replay, no act; a 409 or a failure = post_failed, no act.
@@ -44,8 +51,10 @@
 # There is no push counter and no size cap: the control is the action row and
 # the outcome judge (the operator, #9532, 2026-11-11T13:49:47Z).
 #
-# WORK <payload>: the kill check, then the payload must be JSON with lever and
-# action_key; bin/staff/mr-red.d/*.sh are sourced and mrr_<lever>_work
+# WORK <payload> [<project>]: the kill check, then the payload must be JSON with
+# lever and action_key. <project> is the argument that bin/project-lane-run.sh
+# appends to every lane run: it must equal the payload's .project, else one log
+# line and exit 2. bin/staff/mr-red.d/*.sh are sourced and mrr_<lever>_work
 # <payload> runs. Its rc is the exit code. An unknown lever or no _work = 2.
 #
 # WRITES. logs/staff-mr-red.log; the rows through the jobs worker
@@ -60,10 +69,10 @@ set -uo pipefail
 
 VERB="${1:-}"
 case "$VERB" in
-  tick) [ $# = 1 ] || { echo "usage: mr-red.sh tick | work <payload-json>" >&2; exit 2; } ;;
-  work) [ $# = 2 ] || { echo "usage: mr-red.sh tick | work <payload-json>" >&2; exit 2; } ;;
-  -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
-  *) echo "usage: mr-red.sh tick | work <payload-json>" >&2; exit 2 ;;
+  tick) [ $# = 1 ] || { echo "usage: mr-red.sh tick | work <payload-json> [<project>]" >&2; exit 2; } ;;
+  work) [ $# = 2 ] || [ $# = 3 ] || { echo "usage: mr-red.sh tick | work <payload-json> [<project>]" >&2; exit 2; } ;;
+  -h|--help) sed -n '2,67p' "$0"; exit 0 ;;
+  *) echo "usage: mr-red.sh tick | work <payload-json> [<project>]" >&2; exit 2 ;;
 esac
 
 H="${HARNESS:-/root/harness}"
@@ -125,6 +134,9 @@ if [ "$VERB" = work ]; then
   PAY="$2"
   jq -e '(.lever | type) == "string" and (.action_key | type) == "string"' <<<"$PAY" >/dev/null 2>&1 \
     || { log "bad payload (want JSON with lever and action_key)"; exit 2; }
+  if [ $# = 3 ] && [ "$3" != "$(jq -r '.project // ""' <<<"$PAY")" ]; then
+    log "project '$3' is not the payload's project '$(jq -r '.project // ""' <<<"$PAY")'; nothing ran"; exit 2
+  fi
   L=$(jq -r .lever <<<"$PAY")
   export LC_ALL=C
   load_levers
@@ -200,6 +212,8 @@ patch_state() {
   fi
 }
 
+[ "$L" = act ] && [ "$TIMED" = 0 ] && declare -F mrr_stale_sweep >/dev/null && mrr_stale_sweep $((T0 + TTO))
+
 # ── 9 per item ─────────────────────────────────────────────────────────────────
 while IFS= read -r it; do
   if [ "$DONE_N" -ge "$MAXI" ]; then DEFERRED=$((DEFERRED + 1)); continue; fi
@@ -231,18 +245,26 @@ while IFS= read -r it; do
       [ -n "$l" ] || continue
       declare -F "mrr_${l}_match" >/dev/null || continue
       "mrr_${l}_match" "$it" 9>&- || continue
+      declare -F mrr_history_load >/dev/null && mrr_history_load "$it" 9>&-   # in this shell, so that one read serves every lever of the item
       a=none
       if declare -F "mrr_${l}_approach" >/dev/null; then a=$("mrr_${l}_approach" "$it" 9>&-) || a=none; [ -n "$a" ] || a=none; fi
-      if [ "$(mrr_loop_check "$FP" "$TGT" "$l" "$a" 9>&-)" != ok ]; then WHY="${WHY:+$WHY,}loop:$l"; continue; fi
+      if declare -F mrr_next_try >/dev/null; then a=$(mrr_next_try "$it" "$l" "$a" 9>&-); fi
+      case "$a" in
+        spent) WHY="${WHY:+$WHY,}spent:$l"; continue ;;
+        wait) WHY="${WHY:+$WHY,}wait:main-ticket"; continue ;;
+        unread|"") WHY="${WHY:+$WHY,}loop:$l"; continue ;;
+      esac
+      if [ "$(mrr_loop_check "$FP" "$TGT" "$l" "$a" "$it" 9>&-)" != ok ]; then WHY="${WHY:+$WHY,}loop:$l"; continue; fi
       LEV=$l; APPR=$a; break
     done <<<"$LEVERS"
   fi
   ST=started; [ "$LEV" = observe ] && ST=observed
-  # RECORD, before any act
+  # RECORD, before any act. A lever row also keeps the reason as `skipped`: a
+  # row whose why is still that one was given no reason of its own (the loop lib).
   jq -c --arg l "$LEV" --arg a "$APPR" --arg s "$ST" --arg w "$WHY" --arg seen "${SEEN:-}" '
     {lever: $l, target, fingerprint, repo, project, target_kind: (.target_kind // "pr"), approach: $a, state: $s,
      dry_run: 0, red_check: (.checks[0] // null),
-     evidence_json: ({head, checks, seen_count: ($seen | tonumber? // null)} + (if $w == "" then {} else {why: $w} end))}' \
+     evidence_json: ({head, checks, seen_count: ($seen | tonumber? // null)} + (if $w == "" then {} else {why: $w} + (if $l == "observe" then {} else {skipped: $w} end) end))}' \
     <<<"$it" > "$WORK/action.json"
   JOBS_HTTP=""
   mrr_action_post "$(cat "$WORK/action.json")" > "$WORK/action.out" 9>&-; rc=$?

@@ -1,0 +1,46 @@
+{
+  "id": "ticket-branch-sweep",
+  "name": "Ticket branch sweep",
+  "scope": "hub",
+  "script": "bin/ticket-branch-sweep.sh",
+  "cadence": "50 5 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-ticket-branch-sweep",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "TICKET_BRANCH_SWEEP_NOW",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/ticket-branch-sweep.sh",
+      "note": "BH-11921 test seam: epoch seconds used as the clock. Only all-digit values are used. NOT settable from the control plane. The dry-run switch, the keep window and the caps are settings rows (ticket_branch_sweep.*), not lane knobs.",
+      "settable": false
+    },
+    {
+      "env": "TICKET_BRANCH_SWEEP_REMOTE_DIR",
+      "type": "string",
+      "default": "",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/ticket-branch-sweep.sh",
+      "note": "BH-11921 test seam: the git remote of <owner>/<repo> is <dir>/<owner>/<repo>.git and not GitHub. NOT settable from the control plane. The dry-run switch, the keep window and the caps are settings rows (ticket_branch_sweep.*), not lane knobs.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/ticket-branch-sweep.log"
+  }
+}

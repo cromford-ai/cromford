@@ -10,3 +10,7 @@ fleet.conf
 flags/*
 # bin/lib/lane-gate.sh (the lane registry the gate and lane_env_apply read)
 catalog/lanes.d/*
+# bin/staff/mr-red.d/30-codefix.sh mrr_codefix_work (the pool fix agent's
+# prompt: `cat "$root/prompts/staff/mr-red-fix.md"`); a lane-run machine syncs
+# bin/ and catalog/ but not prompts/ (BH-9541)
+prompts/staff/mr-red-fix.md

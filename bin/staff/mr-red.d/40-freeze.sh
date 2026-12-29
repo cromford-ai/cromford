@@ -22,7 +22,7 @@
 #   2  green known: GET repos/<slug>/compare/<green>...<red>, mru_real_merges.
 #      Real merges = an outcome row `declined {reason: real-merge, merges,
 #      green, red}`; then mrr_dispatch codefix (when a codefix lever defines
-#      mrr_codefix_work) with kind fix-main-red and the bisect ledger row, rc
+#      mrr_codefix_main_red) with kind fix-main-red and the bisect ledger row, rc
 #      3; no codefix lever = an outcome row `not-configured {reason:
 #      no-codefix-lever}`, rc 0. No real merge = rule (a).
 #   3  green unknown or the compare undecided (truncated): rule (b): the red
@@ -215,7 +215,10 @@ _mrf_lift() {
       ev=$(jq -nc --arg g "$green" --arg r "$red" --arg m "$merges" \
         '{reason: "real-merge", merges: ($m | split("\n") | map(select(. != "") | tonumber)), green: $g, red: $r}')
       mru_outcome "$it" freeze "$(jq -r .approach <<<"$act"):declined" declined 0 "$ev" >/dev/null || return 1
-      if ! declare -F mrr_codefix_work >/dev/null; then
+      # Not mrr_codefix_work: it takes a PR item (fingerprint, head, checks), and
+      # this payload has none of them. A lever that fixes a red main defines
+      # mrr_codefix_main_red (BH-9541).
+      if ! declare -F mrr_codefix_main_red >/dev/null; then
         mru_outcome "$it" freeze "$(jq -r .approach <<<"$act"):nc" not-configured 0 '{"reason":"no-codefix-lever"}' >/dev/null || return 1
         return 0
       fi

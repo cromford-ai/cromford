@@ -50,6 +50,7 @@ SH
 mkh() {
   mkdir -p "$1/bin/lib" "$1/flags" "$1/state" "$1/logs" "$1/env" "$1/locks" "$1/catalog"
   cp "$DIR/bin/lib/lane-gate.sh" "$DIR/bin/lib/lane-switch.sh" "$DIR/bin/lib/env-path.sh" "$1/bin/lib/"
+  scratch_install_closure bin/lib/curl-auth.sh "$1" >/dev/null || exit 1   # BH-11971
   cp "$REG" "$1/catalog/lanes.json"
   cp "$T/stub-jobs-client.sh" "$1/bin/jobs-client.sh"
   : > "$1/env/global.env"

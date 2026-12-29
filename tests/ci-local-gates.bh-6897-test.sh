@@ -13,6 +13,9 @@
 #   P4    ci-local could not run: no fix turn, cilocal=could-not-run, no block
 #   P4b   red, then the re-scan after the fix turn could not run: lint red,
 #         blocked before PR create
+#   P4c   (BH-11993) red, then the re-scan ran out of budget, but the step that
+#         was red is PASS in its steps.tsv: not red, no block. P4d: that step
+#         has another state, or only its namesake in another job passed: red
 #   P5    the turn turns ci-local green by editing bin/ci-local.sh: still red,
 #         blocked
 #   P6    CI_LOCAL_GATE=0: off, the stub never runs
@@ -61,9 +64,11 @@ export LANE_REGISTRY="$T/lanes.json"
 [ -r "$H/bin/lib/ci-local-verify.sh" ] && ok || bad "setup: the prepr-gate closure lacks ci-local-verify.sh"
 
 # The stub ci-local: answers call N from $CL_CTL (rc.N, find.N; call 1's
-# files answer any call that has none), records its argv, writes --out.
+# files answer any call that has none), records its argv, writes --out. A
+# steps.N file is that call's steps.tsv.
 cat > "$T/ci-local.stub" <<'SH'
 #!/bin/bash
+# The gate looks for the option arm "--first)" before it passes one.
 c="$CL_CTL"
 n=$(( $(cat "$c/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c/n"
 printf '%s\n' "$*" >> "$c/argv"
@@ -72,6 +77,7 @@ out=""
 while [ $# -gt 0 ]; do [ "$1" = --out ] && out="$2"; shift; done
 mkdir -p "$out"; : > "$out/findings.txt"; : > "$out/preexisting.txt"
 [ -f "$c/find.$k" ] && cp "$c/find.$k" "$out/findings.txt"
+[ -f "$c/steps.$n" ] && cp "$c/steps.$n" "$out/steps.tsv"
 echo "ci-local: stub call $n"
 exit "$(cat "$c/rc.$k")"
 SH
@@ -269,6 +275,30 @@ grep -qF '(still red: ci-local could not re-run after the fix turn' "$T/p4b/fast
   || bad "P4b: fast-lints-remaining.txt [$(cat "$T/p4b/fast-lints-remaining.txt" 2>/dev/null)]"
 RC=$(block p4b)
 [ "$RC" = 6 ] && ! grep -q PR_CREATE_REACHED "$T/p4b/block.out" && ok || bad "P4b: the pr.sh span exited $RC, want 6: $(cat "$T/p4b/block.out")"
+
+# P4c / P4d (BH-11993): the re-scan is could-not-run for a step with no budget.
+# The finding is settled only by a PASS of the step that was red.
+GSTEP="new scripts do not write row-backed state paths"
+p4x() { # p4x <case> <job> <state>: the state of the red step in the re-scan
+  W=$(mkwt "$1")
+  ctl "$1" 1 1 "$FINDING"; ctl "$1" 2 2
+  printf '21\t%s\t%s\t%s\t0\t1\n31\t%s\tnew-test soak (BH-11757)\tCOULD-NOT-RUN\t124\t108\n' "$2" "$GSTEP" "$3" "$LINT_JOB" > "$T/$1/ctl/steps.2"
+  printf '20\t%s\ta green step\tPASS\t0\t1\n21\t%s\t%s\tRED\t1\t1\n' "$LINT_JOB" "$LINT_JOB" "$GSTEP" > "$T/$1/ctl/steps.1"
+  drive "$W" "$1" STUB_FIX="$T/fix-commit.sh"
+  vars "$1"
+  RC=$(block "$1")
+}
+p4x p4c "$LINT_JOB" PASS
+[ "$PREPR_LINT_STATE" = clean ] && ok || bad "P4c: the red step passes now and lint is '$PREPR_LINT_STATE': $(cat "$T/p4c/fast-lints-remaining.txt" 2>/dev/null)"
+[ "$RC" = 0 ] && grep -q PR_CREATE_REACHED "$T/p4c/block.out" && ok || bad "P4c: the build was blocked (rc $RC)"
+grep -qx 'cilocal=could-not-run' "$T/p4c/prepr.txt" && ok || bad "P4c: prepr.txt hides that ci-local did not finish"
+[ "$(wc -l < "$T/p4c/ctl/argv")" = 2 ] && ! grep -q -- '--first' <<<"$(head -1 "$T/p4c/ctl/argv")" && ok || bad "P4c: the first scan had a --first: $(cat "$T/p4c/ctl/argv")"
+grep -qF -- "--first $GSTEP" <<<"$(tail -1 "$T/p4c/ctl/argv")" && ! grep -qF -- '--first a green step' <<<"$(tail -1 "$T/p4c/ctl/argv")" && ok \
+  || bad "P4c: the re-scan does not run the red step first: $(tail -1 "$T/p4c/ctl/argv")"
+p4x p4d "$LINT_JOB" COULD-NOT-RUN
+[ "$PREPR_LINT_STATE" = red ] && [ "$RC" = 6 ] && ok || bad "P4d: the red step had no second answer and lint is '$PREPR_LINT_STATE' rc $RC, want red 6"
+p4x p4e "Test determinism lint" PASS
+[ "$PREPR_LINT_STATE" = red ] && [ "$RC" = 6 ] && ok || bad "P4d: a namesake in another job settled the finding ('$PREPR_LINT_STATE' rc $RC)"
 
 # P4
 W=$(mkwt p4)

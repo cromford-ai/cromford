@@ -56,6 +56,8 @@ set -a; . $HENV/global.env 2>/dev/null; set +a
 # shellcheck source=lib/lane-switch.sh
 . "$BIN/lib/lane-switch.sh" 2>/dev/null || true
 command -v lane_switch >/dev/null 2>&1 || lane_switch() { [ -f "$H/flags/$1" ]; }   # no lib: the file, as before
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || true
 
 PAYLOAD="${1:-}"
 [ -n "$PAYLOAD" ] || exit 0
@@ -338,10 +340,15 @@ if [ -z "${CONSOLE_URL:-}" ] || [ -z "${HARNESS_SECRET:-}" ]; then
   [ "${BEAT_STRICT:-}" = 1 ] && exit 2
   exit 0
 fi
+# No lib, no beat: the token never goes on curl's command line instead.
+if ! command -v curl_auth >/dev/null 2>&1; then
+  [ "${BEAT_STRICT:-}" = 1 ] && exit 1
+  exit 0
+fi
 # The status code is read, not discarded, so strict callers can tell a delivered
 # beat from a 500. Body still goes to /dev/null; nothing here prints.
-CODE=$(curl -s --max-time 15 -o /dev/null -w '%{http_code}' -X POST \
-  -H "Authorization: Bearer $HARNESS_SECRET" -H 'Content-Type: application/json' \
+CODE=$(curl_auth "$HARNESS_SECRET" -s --max-time 15 -o /dev/null -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/json' \
   -d "$PAYLOAD" "$CONSOLE_URL/api/beat" 2>/dev/null)
 CRC=$?
 [ "${BEAT_STRICT:-}" = 1 ] || exit 0

@@ -45,7 +45,7 @@ export FLEET_CONF="$DIR/fleet.conf"
 printf '#!/bin/sh\nexit 0\n' > "$H/bin/alerts-groom.sh"; chmod +x "$H/bin/alerts-groom.sh"
 # BH-5942: the medic runs per project; rows with no project are the cromford
 # run's, and its state is state/alerts-medic/cromford/.
-( cd "$DIR" && scratch_install_closure bin/lib/llm-lane-project.sh "$H" ) >/dev/null || exit 1
+( cd "$DIR" && scratch_install_closure bin/lib/llm-lane-project.sh "$H" && scratch_install_closure bin/lib/curl-auth.sh "$H" ) >/dev/null || exit 1
 MS="$H/state/alerts-medic/cromford"; mkdir -p "$MS"
 
 cat > "$H/bin/agent-call.sh" <<'STUB'
@@ -280,7 +280,7 @@ grep -q 'alert_state_key "\$LINE"' "$DIR/bin/poll-commands.sh" \
 # block and the real bin/beat.sh; only curl is faked.
 RB="$T/rb"; mkdir -p "$RB/bin/lib" "$RB/logs" "$RB/flags" "$RB/state" "$RB/env" "$RB/stub"
 for s in beat.sh alert_family.py fleet-conf.sh; do ln -sf "$DIR/bin/$s" "$RB/bin/$s"; done
-ln -sf "$DIR/bin/lib/alert-state.sh" "$RB/bin/lib/alert-state.sh"
+ln -sf "$DIR/bin/lib/alert-state.sh" "$DIR/bin/lib/curl-auth.sh" "$RB/bin/lib/"
 printf '#!/bin/bash\necho ""\n' > "$RB/bin/project-of.sh"; chmod +x "$RB/bin/project-of.sh"
 touch "$RB/flags/alert-quarantine-disabled" "$RB/flags/remediation-disabled"
 printf 'CONSOLE_URL=https://console.invalid\nHARNESS_SECRET=s\n' > "$RB/env/global.env"

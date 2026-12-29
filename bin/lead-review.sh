@@ -449,6 +449,7 @@ lr_ci_required() {
 lr_ci_fetch() {
   if [ "${LR_CI_SHA:-}" != "$2" ]; then
     LR_CI_SHA="$2"; LR_CI_FETCH_RC=0; LR_CI_FETCH_WHY=""
+    ! declare -F lr_gh_token >/dev/null 2>&1 || lr_gh_token  # BH-12028
     if ! gh_rest GET "repos/$1/commits/$2/check-runs?per_page=100&filter=latest" > "$3" 2>/dev/null; then
       LR_CI_FETCH_RC=1; LR_CI_FETCH_WHY="check runs unreadable (HTTP ${GH_REST_STATUS:-000})"
     fi
@@ -1508,6 +1509,7 @@ review_one() {
     fi
   } > "$pf"
   out="$WT.out"
+  ! declare -F lr_gh_token >/dev/null 2>&1 || lr_gh_token  # BH-12028: the reviewer reads GitHub too
   left=$((DEADLINE - SECONDS)); [ "$left" -lt 60 ] && left=60
   # BH-2537: both calls name the PR for the cost row. $key is a job key, not a ticket.
   # The guard key lfp (lead-head) is set before the rules pack (BH-7792, above).

@@ -44,6 +44,7 @@ sed "s|/root/harness|$H|g" "$DIR/bin/alerts-groom.sh" > "$H/bin/alerts-groom.sh"
 for s in jobs-client.sh fleet-conf.sh box-for.sh project-of.sh; do cp "$DIR/bin/$s" "$H/bin/$s"; done
 cp "$DIR"/bin/lib/jobs/*.sh "$H/bin/lib/jobs/"
 cp "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/alert-state.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1   # BH-11971
 [ -r "$DIR/bin/lib/groom-db.sh" ] && cp "$DIR/bin/lib/groom-db.sh" "$H/bin/lib/"
 printf '#!/bin/sh\nexit 0\n' > "$H/bin/fleet-projects-or-alert.sh"; chmod +x "$H/bin/fleet-projects-or-alert.sh"
 printf '#!/usr/bin/env python3\n' > "$H/bin/alerts-supersede.py"
