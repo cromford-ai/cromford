@@ -116,7 +116,7 @@ case "$P" in
   /api/verdict\?*) [ -f "$W/verdict-down" ] && ans 500 '{"error":"down"}'
     n=$(sed -nE 's/.*pull%2F([0-9]+).*/\1/p' <<<"$P")
     [ -f "$W/verdict-$n.json" ] && ans 200 "$(cat "$W/verdict-$n.json")"; ans 404 '{"error":"no verdict"}' ;;
-  /api/verdicts\?*) ans 200 '{"standing":null}' ;;
+  /api/verdicts\?*) [ -s "$W/standing.json" ] && ans 200 "$(cat "$W/standing.json")"; ans 200 '{"standing":null}' ;;
   /api/jobs*) ans 200 '{"jobs":[]}' ;;
   /api/queue*) ans 200 '{"queue":[]}' ;;
 esac
@@ -477,6 +477,38 @@ sweep "$PA"
 [ "$(tsvrow "$A#41" | cut -f2,4,5)" = "READY	$HB	$HB" ] && ok || bad "E10b: a stranded READY is rewritten onto head B: $(tsvrow "$A#41")"
 grep 'PUT /api/pr-attempts' "$H/writes.log" 2>/dev/null | grep -q "\"sha\":\"$HB\"" && ok || bad "E10b: the attempt row is on head B: $(W_)"
 waitspawn; grep -qx "MC_ONLY_PR=$A#41" "$H/spawns.log" 2>/dev/null && ok || bad "E10b: one keyed spawn: $(cat "$H/spawns.log" 2>/dev/null)"
+# E10d: a WAIT_LEAD row (the conductor asked for a lead review of head A) stranded
+# on head A, the PR approved on head B: the same rewrite. The conductor ignores a
+# branch that is not ticket/* until the enrolled attempt row is on its head, so
+# without this nothing ever evaluates the PR again (#10675, 2026-12-28).
+reset; e1 "$A" 41 operator; move_head 41 "$HB"; approve 41 "$HB"; green "$HB"
+mkdir -p "$H/state/merge-conductor"
+printf '%s#41\tWAIT_LEAD\t1757000000\t%s\t%s\t-\tWAIT_LEAD held\thttps://x\n' "$A" "$H41" "$H41" > "$H/state/merge-conductor/pr-state.tsv"
+prstate "$A" 41 WAIT_LEAD held "$H41"
+sweep "$PA"
+[ "$(tsvrow "$A#41" | cut -f2,4,5)" = "READY	$HB	$HB" ] && ok || bad "E10d: a stranded WAIT_LEAD is rewritten onto head B: $(tsvrow "$A#41")"
+grep 'PUT /api/pr-attempts' "$H/writes.log" 2>/dev/null | grep -q "\"sha\":\"$HB\"" && ok || bad "E10d: the attempt row is on head B: $(W_)"
+waitspawn; grep -qx "MC_ONLY_PR=$A#41" "$H/spawns.log" 2>/dev/null && ok || bad "E10d: one keyed spawn: $(cat "$H/spawns.log" 2>/dev/null)"
+# E10e: a WAIT_LEAD row on the PR's own head waits for its lead review: never touched
+reset; e1 "$A" 41 operator
+prstate "$A" 41 WAIT_LEAD held "$H41"
+sweep "$PA"
+grep -q 'PUT /api/pr-attempts\|PUT /api/ledger' <(enroll_writes) && bad "E10e: a WAIT_LEAD row on the current head is left alone: $(W_)" || ok
+# E10f: the same row, and only the lead approved head B (a MERGE-WITH-NOTES row,
+# no APPROVE in the jobs ledger): READY on head B
+reset; e1 "$A" 41 operator; move_head 41 "$HB"; green "$HB"
+printf '{"standing":{"verdict":"MERGE-WITH-NOTES","source":"lead","id":7,"created_at":"2026-10-03T00:00:00Z"}}' > "$W/standing.json"
+prstate "$A" 41 WAIT_LEAD held "$H41"
+sweep "$PA"
+[ "$(tsvrow "$A#41" | cut -f2,4,5)" = "READY	$HB	$HB" ] && ok || bad "E10f: a lead MERGE-WITH-NOTES approves head B: $(tsvrow "$A#41")"
+grep 'PUT /api/pr-attempts' "$H/writes.log" 2>/dev/null | grep -q "\"sha\":\"$HB\"" && ok || bad "E10f: the attempt row is on head B: $(W_)"
+# E10g: the same row, no verdict yet on head B: WAIT_CI on head B, no attempt row, no spawn
+reset; e1 "$A" 41 operator; move_head 41 "$HB"; green "$HB"
+prstate "$A" 41 WAIT_LEAD held "$H41"
+sweep "$PA"
+[ "$(tsvrow "$A#41" | cut -f2,4,5)" = "WAIT_CI	$HB	-" ] && ok || bad "E10g: an unapproved head B is WAIT_CI, reviewed -: $(tsvrow "$A#41")"
+grep -q 'PUT /api/pr-attempts' "$H/writes.log" 2>/dev/null && bad "E10g: WAIT_CI writes no attempt row: $(W_)" || ok
+[ ! -s "$H/spawns.log" ] && ok || bad "E10g: WAIT_CI spawns nothing: $(cat "$H/spawns.log")"
 # E10c: a head that moved inside the grace window is the conductor's, not ours
 reset; e1 "$A" 41 operator; move_head 41 "$HB"; approve 41 "$HB"; green "$HB"
 prstate "$A" 41 READY approved "$H41" "$(date -u -d "@$((NOW - 60))" +%Y-%m-%dT%H:%M:%SZ)"

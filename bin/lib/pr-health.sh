@@ -111,7 +111,9 @@ ph_ci_only_body() {
 #   already bound to exactly this head? A thin wrapper over the two readers that
 #   exist; #3930 owns review dedupe, this only answers the question.
 #     rc 0  job_verdict_covers (any source; <word> when given) or vd_standing
-#           has a row on this head (whose verdict is <word>, when given)
+#           has a row on this head (whose verdict is <word>, when given; a
+#           verdicts row approves with MERGE or MERGE-WITH-NOTES, so both
+#           answer <word> APPROVE)
 #     rc 2  a real no from both
 #     rc 1  either read was an outage, or a reader is not loaded
 ph_review_covered() {
@@ -132,7 +134,10 @@ ph_review_covered() {
   if command -v vd_standing >/dev/null 2>&1; then
     line=$(vd_standing "$slug" "$num" "$sha" 2>/dev/null); rc=$?
     case "$rc" in
-      0) if [ -z "$word" ] || [ "${line%%$'\t'*}" = "$word" ]; then return 0; fi ;;
+      0) case "$word:${line%%$'\t'*}" in
+           :*|APPROVE:MERGE|APPROVE:MERGE-WITH-NOTES) return 0 ;;
+           *) [ "${line%%$'\t'*}" = "$word" ] && return 0 ;;
+         esac ;;
       1) ;;
       *) outage=1 ;;
     esac

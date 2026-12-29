@@ -1,0 +1,16 @@
+{
+  "_source": "assumed (the body bin/main-red-breaker.sh compose writes, with the #9516 facts: last green e3ca369f8e3a, Suspect merges: none; live read refused: egress Forbidden on the build box 2026-12-15)",
+  "number": 9516,
+  "title": "HOTFIX: example-org/cromford main is red — Harness CI / shard 3",
+  "state": "closed",
+  "labels": [
+    {
+      "name": "ai-build"
+    },
+    {
+      "name": "hotfix"
+    }
+  ],
+  "html_url": "https://github.com/example-org/cromford/issues/9516",
+  "body": "Main is red in example-org/cromford: Harness CI / shard 3 since 2026-11-12T08:16:00Z at `efa12cee1741`.\n\n## Failing checks\n- **shard 3** (failed step: Run suites) — https://github.com/example-org/cromford/actions/runs/19316100001/job/55010000001\n\n## Suspect merges\nMerges since the last green `e3ca369f8e3a` of this workflow, oldest first:\n- none: no PR merge between the two shas\n\n## Logs\n- run: https://github.com/example-org/cromford/actions/runs/19316100001\n- job: https://github.com/example-org/cromford/actions/runs/19316100001/job/55010000001\n- bisect lane: logs/main-red-bisect.log on the hub\n\nPR-Labels: hotfix\n\n<!-- main-red-breaker: example-org/cromford@2026-11-12T08:16:00Z -->\nFiled by bin/main-red-breaker.sh (BH-8706)"
+}

@@ -15,8 +15,9 @@
 #
 #   Eligible: an ORPHAN nobody owns; an EXTERNAL nobody owns when
 #   PO_ENROLL_EXTERNAL=1; and THE RE-CHECK SET — a READY or WAIT_CI row that this
-#   hook wrote (enrolled-by-owner-sweep, enroll-withdrawn), or one stranded on a
-#   head that is no longer the PR's, past the grace window, on a PR the
+#   hook wrote (enrolled-by-owner-sweep, enroll-withdrawn), or a READY, WAIT_CI
+#   or WAIT_LEAD row stranded on a head that is no longer the PR's, past the
+#   grace window, on a PR the
 #   conductor's unkeyed tick does not drive by itself (an EXTERNAL one, or a
 #   branch that is not ticket/* or main-red-revert/*). A row in any other state
 #   is a hand-off (resolver, human, rebase) and is never touched. A target equal
@@ -65,7 +66,7 @@ po_enroll() {
   local key="${PO_SLUG:-}#${PO_NUM:-}" recheck=0 pj rc row head ms draft url ci approved=0 new lp lockf
   [ -n "${PO_SLUG:-}" ] && [[ "${PO_NUM:-}" =~ ^[0-9]+$ ]] || return 2
   case "${PO_MC_STATE:-}" in
-    READY|WAIT_CI)
+    READY|WAIT_CI|WAIT_LEAD)
       case "${PO_MC_REASON:-}" in
         enrolled-by-owner-sweep|enroll-withdrawn) recheck=1 ;;
         *) # THE STRANDED ROW (review F1): the head moved, the row did not.

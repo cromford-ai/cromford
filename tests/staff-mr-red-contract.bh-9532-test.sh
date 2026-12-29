@@ -119,7 +119,8 @@ for spec in bin/staff/mr-red.d/10-culprit.sh:1:match bin/staff/mr-red.d/20-mecha
       ( . "$f" && ! "mrr_${l}_match" '{"item":{}}' ) && ok "seams $p: mrr_${l}_match returns 1" || bad "seams $p: mrr_${l}_match" ;;
     loop) eq "seams $p prints ok" "$( . "$f" && mrr_loop_check fp '#1' culprit none)" ok ;;
     judge) ( . "$f" && mrr_judge_tick ) && ok "seams $p: mrr_judge_tick rc 0" || bad "seams $p: mrr_judge_tick" ;;
-    source) out=$(MRR_TICK=1 bash "$f"); rc=$?; eq "seams $p prints nothing, rc 0" "$rc:$out" "0:" ;;
+    # TEST-CHANGE (BH-9542): the collectors are filled now and read fleet.conf; FLEET_CONF=/dev/null gives them no repo, so a filled source still prints nothing, rc 0.
+    source) out=$(MRR_TICK=1 FLEET_CONF=/dev/null bash "$f"); rc=$?; eq "seams $p prints nothing, rc 0" "$rc:$out" "0:" ;;
   esac
 done
 

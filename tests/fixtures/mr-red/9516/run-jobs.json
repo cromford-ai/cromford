@@ -1,0 +1,27 @@
+{
+  "_source": "assumed (the GitHub list-jobs-for-a-workflow-run doc shape; live read refused: egress Forbidden on the build box 2026-12-15)",
+  "total_count": 2,
+  "jobs": [
+    {
+      "id": 55010000001,
+      "name": "shard 3",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/example-org/cromford/actions/runs/19316100001/job/55010000001",
+      "steps": [
+        {
+          "name": "Run suites",
+          "conclusion": "failure"
+        }
+      ]
+    },
+    {
+      "id": 55010000002,
+      "name": "shard 1",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/example-org/cromford/actions/runs/19316100001/job/55010000002",
+      "steps": []
+    }
+  ]
+}

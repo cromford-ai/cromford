@@ -1,0 +1,186 @@
+{
+  "_source": "assumed (derived from compare.json: one 2-parent \"Merge pull request #9499 from example-org/x\" commit by web-flow inserted before the draft)",
+  "status": "ahead",
+  "ahead_by": 9,
+  "behind_by": 0,
+  "total_commits": 9,
+  "commits": [
+    {
+      "sha": "28af3985b49343f21eec4a78b39f47a547ece089",
+      "parents": [
+        {
+          "sha": "d5178310d195cdfdca22a82a219e3638e51f3785"
+        }
+      ],
+      "commit": {
+        "message": "BH-9460: one wrangler helper heals a broken npx cache, names a tool failure, re-pages a stale worker",
+        "committer": {
+          "name": "operator",
+          "date": "2026-11-11T03:23:03+00:00"
+        }
+      },
+      "committer": {
+        "login": "operator"
+      }
+    },
+    {
+      "sha": "75731158e280635d736ea074c306335b48c13271",
+      "parents": [
+        {
+          "sha": "28af3985b49343f21eec4a78b39f47a547ece089"
+        }
+      ],
+      "commit": {
+        "message": "spec(BH-9460): the plan this build was executed from",
+        "committer": {
+          "name": "operator",
+          "date": "2026-11-11T04:16:08+00:00"
+        }
+      },
+      "committer": {
+        "login": "operator"
+      }
+    },
+    {
+      "sha": "0d9a66aca7680be5416ceecf0d700345949ef92e",
+      "parents": [
+        {
+          "sha": "75731158e280635d736ea074c306335b48c13271"
+        }
+      ],
+      "commit": {
+        "message": "BH-9460: test uses scratch_rm, one awk read per line check, a fixture token",
+        "committer": {
+          "name": "operator",
+          "date": "2026-11-11T04:34:52+00:00"
+        }
+      },
+      "committer": {
+        "login": "operator"
+      }
+    },
+    {
+      "sha": "c0e78dc1b93aad142a1a1bf05baf22b53ac7ea98",
+      "parents": [
+        {
+          "sha": "0d9a66aca7680be5416ceecf0d700345949ef92e"
+        },
+        {
+          "sha": "4d90c9b1343ea9858cdd1f2c134500be7f601a75"
+        }
+      ],
+      "commit": {
+        "message": "Merge remote-tracking branch 'origin/main' into ticket/bh-9460",
+        "committer": {
+          "name": "operator",
+          "date": "2026-11-11T05:16:17+00:00"
+        }
+      },
+      "committer": {
+        "login": "operator"
+      }
+    },
+    {
+      "sha": "8a93beda08b0d8bfdda0bf4bc3b55a3e08039166",
+      "parents": [
+        {
+          "sha": "c0e78dc1b93aad142a1a1bf05baf22b53ac7ea98"
+        },
+        {
+          "sha": "89f2fc154d601c8590c895baed6e04294315047e"
+        }
+      ],
+      "commit": {
+        "message": "Merge remote-tracking branch 'origin/main' into nb-9508",
+        "committer": {
+          "name": "operator",
+          "date": "2026-11-11T07:25:05-07:00"
+        }
+      },
+      "committer": {
+        "login": "operator"
+      }
+    },
+    {
+      "sha": "305eb1b164795349eaf8b78fd5ea781ff8bc91e5",
+      "parents": [
+        {
+          "sha": "8a93beda08b0d8bfdda0bf4bc3b55a3e08039166"
+        }
+      ],
+      "commit": {
+        "message": "BH-9460: class the wrangler state paths in the state-paths catalog",
+        "committer": {
+          "name": "operator",
+          "date": "2026-11-11T07:31:14-07:00"
+        }
+      },
+      "committer": {
+        "login": "operator"
+      }
+    },
+    {
+      "sha": "428b6712becb8ed7c25f9aef5f48621c655b0549",
+      "parents": [
+        {
+          "sha": "305eb1b164795349eaf8b78fd5ea781ff8bc91e5"
+        },
+        {
+          "sha": "877920441718ae9595a73c5f728a525c553cdb2b"
+        }
+      ],
+      "commit": {
+        "message": "Merge remote-tracking branch 'origin/main' into HEAD",
+        "committer": {
+          "name": "box",
+          "date": "2026-11-12T06:22:05+00:00"
+        }
+      },
+      "committer": {
+        "login": "box"
+      }
+    },
+    {
+      "sha": "9499000000000000000000000000000000009499",
+      "parents": [
+        {
+          "sha": "e3ca369f8e3ab02dd7916ec64444090965471d53"
+        },
+        {
+          "sha": "9499aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa9499"
+        }
+      ],
+      "commit": {
+        "message": "Merge pull request #9499 from example-org/x\n\nassumed",
+        "committer": {
+          "name": "GitHub",
+          "date": "2026-11-12T08:00:00Z"
+        }
+      },
+      "committer": {
+        "login": "web-flow"
+      }
+    },
+    {
+      "sha": "efa12cee17416a823b98eca48755fdb10539f5ae",
+      "parents": [
+        {
+          "sha": "e3ca369f8e3ab02dd7916ec64444090965471d53"
+        },
+        {
+          "sha": "428b6712becb8ed7c25f9aef5f48621c655b0549"
+        }
+      ],
+      "commit": {
+        "message": "Merge of #9508",
+        "committer": {
+          "name": "mergify[bot]",
+          "date": "2026-11-12T08:05:00Z"
+        }
+      },
+      "committer": {
+        "login": "mergify[bot]"
+      }
+    }
+  ]
+}

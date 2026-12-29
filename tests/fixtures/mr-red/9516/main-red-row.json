@@ -1,0 +1,11 @@
+{
+  "_source": "assumed (the shape bin/main-red-breaker.sh compose writes; live GET repos/example-org/cromford/issues/9516 was refused: egress Forbidden on the build box 2026-12-15)",
+  "name": "main-red-example-org-cromford",
+  "slug": "example-org/cromford",
+  "project": "cromford",
+  "sha": "efa12cee17416a823b98eca48755fdb10539f5ae",
+  "workflow": "Harness CI",
+  "job": "shard 3",
+  "run_url": "https://github.com/example-org/cromford/actions/runs/19316100001",
+  "since": "2026-11-12T08:16:00Z"
+}

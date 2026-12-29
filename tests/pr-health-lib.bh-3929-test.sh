@@ -196,6 +196,11 @@ vfix BLOCK "$SHA_A"; sfix BLOCK
 [ "$(covered "$SLUG" 41 "$SHA_A" BLOCK)" = 0 ] && ok || bad "L6d the word filter must still match its own word"
 rm -f "$FX/verdict.json"; sfix MERGE
 [ "$(covered "$SLUG" 41 "$SHA_A")" = 0 ] && ok || bad "L6e a standing MERGE row with no word covers the head"
+# L6f: a lead verdict says MERGE or MERGE-WITH-NOTES, never APPROVE; both approve (#10675, 2026-12-28)
+[ "$(covered "$SLUG" 41 "$SHA_A" APPROVE)" = 0 ] && ok || bad "L6f APPROVE asked, a MERGE row stands: rc 0 expected, got $(covered "$SLUG" 41 "$SHA_A" APPROVE)"
+sfix MERGE-WITH-NOTES
+[ "$(covered "$SLUG" 41 "$SHA_A" APPROVE)" = 0 ] && ok || bad "L6f APPROVE asked, a MERGE-WITH-NOTES row stands: rc 0 expected, got $(covered "$SLUG" 41 "$SHA_A" APPROVE)"
+[ "$(covered "$SLUG" 41 "$SHA_A" BLOCK)" = 2 ] && ok || bad "L6f BLOCK asked, a MERGE-WITH-NOTES row stands: rc 2 expected, got $(covered "$SLUG" 41 "$SHA_A" BLOCK)"
 rm -f "$FX/standing.json"
 
 # ============================================================================

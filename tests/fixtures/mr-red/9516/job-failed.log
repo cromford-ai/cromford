@@ -1,0 +1,6 @@
+# source: assumed — the Harness CI shard line shape (`--- <test> rc=<n> <s>s`); the live log was refused (egress Forbidden on the build box 2026-12-15)
+2026-11-12T08:14:01.0000000Z --- tests/lanes-registry-test.sh rc=0 8s
+2026-11-12T08:14:12.0000000Z [36;1mrun the shard[0m
+2026-11-12T08:14:20.0000000Z --- tests/wrangler-helper.bh-9460-test.sh rc=1 19s
+2026-11-12T08:14:31.0000000Z --- tests/state-paths-build.bh-8986-test.sh rc=1 11s
+2026-11-12T08:14:40.0000000Z --- tests/alerts-claims.bh-1071-test.sh rc=0 9s

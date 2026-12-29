@@ -120,8 +120,8 @@ ownerless alert after `pr_owner.ownerless_alert_hours` is not built yet.
 **Enroll** (`po_enroll`, `bin/lib/pr-owner/enroll.sh`). Eligible: an ORPHAN
 nobody owns, an EXTERNAL nobody owns when `pr_owner.enroll_external=1`, and
 the **re-check set**: a `READY` or `WAIT_CI` row whose reason is the hook's own
-(`enrolled-by-owner-sweep`, `enroll-withdrawn`), or one stranded on a head that
-is no longer the PR's for longer than `PR_OWNER_GRACE_MIN`, on an EXTERNAL PR
+(`enrolled-by-owner-sweep`, `enroll-withdrawn`), or a `READY`, `WAIT_CI` or
+`WAIT_LEAD` row stranded on a head that is no longer the PR's for longer than `PR_OWNER_GRACE_MIN`, on an EXTERNAL PR
 or a branch that is not `ticket/*` or `main-red-revert/*`. A re-checked row is
 re-decided on the current head, so a READY row never stays on an old one. A
 harness ticket branch is left to the conductor's own tick, and a row in any

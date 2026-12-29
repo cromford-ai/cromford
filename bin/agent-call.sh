@@ -2386,6 +2386,15 @@ codex_session_id() {
 }
 # <<< codex_session_id
 
+# codex_out_path <file> — the same file with its folder as a physical path.
+#   codex 0.180.0 refuses --output-last-message through a symlinked folder
+#   ("Not a directory (os error 20)", BH-11947). An unreadable folder: as given.
+codex_out_path() {
+  local d
+  d=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || { printf '%s' "$1"; return 0; }
+  printf '%s/%s' "${d%/}" "${1##*/}"
+}
+
 # ac_participant_resolve — BH-5352: who this box is as a participant machine.
 #   Only when HARNESS_PARTICIPANT_TOKEN_FILE is readable: GET
 #   /api/participants/whoami with that token (in a 0600 header file, never on
@@ -3792,7 +3801,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       # rungs below already pass it: a caller whose cwd is not a git checkout
       # (the orchestrator's survival turn, /root/orchestrator) must not be refused
       # by codex's trusted-directory check. A worktree caller is unaffected.
-      local CARGS=(exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$OUT" -m "$rmodel")
+      local CARGS=(exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$(codex_out_path "$OUT")" -m "$rmodel")
       : > "$OUT"
       # Over the argv ceiling the prompt goes on STDIN (`-`), exactly as the
       # openrouter and fireworks lanes below do it and for the same reason: this
@@ -3866,7 +3875,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # never happens silently (2026-09-16).
         [ "$_ori" -gt 1 ] && ladder_last_resort "openrouter/$orm"
         ORC=(codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
-          --output-last-message "$OUT"
+          --output-last-message "$(codex_out_path "$OUT")"
           -c 'model_providers.openrouter.name="OpenRouter"'
           -c 'model_providers.openrouter.base_url="https://openrouter.ai/api/v1"'
           -c 'model_providers.openrouter.env_key="OPENROUTER_API_KEY"'
@@ -3960,7 +3969,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         rmodel="$fwm"; _fwi=$((_fwi+1))
         [ "$_fwi" -gt 1 ] && ladder_last_resort "fireworks/${fwm##*/}"
         FWC=(codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
-          --output-last-message "$OUT"
+          --output-last-message "$(codex_out_path "$OUT")"
           -c 'model_providers.fireworks.name="Fireworks"'
           -c 'model_providers.fireworks.base_url="https://api.fireworks.ai/inference/v1"'
           -c 'model_providers.fireworks.env_key="FIREWORKS_API_KEY"'
