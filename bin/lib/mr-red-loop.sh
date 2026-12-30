@@ -19,9 +19,10 @@
 # A BILLED row has a spend claim (approach spend:<first 12 of its action_key>)
 # whose outcome is not refused. A claim with no outcome counts as billed. It
 # gets a retry only when it ended for a transient reason and holds its fix
-# (evidence.kept, bin/staff/mr-red.d/30-codefix.sh): that retry pushes the kept
-# commit and makes no call. Without it (check-could-not-run after the fix, a fix
-# too large to keep) a retry would buy the same fix again, so it is spent. A
+# (evidence.kept or evidence.branch, bin/staff/mr-red.d/30-codefix.sh): that retry
+# pushes the kept commit, or opens the PR of the pushed branch, and makes no call.
+# Without it (a fix too large to keep) a retry would buy the same fix again, so it
+# is spent. A
 # transient end says nothing about the fix, so it files no main ticket either.
 #
 #   mrr_history_load <item>       reads the item's rows (fingerprint and target,
@@ -32,9 +33,15 @@
 #                    codefix, from the newest row of that lever and base:
 #                      no row                     the approach
 #                      started, dispatched        that row's approach (a replay)
-#                      transient                  <base>:r<k+1>, or spent after
-#                                                 staff.mr-red.transient_retry_max;
-#                                                 spent at once when it is billed
+#                      transient                  <base>:r<k+1>; spent when more
+#                                                 than staff.mr-red.transient_retry_max
+#                                                 transient rows of that lever and
+#                                                 base ended with a why other than
+#                                                 held; spent at once when it is
+#                                                 billed and does not hold its fix
+#                      transient, why held        held while mrf_hold_verdict says
+#                                                 so, hold-unread when it cannot be
+#                                                 read, else as any transient row
 #                      failed, declined, not-configured   spent
 #                      done, cleared, returned    that row's approach (a replay);
 #                                                 spent for a rerun when a failed
@@ -80,10 +87,14 @@
 #                    once per tick, before the items: a mechanical or codefix
 #                    row in state dispatched or started that nobody updated for
 #                    staff.mr-red.dispatch_stale_min minutes and that is not
-#                    queued goes to failed: agent-interrupted when its spend
-#                    claim row exists (the claim goes to observed), else stale.
-#                    A started claim row that old goes to observed too. An
-#                    unread list or claim lookup closes nothing.
+#                    queued goes to failed. Its why is agent-interrupted (final)
+#                    when its spend claim row exists and the row does not hold
+#                    its fix, else stale (transient). A row holds its fix when
+#                    evidence.kept is an object or evidence.branch is a name:
+#                    the paid call was answered, so the machine was lost later.
+#                    A started claim goes to observed in both cases, also one
+#                    that no open fix row owns. An unread list or claim lookup
+#                    closes nothing.
 #   mrr_transient_retry_max, mrr_dispatch_stale_min, mrr_main_ticket_dedupe_h
 #                    print the settings row staff.mr-red.<the name after mrr_>,
 #                    or its fallback when the row is absent or no number.
@@ -92,7 +103,7 @@
 # mrr_setting) and bin/lib/staff-contract.sh (staff_knob) first.
 # owner: BH-9532.2
 
-MRR_TRANSIENT_WHYS='["push-failed","pr-unread-at-push","no-worktree","no-clone","logs-unread","unread","index-unread","head-unread","check-could-not-run","stale","resolver-claim","held","queued","base-moved"]'
+MRR_TRANSIENT_WHYS='["push-failed","pr-unread-at-push","no-worktree","no-clone","logs-unread","unread","index-unread","head-unread","check-could-not-run","stale","resolver-claim","held","queued","base-moved","own-pr-unread"]'
 MRR_LOOP_JQ='
   def base: sub(":r[0-9]+$"; "");
   def retry: (capture(":r(?<k>[0-9]+)$") | .k | tonumber) // 0;
@@ -143,7 +154,7 @@ mrr_history_load() {
   [ -n "$q" ] && command -v mrr_actions_get >/dev/null 2>&1 || return 1
   t=$(mktemp "${TMPDIR:-/tmp}/mrr-hist.XXXXXX") || return 1
   mrr_actions_get "$q" > "$t" 9>&- && MRR_HIST=$(jq -c 'if (.actions | type) != "array" then error("no actions") else . end
-    | [.actions[] | {action_key, lever, approach, state, evidence: (.evidence | {why, skipped, act_rc, outcome, pushed_sha, recovered, fix_class, job_ids, kept: ((.kept | type) == "object")})}]' "$t" 2>/dev/null) || MRR_HIST=""
+    | [.actions[] | {action_key, lever, approach, state, evidence: (.evidence | {why, skipped, act_rc, outcome, pushed_sha, recovered, fix_class, job_ids, kept: ((.kept | type) == "object" or ((.branch | type) == "string" and .branch != ""))})}]' "$t" 2>/dev/null) || MRR_HIST=""
   rm -f "$t"
   [ -n "$MRR_HIST" ]
 }
@@ -161,12 +172,20 @@ mrr_next_try() {
     | if $n == null then "new \($b)"
       elif $n.state | IN("started", "dispatched") then "replay \($n.approach)"
       elif $n | transient and billed and (.evidence.kept != true) then "spent"
-      elif $n | transient then ($n.approach | retry) as $k | if $k < $max then "new \($b):r\($k + 1)" else "spent" end
+      elif $n | transient then
+        if ([.[] | select(.lever == $l and (.approach | base) == $b and transient and why != "held")] | length) > $max then "spent"
+        else (if ($n | why) == "held" then "held" else "new" end) + " \($b):r\(($n.approach | retry) + 1)" end
       elif $n.state | IN("done", "cleared", "returned") then
         if $n.evidence.fix_class == "rerun" and ($n.evidence.job_ids | type) == "array"
            and ([$i.failed_runs[]?.id | select(. != null)] - $n.evidence.job_ids | length) > 0 then "spent"
         else "replay \($n.approach)" end
       else "spent" end' <<<"$MRR_HIST" 2>/dev/null) || r=""
+  if [[ $r == "held "* ]]; then
+    # A held ticket waits with no new row: a row per tick would dispatch a lane run per tick.
+    declare -F mrf_hold_verdict >/dev/null || { echo hold-unread; return 0; }
+    mrf_hold_verdict "$it" >/dev/null
+    case $? in 0) r="new ${r#* }" ;; 1) echo held; return 0 ;; *) echo hold-unread; return 0 ;; esac
+  fi
   case "$r" in
     "new main-ticket"*)
       # Before the row exists: a row at the cap would end this head's ticket.
@@ -244,7 +263,7 @@ _mrr_loop_log() { if declare -F log >/dev/null; then log "$*"; fi; }
 _mrr_row_end() { mrr_action_patch "$1" "$(jq -nc --arg s "$2" --argjson e "$3" '{state: $s, evidence_json: $e}')" >/dev/null 9>&-; }
 
 mrr_stale_sweep() {
-  local deadline="${1:-}" cut t st rc n=0 ns=0 ni=0 key fp tgt appr ck why
+  local deadline="${1:-}" cut t st rc n=0 ns=0 ni=0 holds key fp tgt appr ck why
   cut=$(date -u -d "@$(( $(date -u +%s) - $(mrr_dispatch_stale_min) * 60 ))" +%FT%TZ)
   t=$(mktemp -d "${TMPDIR:-/tmp}/mrr-stale.XXXXXX") || return 1
   for st in dispatched started; do
@@ -255,9 +274,10 @@ mrr_stale_sweep() {
   n=$(cat "$t/dispatched" "$t/started" | grep -c .)
   # The fix rows first, then the claim rows that no open fix row owns.
   jq -r --arg c "$cut" 'select((.lever | IN("mechanical", "codefix")) and .updated_at < $c and .evidence.queued != true)
-    | [(if .approach | startswith("spend:") then 1 else 0 end), .action_key, .fingerprint, (.target | @uri), .approach] | @tsv' \
+    | [(if .approach | startswith("spend:") then 1 else 0 end),
+       (if (.evidence.kept | type) == "object" or ((.evidence.branch | type) == "string" and .evidence.branch != "") then 1 else 0 end), .action_key, .fingerprint, (.target | @uri), .approach] | @tsv' \
     "$t/dispatched" "$t/started" 2>/dev/null | sort -n > "$t/old"
-  while IFS=$'\t' read -r _ key fp tgt appr; do
+  while IFS=$'\t' read -r _ holds key fp tgt appr; do
     [ -z "$deadline" ] || [ "$(date +%s)" -lt "$deadline" ] || break
     if [[ $appr == spend:* ]]; then
       grep -qxF "$key" "$t/seen" 2>/dev/null || _mrr_row_end "$key" observed '{"outcome":"interrupted"}'
@@ -267,10 +287,10 @@ mrr_stale_sweep() {
       && ck=$(jq -r --arg a "spend:${key:0:12}" 'if (.actions | type) != "array" then error("no actions") else . end
            | [.actions[] | select(.approach == $a)] | first // {} | "\(.action_key // "") \(.state // "")"' "$t/cl" 2>/dev/null) \
       || { _mrr_loop_log "stale row ${key:0:12}: its claim is not read; not closed"; continue; }
-    why=stale; [ "$ck" = " " ] || why=agent-interrupted
+    why=stale; [ "$ck" = " " ] || [ "$holds" = 1 ] || why=agent-interrupted
     _mrr_row_end "$key" failed "{\"why\":\"$why\"}" || { _mrr_loop_log "stale row ${key:0:12} not patched (HTTP ${JOBS_HTTP:-none})"; continue; }
-    if [ "$why" = stale ]; then ns=$((ns + 1)); continue; fi
-    ni=$((ni + 1))
+    if [ "$why" = stale ]; then ns=$((ns + 1)); else ni=$((ni + 1)); fi
+    # No claim: ck is one space, so its state is empty.
     [ "${ck#* }" != started ] || { _mrr_row_end "${ck% *}" observed '{"outcome":"interrupted"}' && printf '%s\n' "${ck% *}" >> "$t/seen"; }
   done < "$t/old"
   [ $((ns + ni)) = 0 ] || _mrr_loop_log "stale rows: read=$n stale=$ns agent-interrupted=$ni"

@@ -1,0 +1,12 @@
+{
+  "env": "BOARD_INTAKE_READS_MAX",
+  "read_in": "bin/lib/hosted-board-intake.sh",
+  "type": "int",
+  "default": 60,
+  "min": 1,
+  "max": 1000,
+  "unit": "tickets",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-8922: settings row lane.board-intake.board_intake_reads_max. The most tickets one tick reads from the tracker for one project. The rest waits for the next tick, and the watermark does not move until then. A value that is not an integer of 1 or more is 60. Read by hbi_tick as hbi_knob \"${BOARD_INTAKE_READS_MAX:-}\" 60."
+}

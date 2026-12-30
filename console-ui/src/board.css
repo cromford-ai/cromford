@@ -44,6 +44,16 @@
 .hb-composer { align-items: flex-end; }
 .hb-composer__field { flex: 1 1 30ch; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 
+/* BH-8922: a mirrored project. */
+.hb-source { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.hb-mirror { margin-bottom: 8px; }
+.hb-mirror__text { flex: 1 1 24ch; min-width: 0; overflow-wrap: anywhere; }
+.hb-adopt { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.hb-adopt p { margin: 0; }
+.hb-remaining { margin: 0; padding-left: 18px; }
+.hb-writes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.hb-writes__list { list-style: none; margin: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+
 @media (max-width: 480px) {
   .hb-filter { flex: 1 1 calc(50% - 6px); }
   .hb-filter .knob__input { width: 100%; }

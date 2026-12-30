@@ -1,0 +1,1 @@
+{"name":"lane-off-board-intake","readers":["bin/hosted-board-intake.sh"],"box_scoped":true,"what":"stops the copy of connected trackers into the hosted board: hosted-board-intake.sh exits 0 and asks no tracker. Writes that people make on mirrored tickets stay pending and go out when the lane is on again"}

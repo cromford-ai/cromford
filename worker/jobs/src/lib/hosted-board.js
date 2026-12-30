@@ -11,8 +11,10 @@ import { json, nowIso } from "./http.js";
 
 // ── SQL ─────────────────────────────────────────────────────────────────────
 export const TOKEN_SQL = "SELECT project, role, actor_name, revoked_at FROM hosted_board_tokens WHERE token_hash=?1";
-export const BOARDS_SQL = "SELECT id, name, key_prefix FROM hosted_board_boards WHERE project=?1 AND archived_at IS NULL ORDER BY id";
-export const BOARD_SQL = "SELECT id, name, key_prefix FROM hosted_board_boards WHERE project=?1 AND id=?2 AND archived_at IS NULL";
+// SELECT *: the mirror_* columns (BH-8922) are added on the first intake
+// request, so naming one here would fail on a database without them.
+export const BOARDS_SQL = "SELECT * FROM hosted_board_boards WHERE project=?1 AND archived_at IS NULL ORDER BY id";
+export const BOARD_SQL = "SELECT * FROM hosted_board_boards WHERE project=?1 AND id=?2 AND archived_at IS NULL";
 const LIST_COLS = `id, number, key, title, status, waiting_on, triage_verdict, type, priority, labels, assignee_kind,
   assignee_id, parent_id, depends_on, source, external_id, external_url, comment_count, reporter_id, reporter_name,
   last_activity_at, turn_changed_at, created_at, updated_at`;

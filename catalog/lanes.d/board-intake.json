@@ -1,11 +1,21 @@
 {
   "id": "board-intake",
-  "name": "Hosted board intake (seam)",
-  "scope": "hub",
+  "name": "Hosted board intake (copy a connected tracker into the hosted board, send the writes made there)",
+  "scope": "box",
   "script": "bin/hosted-board-intake.sh",
-  "cadence": "on demand (via nothing yet: wave 5 of BH-7913 schedules it; no cron line)",
+  "cadence": "*/10 * * * *",
   "boxes": [
-    "hub"
+    "project-4",
+    "hub",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-10",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
   ],
   "switch": {
     "kind": "flag",

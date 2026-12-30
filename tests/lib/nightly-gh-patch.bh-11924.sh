@@ -7,7 +7,8 @@
 #       FAKE_PATCH_STATUS refuses; FAKE_PATCH_STUCK=1 answers 200 and moves nothing.
 #   GET  repos/o/r/issues/<n>/comments        the rows of $FAKE_COMMENTS/<n>.json
 #       (`since` is honoured); FAKE_COMMENTS_STATUS refuses.
-#   POST repos/o/r/issues/<n>/comments        is kept there as a Bot comment too.
+#   POST repos/o/r/issues/<n>/comments        is kept there as a Bot comment too, with an id
+#       as GitHub sends one (tracker_read refuses a comment without it, BH-8922).
 set -u
 BASE="$(dirname "$0")/nightly-gh-fake.bh-11535.sh"
 CD="${FAKE_COMMENTS:?FAKE_COMMENTS is not set}"; ISO="${FAKE_ISO:-2026-12-27T03:00:00Z}"
@@ -43,7 +44,7 @@ case "$M $R" in
   "POST repos/"*"/issues/$N/comments")
     if [ -z "${FAKE_COMMENT_STATUS:-}" ] && [ -r "$BODY" ]; then
       mkdir -p "$CD"; [ -s "$CD/$N.json" ] || echo '[]' > "$CD/$N.json"
-      jq -c --rawfile b "$BODY" --arg t "$ISO" '. + [{user: {login: "cromford[bot]", type: "Bot"}, body: $b, created_at: $t, updated_at: $t}]' "$CD/$N.json" > "$CD/$N.p" && mv -f "$CD/$N.p" "$CD/$N.json"
+      jq -c --rawfile b "$BODY" --arg t "$ISO" '. + [{id: (length + 1), user: {login: "cromford[bot]", type: "Bot"}, body: $b, created_at: $t, updated_at: $t}]' "$CD/$N.json" > "$CD/$N.p" && mv -f "$CD/$N.p" "$CD/$N.json"
     fi ;;
 esac
 exec bash "$BASE" "$@"

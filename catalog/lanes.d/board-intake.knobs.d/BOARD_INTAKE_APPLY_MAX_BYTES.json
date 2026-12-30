@@ -1,0 +1,12 @@
+{
+  "env": "BOARD_INTAKE_APPLY_MAX_BYTES",
+  "read_in": "bin/lib/hosted-board-intake.sh",
+  "type": "int",
+  "default": 100000,
+  "min": 10000,
+  "max": 1000000,
+  "unit": "bytes",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-8922: settings row lane.board-intake.board_intake_apply_max_bytes. The size of one apply request to the worker. The comments of a larger ticket go in more than one request. A value that is not an integer of 1 or more is 100000. Read by hbi_tick as hbi_knob \"${BOARD_INTAKE_APPLY_MAX_BYTES:-}\" 100000."
+}

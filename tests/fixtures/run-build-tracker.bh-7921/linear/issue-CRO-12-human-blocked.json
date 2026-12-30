@@ -66,6 +66,7 @@
       "comments": {
         "nodes": [
           {
+            "id": "00000000-0000-0000-0000-c00000000001",
             "body": "Reports page only, please.",
             "createdAt": "2026-10-20T10:00:00.000Z",
             "user": {
@@ -75,6 +76,7 @@
             "botActor": null
           },
           {
+            "id": "00000000-0000-0000-0000-c00000000002",
             "body": "Comma separated, UTF-8.",
             "createdAt": "2026-10-20T11:00:00.000Z",
             "user": {
@@ -84,6 +86,7 @@
             "botActor": null
           },
           {
+            "id": "00000000-0000-0000-0000-c00000000003",
             "body": "Please also add a date column.",
             "createdAt": "2026-10-21T11:30:00.000Z",
             "user": {
@@ -93,6 +96,7 @@
             "botActor": null
           },
           {
+            "id": "00000000-0000-0000-0000-c00000000004",
             "body": "**This build is blocked and stopped - an agent is adjudicating it.**\n\nThe test-tamper gate refused it, so no pull request was opened and no reviewer was asked.",
             "createdAt": "2026-10-21T12:00:00.000Z",
             "user": {

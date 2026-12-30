@@ -59,7 +59,7 @@ run_lane "$HG" run --project p-n13
 has "N13 a newer resume row: outcome done" 'outcome=done ' "$(actline "$HG" p-n13 FX-1)"
 eq "N13 the arm ran once" "$(grep -c '^FX-1$' "$HG/arm.calls")" 1
 act_p p-hc; issues p-hc 1; ffw_seed_ticket p-hc FX-1 ready "$(iso_ago 30)"
-jq -nc --arg at "$(iso_ago 45)" '[{user: {login: "a-person"}, body: "HOLD: wait for the vendor", created_at: $at}]' > "$T/ffw-gh/p-hc/comments.1.json"
+jq -nc --arg at "$(iso_ago 45)" '[{id: 7001, user: {login: "a-person"}, body: "HOLD: wait for the vendor", created_at: $at}]' > "$T/ffw-gh/p-hc/comments.1.json"
 : > "$HG/arm.calls"
 run_lane "$HG" run --project p-hc
 has "HC a HOLD comment by a person: gate=held:hold-comment" 'outcome=held .* gate=held:hold-comment$' "$(actline "$HG" p-hc FX-1)"

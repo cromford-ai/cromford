@@ -28,6 +28,7 @@ import { d1Guarded, json } from "../lib/http.js";
 import { ensureTable, laneName, REGISTRY_SEED_ACTOR, WAKE_REPO_RE } from "../lib/core.js";
 import { CONFIG_KINDS, configChangeStmts } from "../lib/config-changes.js";
 import { invalidateSettings } from "../lib/settings-cache.js";
+import { mirrorKey, mirrorState } from "../lib/hosted-board-intake.js";
 
 export const ADAPTERS = ["linear", "jira", "board", "github-issues"];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;          // routes/projects.js
@@ -196,6 +197,7 @@ function connectionRow(state, project) {
     project,
     adapter: a.adapter,
     adapterSource: a.adapterSource,
+    mirror: mirrorState(state.rows.get(mirrorKey(project))), // BH-8922: on | adopted | off
     ...(a.adapterError ? { adapterError: a.adapterError } : {}),
     status: null,
     team: f.team,

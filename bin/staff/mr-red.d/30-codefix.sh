@@ -45,8 +45,12 @@
 #     rc 74-79 = failed agent-refused:<rc> (nothing billed); rc 0 and no diff = failed agent-empty. The claim row goes to
 #     state observed with {outcome, rc}: answered, refused or failed.
 #     After an answered call this row is tried again (mrr_next_try: billed) only
-#     when it holds its fix (evidence.kept, below): that try pushes the kept
-#     commit. The same fix is never bought twice.
+#     when it holds its fix: evidence.kept (that try pushes the kept commit) or
+#     evidence.branch (that try opens the PR of the pushed branch). Both are
+#     below. The same fix is never bought twice.
+#     In merge-conflict mode MERGE_HEAD must still be the base that was merged
+#     before the call. The agent ended or changed the merge = failed
+#     merge-state-lost, no push.
 #   5 the gated list: every path the agent changed, without what the red run had
 #     already written (the tree is cleaned after that run). Then the test-edit
 #     gate: a changed tests/, *.test.*, *_test.*, *.spec.*, *.spec-*, e2e/,
@@ -57,6 +61,8 @@
 #     file never passes. Else the tree is reset: failed test-edit-unjustified.
 #     In merge-conflict mode the gate reads the conflicted files plus every
 #     other path the agent changed after the base's merge (index, tree, new).
+#     A new file that the commands write is not in it: they run once on the PR
+#     head before the merge, only to find these files.
 #     Two rules of that mode come first. A conflicted test path = declined
 #     conflicted-test, before the spend: the gate would refuse its resolution.
 #     And every conflicted file needs a resolution (_mrr_cf_unresolved): no
@@ -64,13 +70,17 @@
 #     it is binary) a `resolved` entry of the report that matches the tree.
 #     Else failed conflict-unresolved, no push.
 #   6 the gated list is staged by name and the tree is made equal to the index
-#     (mrf_stage), then the commands again (plus the suites the agent ran, same
-#     forms). Not green = failed still-red, no push.
-#   7 commit of the index with the trailer (a file the green run wrote is not in
-#     it), a normal push. The PR tip is Mr Red's own fix
-#     commit: at staff.mr-red.authority.force_push=on the new commit replaces
-#     it (--force-with-lease); at off (the seed) it goes on top, plus one
-#     dry_run=1 row (approach force-push) with the exact command. A failed
+#     (mrf_stage), then the commit of the index with the trailer. The commit goes
+#     into the row (_mrr_cf_keep) before the commands run again (plus the suites
+#     the agent ran, same forms), so a check that cannot run does not drop it.
+#     Not green = failed still-red, no push, and the row drops the fix.
+#   7 a normal push of that commit (a file the green run wrote is not in it).
+#     The PR tip is Mr Red's own fix commit: at
+#     staff.mr-red.authority.force_push=on the new commit replaces
+#     it (--force-with-lease); at off (the seed) it goes on top, plus, after the
+#     green run, one dry_run=1 row (approach force-push) with the exact command.
+#     The retry of a kept commit that replaces the tip reads the row again: not on
+#     = failed kept-fix-force-push-off, no push. A failed
 #     push reads the PR again first. The PR is closed (failed pr-closed-at-push),
 #     its head moved, a push by someone else during the fix (failed
 #     head-moved-at-push), or it cannot be read (failed pr-unread-at-push): no
@@ -79,7 +89,10 @@
 #     failed push-failed, no close. Only a refusal on an unmoved open head =
 #     branch mr-red/<n>-<fp12>, a replacement PR (Supersedes #<n>), a
 #     comment with <!-- mr-red:replacement <fp12> --> and #<n> closed
-#     (evidence old_pr_closed: false = GitHub did not close it).
+#     (evidence old_pr_closed: false = GitHub did not close it). The row gets
+#     the pushed branch before the POST. A POST that failed (push-failed) or gave
+#     no answer (own-pr-unread) is transient: the next try opens the PR from that
+#     branch (_mrr_cf_branch_retry), after it read the PRs of the branch.
 #     target_kind main = Mr Red's own PR from mr-red/main-<fp12>; its body
 #     starts with `Red main: #<n>` when the payload names a hotfix issue. Own PRs get
 #     staff.mr-red.own_pr_labels, never the merge-queue label; Mr Red never
@@ -322,7 +335,7 @@ mrr_codefix_main_red() {
 }
 _mrr_cf_work1() {
   local pay="$1" key kind project repo n tk ticket body cmds red_at green_at model to root pf out rc report rkind
-  local changed tc rs diag tests_ok=1 f sha pid tip lease="" pr_url="" ref fp12 base auth tlines mode conflicted="" logn why pre agent_committed=false verb left ckey try res=green opc="" lmin
+  local changed tc rs diag tests_ok=1 f sha pid tip lease="" pr_url="" ref fp12 base auth tlines mode conflicted="" logn why pre agent_committed=false verb left ckey try res=green opc="" lmin dry="" mhead=""
   root=$(_mrf_root) || return 1
   key=$(jq -r .action_key <<<"$pay"); kind=$(jq -r '.target_kind // "pr"' <<<"$pay")
   project=$(jq -r .project <<<"$pay"); repo=$(jq -r .repo <<<"$pay"); n=$(jq -r '.target | ltrimstr("#")' <<<"$pay")
@@ -331,20 +344,37 @@ _mrr_cf_work1() {
   fp12=$(jq -r '.fingerprint[0:12]' <<<"$pay")
   mrf_work_start "$pay" || return 0
   base=$MRF_BASE
-  mrf_item_logs "$pay"
   mode=$(jq -r '.approach // "codefix"' <<<"$pay"); try=${mode#"$(mrr_approach_base "$mode")"}; mode=${mode%"$try"}; try=${try/:/-}
+  # A retry of a fix that is paid for: the row of an earlier try has its commit or
+  # its pushed branch. No model, no claim, no call; for a branch no check either.
+  if [ -n "$try" ]; then
+    _mrr_cf_kept_load "$pay" "$mode"; rc=$?
+    [ "$rc" != 2 ] || { mrf_patch "$key" failed '{"why":"unread"}'; return 0; }
+    [ -z "$MRR_KEPT_BRANCH" ] || { _mrr_cf_branch_retry; return 0; }
+  fi
+  mrf_item_logs "$pay"
   # 2 the red repro, before any spend.
   cmds="$MRF_WTD/cmds"; mrf_verify_cmds "$MRF_WT" codefix > "$cmds"
   MRF_CHECK_OUT="$MRF_WTD/check.out"; : > "$MRF_CHECK_OUT"
+  : > "$MRF_WTD/dirt"
   if [ "$mode" = merge-conflict ]; then
     # Red = the PR's base does not merge into the head. A clean merge is
     # lever 20's case: declined. The agent resolves the conflicted files.
     git -C "$MRF_WT" merge-base --is-ancestor "origin/$base" HEAD 2>/dev/null && { mrf_patch "$key" declined '{"why":"not-red-here"}'; return 0; }
+    # Which files do the checks write? One run on the PR head, before the merge.
+    # Its result says nothing about the conflict. A kept fix does not need it.
+    if [ -s "$cmds" ] && [ "${MRF_LOGS_OK:-0}" = 1 ] && [ -z "${MRR_KEPT:-}" ]; then
+      mrf_run_checks "$MRF_WT" "$cmds" >/dev/null
+      mrf_dirt "$MRF_WT" > "$MRF_WTD/dirt"
+      mrf_tree_clean "$MRF_WT" || { mrf_patch "$key" failed '{"why":"head-unread"}'; return 0; }
+    fi
     if mrf_git_auth "$MRF_SLUG" gi_git -C "$MRF_WT" merge -q --no-commit --no-ff "origin/$base" >/dev/null 2>&1; then
       git -C "$MRF_WT" merge --abort >/dev/null 2>&1; mrf_patch "$key" declined '{"why":"not-red-here"}'; return 0
     fi
     conflicted=$(git -C "$MRF_WT" -c core.quotePath=false diff --name-only --diff-filter=U)
-    [ -n "$conflicted" ] || { git -C "$MRF_WT" merge --abort >/dev/null 2>&1; mrf_patch "$key" failed '{"why":"merge-failed"}'; return 0; }
+    # The merged base, as git recorded it: read again after the agent.
+    mhead=$(git -C "$MRF_WT" rev-parse -q --verify MERGE_HEAD 2>/dev/null) || mhead=""
+    [ -n "$conflicted" ] && [ -n "$mhead" ] || { git -C "$MRF_WT" merge --abort >/dev/null 2>&1; mrf_patch "$key" failed '{"why":"merge-failed"}'; return 0; }
     # An unread job log leaves the command list short: no spend, no push.
     [ "${MRF_LOGS_OK:-0}" = 1 ] || { git -C "$MRF_WT" merge --abort >/dev/null 2>&1; mrf_patch "$key" failed '{"why":"logs-unread"}'; return 0; }
     # A resolved test file is a test edit, and the gate below has no reason for
@@ -370,30 +400,26 @@ _mrr_cf_work1() {
   fi
   red_at=$(mrf_now)
   # What the red run wrote into the tree is not the agent's work.
-  : > "$MRF_WTD/dirt"
   if [ "$mode" != merge-conflict ]; then
     mrf_dirt "$MRF_WT" > "$MRF_WTD/dirt"
     mrf_tree_clean "$MRF_WT" || { mrf_patch "$key" failed '{"why":"head-unread"}' "$red_at"; return 0; }
   fi
-  # A retry of a fix that is paid for: its commit is in the row of the try
-  # before. No model, no claim, no call.
-  if [ -n "$try" ]; then
-    _mrr_cf_kept_load "$pay" "$mode"; rc=$?
-    [ "$rc" != 2 ] || { mrf_patch "$key" failed '{"why":"unread"}' "$red_at"; return 0; }
-    if [ "$rc" = 0 ]; then
-      [ "$mode" = merge-conflict ] && git -C "$MRF_WT" merge --abort >/dev/null 2>&1
-      out=$(mrf_git_auth "$MRF_SLUG" _mrr_cf_kept_restore "$key") || { mrf_patch "$key" failed '{"why":"kept-fix-unreadable"}' "$red_at"; return 0; }
-      read -r sha pid <<<"$out"
-      jq -r '.cmds // ""' <<<"$MRR_KEPT" | awk 'NF' > "$cmds"
-      tc=$(jq -c '.test_changes // []' <<<"$MRR_KEPT"); rkind=$(jq -r '.kind // "product"' <<<"$MRR_KEPT"); rs=$(jq -c '.resolved // []' <<<"$MRR_KEPT")
-      diag=$(jq -r '.diagnosis // ""' <<<"$MRR_KEPT"); agent_committed=$(jq -r '.agent_committed == true' <<<"$MRR_KEPT")
-      res=green; [ ! -s "$cmds" ] || res=$(mrf_run_checks "$MRF_WT" "$cmds")
-      [ "$res" != norun ] || { mrf_norun_row "$key" '{}' "$red_at"; return 0; }
-      [ "$res" = green ] || { mrf_patch "$key" failed '{"why":"still-red","kept_fix":true}' "$red_at"; return 0; }
-      if [ -s "$cmds" ]; then green_at=$(mrf_now); else green_at=""; fi
-      lease=$(jq -r .head <<<"$pay")
-      _mrr_cf_deliver; return 0
-    fi
+  # The kept commit of the try before: the checks run on it again, then the push.
+  if [ -n "${MRR_KEPT:-}" ]; then
+    [ "$mode" = merge-conflict ] && git -C "$MRF_WT" merge --abort >/dev/null 2>&1
+    out=$(mrf_git_auth "$MRF_SLUG" _mrr_cf_kept_restore "$key"); rc=$?
+    [ "$rc" != 3 ] || { mrf_patch "$key" failed '{"why":"kept-fix-force-push-off"}' "$red_at"; return 0; }
+    [ "$rc" = 0 ] || { mrf_patch "$key" failed '{"why":"kept-fix-unreadable"}' "$red_at"; return 0; }
+    read -r sha pid <<<"$out"
+    jq -r '.cmds // ""' <<<"$MRR_KEPT" | awk 'NF' > "$cmds"
+    tc=$(jq -c '.test_changes // []' <<<"$MRR_KEPT"); rkind=$(jq -r '.kind // "product"' <<<"$MRR_KEPT"); rs=$(jq -c '.resolved // []' <<<"$MRR_KEPT")
+    diag=$(jq -r '.diagnosis // ""' <<<"$MRR_KEPT"); agent_committed=$(jq -r '.agent_committed == true' <<<"$MRR_KEPT")
+    res=green; [ ! -s "$cmds" ] || res=$(mrf_run_checks "$MRF_WT" "$cmds")
+    [ "$res" != norun ] || { mrf_norun_row "$key" '{}' "$red_at"; return 0; }
+    [ "$res" = green ] || { mrf_patch "$key" failed '{"why":"still-red","kept_fix":true}' "$red_at"; return 0; }
+    if [ -s "$cmds" ]; then green_at=$(mrf_now); else green_at=""; fi
+    lease=$(jq -r .head <<<"$pay")
+    _mrr_cf_deliver; return 0
   fi
   # 3 the model route.
   model=$(lane_role_model stage.mr-red-fix 2>/dev/null); rc=$?
@@ -442,6 +468,14 @@ _mrr_cf_work1() {
     git -C "$MRF_WT" reset -q --soft "$pre" || { mrf_patch "$key" failed '{"why":"agent-committed"}' "$red_at"; return 0; }
     agent_committed=true
   fi
+  # The merge must still be there with the same base. Without it the commit has one
+  # parent, or the parent the agent wrote. The file is compared as a whole: a
+  # second line is a second merged commit.
+  if [ "$mode" = merge-conflict ] \
+     && [ "$(cat "$(git -C "$MRF_WT" rev-parse --path-format=absolute --git-path MERGE_HEAD 2>/dev/null)" 2>/dev/null)" != "$mhead" ]; then
+    mrf_tree_clean "$MRF_WT"
+    mrf_patch "$key" failed '{"why":"merge-state-lost"}' "$red_at"; return 0
+  fi
   report=$(awk '/^```mr-red-report[[:space:]]*$/ { on = 1; next } on && /^```/ { exit } on' "$out" 2>/dev/null | jq -c 'select(type == "object")' 2>/dev/null | head -1)
   [ -n "$report" ] || report='{"kind":"product"}'
   rkind=$(jq -r '.kind // "product"' <<<"$report")
@@ -460,6 +494,18 @@ _mrr_cf_work1() {
       git -C "$MRF_WT" -c core.quotePath=false ls-files -s 2>/dev/null | sort | comm -3 - <(sort "$MRF_WTD/index.pre") | sed 's/^\t//' | cut -f2-
       git -C "$MRF_WT" -c core.quotePath=false diff --name-only --no-renames 2>/dev/null
       git -C "$MRF_WT" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null; } | awk 'NF && !s[$0]++')
+    # Left out: a new file that the checks write on the PR head too. A path of
+    # index.pre stays: it is a conflicted file or a file of the base. The agent can
+    # have staged a dropped file, so it leaves the index; mrf_stage then cleans it
+    # from the tree.
+    : > "$MRF_WTD/dropped"
+    changed=$(awk -v out="$MRF_WTD/dropped" '
+      FILENAME == "-" { if ($0 in n) print > out; else print; next }
+      { p = substr($0, index($0, "\t") + 1) }
+      FILENAME ~ /\/dirt$/ { if ($1 == "new") n[p]; next }
+      { delete n[p] }' "$MRF_WTD/dirt" "$MRF_WTD/index.pre" - <<<"$changed")
+    tr '\n' '\0' < "$MRF_WTD/dropped" | git -C "$MRF_WT" update-index --force-remove -z --stdin >/dev/null 2>&1 \
+      || { mrf_patch "$key" failed '{"why":"commit-failed"}' "$red_at"; return 0; }
   else
     # Left out: a new file that the red run made too, and a tracked file with the
     # content that run gave it (the agent ran the same check). A moved test file
@@ -499,26 +545,15 @@ _mrr_cf_work1() {
     mrf_patch "$key" failed "$(jq -nc --argjson t "$tc" --arg k "$rkind" --argjson c "$agent_committed" '{why: "test-edit-unjustified", kind: $k, test_changes: $t, agent_committed: $c}')" "$red_at"
     return 0
   fi
-  # 6 stage the gated list and nothing else, then green again, with the suites
-  # the agent ran (same fixed forms). In codefix mode the index starts at HEAD.
+  # 6 stage the gated list and nothing else, and commit it. The suites the agent
+  # ran (same fixed forms) join the commands. In codefix mode the index starts at HEAD.
   { [ "$mode" = merge-conflict ] || git -C "$MRF_WT" reset -q; } && mrf_stage "$MRF_WT" <<<"$changed" \
     || { mrf_patch "$key" failed '{"why":"commit-failed"}' "$red_at"; return 0; }
   jq -r '.ran[]? // empty' <<<"$report" 2>/dev/null | while read -r f; do
     [[ $f == tests/*.sh ]] && _mrf_path_ok "$f" && [ -f "$MRF_WT/$f" ] && printf 'suite %s\n' "$f"
   done >> "$cmds"
   awk '!s[$0]++' "$cmds" > "$cmds.u" && mv -f "$cmds.u" "$cmds"
-  res=green; [ ! -s "$cmds" ] || res=$(mrf_run_checks "$MRF_WT" "$cmds")
-  [ "$res" != norun ] || { mrf_norun_row "$key" "$(jq -nc --argjson t "$tc" '{test_changes: $t}')" "$red_at"; return 0; }
-  if [ "$res" != green ]; then
-    # fallback 2000; row staff.mr-red.evidence_output_chars
-    mrf_patch "$key" failed "$(jq -nc --argjson t "$tc" --rawfile o "$MRF_CHECK_OUT" --argjson oc "$(_mrf_knob evidence_output_chars 2000)" '{why: "still-red", test_changes: $t, output: ($o | .[0:$oc])}')" "$red_at"
-    return 0
-  fi
-  # A merge-conflict item with no failed run has no red/green command: the
-  # only check that ran is "no conflict markers". Then verified_green_at stays
-  # empty and the row says so (BH-9541 refute review).
-  if [ -s "$cmds" ]; then green_at=$(mrf_now); else green_at=""; fi
-  # 7 commit and push, with the lease on the head this fix was built on.
+  # The lease is the head this fix was built on.
   lease=$(jq -r .head <<<"$pay")
   tip=$(git -C "$MRF_WT" rev-parse HEAD)
   if [ "$kind" = pr ] && [ "$mode" != merge-conflict ] && grep -qE '^Mr-Red-Action: [0-9a-f]{64}$' <<<"$(git -C "$MRF_WT" log -1 --format=%B HEAD)" \
@@ -527,40 +562,57 @@ _mrr_cf_work1() {
     # and a soft reset of a merge would fold main's changes into the fix.
     auth=$(mrr_setting authority.force_push off 2>/dev/null)   # fallback off; row staff.mr-red.authority.force_push
     if [ "$auth" = on ]; then git -C "$MRF_WT" reset -q --soft HEAD^ && lease=$tip
-    else verb=push; _mrr_cf_dry_row "$pay" force-push "$(jq -nc --arg c "git ${verb} --force-with-lease=refs/heads/$ref:$tip origin HEAD:refs/heads/$ref" '{why: "authority.force_push=off", command: $c}')"; fi
+    else verb=push; dry="git ${verb} --force-with-lease=refs/heads/$ref:$tip origin HEAD:refs/heads/$ref"; fi
   fi
   out=$(mrf_commit "$MRF_WT" "mr-red: code fix for $(jq -r '.checks[0] // ""' <<<"$pay") ($tk)" "$key") \
-    || { mrf_patch "$key" failed '{"why":"commit-failed"}' "$red_at" "$green_at"; return 0; }
+    || { mrf_patch "$key" failed '{"why":"commit-failed"}' "$red_at"; return 0; }
   read -r sha pid <<<"$out"
   # The diagnosis is cut: fallback 500; row staff.mr-red.diagnosis_chars
   diag=$(jq -r '.diagnosis // ""' <<<"$report" | cut -c1-"$(_mrf_knob diagnosis_chars 500)")
   rs=$([ "$mode" = merge-conflict ] && jq -c --rawfile u "$MRF_WTD/unmarked" '($u | split("\n")) as $U | [.resolved[]? | select(type == "object" and (.file as $f | $U | index($f) != null)) | {file, side}]' <<<"$report" || echo '[]')
   # The fix is paid for: it goes into the row before anything can fail.
   _mrr_cf_keep
+  # 7 green again. A check that cannot run leaves the fix in the row for the next
+  # try. A red one is final: the row drops the fix.
+  res=green; [ ! -s "$cmds" ] || res=$(mrf_run_checks "$MRF_WT" "$cmds")
+  [ "$res" != norun ] || { mrf_norun_row "$key" "$(jq -nc --argjson t "$tc" '{test_changes: $t}')" "$red_at"; return 0; }
+  if [ "$res" != green ]; then
+    # fallback 2000; row staff.mr-red.evidence_output_chars
+    mrf_patch "$key" failed "$(jq -nc --argjson t "$tc" --rawfile o "$MRF_CHECK_OUT" --argjson oc "$(_mrf_knob evidence_output_chars 2000)" '{why: "still-red", kept: null, test_changes: $t, output: ($o | .[0:$oc])}')" "$red_at"
+    return 0
+  fi
+  # A merge-conflict item with no failed run has no red/green command: the
+  # only check that ran is "no conflict markers". Then verified_green_at stays
+  # empty and the row says so (BH-9541 refute review).
+  if [ -s "$cmds" ]; then green_at=$(mrf_now); else green_at=""; fi
+  [ -z "$dry" ] || _mrr_cf_dry_row "$pay" force-push "$(jq -nc --arg c "$dry" '{why: "authority.force_push=off", command: $c}')"
   _mrr_cf_deliver
 }
 
-# _mrr_cf_deliver — the commit at HEAD to the PR's branch, or to Mr Red's own PR,
-# and the end of the row. Reads the locals of _mrr_cf_work1. evidence.kept stays
-# only on an end that a retry can deliver (push-failed, pr-unread-at-push, unread).
+# _mrr_cf_deliver [<pushed branch>] — the commit at HEAD to the PR's branch, or to
+# Mr Red's own PR, and the end of the row. With <pushed branch> the fix is on that
+# branch: no push, only the own PR. Reads the locals of _mrr_cf_work1.
+# evidence.kept stays only on an end that a retry can deliver (push-failed,
+# pr-unread-at-push, unread).
 _mrr_cf_deliver() {
+  local pushed="${1:-}"
   tlines=$(jq -r --arg k "$tk" '.[] | "TEST-CHANGE: \(.file): \(.why // "see the diff") (Mr Red, \($k))"' <<<"$tc")
   # A machine that comes back late: the row is closed, so another try may run.
   mrf_row_open "$pay" "$red_at" "$green_at" || return 0
   if [ "$kind" = main ]; then
-    _mrr_cf_own_pr "$pay" "mr-red/main-$fp12$try" main "Mr Red: fix main red $(jq -r '.checks[0] // ""' <<<"$pay")" "$tlines" "$(jq -r 'if .issue then "Red main: \(.issue)" else "" end' <<<"$pay")" || { _mrr_cf_own_pr_failed; return 0; }
-  elif mrf_push "$MRF_WT" "$ref" "$lease"; then
+    _mrr_cf_own_pr "$pay" "${pushed:-mr-red/main-$fp12$try}" main "Mr Red: fix main red $(jq -r '.checks[0] // ""' <<<"$pay")" "$tlines" "$(jq -r 'if .issue then "Red main: \(.issue)" else "" end' <<<"$pay")" "$pushed" || { _mrr_cf_own_pr_failed; return 0; }
+  elif [ -z "$pushed" ] && mrf_push "$MRF_WT" "$ref" "$lease"; then
     while IFS= read -r f; do
       [ -n "$f" ] && mrf_pr_body_line "$repo" "$n" "$f" "<!-- mr-red:test-change ${key:0:12} $(printf '%s' "$f" | cut -d: -f2 | tr -d ' ') -->"
     done <<<"$tlines"
   else
     # A10 only for a refusal on the head this fix was built on (BH-9541 review).
-    why=$(_mrr_cf_push_why "$pay")
+    why=""; [ -n "$pushed" ] || why=$(_mrr_cf_push_why "$pay")
     if [ -n "$why" ]; then
       mrf_patch "$key" failed "$(jq -nc --arg w "$why" --arg p "$pid" '{why: $w, patch_id: $p} + (if $w | IN("push-failed", "pr-unread-at-push") then {} else {kept: null} end)')" "$red_at" "$green_at"
       return 0
     fi
-    _mrr_cf_own_pr "$pay" "mr-red/$n-$fp12$try" "$base" "Mr Red: fix for #$n ($(jq -r '.checks[0] // ""' <<<"$pay"))" "$tlines" "Supersedes #$n" \
+    _mrr_cf_own_pr "$pay" "${pushed:-mr-red/$n-$fp12$try}" "$base" "Mr Red: fix for #$n ($(jq -r '.checks[0] // ""' <<<"$pay"))" "$tlines" "Supersedes #$n" "$pushed" \
       || { _mrr_cf_own_pr_failed; return 0; }
     printf 'Mr Red could not push to this branch, so the fix is in %s.\n\n<!-- mr-red:replacement %s -->\n' "$MRR_CF_PR_URL" "$fp12" > "$MRF_WTD/c.md"
     gh_rest_comment "$repo" "$n" "$MRF_WTD/c.md" || true
@@ -579,9 +631,45 @@ _mrr_cf_deliver() {
 }
 
 # _mrr_cf_own_pr_failed — the end of a row whose own PR did not open. With the
-# branch pushed the fix is reachable there, so the row does not keep it.
+# branch pushed the fix is reachable there ($MRR_CF_BRANCH_EV, sent once more here
+# in case the PATCH before the POST failed). Without it evidence.kept stays.
 _mrr_cf_own_pr_failed() {
-  mrf_patch "$key" failed "$(jq -nc --arg w "$MRR_CF_PR_WHY" --arg b "${MRR_CF_PR_BRANCH:-}" '{why: $w} + (if $b == "" then {} else {kept: null, branch: $b} end)')" "$red_at" "$green_at"
+  local st=failed; [ "$MRR_CF_PR_WHY" != own-pr-closed ] || st=declined
+  mrf_patch "$key" "$st" "$(jq -nc --arg w "$MRR_CF_PR_WHY" --argjson e "$MRR_CF_BRANCH_EV" '$e + {why: $w}')" "$red_at" "$green_at"
+}
+
+# THE PUSHED BRANCH. The fix of an own PR is on origin before the PR exists. So the
+# row gets {branch, branch_sha, patch_id, kind, diagnosis, test_changes, resolved,
+# agent_committed} and both check times right after the push, and drops
+# evidence.kept. A POST that fails, or a machine that is lost after it, then costs
+# no second call: mrr_next_try reads evidence.branch as a held fix.
+# _mrr_cf_branch_note <branch> — writes them. Sets MRR_CF_BRANCH_EV.
+_mrr_cf_branch_note() {
+  MRR_CF_BRANCH_EV=$(jq -nc --arg b "$1" --arg s "$sha" --arg p "$pid" --arg k "$rkind" --arg d "$diag" --argjson t "$tc" --argjson r "$rs" --argjson a "$agent_committed" \
+    '{branch: $b, branch_sha: $s, patch_id: $p, kind: $k, diagnosis: $d, test_changes: $t, resolved: $r, agent_committed: $a, kept: null}')
+  mrf_patch "$key" "" "$MRR_CF_BRANCH_EV" "$red_at" "$green_at" || log "action=${key:0:12} branch $1 not recorded (HTTP ${JOBS_HTTP:-none})"
+  return 0
+}
+
+# _mrr_cf_branch_retry — the retry of a row whose fix is on Mr Red's own branch
+# ($MRR_KEPT_BRANCH, from _mrr_cf_kept_load). The branch was pushed after a green
+# run and the PR's head did not move (mrf_work_start), so no check runs again: the
+# check times are the ones of that run. Reads and sets the locals of _mrr_cf_work1.
+_mrr_cf_branch_retry() {
+  local br=$MRR_KEPT_BRANCH who=$n ls
+  [ "$kind" != main ] || who=main
+  sha=$(jq -r '.branch_sha // ""' <<<"$MRR_KEPT")
+  # Only a name that _mrr_cf_deliver makes: a PR of any other branch is not Mr Red's.
+  if [[ ! $br =~ ^mr-red/"$who"-"$fp12"(-r[0-9]+)?$ ]] || [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then mrf_patch "$key" failed '{"why":"own-branch-bad"}'; return 0; fi
+  ls=$(mrf_git_auth "$MRF_SLUG" git -C "$MRF_WT" ls-remote origin "refs/heads/$br" 2>/dev/null) || { mrf_patch "$key" failed '{"why":"unread"}'; return 0; }
+  # No tip = someone deleted the branch.
+  [ "${ls%%[[:space:]]*}" = "$sha" ] || { mrf_patch "$key" failed '{"why":"own-branch-moved"}'; return 0; }
+  read -r red_at green_at <<<"$(jq -r '"\(.red_at // "-") \(.green_at // "-")"' <<<"$MRR_KEPT")"
+  red_at=${red_at#-}; green_at=${green_at#-}
+  pid=$(jq -r '.patch_id // "none"' <<<"$MRR_KEPT"); tc=$(jq -c '.test_changes // []' <<<"$MRR_KEPT"); rkind=$(jq -r '.kind // "product"' <<<"$MRR_KEPT")
+  rs=$(jq -c '.resolved // []' <<<"$MRR_KEPT"); diag=$(jq -r '.diagnosis // ""' <<<"$MRR_KEPT"); agent_committed=$(jq -r '.agent_committed == true' <<<"$MRR_KEPT")
+  _mrr_cf_branch_note "$br"
+  _mrr_cf_deliver "$br"
 }
 
 # THE KEPT FIX. An answered call is billed and never made again. So the commit is
@@ -602,32 +690,42 @@ _mrr_cf_keep() {
 }
 
 # _mrr_cf_kept_load <payload> <mode> — sets MRR_KEPT and MRR_KEPT_KEY from the
-# newest codefix row of this head with a kept fix of that mode. rc 0 found, 1
-# none, 2 not read (the caller must not pay for a new call).
+# newest codefix row of this head that holds a fix of that mode: its evidence.kept,
+# or its pushed branch. For a branch it also sets MRR_KEPT_BRANCH, and MRR_KEPT is
+# the evidence plus red_at and green_at. rc 0 found, 1 none, 2 not read (the
+# caller must not pay for a new call).
 _mrr_cf_kept_load() {
   local out r
-  MRR_KEPT=""; MRR_KEPT_KEY=""
+  MRR_KEPT=""; MRR_KEPT_KEY=""; MRR_KEPT_BRANCH=""
   out=$(mrr_actions_get "$(jq -r '"fingerprint=\(.fingerprint)&target=\(.target | @uri)&limit=100"' <<<"$1")") || return 2
   r=$(jq -c --arg m "$2" 'if (.actions | type) != "array" then error("no actions") else . end
-    | [.actions[] | select(.lever == "codefix" and (.evidence.kept | type) == "object" and .evidence.kept.mode == $m)][0] // {}' <<<"$out" 2>/dev/null) || return 2
+    | [.actions[] | select(.lever == "codefix") | . as $a | if (.evidence.kept | type) == "object" then select(.evidence.kept.mode == $m) | {fix: .evidence.kept, branch: ""}
+        elif (.evidence.branch | type) == "string" and .evidence.branch != "" then select((.approach | sub(":r[0-9]+$"; "")) == $m)
+          | {fix: (.evidence + {red_at: .verified_red_at, green_at: .verified_green_at} | del(.payload)), branch: .evidence.branch}
+        else empty end | . + {key: $a.action_key}][0] // {}' <<<"$out" 2>/dev/null) || return 2
   [ "$r" != "{}" ] || return 1
-  MRR_KEPT_KEY=$(jq -r .action_key <<<"$r"); MRR_KEPT=$(jq -c .evidence.kept <<<"$r")
+  MRR_KEPT_KEY=$(jq -r .key <<<"$r"); MRR_KEPT=$(jq -c .fix <<<"$r"); MRR_KEPT_BRANCH=$(jq -r .branch <<<"$r")
 }
 
 # _mrr_cf_kept_restore <action key> — the kept commit at HEAD of the worktree, with
 # this row's trailer. Prints `<sha> <patch-id>`. rc 1 when it is not a commit on
-# the payload's head (or on its parent: the force-push mode replaces the tip).
+# the payload's head or on its parent. On the parent it replaces the tip, so rc 3
+# when staff.mr-red.authority.force_push is not on now: it can have changed since
+# the fix was made.
 _mrr_cf_kept_restore() {
   local s p1 tip
   s=$(jq -r '.sha // ""' <<<"$MRR_KEPT"); [[ $s =~ ^[0-9a-f]{40}$ ]] || return 1
   jq -r '.pack // ""' <<<"$MRR_KEPT" | base64 -d 2>/dev/null | git -C "$MRF_WT" index-pack --stdin --fix-thin >/dev/null 2>&1 || return 1
   tip=$(git -C "$MRF_WT" rev-parse HEAD) && p1=$(git -C "$MRF_WT" rev-parse -q --verify "$s^1") || return 1
-  [ "$p1" = "$tip" ] || [ "$p1" = "$(git -C "$MRF_WT" rev-parse -q --verify 'HEAD^1')" ] || return 1
+  if [ "$p1" != "$tip" ]; then
+    [ "$p1" = "$(git -C "$MRF_WT" rev-parse -q --verify 'HEAD^1')" ] || return 1
+    [ "$(mrr_setting authority.force_push off 2>/dev/null)" = on ] || return 3   # fallback off; row staff.mr-red.authority.force_push
+  fi
   git -C "$MRF_WT" reset -q --hard "$s" >/dev/null 2>&1 && git -C "$MRF_WT" clean -ffdq >/dev/null 2>&1 || return 1
   git -C "$MRF_WT" log -1 --format=%B | sed "s/^Mr-Red-Action: .*/Mr-Red-Action: $1/" \
     | gi_git -C "$MRF_WT" commit -q --amend -F - >/dev/null 2>&1 || return 1
   s=$(git -C "$MRF_WT" rev-parse HEAD) || return 1
-  printf '%s %s\n' "$s" "$(git -C "$MRF_WT" diff HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)"
+  printf '%s %s\n' "$s" "$(git -C "$MRF_WT" diff --no-ext-diff --no-textconv HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)"
 }
 
 # _mrr_cf_push_why <pay> — after a failed push to the PR head: prints why the
@@ -644,17 +742,50 @@ _mrr_cf_push_why() {
   return 0
 }
 
-# _mrr_cf_own_pr <pay> <branch> <base> <title> <test-change lines> <first body line>
-# — push <branch> and open Mr Red's own PR with the own_pr_labels. Sets MRR_CF_PR_URL.
-# On rc 1 MRR_CF_PR_WHY is push-failed (no PR exists) or own-pr-unread (GitHub
-# gave no readable answer: the PR may exist).
+# _mrr_cf_own_pr <pay> <branch> <base> <title> <test-change lines> <first body line> [<pushed branch>]
+# — push <branch>, record it in the row and open Mr Red's own PR with the
+# own_pr_labels. With <pushed branch> there is no push: the PRs of the branch are
+# read first, and an open one is used. Sets MRR_CF_PR_URL. On rc 1 MRR_CF_PR_WHY is
+# push-failed (no PR exists), own-pr-unread (GitHub gave no readable answer: the PR
+# may exist) or own-pr-closed (a person closed it: no new one).
 _mrr_cf_own_pr() {
-  local pay="$1" br="$2" base="$3" title="$4" tl="$5" first="$6" repo labels t num l ticket
-  repo=$(jq -r .repo <<<"$pay"); ticket=$(jq -r '.ticket // ""' <<<"$pay"); MRR_CF_PR_URL=""; MRR_CF_PR_WHY=push-failed; MRR_CF_PR_BRANCH=""
-  mrf_push "$MRF_WT" "$br" || return 1
-  MRR_CF_PR_BRANCH=$br
+  local pay="$1" br="$2" base="$3" title="$4" tl="$5" first="$6" pushed="${7:-}" repo labels num="" l
+  repo=$(jq -r .repo <<<"$pay"); MRR_CF_PR_URL=""; MRR_CF_PR_WHY=push-failed
+  if [ -z "$pushed" ]; then
+    MRR_CF_BRANCH_EV='{}'
+    mrf_push "$MRF_WT" "$br" || return 1
+    _mrr_cf_branch_note "$br"
+  else
+    _mrr_cf_own_pr_find || return 1
+  fi
+  [ -n "$num" ] || _mrr_cf_own_pr_open || return 1
   labels=$(mrr_setting own_pr_labels mr-red 2>/dev/null)   # fallback mr-red; row staff.mr-red.own_pr_labels
-  t="$MRF_WTD/pr.json"
+  while IFS= read -r l; do
+    [ -n "$l" ] && { TRK_SLUG="$repo" trk_gh_label_add "$num" "$l" >/dev/null < /dev/null || true; }
+  done < <(jq -rn --arg l "$labels" '$l | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))[]')
+  return 0
+}
+
+# _mrr_cf_own_pr_find — the PRs of the pushed branch $br. rc 0 with num set: one is
+# open. rc 0 with num empty: none was opened. rc 1: unread, or only a closed one.
+# Reads and sets the locals of _mrr_cf_own_pr.
+_mrr_cf_own_pr_find() {
+  local r
+  r=$(GH_REASON=write-readback gh_rest GET "repos/$repo/pulls?head=${repo%%/*}:$(jq -rn --arg b "$br" '$b | @uri')&state=all&per_page=10" \
+    | jq -r --arg b "$br" 'if type != "array" then error("no list") else . end | map(select(.head.ref == $b))
+      | (map(select(.state == "open")) | first) as $o | if $o != null then "open \($o.number) \($o.html_url)" elif . == [] then "none" else "closed" end' 2>/dev/null) || r=""
+  case "$r" in
+    "open "*) read -r _ num MRR_CF_PR_URL <<<"$r" ;;
+    none) ;;
+    closed) MRR_CF_PR_WHY=own-pr-closed; return 1 ;;
+    *) MRR_CF_PR_WHY=own-pr-unread; return 1 ;;
+  esac
+}
+
+# _mrr_cf_own_pr_open — the body and the POST of the own PR. Reads and sets the
+# locals of _mrr_cf_own_pr.
+_mrr_cf_own_pr_open() {
+  local t="$MRF_WTD/pr.json" ticket; ticket=$(jq -r '.ticket // ""' <<<"$pay")
   jq -rn --arg f "$first" --arg tl "$tl" --arg fp "$(jq -r '.fingerprint[0:12]' <<<"$pay")" --arg c "$(jq -r '.checks | join(", ")' <<<"$pay")" '
     [(if $f == "" then empty else $f end), "Mr Red fixed the red check(s) \($c). The checks ran red on the old tree and green on this one.",
      (if $tl == "" then empty else $tl end), "<!-- mr-red:replacement \($fp) -->"] | join("\n\n")' > "$t.body" || return 1
@@ -672,8 +803,5 @@ _mrr_cf_own_pr() {
   # <<< pr trailers
   num=$(jq -r '.number // empty' "$t.out"); MRR_CF_PR_URL=$(jq -r '.html_url // empty' "$t.out")
   [ -n "$num" ] || { MRR_CF_PR_WHY=own-pr-unread; return 1; }
-  while IFS= read -r l; do
-    [ -n "$l" ] && { TRK_SLUG="$repo" trk_gh_label_add "$num" "$l" >/dev/null < /dev/null || true; }
-  done < <(jq -rn --arg l "$labels" '$l | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))[]')
   return 0
 }

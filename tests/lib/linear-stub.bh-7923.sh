@@ -120,10 +120,12 @@ case "$op" in
         | select(\$since == 0 or ((.updatedAt | sub(\"\\\\.[0-9]+Z\$\"; \"Z\") | fromdateiso8601) >= (\$v.since | sub(\"\\\\.[0-9]+Z\$\"; \"Z\") | fromdateiso8601)))]
         | map($(node_row))), pageInfo: {hasNextPage: false, endCursor: null}}}}" "$I")" ;;
   TrkIssue)
-    b=$(jq -c --argjson v "$(V)" 'first(.[] | select(.identifier == $v.id or .uuid == $v.id))
+    # As a GraphQL server: a comment carries its id only when the query selects it.
+    cid=0; case "$q" in *'comments(first: 250) { nodes { id '*) cid=1 ;; esac
+    b=$(jq -c --argjson v "$(V)" --argjson cid "$cid" 'first(.[] | select(.identifier == $v.id or .uuid == $v.id))
       | {data: {issue: {identifier, title, description, url, state: {name: .stateName, type: .stateType},
          labels: {nodes: [.labels[] | {name: .}]},
-         comments: {nodes: [.comments[] | {body, createdAt, user: {name: .author, displayName: .author}, botActor: null}], pageInfo: {hasNextPage: false}}}}}' "$I")
+         comments: {nodes: [.comments[] | {body, createdAt, user: {name: .author, displayName: .author}, botActor: null} + (if $cid == 1 then {id} else {} end)], pageInfo: {hasNextPage: false}}}}}' "$I")
     [ -n "$b" ] && emit 200 "$b"
     emit 200 '{"data":{"issue":null},"errors":[{"message":"Entity not found: Issue","extensions":{"code":"INVALID_INPUT"}}]}' ;;
   TrkIssueMeta)

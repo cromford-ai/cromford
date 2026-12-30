@@ -24,8 +24,8 @@
       },
       "comments": {
         "nodes": [
-          { "body": "Reports page only, please.", "createdAt": "2026-10-20T10:00:00.000Z", "user": { "name": "Client User", "displayName": "client" }, "botActor": null },
-          { "body": "Comma separated, UTF-8.", "createdAt": "2026-10-20T11:00:00.000Z", "user": { "name": "Client User", "displayName": "client" }, "botActor": null }
+          { "id": "00000000-0000-0000-0000-c00000000001", "body": "Reports page only, please.", "createdAt": "2026-10-20T10:00:00.000Z", "user": { "name": "Client User", "displayName": "client" }, "botActor": null },
+          { "id": "00000000-0000-0000-0000-c00000000002", "body": "Comma separated, UTF-8.", "createdAt": "2026-10-20T11:00:00.000Z", "user": { "name": "Client User", "displayName": "client" }, "botActor": null }
         ],
         "pageInfo": { "hasNextPage": false }
       }

@@ -4,7 +4,8 @@
 # Five cases against the live Linear API, one worker, read-only plus one
 # TRK_DRY=1 write that sends nothing:
 #   L1 tracker_list answers rc 0 and a JSON array
-#   L2 tracker_read of the first listed id has the normalized keys
+#   L2 tracker_read of the first listed id has the normalized keys, and each
+#      comment has an id (BH-8922: the hosted board stores comments by it)
 #   L3 TRK_DRY=1 tracker_comment prints one DRYRUN line and sends nothing
 #   L4 a bad key answers rc 1
 #   L5 the team key resolves to one Linear team
@@ -61,8 +62,8 @@ if [ -z "$FIRST" ]; then
 else
   rc=0; ONE=$(tracker_read "$FIRST") || rc=$?
   [ "$rc" = 75 ] && vendor_skip L2
-  if [ "$rc" = 0 ] && jq -e 'has("id") and has("key") and has("title") and has("body") and has("status") and (.labels|type=="array") and has("waitingOn") and has("triageVerdict") and has("url") and (.comments|type=="array")' <<<"$ONE" >/dev/null 2>&1; then
-    ok "L2 read has the normalized keys"
+  if [ "$rc" = 0 ] && jq -e 'has("id") and has("key") and has("title") and has("body") and has("status") and (.labels|type=="array") and has("waitingOn") and has("triageVerdict") and has("url") and (.comments|type=="array") and all(.comments[]; (.id|type) == "string" and .id != "")' <<<"$ONE" >/dev/null 2>&1; then
+    ok "L2 read has the normalized keys and $(jq '.comments|length' <<<"$ONE") comment ids"
   else bad "L2 read rc=$rc"; fi
   printf 'contract dry run, never sent\n' > "$T/body"
   rc=0; DRY=$(TRK_DRY=1 tracker_comment "$FIRST" "$T/body") || rc=$?

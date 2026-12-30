@@ -38,6 +38,10 @@
 #                own bin/run-triage.sh on the box fleet.conf says owns it —
 #                again through bin/launch-fastpath.sh on that box first, with
 #                the tick bought only when it did not launch every key
+#                For a project with tracker_mirror.<project>=1, also the
+#                board-intake lane (bin/lib/wake-class-board-intake.sh)
+#   board-intake bin/hosted-board-intake.sh <project> on the owning box, one
+#                row per write on a mirrored ticket (same class, BH-8922)
 #   lead-review  bin/lead-review.sh tick (build boxes; the owning box's claim)
 #   lead-land    bin/lead-review-land.sh (hub only; every repo)
 #                Both rung by bin/lib/lead-chain-wake.sh (BH-4057), one launch
@@ -1221,6 +1225,8 @@ drain() {
       # Recorded for the wake classes (BH-4058); no lane consumes them yet (#1034
       # follow-up) and cron still covers both. Acked like any row, never "unknown".
       deploy_failed|merge_group) ;;
+      # A write on a mirrored ticket (BH-8922): the class hook below starts the lane.
+      board-intake) ;;
       *)         say "wake $id: unknown kind '$kind' — dropped" ;;
     esac
     # Wake-classes row hook (BH-1034). Only for fleet rows; a failed class

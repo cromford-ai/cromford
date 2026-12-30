@@ -19,7 +19,7 @@
 #
 # THE STUB STATE ($JIRA_STUB_STATE) uses the contract's file names: `writes`
 # (`comment <KEY>`, `status <KEY> <Jira status>`, `label_add <KEY> <l>`,
-# `label_remove <KEY> <l>`), `arm`, `body-<n>` (the comment's text) and
+# `label_remove <KEY> <l>`, `field <KEY> <customfield_n> <value>`), `arm`, `body-<n>` (the comment's text) and
 # `body-<n>.json` (the ADF it arrived as). An issue's status and labels are its
 # fixture plus the writes since the last reset, so a reset restores both.
 # Arms: ratelimit (429), comment_fail (400), comment_401, transition_fail (204,
@@ -27,6 +27,8 @@
 # transitions_nodone (no done-category transition), search_endless (every
 # search page carries a nextPageToken), myself_500, verify_503 (the
 # post-transition status GET answers 503).
+# A PUT of one custom field is kept whole as `put-<n>.json`, and the next GET of
+# the issue shows the value. GET .../editmeta is editmeta-<KEY>.json.
 # CROM-9 is always answered with the moved issue CLNT-88.
 #
 # The stub never records a header: the token rides there. It checks the Basic
@@ -130,7 +132,7 @@ transitions() {
 # write since the reset (unless the transition_fail arm is up), its labels
 # changed by every label write.
 current() {
-  local k="$1" j st labels verb wk l
+  local k="$1" j st labels verb wk l cf='{}'
   j=$(issue_file "$k") || return 1
   labels=$(printf '%s' "$j" | jq -c '.fields.labels // []')
   st=""
@@ -140,10 +142,11 @@ current() {
       label_add) labels=$(printf '%s' "$labels" | jq -c --arg l "$l" '. + [$l] | unique') ;;
       label_remove) labels=$(printf '%s' "$labels" | jq -c --arg l "$l" 'map(select(. != $l))') ;;
       status) [ "$arm" = transition_fail ] || st="$l" ;;
+      field) cf=$(printf '%s' "$cf" | jq -c --arg f "${l%% *}" --arg v "${l#* }" '.[$f] = {value: $v}') ;;
     esac
   done < <(cat "$S/writes" 2>/dev/null)
-  printf '%s' "$j" | jq -c --argjson l "$labels" --arg st "$st" \
-    '.fields.labels = $l | if $st == "" then . else .fields.status.name = $st | .fields.status.statusCategory.key = (if $st == "Done" then "done" else "indeterminate" end) end'
+  printf '%s' "$j" | jq -c --argjson l "$labels" --arg st "$st" --argjson cf "$cf" \
+    '.fields += $cf | .fields.labels = $l | if $st == "" then . else .fields.status.name = $st | .fields.status.statusCategory.key = (if $st == "Done" then "done" else "indeterminate" end) end'
 }
 k=""
 case "$path" in /rest/api/3/issue/*) k="${path#/rest/api/3/issue/}"; k="${k%%/*}" ;; esac
@@ -180,7 +183,14 @@ case "$m $path" in
     [ "$arm" = comment_fail ] && emit 400 '{"errorMessages":["Comment body is not valid!"]}'
     [ "$arm" = comment_401 ] && emit 401 '{"errorMessages":["Unauthorized"]}'
     emit 201 '{"id":"20999","created":"2026-10-04T00:00:00.000+0000"}' ;;
+  "GET /rest/api/3/issue/"*/editmeta)
+    emit 200 "$(fx "editmeta-$k.json" || echo '{"fields":{}}')" ;;
   "PUT /rest/api/3/issue/"*)
+    if jq -e '.fields | type == "object" and length == 1' "$data" >/dev/null 2>&1; then
+      n=$(ls "$S"/put-*.json 2>/dev/null | wc -l); cp "$data" "$S/put-$((n+1)).json"
+      echo "field $k $(jq -r '.fields | to_entries[0] | "\(.key) \(.value | if type == "object" then .value else . end)"' "$data")" >> "$S/writes"
+      emit 204 ''
+    fi
     op=$(jq -r '.update.labels[0] | keys[0]' "$data"); l=$(jq -r '.update.labels[0][]' "$data")
     case "$op" in add) echo "label_add $k $l" >> "$S/writes" ;; remove) echo "label_remove $k $l" >> "$S/writes" ;; *) emit 400 '{}' ;; esac
     emit 204 '' ;;

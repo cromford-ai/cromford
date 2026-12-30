@@ -82,6 +82,18 @@
 #   No limits file in the tree: rc 0. A malformed file, an unknown mode or
 #   count, a bad regex, no jq, or a base with no merge-base: rc 2, the reason
 #   on stdout.
+#
+# rp_soak_static <tree> <base>
+#   BH-12025. The static half of the new-test soak gate, before the PR: calls
+#   soak_static_check (bin/lib/soak-static.sh) on each test file that
+#   soak_select (bin/lib/soak-select.sh) picks from <base>...HEAD, the same
+#   files the CI step bin/soak-gate.sh judges. It holds no pattern of its own
+#   and runs no test. rc 1: one stdout line per finding,
+#   `<path>:<line>: soak: static: <class>. <how to write the marker>`.
+#   rc 125: no base, a base that does not resolve or has no merge-base with
+#   HEAD, a lib that does not load, a file list git could not read, or (with
+#   no finding) a file whose diff
+#   could not be read, which goes to stderr. Never rc 2: the pack reads it as red.
 
 rp_grep_q() {
   local hits p n=0
@@ -472,4 +484,36 @@ rp_estate_limits() {
   done
   unset -f _rp_el_ps _rp_el_diff
   return "$rc"
+}
+
+rp_soak_static() {
+  local tree="$1" base="${2:-}" here
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 125
+  [ -n "$base" ] || return 125
+  git -C "$tree" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 125
+  git -C "$tree" merge-base "$base" HEAD >/dev/null 2>&1 || return 125
+  # shellcheck source=bin/lib/soak-static.sh
+  . "$here/soak-static.sh" || return 125
+  # shellcheck source=bin/lib/soak-select.sh
+  . "$here/soak-select.sh" || return 125
+  ( cd "$tree" || exit 125
+    found=0 unread=0
+    sel=$(soak_select "$base") || { echo "soak-static: git could not read the diff of $base...HEAD" >&2; exit 125; }
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      out=$(soak_static_check "$f" "$base"); rc=$?
+      case "$rc" in
+        0) ;;
+        1) c='#'; case "$f" in *.js|*.ts) c='//' ;; esac
+           found=1
+           while IFS= read -r l; do
+             l=${l#soak: static: }
+             echo "${l#* }: soak: static: ${l%% *}. Fix the line, or if it must stay, end it with \"$c soak-ok: <reason>\". \"$c determinism: ok <reason>\" does not count for this check; one line can carry both markers."
+           done <<<"$out" ;;
+        *) unread=1; printf '%s\n' "$out" >&2 ;;
+      esac
+    done <<<"$sel"
+    [ "$found" = 0 ] || exit 1
+    [ "$unread" = 0 ] || exit 125
+    exit 0 )
 }

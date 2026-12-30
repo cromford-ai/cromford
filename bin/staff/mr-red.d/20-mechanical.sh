@@ -215,7 +215,7 @@ mrr_mech_catalog_prompt_markers() {
           { if (NR > 1) print prev; prev = $0 }
           END { print prev }' "$f" > "$f.new" && jq -e . "$f.new" >/dev/null 2>&1 && mv -f "$f.new" "$f" || { rm -f "$f.new"; return 1; }
         added=$((added + 1))
-      done < <(git -C "$wt" diff "origin/$MRF_BASE...HEAD" -- rules/topics/ 2>/dev/null | sed -n 's/^+\(## .*\)$/\1/p')
+      done < <(git -C "$wt" diff --no-ext-diff --no-textconv "origin/$MRF_BASE...HEAD" -- rules/topics/ 2>/dev/null | sed -n 's/^+\(## .*\)$/\1/p')
       [ "$added" -gt 0 ] ;;
   esac
 }
@@ -390,7 +390,7 @@ _mrr_merge_main() {
     esac
     return 0
   fi
-  sha=$(git -C "$MRF_WT" rev-parse HEAD); pid=$(git -C "$MRF_WT" diff HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)
+  sha=$(git -C "$MRF_WT" rev-parse HEAD); pid=$(git -C "$MRF_WT" diff --no-ext-diff --no-textconv HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)
   # An unread job log leaves the command list short: that is not "no command".
   [ "${MRF_LOGS_OK:-0}" = 1 ] || { mrf_patch "$key" failed "$(jq -nc --arg b "$MRF_BASE" '{why: "logs-unread", fix_class: "merge-main", base: $b}')" "$red_at"; return 0; }
   cmds="$MRF_WTD/cmds"; mrf_verify_cmds "$MRF_WT" merge-main > "$cmds"

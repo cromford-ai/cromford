@@ -16,8 +16,10 @@
 #      most its MAX_CHANGED rows. It prints `ID <id> <old> <new>` per row.
 #   3. tracker_read <id> for each row (the gate already loaded the context).
 #      The newest <new - old> comments (the read is oldest first) must each
-#      have an author in the list, compared exactly after a trim. A failed
-#      read, or fewer comments than the delta, is RUN.
+#      have an author in the list, compared exactly after a trim, and must not
+#      be a comment that a person made on the hosted board (is_relay,
+#      bin/lib/board-relay.sh, BH-8922). A failed read, or fewer comments than
+#      the delta, is RUN.
 # Fail-open on purpose: a wrong ABSORB misses a client, a wrong RUN costs one
 # session. TRK_GATE and PROJECT are the gate's own variables.
 
@@ -44,17 +46,19 @@ gate_trk_selfwrite() {
   py="$d/../gate-selfwrite.py"; [ -r "$py" ] || py="${HARNESS:+$HARNESS/bin/gate-selfwrite.py}"
   [ -n "$py" ] && [ -r "$py" ] || { echo RUN; return 0; }
   ids=$(GATE_SELFWRITE_MODE=ids GATE_OLD="$old" GATE_NEW="$new" python3 "$py" 2>/dev/null) || { echo RUN; return 0; }
+  # shellcheck source=bin/lib/board-relay.sh
+  [ -r "$d/board-relay.sh" ] && . "$d/board-relay.sh"
   grep -q '^ID ' <<<"$ids" || { echo RUN; return 0; }
   while read -r tag id o n; do
     [ "$tag" = ID ] || { echo RUN; return 0; }
     [[ "$id" =~ ^[A-Za-z0-9._-]{1,64}$ ]] && [[ "$o" =~ ^[0-9]+$ ]] && [[ "$n" =~ ^[0-9]+$ ]] || { echo RUN; return 0; }
     doc=$(tracker_read "$id" 2>/dev/null) || { echo RUN; return 0; }
-    printf '%s' "$doc" | jq -e --argjson k "$((n - o))" --arg sa "$sa" '
+    printf '%s' "$doc" | jq -e --argjson k "$((n - o))" --arg sa "$sa" "${BOARD_RELAY_JQ_DEF:-def is_relay: false;}"'
       def trim: gsub("^\\s+|\\s+$"; "");
       ($sa | split(",") | map(trim) | map(select(length > 0))) as $self
       | (.comments // []) as $c
       | $k > 0 and ($c | type) == "array" and ($c | length) >= $k
-        and all($c[-$k:][]; ((.author // "") | tostring | trim) as $a | any($self[]; . == $a))' >/dev/null 2>&1 \
+        and all($c[-$k:][]; . as $c0 | ((.author // "") | tostring | trim) as $a | any($self[]; . == $a) and ($c0 | is_relay | not))' >/dev/null 2>&1 \
       || { echo RUN; return 0; }
   done <<<"$ids"
   echo ABSORB

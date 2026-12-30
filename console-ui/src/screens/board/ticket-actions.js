@@ -11,28 +11,22 @@
 // starts (a double click is one POST). A retry of the SAME request after a
 // network error sends the same key, so the server replays its stored answer.
 // After a 2xx the panel reads the ticket again and shows what the server
-// stored; it never shows a write as done before the answer. A refusal (409
-// `mirrored` until wave 5, or a 400) shows its reason in a role=alert next to
-// that control and changes nothing on screen.
+// stored; it never shows a write as done before the answer. A refusal (a 409
+// or a 400) shows its reason in a role=alert next to that control and changes
+// nothing on screen.
+//
+// A write on a mirrored ticket answers 202: the lane sends it to the tracker
+// later, so the ticket stays as it is and WriteStatus (./intake.js) shows the
+// write until the tracker's own answer is read back (BH-8922).
 import { useState, useRef } from 'preact/hooks';
 import { html } from '../../router.js';
 import { api, AuthError } from '../../api.js';
 import { useApi } from '../../lib/hooks.js';
 import { Skeleton, ErrorBox } from '../../ui/primitives.js';
-import { safeHttpsUrl } from '../../lib/format.js';
-import { HB_STATUSES, HB_TURNS, assigneeLabel, newIdemKey, roleRefusal } from '../../lib/hosted-board.js';
+import { HB_STATUSES, HB_TURNS, assigneeLabel, newIdemKey, refusalText } from '../../lib/hosted-board.js';
+import { SourceLink, WriteStatus } from './intake.js';
 
 export const ASSIGNEE_KINDS = ['person', 'agent'];
-
-// The answer text of a refused write: the role on a 403, the 409
-// `reason`, else the server error.
-export function refusalText(e) {
-  const refused = roleRefusal(e);
-  if (refused) return refused;
-  if (e && e.body && typeof e.body.reason === 'string' && e.body.reason) return e.body.reason;
-  if (e && e.status === 400 && e.body && e.body.error) return `${e.body.error} is not valid`;
-  return `failed: ${e && e.message ? e.message : String(e)}`;
-}
 
 // useWrite(run, onDone) -> { busy, err, go(payload) }. One write at a time.
 // The key is kept for a retry of the same payload after a failure with no
@@ -137,7 +131,6 @@ function Panel({ project, t, reload }) {
   const unassign = () => aw.go((key) => api.hbAssign(project, t.id, null, key), null);
 
   const mirrored = t.source && t.source !== 'hosted';
-  const ext = mirrored ? safeHttpsUrl(t.externalUrl) : null;
 
   return html`
     <div class="hb-actions">
@@ -148,9 +141,12 @@ function Panel({ project, t, reload }) {
         ${mirrored ? html`
           <span class="tag tag--warn" data-testid="hb-mirrored">
             ${`mirrored from ${t.source}`}
-            ${ext ? html` · <a href=${ext} target="_blank" rel="noopener noreferrer">open</a>` : null}
+            <${SourceLink} source=${t.source} externalUrl=${t.externalUrl}/>
           </span>` : null}
+        ${mirrored && t.externalStatus ? html`
+          <span class="tag" data-testid="hb-external-status">${`status in ${t.source}: ${t.externalStatus}`}</span>` : null}
       </div>
+      ${mirrored ? html`<${WriteStatus} source=${t.source} writes=${t.writes} onRefresh=${reload}/>` : null}
 
       <div class="hb-actions__controls">
         <div class="hb-action" data-testid="hb-move-block">

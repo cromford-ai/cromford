@@ -48,7 +48,7 @@ function MemberShell({ me, project, path, route }) {
         ${tab(membersHref(project), 'MEMBERS')}
         <span class="section__note" style="margin-left:auto">${`${me.member.displayName || 'member'} · ${me.role}`}</span>
       </div>
-      <${ErrorBoundary} key=${path}><${route.Component} ...${route.params}/><//>
+      <${ErrorBoundary} key=${path}><${route.Component} ...${route.params} member=${true}/><//>
     </div>`;
 }
 

@@ -13,6 +13,7 @@ import { agoFromMinutes, minutesSince, fmtNum } from '../../lib/format.js';
 import {
   FILTERS, HB_STATUSES, HB_TURNS, filterRows, sourceOptions, ticketHref
 } from '../../lib/hosted-board.js';
+import { SourceBadge } from './intake.js';
 
 const na = (text) => html`<span class="na">${text}</span>`;
 
@@ -27,7 +28,7 @@ export function boardColumns(project) {
     { key: 'assignee', label: 'ASSIGNEE', sort: (r) => r.assigneeText, cell: (r) => r.assigneeText || na('unassigned') },
     { key: 'turn', label: 'TURN', sort: (r) => r.waitingOn, cell: (r) => r.waitingOn || na('none') },
     { key: 'verdict', label: 'VERDICT', sort: (r) => r.triageVerdict, cell: (r) => r.triageVerdict || na('not assessed') },
-    { key: 'source', label: 'SOURCE', cell: (r) => r.source },
+    { key: 'source', label: 'SOURCE', cell: (r) => html`<${SourceBadge} source=${r.source} externalUrl=${r.externalUrl}/>` },
     {
       key: 'age', label: 'AGE', sort: (r) => r.createdTs,
       cell: (r) => html`<span title=${`created ${r.createdAt || 'unknown'}`}>${r.createdTs === null ? '—' : agoFromMinutes(minutesSince(r.createdAt))}</span>`

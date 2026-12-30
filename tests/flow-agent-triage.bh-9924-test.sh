@@ -33,7 +33,7 @@ nc() { ffw_seed_ticket "$1" "$2" needs_clarification "$(iso_ago "$3")"; }
 comment() {
   local f="$T/ffw-gh/$1/comments.$2.json"
   [ -f "$f" ] || echo '[]' > "$f"
-  jq -c --arg u "$3" --arg at "$(iso_ago "$4")" --arg b "$5" '. + [{user: {login: $u}, body: $b, created_at: $at}]' "$f" > "$f.t" && mv "$f.t" "$f"
+  jq -c --arg u "$3" --arg at "$(iso_ago "$4")" --arg b "$5" '. + [{id: (7201 + length), user: {login: $u}, body: $b, created_at: $at}]' "$f" > "$f.t" && mv "$f.t" "$f"
 }
 
 echo "R: the rule, through the real collector"

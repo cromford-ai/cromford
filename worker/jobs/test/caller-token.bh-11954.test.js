@@ -135,12 +135,14 @@ test('T7 allowCaller: kinds, hub purposes, operator over console', async () => {
 });
 
 test('T8 ownProject compares whole names', async () => {
-  const b = await as(box({ p: ['project-3', 'project-2'] }));
-  assert.equal(ownProject(b, 'project-3'), null);
-  for (const p of ['project-3', 'project-2', 'project-3', '*', '', undefined, null]) await refusal(ownProject(b, p), 'project_not_yours');
+  // Fixture names: the public copy gives a client's two names (x and x-os) one
+  // alias, so a real pair cannot show the difference there.
+  const b = await as(box({ p: ['fixture', 'sample-os'] }));
+  assert.equal(ownProject(b, 'fixture'), null);
+  for (const p of ['fixture-os', 'sample', 'FIXTURE', '*', '', undefined, null]) await refusal(ownProject(b, p), 'project_not_yours');
   assert.equal(ownProject(await as(claims()), 'any-project'), null);
   assert.equal(ownProject({ kind: 'legacy' }, 'any-project'), null);
-  await refusal(ownProject(null, 'project-3'), 'project_not_yours');
+  await refusal(ownProject(null, 'fixture'), 'project_not_yours');
 });
 
 test('T9 ownBox: a box is its own name; hub, operator and console may name one', async () => {

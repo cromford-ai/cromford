@@ -38,6 +38,7 @@ _gh_rest_list() { # _gh_rest_list <slug> <sub> <max> <jq filter> [extra -f/-F ar
   raw=$(mktemp "${TMPDIR:-/tmp}/gh-rest.XXXXXX") || return 75
   acc=$(mktemp "${TMPDIR:-/tmp}/gh-rest.XXXXXX") || { rm -f "$raw"; return 75; }
   printf '[]' > "$acc"
+  GH_REST_LIST_STOPPED=0
   # Ten pages is 1000 rows and a hard stop: a `Link: next` that never ends
   # (a proxy, a mirrored API) must not become an unbounded spend.
   while [ "$page" -le 10 ]; do
@@ -67,6 +68,9 @@ _gh_rest_list() { # _gh_rest_list <slug> <sub> <max> <jq filter> [extra -f/-F ar
     if [ "$have" -ge "$max" ]; then break; fi
     page=$((page+1))
   done
+  # 1 = the tenth page was full too, so rows past it were not read. A caller
+  # reads it only when this ran in its own shell (`> file`).
+  [ "$page" -le 10 ] || GH_REST_LIST_STOPPED=1
   rm -f "$raw"
   rc=0
   merged=$(jq -c ".[:$max]" "$acc" 2>/dev/null) || rc=$?

@@ -58,13 +58,18 @@ _trk_gh_fail() {
   return 1
 }
 
-# _trk_gh_norm <issue file> <comments file> — the normalized ticket.
+# _trk_gh_norm <issue file> <comments file> — the normalized ticket. A comment
+# with no id is rc 1 (bin/lib/tracker.sh, THE NORMALIZED TICKET).
 _trk_gh_norm() {
+  if ! jq -e 'all(.[]; .id != null)' "$2" >/dev/null 2>&1; then
+    printf 'tracker: #%s has a comment with no id\n' "$(jq -r '.number' "$1" 2>/dev/null)" >&2
+    return 1
+  fi
   jq -c --slurpfile cs "$2" "{id: (.number | tostring), key: (\"#\" + (.number | tostring)),
       title: (.title // \"\"), body: (.body // \"\"), status: (.state // null),
       state: (if .state == \"closed\" then \"closed\" else \"open\" end),
       labels: $_TRK_GH_LABELS, waitingOn: null, triageVerdict: null, url: (.html_url // null),
-      comments: [(\$cs[0] // [])[] | {author: (.user.login // null), body: (.body // \"\"),
+      comments: [(\$cs[0] // [])[] | {id: (.id | tostring), author: (.user.login // null), body: (.body // \"\"),
                  createdAt: (.created_at // null), internal: false}]}" "$1" 2>/dev/null
 }
 
@@ -98,21 +103,26 @@ trk_gh_labels() {
 # trk_gh_list — the issues list. TRK_LIST_STATE / TRK_LIST_LABEL /
 # TRK_LIST_SINCE (bin/lib/tracker.sh) become the state, labels and since
 # params; with none set it is the request of today (open, ai-build). The same
-# list helper and 200-row max gh_rest_issue_list uses.
+# list helper gh_rest_issue_list uses. TRK_LIST_MAX is the row cap (fallback
+# 200); at the cap, or at the helper's ten-page stop, TRK_LIST_CAPPED is 1.
 trk_gh_list() {
-  local t rc=0
+  local t rc=0 max="${TRK_LIST_MAX:-}"
   local -a a
   [[ "${TRK_SLUG:-}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && command -v _gh_rest_list >/dev/null 2>&1 || return 1
   a=(-f "state=${TRK_LIST_STATE:-open}" -f "labels=${TRK_LIST_LABEL:-ai-build}")
   [ -n "${TRK_LIST_SINCE:-}" ] && a+=(-f "since=$TRK_LIST_SINCE")
+  # The fallback of the caller's list knob, which arrives as TRK_LIST_MAX.
+  [[ "$max" =~ ^[1-9][0-9]{0,3}$ ]] || max=200
   t=$(mktemp "${TMPDIR:-/tmp}/trk-gh.XXXXXX") || return 1
-  _gh_rest_list "$TRK_SLUG" issues 200 'select(.pull_request == null)' "${a[@]}" > "$t" || rc=$?
+  _gh_rest_list "$TRK_SLUG" issues "$max" 'select(.pull_request == null)' "${a[@]}" > "$t" || rc=$?
   if [ "$rc" != 0 ]; then rm -f "$t"; _trk_gh_fail "$rc"; return $?; fi
   jq -c "${_TRK_ISO_JQ:-} [.[] | {id: (.number | tostring), key: (\"#\" + (.number | tostring)), title: (.title // \"\"),
       status: (.state // null), labels: $_TRK_GH_LABELS, waitingOn: null, triageVerdict: null,
       url: (.html_url // null), updatedAt: (.updated_at | trk_iso),
       state: (if .state == \"closed\" then \"closed\" else \"open\" end),
       commentCount: (.comments | if type == \"number\" then . else null end)}]" "$t" 2>/dev/null || rc=1
+  # shellcheck disable=SC2034 # read by tracker_list's caller
+  if [ "${GH_REST_LIST_STOPPED:-0}" = 1 ] || [ "$(jq length "$t" 2>/dev/null || echo 0)" -ge "$max" ]; then TRK_LIST_CAPPED=1; fi
   rm -f "$t"
   return "$rc"
 }

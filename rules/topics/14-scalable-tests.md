@@ -12,3 +12,4 @@ SCALABLE TESTS (iron law, BH-7563, 2026-10-19). If a test does not test an exter
 7. A vendor error in the contract suite is a vendor failure (skip with a reason plus an alert), never a code failure.
 - PLAN must list, per vendor the code touches: the seam, the fake and the contract test.
 - REVIEW tags each of these, when this diff adds it, `[BLOCK scalable-tests]`: a new PR-path test that calls a real vendor; a vendor client imported outside its seam; a test sign-in through the real provider outside the contract suite; a test-only route without the production-404 test; tests that share data or depend on order.
+- In cromford, a test line with a fixed sleep, a fixed /tmp path or port, or a vendor host carries `# soak-ok: <reason>` (`//` in JS and TS), and `# determinism: ok <reason>` does not count for that check, so a line that needs both carries both.

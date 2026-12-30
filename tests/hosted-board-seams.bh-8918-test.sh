@@ -1,22 +1,24 @@
 #!/bin/bash
 # tests/hosted-board-seams.bh-8918-test.sh — BH-8918: the hosted Board API's
-# sources and the empty seams for later waves of BH-7913.
-#   S1 every new source parses (node --check, bash -n, jq)
-#   S2 each route seam exports an empty `routes` list and has no
-#      test/route-table.d fragment, so ROUTES does not change
-#   S3 the console seams export nothing and nothing imports them. BH-8919
-#      filled Board.js, board/list-view.js and board/ticket-actions.js and
-#      routed them, so they left S3 and stay in S1 (UI_SOURCES). members.js
-#      (wave 3) and intake.js (wave 5) stay pinned empty.
-#   S4 the board-intake lane: registered, gated, no cron fragment; its script
-#      exits 0 with its one line, and exits 0 silently under its lane-off flag
+# sources, and the seams of wave 1 that later waves of BH-7913 filled.
+#   S1 every source parses (node --check, bash -n, jq)
+#   S2 each filled route file exports a non-empty `routes` list and has exactly
+#      one test/route-table.d fragment
+#   S3 the mirror screen parts: board/intake.js exports the four components, and
+#      the board, its list and the ticket page each use theirs
+#   S4 the board-intake lane: registered, gated, scheduled by one cron line; its
+#      script answers its usage (rc 2) with no argument, and exits 0 silently
+#      under its lane-off flag
 #   S5 the jobs-client verb prints its usage, rc 2, on no subcommand
+#
+# TEST-CHANGE (BH-8922): wave 5 filled the last three seams, so S2, S3 and S4
+# no longer pin them empty. S2 and S3 check what fills them, S4 the schedule.
+# The lane-off check of S4 did not change.
 #
 # TEST-CHANGE (BH-8920): wave 3 fills the members seams. The route file
 # hosted-board-members.js and the screen board/members.js move from
 # ROUTE_SEAMS/UI_SEAMS to JS_SOURCES: S1 still parses them, and S2/S3 keep
-# every check on the seams that are still empty (intake, webhooks, Board.js,
-# list-view, ticket-actions, intake screen).
+# every check on the seams that were still empty then.
 #
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/hosted-board-seams.bh-8918-test.sh
 set -uo pipefail
@@ -37,17 +39,14 @@ JS_SOURCES=(
   "$REPO/worker/jobs/src/routes/hosted-board-members.js"
   "$REPO/console-ui/src/screens/board/members.js"
 )
-ROUTE_SEAMS=(
+ROUTE_FILES=(
   "$REPO/worker/jobs/src/routes/hosted-board-intake.js"
   "$REPO/worker/jobs/src/routes/hosted-board-webhooks.js"
 )
-# BH-8919 filled these and wired them into the console: S1 only.
 UI_SOURCES=(
   "$REPO/console-ui/src/screens/Board.js"
   "$REPO/console-ui/src/screens/board/list-view.js"
   "$REPO/console-ui/src/screens/board/ticket-actions.js"
-)
-UI_SEAMS=(
   "$REPO/console-ui/src/screens/board/intake.js"
 )
 SH_SOURCES=(
@@ -58,7 +57,7 @@ SH_SOURCES=(
 LANE="$REPO/catalog/lanes.d/board-intake.json"
 
 # S1
-for f in "${JS_SOURCES[@]}" "${ROUTE_SEAMS[@]}" "${UI_SOURCES[@]}" "${UI_SEAMS[@]}"; do
+for f in "${JS_SOURCES[@]}" "${ROUTE_FILES[@]}" "${UI_SOURCES[@]}"; do
   [ -f "$f" ] || { bad "S1 missing $f"; continue; }
   node --check "$f" 2>"$T/err" && ok || bad "S1 node --check $f: $(cat "$T/err")"
 done
@@ -70,42 +69,43 @@ python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$REPO/bin/name
 jq -e '.id == "board-intake"' "$LANE" >/dev/null && ok || bad "S1 $LANE is not the board-intake lane"
 
 # S2
-for f in "${ROUTE_SEAMS[@]}"; do
+for f in "${ROUTE_FILES[@]}"; do
   fam=$(basename "$f" .js)
   n=$(node --input-type=module -e "const m = await import('file://$f'); process.stdout.write(String(Array.isArray(m.routes) ? m.routes.length : -1));" 2>"$T/err")
   frag=$(shopt -s globstar dotglob nullglob; for p in "$REPO"/worker/jobs/test/route-table.d/**/*-"$fam".txt; do printf '%s\n' "$p"; done | wc -l)
-  # TEST-CHANGE (BH-8923): wave 6 of #7913 filled this seam
-  if [ "$fam" = hosted-board-webhooks ]; then
-    case "$n" in ''|*[!0-9]*) bad "S2 $fam: routes is not a list (got [$n] $(cat "$T/err"))" ;;
-      *) [ "$n" -gt 0 ] && ok || bad "S2 $fam: wave 6 filled this seam, but routes is empty" ;; esac
-    [ "$frag" -eq 1 ] && ok || bad "S2 $fam: expected 1 route-table fragment, got $frag"
-    continue
-  fi
-  [ "$n" = 0 ] && ok || bad "S2 $fam: routes is not an empty list (got [$n] $(cat "$T/err"))"
-  [ "$frag" -eq 0 ] && ok || bad "S2 $fam has a route-table fragment; a seam mounts nothing"
+  case "$n" in ''|*[!0-9]*) bad "S2 $fam: routes is not a list (got [$n] $(cat "$T/err"))" ;;
+    *) [ "$n" -gt 0 ] && ok || bad "S2 $fam: its wave filled this seam, but routes is empty" ;; esac
+  [ "$frag" -eq 1 ] && ok || bad "S2 $fam: expected 1 route-table fragment, got $frag"
 done
 
 # S3
-for f in "${UI_SEAMS[@]}"; do
-  keys=$(node --input-type=module -e "const m = await import('file://$f'); process.stdout.write(String(Object.keys(m).length));" 2>"$T/err")
-  [ "$keys" = 0 ] && ok || bad "S3 $f exports something ($keys) $(cat "$T/err")"
-  b=$(basename "$f" .js)
-  # Static, side-effect and dynamic imports. Match this seam's own path
-  # only: app.js imports Board.js since BH-8919, and an import of Board.js
-  # is not an import of this seam.
-  hits=$(grep -rlE "(from|import)[[:space:]]*\\(?[[:space:]]*['\"][^'\"]*(screens/|/)?board/$b(\.js)?['\"]" "$REPO/console-ui/src" 2>/dev/null | grep -v "^$f$" | grep -vc '^$')
-  [ "$hits" -eq 0 ] && ok || bad "S3 $f is imported somewhere: a seam is not wired in this wave"
+INTAKE_UI="$REPO/console-ui/src/screens/board/intake.js"
+if [ -d "$REPO/console-ui/node_modules/preact" ]; then
+  for c in SourceBadge MirrorBanner AdoptAction WriteStatus; do
+    got=$(node --input-type=module -e "const m = await import('file://$INTAKE_UI'); process.stdout.write(typeof m['$c']);" 2>"$T/err")
+    [ "$got" = function ] && ok || bad "S3 board/intake.js: $c is [$got], not a component $(cat "$T/err")"
+  done
+else
+  echo "SKIP: S3 exports: console-ui/node_modules has no preact (the console job runs console-ui/tests/board-intake.bh-8922.test.js)"
+fi
+# <file>:<component>: imported from board/intake.js and rendered (`<${Name}`).
+for u in Board.js:MirrorBanner Board.js:AdoptAction board/list-view.js:SourceBadge board/ticket-actions.js:WriteStatus; do
+  f="$REPO/console-ui/src/screens/${u%%:*}"; c=${u#*:}
+  grep -qE "^import \{[^}]*\b$c\b[^}]*\} from '\./(board/)?intake\.js'" "$f" && grep -qF "<\${$c}" "$f" \
+    && ok || bad "S3 ${u%%:*} does not import and render $c"
 done
 
 # S4
-jq -e '.wired == true and .switch.name == "lane-off-board-intake" and .script == "bin/hosted-board-intake.sh" and (.cadence | test("no cron line"))' "$LANE" >/dev/null \
-  && ok || bad "S4 the lane fragment is not the unscheduled, gated board-intake lane"
-[ -z "$(shopt -s globstar dotglob nullglob; for p in "$REPO"/cron/**/*board-intake*; do printf '%s\n' "$p"; done)" ] && ok || bad "S4 a cron fragment schedules board-intake"
+jq -e '.wired == true and .scope == "box" and .switch.name == "lane-off-board-intake" and .script == "bin/hosted-board-intake.sh" and .cadence == "*/10 * * * *"' "$LANE" >/dev/null \
+  && ok || bad "S4 the lane fragment is not the gated board-intake lane of every box, each 10 minutes"
+# cron/lanes only: the rendered crontabs of cron/ hold the same line again.
+CRON=$(shopt -s dotglob nullglob; for p in "$REPO"/cron/lanes/*; do [ -f "$p" ] && grep -hE '^[^#].*hosted-board-intake\.sh' "$p"; done)
+[ "$CRON" = '*/10 * * * * /root/harness/bin/hosted-board-intake.sh --box >/dev/null 2>&1' ] && ok || bad "S4 the cron line of board-intake: got [$CRON]"
 [ -x "$REPO/bin/hosted-board-intake.sh" ] && ok || bad "S4 bin/hosted-board-intake.sh is not executable"
 H="$T/h"; mkdir -p "$H/flags" "$H/logs" "$H/state" "$H/catalog"
 ( cd "$REPO" && scratch_install_closure bin/hosted-board-intake.sh "$H" ) >/dev/null || bad "S4 cannot install the lane closure"
-OUT=$(env -i PATH="$PATH" HOME="$T" HARNESS="$H" bash "$H/bin/hosted-board-intake.sh" 2>/dev/null); RC=$?
-[ "$RC" -eq 0 ] && [ "$OUT" = "hosted-board-intake: not built yet (wave 5)" ] && ok || bad "S4 lane on: rc $RC, out [$OUT]"
+OUT=$(env -i PATH="$PATH" HOME="$T" HARNESS="$H" bash "$H/bin/hosted-board-intake.sh" 2>&1); RC=$?
+[ "$RC" -eq 2 ] && [ "$OUT" = "usage: hosted-board-intake.sh --box | <project>" ] && ok || bad "S4 lane on, no argument: rc $RC, out [$OUT]"
 : > "$H/flags/lane-off-board-intake"
 OUT=$(env -i PATH="$PATH" HOME="$T" HARNESS="$H" bash "$H/bin/hosted-board-intake.sh" 2>/dev/null); RC=$?
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok || bad "S4 lane off: rc $RC, out [$OUT] (the gate must exit before the body)"

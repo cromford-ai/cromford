@@ -30,8 +30,12 @@ import {
   seesInternal, forActor, withoutHidden,
 } from "../lib/hosted-board.js";
 import { routes as memberRoutes } from "./hosted-board-members.js";
+import { adoptRoutes } from "./hosted-board-intake.js";
 import { fanOutStmt } from "../lib/hosted-board-webhooks.js";
 import { agentsOf, ticketAgents, withAgents, mentionsAgent, mentionWakeStmt } from "../lib/hosted-board-agents.js";
+import {
+  TICKET_WRITES_SQL, TRACKER_WRITES_SHOWN, mirrorStateOf, mirrorOfTicket, mirrorDecision, mirroredReason, writeStmts, writeRaced,
+} from "../lib/hosted-board-intake.js";
 
 const P = "^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})";
 const SEG = "([^/]+)";
@@ -68,16 +72,37 @@ async function findTicket(env, project, idOrKey) {
     || (await env.DB.prepare(TICKET_BY_KEY_SQL).bind(project, idOrKey).first());
 }
 
-// BH-8919: a mirrored ticket (source is not 'hosted') takes no write until
-// wave 5 decides where its writes go. The answer is a Response, so posted()
-// returns it before commit: no idem row, no event row, no ticket change.
+// BH-8922: a write on a mirrored ticket (source is not 'hosted'). It never
+// changes the ticket: the tracker owns every field. Each handler calls this
+// after its input checks, and returns the answer when there is one:
+//   null         a hosted ticket; the handler writes as before
+//   a Response   409 with a reason (the mirror is off, or the tracker cannot
+//                take this write), 400 with no Idempotency-Key, or 200 for a
+//                move to the current status
+//   a write      202, one row that the box lane sends once; the ticket changes
+//                when the lane has read it back
 // Exact match: 'Hosted' is not 'hosted' (create writes the literal).
-function mirrored(row) {
+async function mirroredWrite(ctx, row, verb) {
   if (row.source === "hosted") return null;
-  return json(409, {
-    error: "mirrored",
-    reason: `${row.key} is mirrored from ${row.source}. Writes to mirrored tickets are not enabled yet.`,
-  });
+  const { env, project, actor, body, idemKey, t } = ctx;
+  const refuse = (error, why) => json(409, { error, reason: mirroredReason(row, why) });
+  const d = mirrorDecision(row, verb, body, await mirrorOfTicket(env, project, row));
+  if (d.refuse) return refuse("mirrored", d.refuse);
+  if (d.same) return json(200, await updated(env, project, actor, row, {}));
+  if (!idemKey) return bad("idempotency_key");
+  const id = crypto.randomUUID();
+  return {
+    status: 202,
+    body: { ...await updated(env, project, actor, row, {}), write: { id, verb, status: "pending" } },
+    stmts: writeStmts(env, { project, row, verb, payload: d.payload, actor, id, t }),
+    fanOut: false,
+    onError: (e) => {
+      const why = writeRaced(e);
+      if (why === "pending") return refuse("write_pending", `A ${verb} of this ticket is not sent yet. Try again after it is.`);
+      if (why === "changed") return refuse("mirrored", "It changed while this request ran. Load it again.");
+      throw e;
+    },
+  };
 }
 
 // The POST frame: body read once, Idempotency-Key replay or conflict, then
@@ -108,14 +133,15 @@ function posted(action, write) {
 // its answer. out.onError may answer another failure (a Response, or null for
 // "retry"); anything else is rethrown.
 //
-// The last statement of out.stmts is always the write's event INSERT. The
+// out.fanOut false (a recorded write, BH-8922) sends no webhook. Otherwise the
+// last statement of out.stmts is always the write's event INSERT. The
 // fan-out (BH-8923) follows it in the same batch: one pending delivery per
 // live webhook subscription whose filter matches that event. It reads the
 // event by last_insert_rowid(), so nothing may go between the two; a failed
 // fan-out rolls back the write.
 async function commit(ctx, out) {
   const { env, project, t, req, path, idemKey: key, idemHash: hash } = ctx;
-  const write = [...out.stmts, fanOutStmt(env, project, t)];
+  const write = out.fanOut === false ? out.stmts : [...out.stmts, fanOutStmt(env, project, t)];
   const stmts = key ? [idemStatement(env, project, key, req.method, path, hash, out.status, out.body, t), ...write] : write;
   try {
     await env.DB.batch(stmts);
@@ -149,6 +175,11 @@ async function createTicket(ctx) {
   const k = await knobs(env);
   const board = boardId === null ? null : await env.DB.prepare(BOARD_SQL).bind(project, boardId).first();
   if (!board) return noBoard();
+  // BH-8922: a ticket of our own would take a number that the tracker uses
+  // next. That holds while the mirror is paused too; an adopt ends it.
+  if (board.mirror_source && await mirrorStateOf(env, project) !== "adopted") {
+    return json(409, { error: "mirrored", reason: `This board is mirrored from ${board.mirror_source}. Create the ticket in ${board.mirror_source}.` });
+  }
   const { title, description, priority, type, labels, parentId, dependsOn } = body;
   if (blank(title) || title.length > k.titleMax) return bad("title");
   if (description !== undefined && description !== null && (typeof description !== "string" || description.length > k.descriptionMax)) return bad("description");
@@ -175,7 +206,8 @@ async function createTicket(ctx) {
     created_at: t, updated_at: t, archived_at: null,
   };
   for (let attempt = 1; ; attempt++) {
-    const n = Number((await env.DB.prepare(MAX_NUMBER_SQL).bind(project, board.id).first()).n) + 1;
+    // Never below 1: an adopted board can hold negative numbers only (BH-8922).
+    const n = Math.max(0, Number((await env.DB.prepare(MAX_NUMBER_SQL).bind(project, board.id).first()).n)) + 1;
     const r = { ...row, number: n, key: `${board.key_prefix}-${n}` };
     const stmts = [
       env.DB.prepare(`INSERT INTO hosted_board_tickets (id, project, board_id, number, key, title, description, status, waiting_on,
@@ -216,7 +248,13 @@ export const routes = [
     "GET", re("\\/boards"),
     authed("read", async ({ env, project }) => {
       const rows = (await env.DB.prepare(BOARDS_SQL).bind(project).all()).results || [];
-      return json(200, { boards: rows.map((b) => ({ id: b.id, name: b.name, keyPrefix: b.key_prefix, capabilities: ["dependencies"] })) });
+      const state = rows.some((b) => b.mirror_source) ? await mirrorStateOf(env, project) : null;
+      return json(200, {
+        boards: rows.map((b) => ({
+          id: b.id, name: b.name, keyPrefix: b.key_prefix, capabilities: ["dependencies"],
+          ...(b.mirror_source ? { mirror: { source: b.mirror_source, state, lastOkAt: b.mirror_ok_at, error: b.mirror_error } } : {}),
+        })),
+      });
     }),
   ],
   [
@@ -250,30 +288,39 @@ export const routes = [
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
-      const [comments, rel, agents] = await Promise.all([
+      const hosted = row.source === "hosted";
+      const [comments, rel, agents, writes] = await Promise.all([
         env.DB.prepare(COMMENTS_SQL).bind(project, row.id).all(),
         relations(env, project, [row]),
-        ticketAgents(env, project, row, t),
+        hosted ? ticketAgents(env, project, row, t) : { agents: [], assign: null, error: false },
+        hosted ? null : env.DB.prepare(TICKET_WRITES_SQL).bind(project, row.id, TRACKER_WRITES_SHOWN).all(),
       ]);
       const all = comments.results || [];
       // BH-11901: a member gets no internal comment, and the count agrees.
       const shown = seesInternal(actor) ? all : all.filter((c) => Number(c.is_internal) === 0);
-      const ticket = withAgents(ticketOut(withoutHidden(row, all.length - shown.length), rel, true), agents);
-      return json(200, { ...ticket, comments: shown.map(commentOut) });
+      return json(200, {
+        ...withAgents(ticketOut(withoutHidden(row, all.length - shown.length), rel, true), agents),
+        comments: shown.map(commentOut),
+        ...(writes ? {
+          externalStatus: row.external_status ?? null,
+          writes: (writes.results || []).map((w) => ({ id: w.id, verb: w.verb, status: w.status, error: w.error, createdAt: w.created_at })),
+        } : {}),
+      });
     }),
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/comments`),
-    posted("comment", async ({ env, project, m, body, actor, t }) => {
+    posted("comment", async (ctx) => {
+      const { env, project, m, body, actor, t } = ctx;
       const k = await knobs(env);
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
-      const refused = mirrored(row);
-      if (refused) return refused;
       if (blank(body.body) || body.body.length > k.commentMax) return bad("body");
       if (body.isInternal !== undefined && typeof body.isInternal !== "boolean") return bad("isInternal");
       if (body.isInternal === true && !seesInternal(actor)) return bad("isInternal"); // BH-11901: tokens only
+      const recorded = await mirroredWrite(ctx, row, "comment");
+      if (recorded) return recorded;
       const cid = crypto.randomUUID();
       // BH-8921: a mention of a live agent wakes the ticket once per comment. A
       // lane (the system token) never wakes, so it cannot wake itself.
@@ -298,13 +345,14 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/move`),
-    posted("move", async ({ env, project, m, body, actor, t }) => {
+    posted("move", async (ctx) => {
+      const { env, project, m, body, actor, t } = ctx;
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
-      const refused = mirrored(row);
-      if (refused) return refused;
       if (!STATUSES.has(body.toStatus)) return bad("toStatus");
+      const recorded = await mirroredWrite(ctx, row, "move");
+      if (recorded) return recorded;
       if (body.toStatus === row.status) return json(200, await updated(env, project, actor, row, {}));
       return {
         status: 200,
@@ -319,13 +367,14 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/turn`),
-    posted("turn", async ({ env, project, m, body, actor, t }) => {
+    posted("turn", async (ctx) => {
+      const { env, project, m, body, actor, t } = ctx;
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
-      const refused = mirrored(row);
-      if (refused) return refused;
       if (!TURNS.has(body.to)) return bad("to");
+      const recorded = await mirroredWrite(ctx, row, "turn");
+      if (recorded) return recorded;
       return {
         status: 200,
         body: await updated(env, project, actor, row, { waiting_on: body.to, turn_changed_at: t, updated_at: t }),
@@ -339,16 +388,17 @@ export const routes = [
   ],
   [
     "POST", re(`\\/tickets\\/${SEG}\\/assign`),
-    posted("assign", async ({ env, project, m, body, actor, t }) => {
+    posted("assign", async (ctx) => {
+      const { env, project, m, body, actor, t } = ctx;
       const id = seg(m[2]);
       const row = id === null ? null : await findTicket(env, project, id);
       if (!row) return noTicket();
-      const refused = mirrored(row);
-      if (refused) return refused;
       const kind = body.kind ?? null;
       const who = body.id ?? null;
       const clear = kind === null && who === null;
       if (!clear && (!ASSIGNEE_KINDS.has(kind) || blank(who))) return bad("assignee");
+      const recorded = await mirroredWrite(ctx, row, "assign");
+      if (recorded) return recorded;
       return {
         status: 200,
         // BH-8921: an assign is activity. The gate's fingerprint holds
@@ -364,6 +414,8 @@ export const routes = [
   ],
   // BH-8920: the member routes (./hosted-board-members.js), before the catch-all.
   ...memberRoutes,
+  // BH-8922: the one-way adopt of a mirrored project, operator only.
+  ...adoptRoutes,
   // Anything else under the prefix: this worker's 404, not the bearer's 401.
   ["*", /^\/api\/hosted-board\//, unknown],
 ];

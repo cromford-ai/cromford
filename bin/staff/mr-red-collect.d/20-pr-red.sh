@@ -9,7 +9,8 @@
 #   1  gh_budget_low staff-mr-red. Low = exit 75 before any read.
 #   2  GET search/issues?q=repo:<r>+is:pr+is:open+review:approved&per_page=100
 #      &page=<p> (the tracker seam, trk_gh_search_page), until a page is
-#      short. rc 44 = no items for that repo; any other failure = that repo is
+#      short. rc 44 = no items for that repo; any other failure, or a page with
+#      incomplete_results true (no such field = complete), = that repo is
 #      unread (8).
 #   3  per PR, up to MRR_MAX_ITEMS: GET repos/<r>/pulls/<n> (a closed or draft
 #      PR is not an item), GET repos/<r>/commits/<sha>/check-runs?filter=latest
@@ -85,7 +86,7 @@ read_repo() {
     rc=0
     GH_REASON=backstop trk_gh_search_page "repo:$slug+is:pr+is:open+review:approved" "$p" > "$W/s" < /dev/null || rc=$?
     [ "$rc" = 44 ] && break
-    [ "$rc" = 0 ] && jq -e '.items | type == "array"' "$W/s" >/dev/null 2>&1 || return 75
+    [ "$rc" = 0 ] && jq -e '(.items | type == "array") and .incomplete_results != true' "$W/s" >/dev/null 2>&1 || return 75
     jq -r '.items[] | select(.pull_request != null) | .number' "$W/s" >> "$W/nums"
     [ "$(jq '.items | length' "$W/s")" -lt 100 ] && break
     p=$((p + 1))

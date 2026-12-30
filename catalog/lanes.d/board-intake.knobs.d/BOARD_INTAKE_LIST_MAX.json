@@ -1,0 +1,12 @@
+{
+  "env": "BOARD_INTAKE_LIST_MAX",
+  "read_in": "bin/lib/hosted-board-intake.sh",
+  "type": "int",
+  "default": 1000,
+  "min": 100,
+  "max": 1000,
+  "unit": "tickets",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-8922: settings row lane.board-intake.board_intake_list_max. The most rows one GitHub issue list returns. A list at this cap ends the tick with ok=0 and the reason. A value that is not an integer of 1 or more is 1000. Read by hbi_tick as hbi_knob \"${BOARD_INTAKE_LIST_MAX:-}\" 1000."
+}

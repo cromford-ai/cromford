@@ -20,6 +20,7 @@
 #   tracker_read <id>                   one normalized ticket (below)
 #   tracker_comment <id> <bodyfile>
 #   tracker_transition <id> <status>
+#   tracker_turn <id> <team|client>     whose turn it is (jira only)
 #   tracker_label_add <id> <label>
 #   tracker_label_remove <id> <label>
 #   tracker_create <payload-json> <out>   LEGACY, github-issues only: POST a new issue, GitHub's answer in <out>
@@ -58,6 +59,8 @@
 #                        linear: see bin/lib/tracker/linear.sh; every
 #                        TRK_LINEAR_* but the API is what trk_linear_context
 #                        <project> sets
+#   TRK_LIST_MAX         github-issues: the most rows tracker_list answers;
+#                        empty or not a number 1..9999 = 200
 #   TRK_STRICT           1 = tracker_waiting_on asks --buildable-strict
 #   TRK_JIRA_*           jira: set ONLY by trk_jira_context <project> (the
 #                        gateway base, credentials from the project's env file,
@@ -66,7 +69,10 @@
 #
 # THE NORMALIZED TICKET tracker_read prints is one JSON object:
 #   {id, key, title, body, status, state, labels:[names], waitingOn,
-#    triageVerdict, url, comments:[{author, body, createdAt, internal}]}
+#    triageVerdict, url, comments:[{id, author, body, createdAt, internal}]}
+# A comment's id is the vendor's own comment id, as a string (the board adapter
+# has no id key). A comment that came with no id fails the read, rc 1: a caller
+# that stores comments by id would store that one again on every read.
 # status is the tracker's own name for the state; state is open | closed, by
 # one rule per tracker: GitHub `.state == "closed"`; board, a lower-cased
 # status of done, closed, cancelled, canceled or archived; Jira status
@@ -78,6 +84,17 @@
 #   updatedAt     the last change, UTC `YYYY-MM-DDTHH:MM:SSZ` (no fraction,
 #                 no offset), or null when the tracker gave none
 #   commentCount  an integer, or null when the tracker gave no exact count
+#
+# THE LIST CAP. tracker_list sets TRK_LIST_CAPPED to 1 when the GitHub list
+# stopped at TRK_LIST_MAX rows or at the ten-page stop of bin/lib/gh-rest-list.sh,
+# so more rows can exist; else 0. A caller reads it only when tracker_list ran
+# in its own shell (`tracker_list > file`), never through `$( … )`. The other
+# adapters fail an incomplete list (rc 1) or have no cap.
+#
+# TRACKER_TURN <id> <team|client>. Jira only, on the field the settings row
+# tracker_jira.<project>.waiting_on_field names (bin/lib/tracker/jira.sh). rc 3
+# when the adapter has no turn, or Jira has no such field or option. Any other
+# word is rc 1. In both cases nothing is written.
 #
 # TRACKER_CREATE, the two forms (BH-7922). The LEGACY form is chosen when the
 # call has exactly two args and the first is a readable file holding a JSON
@@ -435,6 +452,7 @@ _TRK_LIST_BELT='if type != "array" then error("not a list") else . end
 
 tracker_list() {
   local TRK_LIST_STATE="" TRK_LIST_LABEL="" TRK_LIST_SINCE="" out rc=0
+  TRK_LIST_CAPPED=0
   local lre='^[A-Za-z0-9_.: -]{1,100}$'
   local sre='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
   while [ $# -gt 0 ]; do
@@ -456,14 +474,25 @@ tracker_list() {
     esac
     shift 2
   done
-  out=$(_trk_call list) || return $?
-  printf '%s' "$out" | jq -ce --arg state "$TRK_LIST_STATE" --arg label "$TRK_LIST_LABEL" --arg since "$TRK_LIST_SINCE" \
-    "$_TRK_ISO_JQ $_TRK_LIST_BELT" 2>/dev/null || rc=1
+  # A file, not `$( … )`: the adapter sets TRK_LIST_CAPPED in this shell.
+  out=$(mktemp "${TMPDIR:-/tmp}/trk-list.XXXXXX") || return 1
+  _trk_call list > "$out" || rc=$?
+  if [ "$rc" != 0 ]; then rm -f "$out"; return "$rc"; fi
+  jq -ce --arg state "$TRK_LIST_STATE" --arg label "$TRK_LIST_LABEL" --arg since "$TRK_LIST_SINCE" \
+    "$_TRK_ISO_JQ $_TRK_LIST_BELT" "$out" 2>/dev/null || rc=1
+  rm -f "$out"
   return "$rc"
 }
 tracker_read()         { _trk_call read "$@"; }
 tracker_comment()      { _trk_call comment "$@"; }
 tracker_transition()   { _trk_call transition "$@"; }
+tracker_turn() {
+  local pre
+  case "${2:-}" in team|client) ;;
+    *) printf 'tracker: tracker_turn takes team or client, not %s\n' "$(_trk_sq "${2:-}")" >&2; return 1 ;; esac
+  pre=$(_trk_pre) && ! declare -F "trk_${pre}_turn" >/dev/null 2>&1 && return 3
+  _trk_call turn "$@"
+}
 tracker_label_add()    { _trk_call label_add "$@"; }
 tracker_label_remove() { _trk_call label_remove "$@"; }
 tracker_create()       {

@@ -136,13 +136,13 @@ jq -n '{number:101, title:"Ledger export", body:"Ship the export.", state:"open"
   labels:[{name:"ai-build"}], html_url:"https://github.com/o/r/issues/101"}' > "$T/gs/issue-101.json"
 jq -n '{number:102, title:"Fee toggle", body:"Remove the discount toggle.", state:"open",
   labels:[{name:"ai-build"}], html_url:"https://github.com/o/r/issues/102"}' > "$T/gs/issue-102.json"
-jq -n '[{user:{login:"client"}, body:"first", created_at:"2026-10-01T01:00:00Z"},
-  {user:{login:"operator"}, body:"second", created_at:"2026-10-01T02:00:00Z"},
-  {user:{login:"client"}, body:"third", created_at:"2026-10-01T03:00:00Z"}]' > "$T/gs/comments-101.json"
-jq -n '[{user:{login:"operator"}, body:"How does the rep set the fee?", created_at:"2026-10-01T01:00:00Z"}]' > "$T/gs/comments-102.json"
+jq -n '[{id:9101, user:{login:"client"}, body:"first", created_at:"2026-10-01T01:00:00Z"},
+  {id:9102, user:{login:"operator"}, body:"second", created_at:"2026-10-01T02:00:00Z"},
+  {id:9103, user:{login:"client"}, body:"third", created_at:"2026-10-01T03:00:00Z"}]' > "$T/gs/comments-101.json"
+jq -n '[{id:9201, user:{login:"operator"}, body:"How does the rep set the fee?", created_at:"2026-10-01T01:00:00Z"}]' > "$T/gs/comments-102.json"
 # #104: a thread at the 200-comment read cap, which is a partial read.
 jq -n '{number:104, title:"Long thread", body:"", state:"open", labels:[]}' > "$T/gs/issue-104.json"
-jq -n '[range(200) | {user:{login:"client"}, body:"c\(.)", created_at:"2026-10-01T01:00:00Z"}]' > "$T/gs/comments-104.json"
+jq -n '[range(200) | {id:(9400 + .), user:{login:"client"}, body:"c\(.)", created_at:"2026-10-01T01:00:00Z"}]' > "$T/gs/comments-104.json"
 jq -s '. + [{number:103, title:"a PR", state:"open", pull_request:{url:"x"}}]' "$T/gs/issue-101.json" "$T/gs/issue-102.json" > "$T/gs/list.json"
 
 # Board: cmT1 ready, newest comment from the client; cmQ1 waiting on the client.

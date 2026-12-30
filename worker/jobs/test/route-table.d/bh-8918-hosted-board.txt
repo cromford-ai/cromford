@@ -24,4 +24,7 @@ POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/session\/sign-out$/
 # BH-8920 T5: TEST ONLY. Answers the catch-all 404 body unless the test flag,
 # a non-production HARNESS_ENV and the secret header all hold.
 POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/test-session$/
+# BH-8922 T7: the operator adopts a mirrored project (hosted-board-intake.js
+# adoptRoutes, spread before the catch-all).
+POST re:/^\/api\/hosted-board\/([a-z0-9][a-z0-9-]{0,62})\/adopt$/
 * re:/^\/api\/hosted-board\//

@@ -241,9 +241,14 @@ else
   CRON_SCRIPTS=$(grep -hoE '/root/(harness|orchestrator)/bin/[a-z0-9-]+\.sh' "$T"/cron/*.cron \
     | sed -E 's#.*/([a-z0-9-]+)\.sh#\1#' | grep -vxE 'hub-lease|fleet-conf' | sort -u)
   [ -n "$CRON_SCRIPTS" ] && ok || bad "2 the rendered fleet runs no harness script — the cron scan read nothing"
+  # TEST-CHANGE (BH-8922): the lane of a cron script is the lane with that id,
+  # else the lane that registers the script. The premise "id = script name" is
+  # not a rule of the registry: board-intake runs bin/hosted-board-intake.sh. A
+  # script that no lane registers, and a box that drifts, are red as before.
+  LANE_OF='([.lanes[]|select(.id==$i)] + [.lanes[]|select(.script=="bin/\($i).sh")])[0] // empty'
   MISSING=""
   for s in $CRON_SCRIPTS; do
-    jq -e --arg i "$s" '.lanes[]|select(.id==$i)' "$REG" >/dev/null 2>&1 || MISSING="$MISSING $s"
+    jq -e --arg i "$s" "$LANE_OF" "$REG" >/dev/null 2>&1 || MISSING="$MISSING $s"
   done
   [ -z "$MISSING" ] && ok || bad "2 cron runs these with no registered lane:$MISSING"
 fi
@@ -261,7 +266,7 @@ BOXMISMATCH=""
 for s in $CRON_SCRIPTS; do
   want=$(grep -lE "/root/(harness|orchestrator)/bin/$s\.sh" "$T"/cron/*.cron \
     | sed -E 's#.*/([a-z0-9]+)\.cron#\1#' | sort -u | tr '\n' ',' )
-  got=$(jq -r --arg i "$s" '.lanes[]|select(.id==$i)|.boxes|sort|join(",")' "$REG")
+  got=$(jq -r --arg i "$s" "$LANE_OF"'|.boxes|sort|join(",")' "$REG")
   [ "${want%,}" = "$got" ] || BOXMISMATCH="$BOXMISMATCH $s(cron=${want%,} registry=$got)"
 done
 # No render, no §4 verdict: §2 already counted the failure.

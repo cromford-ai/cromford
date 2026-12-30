@@ -10,6 +10,10 @@ settings row `tracker_adapter.<project>` to `github-issues`, `board`, `jira` or
 `linear`. Any other value is refused. Settings rows are written with
 `bin/jobs-client.sh setting-set <key> <value>`.
 
+To see and work a connected tracker's tickets in the console, turn on its mirror:
+[HOSTED-BOARD.md](HOSTED-BOARD.md#mirror-a-connected-tracker). It is off by
+default.
+
 This page names settings and credentials only. Their values live under
 `/etc/harness/env/` on the box, never in a settings file or a log.
 
@@ -45,6 +49,8 @@ Source: [bin/lib/tracker/jira.sh](../bin/lib/tracker/jira.sh).
   Jira Server and Data Center are not supported.
 - **Writes:** comments, labels and transitions. It asks Jira which transitions
   exist, so no status name is hard-coded. Linking a PR is a `PR: <url>` comment.
+  With the row `waiting_on_field` set, it also sets whose turn it is (team or
+  client) in that field.
 - **Credentials**, in the project's env file: `JIRA_BASE`, `JIRA_EMAIL`,
   `JIRA_API_TOKEN`, and optionally `JIRA_SITE`.
 - **Settings rows:** `tracker_jira.<project>.write_projects`,

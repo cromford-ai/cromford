@@ -92,7 +92,7 @@ issues p-a3 1
 setrow flow_agent.project.p-a3.mode act
 ffw_queue_row p-a3 FX-70 queued "$(iso_ago 120)"; ffw_closed_issue fixture-org/p-a3 70
 ffw_queue_row p-a3 FX-71 queued "$(iso_ago 120)"; ffw_closed_issue fixture-org/p-a3 71
-jq -nc --arg at "$(iso_ago 100)" '[{user: {login: "a-person"}, body: "HOLD: keep this row", created_at: $at}]' > "$T/ffw-gh/p-a3/comments.71.json"
+jq -nc --arg at "$(iso_ago 100)" '[{id: 7101, user: {login: "a-person"}, body: "HOLD: keep this row", created_at: $at}]' > "$T/ffw-gh/p-a3/comments.71.json"
 : > "$FFW_WLOG"
 run_lane "$H0" run --project p-a3
 eq "A3 exactly 1 POST /api/queue/action" "$(grep -c '^POST /api/queue/action 200' "$FFW_WLOG")" 1

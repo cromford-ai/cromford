@@ -1,0 +1,27 @@
+{
+  "fields": {
+    "customfield_10050": {
+      "required": false,
+      "schema": {
+        "type": "option",
+        "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select",
+        "customId": 10050
+      },
+      "name": "Waiting on",
+      "key": "customfield_10050",
+      "operations": ["set"],
+      "allowedValues": [
+        {
+          "self": "https://api.atlassian.com/ex/jira/33333333-3333-3333-3333-333333333333/rest/api/3/customFieldOption/10100",
+          "value": "Team",
+          "id": "10100"
+        },
+        {
+          "self": "https://api.atlassian.com/ex/jira/33333333-3333-3333-3333-333333333333/rest/api/3/customFieldOption/10101",
+          "value": "Client",
+          "id": "10101"
+        }
+      ]
+    }
+  }
+}

@@ -390,7 +390,7 @@ eq "L12 a re-run after a full close-out sends no second TrkComment" "$(nreq TrkC
 fresh; printf update_fail_once > "$LS/arm7921"
 # The thread after the merge comment, as Linear shows it on the next read.
 jq --arg b "Merged in $MU (tier-1, reviewed and gated in this build). Closing this ticket." \
-  '.data.issue.comments.nodes += [{body: $b, createdAt: "2026-10-22T09:00:00.000Z", user: {name: "Harness", displayName: "harness"}, botActor: null}]' \
+  '.data.issue.comments.nodes += [{id: "c-merge-1", body: $b, createdAt: "2026-10-22T09:00:00.000Z", user: {name: "Harness", displayName: "harness"}, botActor: null}]' \
   "$FIX/issue-CRO-12.json" > "$T/merged.json"
 echo "$T/merged.json" > "$LS/on-comment"
 drive rbt-lin CRO-12 "$CLOSE"

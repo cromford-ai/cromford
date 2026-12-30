@@ -19,6 +19,7 @@
       "comments": {
         "nodes": [
           {
+            "id": "00000000-0000-0000-0000-c00000000001",
             "body": "Can it include the fee column?",
             "createdAt": "2026-10-21T08:00:00.000Z",
             "user": {
@@ -28,6 +29,7 @@
             "botActor": null
           },
           {
+            "id": "00000000-0000-0000-0000-c00000000002",
             "body": "Yes, add the fee column too.",
             "createdAt": "2026-10-21T09:15:00.000Z",
             "user": {

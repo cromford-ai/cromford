@@ -76,7 +76,7 @@ thread() {
   local a args='[]'
   for a in "$@"; do args=$(jq -c --arg a "$a" '. + [$a]' <<<"$args"); done
   jq --argjson as "$args" --arg t "$T1" '.data.issue.comments.nodes += [ $as | to_entries[]
-      | {body: "note \(.key)", createdAt: ($t | sub("00.000Z$"; "0\(.key).000Z")), user: {name: .value, displayName: .value}, botActor: null} ]' \
+      | {id: "c-new-\(.key)", body: "note \(.key)", createdAt: ($t | sub("00.000Z$"; "0\(.key).000Z")), user: {name: .value, displayName: .value}, botActor: null} ]' \
     "$FIX/issue-CRO-12.json" > "$LS_STATE/issue-CRO-12.json"
 }
 self_on()  { linear_set tracker_linear.crolin.self_actors "Harness Bot, Deploy Bot"; }

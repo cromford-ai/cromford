@@ -155,7 +155,8 @@ optional `:` after the keyword. Case does not matter.
   ignored.
 - Only a hosted ticket (`source = 'hosted'`) is linked. A mirrored ticket key
   is ignored like a key with no ticket: no comment, no event, no move (A12).
-  The hosted API refuses writes to a mirrored ticket, so the link does too.
+  The tracker owns a mirrored ticket, so the link writes nothing to it. After an
+  adopt the ticket is hosted, and a PR links it.
 - At most `hosted_board.pr_link_keys_max` (10) keys a PR.
 
 ### What happens

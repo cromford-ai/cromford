@@ -48,6 +48,9 @@ tests/argv-fleet-bearer.bh-11951-test.sh:generic-api-key:35
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:115
 tests/auth-canary-daily.bh-9125-test.sh:generic-api-key:287
+tests/board-relay.bh-8922-test.sh:generic-api-key:148
+tests/board-relay.bh-8922-test.sh:generic-api-key:164
+tests/board-relay.bh-8922-test.sh:generic-api-key:221
 tests/bootstrap-cli-pin.bh-9911-test.sh:generic-api-key:39
 tests/box-launch.bh-5748-test.sh:generic-api-key:220
 tests/box-launch.bh-5748-test.sh:generic-api-key:400
@@ -151,6 +154,8 @@ tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:43
 tests/gh-shim-cache.bh-8066-test.sh:generic-api-key:464
 tests/gh-token-live-test.sh:generic-api-key:26
 tests/hosted-board-assign.bh-12021-test.sh:curl-auth-header:52
+tests/hosted-board-intake.bh-8922-test.sh:generic-api-key:92
+tests/hosted-board-intake.bh-8922-test.sh:generic-api-key:203
 tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:175
 tests/hotspot-split-ticket.bh-6739-test.sh:curl-auth-header:350
 tests/hub-move.bh-7715-test.sh:generic-api-key:134
@@ -191,7 +196,7 @@ tests/lib/human-gate-harness.sh:generic-api-key:113
 tests/lib/human-gate-harness.sh:generic-api-key:134
 tests/lib/onboarding-worker.bh-7949.mjs:generic-api-key:32
 tests/lib/otp-worker.bh-7732.mjs:generic-api-key:31
-tests/lib/tracker-jira-stub.sh:generic-api-key:38
+tests/lib/tracker-jira-stub.sh:generic-api-key:40
 tests/lib/tracker-parity-stub.bh-7925.sh:generic-api-key:123
 tests/load-project-db.bh-5650-test.sh:curl-auth-header:107
 tests/load-project-vercel-preflight.bh-10979-test.sh:generic-api-key:54
@@ -287,6 +292,8 @@ tests/state-restore-extract.bh-9267-test.sh:generic-api-key:300
 tests/state-restore-standby-name.bh-10531-test.sh:generic-api-key:137
 tests/state-restore-standby.bh-401-test.sh:generic-api-key:50
 tests/ticket-status-comment.bh-9503-test.sh:generic-api-key:228
+tests/tracker-comment-id-turn.bh-8922-test.sh:generic-api-key:37
+tests/tracker-comment-id-turn.bh-8922-test.sh:generic-api-key:137
 tests/tracker-contract-test.sh:generic-api-key:21
 tests/tracker-create-search.bh-7922-test.sh:generic-api-key:42
 tests/tracker-linear.bh-4077-test.sh:generic-api-key:37

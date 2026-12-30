@@ -35,6 +35,8 @@
 #             skips that lever, and evidence why names it: spent:<lever> (its
 #             fix did not work on this head), wait:main-ticket (the ticket
 #             cannot be filed now), loop:<lever> (it loops, or a read failed).
+#             held or hold-unread (a person holds the ticket, or that read
+#             failed) stops the pick: why=wait:<that word>, no other lever.
 #             Any other level, or no lever left = lever observe.
 #      RECORD POST /api/mr-red/actions BEFORE any act: observe = state
 #             observed (terminal), a lever = state started. existing:true =
@@ -71,7 +73,7 @@ VERB="${1:-}"
 case "$VERB" in
   tick) [ $# = 1 ] || { echo "usage: mr-red.sh tick | work <payload-json> [<project>]" >&2; exit 2; } ;;
   work) [ $# = 2 ] || [ $# = 3 ] || { echo "usage: mr-red.sh tick | work <payload-json> [<project>]" >&2; exit 2; } ;;
-  -h|--help) sed -n '2,67p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,69p' "$0"; exit 0 ;;
   *) echo "usage: mr-red.sh tick | work <payload-json> [<project>]" >&2; exit 2 ;;
 esac
 
@@ -252,6 +254,7 @@ while IFS= read -r it; do
       case "$a" in
         spent) WHY="${WHY:+$WHY,}spent:$l"; continue ;;
         wait) WHY="${WHY:+$WHY,}wait:main-ticket"; continue ;;
+        held|hold-unread) WHY="wait:$a"; break ;;
         unread|"") WHY="${WHY:+$WHY,}loop:$l"; continue ;;
       esac
       if [ "$(mrr_loop_check "$FP" "$TGT" "$l" "$a" "$it" 9>&-)" != ok ]; then WHY="${WHY:+$WHY,}loop:$l"; continue; fi

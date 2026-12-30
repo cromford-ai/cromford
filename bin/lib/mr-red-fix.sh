@@ -45,9 +45,13 @@
 #                                 mrf_still_needed, recorded: rc 0 go on, rc 1
 #                                 the row has its end (done recovered, declined)
 #                                 or was closed by someone else.
+#   mrf_hold_verdict <item or payload>
+#                                 hold_push_verdict of its project and head_ref,
+#                                 the text on stdout: rc 0 clear, 1 held, 2 not
+#                                 read. It writes no row, so the hub asks it too.
 #   mrf_gate_hold <payload> [<red_at>]
-#                                 hold_push_verdict of the head ref, recorded:
-#                                 rc 1 = declined held, or declined unread.
+#                                 mrf_hold_verdict, recorded: rc 1 = declined
+#                                 held, or declined unread.
 #   mrf_work_start <payload>      mrf_gate_open, the head gate, then
 #                                 mrf_worktree at the payload head. rc 1 = the
 #                                 row is recorded (declined, done recovered,
@@ -87,14 +91,25 @@
 #                                 the agent and the checks run outside it. No
 #                                 token = the command runs bare. With
 #                                 LANE_RUN_WARM_URL_BASE set (tests) no token is
-#                                 read. The clone's hooks and fsmonitor are off here
-#                                 (_mrf_git_safe).
-#   _mrf_git_safe                 exports a git config with no hooks and no
-#                                 fsmonitor. mrf_worktree calls it, so it holds for
-#                                 every git command of the work: the clone is
-#                                 shared, and an agent or a check can leave a hook
-#                                 or a core.hooksPath in it. The agent and the
-#                                 checks do not get it (MRF_NO_GH).
+#                                 read. git is the safe one (_mrf_git_safe).
+#   _mrf_git_safe                 defines a function `git` in the current shell.
+#                                 mrf_worktree calls it, so it holds for every git
+#                                 command of the work: the clone is shared, and an
+#                                 agent or a check can leave a command in its
+#                                 config. Off: the hooks, fsmonitor, signatures,
+#                                 every filter.*, and merge.*.driver (git's own
+#                                 text merge runs); with the token header also the
+#                                 credential helper, askpass and sshCommand. A
+#                                 remote.*.uploadpack or receivepack cannot be
+#                                 overridden: a command that can hold a token is
+#                                 then refused (rc 128). The
+#                                 tokens of MRF_NO_GH and MRF_NO_SECRET are out of
+#                                 its environment, but not for a command under
+#                                 mrf_git_auth or the clone's ensure that got no
+#                                 token header (MRF_GIT_NET). A diff that prints a
+#                                 patch needs --no-ext-diff --no-textconv: an empty
+#                                 diff.external is an error in git. The agent and
+#                                 the checks do not get this function.
 #   mrf_worktree <project> <repo> <ref> <sha> <base>
 #                                 lw_warm_ensure <project> makes or fetches the
 #                                 clone (rc 3 = no clone, LW_WARM_WHY says why),
@@ -174,7 +189,9 @@
 #                                 (400). An end state is then sent once more with
 #                                 less: strings cut to staff.mr-red.diagnosis_chars,
 #                                 test_changes as {file, loosened}, no payload,
-#                                 trimmed true. A pushed fix always gets its end.
+#                                 trimmed true. evidence.kept stays in the row;
+#                                 only when this is refused too, a last send also
+#                                 drops it. So the row always gets its end.
 #   mrf_post_row <json>           POST /api/mr-red/actions; prints the key.
 # Note: docs/notes/2026-11-28-BH-9541-mr-red-fix.md.
 # The one raw `gh api` call (the job-log BYTES in mrf_job_log: not JSON, so not
@@ -268,15 +285,17 @@ mrf_log_window() {
 }
 
 mrf_patch() {
-  local key="${1:-}" st="${2:-}" ev="${3:-}" f rc; [ -n "$ev" ] || ev='{}'
+  local key="${1:-}" st="${2:-}" ev="${3:-}" f rc less; [ -n "$ev" ] || ev='{}'
   f=$(mktemp "${TMPDIR:-/tmp}/mrf-patch.XXXXXX") || return 1
   jq -nc --arg s "$st" --argjson e "$ev" --arg r "${4:-}" --arg g "${5:-}" \
     '(if $s == "" then {} else {state: $s} end) + {evidence_json: $e} + (if $r == "" then {} else {verified_red_at: $r} end)
      + (if $g == "" then {} else {verified_green_at: $g} end)' > "$f" || { rm -f "$f"; return 1; }
   JOBS_HTTP=""; mrr_action_patch "$key" "$(cat "$f")" >/dev/null; rc=$?
   if [ "$rc" != 0 ] && [ "${JOBS_HTTP:-}" = 400 ] && [ -n "$st" ]; then
-    mrr_action_patch "$key" "$(jq -c --argjson n "$(_mrf_knob diagnosis_chars 500)" '.evidence_json |= (walk(if type == "string" then .[:$n] else . end)   # fallback 500; row staff.mr-red.diagnosis_chars
-      | if (.test_changes | type) == "array" then .test_changes |= map({file, loosened}) else . end | . + {payload: null, resolved: null, kept: null, trimmed: true})' "$f")" >/dev/null; rc=$?
+    less=$(jq -c --argjson n "$(_mrf_knob diagnosis_chars 500)" '.evidence_json |= (walk(if type == "string" then .[:$n] else . end)   # fallback 500; row staff.mr-red.diagnosis_chars
+      | if (.test_changes | type) == "array" then .test_changes |= map({file, loosened}) else . end | . + {payload: null, resolved: null, trimmed: true})' "$f")
+    JOBS_HTTP=""; mrr_action_patch "$key" "$less" >/dev/null; rc=$?
+    if [ "$rc" != 0 ] && [ "${JOBS_HTTP:-}" = 400 ]; then mrr_action_patch "$key" "$(jq -c '.evidence_json.kept = null' <<<"$less")" >/dev/null; rc=$?; fi
   fi
   rm -f "$f"
   return "$rc"
@@ -340,9 +359,54 @@ mrf_cleanup() {
   MRF_WT=""; MRF_WTD=""
 }
 
-# The env config is read after the clone's own config, so it wins.
+# _mrf_git_safe — defines `git` in the current shell. The env config is read after the
+# clone's own config, so it wins. The names are read on each call: an agent or a check
+# can add a filter or a driver to the shared clone during the work.
 _mrf_git_safe() {
-  export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null
+  git() (
+    # The options before the subcommand say which repository: `git -c k=v -C <dir>` too.
+    at=(); o=("$@")
+    for ((n = 0; n < ${#o[@]}; n++)); do
+      case "${o[n]}" in
+        -C|--git-dir|--work-tree) at+=("${o[n]}" "${o[n + 1]:-}"); n=$((n + 1)) ;;
+        -c|--namespace|--config-env) n=$((n + 1)) ;;
+        --git-dir=*|--work-tree=*) at+=("${o[n]}") ;;
+        -*) ;;
+        *) break ;;
+      esac
+    done
+    i=${GIT_CONFIG_COUNT:-0}; hdr=0
+    for ((n = 0; n < i; n++)); do
+      v="GIT_CONFIG_KEY_$n"; v=${!v:-}; case "${v,,}" in http.*extraheader) hdr=1 ;; esac
+    done
+    # With no token header, a command that needs the network keeps the environment:
+    # the box's own credential helper can need it.
+    if [ "$hdr" = 1 ] || [ "${MRF_GIT_NET:-0}" != 1 ]; then
+      for v in "${MRF_NO_GH[@]}" "${MRF_NO_SECRET[@]}"; do case "$v" in -u|GIT_CONFIG_COUNT) ;; *) unset "$v" ;; esac; done
+    fi
+    put() { export "GIT_CONFIG_KEY_$i=$1" "GIT_CONFIG_VALUE_$i=$2"; i=$((i + 1)); }
+    for v in core.fsmonitor=false core.hooksPath=/dev/null core.alternateRefsCommand=true commit.gpgSign=false \
+      log.showSignature=false merge.verifySignatures=false push.gpgSign=false submodule.recurse=false gc.auto=0 maintenance.auto=false; do
+      put "${v%%=*}" "${v#*=}"
+    done
+    # No stdin: some callers pipe data to git.
+    while IFS= read -r -d '' v; do
+      case "$v" in
+        *.required) put "$v" false ;;
+        merge.*) put "$v" 'git merge-file --marker-size=%L -L ours -L base -L theirs %A %O %B' ;;
+        # git takes the first value of these, so the env cannot win: no run with a token.
+        remote.*) [ "$hdr${MRF_GIT_NET:-0}" = 00 ] || { echo "mr-red: $v is set in the clone: git is refused" >&2; exit 128; } ;;
+        *) put "$v" "" ;;
+      esac
+    done < <(command git ${at[@]+"${at[@]}"} config -z --name-only \
+      --get-regexp '^(filter\..*\.(clean|smudge|process|required)|merge\..*\.driver|remote\..*\.(uploadpack|receivepack))$' </dev/null 2>/dev/null)
+    if [ "$hdr" = 1 ]; then
+      put credential.helper ""
+      export GIT_ASKPASS=/bin/false GIT_SSH_COMMAND=ssh GIT_ALLOW_PROTOCOL=file:http:https:ssh   # no git://: core.gitProxy is a command
+    fi
+    export GIT_CONFIG_COUNT=$i
+    command git "$@"
+  )
 }
 
 mrf_git_auth() {
@@ -354,12 +418,12 @@ mrf_git_auth() {
   (
     _mrf_git_safe
     if [ -n "$tok" ]; then
-      export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_2=$GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_2=$GIT_CONFIG_VALUE_0
-      export GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader
       GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$tok" | base64 -w 0)"
       export GIT_CONFIG_VALUE_0
     fi
     export GIT_TERMINAL_PROMPT=0
+    MRF_GIT_NET=1
     "$@"
   )
 }
@@ -367,8 +431,8 @@ mrf_git_auth() {
 # _mrf_hydrate <wt> <base> — read the diffs that the later steps read (the PR's,
 # the one to the base's tip, the head commit's), so a partial clone has the blobs.
 _mrf_hydrate() {
-  git -C "$1" diff "origin/$2...HEAD" >/dev/null 2>&1 && git -C "$1" diff HEAD "origin/$2" >/dev/null 2>&1 || return 1
-  ! git -C "$1" rev-parse -q --verify 'HEAD^' >/dev/null 2>&1 || git -C "$1" diff 'HEAD^' HEAD >/dev/null 2>&1
+  git -C "$1" diff --no-ext-diff --no-textconv "origin/$2...HEAD" >/dev/null 2>&1 && git -C "$1" diff --no-ext-diff --no-textconv HEAD "origin/$2" >/dev/null 2>&1 || return 1
+  ! git -C "$1" rev-parse -q --verify 'HEAD^' >/dev/null 2>&1 || git -C "$1" diff --no-ext-diff --no-textconv 'HEAD^' HEAD >/dev/null 2>&1
 }
 
 mrf_worktree() {
@@ -381,7 +445,7 @@ mrf_worktree() {
   # shellcheck source=bin/lib/lane-run-warm.sh
   declare -F lw_warm_ensure >/dev/null || . "$root/bin/lib/lane-run-warm.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/lane-run-warm.sh" 2>/dev/null \
     || { LW_WARM_WHY="bin/lib/lane-run-warm.sh not found"; return 3; }
-  REPOS_ROOT="$rr" lw_warm_ensure "$project" || return 3
+  MRF_GIT_NET=1 REPOS_ROOT="$rr" lw_warm_ensure "$project" || return 3
   [ -e "$MRF_REPO/.git" ] || { LW_WARM_WHY="no clone of $project after the ensure"; return 3; }
   mrf_git_auth "$repo" git -C "$MRF_REPO" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || return 1
   if [ -n "$ref" ] && _mrf_path_ok "$ref"; then
@@ -517,7 +581,7 @@ mrf_commit() {
   local wt="${1:-}" msg="${2:-}" key="${3:-}" sha pid
   gi_git -C "$wt" commit -q -m "$msg" -m "Mr-Red-Action: $key" >/dev/null 2>&1 || return 1
   sha=$(git -C "$wt" rev-parse HEAD) || return 1
-  pid=$(git -C "$wt" diff HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)
+  pid=$(git -C "$wt" diff --no-ext-diff --no-textconv HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)
   printf '%s %s\n' "$sha" "${pid:-none}"
 }
 
@@ -612,11 +676,15 @@ mrf_gate_open() {
   return 1
 }
 
+mrf_hold_verdict() {
+  _mrf_hold_lib || { echo "bin/lib/hold-push.sh not found"; return 2; }
+  hold_push_verdict "$(jq -r '.project // ""' <<<"$1")" - "$(jq -r '.head_ref // ""' <<<"$1")" 2>/dev/null
+  case $? in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
+}
+
 mrf_gate_hold() {
   local pay="$1" hold rc why=unread
-  if _mrf_hold_lib; then
-    hold=$(hold_push_verdict "$(jq -r '.project // ""' <<<"$pay")" - "$(jq -r '.head_ref // ""' <<<"$pay")" 2>/dev/null); rc=$?
-  else hold="bin/lib/hold-push.sh not found"; rc=2; fi
+  hold=$(mrf_hold_verdict "$pay"); rc=$?
   [ "$rc" != 0 ] || return 0
   [ "$rc" = 1 ] && why=held
   mrf_patch "$(jq -r .action_key <<<"$pay")" declined "$(jq -nc --arg w "$why" --arg h "$hold" '{why: $w, hold: $h}')" "${2:-}"

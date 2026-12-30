@@ -183,7 +183,7 @@ test('an unknown path matches nothing, so the entry point can 404 it', () => {
 
 // The bearer is checked between the open table and the gated one, so a route in
 // the wrong table is a route with the wrong credential.
-test('only the three tracker webhooks, the two ci-durations routes, the two ci-test-tiers routes, the three suite-ledger routes, the board webhook and the eighteen hosted-board routes are open; each webhook is open to every method', () => {
+test('only the three tracker webhooks, the two ci-durations routes, the two ci-test-tiers routes, the three suite-ledger routes, the board webhook and the nineteen hosted-board routes are open; each webhook is open to every method', () => {
   // BH-4079 added Jira and Linear beside GitHub; each carries its own HMAC.
   // Sentry/PagerDuty intake is out of scope, so no other /webhooks/* opens.
   // BH-5653: the ci-durations pair carries its own scoped bearer
@@ -207,6 +207,8 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
   // sign-out), spread before its catch-all row, and the test-only
   // test-session row (T5: the catch-all 404 body unless flag, non-production
   // HARNESS_ENV and secret all hold). Every earlier assertion stays.
+  // TEST-CHANGE (BH-8922): and the adopt row, which only an operator token
+  // opens (hosted-board-adopt.bh-8922.test.js D2). Every earlier assertion stays.
   const HB = '^\\/api\\/hosted-board\\/([a-z0-9][a-z0-9-]{0,62})';
   assert.deepEqual(OPEN_ROUTES.map(sigOf), ['* /webhooks/github', '* /webhooks/jira', '* /webhooks/linear',
     'POST /api/ci/suite-durations', 'GET /api/ci/suite-durations',
@@ -222,7 +224,7 @@ test('only the three tracker webhooks, the two ci-durations routes, the two ci-t
     `GET re:/${HB}\\/me$/`, `GET re:/${HB}\\/members$/`, `POST re:/${HB}\\/members\\/invite$/`,
     `POST re:/${HB}\\/members\\/([^/]+)\\/role$/`, `POST re:/${HB}\\/members\\/([^/]+)\\/revoke$/`,
     `POST re:/${HB}\\/invites\\/accept$/`, `POST re:/${HB}\\/session\\/sign-out$/`,
-    `POST re:/${HB}\\/test-session$/`,
+    `POST re:/${HB}\\/test-session$/`, `POST re:/${HB}\\/adopt$/`,
     '* re:/^\\/api\\/hosted-board\\//']);
   // The hosted-board prefix row must not take a gated route: the admin family
   // and every other /api/* path stay behind the bearer.

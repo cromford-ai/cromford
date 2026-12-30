@@ -3,7 +3,7 @@
 // (docs/HOSTED-BOARD.md); the browser reaches it through the same-origin proxy
 // functions/api/hosted-board/[[path]].js. Parts: ./board/list-view.js (the
 // table), ./board/ticket-actions.js (the ticket page), ./board/members.js and
-// ./board/intake.js (later waves, still empty).
+// ./board/intake.js (the mirror banner and the adopt of a mirrored project).
 //
 // Reads: GET boards, then GET tickets of boards[0]. The second read needs the
 // board id, so the two run in sequence. The list route answers at most
@@ -19,6 +19,7 @@ import { boardRows } from '../lib/hosted-board.js';
 import { fmtNum } from '../lib/format.js';
 import { ListView } from './board/list-view.js';
 import { CreateTicketModal } from './board/create-modal.js';
+import { MirrorBanner, AdoptAction } from './board/intake.js';
 
 const authFailed = (e) => {
   if (e instanceof AuthError) window.dispatchEvent(new CustomEvent('dash:unauthorized'));
@@ -65,10 +66,13 @@ function BoardTickets({ project, board }) {
   if (t.error && !t.rows.length) return html`<${ErrorBox} error=${t.error} onRetry=${t.reload}/>`;
   // The modal mounts on open and unmounts on close, so each open has its own
   // Idempotency-Key (create-modal.js). A 201 closes it and reads the list again.
+  // A mirrored board takes new tickets in the tracker until it is adopted (the
+  // server answers 409 `mirrored`), so there is no button for it.
   return html`
-    <div class="hb-toolbar">
-      <button type="button" class="btn btn--sm btn--primary" onClick=${() => setCreating(true)}>NEW TICKET</button>
-    </div>
+    ${board.mirror && board.mirror.state !== 'adopted' ? null : html`
+      <div class="hb-toolbar">
+        <button type="button" class="btn btn--sm btn--primary" onClick=${() => setCreating(true)}>NEW TICKET</button>
+      </div>`}
     ${creating ? html`<${CreateTicketModal} project=${project} board=${board} tickets=${t.rows}
       onCreated=${() => { setCreating(false); t.reload(); }} onClose=${() => setCreating(false)}/>` : null}
     ${t.error ? html`<${ErrorBox} error=${t.error} onRetry=${t.loadMore}/>` : null}
@@ -80,7 +84,9 @@ function BoardTickets({ project, board }) {
       </div>` : null}`;
 }
 
-export function BoardScreen({ project }) {
+// member: true in the shell of a signed-in board member (./board/member-shell.js).
+// Only the operator can adopt.
+export function BoardScreen({ project, member = false }) {
   const boards = useApi(() => api.hbBoards(project), [project]);
   const list = boards.data && Array.isArray(boards.data.boards) ? boards.data.boards : null;
   const board = list && list.length ? list[0] : null;
@@ -91,10 +97,19 @@ export function BoardScreen({ project }) {
   else if (!board) {
     body = html`
       <${Empty} title=${`no product board for ${project}`}
-        note="Issue the project's board token. The setup creates the board.">
+        note="Issue the project's board token. The setup creates the board. For a project mirrored from a tracker, the first copy creates it.">
         <code class="hb-cmd">${`bin/jobs-client.sh hosted-board-token issue ${project} <KEY_PREFIX>`}</code>
       <//>`;
-  } else body = html`<${BoardTickets} key=${board.id} project=${project} board=${board}/>`;
+  } else {
+    // Keyed on the mirror state too: an adopt changes every row, so the list is read again.
+    const { mirror } = board;
+    body = html`
+      ${mirror ? html`
+        <${MirrorBanner} mirror=${mirror}>
+          ${member ? null : html`<${AdoptAction} project=${project} mirror=${mirror} onAdopted=${boards.reload}/>`}
+        <//>` : null}
+      <${BoardTickets} key=${`${board.id} ${mirror ? mirror.state : ''}`} project=${project} board=${board}/>`;
+  }
 
   return html`
     <div class="page hb-board">

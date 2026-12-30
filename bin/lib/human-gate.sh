@@ -34,8 +34,15 @@
 #     rc 4 + one stderr line: refused (an irreversible or unknown reason on
 #     the default, or no HG_ANSWERED_BY).
 #
+# hg_ask passes the reason and the default of the lanes plan, tackler and
+# needs-human through hg_topic and hg_default (bin/lib/human-gate-defaults.sh,
+# BH-11934). That file absent: both stay as the caller gave them.
+#
 # The jobs client is HG_JOBS_CLIENT, else $HARNESS/bin/jobs-client.sh. With no
 # root and no HG_JOBS_CLIENT a read is "no answer" and a write is rc 1.
+
+# shellcheck source=bin/lib/human-gate-defaults.sh
+[ -r "${BASH_SOURCE[0]%/*}/human-gate-defaults.sh" ] && . "${BASH_SOURCE[0]%/*}/human-gate-defaults.sh"
 
 _hg_root() { printf '%s' "${HARNESS:-${H:-}}"; }
 _hg_client() {
@@ -81,6 +88,16 @@ hg_ask() {
   _hg_blank "$def" && { echo "hg_ask: refused: no default" >&2; return 2; }
   [ "${#rs[@]}" -ge 1 ] && [ "${#rs[@]}" -le 3 ] || { echo "hg_ask: refused: ${#rs[@]} reasons, want 1 to 3" >&2; return 2; }
   for r in "${rs[@]}"; do _hg_blank "$r" && { echo "hg_ask: refused: a blank reason" >&2; return 2; }; done
+  case "$lane" in plan|tackler|needs-human)
+    if command -v hg_topic >/dev/null 2>&1 && command -v hg_default >/dev/null 2>&1; then
+      r=$(hg_topic "$reason" "$q") || r=""
+      case "$r" in ''|none) ;; *) reason="$r" ;; esac
+      r=$(hg_default "$repo" "$key" "$lane" "$reason" "$q" "$rec" "$def") || r=""
+      # $( ) drops trailing newlines, so an unchanged default is compared the
+      # same way and then left alone: the POST body keeps every byte.
+      _hg_blank "$r" || [ "$r" = "$(printf '%s' "$def")" ] || def="$r"
+    fi ;;
+  esac
   c=$(_hg_client) || { echo "hg_ask: no jobs client (no HARNESS root)" >&2; return 1; }
   body=$(jq -nc --arg repo "$repo" --arg key "$key" --arg lane "$lane" --arg reason "$reason" \
     --arg q "$q" --arg rec "$rec" --arg def "$def" \

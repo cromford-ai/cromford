@@ -4,7 +4,8 @@
 # the context built from sheet fields (trk_jira_context_fields). Five cases
 # against the live Jira Cloud gateway, one worker:
 #   J1 tracker_list answers rc 0 and a JSON array
-#   J2 tracker_read of the first listed key has the normalized keys
+#   J2 tracker_read of the first listed key has the normalized keys, and each
+#      comment has an id (BH-8922: the hosted board stores comments by it)
 #   J3 TRK_DRY=1 tracker_comment prints one DRYRUN line and sends nothing
 #   J4 a bad token answers rc 1
 #   J5 trk_jira_cloud_id answers a UUID for the site
@@ -67,8 +68,8 @@ if [ -z "$FIRST" ]; then
 else
   rc=0; ONE=$(tracker_read "$FIRST") || rc=$?
   [ "$rc" = 75 ] && vendor_skip J2
-  if [ "$rc" = 0 ] && jq -e 'has("id") and has("key") and has("title") and has("body") and has("status") and (.labels|type=="array") and has("waitingOn") and has("triageVerdict") and has("url") and (.comments|type=="array")' <<<"$ONE" >/dev/null 2>&1; then
-    ok "J2 read has the normalized keys"
+  if [ "$rc" = 0 ] && jq -e 'has("id") and has("key") and has("title") and has("body") and has("status") and (.labels|type=="array") and has("waitingOn") and has("triageVerdict") and has("url") and (.comments|type=="array") and all(.comments[]; (.id|type) == "string" and .id != "")' <<<"$ONE" >/dev/null 2>&1; then
+    ok "J2 read has the normalized keys and $(jq '.comments|length' <<<"$ONE") comment ids"
   else bad "J2 read rc=$rc"; fi
   printf 'contract dry run, never sent\n' > "$T/body"
   rc=0; DRY=$(TRK_DRY=1 tracker_comment "$FIRST" "$T/body") || rc=$?

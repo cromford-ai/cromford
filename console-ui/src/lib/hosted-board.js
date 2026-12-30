@@ -36,6 +36,16 @@ export function newIdemKey() {
 export const roleRefusal = (e) => (e && e.status === 403 && e.body && e.body.error === 'forbidden'
   ? `Your role (${e.body.role || 'unknown'}) cannot do this.` : null);
 
+// The answer text of a refused write: the role on a 403, the 409
+// `reason`, else the server error.
+export function refusalText(e) {
+  const refused = roleRefusal(e);
+  if (refused) return refused;
+  if (e && e.body && typeof e.body.reason === 'string' && e.body.reason) return e.body.reason;
+  if (e && e.status === 400 && e.body && e.body.error) return `${e.body.error} is not valid`;
+  return `failed: ${e && e.message ? e.message : String(e)}`;
+}
+
 // hostedBoardApi({get, request}) -> the hb* calls. `request(path, init)` is
 // api.js's own request: it throws AuthError on a
 // lost session (403), and Error with .status and
@@ -62,7 +72,9 @@ export function hostedBoardApi({ get, request }) {
     hbTurn: (project, id, to, key) => keyed(t(project, id, 'turn'), { to }, key),
     // assignee {kind, id}, or null to unassign (the wave 1 clear shape).
     hbAssign: (project, id, assignee, key) =>
-      keyed(t(project, id, 'assign'), assignee ? { kind: assignee.kind, id: assignee.id } : { kind: null, id: null }, key)
+      keyed(t(project, id, 'assign'), assignee ? { kind: assignee.kind, id: assignee.id } : { kind: null, id: null }, key),
+    // BH-8922: the board becomes the owner of a mirrored project, one way.
+    hbAdopt: (project, key) => keyed(`${base(project)}/adopt`, {}, key)
   };
 }
 
@@ -105,12 +117,15 @@ export function filterRows(rows, f = FILTERS) {
 export const HB_PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 export const validProject = (p) => (typeof p === 'string' && HB_PROJECT_RE.test(p) ? p : null);
 
-// isHostedProject(projectRow, connectionRow): true only when the tracker
-// adapter is `board` (worker/jobs/src/routes/connections.js adapterOf, the rule
-// of bin/lib/tracker.sh) AND the registry prefix is a hosted-board one. A
+// isHostedProject(projectRow, connectionRow): true when the hosted board holds
+// the project's tickets. That is a project mirrored into it or adopted by it
+// (BH-8922), or one whose tracker adapter is `board`
+// (worker/jobs/src/routes/connections.js adapterOf, the rule of
+// bin/lib/tracker.sh) AND whose registry prefix is a hosted-board one. A
 // missing row on either side is not hosted.
 export function isHostedProject(projectRow, connectionRow) {
   if (!projectRow || !connectionRow) return false;
+  if (connectionRow.mirror === 'on' || connectionRow.mirror === 'adopted') return true;
   if (connectionRow.adapter !== 'board') return false;
   const prefix = projectRow.board_api_prefix;
   return typeof prefix === 'string' && prefix.startsWith(HB_PREFIX);

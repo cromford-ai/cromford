@@ -23,6 +23,8 @@
 #   - a comment by anyone who is not one of our Apps (HARNESS_SELF_APPS, see
 #     bin/lib/harness-self.sh): a person, the PAT login (operator is also the operator's
 #     own hand), and ANY other bot — intercom[bot] relaying a client is a client;
+#   - a comment of our App that a person made on the hosted board
+#     (bin/lib/board-relay.sh is_relay, BH-8922): that is a client turn;
 #   - a comment of anyone else's EDITED since the consumed row (updated_at after
 #     it, even though it was created before): an edit is a client turn;
 #   - an edit to the issue itself — body, labels, assignees, milestone — seen as
@@ -54,6 +56,8 @@
 
 # shellcheck source=bin/lib/harness-self.sh
 [ -r "${BASH_SOURCE[0]%/*}/harness-self.sh" ] && . "${BASH_SOURCE[0]%/*}/harness-self.sh"
+# shellcheck source=bin/lib/board-relay.sh
+[ -r "${BASH_SOURCE[0]%/*}/board-relay.sh" ] && . "${BASH_SOURCE[0]%/*}/board-relay.sh"
 # shellcheck source=bin/lib/lane-switch.sh
 command -v lane_switch >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/lane-switch.sh" 2>/dev/null || lane_switch() { [ -e "${HARNESS:-${H:-/root/harness}}/flags/$1" ]; }
 
@@ -156,14 +160,15 @@ gate_self_absorb() {
         # comment is a turn); and the issue's updatedAt no later than the newest
         # of ours plus the slack.
         verdict=$(jq -r --arg bu "$bu" --argjson d "$((lc - bc))" --arg lu "$lu" --argjson s "$slack" --argjson apps "$apps" \
-          "$HARNESS_SELF_JQ_DEF"'
+          "$HARNESS_SELF_JQ_DEF ${BOARD_RELAY_JQ_DEF:-def is_relay: false;}"'
+            def self: hs_ours($apps) and (is_relay | not);
             def ep: (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601);
             [ .[] | select(type == "object") ] as $all
             | [ $all[] | select(((.created_at // "") | tostring) > $bu) ] as $new
-            | [ $all[] | select(hs_ours($apps) | not) | select((((.updated_at // .created_at) // "") | tostring) > $bu) ] as $theirs
+            | [ $all[] | select(self | not) | select((((.updated_at // .created_at) // "") | tostring) > $bu) ] as $theirs
             | if ($theirs | length) > 0 then "human"
               elif ($new | length) != $d or $d < 1 then "human"
-              elif ([ $new[] | hs_ours($apps) ] | all) | not then "human"
+              elif ([ $new[] | self ] | all) | not then "human"
               elif ((($lu | ep) - ([ $new[] | ((.updated_at // .created_at) | ep) ] | max)) > $s) then "human"
               else "self" end' <<<"$acc" 2>/dev/null) || verdict=""
       fi

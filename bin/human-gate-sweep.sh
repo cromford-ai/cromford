@@ -9,6 +9,15 @@
 # THE TICK, in this order:
 #   1. lane_gate_or_exit human-gate-sweep; flock -n on locks/human-gate-sweep.lock
 #      (a held lock skips the tick).
+#   1b. THE FACTS STEP (BH-11934), before any default. For each GitHub-Issues
+#      project, one lifecycle-stuck read; its plan_blocked rows whose question
+#      names a blocker (bin/lib/human-facts.sh hf_parse), oldest first, at most
+#      the settings row human_facts.scan_max per tick. Every blocker closed and
+#      the ticket itself open: hfa_run rebuild (bin/lib/human-facts-act.sh)
+#      moves the ticket to planned and launches it, once per blocker set. An
+#      open blocker, an unreadable read or a closed ticket: no action. Then
+#      hfe_tick (bin/lib/human-facts-end.sh). One `facts:` log line per tick.
+#      Kill flag human_facts.enabled=0: the whole step is skipped.
 #   2. POST /api/human-gates/sweep (jobs verb human-gate-sweep). The route moves
 #      every open DEFAULTABLE gate past its deadline, in a lane of the settings
 #      row human_gate.sweep_lanes, to status defaulted (once: a status move),
@@ -105,6 +114,13 @@ trap 'rm -rf "$HGS_TMP"' EXIT
 # unreadable, so it is never defaulted over a done step.
 # shellcheck source=bin/lib/hold.sh
 . "$SELF/lib/hold.sh" 2>/dev/null || true
+# Not loaded: the facts step is one log line, and the rest of the tick runs.
+# shellcheck disable=SC1091
+{
+  . "$SELF/lib/human-facts.sh" 2>/dev/null || true
+  . "$SELF/lib/human-facts-act.sh" 2>/dev/null || true
+  . "$SELF/lib/human-facts-end.sh" 2>/dev/null || true
+}
 command -v jq >/dev/null 2>&1 || { echo "human-gate-sweep: jq is required" >&2; exit 1; }
 command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit human-gate-sweep
 command -v lane_env_apply >/dev/null 2>&1 && lane_env_apply human-gate-sweep
@@ -215,6 +231,75 @@ hgs_post() {
   command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
   return "$rc"
 }
+
+# ── 1b. the facts step ───────────────────────────────────────────────────────
+# hgs_facts_rows — the plan_blocked rows that name a blocker, one line each:
+# phase_at, project, key, question (tab-separated). Reads GitHub nothing.
+hgs_facts_rows() {
+  local p out at key q kind
+  while IFS= read -r p; do
+    [ "$(HARNESS="${SELF%/bin}" tracker_board_prefix "$p" 2>/dev/null)" = - ] || continue
+    if ! out=$("$JC" lifecycle-stuck "$p" 2>/dev/null </dev/null) || ! jq -e '(.rows | type) == "array"' >/dev/null 2>&1 <<<"$out"; then
+      log "facts: $p: lifecycle-stuck failed; its tickets wait for the next tick"; continue
+    fi
+    [ "$(jq -r '.truncated.plan_blocked // false' <<<"$out")" = true ] \
+      && log "facts: $p: the plan_blocked list is truncated at $(jq -r '.limit' <<<"$out") rows; the newest are not seen this tick"
+    kind=""
+    while IFS=$'\t' read -r at key q; do
+      [ -n "$(hf_parse "$q")" ] || continue
+      # fleet.conf says `-` for a Linear or Jira project too, so ask the seam,
+      # once, and only for a project that has a row to check.
+      [ -n "$kind" ] || kind=$(tracker_kind "$p" 2>/dev/null </dev/null) || kind=none
+      [ "$kind" = github-issues ] || break
+      printf '%s\t%s\t%s\t%s\n' "$at" "$p" "$key" "$q"
+    done < <(jq -r '.rows[] | select(.phase == "plan_blocked" and (.question | type) == "string"
+                                     and (.ticket_key | test("^[A-Z][A-Z0-9]*-[0-9]+$")))
+                    | [.phase_at, .ticket_key, (.question | gsub("[\\r\\n\\t]"; " "))] | join("\t")' <<<"$out" 2>/dev/null)
+  done < <("$SELF/fleet-conf.sh" --projects 2>/dev/null)
+}
+
+hgs_facts() {
+  local max at p key q ans fact ev act end tgt own rc
+  local n=0 yes=0 no=0 unk=0 reb=0 fail=0 rep=0 closed=0 left=0
+  # Fallback 50 of the settings row human_facts.scan_max (tickets per tick).
+  max=$(hf_knob human_facts.scan_max 50 1 200)
+  while IFS=$'\t' read -r at p key q; do
+    [ "$n" -lt "$max" ] || { left=$((left + 1)); continue; }
+    n=$((n + 1))
+    IFS=$'\t' read -r ans fact ev act end < <(hf_check "$p" "$key" plan "$q" </dev/null)
+    case "$ans" in
+      yes) ;;
+      no) no=$((no + 1)); continue ;;
+      *) unk=$((unk + 1)); continue ;;
+    esac
+    # The ticket itself: a closed one is never moved to planned.
+    if ! tgt=$(hgs_target "$p" "$key") || ! hf_state_var own "${tgt% *}" "${tgt#* }" </dev/null; then
+      unk=$((unk + 1))
+      log "facts: unknown: $p $key: the ticket itself is unreadable (HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON}); it waits"
+      continue
+    fi
+    yes=$((yes + 1))
+    [ "$own" = open ] || { closed=$((closed + 1)); continue; }
+    # 9>&-: a launched build must not hold human-gate-sweep.lock.
+    hfa_run "$p" "$key" "$act" "$fact" "$(jq -r '.arg' <<<"$end")" "$ev" >/dev/null </dev/null 9>&-; rc=$?
+    case "$rc" in
+      0) reb=$((reb + 1)); log "facts: $p $key: $ev; moved to planned" ;;
+      3) rep=$((rep + 1)) ;;
+      *) fail=$((fail + 1)); log "facts: $p $key: $ev; hfa_run $act rc $rc, not rebuilt" ;;
+    esac
+  done < <(hgs_facts_rows | LC_ALL=C sort)
+  log "facts: checked $n, yes $yes, no $no, unknown $unk, rebuilt $reb, failed $fail, repeat $rep, closed-ticket $closed, left $left"
+}
+
+# No row or an outage reads as on (the seed is 1).
+if [ "$(_hg_setting human_facts.enabled)" != 0 ]; then
+  if command -v hf_check >/dev/null 2>&1 && command -v hfa_run >/dev/null 2>&1 && command -v hfe_tick >/dev/null 2>&1; then
+    hgs_facts
+    hfe_tick </dev/null
+  else
+    log "facts: bin/lib/human-facts*.sh did not load; the step is skipped"
+  fi
+fi
 
 # ── 2-3. the default at the deadline ─────────────────────────────────────────
 DEF=0 POSTED=0 REL=0 RETRY=0 MORE=false REPLIED=0 NOCHAN=0 STEPDONE=0

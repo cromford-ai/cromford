@@ -1,0 +1,12 @@
+# @ungated each box copies its own projects: the tracker credentials live in the env files of the box that owns the project, so the hub cannot read those trackers.
+
+# ── BOARD INTAKE (BH-8922) ──────────────────────────────────────────────────
+# Every 10 minutes each box copies the connected tracker of every project it
+# owns (bin/box-for.sh) into the hosted board, and sends the writes that people
+# made on those tickets. Only a project whose settings row
+# tracker_mirror.<project> is 1 is copied; no row is off, and then no tracker is
+# asked. This is the fallback: a write or a tracker webhook starts the lane at
+# once through bin/lib/wake-class-board-intake.sh. No LLM call.
+# Off: flags/lane-off-board-intake, or bin/harness-ctl.sh off board-intake.
+# Log: logs/board-intake.log.
+*/10 * * * * /root/harness/bin/hosted-board-intake.sh --box >/dev/null 2>&1

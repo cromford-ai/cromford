@@ -1,0 +1,5 @@
+# BH-8922 (BH-7913.5): the steps of one tick of the board-intake lane, which
+# mirrors a project's connected tracker into the hosted board. GATED
+# (HARNESS_SECRET bearer); a hosted-board token never reaches it.
+POST re:/^\/api\/hosted-board-intake\/([a-z0-9][a-z0-9-]{0,62})\/(begin|diff|apply|write|end)$/
+#@ POST re:/^\/api\/hosted-board-intake\/([a-z0-9][a-z0-9-]{0,62})\/(begin|diff|apply|write|end)$/ => box,hub

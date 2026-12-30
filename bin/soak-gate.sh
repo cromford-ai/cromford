@@ -40,6 +40,9 @@ ROOT=$(cd "$SELF_DIR/.." && pwd)
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-$SELF_DIR/lib/deployment.sh}" 2>/dev/null \
   || { echo "soak: could-not-run (cannot load bin/lib/deployment.sh)"; exit 2; }
+# shellcheck source=bin/lib/soak-select.sh
+. "$SELF_DIR/lib/soak-select.sh" 2>/dev/null \
+  || { echo "soak: could-not-run (cannot load bin/lib/soak-select.sh)"; exit 2; }
 SOAK_SELF_PROJECT="${HARNESS_REPO##*/}"
 
 # shellcheck source=bin/lib/soak-groups.sh
@@ -92,51 +95,11 @@ git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null \
 git merge-base "$BASE" HEAD >/dev/null 2>&1 \
   || { echo "soak: could-not-run (no merge base of $BASE and HEAD)"; exit 2; }
 
-# soak_is_test <path> — rc 0 when the path is a test file the gate soaks.
-soak_is_test() {
-  local p="$1"
-  case "$p" in
-    *.md) return 1 ;;
-    tests/lib/*|tests/fixtures/*) return 1 ;;
-  esac
-  case "$p" in
-    tests/mc/*.sh)  [[ "${p#tests/mc/}" != */* ]] ;;
-    tests/*.sh)     [[ "${p#tests/}" != */* ]] ;;
-    tests/*.test.js|tests/*.test.ts) return 0 ;;
-    worker/jobs/test/*.test.js) [[ "${p#worker/jobs/test/}" != */* ]] ;;
-    console-ui/*.test.js) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# soak_select <base> — print one selected path per line, in diff order.
-# --raw -z records: ":<om> <nm> <osha> <nsha> <status>" NUL <path> NUL, and a
-# rename carries two paths (old, new). --no-abbrev keeps the full blob shas.
-soak_select() {
-  local meta path old_path status osha nsha
-  while IFS= read -r -d '' meta; do
-    meta="${meta#:}"
-    # shellcheck disable=SC2086 # field split of the fixed raw header on purpose
-    set -- $meta
-    osha="$3"; nsha="$4"; status="$5"
-    case "$status" in
-      R*|C*) IFS= read -r -d '' old_path || break
-             IFS= read -r -d '' path || break ;;
-      *)     IFS= read -r -d '' path || break ;;
-    esac
-    case "$status" in
-      A|R*) ;;
-      M) [ "$osha" = "$nsha" ] && continue ;;   # mode-only change
-      *) continue ;;
-    esac
-    soak_is_test "$path" && printf '%s\n' "$path"
-  done < <(git diff --raw -z -M --no-abbrev --diff-filter=AMR "${BASE}...HEAD")
-}
-
 SELECTED=()
+SEL=$(soak_select "$BASE") || { echo "soak: could-not-run (git could not read the diff of $BASE...HEAD)"; exit 2; }
 while IFS= read -r f; do
   [ -n "$f" ] && SELECTED+=("$f")
-done < <(soak_select)
+done <<<"$SEL"
 
 # A group soaks a part of the list the plan counted. Another list here would
 # leave a suite out with no red anywhere, so it is a failure, not a warning.

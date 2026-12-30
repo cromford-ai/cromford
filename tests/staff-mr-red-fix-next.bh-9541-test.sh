@@ -16,7 +16,8 @@
 #   next-rerun       a rerun whose new jobs fail too is spent
 #   transient-retry  :r1, :r2, then an observe row; each lever keeps its mode
 #   billed-once      an answered call is never bought again: the push does not
-#                    land, a check cannot run after the fix, own PR refused
+#                    land, a check cannot run after the fix, own PR refused or
+#                    not answered
 #   queued-no-spend  a PR in the merge queue: no lever, no call
 #   exit-paths       every work outcome that these cases reach, and no other
 #   net-budget       0 non-local URLs
@@ -196,9 +197,13 @@ broken_tick; tick; work_all; tick; work_all; setk staff.mr-red.kept_fix_max_char
 eq "billed-once: a fix too large to keep: push-failed, 1 paid call over 3 ticks" "$(lrows codefix) $(nagent) $(claims | grep -c .)" "codefix failed push-failed 1 1"
 eq "billed-once: then an observe row spent:codefix, 0 issues" "$(row observe | jq -r .evidence.why) $(issues)" "spent:codefix 0"
 has "billed-once: the log says that the fix is not kept" "fix not kept" "$(cat "$H/logs/staff-mr-red.log")"
+# TEST-CHANGE (BH-12020): this case expected no retry, because the row held no fix. The
+# fix is now kept before the check runs again, so :r1 and :r2 run the check on it.
 cf_case billed-norun 9790 nr2_setup; agent fixer "$FIXER"
-for _ in 1 2 3; do tick; work_all; done
-eq "billed-once: a check that cannot run after the fix: 1 paid call, 0 issues" "$(lrows codefix) $(nagent) $(claims | grep -c .) $(issues)" "codefix failed check-could-not-run 1 1 0"
+for _ in 1 2 3 4; do tick; work_all; done
+eq "billed-once: a check that cannot run after the fix: :r1 and :r2 try it again, 1 paid call, 0 pushes, 0 issues" "$(lrows codefix) $(nagent) $(claims | grep -c .) $(pushes) $(issues)" \
+  "codefix failed check-could-not-run, codefix:r1 failed check-could-not-run, codefix:r2 failed check-could-not-run 1 1 0 0"
+eq "billed-once: then an observe row spent:codefix" "$(row observe | jq -r .evidence.why)" "spent:codefix"
 # The PR enters the queue while the agent works: hold_push refuses the push.
 cf_case billed-queued 9791 bug_setup
 jq -nc '[{number: 9791, labels: [{name: "queued"}]}]' > "$T/bq.json"
@@ -231,19 +236,28 @@ git -C "$REPOS_ROOT/cromford" remote set-url origin "$OURL"; touch "$T/mt.flag"
 tick; work_all
 eq "transient-retry: mechanical: push-failed, then :r1 pushes" "$(lrows mechanical) $(pushes)" "mech:catalog failed push-failed, mech:catalog:r1 done - 1"
 # A replacement PR that GitHub refused to open.
-# TEST-CHANGE (BH-9541): this case expected a second paid call and a PR from :r1.
-# The fix was paid for, so its branch stays and no second call is made.
+# own_prs <n> — the answer file for the read of the PRs of Mr Red's branch for PR <n>.
+own_prs() { printf '%s' "$GH_FX/$(fxkey "repos/$SLUG/pulls?head=${SLUG%/*}:$(jq -rn --arg b "mr-red/$1-$(row codefix codefix | jq -r '.fingerprint[0:12]')" '$b|@uri')&state=all&per_page=10")"; }
+nposts() { grep -c "^POST repos/$SLUG/pulls	" "$GH_WRITES"; }
+# TEST-CHANGE (BH-12020): this case expected the fix to stay on its branch with no PR.
+# :r1 now opens the PR from that branch, with no second paid call, and closes the old PR.
 cf_case own-retry 9707 bug_setup; agent fixer "$FIXER"; printf 'refs/heads/%s\n' "$B" > "$T/reject-refs"
 PRK="$GH_FX/$(fxkey "POST_repos/$SLUG/pulls").status"
-echo 422 > "$PRK"; tick; work_all; rm -f "$PRK"; tick; work_all; tick
-FP12=$(row codefix | jq -r '.fingerprint[0:12]')
-eq "billed-once: own PR refused: 1 paid call, 1 PR POST, the fix is on its branch, #9707 stays open" \
-  "$(lrows codefix) $(nagent) $(grep -c "^POST repos/$SLUG/pulls	" "$GH_WRITES") $(git --git-dir="$GITO" for-each-ref --format='%(refname:short)' "refs/heads/mr-red/9707-*" | paste -sd' ') $(writes state=closed)" \
-  "codefix failed push-failed 1 1 mr-red/9707-$FP12 0"
+echo 422 > "$PRK"; tick; work_all; rm -f "$PRK"; echo '[]' > "$(own_prs 9707).json"
+eq "billed-once: own PR refused: 1 PR POST, #9707 stays open" "$(lrows codefix) $(nposts) $(writes state=closed)" "codefix failed push-failed 1 0"
+tick; work_all; tick; work_all
+FP12=$(row codefix codefix | jq -r '.fingerprint[0:12]')
+eq "billed-once: then :r1 opens it from the branch: 1 paid call, 1 claim, 1 branch, 1 more POST, #9707 closes once" \
+  "$(lrows codefix) $(nagent) $(claims | grep -c .) $(nposts) $(git --git-dir="$GITO" for-each-ref --format='%(refname:short)' "refs/heads/mr-red/9707-*" | paste -sd' ') $(writes state=closed)" \
+  "codefix failed push-failed, codefix:r1 done - 1 1 2 mr-red/9707-$FP12 1"
 # No answer to the PR POST: it may be open, so there is no second one.
+# TEST-CHANGE (BH-12020): this case expected own-pr-unread to be final, with a main ticket.
+# The retry now reads the PRs of the branch first. That read fails here, so no POST is sent.
 cf_case own-unread 9708 bug_setup; agent fixer "$FIXER"; printf 'refs/heads/%s\n' "$B" > "$T/reject-refs"
-echo none > "$GH_FX/$(fxkey "POST_repos/$SLUG/pulls").status"; tick; work_all; tick
-eq "transient-retry: an unread own-PR answer is final: 1 PR POST, then the main ticket" "$(lrows codefix) $(grep -c "^POST repos/$SLUG/pulls	" "$GH_WRITES")" "codefix failed own-pr-unread, main-ticket done - 1"
+echo none > "$GH_FX/$(fxkey "POST_repos/$SLUG/pulls").status"; tick; work_all; echo 502 > "$(own_prs 9708).status"
+for _ in 1 2 3; do tick; work_all; done
+eq "transient-retry: an unread own-PR answer and an unread lookup: 1 PR POST over 4 ticks, 1 paid call, 0 issues" "$(lrows codefix) $(nposts) $(nagent) $(issues)" \
+  "codefix failed own-pr-unread, codefix:r1 failed own-pr-unread, codefix:r2 failed own-pr-unread 1 1 0"
 
 # --- queued-no-spend (BH-9541 review) ------------------------------------------------------------------------------------------------------------------
 # relabel <n> <label or empty> — the labels of PR <n>, as the next read sees them.

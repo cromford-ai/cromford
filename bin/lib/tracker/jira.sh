@@ -16,7 +16,8 @@
 #     comment_projects      keys where only comment/link_pr may write
 #     read_projects         keys list/read may touch (on top of the two above)
 #     label                 the build label the list filters on (ai-build)
-#     waiting_on_field      customfield_<n> holding waitingOn (none: null)
+#     waiting_on_field      customfield_<n> holding waitingOn (none: null, and
+#                           trk_jira_turn is rc 3)
 #     triage_verdict_field  customfield_<n> holding triageVerdict (none: null)
 #     status_map            alias=Jira Status;alias=Jira Status
 #     issue_type            the issue type tracker_create files (Task)
@@ -41,6 +42,14 @@
 # label_remove of a label the issue does not carry is 44 and sends nothing; in
 # a dry run it prints its DRYRUN line without that check, as the GitHub
 # adapter does. link_pr is a `PR: <url>` comment (not a Jira remote link).
+#
+# A read gives each comment its Jira id. A comment with no id is rc 1.
+#
+# THE TURN. trk_jira_turn <KEY> <team|client> writes waiting_on_field with one
+# PUT. The issue's editmeta decides the form: an option field gets the one
+# allowed value that equals the word in any letter case, a string field gets
+# the word. A field the issue cannot edit, another field type or no such option
+# is rc 3; more than one such option is rc 1.
 
 _trk_jira_dir() { dirname "${BASH_SOURCE[0]}"; }
 
@@ -352,6 +361,10 @@ trk_jira_read() {
   isf=$(mktemp "${TMPDIR:-/tmp}/trk-jira.XXXXXX") || return 1
   cmf=$(mktemp "${TMPDIR:-/tmp}/trk-jira.XXXXXX") || { rm -f "$isf"; return 1; }
   _trk_jira_fetch "$key" "$isf" "$cmf" || rc=$?
+  if [ "$rc" = 0 ] && ! jq -e 'all(.[]; .id != null)' "$cmf" >/dev/null 2>&1; then
+    printf 'jira: %s has a comment with no id\n' "$key" >&2
+    rc=1
+  fi
   if [ "$rc" = 0 ]; then
     jq -c --slurpfile cs "$cmf" --arg wf "${TRK_JIRA_WAITING_FIELD:-}" --arg vf "${TRK_JIRA_VERDICT_FIELD:-}" \
         --arg site "${TRK_JIRA_SITE:-}" "$_TRK_JIRA_JQ"'
@@ -360,7 +373,7 @@ trk_jira_read() {
        state: (if .fields.status.statusCategory.key == "done" then "closed" else "open" end),
        labels: [(.fields.labels // [])[] | tostring],
        waitingOn: fld($wf), triageVerdict: fld($vf), url: jurl($site; .key),
-       comments: [$cs[0][] | {author: (.author.displayName // .author.accountId // null),
+       comments: [$cs[0][] | {id: (.id | tostring), author: (.author.displayName // .author.accountId // null),
                               body: ((.body // "") | adf), createdAt: (.created // null),
                               internal: ((.jsdPublic == false) or (.visibility != null))}]}' "$isf" 2>/dev/null || rc=1
   fi
@@ -536,6 +549,32 @@ trk_jira_transition() {
   _trk_jira_write_guard "$key" write || return $?
   pick=$(_trk_jira_pick "$key" "$(_trk_jira_status_name "$s")") || return $?
   _trk_jira_move "$key" "${pick%%$'\t'*}" "${pick#*$'\t'}" || rc=$?
+  return "$rc"
+}
+
+# trk_jira_turn <KEY> <team|client> — THE TURN in the header. The two GETs are
+# sent under TRK_DRY too; the PUT is not.
+trk_jira_turn() {
+  local key="${1:-}" w="${2:-}" f="${TRK_JIRA_WAITING_FIELD:-}" meta val req rc=0
+  case "$w" in team|client) ;; *) return 1 ;; esac
+  [ -n "$f" ] || return 3
+  _trk_jira_write_guard "$key" write || return $?
+  meta=$(_trk_jira_http GET "/rest/api/3/issue/$key/editmeta") || return $?
+  # The value as JSON, or null when no form fits; an error on two options.
+  val=$(printf '%s' "$meta" | jq -c --arg f "$f" --arg w "$w" '
+    if (.fields | type) != "object" then error("no fields") else .fields[$f] end
+    | if .schema.type == "string" then $w
+      elif .schema.type == "option" then
+        [(.allowedValues // [])[] | .value | select(type == "string" and ascii_downcase == $w)] as $o
+        | if ($o | length) > 1 then error("more than one option") elif ($o | length) == 1 then {value: $o[0]} else null end
+      else null end' 2>/dev/null) || { printf 'jira: %s editmeta has no one %s option for %s\n' "$key" "$f" "$w" >&2; return 1; }
+  [ "$val" != null ] || { printf 'jira: %s has no %s value for %s\n' "$key" "$f" "$w" >&2; return 3; }
+  req=$(mktemp "${TMPDIR:-/tmp}/trk-jira.XXXXXX") || return 1
+  jq -n --arg f "$f" --argjson v "$val" '{fields: {($f): $v}}' > "$req" || { rm -f "$req"; return 1; }
+  _trk_jira_logw PUT "/rest/api/3/issue/$key"
+  if _trk_dry; then rm -f "$req"; return 0; fi
+  _trk_jira_http PUT "/rest/api/3/issue/$key" "$req" >/dev/null || rc=$?
+  rm -f "$req"
   return "$rc"
 }
 
