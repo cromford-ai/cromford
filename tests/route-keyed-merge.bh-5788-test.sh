@@ -30,6 +30,9 @@ mkdir -p "$J/test"
 cp -R "$DIR/worker/jobs/src" "$J/src"
 cp -R "$DIR/worker/jobs/scripts" "$J/scripts"
 cp -R "$DIR/worker/jobs/test/route-table.d" "$J/test/route-table.d"
+# TEST-CHANGE (BH-11974): the generator also reads test/route-callers-pending.d,
+# and a route line has its `#@` line (who may call it).
+cp -R "$DIR/worker/jobs/test/route-callers-pending.d" "$J/test/route-callers-pending.d"
 cp "$DIR/worker/jobs/package.json" "$J/package.json"
 rm -f "$J/src/routes.gen.js"
 git init -q -b main "$R"; git -C "$R" add -A; git -C "$R" commit -qm base
@@ -39,7 +42,7 @@ family() {
   git -C "$R" checkout -q -b "$1" main
   printf 'import { json } from "../lib/http.js";\nexport const routes = [["GET", "/api/%s", () => json(200, { ok: true })]];\n' "$3" \
     > "$J/src/routes/$3.js"
-  printf 'GET /api/%s\n' "$3" > "$J/test/route-table.d/$2-$3.txt"
+  printf 'GET /api/%s\n#@ GET /api/%s => hub\n' "$3" "$3" > "$J/test/route-table.d/$2-$3.txt"
   git -C "$R" add -A; git -C "$R" commit -qm "$2"
 }
 # The fixture keys sort after every real ticket key (bh-<n>): with bh-1 and

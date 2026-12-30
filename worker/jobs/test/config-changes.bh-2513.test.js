@@ -87,7 +87,8 @@ test('S1c: the schema.sql config_changes block carries APPEND-ONLY and NO RLS ST
 // BH-4082 added PROJECT;
 // BH-8317 added PROJECT_SECRET;
 // TEST-CHANGE (BH-7924): CONNECTION added (PUT /api/connections audit); no other kind changes.
-test('K1: CONFIG_KINDS is exactly the fourteen kinds, frozen', () => {
+// TEST-CHANGE (BH-11974): CALLER_TOKEN added (POST /api/caller/tokens audit); no other kind changes.
+test('K1: CONFIG_KINDS is exactly the fifteen kinds, frozen', () => {
   assert.deepEqual({ ...CONFIG_KINDS }, {
     REVIEW_GATE_THRESHOLD: 'review_gate_threshold',
     RULE: 'concurrency_rule',
@@ -103,6 +104,7 @@ test('K1: CONFIG_KINDS is exactly the fourteen kinds, frozen', () => {
     PROJECT: 'project',
     PROJECT_SECRET: 'project_secret',
     CONNECTION: 'connection',
+    CALLER_TOKEN: 'caller_token',
   });
   assert.ok(Object.isFrozen(CONFIG_KINDS));
 });

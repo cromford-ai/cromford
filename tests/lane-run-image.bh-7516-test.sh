@@ -63,7 +63,7 @@ grep -qx 'ARG FLYCTL_VERSION' <<<"$BLK" && ! grep -q '^ARG FLYCTL_VERSION=' "$LD
 [ -n "$BLK" ] && ! grep -qi 'latest' <<<"$BLK" && ok "I1 the bake-flyctl block never names latest" \
   || bad "I1 bake-flyctl block missing or names latest"
 grep -q 'bake_require FLYCTL_VERSION "${FLYCTL_VERSION:-}"' <<<"$BLK" && ok "I2 bake_require FLYCTL_VERSION" || bad "I2 no bake_require"
-grep -q 'bake_sha256 "/tmp/$A" "$U/checksums.txt" "$A"' <<<"$BLK" && ok "I2 bake_sha256 against checksums.txt" || bad "I2 no bake_sha256"
+grep -q 'bake_sha256 "/tmp/$A" "$U/flyctl_${FLYCTL_VERSION}_checksums.txt" "$A"' <<<"$BLK" && ok "I2 bake_sha256 against flyctl_<v>_checksums.txt" || bad "I2 no bake_sha256"
 grep -q 'bake_verify flyctl "$FLYCTL_VERSION" /root/.fly/bin/flyctl version' <<<"$BLK" && ok "I2 bake_verify flyctl" || bad "I2 no bake_verify"
 grep -q 'tar -xzf "/tmp/$A" -C /root/.fly/bin flyctl' <<<"$BLK" && grep -q 'ln -sf flyctl /root/.fly/bin/fly' <<<"$BLK" \
   && ok "I3 /root/.fly/bin/flyctl and the fly link" || bad "I3 install path or link"
@@ -93,16 +93,16 @@ mkrel() { # mkrel <version the binary reports> [bad-sum]
   printf '#!/bin/sh\necho "flyctl v%s linux/amd64 Commit: abc1234 BuildDate: 2026-10-01T00:00:00Z"\n' "$1" > "$T/relsrc/flyctl"
   chmod +x "$T/relsrc/flyctl"
   tar -czf "$REL/flyctl_0.3.209_Linux_x86_64.tar.gz" -C "$T/relsrc" flyctl
-  if [ -n "${2:-}" ]; then printf '%064d  flyctl_0.3.209_Linux_x86_64.tar.gz\n' 0 > "$REL/checksums.txt"
-  else ( cd "$REL" && sha256sum flyctl_0.3.209_Linux_x86_64.tar.gz > checksums.txt ); fi
+  if [ -n "${2:-}" ]; then printf '%064d  flyctl_0.3.209_Linux_x86_64.tar.gz\n' 0 > "$REL/flyctl_0.3.209_checksums.txt"
+  else ( cd "$REL" && sha256sum flyctl_0.3.209_Linux_x86_64.tar.gz > flyctl_0.3.209_checksums.txt ); fi
 }
 brun() { scratch_rm "$FR/bin"; : > "$T/curl.urls"; env PATH="$SB:$PATH" FLYCTL_VERSION="$1" sh "$T/flyctl-run.sh" > "$T/brun.out" 2>&1; BRC=$?; }
 mkrel 0.3.209; brun 0.3.209
 [ "$BRC" = 0 ] && [ -x "$FR/bin/flyctl" ] && [ "$(readlink "$FR/bin/fly")" = flyctl ] && "$FR/bin/fly" version | grep -q 'v0.3.209' \
   && ok "I5 the block as shipped installs flyctl 0.3.209 and the fly link" || bad "I5 rc=$BRC: $(tail -5 "$T/brun.out")"
 grep -qx 'https://github.com/superfly/flyctl/releases/download/v0.3.209/flyctl_0.3.209_Linux_x86_64.tar.gz' "$T/curl.urls" \
-  && grep -qx 'https://github.com/superfly/flyctl/releases/download/v0.3.209/checksums.txt' "$T/curl.urls" \
-  && ok "I5 it fetches the pinned asset and its checksums.txt" || bad "I5 urls: $(cat "$T/curl.urls")"
+  && grep -qx 'https://github.com/superfly/flyctl/releases/download/v0.3.209/flyctl_0.3.209_checksums.txt' "$T/curl.urls" \
+  && ok "I5 it fetches the pinned asset and its flyctl_0.3.209_checksums.txt" || bad "I5 urls: $(cat "$T/curl.urls")"
 brun ""
 [ "$BRC" != 0 ] && grep -q 'FATAL: build arg FLYCTL_VERSION is required' "$T/brun.out" && [ ! -s "$T/curl.urls" ] \
   && ok "I5 an empty FLYCTL_VERSION FATALs before any download" || bad "I5 empty arg rc=$BRC"

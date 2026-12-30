@@ -1,0 +1,86 @@
+{
+ "_note": "BH-12035. RECONSTRUCTED, not a saved GitHub body: the builder had no GitHub access. From the ticket and the plan's live read: the run id, the lint job, the soak step start 08:35:06Z, pending steps with null times, and skipped jobs. The other step times are filled in.",
+ "total_count": 3,
+ "jobs": [
+  {
+   "id": 1,
+   "run_id": 52481341045,
+   "name": "Test determinism lint",
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-29T08:25:50Z",
+   "completed_at": "2026-12-29T08:26:20Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "status": "completed",
+     "conclusion": "success",
+     "number": 1,
+     "started_at": "2026-12-29T08:25:50Z",
+     "completed_at": "2026-12-29T08:25:55Z"
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "run_id": 52481341045,
+   "name": "Syntax + shellcheck + config integrity",
+   "status": "in_progress",
+   "conclusion": null,
+   "started_at": "2026-12-29T08:25:50Z",
+   "completed_at": null,
+   "steps": [
+    {
+     "name": "Set up job",
+     "status": "completed",
+     "conclusion": "success",
+     "number": 1,
+     "started_at": "2026-12-29T08:25:50Z",
+     "completed_at": "2026-12-29T08:25:55Z"
+    },
+    {
+     "name": "fast always-lints (BH-3860)",
+     "status": "completed",
+     "conclusion": "success",
+     "number": 2,
+     "started_at": "2026-12-29T08:25:55Z",
+     "completed_at": "2026-12-29T08:35:06Z"
+    },
+    {
+     "name": "new-test soak (BH-11757)",
+     "status": "in_progress",
+     "conclusion": null,
+     "number": 3,
+     "started_at": "2026-12-29T08:35:06Z",
+     "completed_at": null
+    },
+    {
+     "name": "harness-core typecheck and tests (BH-10690)",
+     "status": "pending",
+     "conclusion": null,
+     "number": 4,
+     "started_at": null,
+     "completed_at": null
+    },
+    {
+     "name": "Complete job",
+     "status": "pending",
+     "conclusion": null,
+     "number": 5,
+     "started_at": null,
+     "completed_at": null
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "run_id": 52481341045,
+   "name": "CI plan (what this run tests)",
+   "status": "completed",
+   "conclusion": "skipped",
+   "started_at": "2026-12-29T08:25:49Z",
+   "completed_at": "2026-12-29T08:25:49Z",
+   "steps": []
+  }
+ ]
+}

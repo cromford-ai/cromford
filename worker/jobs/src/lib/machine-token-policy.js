@@ -290,8 +290,8 @@ async function openSettings(res) {
 }
 
 // machineTokenDispatch <ctx> <routes> — null when the bearer is not an hmt1
-// token (the body is then unread), else the answer. index.js asks only after
-// bearerOk and qaReadOk failed.
+// token (the body is then unread), else the answer. index.js asks before it
+// reads any other credential of the request.
 export async function machineTokenDispatch({ req, env, url, path, t }, routes) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!token.startsWith("hmt1.")) return null;

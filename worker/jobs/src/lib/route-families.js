@@ -56,8 +56,95 @@ export function gatedFamilies(names) {
   return parseFragments(names).filter((f) => !OPEN_FAMILIES.has(f.family)).map((f) => f.family);
 }
 
-// The exact text of src/routes.gen.js for these fragment names.
-export function renderRoutesModule(names) {
+// ── WHO MAY CALL A ROUTE (BH-11974) ─────────────────────────────────────────
+// Each route line of a fragment has one directive line in the same fragment:
+//
+//   #@ <METHOD> <path, as on the route line> => <callers>
+//
+// <callers> is a comma list of kinds with no spaces. `:own` binds the row's box
+// or project to the caller (the handler checks it, lib/caller.js ownBox and
+// ownProject). `hub:chat` names a hub purpose. A leading `!` enforces the row
+// for the old bearer too; without it only a caller token is held to the rule.
+// An open family's route says `open:<credential>` instead.
+//
+// DENY BY DEFAULT. A route with no directive fails the build, unless its family
+// is listed in test/route-callers-pending.d/: that family runs as it did before
+// caller tokens, until its slice adds the directives and drops the name.
+export const TOKEN_KINDS = ["hub", "box", "builder", "lane", "operator", "enrol"];
+// The other kinds a rule may name. `legacy` is never one: a bare old bearer is
+// what a rule is there to refuse.
+const RULE_KINDS = [...TOKEN_KINDS, "lead", "console", "participant"];
+
+// → {enforce, allow: [{kind, own?, purpose?}], open?}. Throws on a bad rule.
+export function parseCallerRule(text) {
+  const bad = () => new Error(`bad caller rule: ${JSON.stringify(text)}`);
+  const open = /^open:([A-Za-z0-9._-]{1,64})$/.exec(text);
+  if (open) return { enforce: false, allow: [], open: open[1] };
+  const enforce = text.startsWith("!");
+  const parts = (enforce ? text.slice(1) : text).split(",");
+  if (new Set(parts).size !== parts.length) throw bad();
+  const allow = parts.map((part) => {
+    const m = /^([a-z]+)(?::([a-z0-9-]{1,64}))?$/.exec(part);
+    if (!m || !RULE_KINDS.includes(m[1])) throw bad();
+    const [, kind, suffix] = m;
+    if (suffix === undefined) return { kind };
+    if (kind === "hub" && suffix !== "own") return { kind, purpose: suffix };
+    if (kind !== "hub" && suffix === "own") return { kind, own: true };
+    throw bad();
+  });
+  return { enforce, allow };
+}
+
+// names: the fragment names. readFragment(name): its text. pendingFiles:
+// [{file, text}] of route-callers-pending.d. → {CALLERS, PENDING}: CALLERS maps
+// each gated route line to {family, rule}, rule null in a pending family.
+// Throws one line on the first problem.
+export function callerTable(names, readFragment, pendingFiles) {
+  const frags = parseFragments(names);
+  const families = new Set(frags.map((f) => f.family));
+  const pending = new Map();
+  for (const { file, text } of pendingFiles) {
+    for (const line of text.split("\n")) {
+      const family = line.trim();
+      if (!family || family.startsWith("#")) continue;
+      if (!families.has(family)) throw new Error(`pending file ${file} names ${family}, which has no fragment`);
+      if (pending.has(family)) throw new Error(`pending family ${family} is listed twice: ${pending.get(family)} and ${file}`);
+      pending.set(family, file);
+    }
+  }
+  const CALLERS = {};
+  for (const { file, family } of frags) {
+    const open = OPEN_FAMILIES.has(family);
+    const lines = readFragment(file).split("\n");
+    const routes = lines.filter((l) => l.trim() !== "" && !l.startsWith("#"));
+    const rules = new Map();
+    for (const line of lines.filter((l) => l.startsWith("#@"))) {
+      const m = /^#@ (.+) => (\S.*)$/.exec(line);
+      if (!m) throw new Error(`${file}: not a \`#@ <METHOD> <path> => <callers>\` directive: ${line}`);
+      const [, route, text] = m;
+      if (pending.has(family)) throw new Error(`${file}: the family is pending in ${pending.get(family)} and has a directive: ${line}`);
+      if (!routes.includes(route)) throw new Error(`${file}: a directive for no such route: ${route}`);
+      if (rules.has(route)) throw new Error(`${file}: two directives for ${route}`);
+      let rule;
+      try { rule = parseCallerRule(text); } catch (e) { throw new Error(`${file}: ${e.message} for ${route}`); }
+      if (open !== (rule.open !== undefined)) {
+        throw new Error(`${file}: ${open ? "an open family's route needs open:<credential>" : "open: is for an open family only"}: ${route}`);
+      }
+      rules.set(route, rule);
+    }
+    for (const route of routes) {
+      if (!pending.has(family) && !rules.has(route)) {
+        throw new Error(`${file}: no directive for ${route}: add \`#@ ${route} => <callers>\` (who may call it)`);
+      }
+      if (!open) CALLERS[route] = { family, rule: rules.get(route) ?? null };
+    }
+  }
+  return { CALLERS, PENDING: [...pending.keys()].sort() };
+}
+
+// The exact text of src/routes.gen.js for these fragment names. `table` is a
+// callerTable answer; without it the text has no CALLERS and no PENDING.
+export function renderRoutesModule(names, table) {
   const frags = parseFragments(names).filter((f) => !OPEN_FAMILIES.has(f.family));
   return [
     "// GENERATED by worker/jobs/scripts/routes-build.mjs from worker/jobs/test/route-table.d/ (BH-4607).",
@@ -66,6 +153,11 @@ export function renderRoutesModule(names) {
     "",
     `export const FAMILIES = [${frags.map((f) => JSON.stringify(f.family)).join(", ")}];`,
     "",
+    ...(table ? [
+      `export const CALLERS = ${JSON.stringify(table.CALLERS)};`,
+      `export const PENDING = ${JSON.stringify(table.PENDING)};`,
+      "",
+    ] : []),
     "export const ROUTES = [",
     ...frags.map((f) => `  ...${f.id},`),
     "];",

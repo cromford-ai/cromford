@@ -63,8 +63,12 @@ case "${FL:-clean}" in
   *)       echo "fast-lints: done tests/a-test.sh rc=0 0s"; exit 0 ;;
 esac
 SH
-cat > "$WT/bin/rules-pack.sh" <<'SH'
-#!/bin/bash
+# TEST-CHANGE (BH-11949): the pack used to run from the worktree with the caller's
+# environment. main's copy now runs as nobody on a snapshot, so the worktree is a
+# git checkout whose origin/main carries the pack, and $PACK reaches it as the
+# tracked file `mode` (rver writes it). No assertion changed.
+cp "$WF_HOLD" "$T/wf-hold"; chmod 755 "$T/wf-hold"
+{ printf '#!/bin/bash\nPACK=$(cat mode) WF_HOLD=%q\n' "$T/wf-hold"; cat <<'SH'
 out=""; while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
 mkdir -p "$out"
 case "${PACK:-clean}" in
@@ -72,7 +76,10 @@ case "${PACK:-clean}" in
   *)    echo "rules-pack: clean"; exit 0 ;;
 esac
 SH
-chmod +x "$WT/bin/fast-lints.sh" "$WT/bin/rules-pack.sh"
+} > "$WT/bin/rules-pack.sh"
+chmod +x "$WT/bin/fast-lints.sh" "$WT/bin/rules-pack.sh"; echo clean > "$WT/mode"
+git init -q -b main "$WT"; git -C "$WT" add -A
+git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm base; git -C "$WT" update-ref refs/remotes/origin/main HEAD
 export FL_LOG="$T/fl"
 
 # shellcheck source=bin/blocked-resolver.d/bh-10756-fixround-fastlints.sh
@@ -163,6 +170,7 @@ cl_verify_lines() { echo "== ci-local =="; echo "CI_LOCAL_EXIT: 0"; }
 SH
 rver() { # rver <case> <verify-file> — prints vrc; FL, PACK and the knobs come from the env
   local c="$1" f="$2"
+  printf '%s\n' "${PACK:-clean}" > "$WT/mode"
   OUTF="$T/$c.out" bash -c '
     . "$0" || exit 9; . "$1" || exit 9; . "$5" || exit 9
     say() { printf "%s\n" "$*" >> "$OUTF.say"; }

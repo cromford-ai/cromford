@@ -44,8 +44,8 @@ const AUTH_PROBE = '/api/dash/fleet';
 // the identity it authenticates is the console itself: 'console', the same
 // actor every console write already names (lib/settings.js, lib/models.js).
 // BH-2515: one resolveIdentity per write: the verified Access email, else SESSION_ACTOR,
-// never a browser header; alert actions (BH-2324) too. BH-9262: it also feeds a `boxOps`
-// row's owner proof, with env BOX_OPS_TOKEN (functions/_lib/box-ops-proof.js).
+// never a browser header; alert actions (BH-2324) too. BH-9262: it also feeds the
+// owner proof every write carries (BH-11974; env BOX_OPS_TOKEN, functions/_lib/box-ops-proof.js).
 const SESSION_ACTOR = FALLBACK_ACTOR;
 // BH-2323: an operator RETRY / REQUEUE on one job. The id segment is one path
 // segment and never `.` or `..`.
@@ -440,7 +440,7 @@ export async function onRequest(context) {
     }
   };
   if (lead) init.headers['x-lead-verdict-token'] = lead;
-  if (row && row.boxOps) Object.assign(init.headers, boxOpsHeaders(identity, env));
+  if (row) Object.assign(init.headers, boxOpsHeaders(identity, env));
   // BH-7999: a row with `idempotencyKey` forwards the browser's Idempotency-Key
   // (the worker's own key rule) and the stamped actor as x-harness-actor. A
   // missing or bad key is refused before anything is forwarded.

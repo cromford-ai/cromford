@@ -62,7 +62,7 @@
 # deadline, over the lane's LLM_USD_CAP_DAY, or with /tmp under
 # LEAD_REVIEW_TMP_MIN_MB (one alert per episode); a running one finishes and
 # records, and the tick waits for it. Each worker's review budget is
-# LEAD_REVIEW_DEADLINE_S from its own start. The summary adds
+# LEAD_REVIEW_DEADLINE_S from its own start (+ reviewer-time.sh). The summary adds
 # `concurrency=K running=N started=M` (N = still running when starts closed).
 # The tick releases its lock when starts close, BEFORE that wait (BH-6984), so
 # a later tick starts more reviews while these run: it counts every live worker
@@ -707,7 +707,7 @@ review_one() {
   local suite_cmd suite_line suite_rc ci_ok pf out verdict report empty rmodel ad akind hdr
   local RP_STATE="" RP_TAIL="" CL_STATE="" CL_TAIL="" rp_rc rp_ci harness_repo dmode="" dprev="" dline="" dreport lb tn tslug tdone thread_note total half lfp lstage lnote
   local capr="" capo capf ctitle clabels
-  local resets mreset since f what fields="" bfp bchg rsn gpaid bmode="" bline="" ldp_rc="" dbytes ldp_why nprod ldp_mode ldp_find
+  local resets mreset since f what fields="" bfp bchg rsn gpaid bmode="" bline="" ldp_rc="" dbytes ldp_why nprod ldp_mode ldp_find rvt0
   local lunread=0 lspent=""
   local lpv=0 lpk="" lprc imode="" imodel ire ckl imm wlnotes="" rlcap="" rlv="" rlrc=0 rlgl=0 rlgo bires="" bimode=off birw=0 biline="" biwhy=""
   local dpres="" dpmode=off dprw=0 dpline=""
@@ -1510,7 +1510,7 @@ review_one() {
   } > "$pf"
   out="$WT.out"
   ! declare -F lr_gh_token >/dev/null 2>&1 || lr_gh_token  # BH-12028: the reviewer reads GitHub too
-  left=$((DEADLINE - SECONDS)); [ "$left" -lt 60 ] && left=60
+  left=$(lr_reviewer_s); rvt0=$SECONDS
   # BH-2537: both calls name the PR for the cost row. $key is a job key, not a ticket.
   # The guard key lfp (lead-head) is set before the rules pack (BH-7792, above).
   # BH-5355: the cost row says which prompt this was, so the ledger splits by mode.
@@ -1523,11 +1523,11 @@ review_one() {
         job_update "$job" status=done; log "superseded $key: $LPR_DETAIL"; R=superseded; return ;;
       ratelimit) lr_release_rl "$key" "$job" "$LPR_DETAIL"; return ;;
       empty|lost) log "$key: part review: $LPR_DETAIL; no verdict"
-        fail_terminal "$id" "$job" "$sha" "$([ "$LPR_RC" = lost ] && echo part-lost || echo empty)" "$model"; return ;;
+        fail_terminal "$id" "$job" "$sha" "$([ "$LPR_RC" = lost ] && printf '%s' "$LPR_LOST_DETAIL" || echo empty)" "$model"; return ;;
       *) log "$key: part review: $LPR_DETAIL"; lr_release_claim "$id" "$job" "$key" "part review: $LPR_DETAIL"; return ;;
     esac
   else
-  AGENT_CALL_GUARD_STAGE="$lstage" AGENT_CALL_FP="$lfp" AGENT_CALL_ROW_NOTE="$lnote" \
+  AGENT_CALL_GUARD_STAGE="$lstage" AGENT_CALL_FP="$lfp" AGENT_CALL_ROW_NOTE="$lnote" AGENT_CALL_IDLE_NO_TREE=1 AGENT_CALL_DONE_RE="$(lr_done_re)" \
   AGENT_CALL_PR="${repo:+https://github.com/$repo/pull/$pr}" AGENT_CALL_ROLE=lead.review "$H/bin/agent-call.sh" lead-review "$project" "$model" "$left" "$out" "@$pf" >/dev/null 2>&1; rc=$?
   fi
   if [ "$ldp_rc" = 4 ]; then :
@@ -1544,12 +1544,13 @@ review_one() {
         if [ "$bchg" = 1 ] && rsn=$(lr_body_reason "$bfp" nv); then lfp=$(lead_fp "$repo" "$pr" "$sha" "$rsn")
         else lfp=$(lead_fp "$repo" "$pr" "$sha" noverdict); fi
       fi
-      AGENT_CALL_GUARD_STAGE="$lstage" AGENT_CALL_FP="$lfp" AGENT_CALL_ROW_NOTE="$lnote" \
+      AGENT_CALL_GUARD_STAGE="$lstage" AGENT_CALL_FP="$lfp" AGENT_CALL_ROW_NOTE="$lnote" AGENT_CALL_IDLE_NO_TREE=1 AGENT_CALL_DONE_RE="$(lr_done_re)" \
       AGENT_CALL_PR="${repo:+https://github.com/$repo/pull/$pr}" AGENT_CALL_ROLE=lead.review "$H/bin/agent-call.sh" lead-review "$project" "$model" "$left" "$out" "@$pf" >/dev/null 2>&1; rc=$?
       lr_rate_limited "$rc" "$out" && { lr_release_rl "$key" "$job" "$rc"; return; }
       verdict=unknown; lr_pick_review "$out" "$key" && verdict=$(lr_verdict "$out")
     fi
   fi
+  DEADLINE=$((DEADLINE + SECONDS - rvt0))  # BH-12040: reviewer-time.sh
   if [ "$rc" -ge 74 ] && [ "$rc" -le 79 ]; then
     log "agent-call refused $key (rc=$rc, nothing billed); request left for the next tick"
     # BH-7792: the claim goes back at once (lr_release_claim).
@@ -1684,6 +1685,8 @@ review_one() {
   case "$bires" in clean|could-not-run|failed:*) LR_DONE_DETAIL="${LR_DONE_DETAIL:+$LR_DONE_DETAIL }break-it:$bires" ;; esac
   lr_block_no_finding "$verdict" "$report" && { log "$key: BLOCK report has no '- [BLOCK' finding line; refused (outcome failed, detail block-no-finding)"
     LR_DONE_DETAIL=""; fail_terminal "$id" "$job" "$sha" block-no-finding "$model"; return; }
+  # BH-11926: the findings as one ledger row for the merge record of this head.
+  if command -v rf_record >/dev/null 2>&1; then rf_record "$repo" "$sha" "$verdict" "$report"; fi
   finish_done "$id" "$job" "$sha" "$verdict" "$report" "$model" "$suite_line" "$key"
   LR_DONE_DETAIL=""
 }

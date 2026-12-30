@@ -109,8 +109,14 @@ got=$(frcl "$E" o3)
 [ "$got" = "skipped 3" ] && ok "L3: a tree without bin/rules-pack.sh is skipped rc 3" || bad "L3: no pack said '$got', want 'skipped 3'"
 norow() { grep -v '^scratch-closure' "$R/catalog/rules-pack.tsv" > "$T/tsv" && cat "$T/tsv" > "$R/catalog/rules-pack.tsv"; }
 branch norow norow || bad "L3: branch"
+# TEST-CHANGE (BH-11949): frcl_scan runs main's pack on a snapshot, never the
+# PR's copy, so the catalog that decides `skipped` is origin/main's. The F cases
+# below put the stub pack on origin/main for the same reason, and it records into
+# a dir nobody can write. No verdict asserted changed.
+g update-ref refs/remotes/origin/main norow
 got=$(frcl "$R" o4)
 [ "$got" = "skipped 3" ] && ok "L3: a catalog with no scratch-closure row is skipped rc 3" || bad "L3: no row said '$got', want 'skipped 3'"
+g update-ref refs/remotes/origin/main base
 
 g checkout -q hand
 got=$(frcl "$R" o5 FIXROUND_CLOSURE_LINT=0)
@@ -180,6 +186,7 @@ git -C "$DIR" show origin/main:bin/blocked-resolver.sh > "$H/bin/blocked-resolve
 # that records its argv and is red while the suite has a `cp` line, or exits
 # 2 when $T/pack-mode says broken.
 ROOTC=$(git -C "$SEED" rev-list --max-parents=0 main)
+mkdir -p "$T/pa"; chmod 777 "$T/pa"
 mkfr() { # mkfr <branch> hand|nopack
   git -C "$SEED" checkout -q -B "$1" "$ROOTC" || return 1
   printf '%s\n' "$1" > "$SEED/f.txt"
@@ -189,7 +196,7 @@ mkfr() { # mkfr <branch> hand|nopack
     mkdir -p "$SEED/bin" "$SEED/catalog"
     cat > "$SEED/bin/rules-pack.sh" <<EOF
 #!/bin/bash
-printf '%s\n' "\$*" >> "$T/pack.argv"
+printf '%s\n' "\$*" >> "$T/pa/pack.argv"
 [ "\$(cat "$T/pack-mode" 2>/dev/null)" = broken ] && { echo "rules-pack: no base" >&2; exit 2; }
 if grep -q '^cp ' tests/x.bh-1-test.sh 2>/dev/null; then
   echo "scratch-closure: FAIL: real (delta): tests/x.bh-1-test.sh:3: hand-copies $L files; use scratch_install_closure"
@@ -202,8 +209,12 @@ EOF
   fi
   git -C "$SEED" add -A && git -C "$SEED" commit -qm "work on $1" && git -C "$SEED" push -q -f origin "$1"
 }
+MAIN0=$(git -C "$ORIGIN" rev-parse main)
 for b in f1 f3 f4 f5 f6 m1 m2; do mkfr "ticket/ts-$b" "$([ $b = f4 ] && echo nopack || echo hand)" || bad "setup: branch ts-$b"; done
-git -C "$T/repos/tproj" fetch -q origin
+git -C "$SEED" checkout -q -B shipmain "$MAIN0"; git -C "$SEED" checkout -q ticket/ts-f1 -- bin/rules-pack.sh catalog/rules-pack.tsv
+git -C "$SEED" commit -qm "main ships the pack"; MAIN1=$(git -C "$SEED" rev-parse HEAD)
+shipmain() { git -C "$SEED" push -q -f origin "$1:refs/heads/main"; git -C "$T/repos/tproj" fetch -q origin; }   # shipmain <sha>
+shipmain "$MAIN1"
 
 PR91="https://github.com/o/tproj/pull/91"
 LOGF="$H/logs/blocked-resolver.log"
@@ -219,7 +230,7 @@ RESET() { # RESET <branch> <agent-mode> [pack-mode]
   scratch_rm "$H/tmp/brfix"
   rm -f "$H/flags/all-off" "$H/flags/lane-off-"* "$H/flags/blocked-resolver-"* "$H/locks/blocked-resolver-cron.lock"
   : > "$LOGF"; : > "$H/logs/ALERTS.log"
-  rm -f "$T/prompt.txt" "$T/pack.argv" "$T/pack-mode"
+  rm -f "$T/prompt.txt" "$T/pa/pack.argv" "$T/pack-mode"
   git -C "$T/repos/tproj" worktree prune >/dev/null 2>&1
   git -C "$T/repos/tproj" for-each-ref --format='%(refname:short)' refs/heads/brfix/ \
     | while read -r b; do git -C "$T/repos/tproj" branch -D "$b" >/dev/null 2>&1; done
@@ -245,8 +256,8 @@ VERIFY | grep -q 'tests/x.bh-1-test.sh:3: hand-copies' && ok "F1: fix-verify.txt
   || bad "F1: fix-verify.txt does not name the finding"
 grep -q 'the scratch-closure lint is red .* not pushed' "$LOGF" && ok "F1: the log says the lint is why" \
   || bad "F1: no 'scratch-closure lint is red … not pushed' log line"
-grep -q -- '--only scratch-closure' "$T/pack.argv" 2>/dev/null && grep -q -- '--base origin/main' "$T/pack.argv" \
-  && ok "F1: the pack ran as --only scratch-closure --base origin/main" || bad "F1: pack argv [$(cat "$T/pack.argv" 2>/dev/null)]"
+grep -q -- '--only scratch-closure' "$T/pa/pack.argv" 2>/dev/null && grep -q -- '--base origin/main' "$T/pa/pack.argv" \
+  && ok "F1: the pack ran as --only scratch-closure --base origin/main" || bad "F1: pack argv [$(cat "$T/pa/pack.argv" 2>/dev/null)]"
 grep -qF 'THE SCRATCH-CLOSURE LINT IS RED ON THIS BRANCH' "$T/prompt.txt" 2>/dev/null \
   && grep -qF 'tests/x.bh-1-test.sh:3:' "$T/prompt.txt" && ok "F2: the brief carries the lint's findings" \
   || bad "F2: the prompt has no scratch-closure brief"
@@ -260,6 +271,7 @@ VERIFY | grep -qx 'CLOSURE_LINT_EXIT: 0' && ok "F3: CLOSURE_LINT_EXIT: 0" || bad
 grep -q 'FIX ROUND pushed' "$LOGF" && ok "F3: the log says FIX ROUND pushed" || bad "F3: no FIX ROUND pushed line"
 
 # ---- F4 ----------------------------------------------------------------------
+shipmain "$MAIN0"   # F4 is the product repo: main has no pack
 RESET ticket/ts-f4 none; before=$(osha ticket/ts-f4)
 FIXHERE "$H/bin/blocked-resolver.sh"
 cp "$T/prompt.txt" "$T/prompt-head.txt" 2>/dev/null || : > "$T/prompt-head.txt"
@@ -282,11 +294,12 @@ bh7042_strip "$T/prompt-head.txt" "$T/prompt-head.cmp"; bh7042_strip "$T/prompt.
   || bad "F4: the prompt differs from origin/main's ($(diff "$T/prompt-main.cmp" "$T/prompt-head.cmp" 2>&1 | head -5))"
 
 # ---- F5 ----------------------------------------------------------------------
+shipmain "$MAIN1"
 RESET ticket/ts-f5 none; before=$(osha ticket/ts-f5)
 FIXHERE "$H/bin/blocked-resolver.sh" FIXROUND_CLOSURE_LINT=0
 [ "$(osha ticket/ts-f5)" != "$before" ] && ok "F5: off pushes" || bad "F5: not pushed ($(tail -3 "$LOGF"))"
 VERIFY | grep -qx 'CLOSURE_LINT_EXIT: off' && ok "F5: CLOSURE_LINT_EXIT: off" || bad "F5: [$(VERIFY | tr '\n' '|')]"
-[ ! -e "$T/pack.argv" ] && ok "F5: the pack never ran" || bad "F5: the pack ran with the knob at 0"
+[ ! -e "$T/pa/pack.argv" ] && ok "F5: the pack never ran" || bad "F5: the pack ran with the knob at 0"
 
 # ---- F6 ----------------------------------------------------------------------
 RESET ticket/ts-f6 none broken; before=$(osha ticket/ts-f6)

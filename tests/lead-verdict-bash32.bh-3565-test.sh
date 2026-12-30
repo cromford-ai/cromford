@@ -61,16 +61,19 @@ lv_closure() {
 # lv_lint <file> <label> prints `<label>:<line>: <why>` per offender. Comment
 # lines are skipped; quoted text is not (a hazard inside quotes still runs).
 # The guard form ${x[@]+"${x[@]}"} is removed before the array check.
+# A line with `# bash32-ok: <reason>` has its own fallback for an old bash and is
+# skipped (BH-11974). With no reason it is judged as before.
 lv_lint() {
   awk -v P="$2" '
     /^[[:space:]]*#/ { next }
+    /# bash32-ok: [^[:space:]]/ { next }
     { s = $0
       gsub(/\$\{[A-Za-z_][A-Za-z0-9_]*\[[@*]\]\+"\$\{[A-Za-z_][A-Za-z0-9_]*\[[@*]\]\}"\}/, "", s)
       if (s ~ /\$\{[A-Za-z_][A-Za-z0-9_]*\[[@*]\]/) print P ":" NR ": unguarded array expansion"
       if (s ~ /(declare|local|typeset)[[:space:]]+-[A-Za-z]*[Ang]/ \
           || s ~ /(^|[^A-Za-z0-9_])(mapfile|readarray|coproc)([^A-Za-z0-9_]|$)/ \
           || s ~ /\$\{[A-Za-z_][A-Za-z0-9_]*(,,?|\^\^?|@[QEPAaUuLK])\}/ || s ~ /\[\[[[:space:]]+-v[[:space:]]/ \
-          || s ~ /wait[[:space:]]+-n/ || s ~ /%\([^)]*\)T/ || s ~ /EPOCH(SECONDS|REALTIME)/ \
+          || s ~ /wait[[:space:]]+-n/ || s ~ /%\([^)]*\)T/ || s ~ /EPOCH(SECONDS|REALTIME)/ || s ~ /\$\{?BASHPID([^A-Za-z0-9_:]|$)/ \
           || s ~ /(^|[^$A-Za-z0-9_])\{[A-Za-z_][A-Za-z0-9_]*\}[<>]/ || s ~ /;;&/ || s ~ /&>>/ || s ~ /\|&/) print P ":" NR ": bash>=4 feature"
     }' "$1"
 }
@@ -105,11 +108,11 @@ R=$(lv_lint "$T/gh-rest.sh" gh-rest.sh)
 { cat "$DIR/bin/lib/jobs/req.sh"; echo '  declare -A x'; } > "$T/req.sh"
 R=$(lv_lint "$T/req.sh" req.sh)
 [ "$R" = "req.sh:$(wc -l < "$T/req.sh" | tr -d ' '): bash>=4 feature" ] && ok || bad "C4 a declare -A must be reported, got: $R"
-for hz in 'mapfile -t a < f' 'x=${y,,}' '[[ -v foo ]]' 'local -n r=x' 'printf "%(%s)T" -1' 'exec {fd}>f' 'a |& b' 'echo "${a[*]}"' 'f "${a[@]:1}"'; do
+for hz in 'mapfile -t a < f' 'x=${y,,}' '[[ -v foo ]]' 'local -n r=x' 'printf "%(%s)T" -1' 'exec {fd}>f' 'a |& b' 'echo "${a[*]}"' 'f "${a[@]:1}"' 't="$1.$BASHPID.tmp"' 'printf "%(%s)T" -1  # bash32-ok:'; do
   printf '%s\n' "$hz" > "$T/hz.sh"
   [ -n "$(lv_lint "$T/hz.sh" hz)" ] && ok || bad "C4 the lint must catch: $hz"
 done
-printf '%s\n' '# "${a[@]}" in a comment' 'n=${#a[@]}' 'for x in ${a[@]+"${a[@]}"}; do :; done' 'local -a a' > "$T/clean.sh"
+printf '%s\n' '# "${a[@]}" in a comment' 'n=${#a[@]}' 'for x in ${a[@]+"${a[@]}"}; do :; done' 'local -a a' 'p=${BASHPID:-$$}' 'printf -v n "%(%s)T" -1  # bash32-ok: date is the fallback' > "$T/clean.sh"
 [ -z "$(lv_lint "$T/clean.sh" clean)" ] && ok || bad "C4 comments, lengths, guarded forms and local -a are clean, got: $(lv_lint "$T/clean.sh" clean)"
 
 # C5: gh_rest with an empty `extra`, under set -u, through _gh_rest_field.

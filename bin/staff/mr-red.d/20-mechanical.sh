@@ -370,14 +370,13 @@ _mrr_apply() {
 # merge, the failing checks green, a normal push. A conflict: failed
 # merge-conflict, and one codefix row dispatched with approach merge-conflict.
 _mrr_merge_main() {
-  local pay="$1" key ref red_at green_at sha pid cmds id=() ck ckey res=green
+  local pay="$1" key ref red_at green_at sha pid cmds ck ckey res=green
   key=$(jq -r .action_key <<<"$pay"); ref=$(jq -r '.head_ref // ""' <<<"$pay")
   if git -C "$MRF_WT" merge-base --is-ancestor "origin/$MRF_BASE" HEAD 2>/dev/null; then
     mrf_patch "$key" declined '{"why":"not-red-here"}'; return 0
   fi
   red_at=$(mrf_now)
-  [ -n "$(git -C "$MRF_WT" config user.email 2>/dev/null)" ] || id=(-c user.name="Mr Red" -c user.email=mr-red@localhost)
-  if ! mrf_git_auth "$MRF_SLUG" git -C "$MRF_WT" ${id[@]+"${id[@]}"} merge -q --no-edit -m "Merge origin/$MRF_BASE (Mr Red)" -m "Mr-Red-Action: $key" "origin/$MRF_BASE" >/dev/null 2>&1; then
+  if ! mrf_git_auth "$MRF_SLUG" gi_git -C "$MRF_WT" merge -q --no-edit -m "Merge origin/$MRF_BASE (Mr Red)" -m "Mr-Red-Action: $key" "origin/$MRF_BASE" >/dev/null 2>&1; then
     git -C "$MRF_WT" merge --abort >/dev/null 2>&1
     mrf_patch "$key" failed "$(jq -nc --arg b "$MRF_BASE" '{why: "merge-conflict", fix_class: "merge-main", base: $b}')" "$red_at"
     ck=$(jq -c '{lever: "codefix", target, fingerprint, repo, project, target_kind: (.target_kind // "pr"), approach: "merge-conflict",

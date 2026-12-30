@@ -1,0 +1,14 @@
+# catalog/test-proof-exempt.txt — BH-11926: paths that are no behavior change
+# for bin/test-proof.sh, on top of the non-product rules of bin/size-scope.sh
+# (docs, tests, fixtures, lockfiles, generated code). One bash glob per line; a
+# `*` crosses `/`. A PR with only exempt paths needs no red-to-green test. The
+# runner reads this file from the merge base, so a PR cannot exempt itself.
+# Keep it small: a path here is a change that no test has to prove.
+.gitattributes
+*/.gitattributes
+.gitignore
+*/.gitignore
+.editorconfig
+LICENSE
+CODEOWNERS
+.github/CODEOWNERS

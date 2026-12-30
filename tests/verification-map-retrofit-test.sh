@@ -479,7 +479,9 @@ g "$R11" merge --abort >/dev/null 2>&1
 #   REUSED scratch clone, where the next PR's retrofit committed another
 #   ticket's row into an unrelated PR.
 # ---------------------------------------------------------------------------
-break_build() { printf '#!/bin/bash\nexit 1\n' > "$1/bin/verification-map-build.sh"; chmod +x "$1/bin/verification-map-build.sh"; }
+# BH-11949: the tree's own build script never runs, so a SOURCE it reads is broken
+# instead: a line that is not a table row, which the build refuses.
+break_build() { echo 'not a table row' >> "$1/docs/verification-map/entries/BH-1.md"; }
 
 R17="$T/mc-decline"; build_fixture "$R17" >/dev/null
 B17=$(git -C "$R17" merge-base ticket/bh-560 main)

@@ -8,7 +8,8 @@ import { _resetCertsCache } from '../functions/_lib/access-identity.js';
 // fragment row PUT settings/owner (coord-writes.d/9473-settings-owner.js) is
 // flagged boxOps, so Pages forwards the box-ops proof (x-box-ops-token + the
 // Access-verified x-box-ops-identity) on it, and only when Access verified the
-// identity. The WRITES row PUT settings stays without boxOps. Drives the REAL onRequest with a stubbed
+// identity. The WRITES row PUT settings has no flag; since BH-11974 the proxy
+// sends the proof on every write, flag or not. Drives the REAL onRequest with a stubbed
 // certs URL and jobs worker (the coord-box-ops.bh-9262 pattern): 0 network calls.
 
 const JOBS = 'https://harness-jobs.operator.workers.dev';
@@ -84,7 +85,7 @@ test('P1 the fragment row PUT settings/owner carries boxOps: true; PUT settings 
   assert.deepEqual(rows[0].body, ['key', 'value', 'note', 'reason'], 'the same body allow-list as PUT settings');
   const knob = ROUTES.filter((r) => r.method === 'PUT' && r.path === 'settings');
   assert.equal(knob.length, 1);
-  assert.equal(knob[0].boxOps, undefined, 'an ordinary knob write carries no owner proof');
+  assert.equal(knob[0].boxOps, undefined, 'the flag stays on the owner row only');
 });
 
 test('P2 with a verified Access identity, the forwarded PUT carries the token and the identity', async () => {
@@ -109,11 +110,13 @@ test('P3 without an Access identity, the forwarded PUT carries neither header', 
   assert.equal(h['x-box-ops-identity'], undefined);
 });
 
-test('P4 PUT settings (an ordinary knob) carries neither header, even with an Access identity', async () => {
+// TEST-CHANGE (BH-11974): this write carried neither header. Every coord write
+// now carries the verified identity; the worker decides what it is worth.
+test('P4 PUT settings (an ordinary knob) carries the owner proof with an Access identity', async () => {
   const r = await putSetting({ key: 'wip_limit', value: '3' }, await accessHeaders(), 'settings');
   assert.equal(r.jobs.length, 1, `status ${r.status}`);
   assert.equal(r.jobs[0].url, `${JOBS}/api/settings`);
   const h = lower(r.jobs[0].headers);
-  assert.equal(h['x-box-ops-token'], undefined);
-  assert.equal(h['x-box-ops-identity'], undefined);
+  assert.equal(h['x-box-ops-token'], BOX);
+  assert.equal(h['x-box-ops-identity'], 'owner@example.com');
 });

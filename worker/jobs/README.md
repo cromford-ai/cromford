@@ -22,6 +22,7 @@ deploy here cannot take down the console or the Telegram relay.
 ```
 src/index.js            the fetch entry; OPEN_ROUTES, and ROUTES from "#routes"
 src/lib/http.js         nowIso, json, bearerOk, readBody
+src/lib/caller.js       who is calling: the hc1. token, callerOf, ownBox, ownProject
 src/lib/router.js       first-match-wins resolution over the table
 src/lib/route-families.js  which families make up ROUTES, from the fragments
 src/routes.gen.js       GENERATED, git-ignored: ROUTES for the wrangler bundle
@@ -38,7 +39,8 @@ chain inside `fetch`. Order is still load-bearing (`GET /api/jobs/:id` above
 `GET /api/jobs`), and `test/route-table.test.js` compares the table against the
 chain it replaced, entry for entry. A new route is added to the family module
 AND to that fixture. The bearer still sits between the two tables: `OPEN_ROUTES`
-holds only `/webhooks/github`, everything else is reached after `bearerOk`.
+holds only `/webhooks/github`, everything else needs a caller
+(`callerOf`: a caller token, or `HARNESS_SECRET` through `bearerOk`).
 
 A new route family is a module plus a fragment, never an edit to `src/index.js`
 (BH-4607). Write `src/routes/<family>.js` and `test/route-table.d/<NNN>-<family>.txt`;
@@ -52,6 +54,34 @@ with no module fails the render, and so fails the deploy.
 back to `src/index.js`. The open families (webhooks, ci-durations, ci-test-tiers,
 suite-results) stay imported by hand in `src/index.js`, because they sit in front
 of the bearer.
+
+## Who may call a route (BH-11974)
+
+`HARNESS_SECRET` is one string on every machine, so it does not say who calls.
+A caller token does: `hc1.<claims>.<signature>`, sent as the bearer, minted by
+`POST /api/caller/tokens` (the hub only) and verified with `HUMAN_VERDICT_SIG_KEY`.
+`GET /api/caller/whoami` answers what the worker read from it. A kind is `hub`,
+`box`, `builder`, `lane`, `operator` or `enrol`. The hours a token lives are the
+settings rows `caller_auth.ttl_h.<kind>`.
+
+Each route line of a fragment has one directive line under it:
+
+```
+POST /api/box-console-commands/claim
+#@ POST /api/box-console-commands/claim => box:own,hub
+```
+
+- The right side is a comma list of kinds with no spaces. `:own` means the
+  handler binds the row's box or project to the caller (`ownBox`, `ownProject`).
+  `hub:chat` names a hub purpose.
+- A leading `!` holds the old bearer to the rule too. Without it, only a caller
+  token is held to the rule and the old bearer still passes (until BH-11978).
+- An open family's route says `open:<credential>`.
+- A route with no directive fails the render, and so fails the deploy. A family
+  listed in `test/route-callers-pending.d/` is the exception: it runs as it did
+  before, until its slice adds the directives and removes the name.
+
+A handler takes the name from `caller`, never from the body.
 
 ## Deploy
 

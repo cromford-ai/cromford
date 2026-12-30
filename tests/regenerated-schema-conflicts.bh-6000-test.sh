@@ -150,6 +150,8 @@ rbrepo() {
   mkrepo "$R" ticket/bh-9003 "$hand"
   frag "$R" 0018-branch2.sql branch2_t; build "$R"
   git -C "$R" add -A; git -C "$R" commit -qm branch2
+  # BH-11949: the generator that runs is origin/main's, as every lane's clone has.
+  git -C "$R" update-ref refs/remotes/origin/main main
 }
 R="$T/r1"; rbrepo "$R"
 git -C "$R" -c commit.gpgsign=false rebase -q main >/dev/null 2>&1 && bad "R1 the fixture rebase should stop on a conflict"

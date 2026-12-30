@@ -14,12 +14,18 @@
 #   lane.merge-conductor.mc_head_clock_keep_d, fallback 14).
 #
 # mc_ci_hung_check — pr_worker calls it right after mc_headclock_note, with
-#   pr_worker's P, KEY, SLUG, HEAD, URL and ACTIONS in scope. It reads only
-#   MC_CI_RUNS (the actions/runs body mc_ci_state already read): no new GET.
-#   A latest run of a workflow on this head whose status is not `completed`
+#   pr_worker's P, KEY, SLUG, HEAD, URL and ACTIONS in scope. It reads
+#   MC_CI_RUNS (the actions/runs body mc_ci_state already read). A candidate is
+#   a latest run of a workflow on this head whose status is not `completed`
 #   and whose run_started_at is MC_CI_HUNG_AFTER_S or more ago (row
-#   lane.merge-conductor[.<project>].mc_ci_hung_after_s, fallback 5400) is a
-#   finding: MC_CI_HUNG="CI run <id> hung <n>m". Then, once per (PR, head):
+#   lane.merge-conductor[.<project>].mc_ci_hung_after_s, fallback 5400). Only
+#   for a candidate it reads the run's jobs, one GET (_mc8417_progress). A
+#   candidate is hung when no job and no step of it started or completed in
+#   that same window. A recent change, or a jobs list it could not read, is one
+#   log line and no finding: no mark, no POST, no budget unit. The first hung
+#   candidate, oldest first, is the finding:
+#   MC_CI_HUNG="CI run <id> hung <n>m" (the age of the run). Then, once per
+#   (PR, head):
 #     1. cancel   mark `cihung <key> <head> <id>` first, then POST .../cancel.
 #     2. re-run   on a later tick, when that run reports `completed`: mark
 #                 `cihungrerun <key> <head> <id>`, then POST .../rerun. It is
@@ -82,10 +88,44 @@ _mc8417_post() {
   return "$rc"
 }
 
+# _mc8417_progress <run-id> — one GET of the run's jobs. Sets three globals:
+#   _MC8417_TS     epoch of the newest start or end of a job or a step; empty
+#                  when there is none
+#   _MC8417_EVENT  what that was: `step "<job> / <step>" completed`, or
+#                  `job "<job>" started`
+#   _MC8417_WHY    empty when the whole jobs list was read, else why not. With
+#                  more than 100 jobs _MC8417_TS is still set from the ones
+#                  read: a recent change there is proof of progress.
+#   Left out: a job GitHub skipped, and the job times of a job that has not
+#   started (GitHub fills those in with no work done), and a time that is null
+#   or does not parse. Run it as a plain command, never inside $( ).
+_mc8417_progress() {
+  local body="" out GH_REST_TIMEOUT_S
+  _MC8417_TS=""; _MC8417_EVENT=""; _MC8417_WHY=""
+  GH_REST_TIMEOUT_S=$(mc_ci_read_timeout_s); [ "$GH_REST_TIMEOUT_S" -gt 0 ] 2>/dev/null || GH_REST_TIMEOUT_S=
+  GH_REST_STATUS=; GH_REST_REASON=
+  GH_REASON=record-miss:hung-ci mc_rest_var body gh_rest GET "repos/$SLUG/actions/runs/$1/jobs?filter=latest&per_page=100" || {
+    _MC8417_WHY="HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON}"; return 0; }
+  out=$(jq -r '
+    def ep: if type == "string" then (fromdateiso8601? // 0) else 0 end;
+    def nm: (.name // "?") | tostring | gsub("[|\\t\\r\\n]"; " ");
+    def events($what): {t: (.started_at | ep), e: ($what + " started")}, {t: (.completed_at | ep), e: ($what + " completed")};
+    if (.total_count | type) != "number" or (.jobs | type) != "array" then empty else
+      (.jobs | length) as $read
+      | ([.jobs[] | objects | select(.conclusion != "skipped") | nm as $j
+          | (select(.status | IN("queued", "waiting", "pending") | not) | events("job \"\($j)\"")),
+            (.steps[]? | objects | events("step \"\($j) / \(nm)\""))
+          | select(.t > 0)] | max_by(.t)) as $new
+      | "\($new.t // "")|\($new.e // "")|\(if .total_count > $read then "\($read) of \(.total_count) jobs read, none with a recent change" else "" end)"
+    end' <<<"$body" 2>/dev/null) || out=""
+  [ -n "$out" ] || { _MC8417_WHY="the body is not a jobs list"; return 0; }
+  IFS='|' read -r _MC8417_TS _MC8417_EVENT _MC8417_WHY <<<"$out"
+}
+
 mc_ci_hung_check() {
   MC_CI_HUNG=""
   [ -n "${MC_CI_RUNS:-}" ] && [ "${MC_CI_RUNS_SHA:-}" = "${HEAD:-}" ] || return 0
-  local after now id name st started age hid="" hname="" hst="" hage=0 mark
+  local after now id name st started age hid="" hname="" hst="" hage=0 mark cand line hnew=""
   after=$(mc_ci_hung_after_s "${P:-}"); now=$(mc_now)
   mark=$(mc_attempt_tail cihung "$KEY" "$HEAD" first 2>/dev/null)
   # 2. The re-run of a run this arm cancelled, once it reports completed.
@@ -103,14 +143,34 @@ mc_ci_hung_check() {
       fi
     fi
   fi
+  # The runs past the limit, oldest first. They are collected before the first
+  # GET: a GET inside a `while read` loop can eat the loop's stdin.
+  cand=()
   while IFS='|' read -r id name st started; do
     [ -n "$id" ] || continue
     [ "$st" = completed ] && continue
     [[ "$started" =~ ^[0-9]+$ ]] || continue
-    age=$(( now - started ))
-    [ "$age" -ge "$after" ] || continue
-    [ "$age" -gt "$hage" ] && { hid="$id"; hname="$name"; hst="$st"; hage="$age"; }
+    [ $((now - started)) -ge "$after" ] && cand+=("$started|$id|$st|$name")
   done <<<"$MC_CI_RUNS"
+  [ "${#cand[@]}" -gt 0 ] || return 0
+  mapfile -t cand < <(printf '%s\n' "${cand[@]}" | sort -s -t'|' -k1,1n)
+  for line in "${cand[@]}"; do
+    IFS='|' read -r started id st name <<<"$line"
+    age=$(( now - started ))
+    _mc8417_progress "$id"
+    if [ -n "$_MC8417_TS" ] && [ $((now - _MC8417_TS)) -lt "$after" ]; then
+      mc_log "$KEY CI run $id ($name) is $((age/60))m old on ${HEAD:0:8} and still makes progress: newest $_MC8417_EVENT $(( (now - _MC8417_TS) / 60 ))m ago; no cancel"
+      continue
+    fi
+    if [ -n "$_MC8417_WHY" ]; then
+      mc_log "$KEY CI run $id ($name) is $((age/60))m old on ${HEAD:0:8}, jobs not read ($_MC8417_WHY); no cancel this tick"
+      continue
+    fi
+    hid="$id"; hname="$name"; hst="$st"; hage="$age"
+    hnew="no step has started"
+    [ -n "$_MC8417_TS" ] && hnew="newest step change $(( (now - _MC8417_TS) / 60 ))m ago"
+    break
+  done
   [ -n "$hid" ] || return 0
   MC_CI_HUNG="CI run $hid hung $((hage/60))m"
   if [ -z "$mark" ]; then
@@ -126,7 +186,7 @@ mc_ci_hung_check() {
     fi
     mc_attempt_put "cihung $KEY $HEAD $hid"
     if _mc8417_post cancel "$hid"; then
-      mc_log "$KEY $MC_CI_HUNG ($hname) on ${HEAD:0:8}, past MC_CI_HUNG_AFTER_S ${after}s — cancel requested (HTTP $_MC8417_HTTP); one re-run is requested when it reports completed"
+      mc_log "$KEY $MC_CI_HUNG ($hname) on ${HEAD:0:8}, past MC_CI_HUNG_AFTER_S ${after}s, $hnew — cancel requested (HTTP $_MC8417_HTTP); one re-run is requested when it reports completed"
     else
       mc_log "$KEY $MC_CI_HUNG ($hname) on ${HEAD:0:8} — cancel-failed HTTP $_MC8417_HTTP; not retried (mark cihung kept)"
     fi

@@ -40,8 +40,8 @@
 #   H2  the token of the start dies during the review, the hub has put a new one
 #       in the machine's gh-token file: 5 calls, one verdict; H2b no file: as
 #       before, a release that names the live head and 0 calls
-#   E1  the deadline leaves under 60 s a part: release, 0 calls; E1b the
-#       floor is LEAD_REVIEW_PART_MIN_LEFT_S
+#   E1  a deadline of 200 s for 5 parts: 5 calls, one verdict (BH-12040); E1b
+#       each call gets LEAD_REVIEW_REVIEWER_MAX_S
 #   E2  agent-call rc 75 on part 3: release, parts 1-2 stay in the ledger
 #   E3  the ledger answers 500: 0 calls, release, no verdict
 #   E4  a rate limit on a part: no verdict, the request left for a later tick
@@ -65,11 +65,12 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export LEAD_REVIEW_MAX_PER_PR_DAY=200
 unset AGENT_CALL_FP AGENT_CALL_GUARD_STAGE LEAD_REVIEW_MAX_PER_TICK LEAD_REVIEW_DIFF_MAX_BYTES PLAN_CONTEXT_HOTSPOT_TOP \
-  LEAD_REVIEW_PART_REVIEW_ENABLED LEAD_REVIEW_PART_MAX LEAD_REVIEW_PART_BYTES LEAD_REVIEW_DEADLINE_S
+  LEAD_REVIEW_PART_REVIEW_ENABLED LEAD_REVIEW_PART_MAX LEAD_REVIEW_PART_BYTES LEAD_REVIEW_DEADLINE_S LEAD_REVIEW_REVIEWER_MAX_S
 
 HB="$T/h"; mkdir -p "$HB/bin" "$HB/prompts" "$HB/catalog/lanes.d" "$HB/state" "$T/repos" "$T/tmp" "$T/fakebin" "$T/log"
 scratch_install_closure bin/lead-review.sh "$HB" >/dev/null || bad "closure of bin/lead-review.sh"
 scratch_install_closure bin/jobs-client.sh "$HB" >/dev/null || bad "closure of bin/jobs-client.sh"
+scratch_install_closure bin/transcript-scrub.sh "$HB" >/dev/null || bad "closure of bin/transcript-scrub.sh"
 cp "$SRC/bin/box-for.sh" "$SRC/bin/fleet-conf.sh" "$HB/bin/"
 cp "$SRC/catalog/lanes.d/_lib.json" "$SRC/catalog/lanes.d/_lib.lead-delta.json" "$HB/catalog/lanes.d/"
 cp "$SRC/prompts/lead-review.md" "$SRC/prompts/lead-review-checklist.md" "$HB/prompts/"
@@ -86,6 +87,7 @@ k=\$(sed -n 's/^This is part \([0-9]*\) of \([0-9]*\) of .*/\1/p' "\${6#@}" | he
 [ -e "$T/rc75.\$k" ] && exit 75
 echo "\$k" >> "$T/log/agent-count"; n=\$(wc -l < "$T/log/agent-count" | tr -d ' ')
 echo "CALL \$k" >> "$T/log/seq"
+echo "\$4" >> "$T/log/call-s"
 cp "\${6#@}" "$T/log/prompt.\$n"
 printf '%s|%s|%s|%s\n' "\$3" "\${AGENT_CALL_ROLE:-}" "\${AGENT_CALL_GUARD_STAGE:-}" "\$fp" >> "$T/log/calls"
 mkdir -p "$T/paid"; [ -n "\$fp" ] && : > "\$led"
@@ -171,7 +173,7 @@ cat > "$T/fakebin/gh" <<EOF
 #!/bin/bash
 # tok-fixture-old answers the PR read that opens a review, then it is dead (H2).
 if [ "\${GH_TOKEN:-}" = tok-fixture-old ] && [[ "\$*" == */pulls/* ]]; then
-  echo x >> "$T/log/gh-old"
+  echo "\$(date +%H:%M:%S) \$*" >> "$T/log/gh-old"
   [ "\$(wc -l < "$T/log/gh-old")" -le 1 ] || { printf 'HTTP/2 401\r\n\r\n{"message":"Bad credentials"}'; exit 1; }
 fi
 case "\$*" in
@@ -288,7 +290,8 @@ for k in 1 2 3 4 5; do
     | .status == "MERGE" and ((.detail | fromjson) as $d | $d.request_id == "lr-1" and $d.part == ($k | tonumber) and $d.of == 5 and $d.model == "stub-model")' <<<"$puts" >/dev/null 2>&1 \
     && ok || bad "D2 part $k PUT: $(grep "p${k}of5" <<<"$puts" | head -c 300)"
 done
-[ "$(grep -c '^PUT /api/jobs/job-7/artifacts .*"artifact_kind":"lead_review_part"' "$T/log/worker")" = 5 ] && ok || bad "D2 want 5 lead_review_part artifacts"
+[ "$(grep -oE '^PUT /api/jobs/job-7/artifacts .*"artifact_kind":"lead_review_part[^"]*"' "$T/log/worker" | sed -E 's/.*:"(.*)"/\1/' | LC_ALL=C sort | paste -sd' ')" \
+  = "lead_review_part_p1of5 lead_review_part_p2of5 lead_review_part_p3of5 lead_review_part_p4of5 lead_review_part_p5of5" ] && ok || bad "D2 want one artifact kind per part (BH-12040): $(grep -o 'lead_review_part[^"]*"' "$T/log/worker" | paste -sd' ')"
 [ "$(ls "$HB/state/lead-reviews/parts/" 2>/dev/null | grep -c "^example-org_cromford-51-${SHA:0:12}-p[1-5]of5\\.md$")" = 5 ] && ok || bad "D2 local part files: $(ls "$HB/state/lead-reviews/parts/" 2>/dev/null)"
 
 # ── R2: the same head again, all 5 parts stored: 0 calls, the same verdict ──
@@ -332,7 +335,7 @@ setup 51 "$SHA"; tick   # a first full run to learn the part 4 key
 fp4=$(cut -d'|' -f4 "$T/log/calls" | grep '~p4of5x')
 setup 51 "$SHA"; mkdir -p "$T/paid"; : > "$T/paid/$(printf '%s' "$fp4" | tr -c 'A-Za-z0-9' '_')"; tick
 [ "$(paste -sd' ' "$T/log/agent-count" 2>/dev/null)" = "1 2 3" ] && ok || bad "A5 calls: $(paste -sd' ' "$T/log/agent-count" 2>/dev/null)"
-jq -e '.outcome == "failed" and .detail == "part-lost" and (has("verdict") | not)' <<<"$(result)" >/dev/null 2>&1 && ok || bad "A5 result: $(result)"
+jq -e '.outcome == "failed" and (.detail | startswith("part-lost: part ")) and (has("verdict") | not)' <<<"$(result)" >/dev/null 2>&1 && ok || bad "A5 result: $(result)"
 [ "$(grep -c . "$T/log/alerts" 2>/dev/null)" = 1 ] && grep -qF -- "--id lead-part-lost-example-org_cromford-51-${SHA:0:12} lead-review" "$T/log/alerts" \
   && grep -qF "call-guard-reset cromford lead-head \"$fp4\"" "$T/log/alerts" && ok || bad "A5 alert: $(cat "$T/log/alerts" 2>/dev/null)"
 
@@ -347,18 +350,18 @@ printf 'tok-fixture-new\n' > "$T/gh-token"
 setup 51 "$SHA"; tick GH_TOKEN=tok-fixture-old GH_TOKEN_LIVE_FILE="$T/gh-token"
 [ "$(agents)" = 5 ] && jq -e '.outcome == "done" and .verdict == "MERGE"' <<<"$(result)" >/dev/null 2>&1 \
   && ok || bad "H2 calls $(agents), result: $(result), log: $(grep -a 'live head' "$LLOG")"
-[ "$(wc -l < "$T/log/gh-old")" = 1 ] && ok || bad "H2 reads on the dead token: $(wc -l < "$T/log/gh-old")"
+[ "$(wc -l < "$T/log/gh-old")" = 1 ] && ok || bad "H2 reads on the dead token: $(cat "$T/log/gh-old"), log: $(tail -n 5 "$LLOG")"
 setup 51 "$SHA"; tick GH_TOKEN=tok-fixture-old GH_TOKEN_LIVE_FILE="$T/no-such-file"
 [ "$(agents)" = 0 ] && grep -q 'live head unreadable before part 1' "$LLOG" && ok || bad "H2b calls $(agents)"
 
-# ── E1: under 60 s a part: release, nothing bought ──
+# ── E1: a short deadline does not take the reviewer's time (BH-12040) ──
 setup 51 "$SHA"; tick LEAD_REVIEW_DEADLINE_S=200
-[ "$(agents)" = 0 ] && ok || bad "E1 calls: $(agents)"
-[ "$(results)" = 0 ] && grep -q '^POST /api/lead-reviews/lr-1/release ' "$T/log/worker" && ok || bad "E1 want a release and no result: $(result)"
-grep -q 'claim released' "$LLOG" && ok || bad "E1 log: $(tail -3 "$LLOG")"
-# E1b: the floor is the knob LEAD_REVIEW_PART_MIN_LEFT_S: 1000 s / 5 parts = 200 s, under 300.
-setup 51 "$SHA"; tick LEAD_REVIEW_DEADLINE_S=1000 LEAD_REVIEW_PART_MIN_LEFT_S=300
-[ "$(agents)" = 0 ] && [ "$(results)" = 0 ] && grep -qE '(1[0-9]{2}|200)s left for part 1 of 5, under 300s' "$LLOG" && ok || bad "E1b knob floor: $(agents) calls, $(grep 'left for part' "$LLOG")"
+[ "$(agents)" = 5 ] && ok || bad "E1 calls: $(agents)"
+jq -e '.outcome == "done" and .verdict == "MERGE"' <<<"$(result)" >/dev/null 2>&1 && ok || bad "E1 result: $(result)"
+! grep -q '^POST /api/lead-reviews/lr-1/release ' "$T/log/worker" && ok || bad "E1 a release: $(tail -3 "$LLOG")"
+# E1b: the time of each call is LEAD_REVIEW_REVIEWER_MAX_S, not a share of the deadline.
+setup 51 "$SHA"; tick LEAD_REVIEW_DEADLINE_S=1000 LEAD_REVIEW_REVIEWER_MAX_S=900
+[ "$(agents)" = 5 ] && [ "$(sort -u "$T/log/call-s")" = 900 ] && ok || bad "E1b $(agents) calls, times $(paste -sd' ' "$T/log/call-s")"
 
 # ── E2 then D3: rc 75 on part 3 releases; the next tick buys parts 3-5 only ──
 setup 51 "$SHA"; : > "$T/rc75.3"; tick
@@ -382,7 +385,7 @@ jq -e '.detail | fromjson | .truncated == true' "$T/ledger/lead_part.$(ls "$T/le
 cp "$HB/state/lead-reviews/parts/example-org_cromford-51-${SHA:0:12}-p3of5.md" "$T/p3.full"
 setup 51 "$SHA" keep; tick
 [ "$(agents)" = 0 ] && ok || bad "T1 calls: $(agents)"
-jq -e '.outcome == "failed" and .detail == "part-lost" and (has("verdict") | not)' <<<"$(result)" >/dev/null 2>&1 && ok || bad "T1 a cut part was reused: $(result)"
+jq -e '.outcome == "failed" and (.detail | startswith("part-lost: part ")) and (has("verdict") | not)' <<<"$(result)" >/dev/null 2>&1 && ok || bad "T1 a cut part was reused: $(result)"
 grep -q 'part 3 of 5: BLOCK in the part ledger, but the stored answer is cut' "$LLOG" && grep -q 'with no full stored answer (its stored answer is cut' "$T/log/alerts" \
   && ok || bad "T1 log/alert: $(grep 'part 3' "$LLOG"; cat "$T/log/alerts" 2>/dev/null)"
 # T1b: the same cut row with the full local file present: reused in full.

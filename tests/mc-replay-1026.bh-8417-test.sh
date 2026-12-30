@@ -103,6 +103,8 @@ case "\$*" in
   *"api rate_limit"*) echo '{"resources":{"core":{"remaining":5000,"limit":5000,"reset":2000000000},"graphql":{"remaining":5000,"limit":5000,"reset":2000000000}}}' ;;
   *"actions/runs/"*"/cancel"*) printf '%s\n' "\$*" >> "$FX/cancels.txt"; restpr --raw 202 '{}' ;;
   *"run rerun"*|*"actions/runs/"*"/rerun"*) printf '%s\n' "\$*" >> "$FX/reruns.txt"; restpr --raw 201 '{}' ;;
+  # TEST-CHANGE BH-12035: a cancel now needs the run's jobs, with no recent step.
+  *"actions/runs/"*"/jobs"*) restpr --raw 200 '{"total_count":1,"jobs":[{"name":"lint","status":"in_progress","conclusion":null,"started_at":"2026-10-25T16:27:40Z","completed_at":null,"steps":[{"name":"checkout","status":"completed","conclusion":"success","started_at":"2026-10-25T16:27:45Z","completed_at":"2026-10-25T16:28:00Z"}]}]}' ;;
   *"actions/runs?head_sha=$H50"*) restpr --raw 200 "\$(cat "$FX/runs50.json")" ;;
   *"actions/runs?head_sha=$H46"*) restpr --raw 200 "\$(cat "$FX/runs46.json")" ;;
   *"api -i -X GET repos/$SLUG/rulesets"*) restpr --raw 200 '[]' ;;

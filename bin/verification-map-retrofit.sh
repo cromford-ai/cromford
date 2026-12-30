@@ -33,9 +33,11 @@
 # EXIT CODES
 #   0  retrofitted — an entry file was written and the branch was pushed
 #   1  not this script's business (no build script / no generated layout on main)
+#      or this box cannot do it (no build script or runner lib of its own)
 #   2  a conflicted path outside docs/verification-map/README.md — out of scope,
 #      the fix round owns it, and this script never touches those files
-#   3  refused: the README change is not a pure row append (or no ticket key)
+#   3  refused: the README change is not a pure row append (or no ticket key), or
+#      a map path the repair reads or writes is a symlink
 #   4  the PR head moved between the read and the push — nothing spent
 #   5  NOTHING to retrofit: no appended row and the merged README already
 #      rebuilds to itself. Distinct from 0 on purpose — a sweep that renders a
@@ -51,6 +53,12 @@ set -uo pipefail
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-${BASH_SOURCE[0]%/*}/lib/deployment.sh}" || exit 1
 
+# BH-11949: the path check and the hooks-off runner. Without it every resolve declines.
+# shellcheck source=bin/lib/pr-tree-run.sh
+command -v ptr_plain_path >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/lib/pr-tree-run.sh" 2>/dev/null || true
+
+# Absolute, now: the conductor sources this file and changes directory later.
+VMR_BUILD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verification-map-build.sh"
 VMR_REL=docs/verification-map
 VMR_README="$VMR_REL/README.md"
 
@@ -60,7 +68,12 @@ VMR_README="$VMR_REL/README.md"
 # which is what git leaves behind when the `merge=union` attribute on
 # docs/verification-map/README.md resolves it without a conflict (BH-865). The
 # ref that carries main's side is therefore a PARAMETER, not always MERGE_HEAD.
-# Nothing here writes outside that worktree, calls gh, or pushes.
+# Nothing here writes outside that worktree (but for a scratch dir under TMPDIR),
+# calls gh, or pushes.
+#
+# THE TREE IS DATA (BH-11949). It is a PR's tree and this runs as root beside the
+# fleet's secrets. The build script is the harness's own copy beside this file;
+# the tree's copy only says "this is my layout" and never runs.
 
 vmr_log() { echo "verification-map-retrofit: $*" >&2; }
 
@@ -155,13 +168,33 @@ vmr_theirs_ref() {
   printf 'origin/main'
 }
 
+# vmr_tree_plain <wt> [ticket-key] — rc 1 when a path that the repair reads or
+#   writes is a symlink, or is under one: root would write through it, or copy a
+#   file of this box into a README that is then pushed.
+vmr_tree_plain() {
+  local wt="$1" p
+  command -v ptr_plain_path >/dev/null 2>&1 || {
+    vmr_log "refusing: bin/lib/pr-tree-run.sh is not on this box, so $wt cannot be checked for symlinks"; return 1; }
+  for p in index/head.md index/tail.md entries README.md ${2:+"entries/$2.md"}; do
+    ptr_plain_path "$wt" "$VMR_REL/$p" && continue
+    vmr_log "refusing: $VMR_REL/$p is a symlink or is under one"
+    return 1
+  done
+}
+
+# vmr_build <wt> [--check-committed] — the harness's own build script on <wt>.
+vmr_build() {
+  local wt="$1"; shift
+  vmr_tree_plain "$wt" && bash "$VMR_BUILD" "$@" --repo "$wt" >/dev/null 2>&1
+}
+
 # vmr_check_in_sync <wt> — does the tree's README already rebuild to itself?
 #   --check-committed, not --check: this asks about BYTES. Since BH-1175 plain
 #   --check grades the SOURCES and would answer 0 for a glued README, which
 #   would make every caller of this helper believe there is nothing to repair.
 vmr_check_in_sync() {
   [ -x "$1/bin/verification-map-build.sh" ] || return 1
-  "$1/bin/verification-map-build.sh" --check-committed --repo "$1" >/dev/null 2>&1
+  vmr_build "$1" --check-committed
 }
 
 # vmr_preconditions <wt> <ticket-key> <theirs-ref>
@@ -178,6 +211,9 @@ vmr_preconditions() {
     vmr_log "$ref carries no $VMR_REL/index/head.md — not the generated layout, falling through"; return 1; }
   git -C "$wt" cat-file -e "$ref:$VMR_README" 2>/dev/null || {
     vmr_log "$ref carries no $VMR_README — not the generated layout, falling through"; return 1; }
+  [ -r "$VMR_BUILD" ] || {
+    vmr_log "this box has no $VMR_BUILD, and the tree's own copy never runs — falling through"; return 1; }
+  vmr_tree_plain "$wt" "$key" || return 3
   return 0
 }
 
@@ -191,7 +227,7 @@ vmr_entry_clash() {
   return 3
 }
 
-# vmr_decline <wt> <readme-keep-file> <entry> <entry-existed> <rc>
+# vmr_decline <wt> <scratch-dir> <entry> <entry-existed> <rc>
 #   PUT THE TREE BACK. Everything after the README overwrite is fallible, and a
 #   decline that leaves its half-done writes behind breaks two promises at once:
 #   the `*.md` union fall-through needs the conflict markers this restores, and
@@ -199,9 +235,10 @@ vmr_entry_clash() {
 #   REUSED scratch clone, where the NEXT PR's retrofit would commit another
 #   ticket's row into an unrelated PR.
 vmr_decline() {
-  local wt="$1" keep="$2" entry="$3" existed="$4" rc="$5"
-  [ -f "$keep" ] && mv -f "$keep" "$wt/$VMR_README"
+  local wt="$1" work="$2" entry="$3" existed="$4" rc="$5"
+  cat "$work/keep" > "$wt/$VMR_README"
   [ "$existed" = 1 ] || rm -f "$entry"
+  rm -rf "${work:?}"
   return "$rc"
 }
 
@@ -212,49 +249,51 @@ vmr_decline() {
 #   rc 0 resolved (a no-op counts) | 1 not mine | 3 refused, tree UNCHANGED.
 vmr_resolve_readme() {
   local wt="$1" base="$2" ours="$3" key="$4" ref="${5:-}"
-  local rows entry theirs tmp keep before after existed=0 rc=0
+  local rows entry theirs work before after existed=0 rc=0
   [ -n "$ref" ] || ref=$(vmr_theirs_ref "$wt")
   vmr_preconditions "$wt" "$key" "$ref" || return $?
 
-  theirs="$wt/.git-vmr-theirs-readme.$$"
-  git -C "$wt" show "$ref:$VMR_README" > "$theirs" 2>/dev/null || { rm -f "$theirs"; return 1; }
-  rows=$(vmr_added_rows "$wt" "$base" "$ours" "$theirs") || { rm -f "$theirs"; return 3; }
+  # Outside the tree: a PR can commit a symlink at any name it can predict.
+  work=$(mktemp -d "${TMPDIR:-/tmp}/vmr.XXXXXX") || { vmr_log "no scratch dir — not resolving"; return 1; }
+  theirs="$work/theirs"
+  git -C "$wt" show "$ref:$VMR_README" > "$theirs" 2>/dev/null || { rm -rf "${work:?}"; return 1; }
+  rows=$(vmr_added_rows "$wt" "$base" "$ours" "$theirs") || { rm -rf "${work:?}"; return 3; }
   before=$(vmr_rows_of_file "$theirs" | grep -c . )
-  rm -f "$theirs"
 
   entry="$wt/$VMR_REL/entries/$key.md"
-  vmr_entry_clash "$wt" "$key" "$rows" || return 3
+  vmr_entry_clash "$wt" "$key" "$rows" || { rm -rf "${work:?}"; return 3; }
   [ -f "$entry" ] && existed=1
 
   # Main's README wins, always: it is the generated artifact, and the rows the
   # PR added are now a source that the rebuild will fold back in. From here on
   # the tree is mutated, so every exit goes through vmr_decline.
-  keep="$wt/.git-vmr-readme-keep.$$"
-  cp "$wt/$VMR_README" "$keep" 2>/dev/null || : > "$keep"
-  tmp="$wt/$VMR_README.vmr.$$"
-  git -C "$wt" show "$ref:$VMR_README" > "$tmp" 2>/dev/null || { rm -f "$tmp"; vmr_decline "$wt" "$keep" "$entry" "$existed" 1; return 1; }
-  mv "$tmp" "$wt/$VMR_README" || { vmr_decline "$wt" "$keep" "$entry" "$existed" 1; return 1; }
+  if [ -e "$wt/$VMR_README" ]; then
+    cp "$wt/$VMR_README" "$work/keep" 2>/dev/null || { rm -rf "${work:?}"; return 1; }
+  else
+    : > "$work/keep"
+  fi
+  cat "$theirs" > "$wt/$VMR_README" || { vmr_decline "$wt" "$work" "$entry" "$existed" 1; return 1; }
   if [ -n "$rows" ]; then
-    mkdir -p "$wt/$VMR_REL/entries" || { vmr_decline "$wt" "$keep" "$entry" "$existed" 1; return 1; }
-    printf '%s' "$rows" > "$entry" || { vmr_decline "$wt" "$keep" "$entry" "$existed" 1; return 1; }
+    mkdir -p "$wt/$VMR_REL/entries" || { vmr_decline "$wt" "$work" "$entry" "$existed" 1; return 1; }
+    printf '%s' "$rows" > "$entry" || { vmr_decline "$wt" "$work" "$entry" "$existed" 1; return 1; }
   fi
 
-  "$wt/bin/verification-map-build.sh" --repo "$wt" >/dev/null 2>&1 || {
+  vmr_build "$wt" || {
     vmr_log "refusing: bin/verification-map-build.sh could not regenerate the README"
-    vmr_decline "$wt" "$keep" "$entry" "$existed" 3; return 3; }
+    vmr_decline "$wt" "$work" "$entry" "$existed" 3; return 3; }
   # THE SECOND GATE: the repaired README must rebuild to itself, byte for byte.
   # --check-committed, not --check — this script only ever runs on a repo that
   # COMMITS its index (vmr_preconditions requires the README at the theirs ref),
   # and since BH-1175 plain --check grades the SOURCES instead of the bytes, so
   # it would accept a repair that did not actually converge.
-  "$wt/bin/verification-map-build.sh" --check-committed --repo "$wt" >/dev/null 2>&1 || {
+  vmr_build "$wt" --check-committed || {
     vmr_log "refusing: --check-committed is still out of sync after the regenerate"
-    vmr_decline "$wt" "$keep" "$entry" "$existed" 3; return 3; }
+    vmr_decline "$wt" "$work" "$entry" "$existed" 3; return 3; }
 
   git -C "$wt" add -- "$VMR_README" >/dev/null 2>&1 || rc=1
   [ "$rc" = 0 ] && [ -n "$rows" ] && { git -C "$wt" add -- "$VMR_REL/entries/$key.md" >/dev/null 2>&1 || rc=1; }
-  [ "$rc" = 0 ] || { vmr_decline "$wt" "$keep" "$entry" "$existed" 1; return 1; }
-  rm -f "$keep"
+  [ "$rc" = 0 ] || { vmr_decline "$wt" "$work" "$entry" "$existed" 1; return 1; }
+  rm -rf "${work:?}"
   after=$(vmr_rows_of_file "$wt/$VMR_README" | grep -c . )
   printf 'rows_before=%s rows_after=%s rows_moved=%s\n' "$before" "$after" "$(grep -c . <<<"$rows")"
   return 0
@@ -303,9 +342,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# retrofit_one <pr-number> — rc per the header. Prints a human line; the sweep
-# turns it into one summary line per PR.
+# Hooks are off (BH-11949): with a relative core.hooksPath a hook is a file that
+# the PR commits, and the worktree, the merge, the commit and the push would run it.
 retrofit_one() {
+  command -v ptr_nohooks >/dev/null 2>&1 || {
+    echo "#$1: bin/lib/pr-tree-run.sh is not on this box, nothing done"; return 1; }
+  ptr_nohooks _retrofit_one "$@"
+}
+
+# _retrofit_one <pr-number> — rc per the header. Prints a human line; the sweep
+# turns it into one summary line per PR.
+_retrofit_one() {
   local n="$1" meta branch head fork base ours conf out rc msg ref rows before after theirs bodyf
   command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$SLUG" || true
   # BH-1485: `gh_rest_var`, so the line an operator reads names why.
@@ -365,7 +412,8 @@ retrofit_one() {
     git -C "$WT" merge --abort >/dev/null 2>&1; cleanup; return "$rc"
   fi
 
-  theirs="$WT/.vmr-theirs.$$"
+  theirs=$(mktemp "${TMPDIR:-/tmp}/vmr-theirs.XXXXXX") || {
+    echo "#$n $branch: no scratch file"; git -C "$WT" merge --abort >/dev/null 2>&1; cleanup; return 1; }
   git -C "$WT" show "$ref:$VMR_README" > "$theirs" 2>/dev/null
   rows=$(vmr_added_rows "$WT" "$base" "$ours" "$theirs"); rc=$?
   before=$(vmr_rows_of_file "$theirs" | grep -c . ); rm -f "$theirs"

@@ -35,7 +35,8 @@ export const CONFIG_KIND_MEANING = Object.freeze({
   held_page: 'a page that is held back from sending',
   project: 'a watched project and where its board lives',
   project_secret: 'a project build secret name in the Fly secret store (never a value)',
-  connection: 'a project\'s tracker rows: adapter, team or project keys, label, status map, webhook route'
+  connection: 'a project\'s tracker rows: adapter, team or project keys, label, status map, webhook route',
+  caller_token: 'a machine or person was given a signed pass to the job API: who, for which projects, until when (never the pass itself)'
 });
 
 // One read per (kind, name, limit). An answer that lands after the filter

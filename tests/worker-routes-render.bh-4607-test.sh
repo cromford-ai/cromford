@@ -90,6 +90,8 @@ cp -R "$DIR/worker/jobs/src/routes" "$S/src/routes"
 cp "$COMPOSER" "$S/src/lib/route-families.js"
 cp "$GEN" "$S/scripts/routes-build.mjs"
 cp -R "$FRAGS" "$S/test/route-table.d"
+# TEST-CHANGE (BH-11974): the generator also reads test/route-callers-pending.d.
+cp -R "$DIR/worker/jobs/test/route-callers-pending.d" "$S/test/route-callers-pending.d"
 node "$S/scripts/routes-build.mjs" >/dev/null 2>&1 && [ -f "$S/src/routes.gen.js" ] \
   && ok "S3 the clean copy renders" || bad "S3 the clean copy did not render"
 rm -f "$S/src/routes.gen.js"

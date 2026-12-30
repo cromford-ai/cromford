@@ -1,0 +1,1 @@
+# BH-12034: served by cron/lanes/579-lane-snapshot-publish.cron, the line with no --lane (its default). Read by lp_has_publisher (bin/lib/lane-placement.sh).

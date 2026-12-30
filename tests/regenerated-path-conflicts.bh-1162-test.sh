@@ -178,9 +178,12 @@ OUT=$(mc_resolve_conflicts "$R" ticket/bh-9001); RC=$?
 conflicted "$R" "no generator, via mc_resolve_conflicts (no union)"
 git -C "$R" merge --abort; git -C "$R" checkout -q -- .
 
-# 3b. The generator exits non-zero.
-git -C "$R" merge -q --no-edit main >/dev/null 2>&1
+# 3b. The generator exits non-zero. Main carries it: a generator that differs
+# from main's is refused before it runs (BH-11949, tests/mc-pr-tree.bh-11949-test.sh).
+git -C "$R" checkout -q main
 printf '#!/bin/sh\necho "stub render failed on purpose"\nexit 1\n' > "$R/bin/render-doc-index.sh"
+git -C "$R" commit -qam "main's generator fails"; git -C "$R" checkout -q ticket/bh-9001
+git -C "$R" merge -q --no-edit main >/dev/null 2>&1
 : > "$MCLOG"
 mc_resolve_generated "$R" docs/notes/INDEX.md BH-9001 >"$T/stdout" 2>&1; RC=$?
 [ "$RC" = 1 ] && ok || bad "[generator fails] mc_resolve_generated should be rc 1, got $RC"
@@ -191,7 +194,7 @@ grep -q 'docs/notes/INDEX.md.*stub render failed on purpose' "$MCLOG" && ok \
 OUT=$(mc_resolve_conflicts "$R" ticket/bh-9001); RC=$?
 [ "$RC" = 1 ] && ok || bad "[generator fails] mc_resolve_conflicts should be rc 1, got $RC"
 conflicted "$R" "generator fails, via mc_resolve_conflicts (no union)"
-git -C "$R" merge --abort; git -C "$R" checkout -q -- .
+git -C "$R" merge --abort; git -C "$R" checkout -q -- .; git -C "$R" branch -qf main main~1
 
 # 3c. A sibling note is still unmerged: the index is not rendered over markers.
 git -C "$R" checkout -q main

@@ -7,11 +7,13 @@
 # lane-run image must bake claude and codex the way the pool image does, and
 # a lane-run machine must get the same agent credentials a pool machine gets.
 #
-#   C1  fly/lane-run.Dockerfile has the `bake-node`, `cli-pin-verify` and
-#       (BH-7594, the web-task lane's browser) `bake-playwright` blocks,
+#   C1  fly/lane-run.Dockerfile has the `bake-node`, `cli-pin-verify`,
+#       (BH-7594, the web-task lane's browser) `bake-playwright` and
+#       (BH-12037, a gh that knows --allow-escape-sequences) `bake-gh` blocks,
 #       byte-identical to the same blocks in fly/Dockerfile (the pool
 #       image), and the CLI block installs @anthropic-ai/claude-code and
 #       @openai/codex. It copies fly/bake-pin.sh, which the node block sources.
+#       The apt list does not install the old Ubuntu gh package.
 #   C2  the lane-run CLI block, run as shipped against stub npm/claude/codex:
 #       rc 0 when both CLIs report the pinned args; FATAL on an empty arg and
 #       on a version mismatch.
@@ -22,7 +24,7 @@
 #       codex files bin/fly-dispatch.sh pushes (/root/.codex/auth.json,
 #       config.toml) reach a lane-run machine: the REAL entrypoint writes the
 #       token into global.env and the files into $HOME/.codex, mode 600, and
-#       fly/lane-run.toml names each secret and the three version build args.
+#       fly/lane-run.toml names each secret and the version build args.
 #       No value reaches stdout/stderr; the file secrets are not in the
 #       worker's env.
 #   C5  without the credential secrets the entrypoint still execs the worker,
@@ -43,7 +45,7 @@ extract() { # extract <marker> <file>
 }
 
 echo "C1: the lane-run image bakes the pool image's node + CLI blocks"
-for m in bake-node cli-pin-verify bake-playwright; do
+for m in bake-node cli-pin-verify bake-playwright bake-gh; do
   L=$(extract "$m" "$LDF"); P=$(extract "$m" "$PDF")
   [ -n "$P" ] || bad "C1 fly/Dockerfile has no $m block (markers moved?)"
   [ -n "$L" ] && [ "$L" = "$P" ] && ok "C1 $m block is byte-identical to the pool image's" \
@@ -54,6 +56,9 @@ grep -q 'npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@ope
   && ok "C1 installs claude and codex at the pinned versions" || bad "C1 no pinned claude+codex install"
 grep -qx 'COPY fly/bake-pin.sh /opt/fly-boot/bake-pin.sh' "$LDF" && ok "C1 copies bake-pin.sh" || bad "C1 bake-pin.sh not copied"
 grep -q 'xz-utils' "$LDF" && ok "C1 xz-utils for the node tarball" || bad "C1 no xz-utils"
+APT=$(awk '/apt-get install/{f=1} f{print} f && !/\\$/{exit}' "$LDF")
+grep -qw curl <<<"$APT" && ! grep -qE '(^|[[:space:]])gh([[:space:]=]|$)' <<<"$APT" \
+  && ok "C1 the apt list has no gh package" || bad "C1 the apt list installs gh, or was not found: $APT"
 
 echo "C2: the CLI block, run as shipped"
 SN="$T/cli.sh"; grep -v '^ARG ' <<<"$CLI" | sed '1s/^RUN //' > "$SN"
@@ -108,9 +113,10 @@ TOML="$REPO/fly/lane-run.toml"
 for c in $CREDS CODEX_AUTH_JSON CODEX_CONFIG_TOML; do
   grep -q "secrets set.*$c=\.\.\.\|^#  *$c=\.\.\." "$TOML" && ok "C4 fly/lane-run.toml names secret $c" || bad "C4 fly/lane-run.toml does not name secret $c"
 done
-for a in NODE_VERSION CLAUDE_CODE_VERSION CODEX_VERSION; do
+for a in NODE_VERSION CLAUDE_CODE_VERSION CODEX_VERSION GH_VERSION; do
   grep -q -- "--build-arg $a=" "$TOML" && ok "C4 the deploy step passes $a" || bad "C4 the deploy step lacks --build-arg $a"
 done
+grep -q -- '--build-arg GH_VERSION=$($JC setting-get bake.gh.version)' "$TOML" && ok "C4 GH_VERSION is the bake.gh.version row" || bad "C4 GH_VERSION is not read from bake.gh.version"
 ! grep -q -e 'CLAUDE_CODE_OAUTH_TOKEN=' -e 'CODEX_AUTH_JSON=' -e 'CODEX_CONFIG_TOML=' "$LDF" && ok "C4 the Dockerfile sets no credential" || bad "C4 the Dockerfile sets a credential"
 
 echo "C5: no credential secrets: the machine still boots"

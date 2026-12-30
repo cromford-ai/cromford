@@ -9,6 +9,15 @@
 #   Run from inside the repo. The range is the PR's own changes:
 #   merge base of <ref> and HEAD .. HEAD (three-dot).
 #
+# The soak over several CI jobs (BH-12035); none of these flags = the whole soak:
+#   --plan --out <file>   select, run no suite, append state=planned|none, n=
+#                         (groups), count= (suites) and groups= (JSON list) to
+#                         <file>. n is the smaller of the suite count and the
+#                         row ci.soak.jobs.
+#   --group <i>/<n> --expect-count <c>   soak group i only. rc 1 when this
+#                         checkout does not select <c> suites.
+#   --judge <plan result> <state> <n> <soak result>   the fan-in: rc 0 or 1.
+#
 # Exit: 0 all pass (or the knob is off, or no test file changed)
 #       1 any miss
 #       2 could-not-run
@@ -33,7 +42,15 @@ ROOT=$(cd "$SELF_DIR/.." && pwd)
   || { echo "soak: could-not-run (cannot load bin/lib/deployment.sh)"; exit 2; }
 SOAK_SELF_PROJECT="${HARNESS_REPO##*/}"
 
+# shellcheck source=bin/lib/soak-groups.sh
+. "$SELF_DIR/lib/soak-groups.sh" 2>/dev/null \
+  || { echo "soak: could-not-run (cannot load bin/lib/soak-groups.sh)"; exit 2; }
+if [ "${1:-}" = --judge ]; then
+  shift; soak_judge "$@"; exit
+fi
+
 BASE=""
+MODE=whole; OUT_FILE=""; GROUP=""; EXPECT=""
 PROJECT_NAME="${PROJECT:-$SOAK_SELF_PROJECT}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -41,11 +58,30 @@ while [ $# -gt 0 ]; do
     --base=*)  BASE="${1#--base=}"; shift ;;
     --project) PROJECT_NAME="${2:-}"; shift 2 || shift ;;
     --project=*) PROJECT_NAME="${1#--project=}"; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    --plan)    MODE=plan; shift ;;
+    --out)     OUT_FILE="${2:-}"; shift 2 || shift ;;
+    --group)   MODE=group; GROUP="${2:-}"; shift 2 || shift ;;
+    --expect-count) EXPECT="${2:-}"; shift 2 || shift ;;
+    -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) echo "soak: could-not-run (unknown argument $1)"; exit 2 ;;
   esac
 done
 [ -n "$BASE" ] || { echo "soak: could-not-run (--base <ref> is required)"; exit 2; }
+if [ "$MODE" = plan ] && ! { [ -n "$OUT_FILE" ] && : >> "$OUT_FILE"; } 2>/dev/null; then
+  echo "soak: could-not-run (--plan needs a writable --out <file>)"; exit 2
+fi
+if [ "$MODE" = group ]; then
+  if ! [[ "$GROUP" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
+    echo "soak: could-not-run (--group wants <i>/<n>, got '$GROUP')"; exit 2
+  fi
+  GROUP_I="${BASH_REMATCH[1]}"; GROUP_N="${BASH_REMATCH[2]}"
+fi
+
+# soak_plan_out <state> <n> <count> — the plan's output lines.
+soak_plan_out() {
+  printf 'state=%s\nn=%s\ncount=%s\ngroups=%s\n' "$1" "$2" "$3" "$(soak_groups_json "$2")" >> "$OUT_FILE" \
+    || { echo "soak: could-not-run (cannot write $OUT_FILE)"; exit 2; }
+}
 
 REPO=$(git rev-parse --show-toplevel 2>/dev/null) \
   || { echo "soak: could-not-run (not inside a git repo)"; exit 2; }
@@ -102,8 +138,16 @@ while IFS= read -r f; do
   [ -n "$f" ] && SELECTED+=("$f")
 done < <(soak_select)
 
+# A group soaks a part of the list the plan counted. Another list here would
+# leave a suite out with no red anywhere, so it is a failure, not a warning.
+if [ "$MODE" = group ] && [ "${#SELECTED[@]}" != "$EXPECT" ]; then
+  echo "soak: plan mismatch (${#SELECTED[@]} selected here, ${EXPECT:-no count} in the plan)"
+  exit 1
+fi
+
 if [ "${#SELECTED[@]}" -eq 0 ]; then
   echo "soak: no new or changed test files"
+  [ "$MODE" = plan ] && soak_plan_out none 0 0
   exit 0
 fi
 
@@ -143,7 +187,30 @@ else
 fi
 if [ "$ENABLED" = 0 ]; then
   echo "soak: off ($ENABLED_KEY=0$ENABLED_SRC)"
+  [ "$MODE" = plan ] && soak_plan_out none 0 0
   exit 0
+fi
+
+if [ "$MODE" = plan ]; then
+  # ci.soak.jobs: integer 1..99, else fallback 6 (row ci.soak.jobs).
+  if v=$(soak_knob ci.soak.jobs) && [[ "$v" =~ ^[1-9][0-9]?$ ]]; then SOAK_JOBS="$v"; JOBS_SRC=row
+  else SOAK_JOBS=6; JOBS_SRC=fallback; fi
+  n=$(soak_group_count "${#SELECTED[@]}" "$SOAK_JOBS")
+  line="soak: plan ${#SELECTED[@]} suite(s) in $n group(s), jobs=$SOAK_JOBS source=$JOBS_SRC."
+  for ((g = 1; g <= n; g++)); do
+    line="$line group $g:"
+    for k in "${!SELECTED[@]}"; do soak_in_group "$k" "$g" "$n" && line="$line ${SELECTED[k]}"; done
+    line="$line;"
+  done
+  echo "$line"
+  soak_plan_out planned "$n" "${#SELECTED[@]}"
+  exit 0
+fi
+if [ "$MODE" = group ]; then
+  MINE=()
+  for k in "${!SELECTED[@]}"; do soak_in_group "$k" "$GROUP_I" "$GROUP_N" && MINE+=("${SELECTED[k]}"); done
+  SELECTED=(${MINE[@]+"${MINE[@]}"})
+  echo "soak: group $GROUP_I/$GROUP_N, ${#SELECTED[@]} of $EXPECT suite(s)"
 fi
 
 KNOB_SRC=row
@@ -176,7 +243,7 @@ soak_pkg_ready() {
 
 CNR=()   # could-not-run reasons
 RUN=()   # files the runner will soak
-for f in "${SELECTED[@]}"; do
+for f in ${SELECTED[@]+"${SELECTED[@]}"}; do
   case "$f" in
     *.test.js|*.test.ts)
       d=$(soak_pkg_dir "$f")

@@ -50,7 +50,8 @@ test('L1 CONFIG_KINDS gains SETTING and FLAG, stays frozen, every value distinct
   // BH-3155 (BH-2325.0) added MERGE_QUEUE and HELD_PAGE: nine became eleven;
   // BH-4082 added PROJECT: twelve. BH-8317 added PROJECT_SECRET: thirteen.
   // TEST-CHANGE (BH-7924): CONNECTION added: fourteen.
-  assert.equal(values.length, 14);
+  // TEST-CHANGE (BH-11974): CALLER_TOKEN added: fifteen.
+  assert.equal(values.length, 15);
   assert.equal(new Set(values).size, values.length);
 });
 

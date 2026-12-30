@@ -34,7 +34,10 @@ done
 cmp -s "$DIR/console-ui/functions/_lib/qa-read-policy.js" "$DIR/worker/jobs/src/lib/qa-read-policy.js" \
   && ok "Q0 the two policy copies are byte-identical" || bad "Q0 worker/jobs/src/lib/qa-read-policy.js differs from console-ui/functions/_lib/qa-read-policy.js"
 src=$(cat "$DIR/worker/jobs/src/index.js")
-grep -qF 'if (!bearerOk(req, env)) return qaReadOk(req, env) ? qaReadDispatch({ req, env, url, path, t }, ROUTES) : json(401' <<<"$src" \
+# TEST-CHANGE (BH-11974): the bearer check is callerOf (lib/caller.js), which
+# asks bearerOk; no caller still means the QA read token or a 401.
+grep -qF 'const caller = await callerOf(req, env, t);' <<<"$src" \
+  && grep -qF 'if (!caller) return qaReadOk(req, env) ? qaReadDispatch({ req, env, url, path, t }, ROUTES) : json(401' <<<"$src" \
   && ok "Q0 index.js: a failed bearer asks the QA read token" || bad "Q0 index.js 401 line does not ask qaReadOk"
 
 # --- Q1-Q3 the node suites ------------------------------------------------------

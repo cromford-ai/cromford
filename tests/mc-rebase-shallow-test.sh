@@ -210,16 +210,15 @@ PROJECT=full-os bash "$T/boot/block.sh" >/dev/null 2>&1; RC=$?
 
 # ============================================================================
 # (6) The OTHER silent rc 4: the conflicts resolve, and the commit of the
-#     resolved merge is what fails. Induced with a real pre-commit hook that
-#     refuses, because the failure has to come from git rather than from the
-#     test's opinion of it. Before BH-517 this arm returned 4 having said
+#     resolved merge is what fails. Induced with a config value that only
+#     `git commit` reads and refuses, because the failure has to come from git
+#     rather than from the test's opinion of it. (Not a hook: BH-11949 runs the
+#     whole rebase with the repo's hooks off.) Before BH-517 this arm returned 4 having said
 #     nothing at all.
 # ============================================================================
 mk_origin s6 generated
 hub_clone s6
-mkdir -p "$T/s6/hooks"
-printf '#!/bin/sh\nexit 1\n' > "$T/s6/hooks/pre-commit"; chmod +x "$T/s6/hooks/pre-commit"
-git -C "$T/s6/repos/demo-os" config core.hooksPath "$T/s6/hooks"
+git -C "$T/s6/repos/demo-os" config commit.status fixture-not-a-bool
 BEFORE=$(git -C "$ORIGIN" rev-parse "$BRANCH")
 OUT=$(mc_rebase o/r demo-os "$BRANCH" "$BR_HEAD" https://github.com/o/r/pull/6); RC=$?
 [ "$RC" = 4 ] && ok || bad "(6) a commit that fails is rc 4, got $RC"

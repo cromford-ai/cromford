@@ -20,6 +20,7 @@ export const CONFIG_KINDS = Object.freeze({
   PROJECT: 'project',
   PROJECT_SECRET: 'project_secret',
   CONNECTION: 'connection', // BH-7924: PUT /api/connections, one row per changed project
+  CALLER_TOKEN: 'caller_token', // BH-11974: POST /api/caller/tokens, one row per minted token (never the token)
 });
 
 // Equality is on String() form, so a threshold read back from D1 as 5 and

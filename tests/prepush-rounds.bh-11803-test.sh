@@ -387,7 +387,7 @@ s7 s7b 'fast-lints' ''
 
 # S8 no second gate, no model call in the gate or the lib.
 [ "$(grep -cF 'bin/prepush-gate.sh --base "$BASE" --out' "$T/gate-span.sh")" = 2 ] && ok || bad "S8: the span must call bin/prepush-gate.sh --base in _ppg_run's 2 branches only"
-other=$(grep -oE 'bin/[A-Za-z0-9_./-]*gate[A-Za-z0-9_.-]*\.sh' "$T/gate-span.sh" | sort -u | grep -vxF bin/prepush-gate.sh)
+other=$(grep -oE 'bin/[A-Za-z0-9_./-]*gate[A-Za-z0-9_.-]*\.sh' "$T/gate-span.sh" | sort -u | grep -vxF -e bin/prepush-gate.sh -e bin/lib/gate-after.sh)   # gate-after.sh (BH-11938) is the hook lib the span sources; it runs no gate
 [ -z "$other" ] && ok || bad "S8: the span names a second gate script: $(tr '\n' ' ' <<<"$other")"
 for f in bin/prepush-gate.sh bin/fast-lints.sh bin/lib/prepush-rounds.sh; do
   calls=$(grep -nE 'agent-call|(^|[^A-Za-z0-9_])CC([^A-Za-z0-9_]|$)' "$DIR/$f" | grep -vE '^[0-9]+:[[:space:]]*#')

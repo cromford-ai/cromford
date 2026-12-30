@@ -117,6 +117,9 @@ export LANE_RUN_REPO_CHECK=0
 # at once must size K the same on a 2 vCPU runner with a tmpfs /tmp as on a
 # big one; tests/review-pool-cap.bh-5337-test.sh sets both per case.
 export REVIEW_POOL_NPROC=64 REVIEW_POOL_TMP_FSTYPE=disk
+# BH-11949: bin/lib/pr-tree-run.sh runs PR-tree code as nobody, which needs root.
+# A non-root runner runs it as itself; the lib ignores this for root.
+if [ "$(id -u)" != 0 ]; then export PTR_RUN_AS=self; else unset PTR_RUN_AS; fi
 # BH-5617: a box shell that exported the Sentry DSN would post a suite's fake
 # events to the live project. Same reason as HARNESS_SECRET.
 unset HARNESS_SENTRY_DSN
@@ -403,6 +406,12 @@ scratch_install_closure() {
       || { echo "scratch_install_closure: cannot copy $f to $dest" >&2; return 1; }
     printf '%s\n' "$f"
   done <<< "$list"
+  # BH-11949: pr-tree-run.sh runs this file, it does not source it.
+  f=bin/lib/archie-fm-union.py
+  if grep -qxF bin/lib/pr-tree-run.sh <<< "$list" && [ -f "$repo/$f" ] && ! { [ -e "$dest/$f" ] || [ -L "$dest/$f" ]; }; then
+    cp -p "$repo/$f" "$dest/$f" || { echo "scratch_install_closure: cannot copy $f to $dest" >&2; return 1; }
+    printf '%s\n' "$f"
+  fi
   # BH-10695: every closure also gets bin/lib/std/*.sh, so a lane that reaches
   # std through a dynamic or indirect source needs no hand-written lib list.
   for f in "$repo"/bin/lib/std/*.sh; do

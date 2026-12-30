@@ -63,11 +63,16 @@ SLUG=example-org/cromford
 HEADX=fe37f152fe37f152fe37f152fe37f152fe37f152
 OTHER=0bd1d2e30bd1d2e30bd1d2e30bd1d2e30bd1d2e3
 FX="$T/fx"; mkdir -p "$FX"
+# TEST-CHANGE BH-12035: the arm now reads the jobs of a run past the limit and
+# cancels only when none changed lately. Every run here is a really hung one:
+# its newest step change is minutes after the run started.
+JOBS_OLD='{"total_count":1,"jobs":[{"name":"lint","status":"in_progress","conclusion":null,"started_at":"2026-10-25T16:27:40Z","completed_at":null,"steps":[{"name":"checkout","status":"completed","conclusion":"success","started_at":"2026-10-25T16:27:45Z","completed_at":"2026-10-25T16:28:00Z"}]}]}'
 # The REST seam: actions/runs from FX/runs.json, the PR's live head, POSTs logged.
 gh_rest() {
   printf '%s %s\n' "$1" "$2" >> "$FX/rest.log"
   case "$1 $2" in
     "GET "*"/actions/runs?head_sha="*) GH_REST_STATUS=200; cat "$FX/runs.json" ;;
+    "GET "*"/actions/runs/"*"/jobs?"*) GH_REST_STATUS=200; printf '%s\n' "$JOBS_OLD" ;;
     "GET "*"/pulls/"*) GH_REST_STATUS=200; printf '{"head":{"sha":"%s"}}\n' "$HEADX" ;;
     "POST "*) if [ -e "$FX/postfail" ]; then GH_REST_STATUS=500; return 1; fi
               GH_REST_STATUS=202; echo '{}' ;;

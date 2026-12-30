@@ -113,7 +113,7 @@ _gh_rest_sniff() {
 
 gh_rest() { # gh_rest <method> <path> [extra args for the REST call...]
   # GH_TOKEN is local (C2): the gate may put the App token on THIS call; the caller's shell never keeps it.
-  local m="${1:-}" p="${2:-}" tmp st body etagkey= etagval= extra=() use_etag=0 GH_TOKEN="${GH_TOKEN:-}" ct0="" trc=0 bound=()
+  local m="${1:-}" p="${2:-}" tmp st body etagkey= etagval= extra=() use_etag=0 GH_TOKEN="${GH_TOKEN:-}" ct0="" trc=0 bound=() a err=/dev/null bare=()
   if [ -z "$m" ] || [ -z "$p" ]; then _gh_rest_bad_args; return 75; fi
   shift 2
   GH_REST_STATUS=000; GH_REST_REASON=; GH_REST_MESSAGE=; GH_REST_QUOTA_REMAINING=; GH_REST_QUOTA_LIMIT=; GH_REST_QUOTA_RESET=; GH_REST_QUOTA_RETRY_AFTER=
@@ -145,7 +145,19 @@ gh_rest() { # gh_rest <method> <path> [extra args for the REST call...]
      && { ! declare -F gh >/dev/null || declare -F _ghll_count >/dev/null; }; then
     bound=(timeout -k 5 "$GH_REST_TIMEOUT_S")
   fi
-  ${bound[@]+"${bound[@]}"} gh api -i -X "$m" "$p" "$@" ${extra[@]+"${extra[@]}"} > "$tmp" 2>/dev/null || trc=$?
+  # BH-12037: a gh too old to know --allow-escape-sequences refuses the call
+  # before it sends a request. That refusal alone (one whole stderr line) gets
+  # one second try without the option; a network fault or an HTTP error does not.
+  for a in "$@"; do
+    if [ "$a" = --allow-escape-sequences ]; then err="$tmp.err"; else bare+=("$a"); fi
+  done
+  while :; do
+    ${bound[@]+"${bound[@]}"} gh api -i -X "$m" "$p" "$@" ${extra[@]+"${extra[@]}"} > "$tmp" 2>"$err" || trc=$?
+    [ "$err" != /dev/null ] || break
+    if [ "$trc" = 0 ] || ! grep -qxF -- 'unknown flag: --allow-escape-sequences' "$err"; then rm -f "$err"; break; fi
+    rm -f "$err"; err=/dev/null; trc=0
+    set -- ${bare[@]+"${bare[@]}"}
+  done
   # The FIRST status line only, and no pipe: `sed | head` can answer 141 under
   # pipefail and take an errexit caller down with it.
   st=$(sed -n '/^HTTP\/[0-9.]* [0-9][0-9][0-9]/{s/^HTTP\/[0-9.]* \([0-9][0-9][0-9]\).*/\1/p;q;}' "$tmp")

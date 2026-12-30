@@ -80,7 +80,11 @@ mkdir -p "$out"; printf 'CI-LOCAL shellcheck: bin/x.sh:3 SC2086\n' > "$out/findi
 EOF
 chmod +x "$SEED/bin/ci-local.sh"
 git -C "$SEED" add -A; git -C "$SEED" commit -qm "fixture ci-local"; git -C "$SEED" push -q origin ticket/TK-9001-r3
-git -C "$SEED" checkout -q main
+# TEST-CHANGE (BH-11949): only B's branch used to carry the ci-local. A round now
+# runs main's copy and skips the step when main ships none, so main carries it too.
+git -C "$SEED" checkout -q main; git -C "$SEED" reset -q --hard origin/main
+mkdir -p "$SEED/bin"; git -C "$SEED" show ticket/TK-9001-r3:bin/ci-local.sh > "$SEED/bin/ci-local.sh"; chmod +x "$SEED/bin/ci-local.sh"
+git -C "$SEED" add -A; git -C "$SEED" commit -qm "main ships the ci-local"; git -C "$SEED" push -q origin main
 PRA="https://github.com/o/tproj/pull/80"; PRB="https://github.com/o/tproj/pull/81"
 CK=tproj-TK-9001
 RECF="$H/state/blocked-resolver/tproj/$CK.json"
@@ -367,21 +371,26 @@ W="$T/lwt"; mkdir -p "$W/bin"
 cat > "$W/bin/ci-local.sh" <<'EOF'
 #!/bin/bash
 out=""; while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift ;; esac; shift; done
-[ -f "$(dirname "$0")/../clean" ] && exit 0
+[ "$(cat state)" = clean ] && exit 0
 mkdir -p "$out"; printf 'CI-LOCAL shellcheck: bin/x.sh:3 SC2086\n' > "$out/findings.txt"; exit 1
 EOF
 chmod +x "$W/bin/ci-local.sh"
+# TEST-CHANGE (BH-11949): L1 to L4 ran the worktree's own ci-local. It is main's
+# copy on a snapshot now, so the worktree is a checkout whose origin/main carries
+# it, the clean switch is a tracked file, and L3 takes the script off origin/main.
+wmain() { git -C "$W" add -A; git -C "$W" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m m; git -C "$W" update-ref refs/remotes/origin/main HEAD; }
+echo red > "$W/state"; git init -q -b main "$W"; wmain
 OLDF="$U/old-findings.txt"; printf 'CI-LOCAL fixture-hygiene: tests/old.sh:9\n' > "$OLDF"
 LB() { UNIT "bpr_lint_brief '$W' origin/main '$U/pre' '$OLDF' '${1:-}'"; }
 OUT=$(LB)
 grep -q 'RED ON THIS BRANCH BEFORE YOUR CHANGE' <<<"$OUT" && grep -q 'CI-LOCAL shellcheck: bin/x.sh:3 SC2086' <<<"$OUT" && ok || bad "L1u: red prints the pre-round lines (got: $OUT)"
 grep -q 'tests/old.sh' <<<"$OUT" && bad "L1u: a red pre-scan replaces the last round's lines" || ok
-touch "$W/clean"; OUT=$(LB)
+echo clean > "$W/state"; OUT=$(LB)
 [ -z "$OUT" ] && ok || bad "L4: clean prints no lint paragraph even with an old findings file (got: $OUT)"
-rm -f "$W/clean"; mv "$W/bin/ci-local.sh" "$W/bin/ci-local.off"
+echo red > "$W/state"; mv "$W/bin/ci-local.sh" "$W/bin/ci-local.off"; wmain
 OUT=$(LB)
 grep -q 'WERE RED ON THE LAST ROUND' <<<"$OUT" && grep -q 'tests/old.sh' <<<"$OUT" && ok || bad "L3: no bin/ci-local.sh -> today's last-round paragraph (got: $OUT)"
-mv "$W/bin/ci-local.off" "$W/bin/ci-local.sh"
+mv "$W/bin/ci-local.off" "$W/bin/ci-local.sh"; wmain
 OUT=$(LB "a.txt")
 grep -q 'WERE RED ON THE LAST ROUND' <<<"$OUT" && ! grep -q 'BEFORE YOUR CHANGE' <<<"$OUT" && ok || bad "L3: a conflicted merge runs no scan, today's paragraph (got: $OUT)"
 

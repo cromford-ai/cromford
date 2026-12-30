@@ -8,7 +8,8 @@ import { _resetCertsCache } from '../functions/_lib/access-identity.js';
 import { boxOpsHeaders } from '../functions/_lib/box-ops-proof.js';
 
 // BH-9262 (C0): Pages forwards the box-ops proof (x-box-ops-token and
-// x-box-ops-identity) only on rows flagged `boxOps: true`, and only when
+// x-box-ops-identity) on every coord write since BH-11974 (first only on the
+// rows flagged `boxOps: true`), and only when
 // Cloudflare Access verified the operator's identity. HUMAN_VERDICT_TOKEN never
 // goes to Pages: no file under console-ui/functions reads it.
 //
@@ -130,12 +131,19 @@ test('B4 BOX_OPS_TOKEN unset or blank: neither header, and the write is still fo
   }
 });
 
-test('B5 a row without boxOps (PUT flags) carries neither header, even with Access on', async () => {
+// TEST-CHANGE (BH-11974): this row carried neither header. The worker now reads
+// who is calling on every route, so every write carries the verified identity.
+test('B5 a row without boxOps (PUT flags) carries the owner proof with Access on, and nothing with it off', async () => {
   const r = await forward('flags', { method: 'PUT', body: { name: 'pause', active: true, reason: 'x' }, headers: await accessHeaders() });
   assert.equal(r.jobs.length, 1, `status ${r.status}`);
   const h = lower(r.jobs[0].headers);
-  assert.equal(h['x-box-ops-token'], undefined);
-  assert.equal(h['x-box-ops-identity'], undefined);
+  assert.equal(h['x-box-ops-token'], BOX);
+  assert.equal(h['x-box-ops-identity'], 'operator@example.com');
+  const off = await forward('flags', { method: 'PUT', body: { name: 'pause', active: true, reason: 'x' }, env: ENV_OFF });
+  assert.equal(off.jobs.length, 1, `status ${off.status}`);
+  const o = lower(off.jobs[0].headers);
+  assert.equal(o['x-box-ops-token'], undefined);
+  assert.equal(o['x-box-ops-identity'], undefined);
 });
 
 test('B6 no upstream request ever carries x-human-verdict-token, even when the env has one', async () => {

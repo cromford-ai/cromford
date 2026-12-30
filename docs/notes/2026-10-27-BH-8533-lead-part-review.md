@@ -47,7 +47,9 @@ Doc: OPERATING, CALL-GUARD
   with the fp the alert names, then reset the request.
 - The deadline is shared over the parts left. Under
   `LEAD_REVIEW_PART_MIN_LEFT_S` (60 s) for the next part is a release (nothing
-  billed); the stored parts stay and the next tick resumes.
+  billed); the stored parts stay and the next tick resumes. Not true since
+  BH-12040: each part has the reviewer's own time, and this knob is gone. See
+  `2026-12-29-BH-12040-lead-part-store-and-reviewer-time.md`.
 - One head can spend up to `LEAD_REVIEW_PART_MAX` calls past the daily spend
   cap, which is checked when the tick starts. The per-PR-day tripwire counts a
   part-review head once.
@@ -61,7 +63,7 @@ Doc: OPERATING, CALL-GUARD
 - `LEAD_REVIEW_PART_BYTES` (0 = `LEAD_REVIEW_DIFF_MAX_BYTES`): the limit of one
   part's section of the prompt.
 - `LEAD_REVIEW_PART_MIN_LEFT_S` (60, 30..3600): the least time a part call
-  gets from the deadline share; under it the claim is released.
+  gets from the deadline share; under it the claim is released. Removed by BH-12040.
 
 When part review does not run, the split-required finding ends with
 `Part review did not run: <why>` (off, over part_max, a file over the part

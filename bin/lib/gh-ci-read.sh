@@ -37,6 +37,10 @@
 # endpoint the default token refused; unset, it reads "actions/runs" exactly as
 # before.
 #
+# AN OLD gh (BH-12037). A gh that refuses --allow-escape-sequences as an unknown
+# flag sent no request. The first read is then repeated once without the option,
+# and the rungs below it leave the option out too. No other failure is repeated.
+#
 # After a call:
 #   stdout                the API answer, unchanged
 #   rc 0                  one of the two reads worked
@@ -69,9 +73,19 @@ _ghci_note() { # _ghci_note <owner/repo>
 
 gh_ci_api() { # gh_ci_api <owner/repo> <gh api args...>
   local slug="${1:-}"; shift
-  local out rc tok home
+  local out rc tok home a err=/dev/null bare=()
   GH_CI_READ_TOKEN=none
-  out=$(gh api "$@" 2>/dev/null); rc=$?
+  for a in "$@"; do
+    if [ "$a" = --allow-escape-sequences ]; then err=; else bare+=("$a"); fi
+  done
+  [ -n "$err" ] || err=$(mktemp "${TMPDIR:-/tmp}/gh-ci-read.XXXXXX" 2>/dev/null) || err=/dev/null
+  while :; do
+    out=$(gh api "$@" 2>"$err"); rc=$?
+    [ "$err" != /dev/null ] || break
+    if [ "$rc" = 0 ] || ! grep -qxF -- 'unknown flag: --allow-escape-sequences' "$err"; then rm -f "$err"; break; fi
+    rm -f "$err"; err=/dev/null
+    set -- ${bare[@]+"${bare[@]}"}
+  done
   if [ "$rc" = 0 ]; then
     GH_CI_READ_TOKEN=default
     [ -n "$out" ] && printf '%s\n' "$out"

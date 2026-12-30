@@ -13,7 +13,8 @@
 #       col 6 low-small:, col 8 low-small.
 #   G4  shadow, a second tick on the same head: no second WOULD line.
 #   G5  enforce, no builder APPROVE on the head: reviewed, no post.
-#   G6  enforce, a head that drops an ok line from an existing test: medium,
+#   G6  enforce, a head that drops an ok line from an existing test: high (a
+#       weakened test, BH-11926; the low-small rule alone says medium),
 #       reviewed, one `low-small no` line.
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/lead-gates-low-small.bh-7041-test.sh
 set -uo pipefail
@@ -83,12 +84,12 @@ lwf_tick
 [ "$(lgf_jobs 141)" = 1 ] && ok || bad "G5 no job: $(cat "$L")"
 grep -q "#141 @$S12: risk tier low, but no reviewer approved this head" "$L" && ok || bad "G5 no refusal line: $(grep '#141' "$L")"
 
-# ── G6: enforce, a test that loses an ok line: medium, reviewed ──
+# ── G6: enforce, a test that loses an ok line: high (BH-11926), reviewed ──
 one enforce 142 "$HT" "$WEAKF" enforce
 lwf_tick
 [ "$(lgf_lv)" = 0 ] && ok || bad "G6 a weakened test was signed off: $(cat "$T/log/lv")"
 [ "$(lgf_jobs 142)" = 1 ] && ok || bad "G6 no job: $(cat "$L")"
-[ "$(col "$HT" 5)" = medium ] && ok || bad "G6 risk.tsv: $(cat "$RISK")"
+[ "$(col "$HT" 5)" = high ] && ok || bad "G6 risk.tsv: $(cat "$RISK")"
 grep -qF "#142 @$T12: low-small no (tests/a-test.sh loses an assertion line); medium" "$L" && ok || bad "G6 no low-small no line: $(grep '#142' "$L")"
 
 echo "lead-gates-low-small.bh-7041: PASS=$PASS FAIL=$FAIL"

@@ -54,7 +54,11 @@ mc_now() { printf '%s\n' "$CLK"; }
 SLUG=example-org/cromford
 HEADX=fe37f152fe37f152fe37f152fe37f152fe37f152
 FX="$T/fx"; mkdir -p "$FX"
-gh_rest() { printf '%s %s\n' "$1" "$2" >> "$FX/rest.log"; GH_REST_STATUS=200; cat "$FX/runs.json"; }
+# TEST-CHANGE BH-12035: the hung finding now reads the run's jobs; this run has
+# no step change since minutes after its start.
+JOBS_OLD='{"total_count":1,"jobs":[{"name":"lint","status":"in_progress","conclusion":null,"started_at":"2026-10-25T16:27:40Z","completed_at":null,"steps":[]}]}'
+gh_rest() { printf '%s %s\n' "$1" "$2" >> "$FX/rest.log"; GH_REST_STATUS=200
+  case "$2" in */jobs\?*) printf '%s\n' "$JOBS_OLD" ;; *) cat "$FX/runs.json" ;; esac; }
 mc_ci_read_timeout_s() { echo 30; }
 mc_requeue_mergify() { echo "fixture refusal"; return 1; }
 jq -nc --arg h "$HEADX" '{total_count: 1, workflow_runs: [{id: 18786401, name: "Harness CI", status: "in_progress", conclusion: null,

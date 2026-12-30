@@ -174,6 +174,14 @@
 #     no             `medium\t<why>\tlow-small no (<why not>); medium`
 #   Any other tier, or mode off: <tier> and <why> unchanged, an empty log.
 #   Always rc 0.
+# rt_weakened_apply <compare-json-file> <tier> <why>
+#   BH-11926, called right after rt_low_small_apply on a head classified now. A
+#   diff that weakens a test (tw_scan, bin/lib/test-weakened.sh: a deleted test,
+#   a removed assertion, a new skip, a new hook bypass) is high:
+#   `high\tweakened-test: <kind> <path>[, +N more]`. A changed test file with
+#   no patch in the compare can not be scanned, so a low becomes medium with
+#   `unread test patch: <path>; <why>`. Any other head, and a head that is high
+#   already: <tier> and <why> unchanged. Always rc 0. rt_classify is unchanged.
 # rt_classify <compare-json-file> <owner/repo>
 #   Reads RT_RULES_RENDER (rule 2b; unset = not proved, never low) and
 #   RT_EVIDENCE_* (rule 2c; unset = no evidence, never an evidence low).
@@ -220,6 +228,9 @@ RT_LOW_SMALL_ASSERT_RE='(^|[^A-Za-z_])(ok|bad|eq|check|want|same|fail|pass)( |$)
 # la_globs lives in the lead-authority lib; without it rule 1's catalog half is unreadable.
 # shellcheck source=bin/lib/lead-authority.sh
 command -v la_globs >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/lead-authority.sh" ] && . "${BASH_SOURCE[0]%/*}/lead-authority.sh"; }
+
+# shellcheck source=bin/lib/test-weakened.sh
+command -v tw_scan >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/test-weakened.sh" ] && . "${BASH_SOURCE[0]%/*}/test-weakened.sh"; }
 
 # _rt_match <path> <glob> — the _la_match semantics, kept here so a lane
 # without the lead-authority lib still matches the same way.
@@ -671,6 +682,30 @@ rt_low_small_apply() {
     printf '%s\t%s\trisk-tier WOULD sign off (low-small: %s); shadow, so the lead review is requested as before\n' "$tier" "$why" "$w"
   else
     printf '%s\t%s\tlow-small no (%s); medium\n' "$tier" "$why" "${w:-compare files unreadable}"
+  fi
+  return 0
+}
+
+rt_weakened_apply() {
+  local cmp="$1" tier="$2" why="$3" out="" first unread="" n p
+  if [ "$tier" != high ]; then
+    if command -v tw_scan >/dev/null 2>&1; then
+      out=$(tw_compare_diff "$cmp" | tw_scan)
+      while IFS= read -r p; do
+        tw_is_test "$p" && { unread="unread test patch: $p"; break; }
+      done < <(jq -r '.files[]? | select((.changes // 0) > 0 and .status != "removed" and ((.patch // "") == "")) | .filename' "$cmp" 2>/dev/null)
+    else
+      unread="no weakened-test scan (bin/lib/test-weakened.sh missing)"
+    fi
+  fi
+  if [ -n "$out" ]; then
+    first=$(cut -f1,2 <<<"${out%%$'\n'*}" | tr '\t' ' '); n=$(grep -c . <<<"$out")
+    [ "$n" -gt 1 ] && first="$first, +$((n - 1)) more"
+    printf 'high\tweakened-test: %s\n' "$first"
+  elif [ "$tier" = low ] && [ -n "$unread" ]; then
+    printf 'medium\t%s; %s\n' "$unread" "$why"
+  else
+    printf '%s\t%s\n' "$tier" "$why"
   fi
   return 0
 }

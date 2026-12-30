@@ -67,9 +67,13 @@ is untouched — same behaviour as before BH-950.
   project. Stray output stays UNTRACKED in the worktree and dies with it.
 - **The table is read from the BASE ref,** never the branch head, so the command
   STRING is the one main declares and a PR cannot introduce a new one in its own
-  diff. The script that string names still runs from the MERGED tree, so this is
-  the same trust level as the gates, not a sandbox. Same rule as
-  `batch-resolve`'s `show_base`.
+  diff. Same rule as `batch-resolve`'s `show_base`. On the rebase paths
+  (`mc_regen_generated`, BH-11949) the base is `origin/main` even for a stacked
+  child, the command runs as nobody with no secret in a snapshot of the merged
+  tree (`bin/lib/pr-tree-run.sh`), and the script it names comes from
+  `origin/main`. A PR that changed that script gets no regenerate commit: the
+  log says `regenerate skipped, nothing committed: refused: ...` and CI judges
+  the PR's own render. `build_union` still runs the merged tree's script.
 - **`node_modules` is linked BEFORE the regenerate,** not in the gate block
   after it — a generator is as likely to need the repo's deps as the typecheck.
   True on all three entry points; `build_union` linked it only in

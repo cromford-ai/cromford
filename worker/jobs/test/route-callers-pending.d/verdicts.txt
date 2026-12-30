@@ -1,0 +1,8 @@
+# Owner: the verdicts slice of BH-11954. It adds the #@ lines of these families, then deletes this file.
+job-artifacts
+lead-protected-paths
+lead-reviews
+lead-ticket-verdicts
+ledger
+pr-state
+risk-tiers

@@ -1,3 +1,4 @@
 # VIDEO DEDUP (BH-8846): Deepgram requests per distinct (media key, step) of one
 # day, read by the nightly bin/video-dedup-audit.sh. Bearer-gated.
 GET /api/metrics/video-dedup
+#@ GET /api/metrics/video-dedup => hub

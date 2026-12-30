@@ -69,7 +69,7 @@ export LANE_REGISTRY="$T/lanes.json"
 cat > "$T/ci-local.stub" <<'SH'
 #!/bin/bash
 # The gate looks for the option arm "--first)" before it passes one.
-c="$CL_CTL"
+c="${CL_CTL:-$(cat ctl-path)}"
 n=$(( $(cat "$c/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$c/n"
 printf '%s\n' "$*" >> "$c/argv"
 k=$n; [ -f "$c/rc.$k" ] || k=1
@@ -84,14 +84,27 @@ SH
 chmod +x "$T/ci-local.stub"
 # ctl <case> <call> <rc> [finding] — script one call of the stub.
 ctl() {
-  local c="$T/$1/ctl"; mkdir -p "$c"
+  local c="$T/$1/ctl"; mkdir -p "$c"; chmod 777 "$c"
   echo "$3" > "$c/rc.$2"
   if [ -n "${4:-}" ]; then printf '%s\n' "$4" > "$c/find.$2"; else rm -f "$c/find.$2"; fi
 }
 ncalls() { cat "$T/$1/ctl/n" 2>/dev/null || echo 0; }
 
 # ── V: the lib ──────────────────────────────────────────────────────────────
-VW="$T/vw"; mkdir -p "$VW/bin"; cp "$T/ci-local.stub" "$VW/bin/ci-local.sh"
+# TEST-CHANGE (BH-11949): cl_verify_lines used to run the worktree's own
+# bin/ci-local.sh with the caller's environment. main's copy now runs as nobody
+# with an emptied environment on a snapshot. So the V and R worktrees are git
+# checkouts whose origin/main carries the stub, and the stub finds its control
+# dir in the tracked file ctl-path (ctlpath writes it) when CL_CTL is not in its
+# environment. R2's repo with no ci-local has none on origin/main, and RT1's
+# snapshot is of the same fixture. No assertion changed.
+stubrepo() { # stubrepo <dir> — a checkout whose origin/main has the stub
+  mkdir -p "$1/bin"; cp "$T/ci-local.stub" "$1/bin/ci-local.sh"; : > "$1/ctl-path"
+  git init -q -b main "$1" && git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@example.com commit -qm base \
+    && git -C "$1" update-ref refs/remotes/origin/main HEAD && git -C "$1" update-ref refs/remotes/origin/stack/base HEAD
+}
+ctlpath() { printf '%s\n' "$T/$2/ctl" > "$1/ctl-path"; }   # ctlpath <repo> <case>
+VW="$T/vw"; stubrepo "$VW" || bad "setup: $VW"
 v() { # v <case> [env...] — cl_run on $VW, prints "<word> <rc>"
   local c="$1"; shift
   env HARNESS="$H" CL_CTL="$T/$c/ctl" "$@" bash -c '. "$0" || exit 9; w=$(cl_run "$1/bin/ci-local.sh" "$1" origin/main "$2" --skip-rules-pack); echo "$w $?"' \
@@ -107,13 +120,13 @@ ctl v5 1 0;  [ "$(v v5 CI_LOCAL_GATE=0)" = "off 4" ] && [ "$(ncalls v5)" = 0 ] &
 ctl v6 1 0;  [ "$(v v6 CL_BUDGET_CAP=77)" = "clean 0" ] && grep -q -- '--budget 77 ' "$T/v6/ctl/argv" && ok || bad "V1: CL_BUDGET_CAP=77 argv '$(cat "$T/v6/ctl/argv")'"
 got=$(HARNESS="$H" bash -c '. "$0"; w=$(cl_run "$1/nope.sh" "$1" origin/main "$2"); echo "$w $?"' "$LIB" "$VW" "$T/v7")
 [ "$got" = "skipped 3" ] && ok || bad "V3: a missing bin answers '$got'"
-ctl v8 1 1 "$FINDING"
+ctl v8 1 1 "$FINDING"; ctlpath "$VW" v8
 got=$(HARNESS="$H" CL_CTL="$T/v8/ctl" bash -c '. "$0"; cl_verify_lines "$1" origin/main "$2"' "$LIB" "$VW" "$T/v8/out")
 [ "$got" = "== ci-local ==
 $FINDING
 CI_LOCAL_EXIT: 1" ] && ok || bad "V2: cl_verify_lines on red printed [$got]"
 grep -q -- '--skip-rules-pack' "$T/v8/ctl/argv" && bad "V2: the fix-round run skipped the rules pack" || ok
-ctl v9 1 0
+ctl v9 1 0; ctlpath "$VW" v9
 got=$(HARNESS="$H" CL_CTL="$T/v9/ctl" bash -c '. "$0"; cl_verify_lines "$1" origin/main "$2"' "$LIB" "$VW" "$T/v9/out")
 [ "$(tail -n 1 <<<"$got")" = "CI_LOCAL_EXIT: 0" ] && ok || bad "V2: cl_verify_lines on clean printed [$got]"
 
@@ -340,10 +353,11 @@ grep -q 'cl_verify_lines "\$wt" "origin/\${mref:-main}"' "$T/br-verify.sh" && gr
 [ "$(grep -c '^\[ -r "\$H/bin/lib/ci-local-verify.sh" \] && \. "\$H/bin/lib/ci-local-verify.sh"$' "$BR")" = 1 ] && ok \
   || bad "R: bin/blocked-resolver.sh does not source bin/lib/ci-local-verify.sh"
 [ -s "$T/br-brief.sh" ] && ok || bad "R: no '# >>> br ci-local brief' block"
-RW="$T/rw"; mkdir -p "$RW/bin"; cp "$T/ci-local.stub" "$RW/bin/ci-local.sh"
+RW="$T/rw"; stubrepo "$RW" || bad "setup: $RW"
 # rver <case> <verify-file> [env...] — prints vrc; fix-verify text in $T/<case>.out
 rver() {
   local c="$1" f="$2"; shift 2
+  ctlpath "$RW" "$c"
   env HARNESS="$H" CL_CTL="$T/$c/ctl" "$@" bash -c '
     . "$0" || exit 9
     say() { printf "%s\n" "$*" >> "$OUTF.say"; }
@@ -364,9 +378,12 @@ ctl r2 1 2; OUTF="$T/r2.out"
 [ "$(rver r2 "$T/br-verify.sh")" = 0 ] && grep -qx 'CI_LOCAL_EXIT: could-not-run' "$T/r2.out" && ok || bad "R2: could-not-run vrc '$(cat "$T/r2.vrc")': $(cat "$T/r2.out")"
 ctl r3 1 0; OUTF="$T/r3.out"
 [ "$(rver r3 "$T/br-verify.sh")" = 0 ] && grep -qx 'CI_LOCAL_EXIT: 0' "$T/r3.out" && ok || bad "R2: clean vrc '$(cat "$T/r3.vrc")'"
-OUTF="$T/r3b.out"; mv "$RW/bin/ci-local.sh" "$RW/bin/ci-local.off"
+RWMAIN=$(git -C "$RW" rev-parse HEAD)
+OUTF="$T/r3b.out"; git -C "$RW" rm -q --cached bin/ci-local.sh; git -C "$RW" -c user.name=t -c user.email=t@example.com commit -qm "no ci-local"
+git -C "$RW" update-ref refs/remotes/origin/main HEAD; mv "$RW/bin/ci-local.sh" "$RW/bin/ci-local.off"
 [ "$(rver r3b "$T/br-verify.sh")" = 0 ] && grep -qx 'CI_LOCAL_EXIT: skipped' "$T/r3b.out" && ok || bad "R2: a repo with no ci-local vrc '$(cat "$T/r3b.vrc")': $(cat "$T/r3b.out")"
 mv "$RW/bin/ci-local.off" "$RW/bin/ci-local.sh"
+git -C "$RW" reset -q --soft "$RWMAIN"; git -C "$RW" add -A; git -C "$RW" update-ref refs/remotes/origin/main "$RWMAIN"
 # R4: the brief, with and without the last round's findings.
 rbrief() { # rbrief <st-dir> — the brief text after the block
   bash -c 'brief="BASE BRIEF"; ST="$1"; p=tproj; ck=TK-1; . "$2"; printf "%s" "$brief"' _ "$1" "$T/br-brief.sh"

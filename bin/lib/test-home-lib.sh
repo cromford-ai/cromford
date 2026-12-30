@@ -102,7 +102,7 @@ th_fragment_rule() { # th_fragment_rule <KEY> <repo-dir> — the shared-list sen
     [ -d "$d" ] || continue
     k=$(_th_key "${1:-}")
     # The schema name allows no dot, so a child key bh-5235.2 is bh-5235-2 there.
-    printf "SHARED LISTS ARE FRAGMENTS: a new table is a new \`worker/<w>/schema.d/<yyyymmddhhmm>-%s-<name>.sql\` (the UTC minute you create it, then this ticket's key; never a picked NNNN number) plus \`bin/schema-build.sh --write\`; a new jobs-worker route family is \`worker/jobs/src/routes/<family>.js\` plus \`worker/jobs/test/route-table.d/%s-<family>.txt\`, never an \`index.js\` edit or a picked number. Never append to a shared list. " "${k//./-}" "$k"
+    printf "SHARED LISTS ARE FRAGMENTS: a new table is a new \`worker/<w>/schema.d/<yyyymmddhhmm>-%s-<name>.sql\` (the UTC minute you create it, then this ticket's key; never a picked NNNN number) plus \`bin/schema-build.sh --write\`; a new jobs-worker route family is \`worker/jobs/src/routes/<family>.js\` plus \`worker/jobs/test/route-table.d/%s-<family>.txt\` (each route line gets its own \`#@ <METHOD> <path> => <callers>\` line there: who may call it, or the build fails), never an \`index.js\` edit or a picked number. Never append to a shared list. " "${k//./-}" "$k"
     return 0
   done
   return 0

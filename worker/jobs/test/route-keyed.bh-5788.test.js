@@ -68,7 +68,10 @@ test('K2 numbered fragments come first, then keyed ones by name; aliases are uni
 function scratchWorker() {
   const root = mkdtempSync(join(tmpdir(), 'bh5788-'));
   const jobs = join(root, 'worker', 'jobs');
-  for (const d of ['src', 'scripts', 'schema.d', 'package.json', join('test', 'lib'), join('test', 'route-table.d')]) {
+  // TEST-CHANGE (BH-11974): the generator and the loader also read
+  // test/route-callers-pending.d, so the scratch tree carries it.
+  for (const d of ['src', 'scripts', 'schema.d', 'package.json', join('test', 'lib'), join('test', 'route-table.d'),
+    join('test', 'route-callers-pending.d')]) {
     cpSync(join(JOBS, d), join(jobs, d), { recursive: true });
   }
   rmSync(join(jobs, 'src', 'routes.gen.js'), { force: true });
@@ -86,6 +89,8 @@ function scratchWorker() {
 
 const PROBE = 'import { json } from "../lib/http.js";\n'
   + 'export const routes = [["GET", "/api/zz-probe", () => json(200, { ok: true })]];\n';
+// TEST-CHANGE (BH-11974): a route says who may call it, or the table does not build.
+const PROBE_FRAGMENT = 'GET /api/zz-probe\n#@ GET /api/zz-probe => hub\n';
 
 test('K3 routes-build.mjs refuses a key-named fragment that names no module', () => {
   const w = scratchWorker();
@@ -104,7 +109,7 @@ test('K4 + K5 a key-named family renders, loads the same under node, and answers
   const w = scratchWorker();
   try {
     writeFileSync(join(w.jobs, 'src', 'routes', 'zz-probe.js'), PROBE);
-    writeFileSync(join(w.jobs, 'test', 'route-table.d', 'bh-5788-zz-probe.txt'), 'GET /api/zz-probe\n');
+    writeFileSync(join(w.jobs, 'test', 'route-table.d', 'bh-5788-zz-probe.txt'), PROBE_FRAGMENT);
 
     const gen = join(w.jobs, 'src', 'routes.gen.js');
     execFileSync(process.execPath, [join(w.jobs, 'scripts', 'routes-build.mjs')]);

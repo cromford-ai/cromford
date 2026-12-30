@@ -117,9 +117,15 @@ push = on.get("push") or {}
 ok() if push.get("branches") == ["main"] else bad(f"S5: push must stay main-only: {push!r}")
 prt = (on.get("pull_request") or {}).get("types")
 ok() if not prt or "labeled" not in prt else bad(f"S5: `labeled` must not trigger a run on a queued PR: {prt!r}")
+# TEST-CHANGE BH-12035: lint needs the soak jobs, which are skipped on some
+# events. With no if: GitHub would skip lint with them. This exact condition
+# runs it on every event unless ci-image failed (a bare needs: did the same).
+LINT_IF = "${{ !cancelled() && needs.ci-image.result == 'success' }}"
 for j, b in jobs.items():
     cond = str((b or {}).get("if", ""))
-    if j in ("lint", "determinism"):
+    if j == "lint":
+        ok() if cond == LINT_IF else bad(f"S5: lint is a fast check and must run on every event, whatever the soak jobs did: {cond!r}")
+    elif j == "determinism":
         ok() if not cond else bad(f"S5: {j} is a fast check and must run on every event: {cond!r}")
     elif j == "ci-image":
         # BH-7255: lint needs it, so it runs on every event like lint does.
@@ -178,7 +184,7 @@ for r in sorted(ALL7):
         bad(f"S6: required check {r!r} is a matrix job ({j}); its runs are named per entry and never match")
     cond = str(b.get("if", "")).strip()
     if r in FAST:
-        ok() if cond in ("", "github.event_name == 'pull_request'") else bad(f"S6: fast check {r!r} ({j}) must run on every PR: if: {cond!r}")
+        ok() if cond in ("", "github.event_name == 'pull_request'") or (j == "lint" and cond == LINT_IF) else bad(f"S6: fast check {r!r} ({j}) must run on every PR: if: {cond!r}")
     else:
         nd = b.get("needs") or []
         nd = nd if isinstance(nd, list) else [nd]

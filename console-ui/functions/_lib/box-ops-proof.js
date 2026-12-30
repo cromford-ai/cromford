@@ -1,8 +1,9 @@
 // The Pages half of the owner proof (BH-9262). Not a route: Pages only treats
 // files that export onRequest* as routes, and this one never does.
 //
-// An owner command or a human-only staff decision (the coord rows flagged
-// `boxOps: true`) is proven to the jobs worker by two headers:
+// Every coord write carries two headers (BH-11974), so the jobs worker knows
+// which person is calling. An owner command or a human-only staff decision (the
+// rows flagged `boxOps: true`) is refused there without them:
 //   x-box-ops-token     this Pages project's BOX_OPS_TOKEN (a secret that only
 //                       the jobs worker also holds, never a box)
 //   x-box-ops-identity  the operator's email, as Cloudflare Access verified it

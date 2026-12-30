@@ -13,15 +13,17 @@
 # #9477 (BH-9411): the pack passed in 82 s but plan-diff-bind reported green in
 # 0 s with an empty log, a skip that judged nothing (issue #10040).
 #
-# THE STEP. frpk_verify_lines runs, from the worktree, CI's own pack call
-# (harness-ci.yml "fast always-lints": --runner local --base origin/<base>
-# --skip determinism) with --tree . and --out <dir>, under its own bound
+# THE STEP. frpk_verify_lines runs CI's own pack call (harness-ci.yml "fast
+# always-lints": --runner local --base origin/<base> --skip determinism) with
+# main's bin/rules-pack.sh, never the PR's copy, as nobody with an emptied
+# environment on a snapshot of the worktree (ptr_judge in
+# bin/lib/pr-tree-run.sh, BH-11949), under its own bound
 # FRPK_BUDGET_S (registry knob, fallback 300 s: the pack took 82 s when it
 # passed on the small box and its own note budget is 60 s, so 300 s leaves
 # room for a loaded 2-CPU box without letting one round hang). The round's
 # ci-local then runs with --skip-rules-pack, so the pack runs once per round.
-# TMPDIR is a fresh per-round directory, emptied before and removed after, so
-# a leftover /tmp/rules-pack.* of a killed run cannot fail the next one.
+# TMPDIR is inside that snapshot's work dir, which goes away with the run, so a
+# leftover /tmp/rules-pack.* of a killed run cannot fail the next one.
 #
 # frpk_verify_lines <wt> <base-ref> <out-dir> [budget-s]
 #   Prints `== rules-pack ==`, then ONE exit line:
@@ -30,7 +32,8 @@
 #     RULES_PACK_EXIT: 0                              clean
 #     RULES_PACK_EXIT: could-not-run (rc <n>, <s>s)   timeout, no runner, or a
 #                                                     rc 1 with no finding
-#     RULES_PACK_EXIT: skipped (<why>)                no bin/rules-pack.sh (every
+#     RULES_PACK_EXIT: skipped (<why>)                main ships no
+#                                                     bin/rules-pack.sh (every
 #                                                     product repo), or FRPK_BUDGET_S=0
 #   and, before it, one `RULES_PACK_NOTE: <line>` per `skip (...)` line the pack
 #   printed (a component that skipped without judging, issue #10040).
@@ -51,7 +54,7 @@
 # frpk_brief <out-dir> — the next round's brief text, or nothing.
 
 frpk_verify_lines() {
-  local wt="${1:-}" base="${2:-origin/main}" od="${3:-}" left="${4:-}" b="${FRPK_BUDGET_S:-300}" rc=0 t0 s tmp   # fallback of the registry knob
+  local wt="${1:-}" base="${2:-origin/main}" od="${3:-}" left="${4:-}" b="${FRPK_BUDGET_S:-300}" rc=0 t0 s   # fallback of the registry knob
   FRPK_RAN=""
   echo "== rules-pack =="
   case "$b" in ''|*[!0-9]*) b=300 ;; esac
@@ -59,21 +62,24 @@ frpk_verify_lines() {
     [ -n "$od" ] && rm -rf -- "${od:?}"   # no stale findings from an older red round in the next brief
     echo "RULES_PACK_EXIT: skipped (FRPK_BUDGET_S=0)"; return 0
   fi
-  if [ -z "$wt" ] || [ ! -x "$wt/bin/rules-pack.sh" ]; then
+  # shellcheck source=bin/lib/pr-tree-run.sh
+  command -v ptr_judge >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/../lib/pr-tree-run.sh" 2>/dev/null \
+    || { echo "RULES_PACK_EXIT: could-not-run (bin/lib/pr-tree-run.sh is not on this box)"; return 0; }
+  ptr_ships "$wt" "$base" bin/rules-pack.sh || rc=$?
+  if [ "$rc" = 1 ]; then
     [ -n "$od" ] && rm -rf -- "${od:?}"
     echo "RULES_PACK_EXIT: skipped (no bin/rules-pack.sh in this repo)"; return 0
   fi
   [ -n "$od" ] || { echo "RULES_PACK_EXIT: could-not-run (no output dir)"; return 0; }
+  [ "$rc" = 0 ] || { rm -rf -- "${od:?}"; echo "RULES_PACK_EXIT: could-not-run (no origin/main and no $base to take the pack from)"; return 0; }
   case "$left" in ''|*[!0-9]*) ;; *) [ "$left" -lt "$b" ] && b="$left" ;; esac
-  rm -rf -- "${od:?}"; mkdir -p "$od/tmp" 2>/dev/null || { echo "RULES_PACK_EXIT: could-not-run (cannot create $od)"; return 0; }
-  tmp="$od/tmp"
+  [ "$b" -ge 1 ] || b=1   # no verify budget left: the bound is still a bound
+  rm -rf -- "${od:?}"; mkdir -p "$od" 2>/dev/null || { echo "RULES_PACK_EXIT: could-not-run (cannot create $od)"; return 0; }
   FRPK_RAN=1
   t0=$(date +%s)
-  ( cd "$wt" && TMPDIR="$tmp" HARNESS_TEST_SANDBOX=1 timeout -k 30 "$b" bin/rules-pack.sh --runner local --tree . \
-      --base "$base" --skip determinism --out "$od/pack" ) > "$od/stdout" 2> "$od/stderr"; rc=$?
+  ptr_judge "$wt" "$base" "$b" "$od/pack" bin/rules-pack.sh -- --runner local --skip determinism || rc=$?
   s=$(( $(date +%s) - t0 ))
-  rm -rf -- "${tmp:?}" 2>/dev/null
-  grep -hE 'skip \(' "$od/stdout" "$od/stderr" 2>/dev/null | head -5 | sed 's/^/RULES_PACK_NOTE: /'
+  grep -hE 'skip \(' "$od/pack/stdout" "$od/pack/stderr" 2>/dev/null | head -5 | sed 's/^/RULES_PACK_NOTE: /'
   if [ "$rc" = 1 ] && [ -s "$od/pack/findings.txt" ]; then
     cp "$od/pack/findings.txt" "$od/findings.txt" 2>/dev/null
     head -40 "$od/findings.txt"
@@ -84,7 +90,7 @@ frpk_verify_lines() {
   fi
   rm -f "$od/findings.txt"
   if [ "$rc" = 0 ]; then echo "RULES_PACK_EXIT: 0"; return 0; fi
-  tail -n 3 "$od/stdout" 2>/dev/null
+  tail -n 3 "$od/pack/stdout" 2>/dev/null
   echo "RULES_PACK_EXIT: could-not-run (rc $rc, ${s}s)"
   declare -F say >/dev/null 2>&1 && say "FIXROUND-PACK-COULD-NOT-RUN wt=${wt##*/} rc=$rc ${s}s bound=${b}s (BH-10018; a refusal when FRFL_REQUIRED names rules-pack, BH-10756)"
   return 0

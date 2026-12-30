@@ -20,6 +20,11 @@
 // --id dedupes that send. When the lane drains before that next tick, the
 // deleted row still resolves, because it reached FIRE_TICKS (BH-6127 refute).
 //
+// THE rc 66 ALERT (BH-12034) rides on the same tick: `input_fail` names the
+// lanes whose last lane_run.input_fail_runs finished runs all ended rc 66
+// (bin/lane-run-worker.sh could not fetch the hub inputs, so the lane never
+// started). It has no latch here: lane-alert.sh's --id dedupes the repeats.
+//
 // Every handler runs inside d1Guarded, so a D1 without lane_runs answers 503
 // "lane_runs schema not applied", never an empty list.
 
@@ -46,6 +51,27 @@ const WAIT_KEY = "lane_run.wait_alert_min";
 const WAIT_DEFAULT_MIN = 10;
 const WAIT_MAX_MIN = 1440;
 const FIRE_TICKS = 2;
+// The rc 66 rule: the settings rows and their documented code fallbacks
+// (schema.d/202612291045-bh-12034-lane-publisher-guard.sql).
+const INPUT_FAIL_RC = 66;
+const INPUT_FAIL_RUNS = { key: "lane_run.input_fail_runs", def: 20, min: 1, max: 200 };
+const INPUT_FAIL_WINDOW = { key: "lane_run.input_fail_window_s", def: 7200, min: 600, max: 86400 };
+// Per lane, its newest ?1 finished runs: how many, how many ended ?2, and the
+// newest one's rc and finish time (SQLite takes the bare columns from the row
+// of the single MAX). `lanes` steps from one lane name to the next, so each
+// lane_runs read is a SEARCH on idx_lane_runs_lane (lane, status), never a scan
+// of the history. ?3 bounds the lanes.
+const INPUT_FAIL_SQL = `WITH RECURSIVE lanes(lane) AS (
+    SELECT MIN(lane) FROM lane_runs
+    UNION ALL
+    SELECT (SELECT MIN(lane) FROM lane_runs WHERE lane > lanes.lane) FROM lanes WHERE lanes.lane IS NOT NULL
+    LIMIT ?3
+  )
+  SELECT lanes.lane AS lane, COUNT(*) AS runs, COALESCE(SUM(r.rc=?2),0) AS failed,
+         MAX(r.id) AS last_id, r.rc AS last_rc, r.finished_at AS last_at
+    FROM lanes JOIN lane_runs r ON r.id IN (
+      SELECT id FROM lane_runs WHERE lane=lanes.lane AND status='done' ORDER BY id DESC LIMIT ?1)
+   GROUP BY lanes.lane`;
 // The cost rows a Fly lane machine writes (BH-6126): box `lane-run-<machine>`,
 // lane_id the lane, or `lane-fleet` for a minute the machine sat idle.
 const COST_BOX_LIKE = "lane-run-%";
@@ -130,6 +156,48 @@ async function thresholdMin(env) {
   const s = r ? String(r.value).trim() : "";
   const n = /^\d+$/.test(s) ? Number(s) : NaN;
   return n >= 1 && n <= WAIT_MAX_MIN ? { min: n, source: "settings" } : { min: WAIT_DEFAULT_MIN, source: "default" };
+}
+
+// inputFailDecision(lanes, n, sinceIso) — the pure half of the rc 66 alert.
+//   lanes: [{lane, runs, failed, last_rc, last_at}], over each lane's newest n
+//          finished (`done`) runs; a died or live run is not counted
+// fire:  n runs, all rc 66, and the newest finished at or after sinceIso
+// clear: the newest finished run is not rc 66, or it finished before sinceIso
+//        (a lane that left Fly has no later run to clear it)
+// Any other lane (fewer than n runs, or an older good run) is in neither list,
+// so it opens no alert and closes none.
+export function inputFailDecision(lanes, n, sinceIso) {
+  const fire = [], clear = [];
+  for (const l of lanes) {
+    if (Number(l.runs) < 1) continue;
+    const bad = l.last_rc !== null && Number(l.last_rc) === INPUT_FAIL_RC;
+    if (!bad || (l.last_at && l.last_at < sinceIso)) clear.push(l.lane);
+    else if (l.last_at && Number(l.runs) >= n && Number(l.failed) === Number(l.runs)) {
+      fire.push({ lane: l.lane, runs: Number(l.runs), last_at: l.last_at });
+    }
+  }
+  return { fire, clear };
+}
+
+// The tick's input_fail answer, or null when a read fails: null fires and
+// clears nothing, and it never takes the queue-wait answer down.
+async function inputFail(env, t) {
+  try {
+    const rows = (await env.DB.prepare("SELECT key, value FROM settings WHERE key IN (?1,?2)")
+      .bind(INPUT_FAIL_RUNS.key, INPUT_FAIL_WINDOW.key).all()).results || [];
+    const knob = (k) => {
+      const s = String(rows.find((r) => r.key === k.key)?.value ?? "").trim();
+      const v = /^\d+$/.test(s) ? Number(s) : NaN;
+      return v >= k.min && v <= k.max ? v : k.def;
+    };
+    const runs = knob(INPUT_FAIL_RUNS);
+    const windowS = knob(INPUT_FAIL_WINDOW);
+    const lanes = (await env.DB.prepare(INPUT_FAIL_SQL).bind(runs, INPUT_FAIL_RC, GROUP_MAX).all()).results || [];
+    return { runs, window_s: windowS, ...inputFailDecision(lanes, runs, isoAt(Date.parse(t) - windowS * 1000)) };
+  } catch (e) {
+    console.error(`lane-runs wait-tick: input_fail read failed: ${String((e && e.message) || e)}`);
+    return null;
+  }
 }
 
 function runOut(r, t) {
@@ -401,20 +469,23 @@ export const routes = [
   [
     "POST", "/api/lane-runs/wait-tick",
     ({ env, t, body }) => d1Guarded("lane_runs", async () => {
-      const wa = await thresholdMin(env);
-      const qrows = (await env.DB.prepare(
-        `SELECT lane, MIN(enqueued_at) AS oldest, COUNT(*) AS n FROM lane_runs
-          WHERE status='queued' GROUP BY lane ORDER BY lane LIMIT ?1`
-      ).bind(GROUP_MAX + 1).all()).results || [];
+      const [wa, qres, sres, inputFailed] = await Promise.all([
+        thresholdMin(env),
+        env.DB.prepare(
+          `SELECT lane, MIN(enqueued_at) AS oldest, COUNT(*) AS n FROM lane_runs
+            WHERE status='queued' GROUP BY lane ORDER BY lane LIMIT ?1`
+        ).bind(GROUP_MAX + 1).all(),
+        env.DB.prepare("SELECT lane, over_ticks, alerted_at FROM lane_run_wait_alerts").all(),
+        inputFail(env, t),
+      ]);
+      const qrows = qres.results || [];
       // Over the group cap the over set is incomplete, so no row is pruned
       // against it this tick (a missing lane is not an under lane).
       const truncated = qrows.length > GROUP_MAX;
       const queued = qrows.slice(0, GROUP_MAX).map((r) => ({
         lane: r.lane, wait_s: secs(r.oldest, t), queued: Number(r.n),
       }));
-      const state = (await env.DB.prepare(
-        "SELECT lane, over_ticks, alerted_at FROM lane_run_wait_alerts"
-      ).all()).results || [];
+      const state = sres.results || [];
       const d = waitDecision(queued, state, wa.min * 60);
       const stmts = d.over.map((q) => env.DB.prepare(
         `INSERT INTO lane_run_wait_alerts (lane, over_ticks, first_over_at, last_wait_s, last_tick_at)
@@ -448,7 +519,7 @@ export const routes = [
       return json(200, {
         threshold_min: wa.min, threshold_source: wa.source,
         over: d.over.map((q) => q.lane), fire, resolve: truncated ? [] : d.resolve,
-        hub_load: loadOk ? "stored" : "skipped", truncated, as_of: t,
+        input_fail: inputFailed, hub_load: loadOk ? "stored" : "skipped", truncated, as_of: t,
       });
     }),
   ],

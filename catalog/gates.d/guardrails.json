@@ -1,0 +1,10 @@
+[
+  {
+    "id": "rls-on-create-table",
+    "source": "guardrails",
+    "class": "security",
+    "mode": "enforce",
+    "good": "guardrails/rls-on-create-table/fixtures/clean.sql",
+    "bad": "guardrails/rls-on-create-table/fixtures/violation.sql"
+  }
+]

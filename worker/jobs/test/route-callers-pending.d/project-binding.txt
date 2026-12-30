@@ -1,0 +1,12 @@
+# Owner: the project-binding slice of BH-11954. It adds the #@ lines of these families, then deletes this file.
+artifacts
+build-stacks
+context-packs
+jobs
+lane-snapshots
+pool-records
+preplans
+product-proposals
+prompt-history
+prompts
+transcripts

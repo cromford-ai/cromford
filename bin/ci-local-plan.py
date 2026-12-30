@@ -20,6 +20,8 @@ evaluate, or a shell other than bash. Everything else is `run`, with every
 head_ref, sha, base_sha, head_sha, pr_body, repository, token, runner_temp.
 `vars.<X>` reads the environment variable X (empty when unset), and
 `steps.<id>.outputs.<k>` is empty: steps never run here before the plan is made.
+`needs.soak-plan.*` and `needs.soak.*` are empty too; every other `needs.` is
+unsupported.
 
 rc 0 plan printed; rc 2 no PyYAML, a workflow that does not parse, or a named
 job that is not in the workflow (a renamed job must not read as clean).
@@ -117,6 +119,11 @@ class Ctx:
         if m:
             return os.environ.get(m.group(1), "")
         if re.match(r"^steps\.[A-Za-z0-9_\-]+\.outputs\.[A-Za-z0-9_\-]+$", path):
+            return ""
+        # BH-12035: no other job ran here, so the soak jobs have no result. The
+        # soak step reads an empty plan result as "run the whole gate". No other
+        # needs.* family: an empty needs.ci-image ref would start npm ci here.
+        if re.match(r"^needs\.soak(-plan)?\.(result|outputs\.[A-Za-z0-9_\-]+)$", path):
             return ""
         raise Unsupported("unknown %s" % path)
 

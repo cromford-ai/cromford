@@ -144,15 +144,15 @@ bpr_adopt_other() {
 # bpr_lint_brief <worktree> <base-ref> <outdir> <last-findings-file> [<conflicts>]
 #   The ci-local paragraph of the round's brief, with its leading blank line,
 #   or nothing. When the merge left no conflicted path and the ci-local seam is
-#   loaded, the worktree's own bin/ci-local.sh runs first (cl_run, into
+#   loaded, main's bin/ci-local.sh judges the worktree first (cl_run_tree, into
 #   <outdir>): red prints its findings, clean prints nothing. Skipped, off,
 #   could-not-run or a conflicted merge print the last round's findings from
 #   <last-findings-file> when it is not empty, as before this file.
 bpr_lint_brief() {
   local wt="$1" base="$2" od="$3" last="$4" conflicts="${5:-}" w=""
-  if [ -z "$conflicts" ] && command -v cl_run >/dev/null 2>&1; then
+  if [ -z "$conflicts" ] && command -v cl_run_tree >/dev/null 2>&1; then
     mkdir -p "$(dirname "$od")" 2>/dev/null
-    w=$(cl_run "$wt/bin/ci-local.sh" "$wt" "$base" "$od")
+    w=$(cl_run_tree "$wt" "$base" "$od")
     case "$w" in
       red)
         printf '\n\n%s\n%s' "THE CI LINT STEPS ARE RED ON THIS BRANCH BEFORE YOUR CHANGE (bin/ci-local.sh, the steps of CI's lint job and the rules pack). The harness re-runs them after you and will not push while they are red, so fix them in this same commit, with the brief above. Reproduce one step with \`bin/ci-local.sh --step '<step>'\`. Fix the code each line names; never edit .github/workflows/harness-ci.yml, bin/ci-local.sh or catalog/ci-local-skip.d/:" \

@@ -1,7 +1,14 @@
 # BH-2654 (BH-2528.1): box console commands, at the END of the table after
 # fix-rounds, where src/index.js puts it. GET /:id first in the family.
 GET re:/^\/api\/box-console-commands\/([^/]+)$/
+#@ GET re:/^\/api\/box-console-commands\/([^/]+)$/ => hub,box:own,console
 POST /api/box-console-commands
+# Unmarked until the hub holds ENVELOPE_HUB_TOKEN (BH-11978 adds the "!"): with
+# no hub token, a marked rule refuses every console command the hub forwards.
+#@ POST /api/box-console-commands => hub
 POST /api/box-console-commands/claim
+#@ POST /api/box-console-commands/claim => box:own,hub
 POST re:/^\/api\/box-console-commands\/([^/]+)\/result$/
+#@ POST re:/^\/api\/box-console-commands\/([^/]+)\/result$/ => box:own,hub
 POST /api/box-console-commands/expire
+#@ POST /api/box-console-commands/expire => hub

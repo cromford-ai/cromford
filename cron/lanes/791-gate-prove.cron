@@ -1,0 +1,9 @@
+# @hub-lanes
+
+# ── GATE PROOF (BH-11938) ────────────────────────────────────────────────────
+# Daily at 04:23Z: runs the bad and the good example of each gate in
+# catalog/gates.d, writes one ledger row per gate (kind gate_proof) and warns,
+# id gate-proof-<id>, when a gate passes its bad example or refuses its good one.
+# It gates no other lane. By hand with no write: bin/gate-prove.sh --dry-run.
+# Kill: flags/lane-off-gate-prove. Log: logs/gate-prove.log.
+23 4 * * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/gate-prove.sh >/dev/null 2>&1

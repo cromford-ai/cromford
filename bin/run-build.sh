@@ -267,11 +267,15 @@ rb_settle
 # review of the head it settled on; the script acts only on a medium risk tier
 # under enforce. Before close-out, so a tier-1 merge sees the verdict. Its own
 # process, fds 6-9 closed, `|| true`: it cannot change a variable, hold a lock or
-# alter the exit path. Up to LEAD_REVIEW_DEADLINE_S + 120 s of wall time.
+# alter the exit path. Up to LEAD_REVIEW_DEADLINE_S + LEAD_REVIEW_REVIEWER_MAX_S
+# + 120 s of wall time: the reviewer has its own time (BH-12040). Fallbacks 3600
+# and 14400: rows lane.lead-review.lead_review_deadline_s and
+# lane.lead-review.lead_review_reviewer_max_s.
 if [ -n "${PR_URL:-}" ] && [ "${VERDICT_WORD:-}" = APPROVE ] && [ -x "$HARNESS/bin/inbuild-lead-review.sh" ] \
    && [[ "$PR_URL" =~ github\.com/([^/]+/[^/]+)/pull/([0-9]+) ]]; then
   _ILR_DL="${LEAD_REVIEW_DEADLINE_S:-3600}"; case "$_ILR_DL" in ''|*[!0-9]*) _ILR_DL=3600 ;; esac
-  KEY="$KEY" HARNESS="$HARNESS" timeout -k 30 "$((_ILR_DL + 120))" "$HARNESS/bin/inbuild-lead-review.sh" "$PROJECT" "${BASH_REMATCH[1]}" \
+  _ILR_RV="${LEAD_REVIEW_REVIEWER_MAX_S:-14400}"; case "$_ILR_RV" in ''|*[!0-9]*) _ILR_RV=14400 ;; esac
+  KEY="$KEY" HARNESS="$HARNESS" timeout -k 30 "$((_ILR_DL + _ILR_RV + 120))" "$HARNESS/bin/inbuild-lead-review.sh" "$PROJECT" "${BASH_REMATCH[1]}" \
     "${BASH_REMATCH[2]}" "$(cat "$BUILD/reviewed-sha" 2>/dev/null || cat "$BUILD/review-head" 2>/dev/null)" "$BUILD" \
     </dev/null >/dev/null 2>&1 6>&- 7>&- 8>&- 9>&- || true
 fi

@@ -2,4 +2,6 @@
 # the relay that forwards a builder's beat to the console. The policy that every
 # hmt1 token passes first is src/lib/machine-token-policy.js.
 GET /api/machine-token/self
+#@ GET /api/machine-token/self => hub
 POST /api/machine-token/console/api/beat
+#@ POST /api/machine-token/console/api/beat => hub

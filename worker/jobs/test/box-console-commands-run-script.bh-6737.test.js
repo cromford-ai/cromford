@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
+import { mintCaller } from '../src/lib/caller.js';
 import { openDb } from './lib/d1-sqlite.bh-1030.js';
 import { jobsSchemaSql } from './lib/jobs-schema.js';
 
@@ -10,6 +11,14 @@ import { jobsSchemaSql } from './lib/jobs-schema.js';
 
 const SECRET = 'test-secret';
 const BASE = '/api/box-console-commands';
+// TEST-CHANGE (BH-11974): the create row names the hub (F2; the old
+// bearer still passes until BH-11978), so the
+// create carries the hub's caller token, as the hub's forward does.
+const SIG = 'sig-key-fixture-6737';
+const NOW = new Date();   // determinism: ok the token is minted and read in this run
+const NOW_S = Math.floor(NOW / 1000);
+const HUB = await mintCaller({ HUMAN_VERDICT_SIG_KEY: SIG }, { k: 'hub', n: 'hub', p: ['*'], iat: NOW_S, exp: NOW_S + 3600 },
+  NOW.toISOString());
 
 async function fixture() {
   const opened = await openDb();
@@ -18,12 +27,12 @@ async function fixture() {
   db.exec(jobsSchemaSql());
   const create = (over = {}) => worker.fetch(new Request(`https://jobs.test${BASE}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
+    headers: { authorization: `Bearer ${HUB}`, 'content-type': 'application/json' },
     body: JSON.stringify({
       command_id: 'rs1', box: 'project-3', type: 'run_script', project: 'project-3',
       payload: '{"script":"healthcheck.sh","args":[]}', ...over,
     }),
-  }), { DB, HARNESS_SECRET: SECRET }).then(async (r) => ({ status: r.status, body: await r.json() }));
+  }), { DB, HARNESS_SECRET: SECRET, HUMAN_VERDICT_SIG_KEY: SIG }).then(async (r) => ({ status: r.status, body: await r.json() }));
   const count = () => db.prepare('SELECT COUNT(*) n FROM box_console_commands').get().n;
   const row = (id) => db.prepare('SELECT * FROM box_console_commands WHERE command_id=?').get(id) ?? null;
   return { create, count, row };

@@ -5,6 +5,7 @@ gate-record
 item
 outcome-cap
 result
+reviewer-time
 rules-pack-inputs
 ticket-thread
 worker

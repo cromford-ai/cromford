@@ -1,7 +1,7 @@
 # fly/lane-run.Dockerfile — the image of the Fly app `lane-run` (BH-6126).
 # Built from the repo root: flyctl deploy . -c fly/lane-run.toml --build-only
 # --push --image-label latest --build-arg HARNESS_COMMIT=$(git rev-parse HEAD)
-# plus the four version build args named below (BH-6260, BH-7594) and
+# plus the five version build args named below (BH-6260, BH-7594, BH-12037) and
 # --build-arg FLYCTL_VERSION=<bake.flyctl.version row> (BH-7516).
 # It bakes bin/, catalog/, fleet.conf, prompts/, rules/ and fly/ (BH-7516:
 # POOL_HARNESS_SRC names that tree for a pool spawn); a machine then pulls main
@@ -25,6 +25,8 @@
 #   --build-arg CODEX_VERSION=<cli.codex.version row>
 #   --build-arg PLAYWRIGHT_VERSION=<bake.playwright.version row> (BH-7594; the
 #     bin/lib/bake-deps.sh `playwright PLAYWRIGHT_VERSION` pin)
+#   --build-arg GH_VERSION=<bake.gh.version row> (BH-12037; the Ubuntu gh
+#     package is 2.45.0 and does not know --allow-escape-sequences)
 # The credentials are Fly secrets (CLAUDE_CODE_OAUTH_TOKEN, CODEX_AUTH_JSON),
 # written to files by fly/lane-run-entrypoint.sh at boot, never baked here.
 # Base pinned by digest (BH-9209); refresh: docs/CI-IMAGES.md "Base image digests".
@@ -32,10 +34,23 @@
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      bash ca-certificates curl git jq python3 util-linux tini gh openssl xz-utils procps \
+      bash ca-certificates curl git jq python3 util-linux tini openssl xz-utils procps \
  && rm -rf /var/lib/apt/lists/*
 # bake-pin.sh: bake_require / bake_sha256 / bake_verify, the pool image's checks.
 COPY fly/bake-pin.sh /opt/fly-boot/bake-pin.sh
+# >>> bake-gh
+ARG GH_VERSION
+RUN set -eux; . /opt/fly-boot/bake-pin.sh; bake_require GH_VERSION "${GH_VERSION:-}"; \
+    curl -fsSL -o /tmp/gh.tar.gz \
+      "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz"; \
+    bake_sha256 /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_checksums.txt" \
+      "gh_${GH_VERSION}_linux_amd64.tar.gz"; \
+    tar -xzf /tmp/gh.tar.gz -C /tmp; \
+    install -m 755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh; \
+    ln -sf /usr/local/bin/gh /usr/bin/gh; \
+    rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VERSION}_linux_amd64"; \
+    bake_verify gh "$GH_VERSION" gh --version
+# <<< bake-gh
 # >>> bake-node
 ARG NODE_VERSION
 RUN set -eux; . /opt/fly-boot/bake-pin.sh; bake_require NODE_VERSION "${NODE_VERSION:-}"; \
@@ -100,7 +115,7 @@ RUN set -eux; . /opt/fly-boot/bake-pin.sh; bake_require FLYCTL_VERSION "${FLYCTL
     A="flyctl_${FLYCTL_VERSION}_Linux_x86_64.tar.gz"; \
     U="https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}"; \
     curl -fsSL -o "/tmp/$A" "$U/$A"; \
-    bake_sha256 "/tmp/$A" "$U/checksums.txt" "$A"; \
+    bake_sha256 "/tmp/$A" "$U/flyctl_${FLYCTL_VERSION}_checksums.txt" "$A"; \
     mkdir -p /root/.fly/bin; tar -xzf "/tmp/$A" -C /root/.fly/bin flyctl; rm -f "/tmp/$A"; \
     ln -sf flyctl /root/.fly/bin/fly; \
     export FLY_NO_UPDATE_CHECK=1; bake_verify flyctl "$FLYCTL_VERSION" /root/.fly/bin/flyctl version

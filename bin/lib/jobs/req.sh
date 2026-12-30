@@ -17,6 +17,10 @@
 # with no subdomain resolvable, UNSET becomes EMPTY, the "no worker" answer.
 # shellcheck source=bin/lib/deployment.sh
 . "${HARNESS_DEPLOYMENT_FILE-${BASH_SOURCE[0]%/*}/../deployment.sh}" 2>/dev/null || :
+# BH-11974: the signed caller token (soft for the same reason: with the file
+# absent, every request sends HARNESS_SECRET).
+# shellcheck source=bin/lib/caller-token.sh
+. "${BASH_SOURCE[0]%/*}/../caller-token.sh" 2>/dev/null || :
 JOBS_URL="${JOBS_URL-${HARNESS_WORKERS_SUBDOMAIN:+https://harness-jobs.$HARNESS_WORKERS_SUBDOMAIN.workers.dev}}"
 # The box column is IDENTITY, not decoration: the worker slugs it into the
 # paused-box-<box> flag, counts scope=box concurrency rules by it, and compares
@@ -173,17 +177,21 @@ _jobs_not_json() {
 # stdin and the caller's own fd 3 do not change. JOBS_AUTH_VIA_FILE (the BH-7188
 # opt-in) is no longer read. There is no argv fallback: if bash cannot build the
 # here-string, curl does not run and the rc is non-zero (a transport failure).
+#
+# WHICH BEARER (BH-11974): _jobs_bearer, a local of _jobs_req / _jobs_req_file,
+# holds the caller token _caller_token_for picked (JOBS_CALLER_PURPOSE names a
+# purpose). Empty or unset means HARNESS_SECRET.
 _jobs_curl() {
   local rc
   if [ -n "$3" ]; then
     curl -sS -m "$JOBS_TIMEOUT" --connect-timeout 3 -w $'\n%{http_code}' \
       -X "$1" -H @/dev/fd/3 \
       -H "content-type: application/json" --data-binary "$4" "$JOBS_URL$2" 2>/dev/null \
-      3<<<"authorization: Bearer $HARNESS_SECRET"
+      3<<<"authorization: Bearer ${_jobs_bearer:-$HARNESS_SECRET}"
   else
     curl -sS -m "$JOBS_TIMEOUT" --connect-timeout 3 -w $'\n%{http_code}' \
       -X "$1" -H @/dev/fd/3 "$JOBS_URL$2" 2>/dev/null \
-      3<<<"authorization: Bearer $HARNESS_SECRET"
+      3<<<"authorization: Bearer ${_jobs_bearer:-$HARNESS_SECRET}"
   fi
   rc=$?
   return "$rc"
@@ -194,7 +202,10 @@ _jobs_req() { # _jobs_req <method> <path> [json-body]
   { [ -z "${JOBS_BODY_FILE:-}" ] || : > "$JOBS_BODY_FILE"; } 2>/dev/null
   [ -n "${HARNESS_SECRET:-}" ] || { { [ -z "${JOBS_STATUS_FILE:-}" ] || echo no-secret > "$JOBS_STATUS_FILE"; } 2>/dev/null; _jobs_log "HARNESS_SECRET unset"; return 1; }
   [ -n "${JOBS_URL:-}" ] || { { [ -z "${JOBS_STATUS_FILE:-}" ] || echo no-url > "$JOBS_STATUS_FILE"; } 2>/dev/null; _jobs_not_configured; return 1; }
-  local attempt=0 ovl=0 bodyf="" bodyarg="$body"
+  local attempt=0 ovl=0 bodyf="" bodyarg="$body" _jobs_bearer="" refused=0
+  if declare -F _caller_token_for >/dev/null 2>&1; then
+    _caller_token_for "$method" "$path" "${JOBS_CALLER_PURPOSE:-}" && _jobs_bearer="$_CALLER_TOKEN"
+  fi
   # BH-6462: one call-trace line per request (retries included), inside a
   # bounded conductor worker only (bin/lib/call-trace.sh). Method and path.
   local ctr=0 ct0=""
@@ -217,6 +228,11 @@ _jobs_req() { # _jobs_req <method> <path> [json-body]
       [ "$rc" -ne 0 ] && [ "$attempt" -lt "${JOBS_RETRIES:-1}" ] || break
       attempt=$((attempt+1)); sleep "${JOBS_RETRY_SLEEP:-1}"
     done
+    # A caller token the worker refuses is dropped and the request sent ONCE
+    # more (BH-11974). A 401 ran no handler, so a write is safe to send again.
+    if [ "$rc" -eq 0 ] && [ -n "$_jobs_bearer" ] && [ "$refused" = 0 ] && [ "${out##*$'\n'}" = 401 ]; then
+      refused=1; _caller_token_refused "${JOBS_CALLER_PURPOSE:-}"; _jobs_bearer="$_CALLER_TOKEN"; continue
+    fi
     # The overload retry: 503 AND "overloaded" in the payload, nothing broader.
     [ "$rc" -eq 0 ] && [ "${out##*$'\n'}" = 503 ] && [ "$ovl" -lt "${JOBS_OVERLOAD_RETRIES:-1}" ] \
       && grep -qi overloaded <<<"${out%$'\n'*}" || break
@@ -261,8 +277,17 @@ _jobs_req_file() {
   [ -s "$file" ] || { _jobs_log "$method $path empty body file"; return 1; }
   # BH-9946: the same transport as _jobs_req, so the bearer rides on curl's
   # fd 3 here too; curl reads the body from the caller's file.
+  local _jobs_bearer=""
+  if declare -F _caller_token_for >/dev/null 2>&1; then
+    _caller_token_for "$method" "$path" "${JOBS_CALLER_PURPOSE:-}" && _jobs_bearer="$_CALLER_TOKEN"
+  fi
   out=$(_jobs_curl "$method" "$path" 1 "@$file")
   rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$_jobs_bearer" ] && [ "${out##*$'\n'}" = 401 ]; then # BH-11974, as in _jobs_req
+    _caller_token_refused "${JOBS_CALLER_PURPOSE:-}"; _jobs_bearer="$_CALLER_TOKEN"
+    out=$(_jobs_curl "$method" "$path" 1 "@$file")
+    rc=$?
+  fi
   if [ "$rc" -ne 0 ]; then _jobs_log "$method $path transport rc=$rc"; return 1; fi
   JOBS_HTTP="${out##*$'\n'}"
   local payload="${out%$'\n'*}"

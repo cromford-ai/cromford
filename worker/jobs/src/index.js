@@ -78,14 +78,21 @@
 // /api/hosted-board/<project>/: its callers are lanes that hold a board token
 // for one project, never HARNESS_SECRET, so each route checks a
 // hosted_board_tokens row itself (health takes none, and the last row 404s any
-// other path under the prefix). A route in ROUTES needs `bearerOk` or, GET-only,
-// the BH-9263 QA read token: a route in the wrong table has the wrong credential.
-import { bearerOk, json, nowIso, readBody } from "./lib/http.js";
+// other path under the prefix). A route in ROUTES needs a caller (callerOf:
+// a caller token or HARNESS_SECRET) or, GET-only, the BH-9263 QA read token: a
+// route in the wrong table has the wrong credential.
+//
+// THEN THE ROUTE'S RULE (BH-11974). CALLERS holds who may call each gated route,
+// from the `#@` lines of the fragments (lib/route-families.js). admit() below
+// applies it. A route with no entry is refused for everyone, the hub included.
+import { json, nowIso, readBody } from "./lib/http.js";
+import { allowCaller, callerOf, legacyCaller } from "./lib/caller.js"; // BH-11974: who is calling
+import { noteLegacy } from "./lib/caller-policy.js";
 import { CREATED_TABLES, MACHINE_STATES, MACHINE_TERMINAL } from "./lib/core.js";
-import { matchRoute } from "./lib/router.js";
+import { matcherSignature, matchRoute } from "./lib/router.js";
 import { qaReadOk, qaReadDispatch } from "./lib/qa-read.js"; // BH-9263: the QA read token
 import { machineTokenDispatch } from "./lib/machine-token-policy.js";
-import { ROUTES } from "#routes";
+import { CALLERS, ROUTES } from "#routes";
 import { withHarnessSentry } from "./lib/sentry.js";
 import { retryingDb, withOverloadAnswer } from "./lib/d1-overload-answer.js"; // BH-9249: D1 give-up -> 503
 import { withStmtStats } from "./lib/stmt-stats.js";
@@ -136,6 +143,25 @@ export const OPEN_ROUTES = [...webhooks, ...ciDurations, ...ciTestTiers, ...suit
 // "#routes" builds the table (see HOW A REQUEST FINDS ITS HANDLER above).
 export { ROUTES };
 
+// The caller the handler runs with, or the 403. `rule: null` is a pending family
+// (test/route-callers-pending.d): it runs as before caller tokens. Where a rule
+// does not name the caller, an enforced (`!`) row refuses everyone, and an
+// unmarked row refuses a scoped caller and still lets the old bearer through,
+// as `legacy`: it gets no right from a proof the rule did not ask for.
+function admit(ctx, caller, entry) {
+  const row = CALLERS[`${entry[0]} ${matcherSignature(entry[1])}`];
+  if (!row) return { res: json(403, { error: "route_not_in_caller_table" }) };
+  if (row.rule === null) {
+    if (caller.old) noteLegacy(ctx, caller, row.family);
+    return { caller };
+  }
+  const res = allowCaller(caller, row.rule);
+  if (!res) return { caller };
+  if (row.rule.enforce || !caller.old) return { res };
+  noteLegacy(ctx, caller, row.family);
+  return { caller: legacyCaller() };
+}
+
 export default withHarnessSentry(withStmtStats({
   CREATED_TABLES,
   MACHINE_STATES,
@@ -159,19 +185,23 @@ export default withHarnessSentry(withStmtStats({
     const open = matchRoute(OPEN_ROUTES, req.method, path);
     if (open) return open.handler({ req, env, url, path, t, m: open.m });
 
-    // BH-11971: a one-project machine token (hmt1). Null = not one: the line
-    // below answers as before.
-    if (!bearerOk(req, env) && !qaReadOk(req, env)) {
-      const mt = await machineTokenDispatch({ req, env, url, path, t }, ROUTES);
-      if (mt) return mt;
-    }
+    // BH-11971: a one-project machine token (hmt1) meets its own policy and
+    // nothing else, so it is asked before callerOf: a participant header beside
+    // it must not change what it may do. Null = not one.
+    const mt = await machineTokenDispatch({ req, env, url, path, t }, ROUTES);
+    if (mt) return mt;
 
-    if (!bearerOk(req, env)) return qaReadOk(req, env) ? qaReadDispatch({ req, env, url, path, t }, ROUTES) : json(401, { error: "unauthorized" });
+    const caller = await callerOf(req, env, t);
+    if (!caller) return qaReadOk(req, env) ? qaReadDispatch({ req, env, url, path, t }, ROUTES) : json(401, { error: "unauthorized" });
 
     const body = await readBody(req);
 
     const hit = matchRoute(ROUTES, req.method, path);
-    if (hit) return hit.handler({ req, env, url, path, t, body, m: hit.m });
+    if (hit) {
+      const ctx = { req, env, url, path, t, body, m: hit.m };
+      const who = admit(ctx, caller, hit.entry);
+      return who.res ?? hit.handler({ ...ctx, caller: who.caller });
+    }
 
     // `worker` is this worker's identity on the one answer a client has to
     // tell apart from somebody else's 404 (BH-1525): bin/lib/verdicts.sh reads

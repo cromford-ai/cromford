@@ -14,6 +14,7 @@ GET /api/flags: the list holds the flags of every scope
 POST /api/lead-reviews: opens a lead review; needs the lead token
 POST /api/lead-reviews/start: takes a review as a trusted box, the first step to a lead verdict
 POST /api/lead-ticket-verdicts: creates a lead verdict
+POST /api/caller/tokens: mints a caller token (hc1), which can do more than this one
 #
 # Writes to config that every project shares.
 PUT /api/settings: shared config write

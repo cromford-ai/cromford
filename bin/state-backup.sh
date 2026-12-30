@@ -9,7 +9,9 @@
 # any upload), state/ (minus state/scratch/, which is operator scratch a restore
 # does not want back, and minus state/bundle-cache/, the hub's plaintext copy of
 # each pool project's env bundle (BH-9889): env content, so it never leaves the
-# box, and the leak check refuses it like a plaintext env/ entry), logs/, flags/, the builds/ summaries, the orchestrator
+# box, and the leak check refuses it like a plaintext env/ entry, and minus
+# state/caller-token*, a live worker credential (BH-11974), refused the same
+# way), logs/, flags/, the builds/ summaries, the orchestrator
 # checkout minus node_modules/.git, meta/. HOW IT FAILS: ONE actionable
 # ALERTS.log line naming the stage and the key NAMES, never a value, then exit
 # 1; state/backup-last.json is written only after head-object confirms the
@@ -291,7 +293,7 @@ bk_manifest() {
     [ -d "$HENV" ] && (cd "$HENV/" && "${LOWPRI[@]}" find . -mindepth 1 $(bk_lines env)) 2>/dev/null
     # shellcheck disable=SC2046
     (cd "$H" 2>/dev/null && "${LOWPRI[@]}" find state logs flags -mindepth 1 \
-      \( -path state/scratch -o -path state/bundle-cache -o -path state/backup-last.json -o -path state/backup-last.json.tmp \
+      \( -path state/scratch -o -path state/bundle-cache -o -path 'state/caller-token*' -o -path state/backup-last.json -o -path state/backup-last.json.tmp \
          -o -path 'state/state-backup-unconfigured-*' -o -path state/lane-gate \
          -o -path state/settings-cache.json -o -path state/flags-cache \
          -o -path logs/state-backup.log \) -prune -o $(bk_lines in)) 2>/dev/null
@@ -407,7 +409,7 @@ fi
 "${LOWPRI[@]}" tar -I "zstd -$ZLVL -T1" --warning=no-file-changed -cf "$STAGE/backup.tar.zst" \
   -C "$STAGE" env.tar.age meta \
   --anchored --exclude=state/scratch --exclude='state/scratch/*' \
-  --exclude=state/bundle-cache --exclude='state/bundle-cache/*' --no-anchored \
+  --exclude=state/bundle-cache --exclude='state/bundle-cache/*' --exclude='state/caller-token*' --no-anchored \
   -C "$H" -T "$STAGE/list" \
   ${ORCH_ARGS[@]+"${ORCH_ARGS[@]}"} 2>"$STAGE/tar.err"
 TRC=$?
@@ -424,7 +426,8 @@ if [ "$LRC" -ne 0 ] || ! grep -qx 'env.tar.age' <<<"$ENTRIES"; then
   exit 1
 fi
 # state/bundle-cache/ is env content in plaintext (BH-9889): the same refusal.
-LEAKED=$(printf '%s\n' "$ENTRIES" | grep -Ec '^(env|state/bundle-cache)(/|$)')
+# So is state/caller-token*, a live credential (BH-11974).
+LEAKED=$(printf '%s\n' "$ENTRIES" | grep -Ec '^((env|state/bundle-cache)(/|$)|state/caller-token)')
 if [ "$LEAKED" -ne 0 ]; then
   alert leak-check "$LEAKED plaintext env entries in the tarball - nothing uploaded"
   exit 1

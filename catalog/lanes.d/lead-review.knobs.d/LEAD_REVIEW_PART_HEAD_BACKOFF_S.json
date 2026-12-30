@@ -1,0 +1,1 @@
+{"env":"LEAD_REVIEW_PART_HEAD_BACKOFF_S","read_in":"bin/lib/lead-part-review.sh","type":"int","default":5,"min":0,"max":60,"unit":"seconds","zero_means":null,"settable":true,"note":"BH-12040: the wait between two of the head reads that LEAD_REVIEW_PART_HEAD_READS counts. 0 = no wait."}

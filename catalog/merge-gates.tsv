@@ -1,0 +1,30 @@
+# catalog/merge-gates.tsv — BH-11926: the gates of the merge record, and the
+# gates that are fail-open today. Reader: bin/lib/merge-record.sh (mr_build).
+#
+# kind `gate`: one gate of the record, in the order of the record.
+#   gate<TAB>id<TAB>who runs it again<TAB>evidence, bound to the head<TAB>what is a pass
+#   A new id needs a reader in _MR_JQ (mr_build) and a case in
+#   tests/merge-record.bh-11926-test.sh. Without a reader the gate is
+#   could-not-run, so the record says no-merge.
+# kind `fail-open`: a gate that lets a change through today when it could not run.
+#   fail-open<TAB>name<TAB>changed|left-alone<TAB>today<TAB>in the record, or why it is left alone
+gate	verdict	lead-review	the standing verdict of the head, and for a lead BLOCK its findings row	MERGE or MERGE-WITH-NOTES, or a lead BLOCK with no proven critical or high finding
+gate	risk	lead gate 60	the risk_tiers row of the head	low, medium or high; the level is recorded and never holds
+gate	ci	CI	the required check runs of the head	every required check is completed with success
+gate	prequeue	the prequeue gate	the prequeue-verdict status of the head	green, no-selection, or red only on quarantined suites
+gate	iron-law	merge conductor	the mc-merge-verdict ledger row that starts with the head	the iron-law scan of the diff is clean
+gate	test-proof	the checks queue	the checks row whose sha is the head, last line MERGE_PROOF	a changed test is red on the merge base and green on the head, or the path rule exempts the change
+gate	weakened-tests	the checks queue	the same checks row, and the TEST-CHANGE: reason	no weakened test, or a TEST-CHANGE: line in the PR body or in a commit
+gate	preview-qa	build stage qa	the merge_gate ledger row <repo>@<head>:preview-qa	QA: PASS, no UI file changed, or a project with no previews
+fail-open	prequeue	changed	bin/lib/mc-prequeue.d/status.sh publishes success for could-not-run and for "no red pre-queue verdict"	the gate reads the text: only a run that finished is a pass, the rest is could-not-run
+fail-open	repro	changed	bin/lib/rb/execute.sh goes on when bin/repro-gate.sh exits 3, crashes or is missing	the merge evidence is test-proof on the head; the repro gate stays as the early signal of the builder
+fail-open	tamper	changed	bin/lib/rb/execute.sh goes on when the tamper scan exits 3, crashes or is missing	the merge evidence is weakened-tests on the head
+fail-open	preview-qa	changed	bin/lib/rb/pr.sh writes "preview unavailable, QA skipped (fail-open)" and goes on	could-not-run when a UI file changed and the project has previews
+fail-open	migration-hold	left-alone	an unreadable hold state does not stop the enqueue	a live wait for an operator; it says nothing about the code of the head
+fail-open	main-red	left-alone	an unreadable main-red flag does not stop the enqueue	a live wait for main; it says nothing about the code of the head
+fail-open	person-hold	left-alone	an unreadable hold label or comment is asked again on the next tick	a live wait for a person; a BLOCK of a person is in the verdict gate
+fail-open	intent	left-alone	the intent check only warns	advice to the reviewer by design; the reviewer decides in the verdict
+fail-open	scope	left-alone	the scope check only warns	advice to the reviewer by design; the reviewer decides in the verdict
+fail-open	size	left-alone	the size check only warns	advice to the reviewer by design; a large change gets the high tier in the risk gate
+fail-open	prequeue-fast-lints	left-alone	a fast lint that could not run does not hold the head	the merge batch runs the same lints before it lands
+fail-open	combined-typecheck	left-alone	a combined type check that could not run does not hold the head	the merge batch runs the same type check before it lands

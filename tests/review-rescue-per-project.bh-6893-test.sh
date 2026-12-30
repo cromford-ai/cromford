@@ -23,7 +23,7 @@
 #   P6  --project zz | '' | ../pa: rc 2, one log line each, no marker
 #   P7  the project lock is held: rc 0, no marker
 #   P7r the runner's lock (PL_LANE, PL_PROJECT, PL_LOCK_FD) is used
-#   P10 the schema fragments seed lane_placement.review-rescue = hub, once
+#   P10 the schema fragments seed lane_placement.review-rescue = hub, never fly
 #   D1  --dispatch under hub placement: the summary line (period 600s), one
 #       `project run <p>` line per project, no [lane-placement] alert
 #   D2  --dispatch under fly placement: no hub run, the enqueues name exactly
@@ -348,8 +348,12 @@ exec 8>&-
 # ============================================================================
 echo "P10: the placement seed"
 ROWS=$(grep -h "'lane_placement.review-rescue'" "$DIR"/worker/jobs/schema.d/*.sql 2>/dev/null)
-[ "$(printf '%s' "$ROWS" | grep -c .)" = 1 ] && ok "P10 one lane_placement.review-rescue row" || bad "P10 rows: $ROWS"
-grep -q "'lane_placement.review-rescue'[[:space:]]*,[[:space:]]*'hub'" <<<"$ROWS" && ok "P10 seeded hub" || bad "P10 value: $ROWS"
+# TEST-CHANGE (BH-12034): a later fragment moves the live fly row back to hub, so
+# the key has more than one row. Each must say hub, and hub_only gives the reason.
+NROW=$(grep -c . <<<"$ROWS"); NHUB=$(grep -c "'lane_placement.review-rescue'[[:space:]]*,[[:space:]]*'hub'" <<<"$ROWS")
+[ "$NHUB" -ge 1 ] && [ "$NHUB" = "$NROW" ] && ok "P10 every lane_placement.review-rescue row ($NROW) is hub" || bad "P10 rows: $ROWS"
+[ "$(cat "$DIR"/worker/jobs/schema.d/*.sql | grep -cE "'lane_placement\.review-rescue\.hub_only'[[:space:]]*,[[:space:]]*'[^']+'")" = 1 ] \
+  && ok "P10 one hub_only row with a reason" || bad "P10 no single hub_only row"
 grep -q "'lane_placement.review-rescue'[[:space:]]*,[[:space:]]*'fly'" <<<"$ROWS" && bad "P10 a fragment sets fly" || ok "P10 no fragment sets fly"
 
 # ============================================================================

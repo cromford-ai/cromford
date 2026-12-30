@@ -21,8 +21,10 @@ writes is the resolved file in the worktree, which the caller then stages.
   untar    <tar> <dest> <declared-path>...
       extract a regenerate's output over <dest>, refusing the WHOLE archive
       (rc 1, nothing extracted) when any member is not a regular file or a
-      directory, is absolute, has a `..` component, or is not under one of the
-      declared paths.
+      directory, is absolute, has a `..` or `.git` (any case) component, is not
+      under one of the declared paths, or would pass through or replace a
+      symlink in <dest>, one that points inside <dest> included. Files are
+      written under temp names and renamed after the last one is complete.
 
 THE RULE (resolve). The three stages go through `git merge-file --diff3`, and
 each conflict hunk is base B, ours O (the PR branch) and theirs T
@@ -48,7 +50,9 @@ import itertools
 import json
 import os
 import re
+import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -469,6 +473,56 @@ def under(name, declared):
     return False
 
 
+def open_parent(root, parts, create=False):
+    """An fd of the directory <root>/<parts>, one component at a time and never
+    through a symlink. The caller closes it."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for p in parts:
+            if create:
+                try:
+                    os.mkdir(p, 0o755, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            nxt = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def untar_refusal(root, m, parts, declared, files):
+    """Why member <m> (path components <parts>) must not be written, or None."""
+    if not (m.isreg() or m.isdir()):
+        return "%s is not a regular file or a directory" % m.name
+    if m.name.startswith("/") or ".." in parts:
+        return "%s escapes the tree" % m.name
+    if any(p.lower() == ".git" for p in parts):
+        return "%s is at or under .git" % m.name
+    if not under("/".join(parts), declared):
+        return "%s is not under a declared path" % m.name
+    real = os.path.realpath(os.path.join(root, *parts))
+    if real != root and not real.startswith(root + os.sep):
+        return "%s resolves outside the tree (a symlink on the way)" % m.name
+    # A symlink INSIDE the tree is refused too: docs/gen -> ../.git is one.
+    for i in range(1, len(parts) + 1):
+        last = i == len(parts)
+        rel = "/".join(parts[:i])
+        if rel in files and not last:
+            return "%s is under %s, which the archive holds as a file" % (m.name, rel)
+        try:
+            st = os.lstat(os.path.join(root, rel))
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            return "%s would be written through the symlink %s" % (m.name, rel)
+        if stat.S_ISDIR(st.st_mode) != (m.isdir() or not last):
+            return "%s: %s is %s in the tree" % (m.name, rel, "a directory" if stat.S_ISDIR(st.st_mode) else "not a directory")
+    return None
+
+
 def cmd_untar(tar, dest, declared):
     try:
         tf = tarfile.open(tar)
@@ -476,32 +530,54 @@ def cmd_untar(tar, dest, declared):
         print("refused: the archive will not open: %s" % e, file=sys.stderr)
         return 2
     root = os.path.realpath(dest)
+    staged = []  # (parent parts, temp name, final name), renamed only at the end
     with tf:
-        members = tf.getmembers()
-        for m in members:
-            name = m.name[2:] if m.name.startswith("./") else m.name
-            parts = name.split("/")
-            if not (m.isreg() or m.isdir()):
-                print("refused: %s is not a regular file or a directory" % m.name, file=sys.stderr)
-                return 1
-            if name.startswith("/") or ".." in parts:
-                print("refused: %s escapes the tree" % m.name, file=sys.stderr)
-                return 1
-            if not under(name.rstrip("/"), declared):
-                print("refused: %s is not under a declared path" % m.name, file=sys.stderr)
-                return 1
-            real = os.path.realpath(os.path.join(root, name))
-            if real != root and not real.startswith(root + os.sep):
-                print("refused: %s resolves outside the tree (a symlink on the way)" % m.name, file=sys.stderr)
-                return 1
-        for m in members:
-            m.mode = (m.mode & 0o755) | (0o700 if m.isdir() else 0o600)
-            m.uid = m.gid = 0
-            m.uname = m.gname = ""
-        if hasattr(tarfile, "data_filter"):
-            tf.extractall(dest, members=members, filter="data")
-        else:
-            tf.extractall(dest, members=members)
+        try:
+            members = [(m, [p for p in m.name.split("/") if p not in ("", ".")]) for m in tf.getmembers()]
+            files = {"/".join(parts) for m, parts in members if m.isreg()}
+            for m, parts in members:
+                why = untar_refusal(root, m, parts, declared, files)
+                if why:
+                    print("refused: " + why, file=sys.stderr)
+                    return 1
+            for n, (m, parts) in enumerate(members):
+                if m.isdir():
+                    os.close(open_parent(root, parts, create=True))
+                    continue
+                tmp = ".afm-untar-%d-%d.tmp" % (os.getpid(), n)
+                pfd = open_parent(root, parts[:-1], create=True)
+                try:
+                    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=pfd)
+                finally:
+                    os.close(pfd)
+                staged.append((parts[:-1], tmp, parts[-1]))
+                with os.fdopen(fd, "wb") as out:
+                    src = tf.extractfile(m)
+                    shutil.copyfileobj(src, out)
+                    if out.tell() != m.size:
+                        raise tarfile.ReadError("%s is cut short" % m.name)
+                    os.fchmod(out.fileno(), (m.mode & 0o755) | 0o600)
+            while staged:
+                pparts, tmp, final = staged[0]
+                pfd = open_parent(root, pparts)
+                try:
+                    os.rename(tmp, final, src_dir_fd=pfd, dst_dir_fd=pfd)
+                finally:
+                    os.close(pfd)
+                staged.pop(0)
+        except (OSError, EOFError, tarfile.TarError) as e:
+            print("refused: the archive could not be written: %s" % e, file=sys.stderr)
+            return 2
+        finally:
+            for pparts, tmp, _ in staged:
+                try:
+                    pfd = open_parent(root, pparts)
+                    try:
+                        os.unlink(tmp, dir_fd=pfd)
+                    finally:
+                        os.close(pfd)
+                except OSError:
+                    pass
     return 0
 
 

@@ -15,16 +15,19 @@
 #                                scope), then the env, then this lib's registry
 #                                fragment default; anything not 0/1 is the
 #                                fragment default. No literal here.
-#   frcl_scan <wt> <base> <out>  Runs `bin/rules-pack.sh --only scratch-closure`
-#                                from <wt> against <base>. Writes
+#   frcl_scan <wt> <base> <out>  Runs main's `bin/rules-pack.sh --only
+#                                scratch-closure`, never the PR's copy, as nobody
+#                                with an emptied environment on a snapshot of
+#                                <wt> (ptr_judge in bin/lib/pr-tree-run.sh,
+#                                BH-11949). Writes
 #                                <out>/closure-lint.findings (the pack's stdout),
 #                                <out>/closure-lint.err and <out>/closure-lint.rp/
-#                                (the pack's --out, cleared first). Prints one word:
+#                                (what it wrote, cleared first). Prints one word:
 #                                  clean          rc 0  pack rc 0
 #                                  red            rc 1  pack rc 1 with a finding
 #                                  could-not-run  rc 2  any other pack rc, or rc 1
 #                                                       with no finding line
-#                                  skipped        rc 3  <wt> has no executable
+#                                  skipped        rc 3  main ships no executable
 #                                                       bin/rules-pack.sh, or its
 #                                                       catalog has no row for it
 #                                  off            rc 4  frcl_on says 0
@@ -75,18 +78,21 @@ _frcl_budget() {
 }
 
 frcl_scan() {
-  local wt="${1:-}" base="${2:-}" out="${3:-}" rpo prc budget
+  local wt="${1:-}" base="${2:-}" out="${3:-}" rpo prc=0 budget
   if ! frcl_on; then echo off; return 4; fi
-  if [ ! -x "$wt/bin/rules-pack.sh" ] \
-     || ! cut -f1 "$wt/catalog/rules-pack.tsv" 2>/dev/null | grep -qx "$FRCL_COMPONENT"; then
+  # shellcheck source=bin/lib/pr-tree-run.sh
+  command -v ptr_judge >/dev/null 2>&1 || . "$_FRCL_LIB/pr-tree-run.sh" 2>/dev/null || { echo could-not-run; return 2; }
+  ptr_ships "$wt" "$base" bin/rules-pack.sh || prc=$?
+  if [ "$prc" = 1 ] || { [ "$prc" = 0 ] && ! grep -q "^$FRCL_COMPONENT"$'\t' \
+       <<<"$(git -C "$wt" show "$(ptr_trusted_ref "$wt" "$base"):catalog/rules-pack.tsv" 2>/dev/null)"; }; then
     echo skipped; return 3
   fi
-  mkdir -p "$out" 2>/dev/null || { echo could-not-run; return 2; }
+  [ "$prc" = 0 ] && mkdir -p "$out" 2>/dev/null || { echo could-not-run; return 2; }
   rpo="$(cd "$out" && pwd)/closure-lint.rp"
   rm -rf -- "${rpo:?}"
   budget=$(_frcl_budget)
-  ( cd "$wt" && timeout $((3 * budget)) bin/rules-pack.sh --tree . --base "$base" \
-      --only "$FRCL_COMPONENT" --out "$rpo" ) > "$out/closure-lint.findings" 2> "$out/closure-lint.err"; prc=$?
+  ptr_judge "$wt" "$base" $((3 * budget)) "$rpo" bin/rules-pack.sh -- --only "$FRCL_COMPONENT" || prc=$?
+  mv -f "$rpo/stdout" "$out/closure-lint.findings" 2>/dev/null; mv -f "$rpo/stderr" "$out/closure-lint.err" 2>/dev/null
   if [ "$prc" = 0 ]; then echo clean; return 0; fi
   if [ "$prc" = 1 ] && grep -q "^$FRCL_COMPONENT: " "$out/closure-lint.findings"; then echo red; return 1; fi
   echo could-not-run; return 2

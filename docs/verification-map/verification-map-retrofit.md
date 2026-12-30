@@ -23,6 +23,14 @@ into `docs/verification-map/entries/<TICKET>.md`, take main's README, rebuild it
 from its sources, assert `--check-committed`. Anything that is not a pure row
 append is refused and left to the fix round.
 
+**The PR's tree is data (BH-11949).** Every lane below runs as root beside the
+fleet's secrets, so the build script is always the harness's own copy, the
+`verification-map-build.sh` beside `bin/verification-map-retrofit.sh`, with
+`--repo` on the PR's tree. The tree's copy only says "this repo has the generated
+layout"; it never runs. A symlink at the README, `index/`, its `head.md` or
+`tail.md`, `entries/` or `entries/<KEY>.md` is a refusal (rc 3). The operator CLI
+runs its git commands with the repo's hooks off.
+
 **How an operator reaches it:**
 
 | lane | where it lives | when it acts |
@@ -61,9 +69,9 @@ A failed push produces no comment.
 | rc | meaning |
 |---|---|
 | 0 | retrofitted — the branch was pushed |
-| 1 | not this script's business (no `bin/verification-map-build.sh`, or main has no generated layout) |
+| 1 | not this script's business (no `bin/verification-map-build.sh`, or main has no generated layout), or this box has no build script of its own |
 | 2 | a conflicted path outside the README — out of scope, the fix round owns it, and the script never touches those files |
-| 3 | refused: the README change is not a pure row append, or the branch has no ticket key |
+| 3 | refused: the README change is not a pure row append, the branch has no ticket key, or a map path is a symlink |
 | 4 | the PR head moved between the read and the push — nothing spent |
 | 5 | NOTHING to retrofit: the PR appended no row and its merged README already rebuilds to itself |
 
@@ -80,7 +88,7 @@ sweep touches. That is the trade the ticket makes: one review instead of one fix
 round. It is also why `NOTHING` matters — a sweep that "retrofitted" 90 PRs would
 buy 90 reviews.
 
-**What it refuses** (all rc 3, no entry file, no push): an edited existing row, a
+**What it refuses** (all rc 3, no entry file, no push): a symlink at a map path, an edited existing row, a
 removed row, an added header or `|---|` separator, a line of prose, a row whose
 `[x.md](x.md)` target main's table already carries, and an `entries/<KEY>.md`
 already on the head with different rows. An added blank line is tolerated and
@@ -108,6 +116,7 @@ another ticket's row into an unrelated PR.
 |---|---|
 | the row classifier and every refusal, the resolve inside a real conflicted merge, the CLI against a real bare remote and a stubbed `gh`, `--all-open`, and the REAL `mc_resolve_conflicts` on a README-only conflict | `HARNESS_TEST_SANDBOX=1 bash tests/verification-map-retrofit-test.sh` |
 | the CLEAN union merge (a fixture whose commits carry `.gitattributes`), the `NOTHING` answer, the decline that restores the tree, and `mc_resolve_vmap_clean_merge` | same suite, cases 13-20 |
+| a PR's build script and hooks that never run, and the symlink refusals (BH-11949) | `HARNESS_TEST_SANDBOX=1 bash tests/verification-map-retrofit-pr-tree.bh-11949-test.sh` |
 | the union fall-through for repos with no build script (unchanged behaviour) | same suite, last section |
 | the generated-path rung it sits beside | `HARNESS_TEST_SANDBOX=1 bash tests/generated-path-conflicts-test.sh` |
 | the README generator itself | `bash tests/verification-map-build-test.sh` |

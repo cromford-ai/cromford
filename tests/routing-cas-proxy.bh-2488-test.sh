@@ -61,9 +61,11 @@ cp "$DIR/worker/jobs/test/lib/jobs-schema.js" "$DIR/worker/jobs/test/lib/schema-
   || bad "cannot copy the Node schema composer (BH-4987)"
 # TEST-CHANGE (BH-4607): index.js imports ROUTES from `#routes`, which under
 # Node is test/lib/routes.node.js reading test/route-table.d/, so the scratch
-# tree carries both.
+# tree carries both. TEST-CHANGE (BH-11974): and test/route-callers-pending.d,
+# which the loader reads too.
 cp "$DIR/worker/jobs/test/lib/routes.node.js" "$W/worker/jobs/test/lib/" \
   && cp -R "$DIR/worker/jobs/test/route-table.d" "$W/worker/jobs/test/route-table.d" \
+  && cp -R "$DIR/worker/jobs/test/route-callers-pending.d" "$W/worker/jobs/test/route-callers-pending.d" \
   || bad "cannot copy the Node route loader and test/route-table.d (BH-4607)"
 # The staff routes import agent-core/ by a relative path (BH-5559), so the
 # scratch tree carries it beside worker/, as the deployed bundle does.

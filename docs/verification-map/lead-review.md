@@ -171,7 +171,10 @@ lead.review`), a clone of the repo under `/root/repos/<project>`, and the box
 not being the hub (the hub logs `hub runs no agent work` and stops).
 
 **Knobs** (`catalog/lanes.d/lead-review.json`): `LEAD_REVIEW_MAX_PER_PR_DAY` (4),
-`LEAD_REVIEW_DEADLINE_S` (3600, closes starts only), `LEAD_REVIEW_DIFF_MAX_BYTES` (400000),
+`LEAD_REVIEW_DEADLINE_S` (3600, closes starts and bounds the rules pack and the
+host suite), `LEAD_REVIEW_REVIEWER_MAX_S` (14400, one reviewer call from its own
+start, BH-12040), `LEAD_REVIEW_PART_HEAD_READS` (3) and
+`LEAD_REVIEW_PART_HEAD_BACKOFF_S` (5, the head reads after the last part), `LEAD_REVIEW_DIFF_MAX_BYTES` (400000),
 `LEAD_REVIEW_MAX_PAGES` (20), `LEAD_REVIEW_HOST_SUITE` (`skip-if-ci-green`;
 `always` | `off`), `LEAD_REVIEW_RERUN_MAX` (3, the owed-rerun depth; 0 =
 off). Settings rows: `lead_review.concurrency`, `lead_review.daily_spend_usd`

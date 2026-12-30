@@ -24,10 +24,16 @@
 //            handed back once. A claim older than 2×ttl_s is LISTED in
 //            stale_claimed and left claimed: a command runs at most once.
 //
+// WHO (BH-11974). Create is the hub's, enforced by the route's rule in the
+// fragment. A box token claims, answers and reads its own box's rows only: the
+// box comes from the token. The hub names any box, and so does the old bearer
+// until BH-11978.
+//
 // GET /api/box-console-commands/claim is the row route (a command may be
 // named "claim"); the POST literals are method-distinct.
 import { d1Guarded, json } from "../lib/http.js";
 import { isoPlusSeconds, laneName } from "../lib/core.js";
+import { ownBox } from "../lib/caller.js";
 
 // Wire-safety bounds, not business parameters: the TTL and the per-cycle claim
 // limit are settings rows the callers read and pass as ttl_s / limit.
@@ -58,6 +64,16 @@ function pathId(m) {
   return ID_RE.test(id) ? id : undefined;
 }
 
+// The box a claim or a result acts for: {box}, or {res} to answer. A name that
+// is sent and malformed is a 400, never read as "not sent".
+function boxOf(caller, raw) {
+  const named = laneName(raw);
+  if (!named && raw !== undefined && raw !== null && raw !== "") return { res: json(400, { error: BOX_ERR }) };
+  const box = ownBox(caller, named);
+  if (box instanceof Response) return { res: box };
+  return box ? { box } : { res: json(400, { error: BOX_ERR }) };
+}
+
 // null/absent → null; a string within `max` → itself; a non-string → 400;
 // over the cap → 413.
 function text(v, name, max) {
@@ -76,11 +92,16 @@ export const routes = [
   // One command. First in the family, so no later list route can shadow it.
   [
     "GET", /^\/api\/box-console-commands\/([^/]+)$/,
-    ({ env, t, m }) => d1Guarded("box_console_commands", async () => {
+    ({ env, t, m, caller }) => d1Guarded("box_console_commands", async () => {
       const id = pathId(m);
       if (id === undefined) return json(400, { error: "command_id is malformed" });
       const row = await readRow(env, id);
       if (!row) return json(404, { error: "no such console command", command_id: id });
+      // A QA read has no caller (lib/qa-read.js projects its answer).
+      if (caller?.kind === "box") {
+        const own = ownBox(caller, row.box);
+        if (own instanceof Response) return own;
+      }
       return json(200, { command: row, as_of: t });
     }),
   ],
@@ -130,10 +151,10 @@ export const routes = [
   // the outer `status='queued'` makes a concurrent claimer's row a no-op.
   [
     "POST", "/api/box-console-commands/claim",
-    ({ env, t, body }) => d1Guarded("box_console_commands", async () => {
+    ({ env, t, body, caller }) => d1Guarded("box_console_commands", async () => {
       const b = obj(body);
-      const box = laneName(b.box);
-      if (!box) return json(400, { error: BOX_ERR });
+      const { box, res } = boxOf(caller, b.box);
+      if (res) return res;
       if (!Number.isInteger(b.limit) || b.limit < 1 || b.limit > CLAIM_MAX) {
         return json(400, { error: `limit must be an integer from 1 to ${CLAIM_MAX}` });
       }
@@ -154,12 +175,12 @@ export const routes = [
   // terminal answer posted again is 200 unchanged; anything else is 409.
   [
     "POST", /^\/api\/box-console-commands\/([^/]+)\/result$/,
-    ({ env, t, body, m }) => d1Guarded("box_console_commands", async () => {
+    ({ env, t, body, m, caller }) => d1Guarded("box_console_commands", async () => {
       const id = pathId(m);
       if (id === undefined) return json(400, { error: "command_id is malformed" });
       const b = obj(body);
-      const box = laneName(b.box);
-      if (!box) return json(400, { error: BOX_ERR });
+      const { box, res } = boxOf(caller, b.box);
+      if (res) return res;
       let ok;
       if (b.ok === 1 || b.ok === true) ok = 1;
       else if (b.ok === 0 || b.ok === false) ok = 0;
@@ -180,6 +201,8 @@ export const routes = [
           && row.ok === ok && row.result === result.value && row.body === out.value) {
         return json(200, { command: row, unchanged: true, as_of: t });
       }
+      // Another box's row is refused without showing it (F57).
+      if (caller?.kind === "box" && row.box !== box) return json(409, { error: "result refused: not your row", refused: true });
       return json(409, { error: `result refused: row is ${row.status} on ${row.box}`, refused: true, command: row });
     }),
   ],

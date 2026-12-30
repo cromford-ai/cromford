@@ -15,6 +15,11 @@
 #      the same --id dedupes that send.
 #   3. Per `resolve` lane (every fired lane whose wait drained, acked or not):
 #      bin/lane-alert.sh --resolve --id lane-run-wait:<lane>.
+#   4. The answer's `input_fail` (BH-12034): per `fire` lane, whose last
+#      lane_run.input_fail_runs (20) finished runs all ended rc 66,
+#      bin/lane-alert.sh --id lane-input-fail-<lane> --severity warn; per
+#      `clear` lane with that alert open, the resolve. An answer with no
+#      input_fail (an older worker) or a null one (its read failed) does neither.
 #   A lane name that is not ^[A-Za-z0-9._-]{1,64}$ is logged and skipped.
 #
 # Exit 0 on every path:
@@ -24,7 +29,8 @@
 #   a good answer resolves that id.
 #
 # Summary line (logs/lane-run-wait-alert.log):
-#   <ts> over=<n> fired=<n> acked=<n> resolved=<n> load1=<x|null>
+#   <ts> over=<n> fired=<n> acked=<n> resolved=<n> inputfail=<n|unknown> load1=<x|null>
+#     (inputfail: the lanes the worker says fail now; unknown = no answer)
 #   | <ts> not-configured (<no-url|no-secret>)
 #   | <ts> worker-failed (<http=<c>|curl_rc=<n>>)
 #
@@ -59,6 +65,10 @@ alert() { "$SELF/lane-alert.sh" "$@" >/dev/null 2>&1 || true; }
 
 # shellcheck source=bin/jobs-client.sh
 . "$SELF/jobs-client.sh" || { summary "worker-failed (jobs-client did not load)"; exit 0; }
+
+# lp_alert_open. Without it an open rc 66 alert stays open; the log line says so.
+# shellcheck source=bin/lib/lane-placement.sh
+. "$SELF/lib/lane-placement.sh" 2>/dev/null || summary "lane-placement lib did not load: no lane-input-fail alert is resolved"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/lrwa.XXXXXX") || { summary "worker-failed (mktemp)"; exit 0; }
 trap 'rm -rf "$TMP"' EXIT
@@ -105,5 +115,27 @@ while read -r lane; do
   alert --resolve --id "lane-run-wait:$lane" lane-run-wait-alert "Lane $lane: the queue wait is under $N min again."
   RESOLVED=$((RESOLVED + 1))
 done < <(jq -r '.resolve[]' "$TMP/tick.json")
-summary "over=$OVER fired=$FIRED acked=$ACKED resolved=$RESOLVED load1=$LOAD1"
+
+# input_fail_apply — step 4 of the header, over $TMP/tick.json. Sets INPUTFAIL.
+input_fail_apply() {
+  local lane runs last
+  INPUTFAIL=unknown
+  jq -e '(.input_fail.fire|type) == "array" and (.input_fail.clear|type) == "array"' "$TMP/tick.json" >/dev/null 2>&1 || return 0
+  INPUTFAIL=$(jq -r '.input_fail.fire | length' "$TMP/tick.json")
+  while IFS=$'\t' read -r lane runs last; do
+    [ -n "$lane" ] || continue
+    if ! [[ "$lane" =~ $LANE_RE ]]; then summary "skipped unsafe lane name in input_fail"; continue; fi
+    alert --id "lane-input-fail-$lane" --severity warn lane-run-wait-alert \
+      "Lane $lane: the last $runs finished Fly runs all ended rc 66, the newest at $last. rc 66 means that the machine did not get the hub input snapshot, so the lane did not start. Check its line in cron/lanes/579-lane-snapshot-publish.cron and logs/lane-snapshot-publish.log, or set lane_placement.$lane to hub."
+  done < <(jq -r '.input_fail.fire[] | [.lane, (.runs|tostring), .last_at] | @tsv' "$TMP/tick.json")
+  while IFS= read -r lane; do
+    [ -n "$lane" ] || continue
+    if ! [[ "$lane" =~ $LANE_RE ]]; then summary "skipped unsafe lane name in input_fail"; continue; fi
+    command -v lp_alert_open >/dev/null 2>&1 && lp_alert_open "lane-input-fail-$lane" || continue
+    alert --resolve --id "lane-input-fail-$lane" lane-run-wait-alert \
+      "Lane $lane: its newest finished Fly run did not end rc 66, or no Fly run finished in the window."
+  done < <(jq -r '.input_fail.clear[]' "$TMP/tick.json")
+}
+input_fail_apply
+summary "over=$OVER fired=$FIRED acked=$ACKED resolved=$RESOLVED inputfail=$INPUTFAIL load1=$LOAD1"
 exit 0

@@ -115,7 +115,9 @@ if grep -q 'prisma generate' "$REGEN"; then
   for spec in T1:folder:yes T2:file:yes T3:none:no; do
     c=${spec%%:*}; rest=${spec#*:}; layout=${rest%%:*}; want=${rest#*:}
     cwd="$T/train-$c"; fixture "$cwd" "$layout"; : > "$T/$c.calls"
-    ( cd "$cwd" && NPX_CALLS="$T/$c.calls" bash "$REGEN" ) >/dev/null 2>&1
+    # The line runs its command through ptr_run (BH-11949), whose own suite is
+    # tests/pr-tree-run.bh-11949-test.sh: here it only runs what it is given.
+    ( cd "$cwd" && NPX_CALLS="$T/$c.calls" bash -c 'ptr_run() { while [ "$1" != -- ]; do shift; done; shift; "$@"; }; . "$1"' _ "$REGEN" ) >/dev/null 2>&1
     if [ "$want" = yes ]; then
       grep -qx 'prisma generate' "$T/$c.calls" \
         && ok || bad "$c: $layout layout must regenerate before the train's tsc. npx calls: $(cat "$T/$c.calls")"

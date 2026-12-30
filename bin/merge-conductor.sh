@@ -2565,6 +2565,7 @@ pr_worker() {
           if [ "$PROVIDER" = mergify ] && mc_labels_csv_has "${RAWLBL:-}" "$MC_MERGIFY_LABEL"; then
             mc_cr_dequeue "$SLUG" "$KEY" "$URL" "$HEAD" "$MERGES" "$BGOUT" || true
           fi
+          command -v mc_mrec_gate >/dev/null 2>&1 && mc_mrec_gate hold   # BH-11926: recorded, never decides here
           command -v mc_rbp_gate_park >/dev/null 2>&1 && mc_rbp_gate_park "$BCI_RC" && return 0
           mc_ready_why "$KEY" "$HEAD" block-gate "MERGE_REFUSED block-gate: $(bg_why "$BGOUT" "$HEAD") — nothing merges until a newer commit lands or that author clears it" logged
           return 0
@@ -2590,6 +2591,7 @@ pr_worker() {
       # the lead verdict again right before the label. mc_lead_enqueue_step runs it; the
       # note comes first, because the tool's gate 3 reads it. Not queued: the lead's next
       # step (BH-11815) is said once per (PR, head), and the next tick tries again.
+      if command -v mc_mrec_gate >/dev/null 2>&1; then mc_mrec_gate merge || return 0; fi   # BH-11926: rc 1 only in enforce; no budget is taken yet
       if [ "${MC_LEAD_CLEARED:-0}" = 1 ] && [ "$PROVIDER" = mergify ]; then
         LE_HINT=""; command -v mc_lead_enqueue_hint >/dev/null 2>&1 && LE_HINT=$(mc_lead_enqueue_hint "$KEY" "$HEAD")
         LE_WHY="lead PR cleared on ${HEAD:0:12} but NOT enqueued: a Mergify label cannot be pinned to that head — left for the lead${LE_HINT:+; $LE_HINT}"
@@ -3537,6 +3539,8 @@ tick_project() {
   command -v mc_pq_group_tick_end >/dev/null 2>&1 && mc_pq_group_tick_end "$SLUG"
   # THE COMBINED TYPE CHECK (BH-10235): one detached run per new candidate set.
   command -v mc_cct_tick_end >/dev/null 2>&1 && mc_cct_tick_end "$SLUG"
+  # merge record, BH-11926: the pending records of this repo.
+  command -v mc_mrec_settle >/dev/null 2>&1 && mc_mrec_settle "$SLUG"
   if [ "$_fly" = 1 ] && [ -n "$MC_FLY_COUNT_FILE" ]; then
     MC_FLY_N_ENQ=$(grep -cx enq "$MC_FLY_COUNT_FILE" 2>/dev/null); MC_FLY_N_SKIP=$(grep -cx skip "$MC_FLY_COUNT_FILE" 2>/dev/null)
     MC_FLY_N_FB=$(grep -cx fb "$MC_FLY_COUNT_FILE" 2>/dev/null); rm -f "$MC_FLY_COUNT_FILE"

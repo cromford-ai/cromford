@@ -1,0 +1,47 @@
+{
+  "libs": [
+    {
+      "id": "pr-tree-run",
+      "file": "bin/lib/pr-tree-run.sh",
+      "note": "BH-11949. The one runner for code from a PR's tree: nobody, env -i, a snapshot, a checked copy-back. ptr_open resolves these once per snapshot (lib_env_apply pr-tree-run when the lane has it, else the env, else the fallback in the file). There is no off switch on purpose. PTR_RUN_AS is a test seam that root ignores, so it is not a knob. tests/pr-tree-run.bh-11949-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "PTR_GEN_TIMEOUT_S",
+          "type": "int",
+          "default": 600,
+          "min": 30,
+          "max": 7200,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "note": "The bound on one generator command run from a PR's tree. The renders take seconds; this is a backstop on untrusted code. Over it the command is killed and nothing is copied back.",
+          "read_in": "bin/lib/pr-tree-run.sh"
+        },
+        {
+          "env": "PTR_GATE_TIMEOUT_S",
+          "type": "int",
+          "default": 3600,
+          "min": 60,
+          "max": 14400,
+          "unit": "seconds",
+          "zero_means": null,
+          "required": false,
+          "note": "The bound on one typecheck or unit run from a PR's tree. A backstop above a typecheck plus a unit run, not a limit on a build or a stage.",
+          "read_in": "bin/lib/pr-tree-run.sh"
+        },
+        {
+          "env": "PTR_OUT_MAX_MB",
+          "type": "int",
+          "default": 256,
+          "min": 1,
+          "max": 4096,
+          "unit": "MB",
+          "zero_means": null,
+          "required": false,
+          "note": "The largest archive root reads back from a snapshot, and the largest single file (the captured output included) a command in it can write. Over it the output is refused.",
+          "read_in": "bin/lib/pr-tree-run.sh"
+        }
+      ]
+    }
+  ]
+}

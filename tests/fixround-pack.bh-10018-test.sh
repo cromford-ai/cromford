@@ -13,10 +13,10 @@
 #   P3  a pack past its bound: could-not-run (rc 124), one countable
 #       FIXROUND-PACK-COULD-NOT-RUN line; FRPK_BUDGET_S bounds it
 #   P4  no bin/rules-pack.sh: skipped, FRPK_RAN unset
-#   P5  TMPDIR is a per-round dir under <out>, emptied before and removed after
+#   P5  TMPDIR is inside the run's own work dir, which is gone after the round
 #   P6  a `skip (...)` line of the pack becomes a RULES_PACK_NOTE line
-#   P7  the pack is called with CI's args: --runner local --tree . --base
-#       origin/<base> --skip determinism
+#   P7  the pack is called with CI's args: --runner local --tree <snapshot>
+#       --base origin/<base> --skip determinism
 #   V1  the REAL resolver verify block: a red pack is vrc=1 and a "not pushed"
 #       line; ci-local then runs with --skip-rules-pack
 #   V2  a could-not-run pack is vrc=0 (recorded, not a refusal)
@@ -39,11 +39,17 @@ FRAG="$DIR/bin/blocked-resolver.d/bh-10018-fixround-pack.sh"
 BR="$DIR/bin/blocked-resolver.sh"
 [ -r "$FRAG" ] || { echo "FAIL: $FRAG is missing"; echo "fixround-pack.bh-10018-test: 0 passed, 1 failed"; exit 1; }
 
-# A fake worktree. Its bin/rules-pack.sh acts on $PACK (red|clean|slow|skip),
-# records its argv and TMPDIR, and leaves a file in TMPDIR.
-WT="$T/wt"; mkdir -p "$WT/bin"
-cat > "$WT/bin/rules-pack.sh" <<'SH'
-#!/bin/bash
+# TEST-CHANGE (BH-11949): the pack used to run from the worktree, as the caller,
+# with the caller's environment. main's copy now runs as nobody with an emptied
+# environment on a snapshot. So the worktree is a git checkout whose origin/main
+# carries the pack, $PACK reaches it as the tracked file `mode` (FV writes it),
+# and it records into a dir nobody can write. Every verdict asserted is the same;
+# P5 and P7 name the snapshot instead of `.` and <out>/tmp.
+# A fake worktree. origin/main's bin/rules-pack.sh acts on $PACK
+# (red|clean|slow|skip), records its argv and TMPDIR, and leaves a file in TMPDIR.
+WT="$T/wt"; mkdir -p "$WT/bin" "$T/rec"; chmod 777 "$T/rec"
+cp "$WF_HOLD" "$T/wf-hold"; chmod 755 "$T/wf-hold"
+{ printf '#!/bin/bash\nPACK=$(cat mode) PACK_LOG=%q WF_HOLD=%q\n' "$T/rec/pack" "$T/wf-hold"; cat <<'SH'
 out=""; a="$*"; while [ $# -gt 0 ]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
 printf '%s\n' "$a" > "$PACK_LOG.argv"; printf '%s\n' "${TMPDIR:-}" > "$PACK_LOG.tmpdir"
 [ -n "${TMPDIR:-}" ] && mkdir -p "$TMPDIR/rules-pack.x" && : > "$TMPDIR/rules-pack.x/left"
@@ -56,37 +62,41 @@ case "${PACK:-clean}" in
   *)     echo "rules-pack: clean"; exit 0 ;;
 esac
 SH
-chmod +x "$WT/bin/rules-pack.sh"
-export PACK_LOG="$T/pack"
+} > "$WT/bin/rules-pack.sh"
+chmod +x "$WT/bin/rules-pack.sh"; echo clean > "$WT/mode"
+git init -q -b main "$WT"; git -C "$WT" add -A
+git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm base; git -C "$WT" update-ref refs/remotes/origin/main HEAD
+PACK_LOG="$T/rec/pack"
+FV() { printf '%s\n' "${PACK:-clean}" > "$WT/mode"; frpk_verify_lines "$@"; }
 
 # shellcheck source=bin/blocked-resolver.d/bh-10018-fixround-pack.sh
 . "$FRAG" || { echo "FAIL: the fragment did not source"; exit 1; }
 say() { printf '%s\n' "$*" >> "$T/say.txt"; }
 OD="$T/st/tproj/TK-1.rules-pack"
 
-PACK=red frpk_verify_lines "$WT" origin/main "$OD" > "$T/p1.txt" 2>&1
+PACK=red FV "$WT" origin/main "$OD" > "$T/p1.txt" 2>&1
 [ "$(tail -1 "$T/p1.txt")" = "RULES_PACK_EXIT: 1" ] && ok || bad "P1: a red pack must be exit 1 (got '$(cat "$T/p1.txt")')"
 grep -q 'changed-not-planned' "$T/p1.txt" && [ -s "$OD/findings.txt" ] && ok || bad "P1: the findings must be printed and kept"
 [ "${FRPK_RAN:-}" = 1 ] && ok || bad "P1: FRPK_RAN must be 1 after the pack ran"
 frpk_brief "$OD" | grep -q 'THE RULES PACK WAS RED ON THE LAST ROUND' && ok || bad "P1: the next brief must carry the findings"
-grep -qx -- '--runner local --tree . --base origin/main --skip determinism --out '"$OD"'/pack' "$PACK_LOG.argv" && ok \
-  || bad "P7: the pack must get CI's args (argv: $(cat "$PACK_LOG.argv"))"
+grep -qxE -- '--tree /.*/ptr\.[^/]*/repo --base origin/main --out /.*/ptr\.[^/]*/tmp/judge --runner local --skip determinism' "$PACK_LOG.argv"; p7=$?  # soak-ok: a pattern the argv must match; no path is opened
+[ "$p7" = 0 ] && ok || bad "P7: the pack must get CI's args (argv: $(cat "$PACK_LOG.argv"))"
 
-PACK=clean frpk_verify_lines "$WT" origin/main "$OD" > "$T/p2.txt" 2>&1
+PACK=clean FV "$WT" origin/main "$OD" > "$T/p2.txt" 2>&1
 [ "$(tail -1 "$T/p2.txt")" = "RULES_PACK_EXIT: 0" ] && ok || bad "P2: a clean pack must be exit 0"
 [ -e "$OD/findings.txt" ] && bad "P2: a clean round must remove the last round's findings" || ok
 [ -z "$(frpk_brief "$OD")" ] && ok || bad "P2: no brief text after a clean round"
 
-# P5 TMPDIR per round, emptied and removed.
-case "$(cat "$PACK_LOG.tmpdir")" in "$OD/tmp") ok ;; *) bad "P5: TMPDIR must be $OD/tmp (got $(cat "$PACK_LOG.tmpdir"))" ;; esac
-[ -e "$OD/tmp" ] && bad "P5: the per-round TMPDIR must be removed after the pack" || ok
+# P5 TMPDIR per round, removed.
+case "$(cat "$PACK_LOG.tmpdir")" in /*/ptr.*/tmp) ok ;; *) bad "P5: TMPDIR must be in the run's own work dir (got $(cat "$PACK_LOG.tmpdir"))" ;; esac
+[ -e "$(cat "$PACK_LOG.tmpdir")" ] && bad "P5: the per-round TMPDIR must be removed after the pack" || ok
 
 : > "$T/say.txt"
-PACK=slow FRPK_BUDGET_S=1 frpk_verify_lines "$WT" origin/main "$OD" > "$T/p3.txt" 2>&1
+PACK=slow FRPK_BUDGET_S=1 FV "$WT" origin/main "$OD" > "$T/p3.txt" 2>&1
 tail -1 "$T/p3.txt" | grep -q '^RULES_PACK_EXIT: could-not-run (rc 124, ' && ok || bad "P3: a pack past its bound must be could-not-run rc 124 (got '$(tail -1 "$T/p3.txt")')"
 [ "$(grep -c 'FIXROUND-PACK-COULD-NOT-RUN' "$T/say.txt")" = 1 ] && ok || bad "P3: one countable could-not-run line (say: $(cat "$T/say.txt"))"
 
-PACK=skip frpk_verify_lines "$WT" origin/main "$OD" > "$T/p6.txt" 2>&1
+PACK=skip FV "$WT" origin/main "$OD" > "$T/p6.txt" 2>&1
 grep -q '^RULES_PACK_NOTE: plan-diff-bind: skip (no plan at HEAD)' "$T/p6.txt" && ok || bad "P6: a skip line must become a RULES_PACK_NOTE (got '$(cat "$T/p6.txt")')"
 
 frpk_verify_lines "$T/no-wt" origin/main "$OD" > "$T/p4.txt" 2>&1
@@ -103,7 +113,8 @@ SH
 export CL_ARGV="$T/cl.argv"
 rver() { # rver <case> <verify-file> <PACK> — prints vrc
   local c="$1" f="$2"
-  PACK="$3" OUTF="$T/$c.out" bash -c '
+  printf '%s\n' "$3" > "$WT/mode"
+  OUTF="$T/$c.out" bash -c '
     . "$0" || exit 9; . "$4" || exit 9
     say() { printf "%s\n" "$*" >> "$OUTF.say"; }
     run() { local wt="$1" ST="$2" p=tproj ck=TK-1 out="$OUTF" rkey=r1 reason=red-ci-twice rc=0

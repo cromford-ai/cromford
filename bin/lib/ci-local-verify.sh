@@ -30,17 +30,26 @@
 #                           skipped        rc 3  <bin> is not executable (every
 #                                                product repo)
 #                           off            rc 4  cl_on says 0
+#   cl_run_tree <wt> <base> <out> [args...]
+#                         cl_run for a PR's tree that nobody reviewed: main's
+#                         bin/ci-local.sh runs as nobody, with an emptied
+#                         environment, on a snapshot of <wt> (ptr_judge in
+#                         bin/lib/pr-tree-run.sh). The same words and rcs, and
+#                         skipped = main ships no executable bin/ci-local.sh,
+#                         whatever the PR adds. <out> holds findings.txt,
+#                         steps.tsv and the step logs joined in logs.txt.
 #   cl_findings <out>     <out>/findings.txt, at most 40 lines.
 #   cl_verify_lines <wt> <base> <out> [args...]  (args go to bin/ci-local.sh, e.g. --skip-rules-pack, BH-10018)
 #                         The fix-round verify block: `== ci-local ==`, the
 #                         findings when red, then `CI_LOCAL_EXIT: 1` (red),
 #                         `CI_LOCAL_EXIT: 0` (clean) or `CI_LOCAL_EXIT: <word>`.
-#                         Runs <wt>/bin/ci-local.sh, the PR's own copy, with
-#                         the rules pack (a fix round runs no other pack).
+#                         Runs main's bin/ci-local.sh on <wt> (cl_run_tree).
 #
 # Knobs: CI_LOCAL_GATE, CI_LOCAL_BUDGET_S (catalog/lanes.d/_lib.ci-local.json).
 
 _CL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Seconds over the budget before the kill, so ci-local can report its own timeout.
+_CL_GRACE_S=120
 
 # _cl_default <ENV> — the knob's default from this lib's registry fragment,
 # under the harness root first and beside this lib second.
@@ -91,6 +100,23 @@ cl_budget() {
   printf '%s' "$v"
 }
 
+# _cl_budget_capped — cl_budget, lowered to CL_BUDGET_CAP by a caller with its own
+# deadline (the lead review). rc 1 when there is no number.
+_cl_budget_capped() {
+  local v
+  v=$(cl_budget)
+  case "$v" in ''|*[!0-9]*) return 1 ;; esac
+  case "${CL_BUDGET_CAP:-}" in ''|*[!0-9]*) ;; *) [ "$CL_BUDGET_CAP" -lt "$v" ] && v="$CL_BUDGET_CAP" ;; esac
+  printf '%s' "$v"
+}
+
+# _cl_word <rc> <out> — the word and rc for a run that ended with <rc>.
+_cl_word() {
+  if [ "$1" = 0 ]; then echo clean; return 0; fi
+  if [ "$1" = 1 ] && [ -s "$2/findings.txt" ]; then echo red; return 1; fi
+  echo could-not-run; return 2
+}
+
 cl_run() {
   local bin="${1:-}" tree="${2:-}" base="${3:-}" out="${4:-}" budget rc
   shift 4 2>/dev/null || { echo could-not-run; return 2; }
@@ -98,16 +124,27 @@ cl_run() {
   # <out>/findings.txt, and a stale one from an earlier round must not reach it.
   if ! cl_on; then rm -rf -- "${out:?}"; echo off; return 4; fi
   if [ ! -x "$bin" ]; then rm -rf -- "${out:?}"; echo skipped; return 3; fi
-  budget=$(cl_budget)
-  case "$budget" in ''|*[!0-9]*) echo could-not-run; return 2 ;; esac
-  # A caller with its own deadline (the lead review) lowers the budget.
-  case "${CL_BUDGET_CAP:-}" in ''|*[!0-9]*) ;; *) [ "$CL_BUDGET_CAP" -lt "$budget" ] && budget="$CL_BUDGET_CAP" ;; esac
+  budget=$(_cl_budget_capped) || { echo could-not-run; return 2; }
   rm -rf -- "${out:?}"; mkdir -p "$out" 2>/dev/null || { echo could-not-run; return 2; }
-  timeout $((budget + 120)) "$bin" --tree "$tree" --base "$base" --out "$out" --budget "$budget" "$@" \
+  timeout $((budget + _CL_GRACE_S)) "$bin" --tree "$tree" --base "$base" --out "$out" --budget "$budget" "$@" \
     > "$out.stdout" 2> "$out.stderr"; rc=$?
-  if [ "$rc" = 0 ]; then echo clean; return 0; fi
-  if [ "$rc" = 1 ] && [ -s "$out/findings.txt" ]; then echo red; return 1; fi
-  echo could-not-run; return 2
+  _cl_word "$rc" "$out"
+}
+
+cl_run_tree() {
+  local wt="${1:-}" base="${2:-}" out="${3:-}" budget rc=0
+  shift 3 2>/dev/null || { echo could-not-run; return 2; }
+  rm -rf -- "${out:?}"
+  if ! cl_on; then echo off; return 4; fi
+  # shellcheck source=bin/lib/pr-tree-run.sh
+  command -v ptr_judge >/dev/null 2>&1 || . "$_CL_LIB/pr-tree-run.sh" 2>/dev/null \
+    || { echo "could not run: bin/lib/pr-tree-run.sh is not on this box" > "$out.stdout"; echo could-not-run; return 2; }
+  ptr_ships "$wt" "$base" bin/ci-local.sh || rc=$?
+  if [ "$rc" = 1 ]; then echo skipped; return 3; fi
+  budget=$(_cl_budget_capped) && [ "$rc" = 0 ] || { echo could-not-run; return 2; }
+  ptr_judge "$wt" "$base" $((budget + _CL_GRACE_S)) "$out" bin/ci-local.sh -- --budget "$budget" "$@" || rc=$?
+  mv -f "$out/stdout" "$out.stdout" 2>/dev/null; mv -f "$out/stderr" "$out.stderr" 2>/dev/null
+  _cl_word "$rc" "$out"
 }
 
 cl_findings() {
@@ -118,7 +155,7 @@ cl_verify_lines() {
   local wt="${1:-}" base="${2:-}" out="${3:-}" w
   shift 3 2>/dev/null || set --
   echo "== ci-local =="
-  w=$(cl_run "$wt/bin/ci-local.sh" "$wt" "$base" "$out" "$@")
+  w=$(cl_run_tree "$wt" "$base" "$out" "$@")
   case "$w" in
     red)   cl_findings "$out"; echo "CI_LOCAL_EXIT: 1" ;;
     clean) echo "CI_LOCAL_EXIT: 0" ;;

@@ -21,7 +21,8 @@ preserves the chain's ORDER, which is load-bearing: `GET /api/jobs/:id` sits
 above `GET /api/jobs`, `GET /api/settings` above the `/api/settings/` prefix. The
 bearer still sits between the two tables: `OPEN_ROUTES` holds exactly one route
 (`/webhooks/github`, which carries its own HMAC), `ROUTES` is reached only after
-`bearerOk`. Schema untouched.
+the bearer check (since BH-11974 `callerOf`, then the route's caller rule).
+Schema untouched.
 
 **How an operator reaches it:** nothing to turn on. The table is read on every
 request. Locally:

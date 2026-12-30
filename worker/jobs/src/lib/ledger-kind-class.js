@@ -26,7 +26,8 @@
 // 6565721483). The 15 key kinds were re-grepped on main 4ded20624, on
 // 69ce222bb, on 41dd49ab2 (2026-11-02), on 0bebd1d8d, on 22d8c0ad9
 // (2026-11-03) and again on 45ae12e2 (2026-11-24): no list read, no worker SQL
-// outside a short window, no claim.
+// outside a short window, no claim. BH-11926 added merge_gate and merge_record,
+// audited in that PR.
 
 // The absolute floor and code fallback of the settings row
 // retention.ledgers.archive_min_days (schema.d/202611240347-bh-6865-*.sql); a
@@ -54,6 +55,8 @@ export const LEDGER_KIND_CLASS = Object.freeze({
   hold_comment: "key",           // bin/lib/mc-hold-comment.sh key read + put
   lead_empty_block: "key",       // bin/lead-review-land.sh key read + puts
   "mbc-issue-commented": "key",  // bin/merged-build-closeout.sh key read + put
+  merge_gate: "key",             // BH-11926: bin/lib/merge-record.sh key reads + put; bin/lib/review-findings.sh put
+  merge_record: "list-only",     // BH-11926: bin/merge-record.sh lists (90 days at most is asked for), key reads + put; the conductor lists only pending rows, final after 30 days at most
   "pool-result": "key",          // bin/lib/pool-result-row.sh key read + put
   post_merge_verify: "key",      // bin/lib/post-merge-verify.sh key read + put
   pr_superseded: "key",          // bin/lib/pr-owner/superseded.sh key read + puts

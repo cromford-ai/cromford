@@ -340,7 +340,7 @@ _mrr_cf_work1() {
     # Red = the PR's base does not merge into the head. A clean merge is
     # lever 20's case: declined. The agent resolves the conflicted files.
     git -C "$MRF_WT" merge-base --is-ancestor "origin/$base" HEAD 2>/dev/null && { mrf_patch "$key" declined '{"why":"not-red-here"}'; return 0; }
-    if mrf_git_auth "$MRF_SLUG" git -C "$MRF_WT" -c user.name="Mr Red" -c user.email=mr-red@localhost merge -q --no-commit --no-ff "origin/$base" >/dev/null 2>&1; then
+    if mrf_git_auth "$MRF_SLUG" gi_git -C "$MRF_WT" merge -q --no-commit --no-ff "origin/$base" >/dev/null 2>&1; then
       git -C "$MRF_WT" merge --abort >/dev/null 2>&1; mrf_patch "$key" declined '{"why":"not-red-here"}'; return 0
     fi
     conflicted=$(git -C "$MRF_WT" -c core.quotePath=false diff --name-only --diff-filter=U)
@@ -618,15 +618,14 @@ _mrr_cf_kept_load() {
 # this row's trailer. Prints `<sha> <patch-id>`. rc 1 when it is not a commit on
 # the payload's head (or on its parent: the force-push mode replaces the tip).
 _mrr_cf_kept_restore() {
-  local s p1 tip id=()
+  local s p1 tip
   s=$(jq -r '.sha // ""' <<<"$MRR_KEPT"); [[ $s =~ ^[0-9a-f]{40}$ ]] || return 1
   jq -r '.pack // ""' <<<"$MRR_KEPT" | base64 -d 2>/dev/null | git -C "$MRF_WT" index-pack --stdin --fix-thin >/dev/null 2>&1 || return 1
   tip=$(git -C "$MRF_WT" rev-parse HEAD) && p1=$(git -C "$MRF_WT" rev-parse -q --verify "$s^1") || return 1
   [ "$p1" = "$tip" ] || [ "$p1" = "$(git -C "$MRF_WT" rev-parse -q --verify 'HEAD^1')" ] || return 1
   git -C "$MRF_WT" reset -q --hard "$s" >/dev/null 2>&1 && git -C "$MRF_WT" clean -ffdq >/dev/null 2>&1 || return 1
-  [ -n "$(git -C "$MRF_WT" config user.email 2>/dev/null)" ] || id=(-c user.name="Mr Red" -c user.email=mr-red@localhost)
   git -C "$MRF_WT" log -1 --format=%B | sed "s/^Mr-Red-Action: .*/Mr-Red-Action: $1/" \
-    | git -C "$MRF_WT" ${id[@]+"${id[@]}"} commit -q --amend -F - >/dev/null 2>&1 || return 1
+    | gi_git -C "$MRF_WT" commit -q --amend -F - >/dev/null 2>&1 || return 1
   s=$(git -C "$MRF_WT" rev-parse HEAD) || return 1
   printf '%s %s\n' "$s" "$(git -C "$MRF_WT" diff HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)"
 }

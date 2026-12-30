@@ -58,6 +58,90 @@ mc_regen_table() {
   done | awk 'NF && !seen[$0]++'
 }
 
+# _mc_ptr_load — bin/lib/pr-tree-run.sh, the one runner for code that comes from
+# a PR's tree (BH-11949), loaded on first use like hold-push.sh. A tree that holds
+# bin/lib/mc/ and not its siblings takes the copy beside deployment.sh. rc 1 =
+# not there: the caller runs nothing of the PR.
+_mc_ptr_load() {
+  command -v ptr_open >/dev/null 2>&1 && return 0
+  local f="${BASH_SOURCE[0]%/*}/../pr-tree-run.sh"
+  [ -r "$f" ] || { f="${HARNESS_DEPLOYMENT_FILE:-}"; f="${f%/*}/pr-tree-run.sh"; }
+  # shellcheck source=bin/lib/pr-tree-run.sh
+  [ -r "$f" ] && . "$f"
+  command -v ptr_open >/dev/null 2>&1 && return 0
+  mc_log "bin/lib/pr-tree-run.sh is not on this box: nothing that touches a PR's tree runs"
+  return 1
+}
+
+# _mc_nohooks <function> [args...] — run it with the repo's hooks off (BH-11949).
+#   With a relative core.hooksPath (husky) a hook is a file the PR commits, and
+#   every merge, commit, checkout, add and push would run it as root. rc 4 = the
+#   runner is not here and <function> did not run.
+_mc_nohooks() { _mc_ptr_load || return 4; ptr_nohooks "$@"; }
+
+# _mc_regen_isolated <worktree> <trusted-ref> <commands> <declared-path>...
+#   Run the commands (one a line, in order) in ONE snapshot of <worktree>, as it
+#   stands, and copy the declared paths back when every one of them passed. The
+#   snapshot is shared because a command may read what an earlier one wrote.
+#   rc 0 = copied back. Else <worktree> is as it was and the reason is on stdout:
+#   3 = a script a command names is not the trusted ref's, 125 = could not run,
+#   124 = the bound ended a command, 1 = a command failed or its output was refused.
+#   A subshell, so its own trap removes the snapshot on every way out.
+_mc_regen_isolated() (
+  wt="$1" ref="$2" cmds="$3"; shift 3
+  trap ptr_close EXIT; trap 'exit 143' TERM INT HUP
+  ptr_open "$wt" "$ref" || { rc=$?; printf '%s' "$PTR_WHY"; exit "$rc"; }
+  out="$PTR_W/regen.out"
+  while IFS= read -r cmd; do
+    [ -n "$cmd" ] || continue
+    ptr_trust "$cmd" "$@" || { rc=$?; printf '%s' "$PTR_WHY"; exit "$rc"; }
+    : > "$out"
+    ptr_run "$PTR_GEN_TIMEOUT_S" "$out" -- bash -c "$cmd" && continue
+    rc=$?
+    case "$rc" in
+      124|125) printf '%s: %s' "$cmd" "$PTR_WHY"; exit "$rc" ;;
+    esac
+    printf '%s exited %s: %s' "$cmd" "$rc" "$(tail -n 5 "$out" | tr '\n' ' ' | cut -c1-300)"
+    exit 1   # not $rc: a command's own 3 is a failure, not a refusal
+  done <<<"$cmds"
+  ptr_collect "$wt" "$@" && exit 0
+  rc=$?; printf '%s' "$PTR_WHY"
+  # A copy that broke half way: a half-regenerated file is worse than a stale one.
+  for p in "$@"; do git -C "$wt" checkout -q -- "$p" >/dev/null 2>&1; done
+  exit "$rc"
+)
+
+# _mc_gates_isolated <worktree> <trusted-ref>
+#   The PR's own typecheck and unit gates, in ONE snapshot of <worktree> with a
+#   copy of its node_modules (BH-11949). They are the PR's code, so they run as
+#   nobody with no secret. rc 0 = every gate the repo has passed. rc 2 = one did
+#   not pass: it failed, or the bound ended it. rc 125 = could not run, which is
+#   never a pass. The reason for 2 and 125 is on stdout.
+#   A subshell, so its own trap removes the snapshot on every way out.
+_mc_gates_isolated() (
+  wt="$1" ref="$2"
+  trap ptr_close EXIT; trap 'exit 143' TERM INT HUP
+  ptr_open "$wt" "$ref" || { printf '%s' "$PTR_WHY"; exit 125; }
+  out="$PTR_W/gate.out"
+  for gate in typecheck test:unit; do
+    jq -e --arg g "$gate" '.scripts[$g]' "$wt/package.json" >/dev/null 2>&1 || continue
+    # A node that only root can reach is this box's fault, not a red gate.
+    ptr_run "$PTR_GATE_TIMEOUT_S" "$out" -- bash -c 'command -v npm && command -v node' \
+      || { printf '%s' "${PTR_WHY:-the runner user has no npm or no node on its PATH}"; exit 125; }
+    : > "$out"; heap=()
+    [ "$gate" != typecheck ] || heap=(NODE_OPTIONS=--max-old-space-size=12288)
+    ptr_run "$PTR_GATE_TIMEOUT_S" "$out" "${heap[@]}" -- npm run "$gate" && continue
+    rc=$?
+    case "$rc" in
+      125) printf '%s' "$PTR_WHY"; exit 125 ;;
+      124) printf 'npm run %s: %s' "$gate" "$PTR_WHY" ;;
+      *) printf 'npm run %s exited %s: %s' "$gate" "$rc" "$(tail -n 5 "$out" | tr -c '[:print:]' ' ' | cut -c1-300)" ;;
+    esac
+    exit 2
+  done
+  exit 0
+)
+
 # mc_regen_generated <worktree> <ref> <label> — after a merge of <ref> into
 #   <worktree>, run the repo's OWN regenerate commands over the merged tree and
 #   commit the declared paths as ONE extra commit when (and only when) the
@@ -73,42 +157,35 @@ mc_regen_table() {
 #   writes are dropped (so a half-regenerated tree can never be committed) and
 #   the remaining commands are abandoned.
 #
-#   The table is read from the BASE <ref>, never the branch head, so the command
-#   STRING is the one main declares and a PR cannot introduce a new one in its
-#   own diff. The script that string names still runs from the MERGED tree, so
-#   this is the same trust level as the gates — not a sandbox. Mirrors
-#   batch-resolve's show_base.
-mc_regen_generated() {
+#   The table and the scripts it names come from the TRUSTED ref (BH-11949):
+#   origin/main, never the branch head and never a stacked parent's branch,
+#   which is an unreviewed PR too. A command runs as nobody, with no secret, in a
+#   snapshot of <worktree> (bin/lib/pr-tree-run.sh). When the PR changed or added
+#   a script the command names, nothing runs and nothing is committed: the PR's
+#   own render stays, and CI's drift check judges it.
+#   Hooks are off here too: the pool twin and the resolver call this outside
+#   mc_rebase, and `git add` fires a hook as well as the commit does.
+mc_regen_generated() { _mc_nohooks _mc_regen_generated "$@" || return 0; }
+_mc_regen_generated() {
   local wt="${1:-}" ref="${2:-HEAD}" label="${3:-rebase}"
-  local table cmds cmd out paths p
+  local table cmds paths p why rc trust
+  local -a decl=()
   [ -n "$wt" ] && [ -d "$wt" ] || return 0
-  table=$(mc_regen_table "$wt" "$ref")
+  trust=$(ptr_trusted_ref "$wt" "$ref")
+  table=$(mc_regen_table "$wt" "$trust")
   # A repo that declares nothing behaves exactly as it did before BH-969: no
   # command, no commit, nothing logged.
   [ -n "$table" ] || return 0
   cmds=$(printf '%s\n' "$table" | cut -f2- | awk 'NF && !seen[$0]++')
   paths=$(printf '%s\n' "$table" | cut -f1 | awk 'NF && !seen[$0]++')
-  [ -n "$cmds" ] || return 0
-  while IFS= read -r cmd; do
-    [ -n "$cmd" ] || continue
-    out=$(mktemp "${TMPDIR:-/tmp}/mc-regen-XXXX")
-    # `eval` of a string out of the repo's own markdown is the same trust level
-    # as running that repo's test suite, which the gates below do; both are the
-    # repo telling us how to build it. 9>&- : a command that leaves a background
-    # process behind would otherwise hold this lane's dedupe flock for that
-    # process's whole life (the same reason build_union closes it).
-    # </dev/null : this loop reads $cmds on stdin, so a generator that reads
-    # stdin at all would swallow the remaining commands and they would silently
-    # never run.
-    if ! ( cd "$wt" && eval "$cmd" ) >"$out" 2>&1 9>&- </dev/null; then
-      mc_log "$label regenerate FAILED: $cmd — $(tail -3 "$out" | tr '\n' ' ' | cut -c1-300)"
-      rm -f "$out"
-      # drop the partial writes: a half-regenerated file is worse than a stale one
-      git -C "$wt" checkout -q -- . >/dev/null 2>&1
-      return 0
-    fi
-    rm -f "$out"
-  done <<<"$cmds"
+  [ -n "$cmds" ] && [ -n "$paths" ] || return 0
+  mapfile -t decl <<<"$paths"
+  why=$(_mc_regen_isolated "$wt" "$trust" "$cmds" "${decl[@]}"); rc=$?
+  case "$rc" in
+    0) ;;
+    3|125) mc_log "$label regenerate skipped, nothing committed: $why"; return 0 ;;
+    *) mc_log "$label regenerate FAILED: $why"; return 0 ;;
+  esac
   # Only the DECLARED paths are staged. `git add -A` here would sweep any stray
   # output a generator happens to leave into a PR nobody reviewed for it.
   while IFS= read -r p; do
@@ -1395,7 +1472,9 @@ mc_rebase_restamp() {
   return 1
 }
 
-mc_rebase() {
+# Hooks are off for the whole call, the pushes too (BH-11949).
+mc_rebase() { _mc_nohooks _mc_rebase "$@"; }
+_mc_rebase() {
   local slug="$1" project="$2" br="$3" head="$4" url="$5" base="${6:-main}" mqdist="${7:-}"
   local repo="${MC_REPOS:-/root/repos}/$project" wt cloned="" rc=0 conf csz new remote ferr hv
   # A HELD TICKET'S BRANCH IS NOT MERGED INTO (BH-2504). #2493, #2552 and #2586
@@ -1550,12 +1629,14 @@ mc_rebase() {
   # Gates the hub can run: typecheck + unit when node_modules is at hand (the
   # hub clones); otherwise CI is the gate and the PR goes WAIT_CI honestly.
   if [ -d "$repo/node_modules" ]; then
-    if jq -e '.scripts.typecheck' "$wt/package.json" >/dev/null 2>&1; then
-      ( cd "$wt" && NODE_OPTIONS=--max-old-space-size=12288 npm run typecheck >/dev/null 2>&1 ) || { mc_rebase_cleanup "$repo" "$wt" "$cloned"; return 2; }
-    fi
-    if jq -e '.scripts["test:unit"]' "$wt/package.json" >/dev/null 2>&1; then
-      ( cd "$wt" && npm run test:unit >/dev/null 2>&1 ) || { mc_rebase_cleanup "$repo" "$wt" "$cloned"; return 2; }
-    fi
+    local gwhy grc=0
+    gwhy=$(_mc_gates_isolated "$wt" "$(ptr_trusted_ref "$wt" "origin/$base")") || grc=$?
+    case "$grc" in
+      0) ;;
+      125) mc_log "$url rebase: the gates could not run here, CI is the gate: $gwhy" ;;
+      *) mc_log "$url rebase: gate RED: $gwhy — not pushed"
+         mc_rebase_cleanup "$repo" "$wt" "$cloned"; return 2 ;;
+    esac
   fi
   new=$(git -C "$wt" rev-parse HEAD)
   # BH-4641: what the append-union step resolved in THIS rebase, read from the
@@ -1695,7 +1776,9 @@ mc_rebase() {
 #   that no longer exists in that shape. The row goes to the ordinary moved-head
 #   path, which re-reviews it — or rebinds for free when the patch-id turns out
 #   identical, which after a clean rebase it usually is.
-mc_restack() {
+# Hooks are off for the whole call, as in mc_rebase (BH-11949).
+mc_restack() { _mc_nohooks _mc_restack "$@"; }
+_mc_restack() {
   local slug="$1" project="$2" br="$3" head="$4" oldbase="$5" newbase="$6" url="$7"
   local repo="${MC_REPOS:-/root/repos}/$project" wt cloned="" conf new remote ferr
   [ -n "$br" ] && [ -n "$head" ] && [ -n "$oldbase" ] && [ -n "$newbase" ] || return 4
@@ -2201,7 +2284,7 @@ mc_regen_restore() { git -C "$1" checkout -m -- "$2" >/dev/null 2>&1 || true; }
 #   Nothing on stdout: mc_resolve_conflicts runs inside $(...) and its stdout is
 #   the conflict list the caller reads.
 mc_resolve_by_regen() {
-  local wt="$1" f="$2" cmd="$3" d out rc
+  local wt="$1" f="$2" cmd="$3" d why
   d=$(dirname "$f")
   # The generator reads the files beside <path>. One of them still carrying
   # markers would be rendered into the index as if it were a note.
@@ -2220,18 +2303,15 @@ mc_resolve_by_regen() {
     mc_log "regenerated path $f left as a REAL conflict: ${cmd%% *} is not in the merged tree"
     return 1
   fi
-  out=$(mktemp "${TMPDIR:-/tmp}/mc-regen.XXXXXX") || { mc_regen_restore "$wt" "$f"; return 1; }
-  # 9>&- so a stray child cannot hold the conductor's flock; </dev/null so it
-  # cannot read the caller's input. Same shape as mc_regen_generated.
-  ( cd "$wt" && eval "$cmd" ) >"$out" 2>&1 9>&- </dev/null
-  rc=$?
-  if [ "$rc" != 0 ]; then
-    mc_log "regenerated path $f left as a REAL conflict: $cmd exited $rc: $(tail -n 5 "$out" | tr '\n' ' ')"
-    rm -f "$out"
+  # BH-11949: the snapshot carries the open merge, so the generator's own merge
+  # guard sees both sides. The script is main's: a PR that changed it keeps the
+  # conflict, because main's generator would write what the PR's CI rejects.
+  _mc_ptr_load || { mc_regen_restore "$wt" "$f"; return 1; }
+  if ! why=$(_mc_regen_isolated "$wt" "$(ptr_trusted_ref "$wt" MERGE_HEAD)" "$cmd" "$f"); then
+    mc_log "regenerated path $f left as a REAL conflict: $why"
     mc_regen_restore "$wt" "$f"
     return 1
   fi
-  rm -f "$out"
   if grep -Eq '^(<<<<<<<|=======|>>>>>>>)( |$)' "$wt/$f" 2>/dev/null || [ ! -f "$wt/$f" ]; then
     mc_log "regenerated path $f left as a REAL conflict: $cmd wrote no file, or one with conflict markers"
     mc_regen_restore "$wt" "$f"
@@ -2253,7 +2333,9 @@ mc_resolve_by_regen() {
 #   its conflict list and abort, exactly as before (BH-6000).
 #   The step bound is the number of commits a rebase can stop on, so it can
 #   never loop: each pass either finishes or moves to the next commit.
-mc_rebase_regen_continue() {
+#   Hooks are off (BH-11949), whoever calls it.
+mc_rebase_regen_continue() { _mc_nohooks _mc_rebase_regen_continue "$@"; }
+_mc_rebase_regen_continue() {
   local wt="$1" tag="${2:-rebase}" conf f steps=0 max
   max=$(git -C "$wt" rev-list --count HEAD 2>/dev/null) || max=0
   max=$((max + 1000))
@@ -2372,7 +2454,9 @@ mc_resolve_vmap_readme() {
 #   rc 0 = nothing was needed, or it was repaired and COMMITTED.
 #   rc 1 = declined; the tree is exactly as the merge left it, which is today's
 #          behaviour, so a decline never turns a merging PR into a failed rung.
-mc_resolve_vmap_clean_merge() {
+#   Hooks are off (BH-11949), whoever calls it.
+mc_resolve_vmap_clean_merge() { _mc_nohooks _mc_resolve_vmap_clean_merge "$@"; }
+_mc_resolve_vmap_clean_merge() {
   local wt="$1" br="${2:-}" pre="${3:-}" ref="${4:-origin/main}" key base out rc
   [ -n "$pre" ] || return 0
   # TRACKED, not merely PRESENT (BH-1175). The non-hub path reuses one scratch
@@ -2383,13 +2467,14 @@ mc_resolve_vmap_clean_merge() {
   # INDEX that says whether a repo commits its index.
   [ -n "$(git -C "$wt" ls-files -- docs/verification-map/README.md 2>/dev/null)" ] || return 0
   [ -x "$wt/bin/verification-map-build.sh" ] || return 0
+  mc_vmr_load || { mc_log "verification-map README clean-merge repair declined (retrofit script not found)"; return 1; }
   # Only a README that does NOT rebuild to itself is this function's business;
   # every other clean merge is left completely alone. --check-committed, not
   # --check: the question is about BYTES, and since BH-1175 plain --check grades
   # the SOURCES and would answer 0 for a glued README — which would silently
-  # retire this repair on every repo that still commits its index.
-  "$wt/bin/verification-map-build.sh" --check-committed --repo "$wt" >/dev/null 2>&1 && return 0
-  mc_vmr_load || { mc_log "verification-map README clean-merge repair declined (retrofit script not found)"; return 1; }
+  # retire this repair on every repo that still commits its index. The harness's
+  # own build script answers it; the merged tree's copy never runs (BH-11949).
+  vmr_check_in_sync "$wt" 2>/dev/null && return 0
   key=$(mc_ticket_of_branch "$br" 2>/dev/null) || {
     mc_log "verification-map README clean-merge repair declined (no ticket key in branch $br)"; return 1; }
   base=$(git -C "$wt" merge-base "$pre" "$ref" 2>/dev/null) || base=""
@@ -2423,20 +2508,36 @@ mc_resolve_vmap_clean_merge() {
 #   fragment is a REAL conflict, and a check that cannot run is one too.
 #   Statements compare byte for byte as bin/lib/d1-schema.sh splits them: a
 #   false "lost" costs one fix round, a false "kept" loses a table.
+#
+#   THE TREE IS DATA (BH-11949). The builder and the splitter are the harness's
+#   own copies beside this file, never the merged tree's: this runs as root with
+#   the GitHub token armed. The tree's builder only says "this is my layout".
+#   A symlink at or in schema.d is refused: root would read its target.
 mc_schema_drop_safe() {
-  local wt="$1" f="$2" w tmp rc
+  local wt="$1" f="$2" w tmp rc own
   case "$f" in worker/*/schema.sql) ;; *) return 0 ;; esac
   w=${f#worker/}; w=${w%/schema.sql}
   case "$w" in */*) return 0 ;; esac
+  _mc_ptr_load || return 1
+  if ! ptr_plain_path "$wt" "worker/$w/schema.d" \
+     || { [ -d "$wt/worker/$w/schema.d" ] && [ -n "$(find "$wt/worker/$w/schema.d" -type l -print -quit 2>&1)" ]; }; then
+    mc_log "$f: worker/$w/schema.d is a symlink or holds one, so the branch's schema statements cannot be checked — a REAL conflict (BH-11949)"
+    return 1
+  fi
   [ -d "$wt/worker/$w/schema.d" ] || return 0
-  if [ ! -x "$wt/bin/schema-build.sh" ] || [ ! -r "$wt/bin/lib/d1-schema.sh" ]; then
+  if [ ! -x "$wt/bin/schema-build.sh" ]; then
     mc_log "$f: cannot check the branch's schema statements — the merged tree has no bin/schema-build.sh (BH-6005)"
+    return 1
+  fi
+  own=$(cd "${BASH_SOURCE[0]%/*}/../.." 2>/dev/null && pwd) || own=""
+  if [ ! -r "$own/schema-build.sh" ] || [ ! -r "$own/lib/d1-schema.sh" ]; then
+    mc_log "$f: cannot check the branch's schema statements — this box has no bin/schema-build.sh beside the conductor lib (BH-11949)"
     return 1
   fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mc-schema-XXXXXX") \
     || { mc_log "$f: cannot make a temp dir to check the branch's schema statements — a REAL conflict (BH-6005)"; return 1; }
   (
-    "$wt/bin/schema-build.sh" --root "$wt" --worker "$w" --to "$tmp/composed.sql" > "$tmp/build.err" 2>&1
+    bash "$own/schema-build.sh" --root "$wt" --worker "$w" --to "$tmp/composed.sql" > "$tmp/build.err" 2>&1
     brc=$?
     if [ "$brc" != 0 ]; then
       mc_log "$f: the merged tree's schema.d could not be composed (rc $brc: $(head -n 1 "$tmp/build.err")) — a REAL conflict (BH-6005)"
@@ -2447,7 +2548,7 @@ mc_schema_drop_safe() {
     # No stage 1 (both sides added the file): the base holds no statement.
     git -C "$wt" show ":1:$f" > "$tmp/base.sql" 2>/dev/null || : > "$tmp/base.sql"
     # shellcheck source=bin/lib/d1-schema.sh
-    . "$wt/bin/lib/d1-schema.sh" || { mc_log "$f: cannot load bin/lib/d1-schema.sh — a REAL conflict (BH-6005)"; exit 1; }
+    . "$own/lib/d1-schema.sh" || { mc_log "$f: cannot load bin/lib/d1-schema.sh — a REAL conflict (BH-6005)"; exit 1; }
     declare -A known=()
     for src in base composed; do
       mapfile -t -d '' st < <(d1_schema_statements "$tmp/$src.sql")
@@ -2578,9 +2679,13 @@ mc_resolve_conflicts() {
 }
 
 # The two deterministic resolvers, from bin/rebase-train.sh (merge-marker form).
+# They run inside the PR's tree, so python3 is always `-I` (BH-11949): without
+# it, `import re` runs a re.py that the PR commits, as root. They write their
+# target, so a path that is, or goes through, a symlink is refused.
 mc_resolve_package_json() {
-python3 - <<'PYEOF'
-import json, re, sys
+python3 -I - <<'PYEOF'
+import json, os, re, sys
+if os.path.islink('package.json'): sys.exit(1)
 s = open('package.json').read()
 m = re.search(r'<<<<<<< [^\n]*\n(.*?)\n=======\n(.*?)\n>>>>>>> [^\n]+\n', s, re.S)
 if not m or m.group(1).count('\n') > 0: sys.exit(1)
@@ -2604,9 +2709,11 @@ json.load(open('package.json'))
 PYEOF
 }
 mc_resolve_md_union() {
-python3 - "$1" <<'PYEOF'
-import re, sys
-p = sys.argv[1]; s = open(p).read()
+python3 -I - "$1" <<'PYEOF'
+import os, re, sys
+p = sys.argv[1]
+if os.path.realpath(p) != os.path.join(os.path.realpath('.'), os.path.normpath(p)): sys.exit(1)
+s = open(p).read()
 new, n = re.subn(r'<<<<<<< [^\n]*\n(.*?)\n=======\n(.*?)\n>>>>>>> [^\n]*\n', lambda m: m.group(1) + "\n\n" + m.group(2) + "\n", s, flags=re.S)
 if n == 0 or '<<<<<<<' in new: sys.exit(1)
 open(p, 'w').write(new)
@@ -2726,7 +2833,7 @@ mc_resolve_append_union() {
       command -v "$tool" >/dev/null 2>&1 || { why="validator unavailable: $tool"; break; }
     done
   fi
-  if [ -z "$why" ] && [ "$kind" = sql ] && ! python3 -c 'import sqlite3' >/dev/null 2>&1; then
+  if [ -z "$why" ] && [ "$kind" = sql ] && ! python3 -I -c 'import sqlite3' >/dev/null 2>&1; then
     why="validator unavailable: python3 sqlite3"
   fi
   if [ -z "$why" ]; then
@@ -2742,7 +2849,7 @@ mc_resolve_append_union() {
   if [ -z "$why" ]; then
     # argv: kind base ours(branch) theirs(main) out. Prints the hunk count;
     # a decline exits 1 with its reason on stderr.
-    if ! n=$(python3 - "$kind" "$d/1" "$d/2" "$d/3" "$wt/$f" 2>"$d/why" <<'PYEOF'
+    if ! n=$(python3 -I - "$kind" "$d/1" "$d/2" "$d/3" "$wt/$f" 2>"$d/why" <<'PYEOF'
 import sys
 kind, bp, op, tp, out = sys.argv[1:6]
 
@@ -2859,13 +2966,13 @@ PYEOF
   if [ -z "$why" ]; then
     case "$kind" in
       sql)
-        verr=$(timeout 60 python3 -c 'import sqlite3, sys; sqlite3.connect(":memory:").executescript(open(sys.argv[1]).read())' \
+        verr=$(timeout 60 python3 -I -c 'import sqlite3, sys; sqlite3.connect(":memory:").executescript(open(sys.argv[1]).read())' \
                "$wt/$f" 2>&1 9>&- </dev/null) || why="validator failed: sqlite3: $(tail -n 1 <<<"$verr")" ;;
       json)
         verr=$(timeout 60 jq -e . "$wt/$f" 2>&1 >/dev/null 9>&- </dev/null) || why="validator failed: jq: $(tail -n 1 <<<"$verr")"
         # Both sides adding the same key is a semantic conflict that jq would
         # hide by keeping the last one.
-        [ -n "$why" ] || verr=$(timeout 60 python3 -c '
+        [ -n "$why" ] || verr=$(timeout 60 python3 -I -c '
 import json, sys
 def pairs(ps):
     d = {}

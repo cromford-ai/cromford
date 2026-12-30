@@ -15,6 +15,8 @@
 #     signs it off; under shadow (no row) it stays medium with one `risk-tier
 #     WOULD sign off (low-small: ...)` line; a no logs one `low-small no` line.
 #     A bad or unreadable mode row is off and one line in lg_tick_risk.
+#   - A weakened test (BH-11926): rt_weakened_apply, after low-small, makes a
+#     head classified now high when its diff weakens a test.
 #   - The PR read (pulls/<n>, for .user.login) and the compare read failing =
 #     rc 11. The compare is lgc_compare's (bin/lib/lead-gates-compare.sh): the
 #     repo's default branch, the base gate 15 reads.
@@ -196,6 +198,10 @@ lg_gate_risk() {
         IFS=$'\t' read -r lst lsw lslog < <(rt_low_small_apply "$LGC_FILE" "$slug" "$tier" "$why")
         [ -n "$lst" ] && { tier="$lst"; why="$lsw"; }
         [ -n "$lslog" ] && _lgt_log "$slug#$n @$h12: $lslog"
+        # BH-11926: a diff that weakens a test is high, whatever its paths say.
+        lst=""; lsw=""
+        IFS=$'\t' read -r lst lsw < <(rt_weakened_apply "$LGC_FILE" "$tier" "$why")
+        [ -n "$lst" ] && { tier="$lst"; why="$lsw"; }
       fi
     else
       why="compare $LGC_SELF (a Lead-Lane commit, or not read whole)"

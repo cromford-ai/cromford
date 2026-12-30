@@ -94,6 +94,25 @@ cer_success_rc1() {
          and ((.result // "") | type == "string" and length > 0)' "$env" >/dev/null 2>&1
 }
 
+# cer_stopped_done <envelope.json> <rc> <marker 0|1> <ere>
+#   True (0) when a call that was STOPPED had already finished its answer
+#   (BH-12040): the caller named the last line of a finished answer (<ere>, env
+#   AGENT_CALL_DONE_RE of bin/agent-call.sh), the call ended on a timeout or a
+#   kill (rc 124, 137, 143) or on a stop of the harness (<marker> 1), the
+#   envelope is a success with is_error false and a string result, and the last
+#   non-empty line of that result matches <ere>. A verdict with more text after
+#   it can be cut text, so it is not finished. False (1) on any other input.
+cer_stopped_done() {
+  local env="${1:-}" rc="${2:-}" marker="${3:-0}" ere="${4:-}" last
+  [ -n "$ere" ] || return 1
+  case "$rc" in 124|137|143) ;; *) [ "$marker" = 1 ] || return 1 ;; esac
+  [ -n "$env" ] && [ -s "$env" ] || return 1
+  last=$(jq -r 'if type == "object" and .subtype == "success" and .is_error == false and (.result | type) == "string"
+                then .result else empty end' "$env" 2>/dev/null | tr -d '\r' | awk 'NF { l = $0 } END { print l }')
+  [ -n "$last" ] || return 1
+  grep -qE -- "$ere" <<<"$last" 2>/dev/null
+}
+
 # cer_rc1_as_finished_on — the switch for cer_success_rc1's caller. Knob
 # CLI_RC1_AS_FINISHED (0 or 1). The fallback 1 names its row:
 # lib.cli-end-reason.cli_rc1_as_finished. Any value that is not 0 reads as 1.

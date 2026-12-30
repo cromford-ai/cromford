@@ -45,7 +45,10 @@ _nr_note() { # _nr_note <build> <state> <suite> <sha> <rc> <secs>
 # _nr_suite <issue-json> — the suite of a nightly ticket, or rc 1.
 _nr_suite() {
   local s
-  jq -e '.state == "open" and .pull_request == null and (.user.login == "cromford[bot]" or .user.login == "github-actions[bot]")' "$1" >/dev/null 2>&1 || return 1
+  # The App has the name of the harness's own repo (bin/lib/deployment.sh).
+  # shellcheck source=bin/lib/deployment.sh
+  . "${HARNESS_DEPLOYMENT_FILE-$(dirname "${BASH_SOURCE[0]}")/deployment.sh}" 2>/dev/null || return 1
+  jq -e --arg app "${HARNESS_REPO##*/}[bot]" '.state == "open" and .pull_request == null and (.user.login == $app or .user.login == "github-actions[bot]")' "$1" >/dev/null 2>&1 || return 1
   s=$(jq -r '.body // ""' "$1" | sed -n 's/.*<!-- harness-nightly-red:\([^ ]*\) -->.*/\1/p' | head -n 1)
   [[ "$s" =~ ^tests/[A-Za-z0-9._/-]+\.sh$ ]] || return 1
   case "$s" in *..*) return 1 ;; esac

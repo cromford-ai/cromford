@@ -219,6 +219,9 @@ if command -v node >/dev/null 2>&1; then
     wait "$WPID"; echo "  note A4f skipped: the worker stub did not start (rc $?, node:sqlite missing?)"
   else
     JU="http://127.0.0.1:$PORT"
+    # TEST-CHANGE (BH-12034): the schema now seeds a hub_only reason, which wins
+    # over a fly row, so a flip to Fly removes that row too.
+    curl -sS -X DELETE "$JU/__setting" -d '{"key":"lane_placement.pr-url-reconcile.hub_only"}' >/dev/null
     curl -sS -X PUT "$JU/__setting" -d '{"key":"lane_placement.pr-url-reconcile","value":"fly"}' >/dev/null
     ( export JOBS_URL="$JU" HARNESS_SECRET=fixture-harness-secret JOBS_SETTINGS_CACHE_S=0 JOBS_RETRIES=0 \
         JOBS_OVERLOAD_RETRIES=0 BOX_NAME=fixture-box PR_URL_RECONCILE_DISPATCH_SPREAD_SECS=0
@@ -327,8 +330,14 @@ linked "pa-BH-1-$STAMPDIR" pa 1 && linked "pb-BH-5-$STAMPDIR" pb 5 && untouched 
 
 echo "A10: the placement seed is hub"
 SEED=$(cat "$DIR"/worker/jobs/schema.d/*.sql)
-[ "$(grep -cE "'lane_placement\.pr-url-reconcile'[[:space:]]*,[[:space:]]*'hub'" <<<"$SEED")" = 1 ] \
-  && ok "A10 exactly one lane_placement.pr-url-reconcile = hub row" || bad "A10 no single hub seed row"
+# TEST-CHANGE (BH-12034): a later fragment moves the live fly row back to hub, so
+# the key has more than one row. Each must say hub, and hub_only gives the reason.
+NROW=$(grep -cE "'lane_placement\.pr-url-reconcile'[[:space:]]*," <<<"$SEED")
+NHUB=$(grep -cE "'lane_placement\.pr-url-reconcile'[[:space:]]*,[[:space:]]*'hub'" <<<"$SEED")
+[ "$NHUB" -ge 1 ] && [ "$NHUB" = "$NROW" ] \
+  && ok "A10 every lane_placement.pr-url-reconcile row ($NROW) is hub" || bad "A10 $NHUB of $NROW rows are hub"
+[ "$(grep -cE "'lane_placement\.pr-url-reconcile\.hub_only'[[:space:]]*,[[:space:]]*'[^']+'" <<<"$SEED")" = 1 ] \
+  && ok "A10 one hub_only row with a reason" || bad "A10 no single hub_only row"
 grep -qE "'lane_placement\.pr-url-reconcile'[[:space:]]*,[[:space:]]*'fly'" <<<"$SEED" \
   && bad "A10 a fragment places pr-url-reconcile on fly" || ok "A10 no fragment sets it to fly"
 

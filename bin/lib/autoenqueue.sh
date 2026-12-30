@@ -40,7 +40,9 @@
 #   freeze, block gate, hotfix migration proof   G6 kill switches, MODE and
 #   the conductor's own merge switch (MERGES): a
 #   `WOULD enqueue` line and no GitHub write   G8 MC_AUTOENQUEUE_CAP posts per
-#   tick, the rest DEFERRED and re-offered next tick.
+#   tick, the rest DEFERRED and re-offered next tick   MR the merge record
+#   (mc_mrec_ae_gate, BH-11926), harness and external rows alike: with the mode
+#   row at enforce, a head whose record does not say merge is not posted.
 #
 # THE WRITE is write -> send -> confirm: `posting` on the ledger BEFORE the POST,
 # `enqueued` only after a 201, so "enqueued" never means "not delivered". A crash
@@ -744,6 +746,10 @@ _ae_offer() {
     return 0
   fi
   if [ "$AE_POSTED" -ge "$AE_CAP" ]; then AE_DEFERRED=$((AE_DEFERRED + 1)); return 0; fi
+  # MR — the merge record. The READY mark is set before the worker asks it.
+  if command -v mc_mrec_ae_gate >/dev/null 2>&1 && ! mc_mrec_ae_gate; then
+    _ae_skip "$AE_KEY" "$AE_HEAD" merge-record "the merge record holds this head"; return 0
+  fi
   _ae_send_locked && AE_POSTED=$((AE_POSTED + 1))
   return 0
 }

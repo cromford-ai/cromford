@@ -124,6 +124,12 @@ export -n AGENT_CALL_LANE 2>/dev/null || true
 # (the run_id default below, cost_row_tags, cost_live_row) and stops at the
 # process boundary.
 export -n COST_RUN_ID 2>/dev/null || true
+# TWO OPT-INS OF ONE CALL (BH-12040, set by the lead review), kept out of the
+# session for the same reason. AGENT_CALL_IDLE_NO_TREE=1 arms the session idle
+# stop in a cwd that is no git worktree (np_idle_armed). AGENT_CALL_DONE_RE is
+# the ERE of the last line of a finished answer: a call that was stopped after
+# that line is recorded as finished (cer_stopped_done). Unset = no change.
+export -n AGENT_CALL_IDLE_NO_TREE AGENT_CALL_DONE_RE 2>/dev/null || true
 # Codex lane default model (ChatGPT OAuth): the `codex.default` model_routes row
 # (BH-1510.1), read by codex_model below when the lane runs. The pin also lives
 # in each box's /root/.codex/config.toml (hub-local file, not rendered by the
@@ -608,6 +614,7 @@ if   [ -r "$(dirname "$0")/lib/cli-end-reason.sh" ]; then . "$(dirname "$0")/lib
 elif [ -r "$HARNESS/bin/lib/cli-end-reason.sh" ];    then . "$HARNESS/bin/lib/cli-end-reason.sh"; fi
 command -v cer_note >/dev/null 2>&1 || cer_note() { :; }
 command -v cer_success_rc1 >/dev/null 2>&1 || cer_success_rc1() { return 1; }
+command -v cer_stopped_done >/dev/null 2>&1 || cer_stopped_done() { return 1; }
 command -v cer_rc1_as_finished_on >/dev/null 2>&1 || cer_rc1_as_finished_on() { return 1; }
 # shellcheck source=bin/lib/exec-headroom.sh
 if   [ -r "$(dirname "$0")/lib/exec-headroom.sh" ]; then . "$(dirname "$0")/lib/exec-headroom.sh"
@@ -1835,7 +1842,8 @@ context_meter() { # context_meter <child-pid> <session-id> <ceiling> <cwd> [np-s
     # snapshot is about 1 s on a large repo, and the window is tens of minutes.
     ids=""; idk=$(( idk + 1 )); idrun=0
     [ "$idw" -gt 0 ] && [ $(( idk % idev )) = 0 ] && idrun=1
-    { [ "$idrun" = 1 ] || [ -n "$nps" ]; } && ids=$(np_snapshot "$cwd" 2>/dev/null)
+    # _NP_IDLE_TREE (np_idle_armed): the constant for a cwd that is no worktree.
+    { [ "$idrun" = 1 ] || [ -n "$nps" ]; } && { ids="${_NP_IDLE_TREE:-}"; [ -n "$ids" ] || ids=$(np_snapshot "$cwd" 2>/dev/null); }
     if [ "$idrun" = 1 ]; then
       idnow=$(_np_now 2>/dev/null); case "$idnow" in ''|*[!0-9]*) idnow="" ;; esac
       idf=""
@@ -3594,7 +3602,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # the cliff marker, which is per-model: the fable rung may have a cliff
         # where the opus rung has none (BH-1384).
         rm -f "$OUT.ctxkill" "$OUT.cliffcap" "$OUT.tripwire" "$OUT.noprogress" "$OUT.idle"
-        local _DCL="" _CAP="" _CPID="" _MPID="" _CTXF="" _CTXWHY="" _CL="" _LPID="" _NPS="" _NPT="" _NP_MIN="" _NP_PCT="" _NP_IDLE_S=0 _NP_IDLE_NOTE=""
+        local _DCL="" _CAP="" _CPID="" _MPID="" _CTXF="" _CTXWHY="" _CL="" _LPID="" _NPS="" _NPT="" _NP_MIN="" _NP_PCT="" _NP_IDLE_S=0 _NP_IDLE_NOTE="" _NP_IDLE_TREE=""
         _CAP=$(_ctx_kill_ceiling "$STAGE" "$PROJECT" "$runner" "$cm")
         # BH-9124: a lane armed only by its declared ceiling is metered too.
         [ "${CONTEXT_KILL_DECLARED:-1}" != 0 ] && _DCL=$(_ctx_declared_row "$STAGE" "$PROJECT" "$runner")
@@ -3644,7 +3652,8 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           _NPS=$(np_snapshot "$PWD" 2>/dev/null) && _NPT=$(date -u +%s) || _NPS=""
         fi
         # BH-11583: the session idle stop, on every stage whose session the
-        # meter reads and whose cwd is a git worktree. np_idle_armed sets the
+        # meter reads and whose cwd is a git worktree (or whose caller opted in
+        # without one, AGENT_CALL_IDLE_NO_TREE). np_idle_armed sets the
         # effective window; one line says so when the row's value was raised.
         if { [ -n "$_CAP" ] || [ -n "$_DCL" ]; } && command -v np_idle_armed >/dev/null 2>&1 && np_idle_armed "$PWD"; then
           [ -z "$_NP_IDLE_NOTE" ] || echo "$(STAMP) [$PROJECT] $STAGE: $_NP_IDLE_NOTE" >> "$HARNESS/logs/claude-cost.log"
@@ -3706,6 +3715,16 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         if [ "$RC" -ne 0 ]; then
           CLI_END_NOTE=$(cer_note "$OUT.json" "$OUT.err" "$RC")
           [ -n "$CLI_END_NOTE" ] && echo "$(STAMP) [$PROJECT] $STAGE claude: rc $RC $CLI_END_NOTE" >> "$HARNESS/logs/failovers.log"
+        fi
+        # A STOPPED CALL THAT HAD FINISHED IS NOT A FAILED CALL (BH-12040). Only
+        # for a caller that names its last line (AGENT_CALL_DONE_RE). Before the
+        # marker blocks and the ladder: one would cut the answer, the other would
+        # buy it again. The stop's own rc stays on the row note.
+        local _stp=0; { [ -f "$OUT.idle" ] || [ -f "$OUT.ctxkill" ]; } && _stp=1
+        if cer_stopped_done "$OUT.json" "$RC" "$_stp" "${AGENT_CALL_DONE_RE:-}"; then
+          echo "$(STAMP) [$PROJECT] $STAGE claude: $cm was stopped (rc=$RC) after it had written its whole answer — recorded as finished (stopped_rc=$RC), no retry" >> "$HARNESS/logs/failovers.log"
+          rm -f "$OUT.idle" "$OUT.ctxkill"
+          CLI_END_NOTE="stopped_rc=$RC${CLI_END_NOTE:+;$CLI_END_NOTE}"; RC=0
         fi
         # THE ADVISOR IS FAIL-OPEN (BH-3491). A CLI that refuses --advisor at
         # launch (old CLI, a pairing or allowlist it rejects, no Fable consent)

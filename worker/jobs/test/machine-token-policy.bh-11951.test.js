@@ -339,9 +339,22 @@ test('P12 every other credential keeps its answer', async (t) => {
   const env = { HARNESS_SECRET: SECRET };
   assert.ok(credentialClass(req(FLEET), env), 'not vacuous');
   assert.equal(Boolean(credentialClass(req(`Bearer ${token()}`), env)), false);
-  // index.js line 161 is pinned by the QA suite: the hook sits above it.
+  // The hook sits above callerOf (BH-11974): no other header is read first.
   const src = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
-  assert.ok(src.includes('if (!bearerOk(req, env)) return qaReadOk(req, env) ? qaReadDispatch({ req, env, url, path, t }, ROUTES) : json(401, { error: "unauthorized" });'));
+  const hook = src.indexOf('const mt = await machineTokenDispatch(');
+  assert.ok(hook > 0 && hook < src.indexOf('const caller = await callerOf('));
+});
+
+test('P12b a machine token stays one beside another credential, and mints no caller token', async (t) => {
+  const w = await world(t); if (!w) return;
+  const env = { HUMAN_VERDICT_SIG_KEY: 'tok-fixture-sig-key', ENVELOPE_HUB_TOKEN: 'tok-fixture-hub', QA_READ_TOKEN: 'tok-fixture-qa' };
+  const headers = { 'x-participant-token': PART, 'x-envelope-hub-token': 'tok-fixture-hub', 'x-box-ops-identity': 'owner-fixture' };
+  await w.refuse('GET', '/api/queue?project=beta', { headers, env });
+  await w.refuse('POST', '/api/caller/tokens', { headers, env, body: { kind: 'hub', name: 'x', projects: ['*'] } });
+  await w.pass('GET', '/api/queue?project=alpha', { headers, env }, 200);
+  assert.equal((await w.call('GET', '/api/queue?project=alpha', { auth: 'Bearer hmt1.a.b', headers, env })).status, 401);
+  // The fleet bearer reaches the two token routes and has no claims there.
+  assert.equal((await w.call('GET', '/api/machine-token/self', { auth: FLEET })).status, 400);
 });
 
 test('P13 each lookup is a SEARCH, never a SCAN', async (t) => {

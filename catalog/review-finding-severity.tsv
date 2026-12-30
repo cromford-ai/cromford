@@ -1,0 +1,23 @@
+# catalog/review-finding-severity.tsv — BH-11926: the severity of a review
+# finding that names none. class<TAB>severity<TAB>reason. The classes are the
+# ALWAYS-BLOCK list of rules/topics/13-review-levels.md; `*` is any other class.
+# Reader: bin/lib/review-findings.sh. Only critical and high can stop a merge,
+# and only with a file and line and a proof.
+data-loss	critical	rows, documents or user input are lost
+tenant-leak	critical	one company reads or writes the data of another
+auth-bypass	critical	a person passes a check that must stop them
+money	critical	a wrong or a double charge
+destructive-migration	critical	a schema change that cannot be undone
+secret	critical	a credential is readable
+red-build	high	nothing else can land
+core-flow-broken	high	a user cannot finish the flow
+wrong-data	high	a stored or shown value is wrong
+model-id	high	the model cannot be changed without a release
+weakened-test	high	a later break is not seen
+scalable-tests	high	a vendor can stop every merge
+hardcoded-knob	high	an operator cannot change the limit
+user-flows	high	a user cannot reach the feature
+perf-at-scale	high	the read does not hold at the planned row count
+schema-shape	high	a table with no reader stays
+needs-human	high	a go-live step a user depends on
+*	high	an unknown class is not lowered by its name

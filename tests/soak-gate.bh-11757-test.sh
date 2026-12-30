@@ -44,7 +44,8 @@
 #       i = 1..7, each once
 #   K5  worker/jobs/schema.d composed by bin/schema-build.sh and applied to a
 #       fresh sqlite db (sqlite3, else python3; skip with a reason if neither)
-#       holds the 9 ci.soak.% seed rows with their values
+#       holds the 10 ci.soak.% seed rows with their values (TEST-CHANGE
+#       BH-12035: ci.soak.jobs joined them)
 #   C1  .github/workflows/harness-ci.yml holds one step "new-test soak
 #       (BH-11757)" inside the lint: job, after fast always-lints, with the
 #       pull_request + not-merge-queue condition
@@ -351,7 +352,7 @@ for (r,) in c.execute(sys.argv[3]): print(r)' "$K5DB" "$K5SQL" "$k5_q" 2>"$T/k5.
       'ci.soak.enabled.cromford=1 seed' 'ci.soak.enabled.project-4=0 seed' \
       'ci.soak.enabled.project-6=0 seed' 'ci.soak.enabled.project-1=0 seed' \
       'ci.soak.enabled.project-3=0 seed' 'ci.soak.enabled.project-2=0 seed' \
-      'ci.soak.enabled.project-5=0 seed' 'ci.soak.parallel=2 seed' 'ci.soak.runs=5 seed')
+      'ci.soak.enabled.project-5=0 seed' 'ci.soak.jobs=6 seed' 'ci.soak.parallel=2 seed' 'ci.soak.runs=5 seed')
     [ "$K5RC" = 0 ] && [ "$K5ROWS" = "$want" ] && ok \
       || bad "K5: rc $K5RC, rows: [$K5ROWS] err: $(head -c 300 "$T/k5.err")"
   fi

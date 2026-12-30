@@ -183,6 +183,10 @@
 
 _mrf_root() { local r="${HARNESS:-${H:-}}"; [ -n "$r" ] || return 1; printf '%s\n' "$r"; }
 mrf_now() { date -u +%FT%TZ; }
+# gi_git: Mr Red pushes his commits, so they carry the fleet's commit identity.
+# With no lib, gi_git is not a command and the commit fails: nothing is pushed.
+# shellcheck source=bin/lib/git-identity.sh
+. "${HARNESS:-${H:-}}/bin/lib/git-identity.sh" 2>/dev/null || . "${BASH_SOURCE[0]%/*}/git-identity.sh" 2>/dev/null || true
 _mrf_knob() { # _mrf_knob <key> <fallback> — a staff.mr-red.<key> number row
   if command -v staff_knob >/dev/null 2>&1; then staff_knob mr-red "$1" "$2"; else printf '%s\n' "$2"; fi
 }
@@ -510,9 +514,8 @@ mrf_stage() {
 }
 
 mrf_commit() {
-  local wt="${1:-}" msg="${2:-}" key="${3:-}" sha pid id=()
-  [ -n "$(git -C "$wt" config user.email 2>/dev/null)" ] || id=(-c user.name="Mr Red" -c user.email=mr-red@localhost)
-  git -C "$wt" ${id[@]+"${id[@]}"} commit -q -m "$msg" -m "Mr-Red-Action: $key" >/dev/null 2>&1 || return 1
+  local wt="${1:-}" msg="${2:-}" key="${3:-}" sha pid
+  gi_git -C "$wt" commit -q -m "$msg" -m "Mr-Red-Action: $key" >/dev/null 2>&1 || return 1
   sha=$(git -C "$wt" rev-parse HEAD) || return 1
   pid=$(git -C "$wt" diff HEAD^1 HEAD | git patch-id --stable | cut -d' ' -f1)
   printf '%s %s\n' "$sha" "${pid:-none}"

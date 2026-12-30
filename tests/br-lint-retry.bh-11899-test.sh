@@ -180,7 +180,9 @@ CLEAN() { # a new case: the PR head back, no record, no rows but the seeds
   git -C "$REPOS/tproj" worktree prune
   git -C "$REPOS/tproj" for-each-ref --format='%(refname)' refs/heads/brfix/ refs/harness/ | while read -r r; do git -C "$REPOS/tproj" update-ref -d "$r"; done
   mkdir -p "$ST/tproj" "$K/agent.d" "$T/rows" "$T/projects/p1" "$H/logs"
-  : > "$K/ev"; : > "$K/say"; : > "$K/record"; : > "$K/counts"; echo 1000 > "$K/clock"
+  # TEST-CHANGE (BH-11949): main's rules-pack.sh and ci-local.sh run as nobody on
+  # a snapshot, so the records they append to must be open to that user.
+  chmod 777 "$K"; : > "$K/ev"; chmod 666 "$K/ev"; : > "$K/say"; : > "$K/record"; : > "$K/counts"; echo 1000 > "$K/clock"
   printf '{"x":1}\n' > "$T/projects/p1/$SID.jsonl"
   ROW prepush.fix_rounds 1; ROW prepush.at_bound push
 }

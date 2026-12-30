@@ -12,7 +12,7 @@
 #   F1  the round merges origin/ticket/TK-80 (the PR's base): the brief names
 #       it, the pushed head carries the parent's tip and NOT main's commit
 #   F2  the round's last commit re-renders gen/sum.txt from the merged tree
-#       (the repo's "Generated files" table, read from the base)
+#       (the repo's "Generated files" table, read from main)
 #   F3  a PR on main: the brief still merges origin/main (unchanged)
 #
 # Drives the REAL script through `--fix-here`, the way bin/fix-round-claim.sh
@@ -47,10 +47,15 @@ fx_br_ladder_git "$DIR" "$T" || exit 1
 # child ticket/TK-81 cut from it, then the parent moves on the child's line.
 S="$T/seed"
 git -C "$S" checkout -q main
-git -C "$S" checkout -q -b ticket/TK-80 "$(git -C "$S" rev-list --max-parents=0 HEAD)"
+# Main declares the generated file too: a table row or a generator that only the
+# parent PR has is not trusted (BH-11949, tests/mc-pr-tree.bh-11949-test.sh R4).
 mkdir -p "$S/docs/verification-map/index" "$S/gen"
 printf '## Generated files\n\n| path | command |\n|---|---|\n| `gen/sum.txt` | `sh gen.sh` |\n' > "$S/docs/verification-map/index/tail.md"
 printf 'mkdir -p gen\ncksum < a.txt > gen/sum.txt\n' > "$S/gen.sh"
+( cd "$S" && sh gen.sh )
+git -C "$S" add -A; git -C "$S" commit -qm "main: a generated file"; git -C "$S" push -q origin main
+git -C "$S" checkout -q -b ticket/TK-80 "$(git -C "$S" rev-list --max-parents=0 HEAD)"
+git -C "$S" checkout -q main -- docs/verification-map/index/tail.md gen.sh
 ( cd "$S" && sh gen.sh )
 git -C "$S" add -A; git -C "$S" commit -qm "parent: a generated file"; git -C "$S" push -q origin ticket/TK-80
 git -C "$S" checkout -q -b ticket/TK-81

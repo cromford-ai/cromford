@@ -33,7 +33,7 @@
 #   CALLERS_SECTION CK_BASE CK_RC CK_SUM RB_BUILT_SHA
 #   SQUASH_OK TBR_DETAIL TBR_OLD TBR_PUBLISHED TBR_REMOTE TBR_SLUG TBR_VERDICT
 #   MNR_OUT MNR_RC MNR_SECTION PREPR_SECTION _MNR_L
-#   PV_SC_N0 _PV_RC PV_TC_RUNS PV_STOP_RED PV_STOP_CNR PV_RUNS PV_CNR_MAX PV_FILE PV_CLASS
+#   PV_SC_N0 _PV_RC PV_TC_RUNS PV_STOP_RED PV_STOP_CNR PV_RUNS PV_CNR_MAX PV_FILE PV_CLASS QA_UI
 # shellcheck shell=bash
 
 rb_pr() {
@@ -1095,6 +1095,12 @@ if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
       ${_ppg_env[@]+"${_ppg_env[@]}"} bin/prepush-gate.sh --base "$BASE" --out "$_PPG" > "$BUILD/prepush-gate.txt" 2>&1
     fi
     _PPG_SECS=$((${_PPG_SECS:-0} + SECONDS - _ppg_t0))
+    # BH-11938: the gate-after hooks, after every run, so a red that a fix round
+    # repairs is still seen. No lib on HARNESS: nothing happens.
+    if [ -n "${HARNESS:-}" ] && [ -r "$HARNESS/bin/lib/gate-after.sh" ]; then
+      command -v ga_fire >/dev/null 2>&1 || . "$HARNESS/bin/lib/gate-after.sh"
+      command -v ga_fire >/dev/null 2>&1 && ga_fire run
+    fi
   }
   _ppg_ids() { awk -F'\t' -v s="$1" '$2 == s { printf "%s%s%s", (n++ ? ", " : ""), $1, ($5 != $1 && s == "red" ? " [" $5 "]" : "") }' "$_PPG/summary.tsv" 2>/dev/null; }
   # BH-7210: catalog/ci-suite-durations.tsv is git-ignored (BH-5518), so a fresh
@@ -1150,6 +1156,7 @@ if [ -x bin/prepush-gate.sh ] && [ "$_PPG_MODE" != off ]; then
   echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE time=${_PPG_SECS}s budget=${_ppg_bud}s $_ppg_word" >> "$BUILD/pipeline.log"
   _PPG_CNR=$(_ppg_ids could-not-run)
   [ -s "$_PPG/summary.tsv" ] || _PPG_CNR="the gate itself (no summary.tsv; see prepush-gate.txt)"
+  if command -v ga_fire >/dev/null 2>&1; then ga_fire done; fi   # BH-11938: a hook may append to _PPG_CNR
   echo "$(STAMP) [$PROJECT/$KEY] PREPUSH-GATE red=[${_PPG_RED}] could-not-run=[${_PPG_CNR}]" >> "$BUILD/pipeline.log"
   # BH-11803: still red at the bound in block mode. Row prepush.at_bound = push
   # sends the head out red: the PR body section and one PR comment (the
@@ -2198,6 +2205,7 @@ fi
 # A QA FAIL gets one fix round; still failing -> demote to tier 2, which means
 # the build session may not merge it — the hub's sweep and conductor still do.
 T_QA=$(STAGE_START)
+QA_UI=0   # 1 = a UI file changed and preview QA ran or was tried (BH-11926)
 SLUG=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
 # BH-7970: the QA prompt text lives in prompts/stages/qa.md; its slots are
 # ${BRANCH}, ${SP_PREVIEW_URL} and ${BUILD}. Same signature, same bytes.
@@ -2226,7 +2234,7 @@ QA_PROMPT_MODE() {
 }
 # <<< preview-qa mode
 if [ -n "$PR_URL" ] && grep -qiE '\.(tsx|jsx|css)$|(^|/)app/|(^|/)components/|(^|/)pages/' <<<"$(git diff --name-only "$BASE"...HEAD)"; then
-  SHA=$(git rev-parse HEAD)
+  SHA=$(git rev-parse HEAD); QA_UI=1
   # wait-preview.sh's stderr goes to its own file first, so the reason a skip
   # skipped can ride onto qa.md and the PR; pipeline.log still gets every line.
   PREVIEW_URL=$("$HARNESS/bin/wait-preview.sh" "$SLUG" "$SHA" 600 2>"$BUILD/wait-preview.err"); WP_RC=$?
@@ -2281,6 +2289,13 @@ if [ -n "$PR_URL" ] && grep -qiE '\.(tsx|jsx|css)$|(^|/)app/|(^|/)components/|(^
     echo "preview unavailable — QA skipped (fail-open): ${WP_WHY:-no reason given}" > "$BUILD/qa.md"
 # <<< preview-qa skip reason
   fi
+fi
+# The preview QA result as a row bound to the sha it drove (BH-11926): evidence of
+# the merge record's preview-qa gate. It never ends or changes the build.
+if [ -n "$PR_URL" ]; then
+  [ "$QA_UI" = 1 ] || SHA=$(git rev-parse HEAD)
+  { command -v mr_qa_record >/dev/null 2>&1 || . "$HARNESS/bin/lib/merge-record.sh"; } 2>/dev/null \
+    && mr_qa_record "${SLUG:-${PRR_SLUG:-}}" "$SHA" "$QA_UI" "${WP_RC:-}" "$BUILD/qa.md" || true
 fi
 STAGE_END qa "$T_QA"
 } # end rb_pr

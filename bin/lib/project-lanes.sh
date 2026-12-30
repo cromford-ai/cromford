@@ -85,6 +85,14 @@
 # on a box (LP_PLACE=box: `fly-dedicated`, BH-7716) is enqueued the same way
 # and counts as `fly` in that line; the jobs worker hands its rows to the box.
 #
+# NO PUBLISHER, NO FLY (BH-12034). A lane with an input manifest starts on a
+# machine only from a snapshot that bin/lane-snapshot-publish.sh published on
+# the hub; without one every run ends rc 66. When such a lane is placed `fly`
+# and has no catalog/lane-run-inputs.d/<lane>.publisher.txt, its runs start here
+# and the line says `no snapshot publisher`. One warn alert,
+# lane-no-publisher-<lane>, stays open until a dispatch reads the placement and
+# the guard does not trip.
+#
 # Needs $H (the harness root). Defines functions only. Nothing runs on source.
 
 # shellcheck source=bin/lib/lane-placement.sh
@@ -165,6 +173,33 @@ _pl_start_one() {
   if [ "$n" -le 20 ]; then shown="${shown:+$shown }$p@${off}s"; else more=$((more + 1)); fi
 }
 
+# _pl_publisher_guard <lane> — the NO PUBLISHER rule of the header: moves
+# LP_PLACE from fly to hub. PL_NOPUB is then the placement row, else empty.
+_pl_publisher_guard() {
+  PL_NOPUB=""
+  command -v lp_has_publisher >/dev/null 2>&1 || return 0
+  [ "$LP_PLACE" = fly ] && lp_needs_snapshot "$1" && ! lp_has_publisher "$1" || return 0
+  PL_NOPUB="$LP_WHY"
+  LP_PLACE=hub; LP_WHY="$LP_WHY; no snapshot publisher"
+}
+
+# _pl_publisher_alert <lane> — after the runs started: raises the alert when
+# the guard tripped, else resolves an open one. A placement that could not be
+# read says nothing about the publisher, so it resolves nothing.
+_pl_publisher_alert() {
+  local lane="$1" id="lane-no-publisher-$1"
+  if [ -n "$PL_NOPUB" ]; then
+    "$H/bin/lane-alert.sh" --severity warn --id "$id" "$lane" \
+      "$lane is placed on Fly ($PL_NOPUB) and needs a hub input snapshot, but no publisher serves it. Its runs start on the hub. Add its line to cron/lanes/579-lane-snapshot-publish.cron and the file catalog/lane-run-inputs.d/$lane.publisher.txt, or set lane_placement.$lane to hub." \
+      >/dev/null 2>&1 || true
+    return 0
+  fi
+  case "$LP_WHY" in *"settings unreadable"*|"no jobs client"|"no lane-placement lib") return 0 ;; esac
+  command -v lp_alert_open >/dev/null 2>&1 && lp_alert_open "$id" || return 0
+  "$H/bin/lane-alert.sh" --resolve --id "$id" "$lane" \
+    "$lane is no longer placed on Fly without a snapshot publisher." >/dev/null 2>&1 || true
+}
+
 # pl_dispatch <lane> <period-secs> <cmd> [args...]
 pl_dispatch() {
   local lane="$1" period="$2" projects p n=0 held=0 shown="" more=0
@@ -186,6 +221,7 @@ pl_dispatch() {
   if [ "$LP_PLACE" = fly ] && ! lp_rel_cmd "$1" >/dev/null; then
     LP_PLACE=hub; LP_WHY="$LP_WHY; cmd not under bin/"
   fi
+  _pl_publisher_guard "$lane"
   while IFS= read -r p; do
     pl_name_ok "$p" || continue
     if command -v lane_project_held >/dev/null 2>&1 && lane_project_held "$lane" "$p"; then
@@ -220,6 +256,7 @@ pl_dispatch() {
       "[lane-placement] $lane: $nfail of $((nfly + live + nfail)) fly enqueue(s) failed; those projects ran on the hub. See logs/jobs-client.log" \
       >/dev/null 2>&1 || true
   fi
+  _pl_publisher_alert "$lane"
   return 0
 }
 

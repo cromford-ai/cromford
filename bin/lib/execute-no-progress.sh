@@ -81,6 +81,12 @@
 #   np_idle_window      sets _NP_IDLE_S (the effective window, 0 = off) and
 #                       _NP_IDLE_NOTE (one log line when the value was raised).
 #   np_idle_armed <cwd> rc 0 when the window is on and <cwd> is a git worktree.
+#                       With AGENT_CALL_IDLE_NO_TREE=1 (BH-12040, a caller whose
+#                       session writes no file and runs outside a worktree: the
+#                       lead review) it is armed there too, and sets
+#                       _NP_IDLE_TREE=no-tree: the worktree part of the
+#                       fingerprint is that constant, and the tokens, the
+#                       messages and the side files decide.
 #   np_idle_side <out>  the bytes of the suite progress side files: the file
 #                       HARNESS_SUITE_PROGRESS_FILE names, plus each *.progress
 #                       in the directory of <out> (the build dir).
@@ -227,8 +233,11 @@ np_idle_window() {
 
 np_idle_armed() { # np_idle_armed <cwd>
   np_idle_window
+  _NP_IDLE_TREE=""
   [ "${_NP_IDLE_S:-0}" -gt 0 ] || return 1
-  [ -n "${1:-}" ] && git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1
+  [ -n "${1:-}" ] && git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1 && return 0
+  [ "${AGENT_CALL_IDLE_NO_TREE:-}" = 1 ] || return 1
+  _NP_IDLE_TREE=no-tree
 }
 
 np_idle_side() { # np_idle_side <out-file>

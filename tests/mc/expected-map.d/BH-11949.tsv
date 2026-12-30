@@ -1,0 +1,11 @@
+# tests/mc/expected-map.d/BH-11949.tsv — BH-11949: the isolated regenerate and gates
+# of mc/rebase.sh, and the bodies that its hooks-off wrappers call. origin=lib.
+rebase	_mc_gates_isolated	lib
+rebase	_mc_nohooks	lib
+rebase	_mc_ptr_load	lib
+rebase	_mc_rebase	lib
+rebase	_mc_rebase_regen_continue	lib
+rebase	_mc_regen_generated	lib
+rebase	_mc_regen_isolated	lib
+rebase	_mc_resolve_vmap_clean_merge	lib
+rebase	_mc_restack	lib

@@ -1,0 +1,35 @@
+{
+  "id": "gate-prove",
+  "name": "Gate proof",
+  "scope": "hub",
+  "script": "bin/gate-prove.sh",
+  "cadence": "23 4 * * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-gate-prove",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "HARNESS_ROOT_OVERRIDE",
+      "type": "string",
+      "default": "/root/harness",
+      "unit": null,
+      "zero_means": null,
+      "required": false,
+      "read_in": "bin/gate-prove.sh",
+      "note": "BH-11938 test seam: the dir whose presence makes root run the examples as nobody. NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/gate-prove.log"
+  }
+}

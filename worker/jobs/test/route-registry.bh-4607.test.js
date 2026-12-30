@@ -140,7 +140,10 @@ test('N5 every route module that exports routes has a fragment or is imported by
 function scratchWorker() {
   const root = mkdtempSync(join(tmpdir(), 'bh4607-'));
   const jobs = join(root, 'worker', 'jobs');
-  for (const d of ['src', 'scripts', 'schema.d', 'package.json', join('test', 'lib'), join('test', 'route-table.d')]) {
+  // TEST-CHANGE (BH-11974): the generator and the loader also read
+  // test/route-callers-pending.d, so the scratch tree carries it.
+  for (const d of ['src', 'scripts', 'schema.d', 'package.json', join('test', 'lib'), join('test', 'route-table.d'),
+    join('test', 'route-callers-pending.d')]) {
     cpSync(join(JOBS, d), join(jobs, d), { recursive: true });
   }
   rmSync(join(jobs, 'src', 'routes.gen.js'), { force: true });
@@ -158,6 +161,8 @@ function scratchWorker() {
 
 const PROBE = 'import { json } from "../lib/http.js";\n'
   + 'export const routes = [["GET", "/api/zz-probe", () => json(200, { ok: true })]];\n';
+// TEST-CHANGE (BH-11974): a route says who may call it, or the table does not build.
+const PROBE_FRAGMENT = 'GET /api/zz-probe\n#@ GET /api/zz-probe => hub\n';
 
 async function ask(jobs) {
   const mod = await import(pathToFileURL(join(jobs, 'src', 'index.js')).href);
@@ -174,7 +179,7 @@ test('N6 END TO END: a module plus a fragment mounts a family through fetch; ind
   n6Root = a;
   try {
     writeFileSync(join(a.jobs, 'src', 'routes', 'zz-probe.js'), PROBE);
-    writeFileSync(join(a.jobs, 'test', 'route-table.d', '999-zz-probe.txt'), 'GET /api/zz-probe\n');
+    writeFileSync(join(a.jobs, 'test', 'route-table.d', '999-zz-probe.txt'), PROBE_FRAGMENT);
     assert.deepEqual(await ask(a.jobs), { status: 200, body: { ok: true } });
     assert.ok(readFileSync(join(a.jobs, 'src', 'index.js')).equals(readFileSync(join(JOBS, 'src', 'index.js'))),
       'registering the family changed index.js');

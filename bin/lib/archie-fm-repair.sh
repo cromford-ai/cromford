@@ -260,8 +260,8 @@ afm_rr_regen_guard() {
 # afm_rr_resolve_path <worktree> <path> <ticket-key> -> rc 0 resolved and
 #   staged (AFM_RR_SHAPE says how), rc 1 not (AFM_RR_NOTE says why). The
 #   conductor's own resolvers first, in mc_resolve_conflicts' order, EXCEPT a
-#   regenerated path: mc_resolve_by_regen runs the PR's generator as root, so
-#   here main's side is taken and the path is rendered again by afm_rr_regen.
+#   regenerated path: here main's side is taken and afm_rr_regen renders every
+#   such path again in one pass at the end.
 afm_rr_resolve_path() {
   local wt="$1" f="$2" mine="$3" out rc errf cmd
   AFM_RR_SHAPE=""; AFM_RR_NOTE=""

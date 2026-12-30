@@ -1,0 +1,3 @@
+# BH-11926: a [BLOCK] line of the review ends with its severity and its proof,
+# with one example line. The rest of the review prompt is the old text.
+s#is VERDICT: APPROVE\. Second-to-last line#is VERDICT: APPROVE. A [BLOCK] line names the file and line, and ends with its severity (critical or high) and its proof (the command you ran and what it printed, or the input traced to the line). Example:\n- [BLOCK wrong-data] lib/total.ts:41: the total leaves out the project-2 row. severity: high; proof: total() of the seeded invoice printed 90, the invoice says 100\nSecond-to-last line#

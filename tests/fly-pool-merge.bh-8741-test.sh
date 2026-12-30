@@ -77,7 +77,8 @@ mkrepo() {
   (cd "$FRAG" && LC_ALL=C cat [0-9][0-9][0-9][0-9]-*.sh) > "$R/bin/fly-pool.sh" && chmod 755 "$R/bin/fly-pool.sh" || return 1
   commit pre && g tag pre || return 1
   cp -p "$FRAG"/[0-9][0-9][0-9][0-9]-*.sh "$FRAG/README.md" "$R/config/fly-pool.d/" || return 1
-  commit split
+  # BH-11949: the generator that runs is origin/main's, as every lane's clone has.
+  commit split && g update-ref refs/remotes/origin/main HEAD
 }
 # frag_add <name> <function name> — add a fragment, --write, commit.
 frag_add() {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import worker from '../src/index.js';
+import { mintCaller } from '../src/lib/caller.js';
 import { openDb } from './lib/d1-sqlite.bh-1030.js';
 import { jobsSchemaSql } from './lib/jobs-schema.js';
 
@@ -19,6 +20,13 @@ const BASE = '/api/box-console-commands';
 const SCHEMA = jobsSchemaSql();
 
 const TEST_NOW = Date.now();   // determinism: ok the ONE anchor the aged fixtures are derived from
+// TEST-CHANGE (BH-11974): the create row names the hub (F2; the old
+// bearer still passes until BH-11978), so a
+// create carries the hub's caller token. The other routes keep the old bearer.
+const SIG = 'sig-key-fixture-2528';
+const NOW_S = Math.floor(TEST_NOW / 1000);
+const HUB = await mintCaller({ HUMAN_VERDICT_SIG_KEY: SIG }, { k: 'hub', n: 'hub', p: ['*'], iat: NOW_S, exp: NOW_S + 3600 },
+  new Date(TEST_NOW).toISOString());
 const ago = (s) => new Date(TEST_NOW - s * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 const TYPES = ['run_triage', 'fetch_log', 'fetch_artifact', 'chat', 'update_company_map',
@@ -28,7 +36,7 @@ async function fixture() {
   const opened = await openDb();
   assert.ok(opened, 'node:sqlite is required for this suite — CI runs node 22');
   const { db, DB } = opened;
-  const call = (path, { method = 'POST', body, secret = SECRET } = {}) => {
+  const call = (path, { method = 'POST', body, secret = path === BASE ? HUB : SECRET } = {}) => {
     const req = new Request(`https://jobs.test${path}`, {
       method,
       headers: {
@@ -37,7 +45,7 @@ async function fixture() {
       },
       ...(body === undefined || method === 'GET' ? {} : { body: JSON.stringify(body) }),
     });
-    return worker.fetch(req, { DB, HARNESS_SECRET: SECRET })
+    return worker.fetch(req, { DB, HARNESS_SECRET: SECRET, HUMAN_VERDICT_SIG_KEY: SIG })
       .then(async (res) => ({ status: res.status, body: await res.json().catch(() => null) }));
   };
   const row = (id) => db.prepare('SELECT * FROM box_console_commands WHERE command_id=?').get(id) ?? null;

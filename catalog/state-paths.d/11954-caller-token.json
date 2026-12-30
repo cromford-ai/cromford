@@ -1,0 +1,3 @@
+[
+    {"path": "caller-token", "class": "box-local", "authority": "the signed caller token cache of bin/lib/caller-token.sh (BH-11974)", "note": "state/caller-token, state/caller-token.<purpose>: one line `<iat> <exp> <token>`, mode 600, written through a temp file and a rename. state/caller-token.wait: the epoch second of the last failed mint. It proves nothing by itself: the jobs worker verifies the signature on every request. Losing it costs one mint. A live credential, so bin/state-backup.sh leaves it out of the off-box copy. Machine-local, never carried"}
+]

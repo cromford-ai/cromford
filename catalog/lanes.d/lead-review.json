@@ -51,7 +51,7 @@
       "max": 14400,
       "unit": "seconds",
       "zero_means": null,
-      "note": "Wall time in which the tick starts reviews. No new review starts past it; one already running finishes and records, and the tick waits for it. Each review's budget is this many seconds from its own start: the host suite gets half of what is left and the reviewer the rest."
+      "note": "Wall time in which the tick starts reviews. No new review starts past it; one already running finishes and records, and the tick waits for it. Each review's budget for the rules pack, the host suite and the lenses after the reviewer is this many seconds from its own start: the host suite gets half of what is left. The reviewer call has its own time, LEAD_REVIEW_REVIEWER_MAX_S (BH-12040)."
     },
     {
       "env": "LEAD_REVIEW_DIFF_MAX_BYTES",

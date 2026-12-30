@@ -71,6 +71,17 @@
 #                                that leaves a project out, leaves it in
 #                                LP_B_LEFT: only an answer makes a project fly.
 #
+#   lp_needs_snapshot <lane>     rc 0 when the lane has an input manifest
+#                                (<lane>.ro, .rw or .wo in the manifest dir):
+#                                its Fly run starts only on a hub snapshot
+#   lp_has_publisher <lane>      rc 0 when <lane>.publisher.txt is in the same
+#                                dir: the lanes that
+#                                cron/lanes/579-lane-snapshot-publish.cron
+#                                serves (BH-12034). Both are file tests, no fork
+#   lp_alert_open <id>           rc 0 when this box's alert state file for <id>
+#                                exists and is not stamped resolved, so a caller
+#                                forks lane-alert.sh --resolve only then
+#
 # The root is ${HARNESS:-${H:-}}. Defines functions only. Nothing runs on
 # source; the jobs client is loaded on the first call that needs it.
 
@@ -188,6 +199,38 @@ lp_decide() {
     LP_PLACE=hub; LP_BOX=""; LP_WHY="hub_only: $reason"
   fi
   return 0
+}
+
+# _lp_mdir — sets LP_MD to the manifest dir, by the rule of _lri_mdir
+# (bin/lib/lane-run-inputs.sh).
+_lp_mdir() {
+  local root="${HARNESS:-${H:-}}" s="${BASH_SOURCE[0]}"
+  if [ -n "${LRI_MANIFEST_DIR:-}" ]; then LP_MD="$LRI_MANIFEST_DIR"
+  elif [ -n "$root" ] && [ -d "$root/catalog/lane-run-inputs.d" ]; then LP_MD="$root/catalog/lane-run-inputs.d"
+  else
+    case "$s" in */*) s="${s%/*}" ;; *) s=. ;; esac
+    LP_MD="$s/../../catalog/lane-run-inputs.d"
+  fi
+}
+
+lp_needs_snapshot() {
+  [ -n "${1:-}" ] || return 1
+  _lp_mdir
+  [ -f "$LP_MD/$1.ro" ] || [ -f "$LP_MD/$1.rw" ] || [ -f "$LP_MD/$1.wo" ]
+}
+
+lp_has_publisher() {
+  [ -n "${1:-}" ] || return 1
+  _lp_mdir
+  [ -f "$LP_MD/$1.publisher.txt" ]
+}
+
+lp_alert_open() {
+  local root="${HARNESS:-${H:-}}" f s
+  [ -n "${1:-}" ] && [ -n "$root" ] || return 1
+  f="${ALERT_STATE_DIR:-$root/state/alerts}/$1.json"
+  [ -s "$f" ] && s=$(<"$f") || return 1
+  ! [[ $s =~ \"resolved_at\":[[:space:]]*[1-9] ]]
 }
 
 lp_rel_cmd() {

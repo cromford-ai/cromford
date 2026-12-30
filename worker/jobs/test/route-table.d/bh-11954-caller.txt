@@ -1,0 +1,6 @@
+# BH-11974: caller tokens. The mint also needs x-envelope-hub-token, checked in
+# the handler; it is unmarked so that the hub's first mint works on the old bearer.
+POST /api/caller/tokens
+#@ POST /api/caller/tokens => hub,operator
+GET /api/caller/whoami
+#@ GET /api/caller/whoami => hub,box,builder,lane,operator,enrol,lead,console,participant
