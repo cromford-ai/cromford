@@ -192,6 +192,9 @@ if harness_pr_list "$SLUG" open number,url,isDraft,headRefName > "$WORK/list" 2>
       # and refuses again until a --source human verdict stands.
       4) NEEDHV=$((NEEDHV + 1))
          alert_once "rule-adopt-nhv-$N-$H12" "$URL @$H12 has a lead $V but $(head -1 <<<"$OUT")" || true ;;
+      # Nothing was written and the next tick asks again (BH-11928: a specialist
+      # review is owed on this head). Not an alert.
+      99) log "#$N @$H12: not queued this tick: $(head -1 <<<"$OUT")" ;;
       *) alert_once "rule-adopt-enqueue-$N-$H12" "$URL @$H12 has a lead $V but mc_enqueue rc $RC: $(head -1 <<<"$OUT")" || true ;;
     esac
   done < <(jq -r '.[] | [(.number|tostring), .url, (.isDraft|tostring), (.headRefName // "")] | @tsv' "$WORK/list")

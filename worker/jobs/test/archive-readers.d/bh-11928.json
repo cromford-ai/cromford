@@ -1,0 +1,15 @@
+{
+ "ticket": "BH-11928",
+ "note": "The author read of the review router (src/routes/review-plan.js AUTHOR_SQL): the newest execute row of the ticket of an open PR. The build that opened the PR wrote it, so it is recent and stays on the hot store. A miss is not an error: the plan then uses review.specialists.author_vendor_default and says `author vendor assumed`. Read by test/archive-readers.bh-6779.test.js R1.",
+ "readers": [
+  {
+   "file": "src/routes/review-plan.js",
+   "line_hint": 65,
+   "match": "SELECT model, runner FROM cost_rows",
+   "table": "cost_rows",
+   "window": "the newest execute row of one ticket whose PR is open",
+   "class": "poll",
+   "status": "hot-only"
+  }
+ ]
+}

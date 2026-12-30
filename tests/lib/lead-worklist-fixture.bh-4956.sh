@@ -37,6 +37,8 @@
 #                                             bv.<n>.none = 404 | bv.<n>.fail = 500 | else APPROVE
 #                                             bound to the PR's needs-review head (head.<n>, $SHA)
 #     GET  /api/fix-rounds                    fixrounds.json | {fix_round_jobs:[]}; fixrounds.fail = 500
+#     GET/POST /api/review-plan*              404, a worker with no such route (BH-11928);
+#                                             tests/lib/review-specialists-fixture.bh-11928.sh has the real one
 #     POST /api/wakes/lane                    200
 #     GET  /api/call-guard?...&fp=            BH-7792: callguard.paid holds N = one row for
 #                                             that fp with paid N; else rows:[]
@@ -237,6 +239,7 @@ case "\$m \$p" in
       f=\$(printf '%s' "\$p" | sed -n 's/.*[?&]fp=\([^&]*\).*/\1/p'); f=\$(printf '%b' "\${f//%/\\\\x}")
       out=\$(jq -nc --arg f "\$f" --argjson n "\$(cat "$FX/callguard.paid")" '{rows:[{project:"demo-os", stage:"lead-head", fp:\$f, paid:\$n, refused:0}], hours:24}')
     else out='{"rows":[],"hours":24}'; fi ;;
+  "GET /api/review-plan"*|"POST /api/review-plan"*) code=404; out='{"error":"unknown endpoint"}' ;;
   "GET /api/fix-rounds"*)
     if [ -e "$FX/fixrounds.fail" ]; then code=500; out='{"error":"fixture outage"}'
     else out=\$(cat "$FX/fixrounds.json" 2>/dev/null || echo '{"fix_round_jobs":[],"truncated":false}'); fi ;;

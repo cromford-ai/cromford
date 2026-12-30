@@ -1,0 +1,17 @@
+# BH-11928: the review router's plan of one head and the result of each lens.
+# The boxes plan, claim, post a result and read readiness. Bearer-gated.
+# A builder has no line here: the machine that wrote the code does not record its review.
+GET /api/review-plan/context
+#@ GET /api/review-plan/context => hub,box,lead
+GET /api/review-plan/ready
+#@ GET /api/review-plan/ready => hub,box,lead
+GET /api/review-plan/owed
+#@ GET /api/review-plan/owed => hub,box,lead
+POST /api/review-plan/claim
+#@ POST /api/review-plan/claim => hub,box,lead
+POST /api/review-plan/result
+#@ POST /api/review-plan/result => hub,box,lead
+POST /api/review-plan
+#@ POST /api/review-plan => hub,box,lead
+GET /api/review-plan
+#@ GET /api/review-plan => hub,box,lead

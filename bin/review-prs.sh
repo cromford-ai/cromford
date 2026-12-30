@@ -397,6 +397,8 @@ trap 'command -v job_lane_close >/dev/null 2>&1 && job_lane_close "$REVIEW_RC" "
 # BH-5914: the conductor-verdict rule, sourced inside the block the suites run.
 # shellcheck source=bin/lib/conductor-verdict.sh
 [ -r "$HARNESS/bin/lib/conductor-verdict.sh" ] && . "$HARNESS/bin/lib/conductor-verdict.sh"
+# shellcheck source=bin/lib/review-ready.sh
+[ -r "$HARNESS/bin/lib/review-ready.sh" ] && . "$HARNESS/bin/lib/review-ready.sh"
 hold_conductor_owns_merges() { command -v flag_active >/dev/null 2>&1 \
   && flag_active conductor-owns-merges || [ -f "$HARNESS/flags/conductor-owns-merges" ]; }
 # The fleet kill switch, or this project's own toggle (#2322).
@@ -616,6 +618,10 @@ merge_step() { # merge_step <num> <sha> <served-by> [author]; sets MERGED=yes|no
   # the MERGE_REFUSED line; RP_FENCED=1 hands merge_retry its attempt back, as
   # the other holds do, so a held head is not counted toward the retry alert.
   elif command -v cv_hold >/dev/null 2>&1 && cv_hold "$SLUG" "$NUM" "$SHA" "$LOG" "$(STAMP) [$PROJECT] #$NUM"; then
+    RP_FENCED=1
+  # BH-11928: in enforce, a planned specialist lens does not stand on this head.
+  # rs_merge_hold has logged the MERGE_HELD line. Not an attempt, as above.
+  elif command -v rs_merge_hold >/dev/null 2>&1 && rs_merge_hold "$SLUG" "$NUM" "$SHA" "$PROJECT" "$LOG" "$(STAMP) [$PROJECT] #$NUM"; then
     RP_FENCED=1
   else
     # THE METHOD COMES FROM THE REPO (BH-1313/BH-1428). This lane merges from a

@@ -155,6 +155,7 @@
 #                            [--report-url <https-url>] [--note "<one line>"]
 #                            [--review-tier low|medium|high] [--review-mode full|intent|risk-tier]
 #                            [--break-it clean|failed:<k>|could-not-run]
+#                            [--block-class <class>[,<class>...]]   BLOCK only
 #   bin/lead-verdict.sh show <owner/repo> <pr> [<head-sha>]
 #   bin/lead-verdict.sh request <owner/repo> <pr> <head-sha> [--notes <text>] [--prior <ref>]
 #                               [--priority <1..1000>]   nudge (request) a lead review of that head
@@ -411,7 +412,7 @@ lv_dismiss_stale() {
 
 lv_post() {
   [ $# -ge 4 ] || usage
-  local repo="$1" pr="$2" sha verdict="$4" source=lead model="" reviewer="" url="" note="" body resp state desc rtier="" rmode="" bi=""
+  local repo="$1" pr="$2" sha verdict="$4" source=lead model="" reviewer="" url="" note="" body resp state desc rtier="" rmode="" bi="" cls=""
   sha=$(printf '%s' "$3" | tr 'A-F' 'a-f'); shift 4
   lv_key_ok "$repo" "$pr"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "head-sha must be the full 40-hex sha the review read, got '$sha'"
@@ -433,6 +434,13 @@ lv_post() {
       --break-it)
         case "$2" in clean|could-not-run|failed:[1-9]|failed:[1-9][0-9]|failed:[1-9][0-9][0-9]) bi="$2" ;;
           *) echo "lead-verdict: break-it must be clean, failed:<k> (k 1..999) or could-not-run, got '$2'" >&2; exit 2 ;; esac ;;
+      # BH-11928: the classes of the `[BLOCK <class>]` lines, a comma list. The
+      # worker's own rule (blockClassOf in worker/jobs/src/routes/verdicts.js).
+      --block-class)
+        [ "$verdict" = BLOCK ] || { echo "lead-verdict: block-class is only for BLOCK, not $verdict" >&2; exit 2; }
+        { [[ "$2" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] && [ "${#2}" -le 200 ]; } \
+          || { echo "lead-verdict: block-class must be a comma list of [a-z0-9-] class names, <= 200 chars, got '$2'" >&2; exit 2; }
+        cls="$2" ;;
       *) usage ;;
     esac
     shift 2
@@ -483,11 +491,12 @@ lv_post() {
     exit 5
   fi
   body=$(jq -nc --arg r "$repo" --argjson p "$pr" --arg h "$sha" --arg v "$verdict" --arg s "$source" \
-    --arg m "$model" --arg rv "$reviewer" --arg u "$url" --arg n "$note" --arg rt "$rtier" --arg rm "$rmode" --arg bi "$bi" \
+    --arg m "$model" --arg rv "$reviewer" --arg u "$url" --arg n "$note" --arg rt "$rtier" --arg rm "$rmode" --arg bi "$bi" --arg cls "$cls" \
     '{repo:$r,pr:$p,head_sha:$h,verdict:$v,source:$s}
      + (if $rt == "" then {} else {review_tier:$rt} end)
      + (if $rm == "" then {} else {review_mode:$rm} end)
      + (if $bi == "" then {} else {break_it:$bi} end)
+     + (if $cls == "" then {} else {block_class:$cls} end)
      + (if $m == "" then {} else {reviewer_model:$m} end)
      + (if $rv == "" then {} else {reviewer:$rv} end)
      + (if $u == "" then {} else {report_url:$u} end)
@@ -534,7 +543,7 @@ lv_post() {
   fi
   # BH-5352: the prefix follows the row the worker wrote, never this client's mode.
   desc=$(vs_lead_desc "$(printf '%s' "$resp" | jq -c '.verdict' 2>/dev/null)" "$desc")
-  if vs_publish "$repo" "$sha" "$state" "$desc" "$url"; then
+  if VS_PR="$pr" vs_publish "$repo" "$sha" "$state" "$desc" "$url"; then
     [ -z "$lane_hit" ] || lv_lane_comment "$repo" "$pr" "$sha" "$lane_hit"
     [ "$verdict" = BLOCK ] || lv_dismiss_stale "$repo" "$pr" "$sha" "$verdict" "#$(printf '%s' "$resp" | jq -r '.verdict.id // "?"')" "$source"
     return 0
@@ -579,6 +588,24 @@ lv_show() {
      elif .standing == null then "standing on \(.head[0:12]): none"
      else "standing on \(.head[0:12]): \(.standing.verdict) (\(.standing.source), #\(.standing.id)\(.standing | carried))" end),
     (.rows[] | "#\(.id)\t\(.created_at)\t\(.head_sha[0:12])\t\(.verdict)\t\(.source)\t\(.reviewer_model // "-")\t\(.report_url // "-")\(if .retracted_at then "\tretracted:\(.retract_reason // "?")" else "" end)")'
+  lv_show_plan "$repo" "$pr" "$head"
+}
+
+# lv_show_plan <owner/repo> <pr> <head|""> — BH-11928: the stored plan of the
+#   specialist lenses, after the verdict rows. One TAB-separated line per row:
+#   plan, head, lens, status, verdict, block class, trigger rule, reason, model,
+#   vendor, cost. A read that fails is said and never changes the exit code.
+lv_show_plan() {
+  local out
+  out=$(lv_req GET "/api/review-plan?repo=$1&pr=$2${3:+&head=$3}" 2>/dev/null) \
+    && out=$(printf '%s' "$out" | jq -r '
+      def f: if . == null or . == "" then "-" else tostring | gsub("[\u0000-\u001f]"; " ") end;
+      if (.rows | type) != "array" then error("no rows")
+      elif (.rows | length) == 0 then "plan: none stored"
+      else .rows[] | ["plan", .head_sha[0:12], (.lens | f), (.status | f), (.verdict | f), (.block_class | f), (.trigger_rule | f),
+        (.reason | f), (.reviewer_model | f), (.reviewer_vendor | f), (.cost_usd // "unknown" | tostring)] | join("\t") end' 2>/dev/null) \
+    || out="review plan: unreadable"
+  printf '%s\n' "$out"
 }
 
 # lv_lr_load — bin/lib/lead-reviews.sh, loaded by request/list only: post and

@@ -149,6 +149,36 @@ grep -q "api -i -X POST repos/$SLUG/issues/77/comments -f body=@mergifyio queue"
 : > "$T/posts.txt"; : > "$MC_ATTEMPTS"; xe
 [ "$(posts)" = 0 ] && ok || bad "X0 a second tick on the same head posts nothing (got $(posts))"
 
+# X0b (BH-11928) a planned specialist lens that does not stand holds the enqueue in
+# enforce. The real rs_ready and the real request (mc_specialists_ask) run; the worker's
+# answer is $T/fx/ready.
+# shellcheck source=bin/merge-conductor.d/bh-11928-specialists.sh
+. "$DIR/bin/merge-conductor.d/bh-11928-specialists.sh"
+command -v rs_ready >/dev/null 2>&1 && command -v mc_specialists_ask >/dev/null 2>&1 && ok || bad "X0b setup: rs_ready or mc_specialists_ask is not loaded"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/lv.txt"\necho "requested lead review #r9 on x (requested)"\n' "$T" > "$H/bin/lead-verdict.sh"; chmod +x "$H/bin/lead-verdict.sh"
+_jobs_req() { [ -f "$T/fx/ready" ] || return 1; cat "$T/fx/ready"; }
+xs() { ( export JOBS_URL=http://worker.test HARNESS_SECRET=fixture; ACTIONS=1; KILL=0; xe ); }
+LENS='"owed":[{"lens":"access","status":"planned","verdict":null}],"why":"access planned"'
+reset; rm -f "$T/lv.txt"; xpr 77 "$H1"; echo "{\"ready\":false,\"mode\":\"enforce\",$LENS}" > "$T/fx/ready"; xs
+[ "$(posts)" = 0 ] && ok || bad "X0b enforce, an owed lens: nothing is posted (got $(posts))"
+grep -q "AUTOENQUEUE $SLUG#77 not enqueued at ${H1:0:8}: specialist-review" "$MC_LOG" && ok || bad "X0b the skip names the gate (log: $(cat "$MC_LOG"))"
+[ -e "$T/lv.txt" ] && bad "X0b a planned lens is not asked for again ($(cat "$T/lv.txt"))" || ok
+echo '{"ready":true,"mode":"enforce","owed":[],"why":""}' > "$T/fx/ready"; xs
+[ "$(posts)" = 1 ] && ok || bad "X0b the lens stands on the same head: posted (got $(posts); log: $(cat "$MC_LOG"))"
+# The shadow control: ready:true with the same lens owed.
+reset; xpr 77 "$H1"; echo "{\"ready\":true,\"mode\":\"shadow\",$LENS}" > "$T/fx/ready"; xs
+[ "$(posts)" = 1 ] && ok || bad "X0b shadow control: posted (got $(posts))"
+# No plan at all. The PR has no conductor row, so this path asks for it, once per head.
+reset; xpr 77 "$H1"; echo '{"ready":false,"mode":"enforce","owed":[{"lens":"router","status":null,"verdict":null}],"why":"plan missing"}' > "$T/fx/ready"; xs; xs
+[ "$(posts)" = 0 ] && ok || bad "X0b no plan: nothing is posted (got $(posts))"
+[ "$(grep -c "^request $SLUG 77 $H1 --notes auto: specialist-lenses" "$T/lv.txt" 2>/dev/null)" = 1 ] && ok || bad "X0b no plan: 1 request over 2 ticks (got $(cat "$T/lv.txt" 2>/dev/null))"
+# An unreadable plan: enforce holds, shadow does not.
+for XW in "enforce 0" "shadow 1"; do
+  reset; xpr 77 "$H1"; ( setting_get() { printf '%s' "${XW% *}"; }; xs )
+  [ "$(posts)" = "${XW#* }" ] && ok || bad "X0b ${XW% *}, an unreadable plan: want ${XW#* } posts, got $(posts)"
+done
+unset -f _jobs_req
+
 # X2 a standing BLOCK on the head; a REQUEST_CHANGES verdict on the head.
 reset; xpr 77 "$H1"; echo BLOCK > "$T/fx/standing-77"; xe
 [ "$(posts)" = 0 ] && ok || bad "X2 a standing BLOCK on the head must never post (got $(posts))"

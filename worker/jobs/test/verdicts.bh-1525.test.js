@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import worker, { CREATED_TABLES } from '../src/index.js';
+import { ADDED_COLUMNS } from '../src/lib/core.js';
 import { jobsSchemaSql } from './lib/jobs-schema.js';
 
 // BH-1525 — lead verdicts become rows. Driven against THE SQL THAT SHIPS
@@ -213,7 +214,13 @@ test('a route reached before the schema apply creates its own table (CREATED_TAB
   assert.throws(() => db.prepare('DELETE FROM verdicts').run(), /append-only/);
   assert.ok(Array.isArray(CREATED_TABLES.verdicts));
   const cols = (d) => d.prepare('PRAGMA table_info(verdicts)').all().map((c) => `${c.name}:${c.type}:${c.notnull}`);
-  assert.deepEqual(cols(db), cols(openDb()));
+  // TEST-CHANGE (BH-11928): the CREATE is frozen (core-overrides.bh-8447), so a
+  // later column (block_class) is only in core.d ADDED_COLUMNS. The route's table
+  // is the shipped one plus exactly those columns, in order.
+  const shipped = cols(openDb());
+  const have = new Set(shipped.map((c) => c.split(':')[0]));
+  const late = ADDED_COLUMNS.verdicts.filter(([n]) => !have.has(n)).map(([n, type]) => `${n}:${type}:0`);
+  assert.deepEqual(cols(db), [...shipped, ...late]);
   // Re-running the shipped schema over it is a no-op.
   db.exec(SCHEMA);
 });

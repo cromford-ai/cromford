@@ -28,6 +28,8 @@
 #                 critical lane-alert (lead-inbuild-noapprove-<id>), and the
 #                 next tick checks again. An unreadable ledger = next tick.
 #              1c. BH-8476, BLOCK only, before the post: the report is read
+#                 (BH-11928: the classes of its `- [BLOCK <class>]` lines go to
+#                 the row as --block-class; none when it was not read whole)
 #                 (lrl_report_fetch, the rule step 2b uses). Unreadable = no
 #                 post, no stamp, next tick. This head's whole report with no
 #                 line starting `- [BLOCK` is INCONCLUSIVE (lrl_inconclusive):
@@ -239,6 +241,9 @@ done
 # BH-5213: step 2d's own-review rule. Without it lrl_dismiss stamps nothing and retries.
 # shellcheck source=/dev/null
 [ -r "$H/bin/lib/lead-stale-review.sh" ] && . "$H/bin/lib/lead-stale-review.sh" 2>/dev/null
+# BH-11928, fail-open: without it a BLOCK is posted with no block_class.
+# shellcheck source=/dev/null
+[ -r "$H/bin/lib/review-specialists.sh" ] && . "$H/bin/lib/review-specialists.sh" 2>/dev/null
 
 mkdir -p "$STATE" 2>/dev/null
 # A tick dedupe, never a queue: a second tick while one runs skips and leaves rerun-owed for the holder.
@@ -954,7 +959,7 @@ while IFS= read -r ROW; do
       # no `- [BLOCK` line is inconclusive: no row, no status (lrl_inconclusive).
       # An unread report posts nothing this tick; one that is not provably
       # empty (truncated, a pointer, another head's) posts as before.
-      EB=post
+      EB=post; CLS=""
       if [ "$HAVE" = 0 ] && [ "$VERDICT" = BLOCK ] && { [ "$SUPERSEDES" = - ] || [ "${NEWER:--}" = - ]; }; then
         RF=$(mktemp "${TMPDIR:-/tmp}/lead-review-land-e.XXXXXX") || { log "mktemp failed; $ID skipped"; continue; }
         lrl_report_fetch "$ROW" "$REPO" "$PR" "$HEAD" "$RF"
@@ -964,6 +969,10 @@ while IFS= read -r ROW; do
         elif lrl_report_empty "$RF"; then
           IRC=0; lrl_inconclusive "$ID" "$SAFE_ID" "$REPO" "$PR" "$HEAD" "$RF" || IRC=$?
           if [ "$IRC" = 0 ]; then EB=stamp; else EB=skip; fi
+        elif [ "$LRL_ARC" = 0 ] && [ "$LRL_TRUNC" = 0 ] && command -v _rsp_classes >/dev/null 2>&1; then
+          # BH-11928: the classes are stored now, not parsed from the report later.
+          _rsp_blocks "$RF" > "$RF.b" && CLS=$(_rsp_classes "$RF.b")
+          rm -f "$RF.b"
         fi
         rm -f "$RF"
         [ "$EB" = skip ] && continue
@@ -1004,6 +1013,7 @@ while IFS= read -r ROW; do
           https://*) ARGS+=(--report-url "$REF") ;;
           *) NOTE="$NOTE report:$REF" ;;
         esac
+        [ -z "$CLS" ] || ARGS+=(--block-class "$CLS")
         ARGS+=(--note "$NOTE")
         # BH-3348: post exits 3 when the PR head moved off the reviewed sha
         # (nothing written) and 4 when the row is recorded but the lead-verdict

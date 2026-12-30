@@ -72,6 +72,10 @@ case "$M $URL" in
     jq -nc --arg v "$(cat "$VD/lead" 2>/dev/null)" '{settings: (if $v == "" then [] else [{key:"lead_pr_authors",value:$v}] end)}'
     printf '200\n' ;;
   "GET "*/api/settings*) printf '{"settings":[]}\n200\n' ;;
+  # BH-11928: may the head merge, as far as the specialist reviews go. No $VD/ready = a
+  # worker without the route.
+  "GET "*/api/review-plan/ready*)
+    if [ -f "$VD/ready" ]; then printf '%s\n200\n' "$(cat "$VD/ready")"; else printf '{"error":"not found"}\n404\n'; fi ;;
   "POST "*/api/merge-queue*)
     printf '%s\n' "$BODY" >> "$VD/mq-posts"
     printf '{"merge":{"status":"queued"},"duplicate":false}\n201\n' ;;
@@ -482,6 +486,7 @@ cp "$DIR/bin/merge-sweep.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/jobs-client.sh" 
 mkdir -p "$ST/h/bin/lib" && cp -rL "$DIR/bin/lib/ms" "$ST/h/bin/lib/" || exit 1   # BH-5242: the sweep loads bin/lib/ms/
 mkdir -p "$ST/h/bin/lib/jobs"; cp "$DIR"/bin/lib/jobs/*.sh "$ST/h/bin/lib/jobs/"
 cp "$DIR/bin/lib/ticket-ownership.sh" "$DIR/bin/lib/hold.sh" "$DIR/bin/lib/block-gate.sh" "$DIR/bin/lib/verdicts.sh" "$ST/h/bin/lib/"
+( cd "$DIR" && scratch_install_closure bin/lib/review-ready.sh "$ST/h" ) >/dev/null || bad "S0: no closure of bin/lib/review-ready.sh"   # BH-11928
 for s in beat.sh deploy-request.sh codegraph-ensure.sh; do printf '#!/bin/bash\nexit 0\n' > "$ST/h/bin/$s"; chmod +x "$ST/h/bin/$s"; done
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/alerts"\nexit 0\n' "$ST" > "$ST/h/bin/lane-alert.sh"; chmod +x "$ST/h/bin/lane-alert.sh"
 printf 'issuer example-org/issuer - - - box-issuer\n' > "$ST/h/fleet.conf"
@@ -551,6 +556,14 @@ vd_reset; vd_put "$H0" MERGE lead; sweep "$LEAD"
 vd_reset; touch "$VD/lead-down"; sweep "$LEAD"
 [ -s "$ST/merged.txt" ] && bad "S4: an unreadable lead row must not merge ($(cat "$ST/merged.txt"))" || ok
 [ "$(lead_alerts "$ST/alerts")" = 1 ] && ok || bad "S4: the lead-row outage raises the lane-wide alert ($(cat "$ST/alerts" 2>/dev/null); log $(tail -3 "$SLOG" 2>/dev/null))"
+# S5 (BH-11928). An owed specialist review holds the sweep in enforce. In shadow the
+# worker answers ready:true with the same review owed, and the sweep merges.
+OWED='"owed":[{"lens":"access","status":"planned","verdict":null}],"why":"access planned"'
+vd_reset; printf '{"ready":false,"mode":"enforce",%s}' "$OWED" > "$VD/ready"; sweep "app/cromford"
+[ -s "$ST/merged.txt" ] && bad "S5: merge-sweep merged a head that owes a specialist review ($(cat "$ST/merged.txt"))" || ok
+[ "$(grep -c "MERGE_HELD specialist-review on ${H1:0:12}: access planned" "$SLOG" 2>/dev/null)" = 1 ] && ok || bad "S5: one MERGE_HELD specialist-review line ($(tail -4 "$SLOG" 2>/dev/null))"
+vd_reset; printf '{"ready":true,"mode":"shadow",%s}' "$OWED" > "$VD/ready"; sweep "app/cromford"
+[ -s "$ST/merged.txt" ] && ok || bad "S5 control: shadow merges ($(tail -4 "$SLOG" 2>/dev/null))"
 
 # ════════════════════════════════════════════════════════════════════════════
 # E. bin/run-build.sh's tier-2 APPROVE enqueue — BOTH spellings of it.

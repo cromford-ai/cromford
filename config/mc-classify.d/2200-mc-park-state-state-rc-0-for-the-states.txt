@@ -40,6 +40,7 @@ mc_ttl() {
     BLOCKED_HUMAN) d=7200 ;;   # 2h: the resolver's ladder runs every 10 min, so two hours is many rungs
     NEEDS_HUMAN_VERDICT) d=3600 ;;  # an hour: only a person moves it, so the page is the hand-off (BH-3777)
     WAIT_LEAD)     d=21600 ;;  # 6h: a lead review is a queued model run on a box (BH-8890); knob MC_TTL_WAIT_LEAD
+    WAIT_SPECIALIST) d=21600 ;; # 6h: a specialist lens is a model run too, with retries (BH-11928); knob MC_TTL_WAIT_SPECIALIST
     WAIT_MIGRATION) d=86400 ;; # a day: a person or the apply workflow moves it, and its alert went out per head (BH-9368); knob MC_TTL_WAIT_MIGRATION
     RED_TWICE)     d=7200 ;;
     *)             d=-1 ;;     # MERGED, CLOSED, ABANDONED and anything unknown

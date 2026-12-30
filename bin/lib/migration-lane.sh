@@ -238,6 +238,15 @@ ml_gate_pr() {
   if [ "$st" != clear ] || [ "${#vh}" -lt 7 ] || [ "${head#"$vh"}" = "$head" ]; then
     ML_WHY="no conductor clear verdict on ${head:0:8}${st:+ (row: $st ${vh:0:8})}"; return 1
   fi
+  # The planned specialist lenses (BH-11928, enforce only). The conductor writes
+  # its clear row before it asks this, so the row above does not answer it. Asked
+  # here and not at the merge: the lane applies the migration to production first.
+  rc=0; rs_ready "$slug" "$head" "$n" "$P" || rc=$?
+  case "$rc" in
+    0) ;;
+    3) [ -z "$RS_WHY" ] || ml_log "#$n specialist-review: $RS_WHY" ;;
+    *) ML_WHY="specialist-review on ${head:0:8}: $(ml_flat "${RS_WHY:-no answer (rc $rc)}")"; return 1 ;;
+  esac
   # A concurrent index is never run by the lane. The operator applies it by
   # hand; the PR then passes this gate on the first tick where production
   # lists every such file applied with the checksum of this head, and rides a

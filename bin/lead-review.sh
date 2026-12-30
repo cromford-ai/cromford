@@ -246,6 +246,16 @@
 #                           review-intent)` and `- checklist: none (intent
 #                           review)`. No route, or no intent.md, is the full
 #                           review on lead.review, logged.
+#   specialist lenses (BH-11928) gate 45 (bin/lib/lead-gates.d/45-specialists.sh)
+#                           stores which lenses a worklist head gets, with
+#                           bin/lib/review-specialists.sh. After the report is
+#                           written, rs_settle runs each owed lens (stage and
+#                           route review-access) and adds one report line. Mode
+#                           enforce (review.specialists_mode): a lens BLOCK goes
+#                           into the report and makes it a BLOCK; a head where a
+#                           lead MERGE stands gets its lenses only (rs_only,
+#                           reviewer model lens-only). A BLOCK made before the
+#                           model call runs no lens.
 #   report state/lead-reviews/<key>.md -> artifact (ref = that path, detail =
 #   {body,path,verdict[,truncated]}, lr_detail; a truncated detail first pushes
 #   the whole report to the job's transcripts as source lead_report through
@@ -854,6 +864,13 @@ review_one() {
   mkdir -p "$H/state/lead-reviews"
   report="$H/state/lead-reviews/$key.md"; empty="$H/state/lead-reviews/$key.empty"
   hdr="# Lead review $key ($repo#$pr at $sha)"
+  # >>> specialist lenses (BH-11928): the plan, then only the lenses when a lead MERGE stands.
+  RS_MODE=""
+  if command -v rs_plan >/dev/null 2>&1; then
+    RS_PR_JSON="$pr_json" rs_plan "$repo" "$pr" "$sha" "$project" 7>&- 8>&- || true
+    rs_only "$id" "$job" "$repo" "$pr" "$sha" "$project" "$key" "$report" "$hdr" "$bfp" 7>&- 8>&- && return
+  fi
+  # <<< specialist lenses
   # rc 3 = no row, or an old row with no detail; rc 1 = the worker could not be
   # asked, which says nothing about rows. Both read the disk.
   ad=$(job_artifact_detail lead_review_report "$job"); rc=$?; akind=""
@@ -1685,6 +1702,9 @@ review_one() {
   case "$bires" in clean|could-not-run|failed:*) LR_DONE_DETAIL="${LR_DONE_DETAIL:+$LR_DONE_DETAIL }break-it:$bires" ;; esac
   lr_block_no_finding "$verdict" "$report" && { log "$key: BLOCK report has no '- [BLOCK' finding line; refused (outcome failed, detail block-no-finding)"
     LR_DONE_DETAIL=""; fail_terminal "$id" "$job" "$sha" block-no-finding "$model"; return; }
+  # The specialist lenses (BH-11928), after every cap, so no cap removes a lens finding.
+  command -v rs_settle >/dev/null 2>&1 && rs_settle "$repo" "$pr" "$sha" "$project" "$WT" "origin/$base" "$((DEADLINE - SECONDS))" \
+    "$job" "$key" "$report" 7>&- 8>&- && verdict=BLOCK
   # BH-11926: the findings as one ledger row for the merge record of this head.
   if command -v rf_record >/dev/null 2>&1; then rf_record "$repo" "$sha" "$verdict" "$report"; fi
   finish_done "$id" "$job" "$sha" "$verdict" "$report" "$model" "$suite_line" "$key"

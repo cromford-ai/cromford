@@ -550,7 +550,22 @@ br_member_fenced() {
     to_lane_lead_fence "$PROJECT" "$SLUG" "$num" "$head" "$who" "$LOG"
     [ "$?" = 1 ] || return 0
   fi
-  br_lead_required_fenced "$num" "$head"
+  br_lead_required_fenced "$num" "$head" && return 0
+  # A PLANNED SPECIALIST LENS (BH-11928) binds a train member as it binds READY.
+  command -v br_specialists_fenced >/dev/null 2>&1 && br_specialists_fenced "$num" "$head"
+}
+
+# br_specialists_fenced <num> <head> — rc 0 when a planned specialist lens does not
+#   stand on <head> in review.specialists_mode=enforce, or the plan could not be read
+#   in that mode (rs_ready, bin/lib/review-ready.sh, the reader of the conductor's
+#   WAIT_SPECIALIST hold). rc 1 when it is ready, or nothing answers for the lenses.
+br_specialists_fenced() {
+  local num="$1" head="$2" rc=0
+  command -v rs_ready >/dev/null 2>&1 || . "$H/bin/lib/review-ready.sh" 2>/dev/null || return 1
+  rs_ready "$SLUG" "$head" "$num" "$PROJECT" || rc=$?
+  case "$rc" in 1|2) say "#$num MERGE_HELD specialist-review on ${head:0:12}: $RS_WHY — not batched this pass"; return 0 ;;
+    3) [ -z "$RS_WHY" ] || say "#$num on ${head:0:12}: $RS_WHY" ;; esac
+  return 1
 }
 
 # br_lead_required_fenced <num> <head> — rc 0 when the repo's

@@ -204,6 +204,13 @@ const SEEDED_AS_LADDER_COPY = {
   // (schema.d/202611290613-bh-10646-round-escalate.sql).
   'build.escalated': ['build.review', 'build.execute'],
 };
+// TEST-CHANGE (BH-11928): review-access, the access lens's route, copies every
+// lead.review rung and then the first codex rung of stage.execute
+// (schema.d/202612301119-bh-11928-review-plan.sql), so its second source is a
+// rung found by runner, not a rung 0.
+const SEEDED_AS_LADDER_PLUS_OTHER_VENDOR = {
+  'review-access': ['lead.review', 'stage.execute'],
+};
 
 test('1: a fresh DB seeds every hub role at its live ladder (bar the alert.triage carve-out)', () => {
   const db = openDb();
@@ -232,12 +239,18 @@ test('1: a fresh DB seeds every hub role at its live ladder (bar the alert.triag
     });
     assert.deepEqual(ladder(db, role), want, `seed ladder for ${role} (copy of ${from.join(', ')} rung 0)`);
   }
+  for (const [role, [from, other]] of Object.entries(SEEDED_AS_LADDER_PLUS_OTHER_VENDOR)) {
+    const copy = ladder(db, from);
+    const extra = ladder(db, other).find((r) => !r.endsWith(':claude'));
+    assert.ok(copy.length && extra, `${from} has rungs and ${other} has a non-claude rung to copy`);
+    assert.deepEqual(ladder(db, role), [...copy, `${copy.length}:${extra.replace(/^\d+:/, '')}`], `seed ladder for ${role}`);
+  }
   // Every non-stage hub role the seed writes is in the live snapshot, so no
   // seeded role escapes the comparison above.
   const seeded = db.prepare("SELECT DISTINCT role FROM model_routes WHERE project IS NULL AND role NOT LIKE 'stage.%'")
     .all().map((r) => r.role).sort();
   assert.deepEqual(seeded, [...Object.keys(LIVE), ...Object.keys(SEEDED_SINCE), ...Object.keys(SEEDED_AS_COPY), ...Object.keys(SEEDED_AS_GROK_COPY),
-    ...Object.keys(SEEDED_AS_LADDER_COPY)].sort());
+    ...Object.keys(SEEDED_AS_LADDER_COPY), ...Object.keys(SEEDED_AS_LADDER_PLUS_OTHER_VENDOR)].sort());
   db.close();
 });
 

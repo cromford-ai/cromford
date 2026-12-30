@@ -940,7 +940,8 @@ fi
 #     one that silently acts on a client's board.
 #   * every other runner REFUSES. codex/grok/gemini/openrouter/fireworks have no
 #     equivalent flag we have verified, and a lane that cannot guarantee the
-#     contract must not run rather than run unguarded.
+#     contract must not run rather than run unguarded. One opt-in, for a call that
+#     must come from another vendor: AGENT_CALL_NO_TOOLS_CODEX=1 (below).
 #   * the survival ladder is disabled for the same reason — a tier-3/4 failover
 #     would silently hand the prompt to exactly those unguarded runners.
 #
@@ -970,6 +971,50 @@ if [ -n "${AGENT_CALL_UNTRUSTED+set}" ]; then
   if [ "$UL_TOOLS" = none ]; then AGENT_CALL_NO_TOOLS=1; else AGENT_CALL_TOOLS="$UL_TOOLS"; fi
 fi
 NO_TOOLS="${AGENT_CALL_NO_TOOLS:-0}"
+
+# NO TOOLS ON THE CODEX CLI (AGENT_CALL_NO_TOOLS_CODEX=1, BH-11928). It counts only
+# together with AGENT_CALL_NO_TOOLS=1. Then codex, openrouter and fireworks (all three
+# run the codex CLI) may answer, with the arguments of bin/lib/codex-no-tools.sh and
+# only after its loopback probe saw a request with no tool. A failed probe, grok and
+# gemini refuse with rc 78 before any spend. That refusal goes to failovers.log and
+# into $OUT, not to ALERTS: the caller goes to its next row and keeps the reason.
+NT_CODEX=0
+[ "$NO_TOOLS" = 1 ] && [ "${AGENT_CALL_NO_TOOLS_CODEX:-0}" = 1 ] && NT_CODEX=1
+# shellcheck source=bin/lib/codex-no-tools.sh
+if   [ -r "$(dirname "$0")/lib/codex-no-tools.sh" ]; then . "$(dirname "$0")/lib/codex-no-tools.sh"
+elif [ -r "$HARNESS/bin/lib/codex-no-tools.sh" ];    then . "$HARNESS/bin/lib/codex-no-tools.sh"; fi
+command -v cnt_begin >/dev/null 2>&1 || cnt_begin() { CNT_WHY="bin/lib/codex-no-tools.sh is not on this box"; return 1; }
+command -v cnt_end   >/dev/null 2>&1 || cnt_end()   { :; }
+
+# ONE PAID CALL (AGENT_CALL_ONE_CALL=1, BH-11928), for a caller whose claim buys one
+# call. After the CLI ran one time, nothing here starts it again: no same-runner retry,
+# no retry after a kill, no other model of the route and no other account (an exhausted
+# one is still cooled down, so the next call picks another). The rc is that call's.
+# One exception: a CLI that does not know the model answers a 400, which is not billed,
+# and the next model of the route is tried. Not exported: a session this call starts
+# is not bound by it. A caller pins the runner itself with AGENT_CALL_RUNNERS.
+ONE_CALL=0; [ "${AGENT_CALL_ONE_CALL:-0}" = 1 ] && ONE_CALL=1
+unset AGENT_CALL_ONE_CALL
+
+# ac_nt_refuse <runner> <why> — the opt-in's refusal. Sets RC, returns 78.
+ac_nt_refuse() {
+  echo "$(STAMP) [$PROJECT] $STAGE REFUSED on runner '$1': no-tools: $2. Nothing was called and nothing was billed." >> "$HARNESS/logs/failovers.log"
+  printf 'AGENT_CALL_REFUSED no-tools: %s\n' "$2" > "$OUT" 2>/dev/null
+  AGENT_CALL_DEAD_ALERT=0
+  RC=78
+  return 78
+}
+
+# ac_codex_args <runner> <model> — CXA, the first words after `codex exec`: the bypass
+# flags, or the no-tools arguments once the probe passed (cnt_end after the call). rc 78 =
+# refused. eg_end is defined further down, before any call.
+CXA=()
+ac_codex_args() {
+  CXA=(--dangerously-bypass-approvals-and-sandbox --skip-git-repo-check)
+  [ "$NT_CODEX" = 1 ] || return 0
+  cnt_begin "$2" || { eg_end cancelled; ac_nt_refuse "$1" "$CNT_WHY"; return 78; }
+  CXA=("${CNT_ARGS[@]}")
+}
 
 # TOOL ALLOWLIST (AGENT_CALL_TOOLS, BH-4065). The middle ground between the full
 # tool set and NO_TOOLS: a comma-separated list of the ONLY built-in tools the
@@ -2984,7 +3029,15 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # The no-tools contract, enforced before a single token is spent. Refusing is
   # the whole point: a lane that cannot mechanically guarantee "no tools" must
   # not run this call at all. Loud (ALERTS + rc 78), never silent.
-  if [ "$NO_TOOLS" = 1 ] && [ "$runner" != "claude" ]; then
+  # Under a launch policy (UL_ON) the opt-in is off: the policy's environment list is
+  # applied on the claude launch lines only.
+  [ -z "${UL_ON:-}" ] || NT_CODEX=0
+  if [ "$NT_CODEX" = 1 ]; then
+    case "$runner" in
+      claude|codex|openrouter|fireworks) : ;;
+      *) ac_nt_refuse "$runner" "the $runner CLI has no verified way to start without tools"; return 78 ;;
+    esac
+  elif [ "$NO_TOOLS" = 1 ] && [ "$runner" != "claude" ]; then
     mkdir -p "$(dirname "$ALERTS")" 2>/dev/null
     echo "$(STAMP) [$PROJECT] $STAGE REFUSED on runner '$runner': AGENT_CALL_NO_TOOLS=1 and only the claude lane has a verified tool-disable flag. Nothing was called and nothing was billed." >> "$ALERTS"
     printf 'AGENT_CALL_REFUSED no-tools contract cannot be enforced on runner %s\n' "$runner" > "$OUT" 2>/dev/null
@@ -3932,6 +3985,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           echo "$(STAMP) [$PROJECT] $STAGE claude: $cm unsupported by claude ${_cliv:-unknown} — ${_next:+retrying as $_next}$([ -n "$_next" ] || echo 'no candidate left')" >> "$HARNESS/logs/failovers.log"
           continue
         fi
+        [ "$ONE_CALL" != 1 ] || break   # BH-11928: this caller buys one call
         # AN ORDINARY FAILURE. The next rung of the resolved ladder serves only
         # when it is another model family; an older release of this one is the
         # CLI floor above, reached on a refusal alone.
@@ -3977,14 +4031,15 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       # rungs below already pass it: a caller whose cwd is not a git checkout
       # (the orchestrator's survival turn, /root/orchestrator) must not be refused
       # by codex's trusted-directory check. A worktree caller is unaffected.
-      local CARGS=(exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check --output-last-message "$(codex_out_path "$OUT")" -m "$rmodel")
+      ac_codex_args codex "$rmodel" || return 78
+      local CARGS=(exec "${CXA[@]}" --output-last-message "$(codex_out_path "$OUT")" -m "$rmodel")
       : > "$OUT"
       # Over the argv ceiling the prompt goes on STDIN (`-`), exactly as the
       # openrouter and fireworks lanes below do it and for the same reason: this
       # is the PRIMARY lane for execute on project-4/project-1, and a review-sized
       # prompt as one argv element is E2BIG before any model runs (BH-495).
       # Under the ceiling, argv byte-for-byte as before.
-      if agent_argv_too_big "$P"; then
+      if [ "$NT_CODEX" = 1 ] || agent_argv_too_big "$P"; then
         printf '%s' "$P" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
           codex "${CARGS[@]}" - ) > "$OUT.events" 2> "$OUT.err"
       else
@@ -3992,6 +4047,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           codex "${CARGS[@]}" "$P" ) > "$OUT.events" 2> "$OUT.err"
       fi
       RC=$?
+      [ "$NT_CODEX" != 1 ] || cnt_end
       [ -s "$OUT" ] || cat "$OUT.events" "$OUT.err" > "$OUT" 2>/dev/null
       # Record the ACTUAL model codex resolved (its default moves with CLI
       # updates). It prints 'model: <name>' on STDERR — the old grep read only
@@ -4043,14 +4099,16 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       # The floor is the openrouter.floor route (BH-1510.1). No route, no floor:
       # the stage model's slug is still tried, and nothing is guessed below it.
       local orm orfloor _ori=0; local -a ORC ORMS=("$rmodel")
-      orfloor=$(ac_model_for openrouter.floor) && [ "$orfloor" != "$rmodel" ] && ORMS+=("$orfloor")
+      # A no-tools call has no floor: its caller chose this model and its vendor.
+      [ "$NT_CODEX" = 1 ] || orfloor=$(ac_model_for openrouter.floor) && [ -n "${orfloor:-}" ] && [ "$orfloor" != "$rmodel" ] && ORMS+=("$orfloor")
       for orm in "${ORMS[@]}"; do
         rmodel="$orm"; _ori=$((_ori+1))
         # Below the anthropic/ slug is the last resort. It stays allowed — it is
         # the one rung that survives Anthropic itself being the outage — but it
         # never happens silently (2026-09-16).
         [ "$_ori" -gt 1 ] && ladder_last_resort "openrouter/$orm"
-        ORC=(codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
+        ac_codex_args openrouter "$rmodel" || return 78
+        ORC=(codex exec "${CXA[@]}"
           --output-last-message "$(codex_out_path "$OUT")"
           -c 'model_providers.openrouter.name="OpenRouter"'
           -c 'model_providers.openrouter.base_url="https://openrouter.ai/api/v1"'
@@ -4074,7 +4132,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # defers a trapped signal until a foreground child returns, so a TERM to
         # this pid alone would sit for up to $TO; `wait` returns at once.
         _ac_or_arm
-        if agent_argv_too_big "$P"; then
+        if [ "$NT_CODEX" = 1 ] || agent_argv_too_big "$P"; then
           printf '%s' "$P" | timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
             "${ORC[@]}" - > "$OUT.events" 2> "$OUT.err" &
         else
@@ -4084,6 +4142,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         _AC_OR_PID=$!
         wait "$_AC_OR_PID"; RC=$?
         _ac_or_disarm
+        [ "$NT_CODEX" != 1 ] || cnt_end
         [ -s "$OUT" ] || cat "$OUT.events" "$OUT.err" > "$OUT" 2>/dev/null
         # Tokens from codex's own ledger. Without this the row ships with every
         # count blank, row_cost has nothing to multiply, and a metered lane
@@ -4140,11 +4199,12 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       # (flash, never chat/pro — same rule as the openrouter lane). BH-1510.1:
       # both are rows now; no floor route means no floor rung, never a guess.
       local fwm fwfloor _fwi=0; local -a FWC FWMS=("$RUNG_MODEL")
-      fwfloor=$(ac_model_for fireworks.floor) && [ "$fwfloor" != "$RUNG_MODEL" ] && FWMS+=("$fwfloor")
+      [ "$NT_CODEX" = 1 ] || fwfloor=$(ac_model_for fireworks.floor) && [ -n "${fwfloor:-}" ] && [ "$fwfloor" != "$RUNG_MODEL" ] && FWMS+=("$fwfloor")
       for fwm in "${FWMS[@]}"; do
         rmodel="$fwm"; _fwi=$((_fwi+1))
         [ "$_fwi" -gt 1 ] && ladder_last_resort "fireworks/${fwm##*/}"
-        FWC=(codex exec --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check
+        ac_codex_args fireworks "$rmodel" || return 78
+        FWC=(codex exec "${CXA[@]}"
           --output-last-message "$(codex_out_path "$OUT")"
           -c 'model_providers.fireworks.name="Fireworks"'
           -c 'model_providers.fireworks.base_url="https://api.fireworks.ai/inference/v1"'
@@ -4156,7 +4216,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # Same argv ceiling as the openrouter lane above, same reason: this rung
         # is the floor of the survival ladder, and a rung that E2BIGs on every
         # review-sized prompt is not a rung.
-        if agent_argv_too_big "$P"; then
+        if [ "$NT_CODEX" = 1 ] || agent_argv_too_big "$P"; then
           printf '%s' "$P" | timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
             "${FWC[@]}" - > "$OUT.events" 2> "$OUT.err"
         else
@@ -4164,6 +4224,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
             "${FWC[@]}" "$P" </dev/null > "$OUT.events" 2> "$OUT.err"
         fi
         RC=$?
+        [ "$NT_CODEX" != 1 ] || cnt_end
         [ -s "$OUT" ] || cat "$OUT.events" "$OUT.err" > "$OUT" 2>/dev/null
         # Tokens from codex's own ledger. Without this the row ships with every
         # count blank, row_cost has nothing to multiply, and a metered lane
@@ -4619,6 +4680,7 @@ LADDER_BACKOFF_SECS="${LADDER_BACKOFF_SECS:-60}"
 # false, and a false retry bound is an unbounded loop that buys calls forever.
 case "$LADDER_SAME_RETRIES" in ''|*[!0-9]*) LADDER_SAME_RETRIES=2 ;; esac
 case "$LADDER_BACKOFF_SECS" in ''|*[!0-9]*) LADDER_BACKOFF_SECS=60 ;; esac
+[ "$ONE_CALL" != 1 ] || LADDER_SAME_RETRIES=0   # BH-11928
 # ACCOUNT_EXHAUST_REGEX is the pre-existing knob and is ADDITIVE: it is OR'd
 # with this lane's vocabulary rather than replacing it (BH-1090). One knob
 # cannot mean two things on one box — the merge conductor already ORs it
@@ -4949,6 +5011,7 @@ ladder_recover() { # ladder_recover <runner>
         ladder_note "$runner" "account $runner/$acct cooled down $(( ${ACCOUNT_COOLDOWN_SECS:-${MODEL_COOLDOWN_SECS:-21600}} / 3600 ))h — retrying on the next $runner account with headroom"
         fi
         # <<< overage cooldown
+        if [ "$ONE_CALL" = 1 ]; then ladder_note "$runner" "this caller buys one call: the next $runner account is for the next call"; return 0; fi
         run_attempt "$runner"
         ;;
       routed)
@@ -5316,7 +5379,7 @@ fi
 # Killed from outside: ONE retry on the same lane (same account, same prompt —
 # the cheapest possible re-try, and usually cache-warm), then stop. Never a
 # cross-vendor hop: a kill says nothing about the vendor.
-if [ "$RC" -ne 0 ] && [ -n "${KILL_STOP:-}" ]; then
+if [ "$RC" -ne 0 ] && [ -n "${KILL_STOP:-}" ] && [ "$ONE_CALL" != 1 ]; then
   echo "$(STAMP) [$PROJECT] $STAGE $RUNNER was killed from outside (rc=$RC) — one retry on the SAME lane; no cross-vendor failover on a kill" >> "$HARNESS/logs/failovers.log"
   run_attempt "$RUNNER"
 fi

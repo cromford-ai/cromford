@@ -1,0 +1,3 @@
+[
+    {"path": "lead-review-enqueue", "class": "box-local", "authority": "the lead review worklist gates' per-head markers (bin/lib/lead-gates.d/)", "note": "state/lead-review-enqueue/: one small marker per (PR, head) that stops a gate from sending the same ask or alert twice. BH-11928 adds alerted-lens-<owner>_<repo>-<pr>-<sha12>-<lens>, written by lg_tick_specialists before its one alert for a lens with no attempt left. The record is the review_plan row. Retention: bin/lib/lead-gates.d/99-state-sweep.sh. Losing it costs one repeated alert. Machine-local, never carried"}
+]

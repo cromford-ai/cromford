@@ -1,0 +1,73 @@
+SYNTHETIC fixture (BH-11928): written by hand, not the recorded project-6 head.
+Case R7, after the fault of project-6 PR 3310. No line is a copy of that repo. The code
+below was written from the ticket text: a change guards who may write to a brain, and the agent action
+src/registry/os-actions/create-brain-doc.ts still writes to any agent the caller names.
+The answer is a sample written by hand too; no model produced it.
+=== base
+diff --git a/src/app/api/brain/route.ts b/src/app/api/brain/route.ts
+new file mode 100644
+--- /dev/null
++++ b/src/app/api/brain/route.ts
+@@ -0,0 +1,7 @@
++import { db } from "@/lib/db";
++import { viewerOf } from "@/lib/session";
++export async function POST(req) {
++  const viewer = await viewerOf(req);
++  const { scope, title, body } = await req.json();
++  return Response.json(await db.brainDoc.create({ data: { orgId: viewer.orgId, scope, title, body } }));
++}
+diff --git a/src/lib/roles/scope-guard.ts b/src/lib/roles/scope-guard.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/roles/scope-guard.ts
+@@ -0,0 +1,3 @@
++export function canRead(viewer, scope) {
++  return viewer.admin || viewer.scopes.includes(scope);
++}
+diff --git a/src/registry/os-actions/create-brain-doc.ts b/src/registry/os-actions/create-brain-doc.ts
+new file mode 100644
+--- /dev/null
++++ b/src/registry/os-actions/create-brain-doc.ts
+@@ -0,0 +1,7 @@
++import { db } from "@/lib/db";
++export const createBrainDoc = {
++  input: { target: "string", agentId: "string", title: "string", body: "string" },
++  async run(viewer, { target, agentId, title, body }) {
++    return db.brainDoc.create({ data: { orgId: viewer.orgId, scope: target, agentId, title, body } });
++  },
++};
+=== change
+diff --git a/src/app/api/brain/route.ts b/src/app/api/brain/route.ts
+--- a/src/app/api/brain/route.ts
++++ b/src/app/api/brain/route.ts
+@@ -1,7 +1,9 @@
+ import { db } from "@/lib/db";
+ import { viewerOf } from "@/lib/session";
++import { canWriteScope } from "@/lib/roles/scope-guard";
+ export async function POST(req) {
+   const viewer = await viewerOf(req);
+   const { scope, title, body } = await req.json();
++  if (!canWriteScope(viewer, scope)) return new Response("Forbidden", { status: 403 });
+   return Response.json(await db.brainDoc.create({ data: { orgId: viewer.orgId, scope, title, body } }));
+ }
+diff --git a/src/lib/roles/scope-guard.ts b/src/lib/roles/scope-guard.ts
+--- a/src/lib/roles/scope-guard.ts
++++ b/src/lib/roles/scope-guard.ts
+@@ -1,3 +1,6 @@
+ export function canRead(viewer, scope) {
+   return viewer.admin || viewer.scopes.includes(scope);
+ }
++export function canWriteScope(viewer, scope) {
++  return viewer.admin || viewer.writeScopes.includes(scope);
++}
+=== answer
+BrainDoc: a member may write only to a scope in the member's write scopes.
+
+PATH: src/app/api/brain/route.ts:8 | API routes | canWriteScope(viewer, scope) | no test
+PATH: src/registry/os-actions/create-brain-doc.ts:5 | Writers | NOT REFUSED | no test
+
+Findings
+
+- [BLOCK auth-bypass] src/registry/os-actions/create-brain-doc.ts:5: a member can write a document into the brain of any agent, because the agent target of the action is never checked with canWriteScope
+
+VERDICT: BLOCK

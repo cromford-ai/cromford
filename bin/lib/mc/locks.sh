@@ -546,6 +546,10 @@ mc_budget() {
     # WAIT_LEAD (BH-8890) waits on a lead review the conductor asked for once
     # per head; an hour on, one page. Knob MC_BUDGET_WAIT_LEAD.
     WAIT_LEAD) echo "${MC_BUDGET_WAIT_LEAD:-3600}" ;;
+    # WAIT_SPECIALIST (BH-11928) waits on a lens run that is retried each
+    # review.specialists.retry_after_s; two hours on, one page. Knob
+    # MC_BUDGET_WAIT_SPECIALIST.
+    WAIT_SPECIALIST) echo "${MC_BUDGET_WAIT_SPECIALIST:-7200}" ;;
     # WAIT_MIGRATION (BH-9368) waits on a production apply; its alert goes out
     # once per (PR, head) on entry, and a day on, one page. Every live state
     # ages (tests/mc/classify-test.sh). Knob MC_BUDGET_WAIT_MIGRATION.

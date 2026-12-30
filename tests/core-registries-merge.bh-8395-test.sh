@@ -5,7 +5,7 @@
 # ADDED_COLUMNS, ADDED_INDEXES and fragment additions to
 # CREATED_TABLE_OVERRIDES compose from worker/jobs/src/lib/core.d/<NNNN|key>-<name>.js.
 # A new entry is a new file keyed by the ticket, never a core.js edit.
-#   M1  branch X adds a verdicts column under bh-1, branch Y an alerts column
+#   M1  branch X adds a verdicts column under bh-99991 (it sorts after every real file), branch Y an alerts column
 #       under bh-2: both merge with no conflict, no shared file, core.js in
 #       neither diff, and the node loader ends verdicts with x_col, alerts with y_col
 #   M2  the worker-schema-ensure-columns guard still sees a fragment tuple
@@ -65,8 +65,8 @@ fragment() {
   printf '// %s: a test column.\nexport const ADDED_COLUMNS = {\n  %s: [["%s", "TEXT"]],\n};\n' "$2" "$3" "$4" > "$J/src/lib/core.d/$2"
   git -C "$R" add -A; git -C "$R" commit -qm "$2"
 }
-fragment x bh-1-verdicts-x.js verdicts x_col
-fragment y bh-2-alerts-y.js alerts y_col
+fragment x bh-99991-verdicts-x.js verdicts x_col
+fragment y bh-99992-alerts-y.js alerts y_col
 git -C "$R" checkout -q main
 
 # ── M1 no shared file, no conflict ────────────────────────────────────────────

@@ -96,3 +96,9 @@ POST /api/issue-record-syncs: the mirror's writer; a forged record could lift a 
 POST /api/issue-record-syncs/claim: the mirror's writer; a forged record could lift a HOLD
 POST /api/contract-changes: decides merge authority; it records the approval of a destructive step
 POST /api/review-disprove: decides merge authority; it changes how a lead BLOCK is read
+GET /api/review-plan: the lead lane's; no builder stage calls it
+POST /api/review-plan: the lead lane's; no builder stage calls it
+GET /api/review-plan/context: the lead lane's; no builder stage calls it
+GET /api/review-plan/ready: the merge lanes'; no builder stage calls it
+POST /api/review-plan/claim: the lead lane's; no builder stage calls it
+POST /api/review-plan/result: the lead lane's; no builder stage calls it

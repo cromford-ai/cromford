@@ -63,6 +63,8 @@ done
 case "$m ${url#https://jobs.test}" in
   *"/api/lead-protected-paths"*) "$(dirname "$0")/lpp-answer" "$m" "$url"; exit 0 ;;
   "POST /api/verdicts"*) printf '%s\n%s' '{"verdict":{"id":42,"repo":"example-org/demo-os","pr":7,"head_sha":"x","verdict":"MERGE","source":"human","created_at":"2026-10-13T00:00:00Z"},"human_verified":true}' 201 ;;
+  # TEST-CHANGE (BH-11928): a worker with no such route answers 404, never a 200.
+  "GET /api/review-plan"*) printf '%s\n%s' '{"error":"unknown endpoint"}' 404 ;;
   *) printf '%s\n%s' '{"value":null}' 200 ;;
 esac
 EOF

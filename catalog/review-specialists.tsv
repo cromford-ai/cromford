@@ -1,0 +1,14 @@
+# catalog/review-specialists.tsv - the seed of the review router's trigger rows (BH-11928).
+# Tab-separated: lens, rule, match, reason. Each line is the settings row
+# review.specialist.<lens>.<rule>, with match as its value and reason as its note.
+# match is path:<ERE> (a changed path), diff:<ERE> (an added or removed line),
+# ticket:<ERE> (the ticket title or body), tier:<low|medium|high> (the risk tier of
+# the head) or off. An ERE is matched with grep -iE. A value has at most 256 chars.
+# NOT the source of truth on live: the settings rows are. Edit a live row on the
+# console CONFIG screen. A new line here also needs its row in a schema.d fragment;
+# worker/jobs/test/review-plan.bh-11928.test.js W6 is red when the two differ.
+access	new-table	diff:CREATE TABLE|^[+-]?[[:space:]]*model[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\{	the diff adds or removes a table, so who can read its rows must be checked
+access	perm-diff	diff:ALWAYS_OPEN|ROW LEVEL SECURITY|(CREATE|[A]LTER|[D]ROP) POLICY|can_?(view|see|access|edit|manage)|(require|has|assert|check)_?(role|permission|access|member)|viewer_?(id|role|scope|can)|(section|screen)[_-]?gate	the diff changes a permission check, a row policy or a screen gate
+access	perm-path	path:permission|visib|scope-?guard|(^|[/._-])(rls|access|gates?|gated|roles?|viewers?)([/._-]|$)	the diff changes a permission, visibility, role or gate file
+access	ticket	ticket:permission|visibility|who (can|may) (see|view|read|open|edit)	the ticket is about who can see or change something
+access	tier-high	tier:high	the risk tier of the head is high, so a specialist from another vendor reads it

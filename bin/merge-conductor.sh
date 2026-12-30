@@ -1725,6 +1725,8 @@ pr_worker() {
   command -v mc_mig_hold >/dev/null 2>&1 && mc_mig_hold
   # A BUILDER APPROVE ALONE IS NOT READY ON A LEAD-REQUIRED REPO (BH-8890): fragment bh-8890-lead-required.sh
   command -v mc_lead_req_hold >/dev/null 2>&1 && mc_lead_req_hold
+  # A PLANNED SPECIALIST LENS THAT DOES NOT STAND IS NOT READY (BH-11928): fragment bh-11928-specialists.sh
+  command -v mc_specialists_hold >/dev/null 2>&1 && mc_specialists_hold
   # NO QUEUE WHILE A LEAD REVIEW OF THIS HEAD IS PENDING (BH-9823): fragment bh-9823-one-verdict.sh
   command -v mc_ovh_ready_hold >/dev/null 2>&1 && mc_ovh_ready_hold
   # NO VERDICT ROW, OR AN OPEN SELF-CHECK REFUSAL, IS NOT READY (BH-8935): fragment bh-8935-queue-clear.sh

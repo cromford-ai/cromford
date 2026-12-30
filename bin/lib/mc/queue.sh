@@ -204,6 +204,24 @@ _mc_qc_affirm() {
   return 4
 }
 
+# _mc_lens_hold <slug> <url> <head> (BH-11928) — rc 1 with the reason on stdout when a
+#   planned specialist lens does not stand on the head in enforce (rs_ready rc 1 or 2,
+#   bin/lib/review-ready.sh); rc 0 = go on. A train PR has no plan of its own: each
+#   member passed br_specialists_fenced. The console button is held like every lane; a
+#   standing human MERGE clears it.
+_mc_lens_hold() {
+  local rc=0
+  [ "${MC_QC_EXEMPT:-}" != train ] || return 0
+  # shellcheck source=bin/lib/review-ready.sh
+  command -v rs_ready >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/../review-ready.sh" ] && . "${BASH_SOURCE[0]%/*}/../review-ready.sh"; }
+  command -v rs_ready >/dev/null 2>&1 || return 0
+  rs_ready "$1" "$3" "$(mc_num_of_url "$2")" || rc=$?
+  case "$rc" in 1|2) ;; *) return 0 ;; esac
+  printf 'specialist review owed on %s: %s — nothing labelled or asked' "${3:0:12}" "$RS_WHY"
+  command -v mc_log >/dev/null 2>&1 && mc_log "MERGE_HELD specialist-review on ${3:0:12}: $RS_WHY — NOT labelled or asked: $2"
+  return 1
+}
+
 # mc_shr_on — rc 0 unless MC_SAME_HEAD_RULE is 0 (BH-11923, rule B): the
 #   settings row lane.merge-conductor.mc_same_head_rule, else the env var, else
 #   the knob's catalog default (1). A value that is not 0, or no value, is on.
@@ -1377,7 +1395,8 @@ mc_merge() {
 #         `bin/lead-verdict.sh post ... MERGE --source human`. NOT a strike
 #   rc 99 on a lane-run machine (MC_ON_MACHINE=1, BH-6495): nothing written,
 #         unless the run holds the project lease (MC_LEASED_RUN=1 with
-#         MC_LEASE_FENCE, bin/merge-conductor-project.sh, BH-6890)
+#         MC_LEASE_FENCE, bin/merge-conductor-project.sh, BH-6890); also when a
+#         specialist lens is owed on the head (_mc_lens_hold). stdout says which
 mc_enqueue() {
   local url="$1" head="$2" slug
   # A lane-run machine enqueues nothing (BH-6495): an enqueue is a landing, and
@@ -1520,6 +1539,8 @@ mc_mergify_ask_due() {
 #   rc 4  a human lead verdict is required (BH-3806, below), or the head is the
 #         culprit of a failed batch (BH-11923); nothing written; stdout is the
 #         refusal.
+#   rc 99 a planned specialist lens does not stand on the head in enforce
+#         (BH-11928, _mc_lens_hold); nothing written; stdout is the reason.
 #
 # The three polls are the transient budget. Mergify posts its check within
 # seconds when the product is live, so "still nothing after three" means the
@@ -1578,6 +1599,10 @@ mc_enqueue_mergify() {
   # BH-8935: no verdict row of any kind, or an open self-check refusal on this
   # head: rc 4 before the first write (no status, no label, no ask).
   _mc_qc_affirm "$slug" "$url" "$head" || return 4
+  # BH-11928: and rc 99 before the first write when a planned specialist lens does not
+  # stand on this head in enforce. A caller other than the conductor has no other stop
+  # on a repo whose queue does not require the status that vs_publish holds pending.
+  _mc_lens_hold "$slug" "$url" "$head" || return 99
   # BH-8890: on a lead_required repo, `lead-verdict` only when a lead or human
   # MERGE stands on the head (lr_clear_context); a builder-only clearance there
   # posts `harness-verdict`. Every other repo: `lead-verdict`, as before.
@@ -1741,6 +1766,7 @@ mc_requeue_mergify() {
   # BH-8935: decided BEFORE the dequeued label DELETE, so a refusal writes
   # nothing; QC_OK then carries the decision into the inner enqueue.
   _mc_qc_affirm "$slug" "$url" "$head" || return 4
+  _mc_lens_hold "$slug" "$url" "$head" || return 99   # BH-11928: the same order
   if mc_rqwait_on "$key" "$head"; then had=1; else
     err=$(mc_mergify_ask_file "$slug" "$url"); [ -z "$err" ] || rm -f "$err" 2>/dev/null
     mc_attempt_put "rqwait $key $head"

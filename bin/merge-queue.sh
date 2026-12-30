@@ -316,6 +316,17 @@ mq_conductor_hold() {
   echo "$(STAMP) [$PROJECT] #$num the entry stays queued; it lands when the conductor clears head ${head:0:8}" >> "$LOG"
   return 0
 }
+# mq_specialists_hold <num> [head] — rc 0 when, in review.specialists_mode=enforce, a
+#   planned specialist lens does not stand on the head (BH-11928, rs_merge_hold). The
+#   entry stays queued. A head that cannot be read is held only when the mode is enforce.
+# shellcheck source=bin/lib/review-ready.sh
+[ -r "$HARNESS/bin/lib/review-ready.sh" ] && . "$HARNESS/bin/lib/review-ready.sh"
+mq_specialists_hold() {
+  local num="$1" head="${2:-}"
+  command -v rs_merge_hold >/dev/null 2>&1 || return 1
+  [ -n "$head" ] || head=$(mq_pr "$num" .head.sha 2>/dev/null) || head=""
+  rs_merge_hold "$SLUG" "$num" "${head#null}" "$PROJECT" "$LOG" "$(STAMP) [$PROJECT] #$num"
+}
 # <<< conductor verdict gate
 
 # >>> pre-merge guard
@@ -402,6 +413,7 @@ mq_land() { # mq_land <num> [pin-head]
   local num="$1" pin="${2:-}" out rc sha
   # BH-5914: the conductor's per-head verdict, asked before anything is spent.
   if command -v mq_conductor_hold >/dev/null 2>&1 && mq_conductor_hold "$num" "$pin"; then return 0; fi
+  if command -v mq_specialists_hold >/dev/null 2>&1 && mq_specialists_hold "$num" "$pin"; then return 0; fi   # BH-11928
   # BH-6428: reviewed sha, CI and conductor park state, before any merge rung.
   if command -v mq_premerge_guard >/dev/null 2>&1; then
     local ghead="$pin" verdict

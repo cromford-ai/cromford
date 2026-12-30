@@ -1,0 +1,20 @@
+[
+    {
+        "id": "review-access",
+        "script": "bin/lib/review-specialists.sh",
+        "marker": "AGENT_CALL_ROLE=review-access \"$root/bin/agent-call.sh\" review-access",
+        "kind": "agent-call",
+        "lane": "lead-review",
+        "stage": "review-access",
+        "project": "$project",
+        "runners": [
+            "any row of route review-access that rs_pick_rung prints, one at a time in route order, pinned through AGENT_CALL_RUNNERS; claude with Read, Grep and Glob, codex, openrouter and fireworks with no tools; grok and gemini are refused before the call"
+        ],
+        "through_agent_call": true,
+        "priced": "yes",
+        "gated": "agent-call",
+        "dedup": "rs_lens_call needs the claim number of the review_plan row (POST /api/review-plan/claim, a compare-and-set that one caller wins) and makes no call without it; the number is in AGENT_CALL_FP lead:<slug>#<pr>@<sha>~lensaccessr<runs>g<row> on guard stage lead-head, so one row of one claim is one call on any box, AGENT_CALL_ONE_CALL=1 turns off the retries inside agent-call, and the walk goes to the next row only after rc 78 (nothing billed), so one claim buys one answer. A head with the same diff_fp as a finished head of the PR is carried and has no row to claim. The hand command `replay` has no claim: its number is a checksum of the prompt and its PR is 0, so the same prompt on the same head and row is one call (BH-11928)",
+        "deterministic_candidate": null,
+        "note": "BH-11928: the access lens of a PR head, on route review-access. The caller picks the row and AGENT_CALL_RUNNERS holds only its runner, so no other vendor answers. The prompt is untrusted text: claude gets AGENT_CALL_TOOLS=Read,Grep,Glob, and every other runner gets AGENT_CALL_NO_TOOLS=1 with AGENT_CALL_NO_TOOLS_CODEX=1 (bin/lib/codex-no-tools.sh proves it before the call). --max-budget-usd from review.specialists.call_budget_usd (fallback 3)."
+    }
+]

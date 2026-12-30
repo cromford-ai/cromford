@@ -29,7 +29,8 @@
 #       fix: 25 of 36 hub rows were unknown on 2026-12-01), or unknown. The
 #       five newer classes escalate only: no allowed action serves them.
 #   dd_classify <state> <reason> <cause-line>
-#       cause TAB evidence. WAIT_LEAD is wait-lead. Else the cause line decides,
+#       cause TAB evidence. WAIT_LEAD is wait-lead and WAIT_SPECIALIST is
+#       wait-specialist. Else the cause line decides,
 #       else the row reason, else unknown.
 #   dd_advice <cause>
 #       recommended next step TAB the default that applies with no reply.
@@ -102,8 +103,13 @@ dd_cause_of() {
 
 dd_classify() {
   local st="${1:-}" why="${2:--}" line="${3:--}" c
-  if [ "$st" = WAIT_LEAD ]; then
-    if [ "$line" = "-" ]; then printf 'wait-lead\trow reason: %s\n' "$why"; else printf 'wait-lead\t%s\n' "$line"; fi
+  case "$st" in
+    WAIT_LEAD) c=wait-lead ;;
+    WAIT_SPECIALIST) c=wait-specialist ;;
+    *) c="" ;;
+  esac
+  if [ -n "$c" ]; then
+    if [ "$line" = "-" ]; then printf '%s\trow reason: %s\n' "$c" "$why"; else printf '%s\t%s\n' "$c" "$line"; fi
     return 0
   fi
   if [ "$line" != "-" ]; then
@@ -123,6 +129,7 @@ dd_advice() {
     prequeue-timeout) printf '%s\t%s\n' "Check the test host load, then raise the pre-queue call budget if the host is healthy." "The conductor retries the pre-queue call each tick." ;;
     queue-ejected) printf '%s\t%s\n' "Read the failed batch check and push a fix to the PR." "The blocked-resolver fix round runs on its own budget." ;;
     wait-lead) printf '%s\t%s\n' "Post the lead verdict on the current head." "The PR stays in WAIT_LEAD." ;;
+    wait-specialist) printf '%s\t%s\n' "Read bin/lead-verdict.sh show for the PR, then the lens lines in logs/lead-review.log." "The lead review lane runs the owed lens again; the PR stays in WAIT_SPECIALIST." ;;
     stale-replan) printf '%s\t%s\n' "Check the re-plan build the resolver's age rung started (bin/lib/br/opt/stale.sh); close this PR if the ticket is done." "The re-plan's PR supersedes this one; this PR stays parked until then." ;;
     head-not-reapproved) printf '%s\t%s\n' "Read the lead's findings on the current head; the resolver fix round answers them, or post a new verdict." "The blocked-resolver fix round runs on its own budget." ;;
     block-gate) printf '%s\t%s\n' "Read the standing CHANGES_REQUESTED review; push a commit that answers it, or ask its author to dismiss it." "The PR stays held until a newer commit lands or that author clears the review." ;;

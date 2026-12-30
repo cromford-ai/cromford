@@ -258,6 +258,8 @@ else gh_ci_api() { shift; gh api "$@"; }; fi
 # `gh pr merge` line below exactly as it always has.
 # shellcheck source=bin/lib/gh-pr-merge.sh
 [ -r "$H/bin/lib/gh-pr-merge.sh" ] && . "$H/bin/lib/gh-pr-merge.sh"
+# shellcheck source=bin/lib/review-ready.sh
+[ -r "$H/bin/lib/review-ready.sh" ] && . "$H/bin/lib/review-ready.sh"   # BH-11928: rs_merge_hold
 
 # --- Token routing per repo (2026-09-12, the #251 lesson, second consumer) ---
 # The hub's default gh auth does not reach every repo the pool builds for
@@ -1497,6 +1499,13 @@ while IFS=$'\t' read -r PROJ D BOR_KEY BOR_R BOR_TS; do
   # on a fleet row.
   if pause_active "${MR_P:-$PROJ}" merges; then
     echo "$(STAMP) $PR skipped: PAUSED(merges) — a live merges pause covers ${MR_P:-$PROJ} or the fleet; nothing written, re-offered next tick" >> "$LOG"
+    _ITER_CLASS=retryable
+    continue
+  fi
+  # A PLANNED SPECIALIST LENS THAT DOES NOT STAND HOLDS THIS MERGE, in enforce
+  # (BH-11928). Retryable like the pause above: nothing is claimed or recorded.
+  if command -v rs_merge_hold >/dev/null 2>&1 \
+     && rs_merge_hold "$PA_SLUG" "$PA_NUM" "${PHEAD:-}" "${MR_P:--}" "$LOG" "$(STAMP) $PR"; then
     _ITER_CLASS=retryable
     continue
   fi

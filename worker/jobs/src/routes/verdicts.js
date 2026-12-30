@@ -50,6 +50,12 @@ export const REVIEW_TIERS = ["low", "medium", "high"];
 export const REVIEW_MODES = ["full", "intent", "risk-tier"];
 // BH-6970: the break-it verifier's result. k is the count of failing cases, 1..999.
 export const BREAK_IT_RE = /^(clean|could-not-run|failed:[1-9][0-9]{0,2})$/;
+// BH-11928: the classes of a BLOCK (`[BLOCK <class>]`), a comma list with no
+// spaces. The class names live in catalog/review-always-block.tsv; `untagged` is
+// a BLOCK line with no class. BLOCK_CLASS_MAX is an input bound, as the text
+// bounds in validateVerdict.
+const BLOCK_CLASS_RE = /^[a-z0-9-]+(,[a-z0-9-]+)*$/;
+const BLOCK_CLASS_MAX = 200;
 // The sources whose newest row on a head STANDS: STANDING_SOURCES, in
 // lib/verdict-sources.js, the one list the PR gate's event writer reads too.
 // A box row is history only. BH-5022: a risk-tier row stands too, because
@@ -76,6 +82,18 @@ export function optStr(body, key, max) {
   const v = body[key];
   if (v === undefined || v === null || v === "") return { ok: true, v: null };
   if (typeof v !== "string" || v.length > max) return { ok: false, err: `${key} must be a string, <= ${max} chars` };
+  return { ok: true, v };
+}
+
+// BH-11928: body.block_class for this verdict. Absent or null is null (the
+// writer did not say); anything else is a class list on a BLOCK, or refused.
+export function blockClassOf(body) {
+  const v = body.block_class;
+  if (v === undefined || v === null) return { ok: true, v: null };
+  if (body.verdict !== "BLOCK") return { ok: false, err: "block_class is only for verdict BLOCK" };
+  if (typeof v !== "string" || v.length > BLOCK_CLASS_MAX || !BLOCK_CLASS_RE.test(v)) {
+    return { ok: false, err: `block_class must be a comma list of [a-z0-9-] class names, <= ${BLOCK_CLASS_MAX} chars` };
+  }
   return { ok: true, v };
 }
 
@@ -115,6 +133,9 @@ export function validateVerdict(body) {
   else if (typeof body.break_it !== "string" || !BREAK_IT_RE.test(body.break_it)) {
     return { err: "break_it must be clean, failed:<k> (k 1..999) or could-not-run" };
   } else out.break_it = body.break_it;
+  const cls = blockClassOf(body);
+  if (!cls.ok) return { err: cls.err };
+  out.block_class = cls.v;
   return { row: out };
 }
 
@@ -511,10 +532,10 @@ export const routes = [
         }
         const res = await env.DB.prepare(
           `INSERT INTO verdicts (repo, pr, head_sha, verdict, source, reviewer_model, reviewer,
-                                 report_url, note, created_at, auth, human_sig, review_tier, review_mode, break_it)
-           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)`
+                                 report_url, note, created_at, auth, human_sig, review_tier, review_mode, break_it, block_class)
+           VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)`
         ).bind(r.repo, r.pr, r.head_sha, r.verdict, r.source, r.reviewer_model, r.reviewer,
-               r.report_url, r.note, t, auth, humanSig, r.review_tier, r.review_mode, r.break_it).run();
+               r.report_url, r.note, t, auth, humanSig, r.review_tier, r.review_mode, r.break_it, r.block_class).run();
         const row = await env.DB.prepare("SELECT * FROM verdicts WHERE id=?1")
           .bind(res.meta.last_row_id).first();
         if (r.source === "human" && auth !== "human-token") {

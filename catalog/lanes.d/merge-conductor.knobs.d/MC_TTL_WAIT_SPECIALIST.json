@@ -1,0 +1,11 @@
+{
+  "env": "MC_TTL_WAIT_SPECIALIST",
+  "read_in": "bin/lib/mc/classify.sh",
+  "type": "int",
+  "default": 21600,
+  "min": -1,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": null,
+  "note": "BH-11928: the stuck TTL of a WAIT_SPECIALIST row (a READY row in review.specialists_mode=enforce with a planned lens that does not stand on its head). -1 turns the stuck page off for this state. mc_ttl reads it as MC_TTL_<STATE>."
+}

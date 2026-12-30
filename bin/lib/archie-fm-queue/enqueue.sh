@@ -89,6 +89,14 @@ afq_conductor_gates() {
   fi
   rc=0; bg_scan "$slug" "$n" "$url" "$head" "$issue" >/dev/null || rc=$?
   [ "$rc" = 0 ] || { AFQ_GATE="the block gate (bg_scan rc $rc)"; return 1; }
+  # BH-11928. Here and not only in mc_enqueue_mergify: a refusal there closes this
+  # head's action row, and the head is then never tried again.
+  # shellcheck source=bin/lib/review-ready.sh
+  command -v rs_ready >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/../review-ready.sh" 2>/dev/null || true
+  if command -v rs_ready >/dev/null 2>&1; then
+    rc=0; rs_ready "$slug" "$head" "$n" "$p" || rc=$?
+    case "$rc" in 1|2) AFQ_GATE="the specialist reviews ($RS_WHY)"; return 1 ;; esac
+  fi
   return 0
 }
 

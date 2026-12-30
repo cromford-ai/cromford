@@ -48,6 +48,8 @@ case "$m ${url#https://jobs.test}" in
     printf '%s\n' "$d" >> "@T@/log/posted"
     hf=null; [ -f "@T@/w/human-final" ] && hf=$(cat "@T@/w/human-final")
     printf '%s\n%s' "$(jq -c --argjson hf "$hf" '{verdict:(. + {id:31,created_at:"2026-10-25T00:00:00Z"}), human_verified:(.source == "human"), human_final:$hf}' <<<"$d")" 201 ;;
+  # TEST-CHANGE (BH-11928): a worker with no such route answers 404, never a 200.
+  "GET /api/review-plan"*) printf '%s\n%s' '{"error":"unknown endpoint"}' 404 ;;
   *) printf '%s\n%s' '{"value":null}' 200 ;;
 esac
 EOF

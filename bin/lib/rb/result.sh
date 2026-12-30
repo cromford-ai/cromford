@@ -1014,6 +1014,15 @@ if [ "$TIER" = "1" ] && [ -n "$PR_URL" ] && [ -z "${BUILDER_NO_MERGE:-}" ] && [ 
    && cv_hold "$SLUG" "${PR_URL##*/}" "${T1_HEAD:-${HEADBOUND_SHA:-}}" "$BUILD/pipeline.log" "$(STAMP) [$PROJECT/$KEY] tier-1"; then
   CONDUCTOR_OWNS_MERGES=1
 fi
+# A PLANNED SPECIALIST LENS HOLDS IT TOO, in enforce (BH-11928): the same exit, and the
+# conductor merges the head once every lens stands.
+# shellcheck source=bin/lib/review-ready.sh
+[ -r "$HARNESS/bin/lib/review-ready.sh" ] && . "$HARNESS/bin/lib/review-ready.sh"
+if [ "$TIER" = "1" ] && [ -n "$PR_URL" ] && [ -z "${BUILDER_NO_MERGE:-}" ] && [ "$CONDUCTOR_OWNS_MERGES" = 0 ] \
+   && command -v rs_merge_hold >/dev/null 2>&1 \
+   && rs_merge_hold "$SLUG" "${PR_URL##*/}" "${T1_HEAD:-${HEADBOUND_SHA:-}}" "$PROJECT" "$BUILD/pipeline.log" "$(STAMP) [$PROJECT/$KEY] tier-1"; then
+  CONDUCTOR_OWNS_MERGES=1
+fi
 if [ "$TIER" = "1" ] && [ -n "$PR_URL" ] && [ -z "${BUILDER_NO_MERGE:-}" ] && [ "$CONDUCTOR_OWNS_MERGES" = 0 ]; then
   # Fly builder trial (Phase 1): BUILDER_NO_MERGE=1 (set by fly/builder-runner.sh)
   # forces every build to exit via the PR_CREATED path — builders structurally

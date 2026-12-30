@@ -74,6 +74,8 @@
       mc_log "$key stuck in NEEDS_HUMAN_VERDICT past its TTL — only a human verdict moves it: $why" ;;
     WAIT_LEAD)
       mc_log "$key stuck in WAIT_LEAD past its TTL — only a lead or human verdict on this head moves it: $why" ;;
+    WAIT_SPECIALIST)
+      mc_log "$key stuck in WAIT_SPECIALIST past its TTL — bin/lead-review.sh retries an owed lens; a finished lens or a new head moves it: $why" ;;
     WAIT_MIGRATION)
       mc_log "$key stuck in WAIT_MIGRATION past its TTL — only the SQL applied to production (then the gate re-run) moves it: $why" ;;
     QUEUED)

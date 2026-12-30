@@ -1,0 +1,2 @@
+# The worker rows of BH-11928; the kinds are described in README.md.
+catalog/review-specialists.tsv	worker	worker/jobs/test/review-plan.bh-11928.test.js checks the lens names against this catalog (BH-11928)

@@ -252,8 +252,10 @@ if [ "${1:-} ${2:-}" = "pr create" ]; then
   n=$(( $(cat "$HARNESS/fake/prnum" 2>/dev/null || echo 900) + 1 )); echo "$n" > "$HARNESS/fake/prnum"
   while [ $# -gt 0 ]; do case "$1" in -R) slug="$2"; shift ;; -H) head="$2"; shift ;; -t) title="$2"; shift ;; --body-file) bf="$2"; shift ;; esac; shift; done
   if [ "$bf" = - ]; then cat > "$HARNESS/calls/body-$n"; else cp "$bf" "$HARNESS/calls/body-$n"; fi
-  jq -nc --argjson n "$n" --arg s "$slug" --arg h "$head" --arg t "$title" --rawfile b "$HARNESS/calls/body-$n" --arg c "$(iso)" \
-    '{slug:$s, number:$n, title:$t, state:"open", html_url:"https://github.com/\($s)/pull/\($n)", user:{login:"cromford-builders[bot]"}, head:{ref:$h, repo:{full_name:$s}}, base:{ref:"main", repo:{full_name:$s}}, body:$b, created_at:$c, merged_at:null}' >> "$J"
+  # The author is an App of ours, by the list that the rollback guard reads.
+  who=$(. "$HARNESS/bin/lib/gh-pr-list.sh" >/dev/null 2>&1; harness_pr_authors | tr ' ' '\n' | sed -n 's#^app/##p' | tail -n 1)
+  jq -nc --argjson n "$n" --arg s "$slug" --arg h "$head" --arg t "$title" --rawfile b "$HARNESS/calls/body-$n" --arg c "$(iso)" --arg w "$who[bot]" \
+    '{slug:$s, number:$n, title:$t, state:"open", html_url:"https://github.com/\($s)/pull/\($n)", user:{login:$w}, head:{ref:$h, repo:{full_name:$s}}, base:{ref:"main", repo:{full_name:$s}}, body:$b, created_at:$c, merged_at:null}' >> "$J"
   echo "https://github.com/$slug/pull/$n"; exit 0
 fi
 [ "${1:-} ${2:-}" = "api -i" ] || { echo "gh $*" >> "$HARNESS/calls/vendor"; exit 97; }

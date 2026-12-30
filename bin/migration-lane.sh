@@ -65,6 +65,8 @@ fi
 command -v gh_auth_for >/dev/null 2>&1 || { [ -r "$H/bin/lib/gh-app-auth.sh" ] && . "$H/bin/lib/gh-app-auth.sh"; }
 # shellcheck source=bin/lib/gh-rest-list.sh
 . "$H/bin/lib/gh-rest-list.sh" || exit 1
+# shellcheck source=bin/lib/review-ready.sh
+. "$H/bin/lib/review-ready.sh" || exit 1
 # shellcheck source=bin/lib/migration-hold.sh
 . "$H/bin/lib/migration-hold.sh" || exit 1
 # shellcheck source=bin/lib/project-lease.sh

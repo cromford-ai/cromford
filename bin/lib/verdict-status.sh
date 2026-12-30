@@ -69,6 +69,17 @@
 # vs_lead_desc <verdict-row-json> <desc> (BH-5352) prefixes the description of a
 # row a participant machine wrote (auth=participant) with `lead review by <name>: `.
 #
+# THE SPECIALIST LENSES (BH-11928). A `success` on lead-verdict or
+# harness-verdict asks rs_ready (bin/lib/review-ready.sh) first, so every
+# publisher has the one rule: in review.specialists_mode=enforce a head where a
+# planned lens does not stand gets `pending` with the reason, and one stderr line
+# says so (rc is that of the POST: 0 = the pending status is on the sha). An
+# answer that cannot be read publishes nothing, rc 1, when the mode is known to be
+# enforce; in shadow, off or an unknown mode it publishes and says so. No jobs client, no such
+# route on the worker, or no lib beside this file publishes as before. Other
+# contexts, failure and pending are never asked. The PR number, which a standing
+# human MERGE is looked up by, is VS_PR, else the /pull/<n> of the target url.
+#
 # WHO MAY PUBLISH SUCCESS (BH-3683). Both publishers ask bin/lib/lead-authority.sh
 # (la_decide) first, loaded below: on a repo with live lead_protected_paths rows,
 # a PR touching a protected path, or a repo whose lane authority is revoked,
@@ -261,6 +272,18 @@ _vs_after_success() {
   return 0
 }
 
+# _vs_lenses <slug> <sha> <url> — rs_ready for vs_publish (BH-11928), its rc.
+_vs_lenses() {
+  local pr="${VS_PR:-}"
+  # A train PR (bin/batch-resolve.sh) has no plan: each member passed br_specialists_fenced.
+  [ "${MC_QC_EXEMPT:-}" != train ] || { RS_WHY=""; return 3; }
+  # shellcheck source=bin/lib/review-ready.sh
+  command -v rs_ready >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/review-ready.sh" ] && . "${BASH_SOURCE[0]%/*}/review-ready.sh"; }
+  command -v rs_ready >/dev/null 2>&1 || return 3
+  [ -n "$pr" ] || { [[ "$3" =~ /pull/([0-9]+) ]] && pr="${BASH_REMATCH[1]}"; }
+  rs_ready "$1" "$2" "$pr"
+}
+
 vs_publish() {
   local slug="${1:-}" sha="${2:-}" state="${3:-}" desc="${4:-}" url="${5:-}" rc=0
   # Local: gh_auth_for exports into THIS scope, and the caller's identity is
@@ -272,6 +295,19 @@ vs_publish() {
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "vs_publish: sha must be 40 lowercase hex, got '$sha'" >&2; return 2; }
   case "$state" in success|failure|pending) ;; *) echo "vs_publish: state must be success, failure or pending, got '$state'" >&2; return 2 ;; esac
   command -v gh_rest >/dev/null 2>&1 || { echo "vs_publish: bin/lib/gh-rest.sh is not loaded; $(vs_context) not published on ${sha:0:12}" >&2; return 1; }
+  if [ "$state" = success ]; then
+    case "$(vs_context)" in
+      lead-verdict|"$(vs_builder_context)")
+        _vs_lenses "$slug" "$sha" "$url" || rc=$?
+        case "$rc" in
+          1) state=pending; desc="specialist review owed: $RS_WHY"
+             echo "vs_publish: $(vs_context) is held pending on $slug@${sha:0:12}: $RS_WHY" >&2 ;;
+          2) echo "vs_publish: $(vs_context)=success NOT published on $slug@${sha:0:12}: $RS_WHY" >&2; return 1 ;;
+          3) [ -z "${RS_WHY:-}" ] || echo "vs_publish: $(vs_context) on $slug@${sha:0:12}: $RS_WHY" >&2 ;;
+        esac
+        rc=0 ;;
+    esac
+  fi
   a=(-f "state=$state" -f "context=$(vs_context)" -f "description=${desc:0:140}")
   case "$url" in https://*) a+=(-f "target_url=$url") ;; esac
   # BH-9287: a box with the status profile mints from it. `local` only then,

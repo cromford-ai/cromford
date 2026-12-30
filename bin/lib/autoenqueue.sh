@@ -37,7 +37,8 @@
 #   queue_conditions check-success names — _ae_required_checks)   G5 the REST re-read: open, same head, base = pbase,
 #   mergeable_state `clean` (or `unstable` on a harness row, BH-8012)   IL (external rows, AE_EXTERNAL=1, in GR's
 #   place) mc_iron_law_scan on this head's diff, an unread diff refuses   G7 lead fence, ticket hold, PR hold, main-red
-#   freeze, block gate, hotfix migration proof   G6 kill switches, MODE and
+#   freeze, block gate, hotfix migration proof   GS (external rows) every planned
+#   specialist lens stands on this head, in enforce (BH-11928)   G6 kill switches, MODE and
 #   the conductor's own merge switch (MERGES): a
 #   `WOULD enqueue` line and no GitHub write   G8 MC_AUTOENQUEUE_CAP posts per
 #   tick, the rest DEFERRED and re-offered next tick   MR the merge record
@@ -391,6 +392,8 @@ ae_mergify_admit_checks() {
 #   conductor publishes both itself (mc_enqueue_mergify, pq_gate). Mergify
 #   still refuses a head that lacks one. Without the lib, only the lead-verdict
 #   context is dropped, as before.
+command -v rs_ready >/dev/null 2>&1 \
+  || { [ -r "${BASH_SOURCE[0]%/*}/review-ready.sh" ] && . "${BASH_SOURCE[0]%/*}/review-ready.sh"; }   # BH-11928, gate GS
 command -v qsc_list >/dev/null 2>&1 \
   || { [ -r "${BASH_SOURCE[0]%/*}/queue-status-contexts.sh" ] && . "${BASH_SOURCE[0]%/*}/queue-status-contexts.sh"; }
 AE_LEGACY_CHECK='Build + Unit tests'
@@ -576,6 +579,18 @@ _ae_gates() {
   if command -v hotfix_pr_is >/dev/null 2>&1 && hotfix_pr_is "$lbl" "$rec"; then
     local hp; hp=$(mc_hotfix_proof "$AE_SLUG" "$num" "$lbl" "$rec" "${AE_P:-}" 2>/dev/null)
     case "$hp" in ok|n/a) ;; *) _ae_skip "$key" "$head" hotfix "hotfix migration proof $hp (hotfix-migration-hold)"; return 1 ;; esac
+  fi
+  # GS — external rows only (BH-11928): every planned specialist lens stands on this
+  # head, or review.specialists_mode is not enforce. A harness row had the same answer
+  # in its pr_worker (mc_specialists_hold), before its READY mark.
+  if [ "${AE_EXTERNAL:-0}" = 1 ] && command -v rs_ready >/dev/null 2>&1; then
+    rc=0; rs_ready "$AE_SLUG" "$head" "$num" "$AE_P" || rc=$?
+    case "$rc" in
+      1|2) _ae_skip "$key" "$head" specialist-review "$RS_WHY"
+           [ "$rc" != 1 ] || ! command -v mc_specialists_ask >/dev/null 2>&1 || mc_specialists_ask "$AE_SLUG" "$num" "$key" "$head"
+           return 1 ;;
+      3) [ -z "$RS_WHY" ] || ! _ae_once aespec "$key" "$head" || _ae_log "$key at ${head:0:8}: $RS_WHY" ;;
+    esac
   fi
   AE_NUM="$num"; AE_URL="$url"; AE_HEAD="$head"; AE_JOB="${job:--}"; AE_KEY="$key"
   return 0

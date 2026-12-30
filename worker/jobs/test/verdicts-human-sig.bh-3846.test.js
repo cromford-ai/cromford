@@ -210,6 +210,9 @@ test('R5 sig enforce: rows[] and the stored row keep source=human', async () => 
   const db = openDb();
   await signedPut(db, 'human_verdict_sig_mode', 'enforce');
   const id = directInsert(db);
+  // TEST-CHANGE (BH-11928): the first read adds a column the frozen CREATE lacks
+  // (block_class), so the row is photographed after it. The compare is still whole.
+  await get(db);
   const before = rowOf(db, id);
   const g = await get(db);
   assert.equal(g.body.standing.source, 'lead');

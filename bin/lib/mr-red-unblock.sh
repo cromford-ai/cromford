@@ -356,12 +356,13 @@ _mru_note_stale() {
 # PUT and the requeue do not ask them. Prints `<kind>\t<why>`.
 #   rc 0  held: the main-red freeze is up for the repo (main_red_flag); the
 #         PR-dependency gate holds (pdg_hold rc 0: an open Blocked-by /
-#         DEPENDS PR); or the conductor's ready-why note on THIS head has a
+#         DEPENDS PR); in enforce, a specialist lens is owed on the head
+#         (rs_ready rc 1, BH-11928); or the conductor's ready-why note on THIS head has a
 #         kind outside _MRU_PASS_KINDS (main-red, dep-hold, prod-red, e2e-red,
 #         e2e-running, prequeue-pending, ticket-hold, lead-held, block-gate,
 #         budget, merges-off, ...) and is not stale (_mru_note_stale).
 #   rc 1  no hold.
-#   rc 2  a check could not run or read (no lib, pdg_hold rc 2): FAIL CLOSED,
+#   rc 2  a check could not run or read (no lib, pdg_hold or rs_ready rc 2): FAIL CLOSED,
 #         the act fails and the next tick asks again.
 mru_conductor_hold() {
   (
@@ -373,7 +374,9 @@ mru_conductor_hold() {
     declare -F main_red_flag >/dev/null || . "$hl/main-red-gate.sh" >/dev/null 2>&1
     # shellcheck source=bin/lib/pr-dep-gate.sh
     declare -F pdg_hold >/dev/null || . "$hl/pr-dep-gate.sh" >/dev/null 2>&1
-    for fn in main_red_flag pdg_hold mc_ready_why_kind mc_row_get mc_handoff_id; do
+    # shellcheck source=bin/lib/review-ready.sh
+    declare -F rs_ready >/dev/null || . "$hl/review-ready.sh" >/dev/null 2>&1
+    for fn in main_red_flag pdg_hold rs_ready mc_ready_why_kind mc_row_get mc_handoff_id; do
       declare -F "$fn" >/dev/null || { printf 'not-configured\t%s' "$fn"; exit 2; }
     done
     if f=$(main_red_flag "$project" "$slug" 2>/dev/null) && [ -n "$f" ]; then
@@ -384,6 +387,14 @@ mru_conductor_hold() {
       0) printf 'dep-hold\tit declares %s that is still open' "${out:-a dependency}"; exit 0 ;;
       1) ;;
       *) printf 'dep-unread\tthe PR-dependency gate could not read (rc %s)' "$rc"; exit 2 ;;
+    esac
+    # In this shell: the answer is the rc and RS_WHY.
+    rc=0; rs_ready "$slug" "$hd" "$n" "$project" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) ;;
+      1) printf 'specialist\t%s' "${RS_WHY:-a specialist review is owed}"; exit 0 ;;
+      3) [ -z "$RS_WHY" ] || echo "mr-red-unblock: $slug#$n: $RS_WHY" >&2 ;;
+      *) printf 'specialist-unread\t%s' "${RS_WHY:-the plan could not be read}"; exit 2 ;;
     esac
     k=$(mc_ready_why_kind "$slug#$n" "$hd" 2>/dev/null)
     if [ -n "$k" ] && [[ $_MRU_PASS_KINDS != *" $k "* ]] && ! _mru_note_stale "$slug#$n" "$hd"; then

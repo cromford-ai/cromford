@@ -1,0 +1,54 @@
+[
+    {
+      "lane": "review-access",
+      "stage": "review-access",
+      "project": "$project",
+      "runner": null,
+      "job": "The access lens of a lead review (bin/lib/review-specialists.sh rs_lens_call, BH-11928): one call per claimed lens row of a PR head that lists every path that reads or writes the touched data and answers how a member without access is refused on each.",
+      "target_tokens": 80000,
+      "ceiling_tokens": 160000,
+      "composition": [
+        {
+          "component": "instructions + answer contract",
+          "source": "prompts/lead-review.d/access.md",
+          "cap": "static",
+          "purpose": "the path checklist, the PATH line and the verdict line"
+        },
+        {
+          "component": "ticket",
+          "source": "the title and body of the ticket the PR names",
+          "cap": "GitHub's own limit on an issue body, 65,536 characters",
+          "purpose": "what access the change was asked to give or close"
+        },
+        {
+          "component": "reader pack",
+          "source": "rs_reader_pack: git grep of the PR head for the names and models of the diff",
+          "cap": "settings row review.specialists.pack_bytes (fallback 40,000 bytes) with a cut marker, for signatures and for file text alike",
+          "purpose": "the files outside the diff that read the same data, where a missed path is: signatures on claude, the text of the closest files on a runner with no tools"
+        },
+        {
+          "component": "diff",
+          "source": "git diff <base>...<head> in the review worktree, source files first",
+          "cap": "settings row review.specialists.max_diff_bytes (fallback 200,000 bytes) with a cut marker and the names of the files that are not whole",
+          "purpose": "THE SCOPED DELTA: the change whose access is judged"
+        },
+        {
+          "component": "repo reads",
+          "source": "Read, Grep and Glob in the review worktree, on the claude runner only",
+          "cap": "agent-directed",
+          "purpose": "to open a path that the reader pack names and to find one it does not"
+        }
+      ],
+      "bounds": [
+        "[lane:diff_bytes] the diff is cut at review.specialists.max_diff_bytes (VERIFIED: tests/review-specialists.bh-11928-test.sh R5)",
+        "[lane:pack_bytes] the reader pack is cut at review.specialists.pack_bytes (VERIFIED: tests/review-specialists.bh-11928-test.sh R5)",
+        "[lane:tools] on the claude runner the session gets AGENT_CALL_TOOLS=Read,Grep,Glob and no MCP server; its reads are NOT capped by the two byte knobs. Every other runner has no tools (AGENT_CALL_NO_TOOLS_CODEX), so its prompt is all it reads (VERIFIED: tests/review-specialists.bh-11928-test.sh R5b, R10; tests/agent-call-no-tools-codex.bh-11928-test.sh)",
+        "[lane:dedup] the claim number and the route row are in the lead-head guard key, and only a row that refused with nothing billed gives way to the next one, so one claim buys one answer (VERIFIED: tests/review-specialists.bh-11928-test.sh R5b, tests/review-specialists-lead.bh-11928-test.sh L10)",
+        "[lane:ceiling] ceiling_tokens 160000 is a planning figure (UNVERIFIED until the first measured run)",
+        "[harness:prompt_guard] prompt_guard 720KB (VERIFIED — bounds the assembled prompt only, NOT session growth)"
+      ],
+      "measured_before": null,
+      "measured_before_note": "never measured: the stage is new in BH-11928.",
+      "_unmeasured": "no access lens call has run yet: the stage is new in BH-11928. The two byte knobs are 240,000 bytes, about 60,000 tokens; the prompt file, the ticket and the answer bring that to about 80,000, and the ceiling leaves the same again for reads in the worktree. No context_kill_tokens: BH-2538 arms no lane without measured rows."
+    }
+]

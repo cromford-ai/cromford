@@ -283,6 +283,7 @@ rebase	mc_no_overlap	lib
 queue	mc_merge	lib
 queue	mc_enqueue	lib
 queue	mc_enqueue_github	lib
+queue	_mc_lens_hold	lib
 queue	mc_enqueue_mergify	lib
 queue	mc_requeue_mergify	lib
 queue	mc_queue_inactive_alert	lib

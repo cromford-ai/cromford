@@ -21,6 +21,8 @@
 #   S8  conductor row hold / none / clear for another head -> skipped; box rc 2 -> skipped
 #   S9  7 ready -> 6 in the batch; a batch_max row of 2 -> 2
 #   S10 a non-migration PR: no call on it after the files read; a draft: skipped
+#   R1  review.specialists_mode enforce (BH-11928): a head that owes a lens is
+#       skipped, nothing applied; the same head in shadow lands
 #   L1  flags/lane-off-migration, flags/automerge-disabled[-<p>] -> 0 seam calls
 #   L3  H and HARNESS empty -> ml_tick refuses, no /logs or /state path
 #   X   every exit path releases the lease; 0 gh calls and only 127.0.0.1 curls
@@ -211,6 +213,18 @@ echo "L3: an empty harness root is refused, not read as /"
 L3OUT=$(cd "$T" && env -u HARNESS H="" bash -c '. "$1/bin/lib/migration-lane.sh"; P=mk-l3; ml_tick; echo "rc=$?"' _ "$DIR" 2>&1)
 grep -q 'HARNESS and H are empty; refusing to run' <<<"$L3OUT" && grep -q 'rc=0' <<<"$L3OUT" && ok "L3 ml_tick refuses with H empty" || bad "L3: $L3OUT"
 [ ! -e /logs/migration-lane.log ] && ok "L3 no /logs file" || bad "L3 wrote /logs/migration-lane.log"
+
+echo "R1: a head that owes a specialist lens (BH-11928)"
+# The real rs_ready over the fixture's real worker. Nobody planned this head.
+newp r1
+mkpr 81 prisma/sql/20261228100000_a.sql "CREATE TABLE a (id int);"
+setting "review.specialists_mode.$P" enforce
+run "$P"
+[ -z "$(merges)" ] && [ ! -e "$C/apply-order" ] && ok "R1 enforce: nothing applied, nothing merged" || bad "R1 enforce: merges [$(merges)] applied [$(cat "$C/apply-order" 2>/dev/null)] $(lg)"
+lg | grep -q '#81 skipped: specialist-review on ' && ok "R1 enforce: the log names the reason" || bad "R1 enforce log: $(lg)"
+setting "review.specialists_mode.$P" shadow
+run "$P"
+[ "$(merges)" = 81 ] && ok "R1 shadow: the same head lands" || bad "R1 shadow: merges [$(merges)] $(lg)"
 
 echo "X: no vendor call"
 [ ! -s "$T/gh.log" ] && ok "X 0 gh calls" || bad "X gh calls: $(head -3 "$T/gh.log")"

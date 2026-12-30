@@ -32,6 +32,7 @@
     STACKED_WAIT)  printf 'the parent PR to merge and this one to be retargeted' ;;
     NEEDS_HUMAN_VERDICT) printf 'a human lead verdict on this head (%s)' "${2:-no reason recorded}" ;;
     WAIT_LEAD)     printf 'a lead or human MERGE verdict on this head (%s)' "${2:-no reason recorded}" ;;
+    WAIT_SPECIALIST) printf 'the planned specialist reviews of this head (%s)' "${2:-no reason recorded}" ;;
     WAIT_MIGRATION) printf 'the SQL of the PR applied to production and the gate re-run (%s)' "${2:-no reason recorded}" ;;
     BLOCKED_HUMAN|RED_TWICE) printf 'bin/blocked-resolver.sh to drain the park (%s)' "${2:-no reason recorded}"
                              act=$(mc_park_human_action "${2:-}"); [ -n "$act" ] && printf ' — %s' "$act" ;;

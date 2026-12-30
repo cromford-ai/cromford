@@ -34,6 +34,7 @@ review	GH_TOKEN	gh reads: PRs, issues, checks
 review	GH_EXTRA_READ_TOKEN	gh reads of a second org
 lead-review	GH_TOKEN	gh reads: PRs, issues, checks
 lead-review	GH_EXTRA_READ_TOKEN	gh reads of a second org
+review-access	-	the access lens reads its prompt and the worktree, no outside system
 qa	VERCEL_AUTOMATION_BYPASS_SECRET	opens a protected preview or prod URL
 qa	QA_CLERK_SECRET_KEY	signs in a test user
 qa	GH_TOKEN	gh reads: PRs, issues, checks

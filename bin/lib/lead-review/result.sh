@@ -138,7 +138,7 @@ finish_done() {
 #   under (repo, ticket key, patch fp) in lead_ticket_verdicts, for gate 52
 #   (bin/lib/lead-gates.d/52-ticket-replay.sh) to replay onto another PR of the
 #   same ticket. A MERGE or MERGE-WITH-NOTES is stored only from a model (not a
-#   lead-replay or a none:* answer); every BLOCK is stored, so a later BLOCK on
+#   lead-replay, a lens-only (BH-11928) or a none:* answer); every BLOCK is stored, so a later BLOCK on
 #   the same patch stops a replay of an earlier MERGE. The ticket key comes
 #   from the PR's head ref and title (review_one's pr_json), the fp from the
 #   clone at REPO_DIR (patch_review_fp, bin/lib/patch-fp.sh). Fail-open: a
@@ -147,7 +147,7 @@ finish_done() {
 lr_ticket_verdict_put() {
   local sha="$2" w="$3" model="$5" tkey fp mode body pj="${pr_json:-}"
   case "$w" in
-    MERGE|MERGE-WITH-NOTES) case "$model" in ""|lead-replay|none:*) return 0 ;; esac ;;
+    MERGE|MERGE-WITH-NOTES) case "$model" in ""|lead-replay|lens-only|none:*) return 0 ;; esac ;;
     BLOCK) ;;
     *) return 0 ;;
   esac

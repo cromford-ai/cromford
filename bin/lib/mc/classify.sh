@@ -1524,6 +1524,7 @@ mc_ttl() {
     BLOCKED_HUMAN) d=7200 ;;   # 2h: the resolver's ladder runs every 10 min, so two hours is many rungs
     NEEDS_HUMAN_VERDICT) d=3600 ;;  # an hour: only a person moves it, so the page is the hand-off (BH-3777)
     WAIT_LEAD)     d=21600 ;;  # 6h: a lead review is a queued model run on a box (BH-8890); knob MC_TTL_WAIT_LEAD
+    WAIT_SPECIALIST) d=21600 ;; # 6h: a specialist lens is a model run too, with retries (BH-11928); knob MC_TTL_WAIT_SPECIALIST
     WAIT_MIGRATION) d=86400 ;; # a day: a person or the apply workflow moves it, and its alert went out per head (BH-9368); knob MC_TTL_WAIT_MIGRATION
     RED_TWICE)     d=7200 ;;
     *)             d=-1 ;;     # MERGED, CLOSED, ABANDONED and anything unknown
@@ -1704,6 +1705,7 @@ mc_stuck_waiting_on() {
     STACKED_WAIT)  printf 'the parent PR to merge and this one to be retargeted' ;;
     NEEDS_HUMAN_VERDICT) printf 'a human lead verdict on this head (%s)' "${2:-no reason recorded}" ;;
     WAIT_LEAD)     printf 'a lead or human MERGE verdict on this head (%s)' "${2:-no reason recorded}" ;;
+    WAIT_SPECIALIST) printf 'the planned specialist reviews of this head (%s)' "${2:-no reason recorded}" ;;
     WAIT_MIGRATION) printf 'the SQL of the PR applied to production and the gate re-run (%s)' "${2:-no reason recorded}" ;;
     BLOCKED_HUMAN|RED_TWICE) printf 'bin/blocked-resolver.sh to drain the park (%s)' "${2:-no reason recorded}"
                              act=$(mc_park_human_action "${2:-}"); [ -n "$act" ] && printf ' — %s' "$act" ;;
@@ -3968,6 +3970,8 @@ stuck_rekick() {
       mc_log "$key stuck in NEEDS_HUMAN_VERDICT past its TTL — only a human verdict moves it: $why" ;;
     WAIT_LEAD)
       mc_log "$key stuck in WAIT_LEAD past its TTL — only a lead or human verdict on this head moves it: $why" ;;
+    WAIT_SPECIALIST)
+      mc_log "$key stuck in WAIT_SPECIALIST past its TTL — bin/lead-review.sh retries an owed lens; a finished lens or a new head moves it: $why" ;;
     WAIT_MIGRATION)
       mc_log "$key stuck in WAIT_MIGRATION past its TTL — only the SQL applied to production (then the gate re-run) moves it: $why" ;;
     QUEUED)

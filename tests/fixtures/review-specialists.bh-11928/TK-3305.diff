@@ -1,0 +1,70 @@
+SYNTHETIC fixture (BH-11928): written by hand, not the recorded project-6 head.
+Case R6, after the fault of project-6 PR 3305. No line is a copy of that repo. The code
+below was written from the ticket text: a change narrows who sees a deal, and the totals of
+src/lib/departments/hubspot-deals.ts keep counting every deal. The answer is a sample
+written by hand too; no model produced it.
+=== base
+diff --git a/src/app/api/deals/route.ts b/src/app/api/deals/route.ts
+new file mode 100644
+--- /dev/null
++++ b/src/app/api/deals/route.ts
+@@ -0,0 +1,6 @@
++import { db } from "@/lib/db";
++import { viewerOf } from "@/lib/session";
++export async function GET(req) {
++  const viewer = await viewerOf(req);
++  return Response.json(await db.deal.findMany({ where: { orgId: viewer.orgId } }));
++}
+diff --git a/src/lib/departments/hubspot-deals.ts b/src/lib/departments/hubspot-deals.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/departments/hubspot-deals.ts
+@@ -0,0 +1,4 @@
++import { db } from "@/lib/db";
++export async function dealTotals(orgId) {
++  return db.deal.aggregate({ where: { orgId }, _sum: { amount: true }, _count: true });
++}
+diff --git a/src/lib/objects/visibility.ts b/src/lib/objects/visibility.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/objects/visibility.ts
+@@ -0,0 +1,3 @@
++export function visibleNotes(viewer) {
++  return { orgId: viewer.orgId, authorId: viewer.id };
++}
+=== change
+diff --git a/src/app/api/deals/route.ts b/src/app/api/deals/route.ts
+--- a/src/app/api/deals/route.ts
++++ b/src/app/api/deals/route.ts
+@@ -1,6 +1,7 @@
+ import { db } from "@/lib/db";
+ import { viewerOf } from "@/lib/session";
++import { visibleDeals } from "@/lib/objects/visibility";
+ export async function GET(req) {
+   const viewer = await viewerOf(req);
+-  return Response.json(await db.deal.findMany({ where: { orgId: viewer.orgId } }));
++  return Response.json(await db.deal.findMany({ where: visibleDeals(viewer) }));
+ }
+diff --git a/src/lib/objects/visibility.ts b/src/lib/objects/visibility.ts
+--- a/src/lib/objects/visibility.ts
++++ b/src/lib/objects/visibility.ts
+@@ -1,3 +1,7 @@
+ export function visibleNotes(viewer) {
+   return { orgId: viewer.orgId, authorId: viewer.id };
+ }
++export function visibleDeals(viewer) {
++  if (viewer.admin) return { orgId: viewer.orgId };
++  return { orgId: viewer.orgId, ownerId: viewer.id };
++}
+=== answer
+Deal: a member may see only the deals that the member owns.
+
+PATH: src/app/api/deals/route.ts:6 | API routes | visibleDeals(viewer) | no test
+PATH: src/lib/departments/hubspot-deals.ts:3 | Aggregates and totals | NOT REFUSED | no test
+
+Findings
+
+- [BLOCK auth-bypass] src/lib/departments/hubspot-deals.ts:3: a member without access reads the sum and the count of every deal of the company through dealTotals, which has no viewer
+- [NOTE] src/app/api/deals/route.ts:6: no test proves the refusal
+
+VERDICT: BLOCK
