@@ -69,6 +69,7 @@ FB="$T/fakebin"; mkdir -p "$FB"
 cat > "$FB/curl" <<'STUB'
 #!/bin/bash
 { for a in "$@"; do printf '%s\n' "$a"; done; echo --; } >> "$CURL_LOG"
+case " $* " in *" -K - "*) cat >> "$CURL_LOG.cfg" ;; esac
 url=""; for a in "$@"; do case "$a" in http://*|https://*) url="$a" ;; esac; done
 case "$url" in
   */boards) f="$FX/boards" ;;
@@ -97,6 +98,9 @@ esac
 echo '[]'
 STUB
 chmod +x "$FB/curl" "$FB/gh"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$FB" || exit 1
 
 iso_ago() { date -u -d "$1" +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -161,8 +165,10 @@ has_flag "$A" --max-time 30 && ok || bad "T1a tickets argv has --max-time 30: $(
 [ "$(jq -c --arg p "$T1P" '[.projects[$p].tickets[] | [.key, .status]]' "$T/T1a/fx/pushed.json" 2>/dev/null)" = '[["FX-1","todo"],["FX-2","done"]]' ] && ok \
   || bad "T1a the pushed tickets carry the fixture keys and statuses"
 
-# T1c on the T1a tree: the token reached curl's argv, and never a log file.
-grep -qxF "Authorization: Bearer $TOK" "$T/T1a.curl.log" && ok || bad "T1c the board token reaches curl's argv"
+# T1c on the T1a tree: the token reached curl, and never a log file.
+# TEST-CHANGE BH-11972: it reaches curl on stdin, never as an argument.
+grep -qxF "header = \"Authorization: Bearer $TOK\"" "$T/T1a.curl.log.cfg" && ok || bad "T1c the board token reaches curl on stdin"
+grep -qF "$TOK" "$T/T1a.curl.log" && bad "T1c the board token is an argument of curl" || ok
 grep -rlF -- "$TOK" "$T/T1a/h/logs" >/dev/null 2>&1 && bad "T1c the board token is in a log file: $(grep -rlF -- "$TOK" "$T/T1a/h/logs")" || ok
 
 mktree T1b "$T1P" tickets-snapshot-push.sh; snapfx T1b 'a/b'

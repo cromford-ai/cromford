@@ -57,7 +57,7 @@ ui_notice() {
 }
 
 # ui_wrap <ticket-body|ticket-thread|webhook|fetched-page|pr-text|pr-diff|
-#          alert-lines|log-text|idea-json> — stdin to stdout.
+#          alert-lines|log-text|idea-json|repo-activity> — stdin to stdout.
 # The id is the first 16 hex of the content's sha256: deterministic (the same
 # text gives the same prompt) and not something the text can predict. Any
 # "untrusted input" inside the content is rewritten, so it cannot forge a
@@ -68,7 +68,7 @@ ui_wrap() {
   local src="${1:-}" raw body id
   case "$src" in
     ticket-body|ticket-thread|webhook|fetched-page) ;;
-    pr-text|pr-diff|alert-lines|log-text|idea-json) ;;
+    pr-text|pr-diff|alert-lines|log-text|idea-json|repo-activity) ;;
     *) return 1 ;;
   esac
   raw=$(cat; printf x); raw="${raw%x}"

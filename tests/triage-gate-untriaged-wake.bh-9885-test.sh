@@ -108,6 +108,7 @@ tgu "@$T/r/no-such-file" "{\"b1\":[$(row 104 null)]}"
 H="$T/h"
 mkdir -p "$H/bin/lib" "$H/env" "$H/state" "$H/logs" "$H/flags" "$H/fixture" "$H/ctl"
 cp "$DIR/bin/triage-gate.sh" "$DIR/bin/gate-diff.sh" "$DIR/bin/board-fetch.sh" "$H/bin/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 # scratch-closure-allow: the gate's full closure (~150 libs) carries lane-gate.sh and the jobs client; this suite needs the gate WITHOUT them so the knob reads env (K1-K4) and no lib reaches a network, as tests/triage-gate-fingerprint-deps.bh-899-test.sh does
 for f in board-creds.sh internal-token.sh ready-queue.sh gh-rest.sh gh-rest-var.sh \
          triage-gate-untriaged.sh; do

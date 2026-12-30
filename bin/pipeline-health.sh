@@ -390,7 +390,7 @@ fi
 # (costcap et al under a stamp) would false-retract on the ticks they skip.
 FIRED="$H/state/health-fired.$$"; : > "$FIRED"
 ACTIVE="$H/state/health-active.txt"; touch "$ACTIVE"
-RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed|cgpending"
+RETRACT_NS="noprogress|stuckqueue|strandedqueue|staledequeue|leadunqueued|staleremote|emptyurl|tickloop|stalepr|uncommented|hungmachine|driftfail|sweepstall|starved|overcap|hubreposhallow|tmpfull|backupstale|backupmissing|restoredrillfail|restoredrillstale|preplanzero|wakearmed|staleparent|stalehold|stalledblocker|discovery-missed|livecoverage|cgpending"
 # BH-5941: the per-project namespaces. Each key is <ns>:<project>[:…]; a project
 # run owns its own, the fleet run owns every other key (the epilogue).
 PH_PROJ_NS="stuckqueue poolhalt uncommented emptyurl staleremote tickloop stalepr starved strandedqueue staledequeue staleparent noprogress stalehold stalledblocker cgpending"
@@ -1917,6 +1917,26 @@ if command -v ci_batch_modes_eval >/dev/null 2>&1 && command -v _jobs_req >/dev/
   fi
 fi
 # <<< ci batch modes
+
+# ── 8c2. Which projects have a live check after a deploy (BH-12016) ──────────
+# bin/live-check-coverage.sh reads the rows of bin/deploy-watch.sh. The table goes
+# to the log; the missing parts are ONE digest line for the fleet, once per
+# PH_LIVECOV_TTL_S. Fleet runs only: a run per project would say it once per
+# project. An outage is not a finding, and it does not end an open one.
+# >>> live check coverage (BH-12016) (tests/live-check-coverage.bh-12016-test.sh runs this block)
+if ph_fleet && [ -x "$H/bin/live-check-coverage.sh" ]; then
+  LCV_TTL="${PH_LIVECOV_TTL_S:-86400}"; case "$LCV_TTL" in ''|*[!0-9]*) LCV_TTL=86400 ;; esac
+  LCV_JSON=$("$H/bin/live-check-coverage.sh" --json 2>/dev/null) || LCV_JSON=""
+  if [ -z "$LCV_JSON" ]; then
+    echo "$(STAMP) live check coverage: unknown (no answer)" >> "$H/logs/pipeline-health.log"
+    echo "+=livecoverage:fleet" >> "$FIRED"
+  else
+    jq -r --arg t "$(STAMP)" '.table[] | "\($t) live check coverage: \(.)"' <<<"$LCV_JSON" >> "$H/logs/pipeline-health.log"
+    LCV_LACK=$(jq -r '[.projects[] | select(.complete == "no") | "\(.project) (\(.lacks))"] | join(", ")' <<<"$LCV_JSON")
+    [ -z "$LCV_LACK" ] || alert_digest "$LCV_TTL" "livecoverage:fleet" "LIVE CHECK COVERAGE: a deploy of these projects has no complete live check: $LCV_LACK. Run bin/live-check-coverage.sh for the table."
+  fi
+fi
+# <<< live check coverage
 
 # ── 8d. Self-check refusals after PR open, per UTC day (BH-6393) ─────────────
 # The builder now runs every pr-self-check rule before it opens or edits the

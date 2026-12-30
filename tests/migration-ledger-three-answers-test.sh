@@ -46,6 +46,7 @@ cp "$DIR/bin/migration-autopilot.sh" "$DIR/bin/check-migration-prs.sh" "$T/bin/"
 # lane-alert.sh is actually deduping on --id, so a fixture without it would test
 # the fallback everywhere and never the production path.
 cp "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/alert-state.sh" "$T/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 
 # ---- the repo the deploy gate and the classifier read ----------------------
 # Two commits: the migration must have a parent, because the autopilot asks for

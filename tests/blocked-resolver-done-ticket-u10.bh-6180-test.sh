@@ -22,6 +22,8 @@ mk_repo() {
   # BH-11620: Section U installs the closure of bin/lib/br/keys.sh (the tracker
   # seam), and that closure names bin/jobs-client.sh outside bin/lib.
   scratch_install_closure bin/jobs-client.sh "$1" >/dev/null || return 1
+  # BH-11972: Section U takes its board address from this helper.
+  scratch_install_closure tests/lib/board-net.bh-11972.sh "$1" >/dev/null || return 1
   mkdir -p "$1/tests"
   awk '{print} /bad "U10:/{exit}' "$DIR/$SUITE" > "$1/$SUITE"
   printf '%s\n' 'echo "RESULT: $PASS passed, $FAIL failed"' '[ "$FAIL" -eq 0 ]' >> "$1/$SUITE"

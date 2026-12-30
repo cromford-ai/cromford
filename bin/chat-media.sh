@@ -31,6 +31,10 @@ PAYLOAD="${1:?payload file}"
 HENV=$(harness_env_dir)
 set -a; . "$HENV/global.env" 2>/dev/null; set +a
 TG="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN:-}"
+# A Bot API URL holds the bot token, so it goes to curl on a file descriptor
+# (BH-11972). No lib: the call fails and the message says the download failed.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || curl_secret_url() { return 2; }
 MEDIA_DIR="${ORC_MEDIA_DIR:-/root/orchestrator/inbox/media}"
 # Telegram's Bot API caps a download at 20MB and Slack does not, so the cap is
 # ours to hold. Editable per box; the constant is the documented fallback.
@@ -111,7 +115,7 @@ slack_fetch() { # slack_fetch <index> — sets DEST; rc 1 = FAILNOTE says why
 
 telegram_fetch() { # telegram_fetch <index> — sets DEST; rc 1 = FAILNOTE says why
   local i="$1" fp ext
-  fp=$(curl -s --max-time 20 "$TG/getFile" -d "file_id=$FID" | jq -r '.result.file_path // ""')
+  fp=$(curl_secret_url "$TG/getFile" -s --max-time 20 -d "file_id=$FID" | jq -r '.result.file_path // ""')
   if [ -z "$fp" ]; then
     # Bot API caps downloads at 20MB; also covers expired/broken ids.
     FAILNOTE="[${KIND} attachment: download failed (likely >20MB or expired) — ask the operator to resend smaller]"
@@ -119,7 +123,7 @@ telegram_fetch() { # telegram_fetch <index> — sets DEST; rc 1 = FAILNOTE says 
   fi
   ext="${fp##*.}"; [ "$ext" = "$fp" ] && ext=bin
   DEST="$MEDIA_DIR/$TS-$i-${NAME:-$KIND.$ext}"
-  if ! curl -s --max-time 120 -o "$DEST" "https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN:-}/$fp" || [ ! -s "$DEST" ]; then
+  if ! curl_secret_url "https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN:-}/$fp" -s --max-time 120 -o "$DEST" || [ ! -s "$DEST" ]; then
     FAILNOTE="[${KIND} attachment: download failed]"
     rm -f "$DEST"; DEST=""; return 1
   fi

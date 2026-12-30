@@ -64,7 +64,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -X) m="$2"; shift ;;
     --data-binary|-o|-w|-m|--max-time|--connect-timeout) shift ;;
-    -H) case "$2" in "Authorization: Bearer "*) auth="${2#Authorization: Bearer }" ;; esac; shift ;;
+    # TEST-CHANGE BH-11972: the board token comes on stdin (`-K -`), never as an argument.
+    -K) h=$(sed -n 's/^header = "Authorization: Bearer \(.*\)"$/\1/p'); [ -z "$h" ] || auth="$h"; shift ;;
+    -H) shift ;;
     http*) url="$1" ;;
   esac
   shift
@@ -79,6 +81,9 @@ case "${url#https://board.example/api/board}" in
 esac
 SH
 chmod +x "$T/stub/gh" "$T/stub/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/stub" || exit 1
 
 . "$DIR/bin/lib/tracker.sh" || exit 1
 SINCE_GH=2026-10-21T00:00:00Z

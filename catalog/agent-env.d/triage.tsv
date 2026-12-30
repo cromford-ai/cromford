@@ -1,0 +1,21 @@
+# catalog/agent-env.d/triage.tsv: the credentials a stage session keeps (BH-11952 F229).
+# <stage>[/<project>] TAB <ENV name> TAB <why>. Read by bin/lib/agent-env.sh.
+# `-` = the stage needs none. *_INTERNAL_API_TOKEN is the only glob.
+# The credential of the stage's own runner always passes; do not list it.
+triage	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+triage	JIRA_API_TOKEN	reads the thread of a Jira board
+triage	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+triage	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+triage	LOCKS_TOKEN	the lock service that the project prompts call
+triage	SENTRY_API_TOKEN	bin/sentry-lookup.sh, for an error ticket
+triage	GH_TOKEN	gh reads: PRs, issues, checks
+triage	GH_EXTRA_READ_TOKEN	gh reads of a second org
+triage/medic	HARNESS_SECRET	resolves alerts on the console (POST /api/alerts/resolve)
+triage/alert-triage	HARNESS_SECRET	resolves alerts on the console (POST /api/alerts/resolve)
+triage/responder	HARNESS_SECRET	resolves alerts on the console (POST /api/alerts/resolve)
+sentry-triage	-	no tools: it only answers text
+unblock	-	no tools: it only answers text
+unblock-judge	-	no tools: it only answers text
+flow-diagnose	-	no tools: it only answers text
+dequeue-classify	-	no tools: it only answers text
+daily-digest	-	no tools: it only answers text

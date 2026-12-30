@@ -213,6 +213,10 @@ q() {
   ROWS=$((ROWS + 1))
   touch -d "@$((1791000000 + ROWS))" "$f"
 }
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() {
   : > "$H/logs/fly-pool.log"; : > "$H/logs/ALERTS.log"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" TMPDIR="$T/tmp" \

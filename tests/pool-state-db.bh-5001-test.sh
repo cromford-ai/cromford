@@ -200,8 +200,11 @@ make_hub() { # <dir>
   printf '#!/bin/bash\nmkdir -p "$2"; : > "$2/global.env"; : > "$2/$1.env"; exit 0\n' > "$h/bin/fly-envbundle.sh"
   chmod +x "$h/bin/beat.sh" "$h/bin/fly-envbundle.sh"
 }
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
 A="$T/hub-a"; B="$T/hub-b"
 make_hub "$A"; make_hub "$B"
+pool_creds "$A"; pool_creds "$B"
 box_of() { case "$1" in "$A") echo hub-a ;; "$B") echo hub-b ;; esac; }
 
 JENV=(HARNESS_SECRET=s JOBS_URL=https://jobs.test JOBS_RETRIES=0 JOBS_RETRY_SLEEP=0 JOBS_TIMEOUT=30 JOBS_ALERT=0)

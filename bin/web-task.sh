@@ -538,6 +538,11 @@ clean() { sed -e 's/<!--/< !--/g' -e 's/-->/-- >/g' -e 's/`/'"'"'/g'; }
       elif .kind == "control" then "a click on \($q)\(.label)\($q), which reads as a submit or write control"
       elif .kind == "method" then "a \(.method) request (\($why)): `\(.url)`"
       elif .kind == "payment" then "a payment page, refused in every mode: `\(.url)`"
+      elif .kind == "frame" then "an embedded frame on a host that is not on the allow-list: `\(.url)`"
+      elif .kind == "private" then "a request to a private network address: `\(.url)`"
+      elif .kind == "popup" then "a new window on a host that is not on the allow-list: `\(.url)`"
+      elif .kind == "socket" then "a live connection to a host that is not on the allow-list: `\(.url)`"
+      elif .kind == "socket-send" then "a message of the page on its live connection (\($why)): `\(.url)`"
       else .kind end)' "$R" 2>/dev/null | clean
   fi
   echo

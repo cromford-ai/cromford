@@ -133,6 +133,10 @@ exit 0
 GH
 chmod +x "$H/bin/"*.sh "$T/fakebin"/*
 
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 # run_pool <minute> [VAR=value...] — one pool tick with the gate clock at
 # NOW + minute*60 (a minute may carry seconds as M:S).
 run_pool() {

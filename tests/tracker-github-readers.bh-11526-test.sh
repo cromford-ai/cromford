@@ -202,6 +202,7 @@ grep -qxF bin/lib/tracker/github-issues.sh "$C/closure" && ok || bad "F4 the clo
 # ── U: util_section_tickets ────────────────────────────────────────────────
 # u_setup <case> — a scratch root with fleet-conf.sh and internal-token-for.sh
 # stubs and a curl double on PATH that logs its argv, one line per call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 u_setup() {
   newcase "$1"
   mkdir -p "$C/h/bin" "$C/path"
@@ -225,6 +226,7 @@ SH
   cat > "$C/path/curl" <<'SH'
 #!/bin/bash
 printf '%s\n' "$*" >> "$CURL_CALLS"
+case " $* " in *" -K - "*) cat >> "$CURL_CALLS.cfg" ;; esac
 U=""
 for a in "$@"; do U="$a"; done
 case "$U" in
@@ -234,6 +236,7 @@ esac
 exit 22
 SH
   chmod +x "$C/h/bin/fleet-conf.sh" "$C/h/bin/internal-token-for.sh" "$C/path/curl"
+  board_getent "$C/path" || exit 1  # TEST-CHANGE BH-11972: the adapter resolves the board host before the call
   : > "$C/curl.calls"
   echo '[{"id":"b1"}]' > "$C/boards.json"
   jq -cn '[{id:"t1",key:"APP-1",status:"open"},
@@ -276,7 +279,9 @@ eq "U1 call 2 URL" "$(sed -n 2p "$C/curl.calls" | awk '{print $NF}')" "https://a
 for n in 1 2; do
   l=$(sed -n "${n}p" "$C/curl.calls")
   case "$l" in *"-H User-Agent: curl/8"*) ok ;; *) bad "U1 call $n has no User-Agent: curl/8: $l" ;; esac
-  case "$l" in *"-H Authorization: Bearer tok"*) ok ;; *) bad "U1 call $n has no bearer: $l" ;; esac
+  # TEST-CHANGE BH-11972: the bearer is on stdin, never an argument.
+  eq "U1 call $n bearer on stdin" "$(sed -n "${n}p" "$C/curl.calls.cfg")" 'header = "Authorization: Bearer tok"'
+  case "$l" in *Bearer*) bad "U1 call $n has the bearer as an argument: $l" ;; *) ok ;; esac
   case "$l" in *"--max-time 30"*) ok ;; *) bad "U1 call $n has no 30 s limit through the board adapter: $l" ;; esac
 done
 # The base lib's answer for the same fixture (ready 2: t1 and t5; blocked 1; parked 1).

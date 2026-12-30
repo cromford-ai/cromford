@@ -14,6 +14,8 @@
 # Run from anywhere: tests/plan-contract-seams.bh-6384-test.sh  (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 export GH_CLI_REST_ADAPTER="$DIR/tests/lib/gh-cli-rest-adapter.sh"
 PASS=0; FAIL=0
@@ -185,6 +187,7 @@ esac
 exit 0
 SH
 chmod +x "$T/stub/curl"
+board_getent "$T/stub" || exit 1
 BB="$T/bb"; mkdir -p "$BB" "$T/bodies"; : > "$T/curl.log"
 printf '%s\n' "$SPEC_OV" > "$BB/children.json"
 env HARNESS="$BH" FLEET_CONF="$BH/fleet.conf" PATH="$T/stub:$PATH" CURL_LOG="$T/curl.log" CURL_BODIES="$T/bodies" \

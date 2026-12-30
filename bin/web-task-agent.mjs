@@ -46,12 +46,25 @@
 //   - A terminal step outcome (the attempt cap, a vault read that failed, a
 //     bad step knob, no WEB_TASK_PROJECT) stops the run: status error, reason
 //     `stopped: <outcome>`.
-//   - The record of either action is {step, action, outcome} and nothing else.
+//   - The record of either action is {step, action, outcome} (and shot, below).
+//   - Neither runs on any page it is asked to (BH-11952). sign_in needs a plain
+//     sign-in form (loginProof), before each step of a two-step form. Any other
+//     form, or a payment page, goes through the write gate below: refused in read
+//     mode, one Approve in write mode. type_otp runs only after a sign_in with an
+//     `ok:` outcome and no type action after it; a code form that reads as a
+//     change goes through the write gate too. Both send only the form that owns
+//     the field, and no POST passes while a person decides.
 //   - Every sink is scrubbed: each value typed in this run becomes [secret] and
 //     each code typed becomes [code], in the obs files (the prompt input), the
 //     outcomes, result.json and the result line. After the first step, every
-//     screenshot masks the password input, the inputs a secret was typed into
-//     (screenshotOptions) and the OTP inputs (OTP_SELECTORS).
+//     screenshot masks the password inputs, the inputs a secret was typed into
+//     (screenshotOptions, and createSecretFields for a field that a
+//     show-password button turned into a text field) and the OTP inputs
+//     (OTP_SELECTORS). When a password or a code is still readable on the page, or
+//     the check fails, there is no shot: the action record has
+//     shot: "shot skipped: secret visible", and a write click has no before-shot,
+//     so the run stops with nothing written. The fields are emptied when the step
+//     ends without success.
 //
 // --mode (BH-8299): `read` (the default) or `write`; any other value is an
 // error before the browser starts. Every click and type goes through ONE write
@@ -80,12 +93,32 @@
 // run stops (finish) and on SIGTERM, SIGINT and SIGHUP.
 //
 // THE GUARDS ARE IN THIS TOOL LAYER, NOT IN THE PROMPT:
-//   - every main-frame navigation (a goto, a click, a script) is checked
-//     against --domains; an unlisted host is aborted. A redirect response is
+//   - every navigation (a goto, a click, a script, an iframe, a new window) is
+//     checked against --domains; an unlisted host is aborted. One rule decides:
+//     navDecision of bin/lib/web-task/guards.mjs (BH-11952). A refused iframe is
+//     on the record (kind `frame`) and the page around it stays. A redirect response is
 //     never handed to the browser, because Playwright does not route the
 //     browser's own follow-up of a redirect: the guard aborts it, checks the
 //     Location, and the tool layer re-issues that hop as a new navigation, so
-//     every hop of a chain passes the same check (at most MAX_HOPS);
+//     every hop of a chain passes the same check (at most MAX_HOPS). In an
+//     iframe the guard answers with a page that loads the next hop, so that hop
+//     comes back through the guard too;
+//   - a request to this machine or its network (isPrivateHost) is aborted, for an
+//     image or a script too, unless that exact host is in --domains (kind
+//     `private`). The browser also gets no address for such a host
+//     (resolverRules), which covers the redirects of a sub-resource;
+//   - a new window becomes the page only after its first URL passes the same
+//     check. Else it is closed and the run keeps its page (kind `popup`). A blank
+//     window is held until it loads something, at most --action-timeout-s;
+//   - a WebSocket opens to an allowed host only (kind `socket`). Server messages
+//     reach the page. A message of the page is dropped (kind `socket-send`),
+//     except while one approved write click runs. While a socket is open, a click
+//     on anything that is not a link to another page is a write.
+//     NOT COVERED: a socket that a web worker opens (Playwright routes the
+//     sockets of a page only);
+//   - a link or a goto whose URL reads as a change (isWriteUrl, for example
+//     /items/5/delete) is a write: refused in read mode, and one Approve in write
+//     mode. After a sign-in, so is a URL with an action, nonce or CSRF parameter;
 //   - every request whose method is not GET, HEAD or OPTIONS is aborted, so a
 //     form POST or a script write never leaves the browser. ONE exception, the
 //     write window: while a sign_in or type_otp step runs, a POST passes when
@@ -138,8 +171,8 @@ import { createRequire } from "module";
 import { writeFileSync, readFileSync, readdirSync, statSync, existsSync, realpathSync, unlinkSync } from "fs";
 import { spawn, execFileSync } from "child_process";
 import { join, sep } from "path";
-import { hostAllowed, sanitizeTyped, normDomains } from "./lib/web-task/guards.mjs";
-import { createWriteGate, isWriteAction } from "./lib/web-write-step.mjs";
+import { isPrivateHost, sanitizeTyped, normDomains, navDecision, resolverRules } from "./lib/web-task/guards.mjs";
+import { createWriteGate, isWriteAction, isWriteUrl, paymentReason } from "./lib/web-write-step.mjs";
 
 const argv = process.argv.slice(2);
 const opt = {};
@@ -177,6 +210,7 @@ const MAX_S = Number(opt["max-s"]);
 const MODE = opt.mode === undefined ? "read" : ["read", "write"].includes(opt.mode) ? opt.mode : null;
 // The text of a read-only refusal of a write control (S1, unchanged).
 const READ_ONLY_REFUSAL = "refused: write action in read-only mode";
+const SHOT_SKIPPED = "shot skipped: secret visible";
 
 const st = {
   steps: 0, calls: 0, actions: [], refusals: [], shots: [], textOffset: 0, lastUrl: "", lastGood: "", hop: null,
@@ -184,14 +218,25 @@ const st = {
   // typed, the open write window ({ site } or null), the landing URL of a
   // POST in that window, why the guard aborted that POST (writeAbort), and
   // the outcome that stopped the run.
+  // fields: the fields a secret was typed into (BH-11952). shotNote: why this step
+  // has no screenshot, or "".
+  fields: null, shotNote: "",
   vaultSite: null, secrets: null, signin: null, otpStep: null, codes: new Set(), write: null, landed: null, writeAbort: null, stop: "",
+  // The path of the page where the last sign_in ended, or "" (BH-11952).
+  signedAt: "",
   // BH-8299: the write gate of this run and its site, and the approved-write
   // window (true only around one approved write click).
   gate: null, writeSite: "", approved: false,
+  // BH-11952: how many refusals stopped what the action itself did (a refused
+  // iframe, image or socket is not one), the last of those, the decision on a
+  // new window that is still open, and the open sockets.
+  blocked: 0, lastBlocked: null, popup: null, sockets: new Set(),
 };
 let browser = null;
 let ctx = null;
 let page = null;
+// The last value of data-wt-form (stepPage().within).
+let formMark = 0;
 // The step modules, loaded on the first sign_in or type_otp (steps()).
 let lib = null;
 let finished = false;
@@ -240,7 +285,10 @@ async function finish(status, extra = {}) {
   if (OUT) { try { writeFileSync(join(OUT, "result.json"), JSON.stringify(res, null, 2) + "\n"); } catch { /* reported below */ } }
   console.log(`WEB_TASK_RESULT status=${status} steps=${st.steps} calls=${st.calls} refusals=${st.refusals.length} reason="${oneLine(res.reason)}"`);
   if (status === "done") await saveSession();
-  if (browser) { await Promise.race([browser.close().catch(() => {}), new Promise((r) => setTimeout(r, CLOSE_MS))]); }
+  // Offline first (BH-11952): a closing browser drops the network guard before its
+  // pages, and a page script's POST then reached the site.
+  const close = async () => { if (ctx) await ctx.setOffline(true).catch(() => {}); await browser.close().catch(() => {}); };
+  if (browser) { await Promise.race([close(), new Promise((r) => setTimeout(r, CLOSE_MS))]); }
   process.exit({ done: 0, "step-cap": 3, "time-cap": 3, "refused-spend": 4 }[status] ?? 1);
 }
 
@@ -259,7 +307,7 @@ function sessionFile() {
 // saveSession() — the storageState export of a done run that signed in (see
 // --session-dir). Every failure is silent: the run's result does not change.
 async function saveSession() {
-  if (!ctx || !st.actions.some((a) => a.action === "sign_in" && String(a.outcome ?? "").startsWith("ok:"))) return;
+  if (!ctx || !signedIn()) return;
   const f = sessionFile();
   if (!f) return;
   let timer = null;
@@ -301,15 +349,42 @@ function resolvePlaywright() {
   return null;
 }
 
-function refuse(r) { st.refusals.push({ step: st.steps, ...r }); }
+function refuse(r) {
+  st.refusals.push({ step: st.steps, ...r });
+  st.blocked += 1;
+  st.lastBlocked = r;
+}
+
+// refuseSide(r) — a refusal beside the action: the page loaded, a part of it did
+// not. One line per kind and host, so a page full of ads cannot fill the record.
+const sideSeen = new Set();
+function refuseSide(r) {
+  let host = "";
+  try { host = new URL(r.url).host; } catch { host = r.url; }
+  if (sideSeen.has(`${r.kind} ${host}`)) return;
+  sideSeen.add(`${r.kind} ${host}`);
+  st.refusals.push({ step: st.steps, ...r });
+}
+
+// navOk(url) — may a page load this URL?
+const navOk = (url) => navDecision({ url, allow: DOMAINS }).ok;
+// writeUrl(url) — does loading this URL change something? See isWriteUrl.
+const signedIn = () => st.actions.some((a) => a.action === "sign_in" && String(a.outcome ?? "").startsWith("ok:"));
+const writeUrl = (url) => isWriteUrl(url, { signedIn: signedIn() });
+// The redirects that each iframe followed in a row.
+const frameHops = new WeakMap();
 
 // The network guard. Every request of the context passes here.
 async function guard(route) {
   const req = route.request();
   const method = req.method().toUpperCase();
   const url = req.url();
-  let nav = false;
-  try { nav = req.isNavigationRequest() && !req.frame().parentFrame(); } catch { nav = false; }
+  const nav = req.isNavigationRequest();
+  // The first request of a new window has no frame yet: frame() throws.
+  let frame = null;
+  try { frame = req.frame(); } catch { frame = null; }
+  const top = !frame || !frame.parentFrame();
+  const d = navDecision({ url, isNav: nav, frameKnown: frame !== null, top, allow: DOMAINS });
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     // The write windows: a POST to the exact vault site while a vault step
     // runs, or any write request to an allow-listed host while one approved
@@ -318,21 +393,21 @@ async function guard(route) {
     let canRepost = null;
     if (w && lib && method === "POST" && lib.gate(url, w.site, lib.allowList(DOMAINS)).ok) {
       canRepost = (to) => lib.gate(to, w.site, lib.allowList(DOMAINS)).ok;
-    } else if (st.approved && hostAllowed(url, DOMAINS)) {
-      canRepost = (to) => hostAllowed(to, DOMAINS);
+    } else if (st.approved && navOk(url)) {
+      canRepost = navOk;
     }
-    if (!canRepost) {
+    if (!canRepost || !d.ok) {
       refuse({ kind: "method", method, url });
       return route.abort("blockedbyclient");
     }
     if (!nav) return route.continue();
-    return writeNav(route, url, canRepost);
+    return writeNav(route, url, canRepost, d.main);
   }
-  if (!nav) return route.continue();
-  if (!hostAllowed(url, DOMAINS)) {
-    refuse({ kind: "host", url });
+  if (!d.ok) {
+    if (d.main) refuse({ kind: d.kind, url }); else refuseSide({ kind: d.kind, url });
     return route.abort("blockedbyclient");
   }
+  if (!nav) return route.continue();
   let resp;
   try { resp = await route.fetch({ maxRedirects: 0 }); } catch { return route.abort("failed"); }
   const code = resp.status();
@@ -340,15 +415,23 @@ async function guard(route) {
   if ([301, 302, 303, 307, 308].includes(code) && loc) {
     let to = loc;
     try { to = new URL(loc, url).href; } catch { /* keep the raw value */ }
-    if (!hostAllowed(to, DOMAINS)) {
+    if (d.main && !navOk(to)) {
       refuse({ kind: "redirect", from: url, to });
       return route.abort("blockedbyclient");
+    }
+    // An iframe loads the hop itself, so this guard judges that request next.
+    if (!d.main) {
+      const n = (frameHops.get(frame) || 0) + 1;
+      frameHops.set(frame, n);
+      if (n > MAX_HOPS) return route.abort("failed");
+      return route.fulfill({ status: 200, contentType: "text/html", body: `<meta http-equiv="refresh" content="0;url=${to.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">` });
     }
     // An allowed hop: the tool layer navigates to it (followHops), back
     // through this guard.
     st.hop = { from: url, to };
     return route.abort("aborted");
   }
+  if (!d.main) frameHops.delete(frame);
   return route.fulfill({ response: resp });
 }
 
@@ -358,11 +441,11 @@ async function guard(route) {
 // canRepost(to) says so (the vault site, or an allow-listed host in the
 // approved-write window), and a 301/302/303 becomes a GET with no body. The last response is
 // handed to the browser; st.landed is the last hop, so the tool layer can
-// navigate there and the next observation shows the real URL.
+// navigate there and the next observation shows the real URL (main frame only).
 // Each abort also sets st.writeAbort, so vaultStep reports the step as an
 // error: the aborted navigation can leave a page with no form on it, which
 // the step alone would read as a pass. A write click reads it the same way.
-async function writeNav(route, url, canRepost) {
+async function writeNav(route, url, canRepost, main) {
   let resp, from = url, post = true, hops = 0;
   const abort = (why, how) => { st.writeAbort = why; return route.abort(how); };
   try { resp = await route.fetch({ maxRedirects: 0 }); } catch { return abort("the POST did not complete", "failed"); }
@@ -372,7 +455,7 @@ async function writeNav(route, url, canRepost) {
     if (![301, 302, 303, 307, 308].includes(code) || !loc) break;
     let to = loc;
     try { to = new URL(loc, from).href; } catch { /* keep the raw value */ }
-    if (!hostAllowed(to, DOMAINS)) {
+    if (!navOk(to)) {
       refuse({ kind: "redirect", from, to });
       return abort("a redirect was refused", "blockedbyclient");
     }
@@ -388,9 +471,59 @@ async function writeNav(route, url, canRepost) {
     } catch { return abort("a redirect did not complete", "failed"); }
     post = repost;
     from = to;
-    st.landed = to;
+    if (main) st.landed = to;
   }
   return route.fulfill({ response: resp });
+}
+
+// firstUrl(np) — the first URL that a new window loads, or "" when it closes or
+// stays blank for ACT_MS.
+function firstUrl(np) {
+  const isBlank = (u) => u === "" || u.startsWith("about:blank");
+  if (!isBlank(np.url())) return np.url();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(""), ACT_MS);
+    const done = (u) => { clearTimeout(timer); resolve(u); };
+    np.on("framenavigated", (f) => { if (f === np.mainFrame() && !isBlank(f.url())) done(f.url()); });
+    np.on("requestfailed", (r) => { if (r.isNavigationRequest()) done(""); });
+    np.on("close", () => done(""));
+  });
+}
+
+// onPopup(np) — a link or a script opened a new window. An allowed one becomes
+// the page and the old page closes; any other one is closed. One at a time.
+function onPopup(np) {
+  if (np === page) return;
+  const before = st.popup;
+  const mine = (async () => {
+    await before;
+    const url = await firstUrl(np);
+    if (navOk(url)) {
+      const old = page;
+      page = np;
+      await old.close().catch(() => {});
+      return;
+    }
+    // A window on an unlisted host never got here: the guard refused its request.
+    if (/^https?:/.test(url)) refuse({ kind: "popup", url });
+    await np.close().catch(() => {});
+  })().catch(() => {}).finally(() => { if (st.popup === mine) st.popup = null; });
+  st.popup = mine;
+}
+
+// onSocket(ws) — a page opens a WebSocket. See the guards above.
+function onSocket(ws) {
+  const url = ws.url();
+  if (!navOk(url.replace(/^ws/i, "http"))) {
+    refuseSide({ kind: "socket", url });
+    ws.close({ code: 1008, reason: "blocked" });
+    return;
+  }
+  const server = ws.connectToServer();
+  st.sockets.add(ws);
+  ws.onMessage((m) => { if (st.approved) server.send(m); else refuseSide({ kind: "socket-send", url }); });
+  ws.onClose((code, reason) => { st.sockets.delete(ws); server.close({ code, reason }).catch(() => {}); });
+  server.onClose((code, reason) => { st.sockets.delete(ws); ws.close({ code, reason }).catch(() => {}); });
 }
 
 // followHops — navigate to each allowed redirect hop the guard parked, until
@@ -434,7 +567,7 @@ async function observe(n) {
     return { text, els };
   }, MAX_ELEMENTS).catch(() => ({ text: "", els: [] }));
   const shot = join(OUT, `shot-${pad(n)}.jpg`);
-  try { await page.screenshot(maskOpts({ path: shot, type: "jpeg", quality: 60, timeout: SHOT_MS })); st.shots.push(shot); } catch { /* a step without a shot */ }
+  try { await takeShot(page, { path: shot, type: "jpeg", quality: 60, timeout: SHOT_MS }); st.shots.push(shot); } catch { /* a step without a shot */ }
   const obs = scrub({
     step: n, url, title,
     text: info.text.slice(st.textOffset, st.textOffset + TEXT_CHUNK),
@@ -481,7 +614,10 @@ async function element(ref) {
     tag: e.tagName.toLowerCase(), type: (e.getAttribute("type") || "").toLowerCase(),
     role: e.getAttribute("role") || "",
     name: (e.getAttribute("aria-label") || e.innerText || e.value || e.getAttribute("title") || "").trim().replace(/\s+/g, " ").slice(0, 80),
-    inForm: !!(e.form || e.closest("form")), href: e.tagName === "A" ? e.href : "",
+    inForm: !!(e.form || e.closest("form")), href: ((a) => {                       // in an SVG, href is an object that also holds xlink:href
+      if (!a || !a.href) return "";
+      return typeof a.href === "string" ? a.href : a.href.baseVal ? new URL(a.href.baseVal, document.baseURI).href : "";
+    })(e.closest("a, area")),
     editable: e.isContentEditable || ["input", "textarea"].includes(e.tagName.toLowerCase()),
   })).catch(() => null);
   return desc ? { loc, desc } : null;
@@ -489,17 +625,29 @@ async function element(ref) {
 
 async function settle(remainingMs) {
   if (SETTLE_MS > 0) await page.waitForTimeout(SETTLE_MS).catch(() => {});
-  await page.waitForLoadState("domcontentloaded", { timeout: Math.max(1000, Math.min(ACT_MS, remainingMs)) }).catch(() => {});
+  const wait = Math.max(1000, Math.min(ACT_MS, remainingMs));
+  if (st.popup) { let t; await Promise.race([st.popup, new Promise((r) => { t = setTimeout(r, wait); })]); clearTimeout(t); }
+  await page.waitForLoadState("domcontentloaded", { timeout: wait }).catch(() => {});
 }
 
-// maskOpts(base) — the screenshot options: after the first step, the masks of
-// screenshotOptions (the password input and each input a secret was typed
-// into) and the OTP inputs. Before it, base unchanged.
-function maskOpts(base) {
-  let o = base;
-  if (st.secrets) o = lib.screenshotOptions(page, st.secrets, o);
-  if (st.otpStep) o = { ...o, mask: [...(o.mask || []), ...lib.OTP_SELECTORS.map((s) => page.locator(s))] };
-  return o;
+// takeShot(pg, base) — every screenshot of the run. Before the first sign-in step,
+// base unchanged. After it, with the masks of screenshotOptions (the password input
+// and each input a secret was typed into), of the marked fields in every frame, and
+// of the OTP inputs. It throws, and leaves no file, when a secret is readable
+// outside the masks before or after the shot, or when that check fails.
+async function takeShot(pg, base) {
+  if (!st.secrets) { await pg.screenshot(base); return; }
+  const safe = async () => {
+    let t;
+    const late = new Promise((_, rej) => { t = setTimeout(() => rej(new Error("timeout")), SHOT_MS); });
+    let hidden = false;
+    try { hidden = !(await Promise.race([st.fields.exposed(pg), late])); } catch { hidden = false; } finally { clearTimeout(t); }
+    if (!hidden) { st.shotNote = SHOT_SKIPPED; throw new Error(SHOT_SKIPPED); }
+  };
+  await safe();
+  const o = lib.screenshotOptions(pg, st.secrets, base);
+  await pg.screenshot({ ...o, mask: [...o.mask, ...await st.fields.masks(pg), ...lib.OTP_SELECTORS.map((s) => pg.locator(s))] });
+  try { await safe(); } catch (e) { try { unlinkSync(base.path); } catch { /* no file */ } throw e; }
 }
 
 async function steps() {
@@ -513,19 +661,35 @@ async function steps() {
 
 // stepPage() — the page subset the steps use. Its click and press open the
 // submit flag first, so the next submit event of the document passes the init
-// script once.
-function stepPage() {
+// script once. fill marks the field before the value goes in. within(sel) is the
+// same page, with only the controls of the form that owns the first match of sel,
+// or, when it has none, the controls around it that have no form either.
+function stepPage(narrow = (l) => l) {
   const open = () => page.evaluate(() => { window.__wtSubmitOpen = true; });
   return {
     url: () => page.url(),
     evaluate: (fn, arg) => page.evaluate(fn, arg),
     waitForLoadState: (state, o) => page.waitForLoadState(state, o),
+    within: async (sel) => {
+      const own = String(++formMark);
+      await page.locator(sel).first().evaluate((el, n) => {
+        document.querySelectorAll("[data-wt-form]").forEach((e) => e.removeAttribute("data-wt-form"));
+        // A field with no form: the controls with no form in its dialog, else on the page.
+        const box = (!el.form && el.closest('dialog, [role="dialog"], [aria-modal="true"]')) || document;
+        for (const e of box.querySelectorAll("input, button")) if (e.form === el.form) e.setAttribute("data-wt-form", n);
+      }, own);
+      return stepPage((l) => l.and(page.locator(`[data-wt-form="${own}"]`)));
+    },
     locator: (sel) => ({
-      count: () => page.locator(sel).count(),
+      count: () => narrow(page.locator(sel)).count(),
       first: () => {
-        const f = page.locator(sel).first();
+        const f = narrow(page.locator(sel)).first();
         return {
-          fill: (v) => f.fill(v, { timeout: ACT_MS }),
+          fill: async (v, name) => {
+            const h = await f.elementHandle({ timeout: ACT_MS });
+            await st.fields.hold(h, name);
+            return h.fill(v, { timeout: ACT_MS });
+          },
           evaluate: (fn, arg) => f.evaluate(fn, arg),
           press: async (key) => { await open(); return f.press(key, { timeout: ACT_MS }); },
           click: async () => { await open(); return f.click({ timeout: ACT_MS }); },
@@ -543,32 +707,81 @@ function totpClock() {
   return { now, sleep: async (s) => { writeFileSync(f, `${now() + s}\n`); } };
 }
 
+// vaultGuard(kind, info, act) — the guard of both steps. act() types and submits,
+// with the write window open. A plain sign-in or code form runs it at once. Any
+// other form, and a payment page, is a write: it goes through the write gate, with
+// the window closed while a person decides.
+async function vaultGuard(kind, { step, field, afterName = false }, act) {
+  const windowed = async () => {
+    const was = st.write;
+    st.write = { site: st.vaultSite };
+    try { return await act(); } finally { st.write = was; }
+  };
+  // After the first POST of a two-step form the browser still shows the URL it
+  // posted to. The gate must judge the page that the site sent (st.landed).
+  const at = st.landed;
+  const view = at ? new Proxy(page, { get: (p, k) => (k === "url" ? () => at : typeof p[k] === "function" ? p[k].bind(p) : p[k]) }) : page;
+  let why = "";
+  try { why = await paymentReason(view) ? "it is a payment page" : ""; } catch { why = "the payment check failed"; }
+  if (!why) why = kind === "sign_in" ? await lib.loginProof(page, field, step === "password", afterName, at) : await lib.codeProof(page, field, at, st.signedAt);
+  if (!why) return windowed();
+  if (MODE === "write" && st.gate && st.vaultSite !== st.writeSite) return { outcome: `refused: this run writes on ${st.writeSite} only`, terminal: false };
+  const pin = MODE === "write" ? await pinWrite({ loc: page.locator(field).first() }) : null;
+  if (MODE === "write" && !pin) return { outcome: `error: the form of ${kind} could not be pinned for the write`, terminal: false };
+  const was = st.write;
+  st.write = null;
+  let r = null;
+  let outcome = "";
+  try {
+    // The gate records an act() that throws as `unknown` and never retries it.
+    outcome = await gated({ write: true, label: kind, action: `${kind} (${why})`, why }, async () => {
+      r = await windowed();
+      if (!r.outcome.startsWith("ok:")) throw new Error(r.outcome);
+      if (st.writeAbort) throw new Error(st.writeAbort);
+    }, pin ? pin.validate : undefined, view);
+  } finally { st.write = was; }
+  return outcome.startsWith("ok:") ? r : { outcome, terminal: st.stop !== "" };
+}
+
+// codeAllowed() — a code goes in right after a sign_in that passed: no type action
+// since (a retry of type_otp, a read or a goto is fine).
+function codeAllowed() {
+  const at = st.actions.map((a) => a.action === "sign_in" && String(a.outcome ?? "").startsWith("ok:")).lastIndexOf(true);
+  return at >= 0 && !st.actions.slice(at).some((a) => a.action === "type");
+}
+
 // vaultStep <sign_in|type_otp> -> the outcome text. A terminal outcome is
 // also put in st.stop, and main() ends the run on it.
 async function vaultStep(kind, remainingMs) {
   const what = kind === "sign_in" ? "sign-in" : "otp";
-  const stop = (o) => { st.stop = scrubText(o); return st.stop; };
+  const stop = (o) => { st.stop = scrubText(o).replace(/^stopped: /, ""); return scrubText(o); };
   try { await steps(); } catch (e) { return stop(`error: the ${what} step did not load (${oneLine(e && e.message, 120)})`); }
   let host = "";
   try { host = lib.normHost(new URL(page.url()).hostname); } catch { host = ""; }
+  const early = kind === "type_otp" && !codeAllowed()
+    ? "refused: type_otp runs only after a sign_in that passed, with no type action after it" : "";
   if (!st.vaultSite) {
     if (!host || !lib.allowList(DOMAINS).includes(host)) return `refused: ${what} not allowed on ${host || "(no host)"}`;
+    if (early) return early;
     const project = process.env.WEB_TASK_PROJECT || "";
     if (!project) return stop("error: no project for the vault (WEB_TASK_PROJECT)");
     try {
       const secrets = lib.createTypeSecret({ project, site: host });
-      const signin = lib.createSignIn({ site: host, allowed: DOMAINS, secrets });
+      const guardOf = (k) => (info, run) => vaultGuard(k, info, run);
+      const signin = lib.createSignIn({ site: host, allowed: DOMAINS, secrets, guard: guardOf("sign_in") });
       const typeOtp = lib.createTypeOtp({ project, site: host, ...totpClock() });
       const otpStep = lib.createOtpStep({
-        site: host, allowed: DOMAINS,
+        site: host, allowed: DOMAINS, guard: guardOf("type_otp"),
         otp: (fill) => typeOtp((code) => { st.codes.add(code); return fill(code); }),
       });
-      Object.assign(st, { vaultSite: host, secrets, signin, otpStep });
+      const holds = (t) => [...secrets.holds(t), ...[...st.codes].filter((c) => t.includes(c)).map(() => "code")];
+      Object.assign(st, { vaultSite: host, secrets, signin, otpStep, fields: lib.createSecretFields({ holds }) });
     } catch (e) { return stop(`error: ${oneLine(e && e.message, 150)}`); }
   } else if (host !== st.vaultSite) return `refused: this run signs in on ${st.vaultSite} only`;
-  st.write = { site: st.vaultSite };
+  if (early) return early;
   st.landed = null;
   st.writeAbort = null;
+  if (kind === "sign_in") st.signedAt = "";
   let r;
   try {
     r = kind === "sign_in" ? await st.signin.signIn(stepPage()) : await st.otpStep.passOtp(stepPage());
@@ -582,12 +795,14 @@ async function vaultStep(kind, remainingMs) {
   st.landed = null;
   if (r.outcome.startsWith("ok:") && st.writeAbort) r = { outcome: `error: ${what} failed (${st.writeAbort})`, terminal: false };
   st.writeAbort = null;
+  if (!r.outcome.startsWith("ok:")) await st.fields.clear();
   if (r.outcome.startsWith("ok:") && landed && landed !== page.url()) {
     try {
       await page.goto(landed, { waitUntil: "domcontentloaded", timeout: Math.max(1000, Math.min(NAV_MS, remainingMs)) });
       if (st.hop) await followHops(remainingMs);
     } catch { /* the outcome stands; the next observation shows where the page is */ }
   }
+  if (kind === "sign_in" && r.outcome.startsWith("ok:")) st.signedAt = lib.pagePath(page.url());
   return r.terminal ? stop(r.outcome) : scrubText(r.outcome);
 }
 
@@ -617,13 +832,14 @@ async function pinWrite(el) {
   return { handle, validate };
 }
 
-// writeGate() — the write gate of this run, built at the first click or type
-// with the page host as its site. A gate that cannot be built (a bad
+function hostOf(url) { try { return new URL(url).hostname.toLowerCase().replace(/\.+$/, ""); } catch { return ""; } }
+
+// writeGate(at) — the write gate of this run, built at the first click, type or
+// write goto. Its site is the host of the page, or of at, the URL of that goto. A gate that cannot be built (a bad
 // WEB_TASK_WRITE_WAIT_S) stops the run: { error }.
-function writeGate() {
+function writeGate(at) {
   if (st.gate) return { gate: st.gate };
-  let host = "";
-  try { host = new URL(page.url()).hostname.toLowerCase().replace(/\.+$/, ""); } catch { host = ""; }
+  const host = hostOf(at || page.url());
   try {
     st.gate = createWriteGate({
       mode: MODE, project: process.env.WEB_TASK_PROJECT || "", site: host, issue: process.env.WEB_TASK_ISSUE || "",
@@ -631,7 +847,7 @@ function writeGate() {
       // The before and after shots mask what every step shot masks.
       shoot: async (pg, name) => {
         const path = join(OUT, `${name}.png`);
-        await pg.screenshot(maskOpts({ path, timeout: SHOT_MS }));
+        await takeShot(pg, { path, timeout: SHOT_MS });
         return path;
       },
     });
@@ -643,17 +859,17 @@ function writeGate() {
 // gated(desc, run, validate) — run() through the write gate; the outcome
 // text. validate (a write click only) is pinWrite's re-check after approval.
 // A terminal gate outcome is put in st.stop (without its own `stopped: `), and
-// main() ends the run on it.
-async function gated(desc, run, validate) {
-  const g = writeGate();
+// main() ends the run on it. pg: the page the gate judges.
+async function gated(desc, run, validate, pg = page) {
+  const g = writeGate(desc.at);
   if (g.error) { st.stop = g.error; return g.error; }
-  const r = await g.gate.gate(page, desc, run, validate);
+  const r = await g.gate.gate(pg, desc, run, validate);
   if (r.outcome === READ_ONLY_REFUSAL) {
     refuse({ kind: "control", label: desc.label });
-    return `refused: '${desc.label}' reads as a submit or write control (read-only run)`;
+    return `refused: '${desc.label}' reads as a submit or write control${desc.why ? `, because ${desc.why}` : ""} (read-only run)`;
   }
   if (r.terminal) {
-    if (r.outcome.startsWith("refused: payment page")) refuse({ kind: "payment", url: page.url() });
+    if (r.outcome.startsWith("refused: payment page")) refuse({ kind: "payment", url: pg.url() });
     st.stop = r.outcome.replace(/^stopped: /, "");
   }
   return r.outcome;
@@ -661,11 +877,11 @@ async function gated(desc, run, validate) {
 
 // click(el) — a click that is not a write: the outcome text.
 async function click(el, label, remainingMs) {
-  const before = st.refusals.length;
+  const before = st.blocked;
   try { await el.loc.click({ timeout: Math.max(1000, Math.min(ACT_MS, remainingMs)) }); } catch (e) { return `error: ${oneLine(e.message, 120)}`; }
   await settle(remainingMs);
   const hopNote = st.hop ? await followHops(remainingMs) : "";
-  const refused = st.refusals.length > before;
+  const refused = st.blocked > before;
   if (hopNote && !refused) return hopNote;
   return refused ? "refused: a request was blocked" : `ok: clicked '${label}'`;
 }
@@ -677,7 +893,7 @@ async function click(el, label, remainingMs) {
 // retries it. After a write navigation it goes to the landing URL, so the next
 // observation shows the real page.
 async function writeClick(el, remainingMs) {
-  const before = st.refusals.length;
+  const before = st.blocked;
   st.approved = true;
   st.landed = null;
   st.writeAbort = null;
@@ -698,7 +914,7 @@ async function writeClick(el, remainingMs) {
   st.writeAbort = null;
   if (err) throw new Error(err);
   if (abort) throw new Error(abort);
-  if (st.refusals.length > before) throw new Error("a request was refused during the write");
+  if (st.blocked > before) throw new Error("a request was refused during the write");
   if (landed && landed !== page.url()) {
     try {
       await page.goto(landed, { waitUntil: "domcontentloaded", timeout: Math.max(1000, Math.min(NAV_MS, remainingMs)) });
@@ -708,41 +924,59 @@ async function writeClick(el, remainingMs) {
   return "";
 }
 
+// gotoUrl(url) — load an allowed URL in the page: the outcome text.
+async function gotoUrl(url, remainingMs) {
+  const before = st.blocked;
+  let err = "";
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: Math.max(1000, Math.min(NAV_MS, remainingMs)) });
+  } catch (e) { err = e.message; }
+  const hopNote = st.hop ? await followHops(remainingMs) : "";
+  if (st.blocked > before) return `refused: ${oneLine(st.lastBlocked.to || st.lastBlocked.url)} is not on the allowed list`;
+  if (hopNote) return hopNote;
+  if (err && !/^https?:/.test(page.url())) return `error: ${oneLine(err, 120)}`;
+  return `ok: at ${page.url()}`;
+}
+
 // act <action> -> the outcome text ("ok…", "refused…", "error…", "invalid…")
 async function act(a, remainingMs, textTotal) {
-  const before = st.refusals.length;
-  const refusedNow = () => st.refusals.length > before;
   const kind = a && typeof a.action === "string" ? a.action : "";
   if (kind === "goto") {
     let url;
     try { url = new URL(String(a.url ?? ""), /^https?:/.test(page.url()) ? page.url() : undefined).href; } catch { return "invalid: goto needs an absolute http(s) url"; }
-    if (!hostAllowed(url, DOMAINS)) { refuse({ kind: "host", url }); return `refused: ${url} is not on the allowed list`; }
-    let err = "";
-    try {
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: Math.max(1000, Math.min(NAV_MS, remainingMs)) });
-    } catch (e) { err = e.message; }
-    const hopNote = st.hop ? await followHops(remainingMs) : "";
-    if (refusedNow()) return `refused: ${oneLine(st.refusals[st.refusals.length - 1].to || st.refusals[st.refusals.length - 1].url)} is not on the allowed list`;
-    if (hopNote) return hopNote;
-    if (err && !/^https?:/.test(page.url())) return `error: ${oneLine(err, 120)}`;
-    return `ok: at ${page.url()}`;
+    if (!navOk(url)) { refuse({ kind: "host", url }); return `refused: ${url} is not on the allowed list`; }
+    if (!writeUrl(url)) return gotoUrl(url, remainingMs);
+    if (MODE === "write" && st.gate && hostOf(url) !== st.writeSite) return `refused: this run writes on ${st.writeSite} only`;
+    // The gate records an act() that throws as `unknown` and never retries it.
+    return gated({ write: true, at: url, label: url, action: `goto ${url}`, why: "its URL reads as a change" }, async () => {
+      const o = await gotoUrl(url, remainingMs);
+      if (!o.startsWith("ok:")) throw new Error(o);
+    });
   }
   if (kind === "click" || kind === "type") {
     const el = await element(a.ref);
     if (!el) return `invalid: no element with ref ${oneLine(a.ref, 10)}`;
     a.label = el.desc.name || el.desc.tag;
     if (kind === "click") {
+      // A link that stays on its own page is a control, not a link.
+      const href = el.desc.href;
+      const leaves = /^https?:/i.test(href) && href.split("#")[0] !== page.url().split("#")[0];
+      // A one-page site keeps its route in the hash: `#/items/5/delete` can act too.
+      const routes = /^https?:[^#]*#!?\//i.test(href) && href !== page.url();
+      let why = "";
+      if (isWriteAction(el.desc)) why = "";
+      else if ((leaves || routes) && writeUrl(href)) why = `its link ${href} reads as a change`;
+      else if (!leaves && st.sockets.size > 0) why = "the page has an open live connection";
+      if (why) Object.assign(el.desc, { write: true, why });
       const write = isWriteAction(el.desc);
       // An off-list link is refused before the gate, except a write control
       // in read mode: S1 refuses that one as a control first.
-      if (/^https?:/i.test(el.desc.href) && !hostAllowed(el.desc.href, DOMAINS) && !(write && MODE === "read")) {
+      if (/^https?:/i.test(el.desc.href) && !navOk(el.desc.href) && !(write && MODE === "read")) {
         refuse({ kind: "host", url: el.desc.href });
         return `refused: the link goes to ${el.desc.href}, which is not on the allowed list`;
       }
       if (write && MODE === "write" && st.gate) {
-        let host = "";
-        try { host = new URL(page.url()).hostname.toLowerCase().replace(/\.+$/, ""); } catch { host = ""; }
-        if (host !== st.writeSite) return `refused: this run writes on ${st.writeSite} only`;
+        if (hostOf(page.url()) !== st.writeSite) return `refused: this run writes on ${st.writeSite} only`;
       }
       let validate;
       if (write && MODE === "write") {
@@ -751,7 +985,7 @@ async function act(a, remainingMs, textTotal) {
         el.handle = pin.handle;
         validate = pin.validate;
       }
-      return gated({ ...el.desc, label: a.label, action: `click '${a.label}'` }, () => (write ? writeClick(el, remainingMs) : click(el, a.label, remainingMs)), validate);
+      return gated({ ...el.desc, label: a.label, action: `click '${a.label}'${why ? ` (${why})` : ""}` }, () => (write ? writeClick(el, remainingMs) : click(el, a.label, remainingMs)), validate);
     }
     if (!el.desc.editable) return `invalid: '${a.label}' is not a text field`;
     const text = sanitizeTyped(a.text);
@@ -790,7 +1024,7 @@ async function main() {
   const chromium = resolvePlaywright();
   if (!chromium) return finish("error", { reason: "playwright not found" });
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true, args: [`--host-resolver-rules=${resolverRules(DOMAINS)}`] });
     const context = ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: false, serviceWorkers: "block" });
     await context.addInitScript(() => {
       document.addEventListener("submit", (e) => {
@@ -798,10 +1032,18 @@ async function main() {
         e.preventDefault(); e.stopImmediatePropagation();
       }, true);
     });
+    // The guard hands each page to the browser itself, so Chromium does not know the
+    // address of the page and refuses its socket to a private host, its own too. The
+    // permission is for a run that lists a private host. In every other run the check
+    // stays: it also stops a public name that points to a private address.
+    // An old Playwright refuses the unknown permission name; the run goes on without it.
+    if (DOMAINS.some(isPrivateHost)) await context.grantPermissions(["local-network-access"]).catch(() => {});
     await context.route("**/*", guard);
+    if (typeof context.routeWebSocket !== "function") throw new Error("this playwright cannot guard WebSockets (it needs 1.48 or later)");
+    await context.routeWebSocket(/.*/, onSocket);
     page = await context.newPage();
     // A link that opens a new window: follow it there and drop the old page.
-    context.on("page", (np) => { if (np !== page) { const old = page; page = np; old.close().catch(() => {}); } });
+    context.on("page", onPopup);
   } catch (e) {
     return finish("error", { reason: `browser start failed: ${oneLine(e.message, 150)}` });
   }
@@ -812,6 +1054,7 @@ async function main() {
     st.steps += 1;
     const n = st.steps;
     if (st.hop) await followHops(deadline - Date.now());
+    st.shotNote = "";
     const { path: obsPath, textTotal } = await observe(n);
     const actPath = join(OUT, `action-${pad(n)}.json`);
     const left = Math.floor((deadline - Date.now()) / 1000);
@@ -848,13 +1091,14 @@ async function main() {
     const vaultAct = rec.action === "sign_in" || rec.action === "type_otp";
     if (!vaultAct) for (const k of ["url", "ref", "label", "dir"]) if (a && a[k] !== undefined) rec[k] = String(a[k]).slice(0, 300);
     if (a && a.action === "type") rec.text = sanitizeTyped(a.text).slice(0, 80);
+    if (st.shotNote) rec.shot = st.shotNote;
     st.actions.push(rec);
     if (st.stop) return finish("error", { reason: `stopped: ${st.stop}` });
     // After a refused navigation the page can sit on the browser's error page:
     // go back to the last allowed page so the next observation is a real one.
     let cur = "";
     try { cur = page.url(); } catch { /* keep empty */ }
-    if (/^https?:/.test(cur) && hostAllowed(cur, DOMAINS)) st.lastGood = cur;
+    if (/^https?:/.test(cur) && navOk(cur)) st.lastGood = cur;
     else if (cur !== "about:blank" && st.lastGood) await page.goto(st.lastGood, { waitUntil: "domcontentloaded", timeout: SHOT_MS }).catch(() => {});
   }
 }

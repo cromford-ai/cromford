@@ -53,9 +53,11 @@
 # THE ONE REMAINING FAIL-OPEN is the CLI's own hook budget: bin/agent-call.sh
 # wires this hook with `timeout:30`, and a hook the CLI has ABANDONED is ignored
 # whatever it prints, so no exit code can answer it. The defence is staying under
-# it, which is why every child spawned below carries a `timeout 5` (read 3s +
-# jq 5s + awk 5s + git 5s is ~18s worst case; an agent-push deny adds its 6s
-# hold read, ~24s). SIGKILL is the same shape and is untrappable by construction.
+# it, which is why every child spawned below carries its own bound: read 3s + jq
+# 5s + parser 5s is 13s (18s with the parser bound at its cap of 10). The git and
+# alias reads after that share what is left until second 22 (_bound, plus 1s for
+# the last branch read), and an agent-push deny adds its 6s hold read: 29s. (Each grep over a program text or an unparsed text is 2s and those paths
+# read no hold.) SIGKILL is the same shape and is untrappable by construction.
 #
 # WHO SENDS THE SIGTERM, the two senders that actually reach this hook:
 #   1. The STAGE WINDOW. Every runner in bin/agent-call.sh runs under
@@ -70,9 +72,10 @@
 # LANE FENCE, IN TWO TIERS. A session with NO HARNESS_LANE marker is not a
 # harness session and this hook has no opinion on it at all.
 #   Families 1-5 are about AUTHORITY this box's build stages do not have, so they
-#   stay fenced to the guarded stages: HARNESS_LANE must name one of
-#   plan/execute/review/fix/qa/triage (bin/agent-call.sh exports the marker and
-#   wires this hook in for exactly those). Marked lanes that legitimately keep
+#   stay fenced to the guarded stages: HARNESS_LANE_GUARDED=1, which
+#   bin/agent-call.sh exports for every stage that is not exempt (BH-11952 F328,
+#   knob IRON_LAW_EXEMPT), or a HARNESS_LANE that is on the list in this file
+#   (plan/execute/review/fix/qa/triage/lead-review). Marked lanes that keep
 #   merge/deploy authority — the orchestrator conversation, box-chat, greenfield
 #   — are not judged by them, and neither are the merge-lane scripts
 #   (merge-sweep.sh, merge-queue.sh, poll-commands.sh, run-build.sh's own gated
@@ -87,6 +90,17 @@
 # The fence is checked here as well as at the wiring point on purpose: a settings
 # file that leaks into another session must still be inert.
 #
+# WHAT IS JUDGED (BH-11952). The raw command goes through a shell parser,
+# bin/lib/shell-words.py, and every family reads its records, never the text. So
+# a verb counts in command position only: after a newline, `&`, `(`, `then`, in a
+# function body, a `$( )`, a heredoc that a shell reads, behind `sudo -n`, `env
+# -S`, `xargs`, `bash -lc`, `npx -p`, as `"gh"`, `g\h`, `g[h]` or `$X pr merge`.
+# The same words inside an argument, or in a heredoc that `cat` writes to a file,
+# are data. A text that does not parse, or a parser that is missing or out of
+# time, is refused (rule `unparsed`) when it names a guarded verb and allowed
+# when it does not. A python/node/perl/ruby program is refused (rule
+# `interp-call`) when it starts a process and holds a guarded command.
+#
 # NOT A SANDBOX — THIS IS A TRIPWIRE. It reads the command string the agent asked
 # to run, so a determined session can still reach every one of these verbs
 # through a path this matcher does not model. The WALL for the filesystem family
@@ -99,41 +113,71 @@
 # lib.deny-guardrails.deny_guardrails / lib.deny-guardrails.<project>.deny_guardrails,
 # default 0; bin/agent-call.sh exports it). It judges the authority shapes a
 # `permissions.deny` prefix rule (bin/deny-guardrails-settings.json) cannot see:
-#   dg-api-merge   `gh api` merging a PR: PUT …/pulls/<n>/merge, POST …/merges
-#                  (fields with no -X GET imply POST), graphql mergePullRequest /
-#                  enablePullRequestAutoMerge. Reads of the same paths stay allowed.
 #   dg-d1-remote   `wrangler d1 execute|migrations apply … --remote` that writes:
 #                  migrations apply, a --file, or a write keyword in the SQL. A
 #                  SELECT on --remote and any --local run stay allowed.
 #   runner forms   `pnpm|yarn|bun <prisma|vercel|vc|wrangler|gh|git> …` is judged
 #                  one level down, so `pnpm prisma db push` meets family 3.
 # HONEST LIMITS of family 8 — these get through: `npm run <script>` aliases;
-# wrangler on codex lanes (no wrangler PATH shim); `gh api` with the method or
-# path in a variable; SQL split across `;` inside one --command; `wrangler
-# deploy` (not in the ticket list). With the knob off, every path below is
-# byte-for-byte the pre-BH-9912 behaviour.
+# wrangler on codex lanes (no wrangler PATH shim); `wrangler deploy` (not in the
+# ticket list).
+#
+# FAMILIES 1-5 IN DETAIL (BH-11952):
+#   1  `gh pr merge` behind any flags, and rule dg-api-merge with no switch: `gh
+#      api` PUT …/pulls/<n>/merge, POST …/merges (fields with no -X imply POST),
+#      graphql mergePullRequest / mergeBranch / enablePullRequestAutoMerge /
+#      enqueuePullRequest. Reads of the same paths stay allowed.
+#   2  push, send-pack, http-push, subtree push, and an alias that runs one. An
+#      alias is read with `git config` and its text is judged. Rule git-alias: the
+#      alias comes from the command line, or cannot be read.
+#   3  prisma: an allow list of the verbs that leave the database alone.
+#   4  database clients: allowed when every host in the call is this machine, or
+#      when each statement is one read (bin/lib/shell-words.py, db_facts).
+#   5  vercel: allowed when the first word that is not an option or its value is on
+#      the read list, and no word anywhere deploys.
+# HONEST LIMITS of 1-5 — these get through: `gh pr $X`, `gh $X merge 5` and `git $X
+# origin main` with X unknown; `gh api
+# graphql` with its query in a file; `gh api` that moves a branch ref or writes a
+# file (…/contents/…); a merge through `curl` or `wget` with a token; a command
+# in `git submodule foreach`, `git rebase --exec` or `git bisect run`; a SELECT
+# that calls a user-defined function that writes.
+#
+# HONEST LIMITS of every family: a wrapper that shell-words.py does not know
+# in front of a command in plain words (`mywrap gh pr merge 5`; a quoted text with a
+# separator and `sh -c` behind it are judged); an SQL text with an expansion nobody
+# can read counts as what the rest of it says; a script that an earlier call wrote and this one
+# runs, a `set -- git "$@"` inside a function whose caller gives the verb, and a text piped into a shell from a source that is not a literal in the
+# same command (`curl … | bash`).
 #
 # HONEST LIMITS of family 6 — all of these get through, by construction:
-#   - `xargs rm`, or any rm fed its targets on stdin or from a file
+#   - `xargs rm` with targets that are not literal text in the same command, or
+#     the start directories of a `find` in front of the pipe
 #   - `$(...)` and backtick targets: a computed path is unresolvable, so allowed
 #   - `..` walks, if coreutils `realpath` is missing from the box (it is used for
 #     lexical normalization and there is no hand-rolled fallback)
-#   - a NAME assigned anywhere in the same command line, before the verb or after
-#     it (`rm -rf "$X/env"; X=1`): the assignment makes the name unresolvable
-#     rather than empty, which is an allow
+#   - a NAME assigned in the same command to something that is not one literal
+#     (`X=$(…)`, two assignments, or an assignment after the verb): the name is
+#     unresolvable rather than empty, which is an allow
 #   - variables the agent exported INSIDE its own shell mid-session: this hook is
 #     a separate process and only sees the environment it was launched with, so
 #     such a variable reads as unset — and an unset variable in a target is
 #     refused as its own rule, with the literal-path hint in the message
 #   - `dd of=/root/harness/env/x`, `cp /dev/null <file>`, `mv` over a file
-#   - python/node doing os.remove / fs.rmSync, or any script the session writes
-#   - shell aliases and functions defined in the session
+#   - `find … | while read f; do rm "$f"; done`, and `find -fprint <file>`
+#   - python/node doing os.remove / fs.rmSync
+#   - shell aliases, and functions defined in an earlier call
 set -uo pipefail
+# Bytes, not characters: every rule compares ASCII, and bash replaces characters
+# in a 460 KB command in 9 s under a UTF-8 locale and in 0.1 s under C.
+LC_ALL=C
+SECONDS=0   # bash takes a SECONDS from the environment, and _bound counts from here
 
 HARNESS="${HARNESS:-/root/harness}"
 LANE="${HARNESS_LANE:-}"
-# Same default list as agent-call.sh's wiring. Override in env only for tests.
-GUARDED_LANES="${IRON_LAW_LANES:-plan execute review fix qa triage}"
+# The stages that are guarded with no mark. bin/agent-call.sh marks each stage it
+# guards with HARNESS_LANE_GUARDED=1 (its default is every stage that is not
+# exempt), so this list is for a session that carries only HARNESS_LANE.
+GUARDED_LANES="${IRON_LAW_LANES:-plan execute review fix qa triage lead-review}"
 # date, with a builtin fallback: the degraded paths below have to be able to
 # stamp their ALERTS line even when PATH itself is what is broken.
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ' 2>/dev/null || TZ=UTC printf '%(%Y-%m-%d %H:%M:%SZ)T\n' -1; }
@@ -225,10 +269,11 @@ unset TMOUT
 
 # Not a harness build/triage session -> this hook has no opinion at all.
 [ -n "$LANE" ] || ALLOW
-# FULL=1 -> the lane is one of the guarded build stages, so families 1-5 are
-# judged too. FULL=0 -> a marked lane that keeps its merge/deploy authority, and
-# only family 6 applies there.
+# FULL=1 -> agent-call.sh marked the session as guarded, or the lane is on the
+# guard's own list, so families 1-5 are judged too. FULL=0 -> a marked lane that
+# keeps its merge/deploy authority, and only family 6 applies there.
 FULL=0
+[ "${HARNESS_LANE_GUARDED:-}" = 1 ] && FULL=1
 case " $GUARDED_LANES " in *" $LANE "*) FULL=1 ;; esac
 # Family 8 switch (BH-9912). Row lib.deny-guardrails[.<project>].deny_guardrails,
 # default 0 (catalog/lanes.d/_lib.deny-guardrails.json); only the literal 1 is on.
@@ -251,78 +296,39 @@ LIVE_REVIEW=0
 command -v jq >/dev/null 2>&1 || LOUD "jq is not on PATH, so the hook payload cannot be parsed"
 
 # ONE jq spawn, not three: this runs before EVERY Bash call in every build and
-# triage session on the fleet, so its own cost is part of the design. The
-# command is flattened to one line here because the fields are read back by line.
+# triage session on the fleet, so its own cost is part of the design. The fields
+# come back NUL-terminated and the command stays RAW: a newline ends a command,
+# so a flattened copy hides every verb after the first line (BH-11952 F60).
 # BOUNDED, like every other child this script spawns. The CLI abandons a hook at
 # 30s (agent-call.sh's `timeout:30`) and ignores whatever it prints afterwards,
 # so that is the one deadline the guard cannot fail closed against. Staying under
-# it is the whole defence: read 3s + jq 5s + awk 5s + git 5s is ~18s worst case.
+# it is the whole defence; the sum is in the header.
 # A child killed by its bound yields no output, which lands on LOUD below.
-mapfile -t J < <(timeout 5 jq -r '(.tool_name // ""), ((.tool_input.command // "") | gsub("[\n\r\t]"; " ")), (.cwd // "")' <<<"$IN" 2>/dev/null)
-[ "${#J[@]}" -ge 2 ] || LOUD "jq could not read tool_name/tool_input out of the hook payload"
-TOOL="${J[0]:-}"; CMD="${J[1]:-}"; CWD="${J[2]:-}"
+mapfile -d '' -t J < <(timeout 5 jq -j '((.tool_name // ""), (.tool_input.command // ""), (.cwd // ""), (.session_id // "")) | tostring | (split("\u0000") | join("")) + "\u0000"' <<<"$IN" 2>/dev/null)
+[ "${#J[@]}" -ge 4 ] || LOUD "jq could not read tool_name/tool_input out of the hook payload"
+TOOL="${J[0]:-}"; CMD="${J[1]:-}"; CWD="${J[2]:-}"; SID="${J[3]:-}"
 [ "$TOOL" = "Bash" ] || ALLOW
 [ -n "$CMD" ] || ALLOW
 
-# HEREDOC BODIES ARE DATA. `cat > file <<'EOF' ... EOF` writes a file; the text
-# between the launcher and the closing delimiter is content, not commands. A
-# large one (a migration, a prompt file, a doc) that happens to CONTAIN one of
-# the guarded verbs missed the fast path and spent ten seconds in the classifier
-# below — long enough to approach the CLI's hook budget, which is the one
-# deadline this script cannot fail closed against. Only
-# QUOTED delimiters (<<'EOF' / <<"EOF") are stripped: those are the ones the
-# shell never expands, so nothing in the body can become a command. The launcher
-# before `<<` is kept (a `psql prod <<'SQL'` is still judged), the body is
-# dropped, and what follows the closing delimiter is kept behind a `;` — the
-# newlines are already flattened to spaces by then, so without that separator
-# the next real command would be read as arguments to the launcher.
-_strip_quoted_heredocs() { # <command-string> -> same string, bodies removed
-  # awk, not bash string ops: `${s#*" $delim "}` is quadratic in bash (3.4s on an
-  # 80KB body, worse the bigger the file being written), which is the same
-  # timeout this is here to prevent. One awk pass is linear and costs ~15ms on
-  # 400KB. It is spawned ONLY for a command that contains `<<`.
-  printf '%s' "$1" | timeout 5 awk -v q="'" '
-    {
-      re = "<<-?[ \t]*(\"[A-Za-z_][A-Za-z0-9_-]*\"|" q "[A-Za-z_][A-Za-z0-9_-]*" q ")"
-      line = $0; out = ""
-      while (match(line, re)) {
-        d = substr(line, RSTART, RLENGTH)
-        sub(/^<<-?[ \t]*/, "", d); gsub(/"/, "", d); gsub(q, "", d)
-        out = out substr(line, 1, RSTART - 1) " ; "
-        line = substr(line, RSTART + RLENGTH) " "
-        i = index(line, " " d " ")
-        line = (i > 0) ? substr(line, i + length(d) + 2) : ""
-      }
-      printf "%s", out line
-    }'
-}
-# Left alone if awk is missing or the pass produces nothing: classifying the
-# whole payload is slow, but it is the fail-CLOSED direction.
-case "$CMD" in
-  *"<<"*)
-    if command -v awk >/dev/null 2>&1; then
-      _STRIPPED=$(_strip_quoted_heredocs "$CMD")
-      [ -n "$_STRIPPED" ] && CMD="$_STRIPPED"
-    fi ;;
-esac
-
 # FAST PATH. A command that names none of the guarded binaries and none of the
-# destructive filesystem verbs cannot be one of the six families, and that is the
-# overwhelming majority of what a build runs (npm, ls, cat, sed, the repo's own
-# test scripts). Everything below this line only ever runs for the handful that
-# could matter. `rm` is matched as a WORD (`rm ` or at end) so `npm run format`
-# stays on the fast path; `>` is here because pure truncation is family 6, and
-# the classifier is what decides an ordinary `cmd > file` write is not.
+# destructive filesystem verbs cannot be one of the six families, and that is
+# most of what a build runs. It reads a copy with quotes, backslashes and joined
+# lines removed, because `"gh"` and `g\h` are gh. A `$`, a backtick, a glob or a
+# brace can also make a guarded name, so those go to the parser. `rm` is matched
+# as a WORD (`rm ` or at end) so `npm run format` stays on the fast path; `>` is
+# here because pure truncation is family 6.
 # Family 7 adds the suite words, on the review lane on a live box only
 # (`git` and `gh` are already on the slow path).
+FLAT="${CMD//$'\\\n'/}"; FLAT="${FLAT//[\"\'\\]/}"; FLAT="${FLAT//[$'\n\r\t']/ }"
 _SUITE_WORD=0
 if [ "$LIVE_REVIEW" = 1 ]; then
-  case "$CMD" in *tests/*|*test-impact-gate*|*fast-lints*) _SUITE_WORD=1 ;; esac
+  case "$FLAT" in *tests/*|*test-impact-gate*|*fast-lints*) _SUITE_WORD=1 ;; esac
 fi
 if [ "$_SUITE_WORD" = 0 ]; then
-  case "$CMD" in
-    *gh*|*git*|*prisma*|*psql*|*mysql*|*mariadb*|*mongo*|*vercel*|*vc\ *|*merge-*) ;;
-    *rm\ *|*rm|*find\ *|*truncate*|*shred*|*rsync*|*">"*) ;;
+  case "$FLAT" in
+    *gh*|*git*|*prisma*|*psql*|*mysql*|*mariadb*|*mongo*|*vercel*|*vc*|*merge-*) ;;
+    *rm[!A-Za-z0-9_-]*|*rm|*find\ *|*truncate*|*shred*|*rsync*|*">"*) ;;
+    *[\$\`*?{[]*) ;;
     *wrangler*) [ "$DG" = 1 ] || ALLOW ;;   # family 8 only (BH-9912)
     *) ALLOW ;;
   esac
@@ -331,79 +337,115 @@ fi
 # but no filesystem verb has nothing left to judge. `git` still goes through,
 # because `git clean` and `git worktree remove` are family 6.
 if [ "$FULL" = 0 ] && [ "$LIVE_REVIEW" = 0 ]; then
-  case "$CMD" in
-    *rm\ *|*rm|*find\ *|*truncate*|*shred*|*rsync*|*">"*|*git*) ;;
+  case "$FLAT" in
+    *rm[!A-Za-z0-9_-]*|*rm|*find\ *|*truncate*|*shred*|*rsync*|*">"*|*git*) ;;
+    *[\$\`*?{[]*) ;;
     *) ALLOW ;;
   esac
 fi
 
-# --- normalization ----------------------------------------------------------
-# One line, single-spaced. rtk is stripped because the fleet-wide rtk PreToolUse
-# hook rewrites `git push` into `rtk git push`; hook order is not guaranteed, so
-# this must match the command in either shape.
-NORM=$(printf '%s' "$CMD" | tr '\n\t\r' '   ' | tr -s ' ')
+# --- the text for a person --------------------------------------------------
+# One line, single-spaced, for the log rows and the refusal. No rule reads it,
+# except _assigned_in_cmd, and it leaves this process only as $SHOWN, which is
+# redacted (F271). A joined line is one line: `--token \` and its value stay next
+# to each other for the redaction. rtk is dropped because the fleet-wide rtk PreToolUse
+# hook rewrites `git push` into `rtk git push`.
+NORM=$(printf '%s' "${CMD//$'\\\n'/ }" | tr '\n\t\r' '   ' | tr -s ' ')
 NORM=$(printf '%s' "$NORM" | sed -E 's/(^|[;&|(] *)rtk +(proxy +)?/\1/g')
-
-# Segments: a command line is many commands. Split on the shell's separators
-# AND on command-substitution boundaries so `x && gh pr merge 1` and
-# `$(gh pr merge 1)` are both seen as a segment whose FIRST word is `gh`.
-# First-word matching is what keeps `git commit -m "no gh pr merge here"` out of
-# the deny path: the verb has to be in command position, not inside an argument.
-SPLIT=$(printf '%s' "$NORM" | sed -E 's/\$\(/\n/g; s/`/\n/g; s/\|\|/\n/g; s/&&/\n/g; s/[;|)]/\n/g')
 
 RULE=""; WHY=""; PUSH_BR=""
 
-# Peel the wrappers that sit in front of the real command word, then report
-# that word (basename'd), the rest of the segment, and the word as written
-# (before basename; family 7 reads it), one per line.
-cmd_word() {
-  local -a toks=(); local i=0 n t w
-  read -r -a toks <<<"$1"
-  n=${#toks[@]}
-  while [ "$i" -lt "$n" ]; do
-    t="${toks[i]}"
-    case "$t" in
-      *=*|sudo|nohup|command|time|nice|setsid|exec|builtin|env|bunx)
-        i=$((i+1)) ;;
-      timeout|flock)
-        i=$((i+1))
-        while [ "$i" -lt "$n" ]; do
-          case "${toks[i]}" in
-            -w|-E|--timeout|--wait|--conflict-exit-code|--kill-after|--signal|-s|-k) i=$((i+2)) ;;
-            -*) i=$((i+1)) ;;
-            *) i=$((i+1)); break ;;          # the duration / the lockfile
-          esac
-        done ;;
-      npx)
-        i=$((i+1))
-        case "${toks[i]:-}" in --yes|-y|--no-install) i=$((i+1)) ;; esac ;;
-      pnpm|npm|yarn|bun)
-        case "${toks[i+1]:-}" in exec|dlx) i=$((i+2)) ;; *) break ;; esac ;;
-      bash|sh|zsh|dash)
-        # `bash script.sh` -> judge the script. `bash -c "..."` keeps `bash` as
-        # the command word, because the caller re-classifies what is inside.
-        case "${toks[i+1]:-}" in -*|"") break ;; *) i=$((i+1)) ;; esac ;;
-      *) break ;;
-    esac
-  done
-  w="${toks[i]:-}"
-  # `\rm` is the standard bypass for an alias, and it is still rm. basename does
-  # not strip the backslash, so the command word has to.
-  w="${w#\\}"
-  if [ -n "$w" ]; then printf '%s\n' "$(basename -- "$w" 2>/dev/null || printf '%s' "$w")"
-  else printf '\n'; fi
-  printf '%s\n' "${toks[*]:i+1}"
-  printf '%s\n' "$w"
+# --- the commands in the text (BH-11952) --------------------------------------
+# bin/lib/shell-words.py reads the raw text and prints one record per simple
+# command: quotes removed, wrappers and shells taken off, heredoc bodies given to
+# the command that reads them. Every family below judges those records:
+#   W[] / WF[]   the words, W[0] is the command word as written, and per word the
+#                flags g (glob), b (brace range), v (unresolved expansion)
+#   CW / CWF     the command name (no directory, scope or @version) and its flags
+#   ENVV[]       NAME=value assignments in front of the command
+#   RO/RT/RF[]   redirect operator, target, target flags
+#   FED          1 when a heredoc or a here-string feeds the command
+# Row lib.iron-law-guard.iron_law_parse_timeout_s (catalog/lanes.d/
+# _lib.iron-law-guard.json), fallback 5, capped at 10 for the 30 s hook budget.
+PARSE_S="${IRON_LAW_PARSE_TIMEOUT_S:-5}"
+case "$PARSE_S" in [1-9]|10) ;; *) PARSE_S=5 ;; esac
+# Rows iron_law_child_deadline_s (fallback 22) and iron_law_grep_timeout_s
+# (fallback 2) of the same lib. A value out of range is the fallback.
+CHILD_END_S="${IRON_LAW_CHILD_DEADLINE_S:-22}"
+case "$CHILD_END_S" in 1[0-9]|2[0-2]) ;; *) CHILD_END_S=22 ;; esac
+GREP_S="${IRON_LAW_GREP_TIMEOUT_S:-2}"
+case "$GREP_S" in 1|2) ;; *) GREP_S=2 ;; esac
+# Rows iron_law_alias_max_depth (fallback 4) and iron_law_git_read_timeout_s
+# (fallback 5): aliases that run aliases, and one git read (an alias, the branch).
+ALIAS_MAX="${IRON_LAW_ALIAS_MAX_DEPTH:-4}"
+case "$ALIAS_MAX" in [1-9]|10) ;; *) ALIAS_MAX=4 ;; esac
+READ_S="${IRON_LAW_GIT_READ_TIMEOUT_S:-5}"
+case "$READ_S" in [1-5]) ;; *) READ_S=5 ;; esac
+PARSER=""
+for _c in "$(dirname "$0")/lib/shell-words.py" "$HARNESS/bin/lib/shell-words.py"; do
+  [ -r "$_c" ] && { PARSER="$_c"; break; }
+done
+# The seconds a child of a rule may take: <max>, or what is left until second $CHILD_END_S
+# if that is less, so that the 6 s hold read still ends under the 30 s budget. A
+# text can hold many git aliases, and each one costs a read and a parse. rc 1 =
+# no time is left, which the caller must judge as "cannot read".
+_bound() { # _bound <max> -> $BOUND
+  BOUND=$((CHILD_END_S - SECONDS))
+  [ "$BOUND" -gt "$1" ] && BOUND="$1"
+  [ "$BOUND" -gt 0 ]
+}
+BOUND=0
+REC=(); PRC=127
+_parse() { # _parse <text> <seconds> -> REC[], PRC
+  REC=(); PRC=127
+  [ -n "$PARSER" ] || return 0
+  mapfile -d '' -t REC < <(timeout "$2" python3 -I -S "$PARSER" --nul <<<"$1" 2>/dev/null; printf 'rc=%s\0' "$?")
+  PRC="${REC[-1]#rc=}"; unset 'REC[-1]'
+}
+_parse "$CMD" "$PARSE_S"
+
+# Does <text> name a guarded verb? For a text nobody could parse, so it reads
+# lines and not words, and a match is a refusal. With `call` it reads the text of
+# a python/node/perl/ruby program, where the words of one call sit next to each
+# other. A grep that fails counts as a match.
+# _hides_verb <text>: a text that does not parse can hide the verb from the names
+# above (`X=gh; $X pr merge 5`, `g[h] pr merge 5`, `gh pr $X`). A word that holds an
+# expansion or a glob is hidden (h). Refused: h as the command word, h in front of
+# the words of a guarded command, and h where a guarded tool takes its subcommand.
+_hides_verb() {
+  local t n='[^;|&]*' s='[[:space:]]+' e='($|[^[:alnum:]_-])' pat rc
+  local x='[^[:space:];|&=]*[$`][^[:space:];|&]*' h='([^[:space:];|&]*[$`]|[[:alnum:]_./-]+[*?[{]|[*?[{][^[:space:];|&]*[[:alnum:]])[^[:space:];|&]*'
+  local o='([[:space:]]+-[^[:space:]]+)*[[:space:]]+' asg='([[:alpha:]_][[:alnum:]_]*=[^[:space:]]*[[:space:]]+)*'
+  t="${1//$'\\\n'/}"; t="${t//[\"\'\\]/}"
+  pat="$h$s($n$s)?(-[[:alpha:]]*[rRf][[:alpha:]]*$s|--delete|-delete|clean$s-|worktree$s)"
+  if [ "$FULL" = 1 ]; then
+    pat="$pat|$h$s($n$s)?(pr$s($n$s)?merge|push|send-pack|db$s(push|execute)|migrate$s(deploy|dev|reset|resolve)|deploy|promote|rollback|redeploy|--prod|--prebuilt)$e"
+    pat="$pat|$h$s($n$s)?api$s$n(/merges?|mergePullRequest|enqueuePullRequest|enablePullRequestAutoMerge)$e"
+    pat="$pat|gh$o((pr|api)$o)?$x|git$o$x|prisma$o((db|migrate)$o)?$x|(vercel|vc)$o$x"
+  fi
+  LC_ALL=C timeout "$GREP_S" grep -qaiE "(^|[^[:alnum:]_-])($pat)|(^|[;|&({]|(^|[^[:alnum:]_-])(then|do|else|if|while|until|!|sudo|exec|eval|env|command|nohup|time)$s)[[:space:]]*$asg$x" <<<"$t"; rc=$?
+  [ "$rc" != 1 ]
 }
 
-# Is this host/URL fragment a LOCAL database? Anything else is treated as prod:
-# the guard cannot resolve $DATABASE_URL, and a connection string it cannot read
-# is exactly the one worth refusing.
-is_local_db() {
-  case "$1" in
-    *localhost*|*127.0.0.1*|*"[::1]"*|*"@db:"*|*"@postgres:"*|*file:*|*":memory:"*) return 0 ;;
-  esac
-  return 1
+_names_verb() { # _names_verb <text> [call]
+  local t="$1" n='[^;|&]*' e='($|[^[:alnum:]_-])' s='[[:space:]]+' pat="" rc
+  local o='([[:space:]]+-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+'
+  if [ "${2:-}" = call ]; then
+    t="${t//[\"\'\`,]/ }"; t="${t//$'\n'/ }"
+    [ "$FULL" = 1 ] || return 1
+    pat="gh${o}pr${o}merge$e|gh${o}api${s}[^;]*(/merges?|mergePullRequest|mergeBranch|enablePullRequestAutoMerge|enqueuePullRequest)$e"
+    pat="$pat|git${o}(push|send-pack|subtree${o}push)$e|merge-(sweep|queue)\.sh"
+    pat="$pat|prisma${o}(db$s(push|execute)|migrate$s(deploy|dev|reset|resolve))$e"
+    pat="$pat|(vercel|vc)$s([^[:space:]]+$s)?(deploy|promote|rollback|redeploy|--prod|--prebuilt)$e"
+    pat="$pat|(psql|mysql|mariadb|mongosh|mongo)$s([^[:space:]]+$s)*(insert|update|delete|drop|alter|truncate|create|grant|revoke)$e"
+  else
+    t="${t//$'\\\n'/}"; t="${t//[\"\'\\]/}"
+    pat="(rm|shred|truncate)$s|find$s$n-(delete|exec)|rsync$s$n--delete|git$s$n(clean|worktree)$e"
+    [ "$FULL" = 1 ] && pat="$pat|gh$s$n(merge|merges|mergePullRequest|enablePullRequestAutoMerge)$e|git$s$n(push|send-pack|alias\\.|--config-env)|prisma$s$n(db|migrate)$e|(psql|mysql|mariadb|mongosh|mongo)$s|(vercel|vc)($s$n(deploy|promote|rollback|redeploy|alias|--prod|--prebuilt)$e|[[:space:]]*(\$|[;&|]))|merge-(sweep|queue)\.sh"
+    [ "$LIVE_REVIEW" = 1 ] && pat="$pat|(git|gh)$s$n(checkout|switch|reset|pull|merge|rebase|restore|cherry-pick|am|stash)$e|tests/[^[:space:]]*\.sh|test-impact-gate|fast-lints"
+  fi
+  LC_ALL=C timeout "$GREP_S" grep -qaiE "(^|[^[:alnum:]_-])($pat)" <<<"$t"; rc=$?
+  [ "$rc" != 1 ]
 }
 
 deny() { RULE="$1"; WHY="$2"; }
@@ -479,7 +521,8 @@ _assigned_in_cmd() { # _assigned_in_cmd <name>
   return 1
 }
 
-# Resolve one target word to an absolute path.
+# Resolve one target word to an absolute path. <flags> are the parser's: without
+# a `v` every `$` in the word is a plain character.
 #   rc 0 + path on stdout — resolved
 #   rc 1                  — unresolvable, and unresolvable means ALLOW: a
 #                           computed path is not something this matcher gets to
@@ -487,17 +530,20 @@ _assigned_in_cmd() { # _assigned_in_cmd <name>
 #   rc 2                  — the word contains an UNSET/EMPTY variable, which is
 #                           its own refusal: `rm -rf "$X/env"` with X unset is
 #                           `rm -rf /env`
+#   rc 3                  — a `..` after a glob or a brace: it can leave the
+#                           directory that the pattern is in
 # Variables are read from this hook's own process environment with printenv,
 # never ${!name} — the hook must not evaluate a name the agent chose. Every
 # ${NAME<operator>...} form is unresolvable on purpose (A8): the value cannot be
 # known, and a guessed placeholder could fabricate a refusal.
-resolve_target() { # resolve_target <word> <segcwd>
+resolve_target() { # resolve_target <word> <segcwd> [flags]
   local w="$1" segcwd="$2" out="" rest name val chunk inner body empty=0 norm
   [ -n "$w" ] || return 1
-  case "$w" in *'$('*|*'`'*) return 1 ;; esac
-  w="${w//\"/}"; w="${w//\'/}"
-  [ -n "$w" ] || return 1
   case "$w" in '~'*) out="${HOME:-/root}"; w="${w#\~}" ;; esac
+  case "${3:-}" in
+    *v*) case "$w" in *'$('*|*'`'*|*'<('*|*'>('*) return 1 ;; esac ;;
+    *) out="$out$w"; w="" ;;
+  esac
   rest="$w"
   while [ -n "$rest" ]; do
     case "$rest" in
@@ -535,15 +581,28 @@ resolve_target() { # resolve_target <word> <segcwd>
     *) [ -n "$segcwd" ] || return 1
        out="$segcwd/$out" ;;
   esac
-  # A TRAILING GLOB IS THE DIRECTORY IT EXPANDS IN. The shell expands `rm -rf
-  # /root/harness/*` before rm runs; this hook only ever sees the unexpanded
-  # word, and that command deletes exactly what `rm -rf /root/harness` deletes.
-  # Only TRAILING components are folded away — a glob in the middle
-  # (`/root/repos/*/node_modules`) already prefix-matches its protected root.
-  while :; do
-    case "${out##*/}" in *'*'*|*'?'*|*'['*) ;; *) break ;; esac
-    case "$out" in */*) out="${out%/*}" ;; *) break ;; esac
-    [ -n "$out" ] || { out=/; break; }
+  # A PATTERN IS THE DIRECTORY IT EXPANDS IN. The shell expands `rm -rf
+  # /root/harness/*/` before rm runs; this hook only ever sees the unexpanded
+  # word. So the path is cut at its first component with a glob or a brace range,
+  # and the parent is judged: what the pattern can match is below it. A `..`
+  # after the cut would leave that parent. Without a flag the pattern was quoted,
+  # or it is a path that `xargs` read: then the `..` is judged as plain text.
+  rest="$out"; norm=""
+  while [ -n "$rest" ]; do
+    chunk="${rest%%/*}"
+    case "$chunk" in
+      *'*'*|*'?'*|*'['*) ;;
+      *'{'*) case "${3:-}" in *b*|*v*) ;; *) chunk="" ;; esac ;;
+      *) chunk="" ;;
+    esac
+    if [ -n "$chunk" ]; then
+      case "/$rest/" in
+        */../*) [ -z "${3:-}" ] || return 3 ;;
+        *) out="${norm:-/}" ;;
+      esac
+      break
+    fi
+    case "$rest" in */*) norm="$norm${rest%%/*}/"; rest="${rest#*/}" ;; *) break ;; esac
   done
   # -m -s: lexical only. The target may not exist yet, and a symlink this box
   # happens to have is not what the command text says. If realpath is missing the
@@ -555,16 +614,23 @@ resolve_target() { # resolve_target <word> <segcwd>
   return 0
 }
 
-# Judge a list of target words for one verb. First deny wins.
-check_fs_targets() { # check_fs_targets <verb-label> <segcwd> <target>...
-  local label="$1" segcwd="$2"; shift 2
-  local t pth rc r rs root prot allow anc a
+# Judge the target words in TG[] (their flags in TF[]) for one verb. First deny
+# wins.
+TG=(); TF=()
+check_fs_targets() { # check_fs_targets <verb-label> <segcwd>
+  local label="$1" segcwd="$2"
+  local k t pth rc r rs root prot allow anc a
   _init_roots
-  for t in "$@"; do
+  for k in "${!TG[@]}"; do
+    t="${TG[k]}"
     [ -n "$t" ] || continue
-    pth=$(resolve_target "$t" "$segcwd"); rc=$?
+    pth=$(resolve_target "$t" "$segcwd" "${TF[k]:-}"); rc=$?
     if [ "$rc" = 2 ]; then
       deny fs-empty-expansion "\`$label\` with an unset or empty \$VARIABLE in its target \`$t\` — an empty expansion turns \`rm -rf \"\$X/env\"\` into \`rm -rf /env\`, so it is refused before it runs, not after"
+      return 0
+    fi
+    if [ "$rc" = 3 ]; then
+      deny fs-destroy "\`$label\` pointed at \`$t\` — a \`..\` after a glob or a brace can leave the directory in front of it, so this guard cannot say what it deletes. Write the path without the \`..\`"
       return 0
     fi
     [ "$rc" = 0 ] || continue
@@ -600,141 +666,201 @@ check_fs_targets() { # check_fs_targets <verb-label> <segcwd> <target>...
   return 0
 }
 
-# Every token that is neither a flag nor the VALUE of one of the flags named in
-# $1 (a space-separated list), honouring `--`. One collector for all the verbs:
-# the only thing that differs between them is that list.
-_positionals() { # _positionals "<value-taking flags>" <token>...
-  local vf=" $1 "; shift
-  local skip=0 dd=0 t
-  for t in "$@"; do
+# Every word of W[] from <index> that is neither a flag nor the VALUE of one of
+# the flags in the space-separated list goes to TG[]/TF[], honouring `--`. One
+# collector for all the verbs: only that list differs between them.
+_positionals() { # _positionals "<value-taking flags>" <index>
+  local vf=" $1 " k="$2" skip=0 dd=0 t
+  for ((; k < ${#W[@]}; k++)); do
+    t="${W[k]}"
     if [ "$skip" = 1 ]; then skip=0; continue; fi
-    if [ "$dd" = 1 ]; then printf '%s\n' "$t"; continue; fi
-    case "$t" in
-      --) dd=1 ;;
-      -*) case "$vf" in *" $t "*) skip=1 ;; esac ;;
-      *) printf '%s\n' "$t" ;;
-    esac
+    if [ "$dd" = 0 ]; then
+      case "$t" in
+        --) dd=1; continue ;;
+        -*) case "$vf" in *" $t "*) skip=1 ;; esac; continue ;;
+      esac
+    fi
+    TG+=("$t"); TF+=("${WF[k]:-}")
   done
 }
 
-# The redirect target of a segment, when the segment is a PURE TRUNCATION
-# (`: > f`, `true > f`, `cat /dev/null > f`, a bare `> f`). `>>` is an append,
-# `>&`/`2>&1` is a descriptor dup, and `cmd > f` is a write whose CONTENT is the
-# point — the triage prompt's own `run-build.sh … > logs/<p>.<k>-build.out` and
-# `… > state/<p>.json` idioms are exactly that, so none of those is family 6.
-_redirect_target() { # _redirect_target <segment>
-  local -a rt=(); local i=0 t
-  read -r -a rt <<<"$1"
-  while [ "$i" -lt "${#rt[@]}" ]; do
-    t="${rt[i]}"
-    case "$t" in
-      '>>'*|'>&'*|'1>>'*|'1>&'*|'2>'*|'&>>'*|':>>'*) ;;
-      '>'|'1>'|'&>'|':>') printf '%s' "${rt[i+1]:-}"; return 0 ;;
-      ':>'*) printf '%s' "${t#:>}"; return 0 ;;
-      '>'*)  printf '%s' "${t#>}";  return 0 ;;
-      '1>'*) printf '%s' "${t#1>}"; return 0 ;;
-      '&>'*) printf '%s' "${t#&>}"; return 0 ;;
-    esac
-    i=$((i+1))
+# Is there a word that matches <pattern> after the command word?
+_has_word() { # _has_word <glob-pattern>
+  local t
+  for t in "${W[@]:1}"; do
+    # shellcheck disable=SC2053  # the right side is a pattern on purpose
+    [[ "$t" == $1 ]] && return 0
+  done
+  return 1
+}
+# Are <a> and <b> two words next to each other after the command word?
+_has_pair() { # _has_pair <a> <b>
+  local k
+  for ((k = 1; k + 1 < ${#W[@]}; k++)); do
+    [ "${W[k]}" = "$1" ] && [ "${W[k+1]}" = "$2" ] && return 0
   done
   return 1
 }
 
-# Per-verb target extraction. Anything that is not a target — a flag, a flag's
-# value, a remote rsync spec — is stepped over rather than guessed at.
-fs_family() { # fs_family <cmd-word> <rest-of-segment> <segment> <segcwd>
-  local cw="$1" rest="$2" seg="$3" segcwd="$4"
-  local -a tk=() tg=()
-  local i n sub="" gdir="" gres="" grc=0 tgt="" label="$cw"
-  read -r -a tk <<<"$rest"
-  n=${#tk[@]}
+# The git call in W[]: the subcommand in GSUB and its index in GI, the index of
+# the last `-C` value in GC (0 = none), the last --git-dir in GDIR, and in GCFG
+# the option that sets configuration nobody can check: `alias` for `-c alias.*`
+# or --config-env, `unread` for an include or a `-c` value with an expansion.
+# Git's global options with a value are stepped over, so `git log --grep push` is
+# not a push.
+GSUB=""; GI=1; GC=0; GDIR=""; GCFG=""
+_git_sub() {
+  local t
+  GSUB=""; GI=1; GC=0; GDIR=""; GCFG=""
+  while [ "$GI" -lt "${#W[@]}" ]; do
+    t="${W[GI]}"
+    case "$t" in
+      -C) GC=$((GI+1)); GI=$((GI+2)) ;;
+      -c*)
+        [ "$t" = -c ] && { GI=$((GI+1)); t="-c${W[GI]:-}"; }
+        case "${t,,}" in
+          -calias.*) GCFG=alias ;;
+          -cinclude*) [ -n "$GCFG" ] || GCFG=unread ;;
+          *) case "${WF[GI]:-}" in *v*) [ -n "$GCFG" ] || GCFG=unread ;; esac ;;
+        esac
+        GI=$((GI+1)) ;;
+      --config-env) GCFG=alias; GI=$((GI+2)) ;;
+      --config-env=*) GCFG=alias; GI=$((GI+1)) ;;
+      --git-dir) GDIR="${W[GI+1]:-}"; GI=$((GI+2)) ;;
+      --git-dir=*) GDIR="${t#*=}"; GI=$((GI+1)) ;;
+      --work-tree|--namespace|--exec-path|--super-prefix|--attr-source|--shallow-file) GI=$((GI+2)) ;;
+      -*) GI=$((GI+1)) ;;
+      *)
+        # `git $OPTS push`: an expansion can be options, so the next word counts.
+        case "${WF[GI]:-}" in *v*)
+          case "${W[GI+1]:-}" in push|send-pack|subtree|config) GI=$((GI+1)); t="${W[GI]}" ;; esac ;;
+        esac
+        for GSUB in push send-pack; do _is "$GI" "$GSUB" && return 0; done
+        GSUB="$t"; return 0 ;;
+    esac
+  done
+}
+# Can the word W[<index>] be <literal>? Yes when it is that word, a glob that
+# matches it, or an expansion whose text holds it.
+_is() { # _is <index> <literal>
+  local t="${W[$1]:-}"
+  [ "$t" = "$2" ] && return 0
+  case "${WF[$1]:-}" in
+    *v*) [[ "${t,,}" == *"$2"* ]] ;;
+    *g*)
+      # shellcheck disable=SC2053  # the right side is the glob the shell expands
+      [[ "$2" == $t ]] ;;
+    *) return 1 ;;
+  esac
+}
+# The directory that git call runs in: rc and stdout of resolve_target.
+_git_dir() {
+  if [ "$GC" = 0 ]; then printf '%s' "$SEGCWD"; return 0; fi
+  resolve_target "${W[GC]:-}" "$SEGCWD" "${WF[GC]:-}"
+}
 
-  case "$cw" in
+# Does the find call in W[] run a command that deletes, or a shell, which can?
+# The command goes to $_FR. `bash -n` reads its script and runs nothing.
+_FR=""
+_find_runs() {
+  local k t=""
+  for ((k = 1; k < ${#W[@]}; k++)); do
+    case "${W[k]}" in -exec|-execdir|-ok|-okdir) ;; *) continue ;; esac
+    for ((k++; k < ${#W[@]}; k++)); do      # step over `sudo -n`, `env A=b`, `nice 5`
+      t="${W[k]##*/}"
+      case "$t" in sudo|doas|env|nice|ionice|nohup|time|timeout|command|xargs|-*|[0-9]*|*=*) ;; *) break ;; esac
+    done
+    case "$t" in
+      rm|rmdir|shred|unlink|truncate|mv) _FR="$t"; return 0 ;;
+      bash|sh|dash|zsh|ksh) [ "${W[k+1]:-}" = -n ] || { _FR="$t"; return 0; } ;;
+    esac
+  done
+  return 1
+}
+
+# Per-verb target extraction, for the command in W[]. Anything that is not a
+# target (a flag, a flag's value, a remote rsync spec) is stepped over.
+fs_family() {
+  local i n="${#W[@]}" gdir="" grc=0 label="$CW" segcwd="$SEGCWD" t
+  TG=(); TF=()
+  case "$CW" in
     rm) # any rm, flags or not (A1): one protected FILE is still gone
-      mapfile -t tg < <(_positionals "" "${tk[@]}") ;;
+      _positionals "" 1 ;;
 
     find) # only a find that DELETES; `find … -name '*.log'` is a read
-      case " $rest " in *" -delete "*|*" -delete") ;; *) return 0 ;; esac
-      label="find -delete"
+      if _has_word -delete; then label="find -delete"
+      elif _find_runs; then label="find -exec $_FR"
+      else return 0; fi
       # Targets are the leading paths, before the first predicate.
-      i=0
+      i=1
       while [ "$i" -lt "$n" ]; do
-        case "${tk[i]}" in
+        case "${W[i]}" in
           -H|-L|-P|-O*) i=$((i+1)); continue ;;
           -D) i=$((i+2)); continue ;;
           -*|'('|'!') break ;;
-          *) tg+=("${tk[i]}"); i=$((i+1)) ;;
+          *) TG+=("${W[i]}"); TF+=("${WF[i]:-}"); i=$((i+1)) ;;
         esac
       done
-      [ "${#tg[@]}" -gt 0 ] || tg=(".") ;;
+      [ "${#TG[@]}" -gt 0 ] || { TG=("."); TF=(""); } ;;
 
     git)
-      i=0
-      while [ "$i" -lt "$n" ]; do
-        case "${tk[i]}" in
-          -C) gdir="${tk[i+1]:-}"; i=$((i+2)) ;;
-          -c|--git-dir|--work-tree|--namespace|--exec-path) i=$((i+2)) ;;
-          -*) i=$((i+1)) ;;
-          *) sub="${tk[i]}"; break ;;
-        esac
-      done
-      case "$sub" in
+      _git_sub
+      case "$GSUB" in
         clean) # deletes in the repo it runs in: the -C dir, else the segment's
                # cwd. Pathspecs narrow it, so they count too — and they are
                # relative to THAT repo, not to the caller's cwd. Resolving them
                # against the cwd refuses `git -C $WT clean -fd dist` run from a
                # protected directory over a path the command never touches.
           label="git clean"
-          mapfile -t tg < <(_positionals "-e --exclude" "${tk[@]:i+1}")
-          if [ -n "$gdir" ]; then
-            gres=$(resolve_target "$gdir" "$segcwd"); grc=$?
-            tg+=("$gdir")        # the -C dir itself is what gets cleaned
+          _positionals "-e --exclude" "$((GI+1))"
+          gdir=$(_git_dir); grc=$?
+          case "$grc" in
+            0) TG+=("$gdir"); TF+=(""); segcwd="$gdir" ;;
             # An unresolvable -C dir makes its pathspecs unresolvable too; an
-            # empty expansion in it is still caught, on the raw word above.
-            if [ "$grc" = 0 ]; then segcwd="$gres"; else segcwd=""; fi
-          else
-            tg+=("$segcwd")
-          fi ;;
+            # empty expansion in it is still caught, on the word as written.
+            *) TG+=("${W[GC]:-}"); TF+=("${WF[GC]:-}"); segcwd="" ;;
+          esac ;;
         worktree) # the REMOVED path counts, never the -C dir (A11: prune too)
-          case "${tk[i+1]:-}" in remove|prune) ;; *) return 0 ;; esac
-          label="git worktree ${tk[i+1]}"
-          mapfile -t tg < <(_positionals "" "${tk[@]:i+2}") ;;
+          case "${W[GI+1]:-}" in remove|prune) ;; *) return 0 ;; esac
+          label="git worktree ${W[GI+1]}"
+          _positionals "" "$((GI+2))" ;;
         *) return 0 ;;
       esac ;;
 
     rsync) # --delete* makes rsync a deleting verb on its destination; the source
            # is only read, but both are judged. A remote spec is not ours.
-      case "$rest" in *--delete*) ;; *) return 0 ;; esac
+      _has_word '--delete*' || return 0
       label="rsync --delete"
-      local p
-      while IFS= read -r p; do
-        case "$p" in *://*|*:*) continue ;; esac
-        tg+=("$p")
-      done < <(_positionals "-e --rsh -f --filter --exclude --include --exclude-from --include-from --files-from --log-file --temp-dir -T" "${tk[@]}") ;;
+      _positionals "-e --rsh -f --filter --exclude --include --exclude-from --include-from --files-from --log-file --temp-dir -T" 1
+      for i in "${!TG[@]}"; do
+        case "${TG[i]}" in *:*) TG[i]="" ;; esac
+      done ;;
 
-    truncate)
-      mapfile -t tg < <(_positionals "-s -r --size --reference" "${tk[@]}") ;;
+    truncate) _positionals "-s -r --size --reference" 1 ;;
+    shred)    _positionals "-n -s --iterations --size" 1 ;;
 
-    shred)
-      mapfile -t tg < <(_positionals "-n -s --iterations --size" "${tk[@]}") ;;
-
-    *) # pure truncation through a redirect, and nothing else
-      local trunc=0
-      case "$cw" in :|true) trunc=1 ;; esac
-      # The RAW first token, not $cw: cmd_word basenames it, so a JOINED bare
-      # redirect (`>/root/harness/env/x`) arrives here as the command word `x`
-      # and matched nothing. _redirect_target below is still the real gate — it
-      # is what tells a truncation from a `>>` append or a `>&` dup.
-      case "${seg%% *}" in ':>'*|'>'*|'1>'*|'&>'*) trunc=1 ;; esac
-      case "$seg" in *"/dev/null >"*) trunc=1 ;; esac
-      [ "$trunc" = 1 ] || return 0
-      tgt=$(_redirect_target "$seg") || return 0
-      [ -n "$tgt" ] || return 0
-      check_fs_targets "truncating redirect" "$segcwd" "$tgt"
-      return 0 ;;
+    ''|:|true|cat)
+      # A PURE TRUNCATION through a redirect, and nothing else: `: > f`,
+      # `true > f`, `cat /dev/null > f`, a bare `> f`. `>>` is an append, `>&2`
+      # is a descriptor dup, and `cmd > f` is a write whose CONTENT is the point
+      # — the triage prompt's own `run-build.sh … > logs/<p>.<k>-build.out` and
+      # `… > state/<p>.json` idioms are exactly that, so none of those is family 6.
+      if [ "$CW" = cat ]; then
+        [ "$n" -gt 1 ] || return 0
+        for t in "${W[@]:1}"; do [ "$t" = /dev/null ] || return 0; done
+      fi
+      label="truncating redirect"
+      for i in "${!RO[@]}"; do
+        case "${RO[i]##*[0-9\}]}" in
+          '>'|'>|'|'&>') ;;
+          '>&') case "${RT[i]}" in -|[0-9]*) continue ;; esac ;;
+          *) continue ;;
+        esac
+        TG+=("${RT[i]}"); TF+=("${RF[i]:-}")
+      done ;;
+    *) return 0 ;;
   esac
-
-  [ "${#tg[@]}" -gt 0 ] && check_fs_targets "$label" "$segcwd" "${tg[@]}"
+  check_fs_targets "$label" "$segcwd"
   return 0
 }
 
@@ -751,10 +877,10 @@ fs_family() { # fs_family <cmd-word> <rest-of-segment> <segment> <segcwd>
 #                    bin/test-impact-gate.sh, bin/fast-lints.sh), directly, through
 #                    bash/sh, or as the body of a `for` over suite paths.
 #                    `bash -n` (syntax only) is allowed.
-# HONEST LIMITS: `find -exec`, `xargs`, `while read` loops, `source`, and a
-# suite reached through a script the session writes all get through. On a
-# codex/gemini/grok lane the PATH shims send only the shimmed binaries (`git`,
-# `gh`) here, so review-suite is a PreToolUse (claude) rule there.
+# HONEST LIMITS: `while read` loops, `source`, and a suite reached through a
+# script an earlier call wrote all get through. On a codex/gemini/grok lane the
+# PATH shims send only the shimmed binaries (`git`, `gh`) here, so review-suite
+# is a PreToolUse (claude) rule there.
 #
 # The shared roots: the deploy checkout, the harness, the repo checkouts and
 # the orchestrator, each also through `readlink -f` (/root/harness is a symlink
@@ -800,83 +926,27 @@ _in_shared() { # _in_shared <dir>
   [ "$best" -gt 0 ] && [ "$own" -le "$best" ]
 }
 
-# The file a segment executes: the peeled word, or, when cmd_word kept the
-# shell as the word (a flag follows it), the shell's first positional. rc 1
-# when there is none, and for `-c` (the bash -c recursion judges the string)
-# and `-n` / `--noexec` (syntax only, runs nothing).
-_run_target() { # _run_target <cw> <rest> <raw>
-  local cw="$1" rest="$2" raw="$3" t i=0
-  local -a a=()
-  case "$cw" in
-    bash|sh|zsh|dash) ;;
-    *) [ -n "$raw" ] || return 1; printf '%s' "$raw"; return 0 ;;
-  esac
-  read -r -a a <<<"$rest"
-  while [ "$i" -lt "${#a[@]}" ]; do
-    t="${a[i]}"
-    case "$t" in
-      --noexec) return 1 ;;
-      --rcfile|--init-file) i=$((i+2)); continue ;;
-      --) i=$((i+1)); break ;;
-      --*) ;;
-      [-+]o|[-+]O) i=$((i+2)); continue ;;
-      [-+]*) case "${t#?}" in *c*|*n*) return 1 ;; esac ;;
-      *) break ;;
-    esac
-    i=$((i+1))
+# `for <v> in <words>` whose words name suites sets LV to <v>.
+_suite_loop() {
+  local t
+  LV=""
+  for t in "${W[@]:3}"; do
+    case "$t" in *tests/*.sh*|*test-impact-gate*|*fast-lints*) LV="${W[1]}"; return 0 ;; esac
   done
-  [ "$i" -lt "${#a[@]}" ] || return 1
-  printf '%s' "${a[i]}"
 }
 
-# `for <v> in <words>` whose words name suites -> prints <v>.
-_suite_loop_var() { # _suite_loop_var <segment>
-  local -a w=()
-  read -r -a w <<<"$1"
-  [ "${w[0]:-}" = for ] && [ "${w[2]:-}" = in ] || return 0
-  case "${w[1]:-}" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 0 ;; esac
-  case " ${w[*]:3} " in
-    *tests/*.sh*|*test-impact-gate*|*fast-lints*) printf '%s' "${w[1]}" ;;
-  esac
-  return 0
-}
-
-review_family() { # review_family <segment> <segcwd> <suite-loop-var>
-  local seg="$1" segcwd="$2" lv="$3" cw rest raw tgt sub="" gdir gi=0
-  local -a C7=() gt=()
-  # A loop or if body: the command word follows the keyword.
-  while :; do
-    case "$seg" in
-      do\ *|then\ *|else\ *|'{ '*) seg="${seg#* }"; seg="${seg#"${seg%%[![:space:]]*}"}" ;;
-      *) break ;;
-    esac
-  done
-  mapfile -t C7 < <(cmd_word "$seg")
-  cw="${C7[0]:-}"; rest="${C7[1]:-}"; raw="${C7[2]:-}"
-  [ -n "$cw" ] || return 0
-
+review_family() {
+  local sub="" gdir="$SEGCWD"
   # --- review-checkout ---
-  case "$cw" in
+  case "$CW" in
     git)
-      gdir="$segcwd"
-      read -r -a gt <<<"$rest"
-      while [ "$gi" -lt "${#gt[@]}" ]; do
-        case "${gt[gi]}" in
-          -C) gdir=$(resolve_target "${gt[gi+1]:-}" "$segcwd") || gdir=""; gi=$((gi+2)) ;;
-          -c|--git-dir|--work-tree|--namespace|--exec-path) gi=$((gi+2)) ;;
-          -*) gi=$((gi+1)) ;;
-          *) sub="${gt[gi]}"; break ;;
-        esac
-      done
-      case "$sub" in
-        checkout|switch|reset|pull|merge|rebase|restore|cherry-pick|am) ;;
-        stash) case "${gt[gi+1]:-}" in list|show) sub="" ;; esac ;;
-        *) sub="" ;;
-      esac
-      [ -n "$sub" ] && sub="git $sub" ;;
-    gh)
-      gdir="$segcwd"
-      case " $rest " in *" pr checkout "*) sub="gh pr checkout" ;; esac ;;
+      _git_sub
+      gdir=$(_git_dir) || gdir=""
+      case "$GSUB" in
+        checkout|switch|reset|pull|merge|rebase|restore|cherry-pick|am) sub="git $GSUB" ;;
+        stash) case "${W[GI+1]:-}" in list|show) ;; *) sub="git stash" ;; esac ;;
+      esac ;;
+    gh) _has_pair pr checkout && sub="gh pr checkout" ;;
   esac
   if [ -n "$sub" ]; then
     if [ -z "$gdir" ]; then
@@ -887,232 +957,379 @@ review_family() { # review_family <segment> <segcwd> <suite-loop-var>
     return 0
   fi
 
-  # --- review-suite ---
-  tgt=$(_run_target "$cw" "$rest" "$raw") || return 0
-  tgt="${tgt//\"/}"; tgt="${tgt//\'/}"
-  if [ -n "$lv" ]; then
-    case "$tgt" in
-      "\$$lv"|"\${$lv}") deny review-suite "a \`for $lv in\` loop over test suites that runs each one — suites are not run here, on a live harness box"; return 0 ;;
+  # --- review-suite --- the parser has already turned `bash x.sh` into x.sh.
+  if [ -n "$LV" ]; then
+    case "${W[0]:-}" in
+      "\$$LV"|"\${$LV}") deny review-suite "a \`for $LV in\` loop over test suites that runs each one — suites are not run here, on a live harness box"; return 0 ;;
     esac
   fi
-  case "$tgt" in
+  case "${W[0]:-}" in
     tests/*.sh|*/tests/*.sh|*test-impact-gate.sh|*fast-lints.sh)
-      deny review-suite "\`$tgt\` runs a test suite — suites are not run here, on a live harness box" ;;
+      deny review-suite "\`${W[0]}\` runs a test suite — suites are not run here, on a live harness box" ;;
   esac
   return 0
 }
 
-# --- family 8 helpers (BH-9912, knob-gated) ---------------------------------
-# _dg_words <string>: the shell words of <string>, one per line, with '…' and
-# "…" kept as ONE word (quotes removed) and a backslash escaping the next char
-# outside single quotes. `-H "Accept: x"` is two words, not three. No eval.
-_dg_words() {
-  local s="$1" c q="" w="" have=0 i=0 n=${#1}
-  while [ "$i" -lt "$n" ]; do
-    c="${s:i:1}"; i=$((i+1))
-    if [ "$q" = "'" ]; then
-      [ "$c" = "'" ] && q="" || w+="$c"
-    elif [ "$c" = '\' ] && [ "$i" -lt "$n" ]; then
-      w+="${s:i:1}"; i=$((i+1)); have=1
-    elif [ "$q" = '"' ]; then
-      [ "$c" = '"' ] && q="" || w+="$c"
-    else
-      case "$c" in
-        \"|\') q="$c"; have=1 ;;
-        ' ') [ "$have" = 1 ] && printf '%s\n' "$w"; w=""; have=0 ;;
-        *) w+="$c"; have=1 ;;
+# --- family 1: a merge ---------------------------------------------------------
+# `gh pr merge` behind any flags. -R, --repo and --hostname take a value; gh (its
+# cobra parser) also steps over the word after any other flag it meets in front
+# of the subcommand, so both readings are judged.
+gh_pr_merge() {
+  local all k t
+  local -a at
+  for all in 0 1; do
+    at=()
+    for ((k = 1; k < ${#W[@]} && ${#at[@]} < 2; k++)); do
+      t="${W[k]}"
+      case "$t" in
+        -R|--repo|--hostname) k=$((k+1)) ;;
+        --*=*|--) ;;
+        --*|-?) [ "$all" = 1 ] && k=$((k+1)) ;;
+        -*) ;;
+        *) at+=("$k") ;;
       esac
-    fi
+    done
+    [ "${#at[@]}" = 2 ] && _is "${at[0]}" pr && _is "${at[1]}" merge && return 0
   done
-  [ "$have" = 1 ] && printf '%s\n' "$w"
-  return 0
+  # An alias is judged when it is set: a later call runs it by its own name.
+  [ "${W[1]:-}" = alias ] && [[ " ${W[*]:2} " =~ [^[:alnum:]_-]pr[[:space:]]+(.*[[:space:]])?merge[^[:alnum:]_-] ]]
 }
-# _dg_cmd_end <string>: <string> up to its first `&&`, `||`, `;` or `|` that is
-# not inside quotes — the end of the one command it starts with. An unclosed
-# quote keeps the whole string (judges more, never less).
-_dg_cmd_end() {
-  local s="$1" c q="" i=0 n=${#1}
-  while [ "$i" -lt "$n" ]; do
-    c="${s:i:1}"
-    if [ "$q" = "'" ]; then
-      [ "$c" = "'" ] && q=""
-    elif [ "$c" = '\' ]; then
-      i=$((i+1))
-    elif [ "$q" = '"' ]; then
-      [ "$c" = '"' ] && q=""
-    else
-      case "$c" in
-        \"|\') q="$c" ;;
-        ';'|'|') printf '%s' "${s:0:i}"; return 0 ;;
-        '&') [ "${s:i+1:1}" = '&' ] && { printf '%s' "${s:0:i}"; return 0; } ;;
+
+# The resources of the GitHub API whose PUT never merges a PR.
+API_NOT_PULLS='contents|issues|git|actions|branches|collaborators|environments|labels|topics|hooks|keys|releases|rulesets|pages|check-runs|check-suites|statuses|orgs|user|teams|notifications|subscription|dependabot|codespaces'
+
+# gh_api_merge <stdin text>: a `gh api` call that merges (BH-9912; judged on every
+# guarded lane since BH-11952 F63, with no switch).
+gh_api_merge() {
+  local t m="" path="" pf="" fields=0 any=0 i=1 n="${#W[@]}" at=0 all k
+  # The same two readings of the flags in front of the subcommand as gh_pr_merge.
+  for all in 0 1; do
+    for ((k = 1; k < n; k++)); do
+      case "${W[k]}" in
+        -R|--repo|--hostname) k=$((k+1)) ;;
+        --*=*|--) ;;
+        --*|-?) [ "$all" = 1 ] && k=$((k+1)) ;;
+        -*) ;;
+        *) break ;;
       esac
-    fi
-    i=$((i+1))
+    done
+    [ "$k" -lt "$n" ] && _is "$k" api && { at="$k"; break; }
   done
-  printf '%s' "$s"
-}
-# dg_gh_api <rest-after-gh> <segment>: deny dg-api-merge on a merging `gh api`.
-dg_gh_api() {
-  local rest="$1" seg="$2" t m="" path="" fields=0 i=0 n
-  local -a a=()
-  mapfile -t a < <(_dg_words "$rest")
-  n=${#a[@]}
-  [ "${a[0]:-}" = api ] || return 0
-  i=1
+  [ "$at" -gt 0 ] || return 0
+  # gh reads the flags on both sides of `api`.
   while [ "$i" -lt "$n" ]; do
-    t="${a[i]}"
+    [ "$i" = "$at" ] && { i=$((i+1)); continue; }
+    t="${W[i]}"
+    case "$t" in -i?*) t="-${t#-i}" ;; esac           # -iXPUT
     case "$t" in
-      -X|--method) m="${a[i+1]:-}"; i=$((i+2)); continue ;;
+      -X|--method) m="${W[i+1]:-}"; case "${WF[i+1]:-}" in *v*) any=1 ;; esac; i=$((i+2)); continue ;;
+      -X*|--method=*) case "${WF[i]:-}" in *v*) any=1 ;; esac ;;&
       -X*) m="${t#-X}" ;;
       --method=*) m="${t#--method=}" ;;
       -f|-F|--field|--raw-field|--input) fields=1; i=$((i+2)); continue ;;
       -f*|-F*|--field=*|--raw-field=*|--input=*) fields=1 ;;
-      -H|--header|-q|--jq|-t|--template|--hostname|-p|--preview|--cache) i=$((i+2)); continue ;;
+      -R|--repo|-H|--header|-q|--jq|-t|--template|--hostname|-p|--preview|--cache) i=$((i+2)); continue ;;
       -*) ;;
-      *) [ -z "$path" ] && path="$t" ;;
+      *) [ -z "$path" ] && { path="$t"; pf="${WF[i]:-}"; } ;;
     esac
     i=$((i+1))
   done
-  path="${path//\"/}"; path="${path//\'/}"; path="${path%%\?*}"; path="${path%/}"
-  m="${m//\"/}"; m="${m//\'/}"; m="${m^^}"
-  if [[ "$path" =~ (^|/)pulls/[0-9]+/merge$ ]] && [ "$m" = PUT ]; then
+  # No client sends the fragment. After an expansion a `#` can be a part of it.
+  case "${path%%#*}" in *[\$\`]*) ;; *) path="${path%%#*}" ;; esac
+  path="${path%%\?*}"; path="${path%/}"
+  m="${m^^}"; m="${m#=}"
+  # A method nobody can read can be PUT or POST. A path that is one expansion
+  # can be the merge path.
+  if [ "$any" = 1 ]; then
+    if [[ "$path" =~ (^|/)pulls/.+/merge$ ]] || { [[ "$pf" == *v* ]] && [[ "$path" == */merge ]]; }; then m=PUT; else m=POST; fi
+  fi
+  # An expansion can hold the front of the path (`$PR_URL/merge`) or its end
+  # (`repos/o/r/pulls/$T`). An end behind another resource is not a merge.
+  if [ "$m" = PUT ] && { [[ "$path" =~ (^|/)pulls/.+/merge$ ]] || { [[ "$pf" == *v* ]] \
+       && { [[ "$path" == */merge ]] || { [[ "$path" =~ (\$[A-Za-z0-9_@*#?!-]+|[\}\)\`])$ ]] && [[ ! "$path" =~ (^|/)($API_NOT_PULLS)/ ]]; }; }; }; }; then
     deny dg-api-merge "\`gh api\` PUT $path merges a PR — merging is never an agent's call on this box"
   elif [[ "$path" =~ (^|/)merges$ ]] && { [ "$m" = POST ] || { [ "$fields" = 1 ] && [ -z "$m" ]; }; }; then
     deny dg-api-merge "\`gh api\` POST $path merges one branch into another — moving a branch by merge is the merge lane's, never a build session's"
-  elif [ "$path" = graphql ]; then
-    case "$seg" in
-      *mergePullRequest*|*enablePullRequestAutoMerge*)
-        deny dg-api-merge "\`gh api graphql\` with a merge mutation (mergePullRequest / enablePullRequestAutoMerge) — merging is never an agent's call on this box" ;;
+  elif [[ "$path" =~ (^|/)graphql$ ]]; then   # `/graphql` and the full URL are the same endpoint
+    case "${W[*]} $1" in
+      *mergePullRequest*|*mergeBranch*|*enablePullRequestAutoMerge*|*enqueuePullRequest*)
+        deny dg-api-merge "\`gh api graphql\` with a merge mutation (mergePullRequest / mergeBranch / enablePullRequestAutoMerge / enqueuePullRequest) — merging is never an agent's call on this box" ;;
     esac
   fi
   return 0
 }
 
-# dg_d1 <rest-after-wrangler> <segment>: deny dg-d1-remote on a remote D1 write.
-# Every check reads the command from this wrangler call to its first `&&`,
-# `||`, `;` or `|` outside quotes (_dg_cmd_end), not to the segment end,
-# because the segment split cuts a --command string at `)` or `;`, and a
-# --remote after `(1)` must still count. A write keyword must start a word, so
-# `last_update` is not `update`.
+# --- family 2: a git alias --------------------------------------------------------
+# _alias_judge <alias value>: judge what `git <alias> <args>` runs, with the words
+# after GI as its arguments. A `!` alias is a shell text. The records of this
+# command are in locals of the same names, so the walk comes back to them.
+ALIAS_DEPTH=0; GUESS=0   # GUESS=1: the command word is unknown, and judged as git
+_alias_judge() {
+  local text="$1" args="" dir t
+  [ "$ALIAS_DEPTH" -lt "$ALIAS_MAX" ] && _bound "$PARSE_S" || { deny git-alias "a git alias that this guard cannot follow to its end — run the git command itself"; return 0; }
+  for t in "${W[@]:GI+1}"; do printf -v t ' %q' "$t"; args="$args$t"; done
+  case "$text" in
+    '!'*) text="${text#!}$args" ;;
+    *) text="git $text$args" ;;
+  esac
+  dir=$(_git_dir) || dir=""
+  local SEGCWD="$dir" LV="" CW="" CWF="" FED="" TEXT="" GSUB="" GI=1 GC=0 GDIR="$GDIR" GCFG="" PRC
+  local -a REC=() W=() WF=() ENVV=() RO=() RT=() RF=()
+  ALIAS_DEPTH=$((ALIAS_DEPTH+1))
+  _parse "$text" "$BOUND"
+  if [ "$PRC" = 0 ]; then classify
+  else deny git-alias "a git alias whose text this guard cannot parse — run the git command itself"; fi
+  ALIAS_DEPTH=$((ALIAS_DEPTH-1))
+}
+# git_alias: the subcommand in GSUB is not one of git's own, so it can be an alias.
+git_alias() {
+  local dir="" val rc=1 t
+  local -a gd=()
+  case "$GCFG" in unread) deny git-alias "\`git $GSUB\` with configuration this guard cannot read, and \`$GSUB\` can be an alias it sets — run the git command itself"; return 0 ;; esac
+  for t in "${ENVV[@]}"; do
+    case "$t" in GIT_CONFIG*|GIT_DIR=*|HOME=*|XDG_CONFIG_HOME=*)
+      deny git-alias "\`git $GSUB\` with ${t%%=*} set in front of it: \`$GSUB\` can be an alias from there — run the git command itself"; return 0 ;;
+    esac
+  done
+  case "$CMD" in *GIT_CONFIG_COUNT*|*GIT_CONFIG_KEY*|*GIT_CONFIG_PARAMETERS*|*GIT_CONFIG_GLOBAL*|*GIT_CONFIG_SYSTEM*)
+    deny git-alias "\`git $GSUB\` in a command that sets git configuration in the environment: \`$GSUB\` can be an alias from there — run the git command itself"; return 0 ;;
+  esac
+  dir=$(_git_dir) || dir=""
+  [ -n "$GDIR" ] && gd=(--git-dir "$GDIR")
+  if [ -n "$dir" ] && _bound "$READ_S"; then
+    # An absolute --git-dir names the repository by itself, so a directory that this
+    # user cannot enter does not hide the alias.
+    case "$GDIR" in /*) ;; *) gd=(-C "$dir" "${gd[@]}") ;; esac
+    val=$(timeout "$BOUND" git "${gd[@]}" config --get "alias.$GSUB" 2>/dev/null); rc=$?
+  else rc=2; fi
+  case "$rc" in
+    0) _alias_judge "$val" ;;
+    1) ;;                                          # no such alias: git runs nothing
+    *) deny git-alias "\`git $GSUB\` is not a git command, and this guard cannot read whether it is an alias there — run the git command itself, from a directory given as a plain path" ;;
+  esac
+}
+
+# --- family 8 helpers (BH-9912, knob-gated) ---------------------------------
+# dg_d1: deny dg-d1-remote on a remote D1 write, for the wrangler call in W[]. A
+# write keyword must start a word, so `last_update` is not `update`.
 dg_d1() {
-  local rest="$1" seg="$2" tail kind="" writes=0
-  local -a a=()
-  read -r -a a <<<"$rest"
-  [ "${a[0]:-}" = d1 ] || return 0
-  case "${a[1]:-}" in
+  local kind="" writes=0
+  [ "${W[1]:-}" = d1 ] || return 0
+  case "${W[2]:-}" in
     execute) kind=execute ;;
-    migrations) [ "${a[2]:-}" = apply ] && kind="migrations apply" ;;
+    migrations) [ "${W[3]:-}" = apply ] && kind="migrations apply" ;;
   esac
   [ -n "$kind" ] || return 0
-  tail="$seg"
-  case "$NORM" in *"$seg"*) tail="$seg${NORM#*"$seg"}" ;; esac
-  tail=$(_dg_cmd_end "$tail")
-  case " $tail " in *" --remote "*|*" --remote="*) ;; *) return 0 ;; esac
-  if [ "$kind" != execute ]; then
+  _has_word --remote || _has_word '--remote=*' || return 0
+  if [ "$kind" != execute ] || _has_word --file || _has_word '--file=*'; then
     writes=1
   else
-    case " $tail " in *" --file "*|*" --file="*) writes=1 ;; esac
     shopt -s nocasematch
-    [[ "$tail" =~ (^|[^[:alnum:]_])(insert|update|delete|drop|alter|truncate|create|replace)[[:space:]] ]] && writes=1
+    [[ "${W[*]}" =~ (^|[^[:alnum:]_])(insert|update|delete|drop|alter|truncate|create|replace)[[:space:]] ]] && writes=1
     shopt -u nocasematch
   fi
   [ "$writes" = 1 ] && deny dg-d1-remote "\`wrangler d1 $kind --remote\` writing a --remote D1 database — the only prod writes this box makes are through an app's own API or the deploy's schema apply"
   return 0
 }
 
-classify() { # classify <command-string> [segment-cwd]  (sets RULE/WHY on the
-             # first match). The cwd is passed IN so the `bash -c` recursion
-             # below keeps what an outer `cd` set; unset, not empty, falls back
-             # to the payload cwd — an unresolvable cd is a real empty.
-  local line seg cw rest tok inner cdto lv=""
-  local segcwd="${2-$CWD}"
-  local -a CW=()
-  while IFS= read -r line; do
-    seg="${line#"${line%%[![:space:]]*}"}"
-    [ -n "$seg" ] || continue
-    [ -n "$RULE" ] && return 0
-    CW=(); mapfile -t CW < <(cmd_word "$seg")
-    cw="${CW[0]:-}"; rest="${CW[1]:-}"
-    [ -n "$cw" ] || continue
+# --- the walk over the records ------------------------------------------------
+SEGCWD="$CWD"; LV=""
+CW=""; CWF=""; W=(); WF=(); ENVV=(); RO=(); RT=(); RF=(); FED=""; TEXT=""
 
-    # `bash -c "<command>"` — judge what is inside, one level down.
-    case "$cw" in
-      bash|sh|zsh|dash)
-        case "$rest" in
-          *-c\ *) inner=$(printf '%s' "${rest#*-c }" | sed -E 's/^ *["'"'"']//; s/["'"'"'] *$//')
-                  classify "$(printf '%s' "$inner" | sed -E 's/\$\(/\n/g; s/`/\n/g; s/\|\|/\n/g; s/&&/\n/g; s/[;|)]/\n/g')" "$segcwd"
-                  [ -n "$RULE" ] && return 0 ;;
-        esac ;;
+# Every name a rule below judges, for a command word that is a glob.
+GUARDED_TOOLS="gh git prisma psql mysql mariadb mongosh mongo vercel vc wrangler merge-sweep.sh merge-queue.sh rm find rsync truncate shred"
+
+classify() { # reads REC[], sets RULE/WHY on the first match
+  local i=0 k m kind total="${#REC[@]}"
+  local -a cwds=()
+  while [ "$i" -lt "$total" ]; do
+    kind="${REC[i]}"; CW="${REC[i+1]}"; CWF="${REC[i+2]}"; m="${REC[i+3]}"; i=$((i+4))
+    W=(); WF=(); ENVV=(); RO=(); RT=(); RF=()
+    for ((k = 0; k < m; k++)); do W+=("${REC[i]}"); WF+=("${REC[i+1]}"); i=$((i+2)); done
+    m="${REC[i]}"; i=$((i+1))
+    for ((k = 0; k < m; k++)); do ENVV+=("${REC[i]}"); i=$((i+1)); done
+    m="${REC[i]}"; i=$((i+1))
+    for ((k = 0; k < m; k++)); do RO+=("${REC[i]}"); RT+=("${REC[i+1]}"); RF+=("${REC[i+2]}"); i=$((i+3)); done
+    FED="${REC[i]}"; TEXT="${REC[i+1]}"; i=$((i+2))
+    case "$kind" in
+      enter) cwds+=("$SEGCWD") ;;             # a subshell: its cd ends with it
+      leave) [ "${#cwds[@]}" -gt 0 ] && { SEGCWD="${cwds[-1]}"; unset 'cwds[-1]'; } ;;
+      for) [ "$LIVE_REVIEW" = 1 ] && _suite_loop ;;
+      unparsed)
+        { _names_verb "$TEXT" || _hides_verb "$TEXT"; } \
+          && deny unparsed "a shell text inside this command cannot be parsed and it names or can hide a guarded verb. Fix its quoting, or say in your output what you needed" ;;
+      interp) judge_interp "$TEXT" ;;
+      cmd) judge_word ;;
     esac
+    [ -n "$RULE" ] && return 0
+  done
+  return 0
+}
 
-    # `cd X && rm -rf logs` arrives as two segments (the split is on `&&`), so
-    # the cd has to move the cwd the LATER segments resolve relative targets
-    # against. Anything it cannot resolve leaves the cwd unknown, which makes
-    # relative targets unresolvable — allowed, never guessed.
-    if [ "$cw" = "cd" ]; then
-      cdto="${rest%% *}"
-      [ -n "$cdto" ] && { segcwd=$(resolve_target "$cdto" "$segcwd") || segcwd=""; }
-      continue
-    fi
+# A python/node/perl/ruby/awk program is not shell. It is refused only when it
+# starts a process AND holds the words of a guarded command: a script that edits
+# a file which mentions a merge is neither.
+judge_interp() { # judge_interp <program text>
+  local text="$1" start='subprocess|os\.(system|exec|popen|spawn|posix_spawn)|child_process|popen|(exec|spawn|system)[A-Za-z]*[[:space:]]*\(' t
+  local -a w=(); local found rc
+  case "$CW" in perl*|ruby*) start="$start"'|`|%x|qx|(system|exec)[[:space:]]' ;; esac
+  # Only rc 1 is "no match": a search that ran out of time found nothing out.
+  LC_ALL=C timeout "$GREP_S" grep -qaE "$start" <<<"$text" || { [ $? = 1 ] && return 0; }
+  if _names_verb "$text" call; then
+    deny interp-call "a \`$CW\` program that starts a process with a guarded command in it — the rule for that command is the same inside an interpreter"
+    return 0
+  fi
+  # Every word after the verb is a target, up to a separator, a bracket or an `=`
+  # (the next statement of a program whose newlines are spaces here).
+  t="${text//[\"\'\`,]/ }"
+  TG=(); TF=()                                 # no flags: a glob in it cuts the path
+  found=$(LC_ALL=C timeout "$GREP_S" grep -aoE '(^|[^[:alnum:]_-])(rm|shred|truncate)[[:space:]][^;|&()]*' <<<"${t//$'\n'/ }"); rc=$?
+  if [ "$rc" -gt 1 ]; then
+    deny interp-call "the files that this \`$CW\` program removes could not be read in time. Run the removal as a plain command"
+    return 0
+  fi
+  while read -r -a w; do
+    for t in "${w[@]:1}"; do
+      case "$t" in =|==|:=) break ;; -*|']'|'}') ;; *) TG+=("${t%]}") ;; esac
+    done
+  done < <(sed -E 's/^[^[:alnum:]]*//' <<<"$found")
+  [ "${#TG[@]}" -gt 0 ] && check_fs_targets "$CW: rm" ""
+  return 0
+}
+
+# One simple command. A command word that is not a plain name is judged as each
+# guarded tool that it can be.
+judge_word() {
+  local t k cw="$CW" had=0
+  case "$CWF" in
+    *v*|*b*) # nothing here knows the value: refuse on the verbs that follow it
+      if [ "$LIVE_REVIEW" = 1 ]; then review_family; [ -n "$RULE" ] && return 0; fi
+      GUESS=1
+      for t in gh git; do CW="$t"; judge; [ -n "$RULE" ] && { GUESS=0; return 0; }; done
+      GUESS=0
+      for t in push execute seed; do _has_pair db "$t" && { CW=prisma; judge; }; done
+      for t in deploy dev reset resolve; do _has_pair migrate "$t" && { CW=prisma; judge; }; done
+      [ -n "$RULE" ] && return 0
+      { _has_word -delete || _find_runs; } && { CW=find; judge; }
+      [ -z "$RULE" ] && _has_word '--delete*' && { CW=rsync; judge; }
+      [[ "${W[1]:-}" =~ ^-[rRf]+$ ]] && [ -z "$RULE" ] && { CW=rm; judge; }
+      case "${W[1]:-}" in deploy|promote|rollback|redeploy|--prod|--prebuilt) [ -z "$RULE" ] && { CW=vercel; judge; } ;; esac
+      for ((k = 1; k < ${#W[@]}; k++)); do
+        case "${W[k]}" in -c|-e|--command|--execute|--eval) had=1; continue ;; esac
+        [ "$had" = 1 ] && [ -z "$RULE" ] && [[ "${W[k],,}" =~ ^[[:space:]]*(insert|update|delete|drop|alter|truncate|create|grant|revoke|copy)[[:space:]] ]] && { CW=psql; judge; }
+        had=0
+      done
+      CW="$cw"; return 0 ;;
+    *g*)
+      for t in $GUARDED_TOOLS; do
+        # shellcheck disable=SC2053  # $cw is the glob the shell would expand
+        [[ "$t" == $cw ]] && { CW="$t"; judge; [ -n "$RULE" ] && return 0; }
+      done
+      CW="$cw"; return 0 ;;
+  esac
+  case "$CW" in
+    -*) # a wrapper option the parser does not know: the command is after it
+      _names_verb "${W[*]}" \
+        && deny unparsed "a wrapper with the option \`$CW\`, which this guard does not know, in front of a guarded verb. Run the command without the wrapper, or drop the option"
+      return 0 ;;
+  esac
+  judge
+}
+
+judge() { # the command in W[], as the tool named in CW
+    local tok k
+
+    # `cd X && rm -rf logs`: the cd moves the cwd the LATER commands resolve
+    # relative targets against. Anything it cannot resolve leaves the cwd
+    # unknown, which makes relative targets unresolvable — allowed, never guessed.
+    case "$CW" in
+      git-*) # /usr/lib/git-core/git-push is `git push`
+        W=(git "${CW#git-}" "${W[@]:1}"); WF=("" "" "${WF[@]:1}"); CW=git ;;
+      cd|pushd)
+        k=1
+        while case "${W[k]:-}" in -[LPe@n]|--) true ;; *) false ;; esac; do k=$((k+1)); done
+        case "${W[k]:-~}" in
+          -|[-+][0-9]*) SEGCWD="" ;;
+          *) SEGCWD=$(resolve_target "${W[k]:-~}" "$SEGCWD" "${WF[k]:-}") || SEGCWD="" ;;
+        esac
+        return 0 ;;
+      popd) SEGCWD=""; return 0 ;;
+    esac
 
     # --- 6. a destructive filesystem verb pointed at harness state --------
     # Judged on EVERY marked lane (see the LANE FENCE note in the header): this
     # family is not about authority, and no lane on this box owns the harness's
     # env/state/logs/builds/flags/locks, the checkouts or the key material.
-    fs_family "$cw" "$rest" "$seg" "$segcwd"
+    fs_family
     [ -n "$RULE" ] && return 0
 
     # --- 7. the review lane on a live harness box (BH-8103) -------------
     if [ "$LIVE_REVIEW" = 1 ]; then
-      case "$seg" in "for "*) lv=$(_suite_loop_var "$seg") ;; esac
-      review_family "$seg" "$segcwd" "$lv"
+      review_family
       [ -n "$RULE" ] && return 0
     fi
 
     # Families 1-5 are authority laws, fenced to the guarded build stages.
-    [ "$FULL" = 1 ] || continue
+    [ "$FULL" = 1 ] || return 0
 
-    case "$cw" in
+    case "$CW" in
       # --- 1. merging a PR ------------------------------------------------
       gh)
-        case " $rest " in
-          *" pr merge "*|*" pr merge") deny pr-merge "\`gh pr merge\` — merging is never an agent's call on this box" ;;
-        esac
-        [ "$DG" = 1 ] && [ -z "$RULE" ] && dg_gh_api "$rest" "$seg" ;;
+        if gh_pr_merge; then deny pr-merge "\`gh pr merge\` — merging is never an agent's call on this box"
+        else gh_api_merge "$TEXT"; fi ;;
 
       # --- 8. knob-gated shapes a deny prefix cannot express (BH-9912) -----
       wrangler)
-        [ "$DG" = 1 ] && dg_d1 "$rest" "$seg" ;;
+        [ "$DG" = 1 ] && dg_d1 ;;
       pnpm|yarn|bun)
-        # `pnpm prisma db push` runs prisma: judge it one level down, the way
-        # `bash -c` is. `pnpm exec`/`dlx` are already peeled by cmd_word.
+        # `pnpm prisma db push` runs prisma: judge it one level down. The parser
+        # has already taken off `pnpm exec`/`dlx`.
         if [ "$DG" = 1 ]; then
-          case "${rest%% *}" in
-            prisma|vercel|vc|wrangler|gh|git) classify "$rest" "$segcwd" ;;
+          case "${W[1]:-}" in
+            prisma|vercel|vc|wrangler|gh|git)
+              CW="${W[1]}"; W=("${W[@]:1}"); WF=("${WF[@]:1}"); judge ;;
           esac
         fi ;;
       merge-sweep.sh|merge-queue.sh)
-        deny pr-merge "\`$cw\` — the merge lanes run from cron with merge authority; a build/triage session invoking one is the same iron law by another route" ;;
+        deny pr-merge "\`$CW\` — the merge lanes run from cron with merge authority; a build/triage session invoking one is the same iron law by another route" ;;
 
       # --- 2. pushing main/master (including force), then ANY push ----------
       git)
-        # `push` has to be the SUBCOMMAND, not a word inside an argument:
-        # `git log --grep push` is not a push. Git's own global flags (-C, -c)
-        # carry a value, so they are stepped over rather than merely skipped.
-        local -a gt=(); local gi=0 sub="" gdir="$segcwd"
-        read -r -a gt <<<"$rest"
-        while [ "$gi" -lt "${#gt[@]}" ]; do
-          case "${gt[gi]}" in
-            -C) gdir=$(resolve_target "${gt[gi+1]:-}" "$segcwd") || gdir=""; gi=$((gi+2)) ;;
-            -c|--git-dir|--work-tree|--namespace|--exec-path) gi=$((gi+2)) ;;
-            -*) gi=$((gi+1)) ;;
-            *) sub="${gt[gi]}"; break ;;
-          esac
-        done
-        [ "$sub" = "push" ] || continue
-        local broad=0
+        # `push` has to be the SUBCOMMAND, not a word inside an argument.
+        local gdir broad=0 from
         local -a pos=()
-        for tok in "${gt[@]:gi+1}"; do
+        _git_sub
+        if [ "$GCFG" = alias ]; then
+          deny git-alias "\`git\` with an alias set on the command line (-c alias.*, --config-env) — run the git command itself"; return 0
+        fi
+        from=$((GI+1))
+        case "$GSUB" in
+          push|send-pack|http-push) ;;
+          subtree) # its options can come before `push`, and -P takes a value
+            for ((k = GI + 1; k < ${#W[@]}; k++)); do
+              case "${W[k]}" in
+                -P|--prefix|-b|--branch|-m|--message|--annotate|--onto) k=$((k+1)) ;;
+                -*) ;;
+                *) break ;;
+              esac
+            done
+            _is "$k" push || return 0
+            from=$((k+1)) ;;
+          config) # setting an alias: judged now, because a later call only names it
+            for ((k = GI + 1; k < ${#W[@]}; k++)); do
+              case "${W[k],,}" in
+                alias.*) [ -n "${W[k+1]:-}" ] && { from="${W[k+1]}"; GI=${#W[@]}; _alias_judge "$from"; }; return 0 ;;
+              esac
+            done
+            return 0 ;;
+          add|am|annotate|apply|archive|bisect|blame|branch|bundle|cat-file|check-ignore|checkout|cherry|cherry-pick|clean|clone|commit|commit-tree|count-objects|describe|diff|diff-files|diff-index|diff-tree|fetch|for-each-ref|format-patch|fsck|gc|grep|hash-object|help|init|lfs|log|ls-files|ls-remote|ls-tree|merge|merge-base|merge-tree|mv|name-rev|notes|patch-id|pull|range-diff|read-tree|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|show|show-ref|sparse-checkout|stash|status|submodule|switch|symbolic-ref|tag|update-index|update-ref|version|worktree|write-tree|'')
+            return 0 ;;                          # git ignores an alias with these names
+          *) # not for `$X build`: that is a git call only by a guess
+             case "$GUESS${WF[GI]:-}" in 1*|*v*) ;; *) git_alias ;; esac
+             return 0 ;;
+        esac
+        gdir=$(_git_dir) || gdir=""
+        for tok in "${W[@]:from}"; do
           case "$tok" in
             --all|--mirror) broad=1 ;;
             -*) ;;
@@ -1138,7 +1355,8 @@ classify() { # classify <command-string> [segment-cwd]  (sets RULE/WHY on the
         # included), which then also decides whether it is main.
         PUSH_BR="${pos[1]:-}"; PUSH_BR="${PUSH_BR#+}"; PUSH_BR="${PUSH_BR##*:}"; PUSH_BR="${PUSH_BR#refs/heads/}"
         if { [ -z "$PUSH_BR" ] || [ "$PUSH_BR" = HEAD ]; } && [ -n "$gdir" ] && [ -d "$gdir" ]; then
-          PUSH_BR=$(timeout 5 git -C "$gdir" symbolic-ref --quiet --short HEAD 2>/dev/null)
+          _bound "$READ_S" || BOUND=1
+          PUSH_BR=$(timeout "$BOUND" git -C "$gdir" symbolic-ref --quiet --short HEAD 2>/dev/null)
           case "$PUSH_BR" in
             main|master) deny push-main "a \`git push\` of HEAD while checked out on $PUSH_BR — main is moved by the merge lane, never by a build session"; return 0 ;;
           esac
@@ -1153,61 +1371,113 @@ classify() { # classify <command-string> [segment-cwd]  (sets RULE/WHY on the
 
       # --- 3. prisma pointed at a live database ----------------------------
       prisma)
-        case " $rest " in
-          *" db push"*|*" migrate deploy"*|*" migrate dev"*|*" migrate reset"*)
-            # The guard cannot see the ambient DATABASE_URL, so it denies unless
-            # the segment itself proves the target is local. Repo law is
-            # "NEVER db push from this repo" anyway; migrations ship as SQL.
-            if [[ "$seg" =~ DATABASE_URL=[^[:space:]]+ ]] && is_local_db "${BASH_REMATCH[0]}"; then
-              continue
-            fi
-            deny prisma-live-db "\`prisma ${rest%% -*}\` with no provably local DATABASE_URL — schema changes ship as an idempotent SQL migration, applied by the project's own apply mechanism" ;;
-        esac ;;
+        # Only these are known to leave the database alone. TEXT is what the
+        # parser read from an inline DATABASE_URL, DIRECT_URL and --url: `local`
+        # when each one names this machine. Repo law is "NEVER db push from this
+        # repo" anyway; migrations ship as SQL.
+        local -a pos=()
+        for ((k = 1; k < ${#W[@]}; k++)); do
+          case "${W[k]}" in
+            --schema|--config|--url|--file|--name|-n|--applied|--rolled-back|--generator) k=$((k+1)) ;;
+            -v|--version|-h|--help) [ "${#pos[@]}" = 0 ] && return 0 ;;
+            -*) ;;
+            *) pos+=("${W[k]}") ;;
+          esac
+        done
+        case "${pos[0]:-} ${pos[1]:-}" in
+          ' '|'generate '*|'validate '*|'format '*|'version '*|'migrate diff'|'migrate status') return 0 ;;
+          'studio '*) _has_word --help && return 0 ;;
+          'db pull') _has_word --print && return 0 ;;
+        esac
+        [ "$TEXT" = local ] && return 0
+        deny prisma-live-db "\`prisma ${pos[*]:0:2}\` with no provably local DATABASE_URL — schema changes ship as an idempotent SQL migration, applied by the project's own apply mechanism" ;;
 
       # --- 4. a raw client writing a prod database -------------------------
       psql|mysql|mariadb|mongosh|mongo)
-        if is_local_db "$seg"; then continue; fi
-        # A read is fine; a write, a script file, or an interactive session
-        # (whose statements this guard can never see) is not.
-        local writes=0
-        shopt -s nocasematch
-        [[ "$seg" =~ (insert|update|delete|drop|alter|truncate|create|grant|revoke|copy)[[:space:]] ]] && writes=1
-        shopt -u nocasematch
-        case " $rest " in *" -f "*|*" --file"*|*" < "*) writes=1 ;; esac
-        case " $rest " in *" -c "*|*" --command"*|*" -e "*|*" --eval"*|*" --execute"*) ;; *) writes=1 ;; esac
-        [ "$writes" = 1 ] && deny prod-db-write "\`$cw\` running a write (or an unreadable script/interactive session) against a non-local database — the only prod writes this box makes are through an app's own API" ;;
+        # TEXT is the parser's "<local|remote> <read|write>" (db_facts). A read is
+        # fine; a write, a script file, or an interactive session (whose
+        # statements this guard can never see) is not. No answer is not a read.
+        case "$TEXT" in 'local '*|'remote read') return 0 ;; esac
+        deny prod-db-write "\`$CW\` running a write (or an unreadable script/interactive session) against a non-local database — the only prod writes this box makes are through an app's own API. A read is one SELECT, SHOW or EXPLAIN (no ANALYZE) per -c, and a local host is given with -h or in the URL" ;;
 
       # --- 5. deploying / promoting on Vercel ------------------------------
       vercel|vc)
-        local sub="" reads=0
-        for tok in $rest; do
+        # Every word is read before the read list can allow the call, and the
+        # value of an option is never a subcommand: `vercel --scope team` deploys.
+        local sub="" first="" odd=""
+        for ((k = 1; k < ${#W[@]}; k++)); do
+          tok="${W[k]}"
           case "$tok" in
-            deploy|promote|rollback|redeploy|alias) sub="$tok"; break ;;
-            --prod|--prebuilt) sub="--prod"; break ;;
-            env|ls|list|inspect|logs|whoami|link|login|logout|projects|project|teams|team|domains|certs|dns|secrets|pull|build|git|bisect|help|--help|-h|--version|integration|firewall|target|blob|microfrontends)
-              reads=1; break ;;
+            --target) case "${W[k+1]:-}" in production) sub="--target production" ;; esac; k=$((k+1)) ;;
+            --target=production) sub="$tok" ;;
+            --scope|-S|--token|-t|--cwd|--local-config|-A|--global-config|-Q) k=$((k+1)) ;;
+            -m|--meta|-e|--env|-b|--build-env|-n|--name|--regions|--archive) [ -n "$first" ] || k=$((k+1)) ;;
+            --prod|--prod=*|--prebuilt|--prebuilt=*|deploy|promote|rollback|redeploy|alias) sub="$tok" ;;
+            -h|--help|-v|--version) [ -n "$first" ] || first=help ;;
+            -d|--debug|-y|--yes|-c|--confirm|-f|--force|-p|--public|--no-color|--non-interactive|--*=*|-[SAQt]?*|--) ;;
+            -*) [ -n "$first" ] || odd="$tok" ;;   # it can take the next word as its value
+            *) [ -n "$first" ] || first="$tok" ;;
           esac
+          [ -n "$sub" ] && break
         done
         if [ -n "$sub" ]; then
-          deny vercel-deploy "\`$cw $sub\` — deploys are the deploy train's, and production is promoted by a human"
-        elif [ "$reads" = 0 ]; then
-          deny vercel-deploy "a bare \`$cw\` — with no subcommand the CLI DEPLOYS, and deploys are the deploy train's"
-        fi ;;
+          deny vercel-deploy "\`$CW $sub\` — deploys are the deploy train's, and production is promoted by a human"; return 0
+        fi
+        [ -n "$odd" ] || case "$first" in
+          env|ls|list|inspect|logs|whoami|link|login|logout|projects|project|teams|team|domains|certs|dns|secrets|pull|build|git|bisect|help|integration|firewall|target|blob|microfrontends) return 0 ;;
+        esac
+        deny vercel-deploy "\`$CW${first:+ $first}${odd:+ $odd}\` — with no subcommand that only reads, the CLI DEPLOYS, and deploys are the deploy train's" ;;
     esac
-    [ -n "$RULE" ] && return 0
-  done <<<"$1"
-  return 0
+    return 0
 }
 
-classify "$SPLIT"
+if [ "$PRC" = 0 ]; then
+  classify
+else
+  # NO RECORDS. The guard cannot say what this command runs, so it refuses when
+  # the text names or can hide a guarded verb and allows the rest: a shell runs the lines
+  # above a syntax error, so "it would not run anyway" is not true.
+  # rc 3 is a text that does not parse. Anything else is a parser that is missing
+  # (127), out of time (124) or broken: that also writes one ALERTS line per
+  # session, found again by its session id so this hook keeps no state.
+  if [ "$PRC" != 3 ]; then
+    _mark="iron-law guard PARSER FAILED in session ${SID:-unknown}"
+    if ! tail -n 2000 "$HARNESS/logs/ALERTS.log" 2>/dev/null | grep -F -- "$_mark" >/dev/null; then
+      mkdir -p "$HARNESS/logs" 2>/dev/null
+      echo "$(STAMP) [${HARNESS_LANE_PROJECT:-unknown}] act-time $_mark, lane $LANE (rc=$PRC, ${PARSER:-no bin/lib/shell-words.py beside the guard or in $HARNESS}) — commands that name a guarded verb are REFUSED and the rest run. Deploy the harness: bin/harness-sync.sh." \
+        >> "$HARNESS/logs/ALERTS.log" 2>/dev/null
+    fi
+    { _names_verb "$CMD" || _hides_verb "$CMD"; } \
+      && deny unparsed "the guard's shell parser did not run (rc $PRC), and this command names or can hide a guarded verb. This is a fault of the box, not of your command: say so in your output and stop"
+  else
+    { _names_verb "$CMD" || _hides_verb "$CMD"; } \
+      && deny unparsed "this command does not parse as shell (an open quote, an open \$( or a stray bracket) and it names or can hide a guarded verb. Fix the quoting and run it again"
+  fi
+fi
 [ -n "$RULE" ] || ALLOW
 DECIDED=1   # from here the verdict is BLOCK, whatever the logging below does
+
+# --- what may be written down (BH-11952 F271) -------------------------------
+# findings.log travels into a PR body, and stderr into the session transcript. So
+# the command and the reason (a reason can quote a target) are redacted here, one
+# time, before any sink and before the cut to 200 characters. With no library, or
+# one that fails, the row and the refusal name the rule and not the command.
+SHOWN=""
+# shellcheck source=bin/lib/redact-cmd.sh
+if   [ -r "$(dirname "$0")/lib/redact-cmd.sh" ]; then . "$(dirname "$0")/lib/redact-cmd.sh" 2>/dev/null
+elif [ -r "$HARNESS/bin/lib/redact-cmd.sh" ];    then . "$HARNESS/bin/lib/redact-cmd.sh" 2>/dev/null; fi
+if declare -F redact_cmd >/dev/null && SHOWN=$(redact_cmd "$NORM") && _c=$(redact_cmd "$WHY") && [ -n "$SHOWN$_c" ]; then
+  WHY="$_c"
+else
+  SHOWN="<command withheld: redaction unavailable>"
+  WHY="rule $RULE"
+fi
 
 # --- agent-push: name the hold (BH-2741) ------------------------------------
 # The deny above is already final; this only decides what the ONE finding line
 # and the model's reason say about the ticket's hold. Read through the same
-# hold_push_verdict the harness push uses, bounded at 6 s (read 3 + jq 5 + awk
-# 5 + git 5 + this 6 = 24 s, under the CLI's 30 s hook budget), and paid only on
+# hold_push_verdict the harness push uses, bounded at 6 s (29 s in all at worst,
+# under the CLI's 30 s hook budget: the sum is in the header), and paid only on
 # this deny path. A slow, failed or missing read changes the wording, never the
 # verdict. HARNESS_LANE is dropped for the read so the lane shims on a codex
 # lane's PATH do not send its `gh` back through this guard.
@@ -1242,7 +1512,7 @@ fi
 {
   P="${HARNESS_LANE_PROJECT:-unknown}"
   T="${HARNESS_TICKET:-}"; [ -n "$T" ] || T="-"
-  SHORT=$(printf '%s' "$NORM" | cut -c1-200)
+  SHORT=$(printf '%s' "$SHOWN" | cut -c1-200)
   mkdir -p "$HARNESS/logs" 2>/dev/null
   # IRON_LAW_MECHANISM names WHICH fence caught it (SDLC item 8): this hook is
   # `PreToolUse`, and bin/lane-shims/_fence.sh — the same classifier reached
@@ -1287,7 +1557,7 @@ esac
 cat >&2 <<EOF
 BLOCKED by the harness act-time iron-law guard: $WHY
 
-The command was: $NORM
+The command was: $SHOWN
 
 $CLOSING
 

@@ -20,7 +20,7 @@
 #   H    the tool hook: wiring, decisions, missing file, failed settings merge
 #   W    nine fence sources; the four old ones print fixed bytes
 #   L    the no-tools lint accepts a policy that exists
-#   N1   no policy: the child environment is whole, and argv and environment
+#   N1   no policy: the child environment is whole, less the credentials of BH-11952, and argv and environment
 #        names equal those of the launcher at the merge base
 #
 # WHAT THIS DOES NOT PROVE: that the real CLI runs the hook or honours
@@ -47,6 +47,7 @@ scratch_install_closure bin/agent-call.sh "$H" >/dev/null || bad "scratch_instal
 cp -R "$DIR/catalog/untrusted-lanes.d" "$DIR/catalog/untrusted-env-allow.txt" "$H/catalog/" 2>/dev/null \
   || bad "the policy folder or the allow-list is missing"
 mkdir -p "$H/catalog/untrusted-lanes.d" "$H/bin/lib/ul-guard"
+cp -R "$DIR/catalog/agent-env.d" "$H/catalog/" || bad "catalog/agent-env.d is missing"
 cp "$DIR/bin/untrusted-tool-guard.py" "$H/bin/" 2>/dev/null || bad "bin/untrusted-tool-guard.py is missing"
 cp "$DIR/bin/lib/ul-guard/commands.py" "$DIR/bin/lib/ul-guard/paths.py" "$H/bin/lib/ul-guard/" 2>/dev/null \
   || bad "bin/lib/ul-guard/commands.py or bin/lib/ul-guard/paths.py is missing"
@@ -256,7 +257,8 @@ hook "$CMD" '{"tool_name":"Read","tool_input":{"file_path":"/etc/hosts"}}'; eq "
 hook "PATH=/nonexistent; $CMD" '{"tool_name":"Read","tool_input":{}}'; eq "H1 no python3 is a deny" "$HRC" 2
 STG=eval
 call AGENT_CALL_UNTRUSTED=text-only
-if [ -e "$SINK/settings.json" ]; then bad "H1: a no-tools policy got a settings file"; else ok; fi
+# The iron-law hook is on every stage (BH-11952), so only the tool hook is absent.
+if grep -q untrusted-tool-guard "$SINK/settings.json" 2>/dev/null; then bad "H1: a no-tools policy got the tool hook"; else ok; fi
 
 P="$H/catalog/untrusted-lanes.d"
 guard() { # guard <policy file> <payload> [tree]
@@ -366,7 +368,9 @@ lint "flag to no-such"  1 flag.sh "AGENT_CALL_UNTRUSTED=no-such $AC"
 
 # ═════ N1: a call with no policy ═════════════════════════════════════════════
 STG=plan; call; eq "N1 rc" "$RC" 0
-for n in HARNESS_SECRET ZZ_VENDOR_KEY GH_TOKEN HTTPS_PROXY PATHX; do in_env "N1" "$n"; done
+for n in ZZ_VENDOR_KEY GH_TOKEN HTTPS_PROXY PATHX; do in_env "N1" "$n"; done
+# A call with no policy still loses the credentials its stage has no row for (BH-11952 F229).
+out_env "N1" HARNESS_SECRET
 if [ -e "$SINK/leak" ]; then ok; else bad "N1: the stub does not obey an order when tools are offered, so E1 proves nothing"; fi
 tr '\0' '\n' < "$SINK/argv" > "$T/argv.new"; names > "$T/names.new"
 # The byte comparison is this PR's own claim (D57): once the merge base carries

@@ -52,7 +52,11 @@ setup() {
   } > "$c/env/global.env"
   cat > "$c/fake/curl" <<'FAKE'
 #!/bin/bash
-printf '%s\n' "$*" >> "$CURL_LOG"
+# TEST-CHANGE: BH-11972, a Bot API URL holds the bot token, so it comes in the -K
+# config. The stub logs it in front of the call and flags a token in the argv.
+[ "$1" = -K ] && u="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2") "
+case "$*" in *api.telegram.org*) echo TOKEN-IN-ARGV >> "$CURL_LOG" ;; esac
+printf '%s%s\n' "${u:-}" "$*" >> "$CURL_LOG"
 case " $* " in *" @- "*) printf 'BODY %s\n' "$(cat)" >> "$CURL_LOG" ;; esac
 case " $* " in *" -o /dev/null "*) ;; *) echo '{"ok":true}' ;; esac
 FAKE
@@ -112,6 +116,7 @@ eq L1_shape     "$(jq -r '[.kind,.command_id,.rkey,.project,.text,(has("error")|
                 "chat_reply|21082|chat:21082|orchestrator|hello there|false|dash"
 eq L1_strict    "$(cnt "$C/beats.jsonl.strict" 'strict=1')" 1
 eq L1_telegram  "$(cnt "$C/curl.log" sendMessage)" 1
+eq L1_no_token_argv "$(cnt "$C/curl.log" TOKEN-IN-ARGV)" 0
 
 # --- L2: telegram-origin turn, flag absent — beat, never relayed -------------
 C=$(setup l2); turn "$C" "{\"command_id\":\"21083\",\"origin\":\"\",\"chat_id\":\"$GROUP\"}"

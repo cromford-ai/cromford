@@ -1,0 +1,63 @@
+# catalog/agent-env.d/product.tsv: the credentials a stage session keeps (BH-11952 F229).
+# <stage>[/<project>] TAB <ENV name> TAB <why>. Read by bin/lib/agent-env.sh.
+# `-` = the stage needs none. *_INTERNAL_API_TOKEN is the only glob.
+# The credential of the stage's own runner always passes; do not list it.
+map	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+map	JIRA_API_TOKEN	reads the thread of a Jira board
+map	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+map	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+map	LOCKS_TOKEN	the lock service that the project prompts call
+map	GH_TOKEN	gh reads: PRs, issues, checks
+map	GH_EXTRA_READ_TOKEN	gh reads of a second org
+signals	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+signals	JIRA_API_TOKEN	reads the thread of a Jira board
+signals	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+signals	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+signals	LOCKS_TOKEN	the lock service that the project prompts call
+signals	GH_TOKEN	gh reads: PRs, issues, checks
+signals	GH_EXTRA_READ_TOKEN	gh reads of a second org
+ideate	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+ideate	JIRA_API_TOKEN	reads the thread of a Jira board
+ideate	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+ideate	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+ideate	LOCKS_TOKEN	the lock service that the project prompts call
+ideate	GH_TOKEN	gh reads: PRs, issues, checks
+ideate	GH_EXTRA_READ_TOKEN	gh reads of a second org
+synth	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+synth	JIRA_API_TOKEN	reads the thread of a Jira board
+synth	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+synth	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+synth	LOCKS_TOKEN	the lock service that the project prompts call
+synth	GH_TOKEN	gh reads: PRs, issues, checks
+synth	GH_EXTRA_READ_TOKEN	gh reads of a second org
+prd	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+prd	JIRA_API_TOKEN	reads the thread of a Jira board
+prd	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+prd	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+prd	LOCKS_TOKEN	the lock service that the project prompts call
+prd	GH_TOKEN	gh reads: PRs, issues, checks
+prd	GH_EXTRA_READ_TOKEN	gh reads of a second org
+mockup	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+mockup	JIRA_API_TOKEN	reads the thread of a Jira board
+mockup	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+mockup	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+mockup	LOCKS_TOKEN	the lock service that the project prompts call
+mockup	GH_TOKEN	gh reads: PRs, issues, checks
+mockup	GH_EXTRA_READ_TOKEN	gh reads of a second org
+revise	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+revise	JIRA_API_TOKEN	reads the thread of a Jira board
+revise	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+revise	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+revise	LOCKS_TOKEN	the lock service that the project prompts call
+revise	GH_TOKEN	gh reads: PRs, issues, checks
+revise	GH_EXTRA_READ_TOKEN	gh reads of a second org
+chat	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+chat	JIRA_API_TOKEN	reads the thread of a Jira board
+chat	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+chat	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+chat	LOCKS_TOKEN	the lock service that the project prompts call
+chat	GH_TOKEN	gh reads: PRs, issues, checks
+chat	GH_EXTRA_READ_TOKEN	gh reads of a second org
+pm	-	no tools: it only answers text
+roadmap-shape	-	no tools: it only answers text
+discovery-daily	-	no tools: it only answers text

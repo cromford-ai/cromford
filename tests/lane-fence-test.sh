@@ -34,6 +34,11 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
 cp "$DIR/bin/iron-law-guard.sh" "$DIR/bin/lane-fence.sh" "$T/bin/"
 cp -r "$DIR/bin/lane-shims" "$T/bin/"
+# TEST-CHANGE BH-11952: the guard reads commands through bin/lib/shell-words.py,
+# so a scratch copy of the guard needs it (scratch_install_closure copies .sh only).
+# The fence and the guard redact through bin/lib/redact-cmd.sh and what it sources.
+mkdir -p "$T/bin/lib"; cp "$DIR/bin/lib/shell-words.py" "$T/bin/lib/"
+( cd "$DIR" && scratch_install_closure bin/lib/redact-cmd.sh "$T" ) >/dev/null || bad "fixture: redact-cmd.sh was not installed"
 chmod +x "$T/bin"/*.sh "$T/bin/lane-shims"/* 2>/dev/null
 
 # The "real" binaries the shims are standing in front of. Each one records the
@@ -132,6 +137,21 @@ grep -q 'db.supabase.co' "$T/logs/findings.log" \
 : > "$T/ran.log"; RC=$(fence -- vercel --prod)
 [ "$RC" != 0 ] && [ ! -s "$T/ran.log" ] \
   && ok || bad "\`vercel --prod\` survived the fence — redaction mangled the flag (rc=$RC)"
+
+# An argument the shell expanded can hold spaces, so it arrives quoted.
+RC=$(fence -- psql "host=db.supabase.co password=S3CRETpw" --password "S3CRETpw two" -c 'DELETE FROM t')
+[ "$RC" != 0 ] && ok || bad "a conninfo write was not denied (rc=$RC)"
+# Redaction must not change the verdict: the classifier reads the real command.
+RC=$(fence -- psql 'postgres://u:p?@localhost@db.supabase.co/prod' -c 'DELETE FROM t')
+[ "$RC" != 0 ] && ok || bad "a redacted URL hid the host from the classifier (rc=$RC)"
+# With no library the command is withheld from every sink, and still refused.
+mv "$T/bin/lib/redact-cmd.sh" "$T/redact-cmd.off"
+RC=$(fence -- psql 'postgres://app:S3CRETpw@db.supabase.co:5432/prod' -c 'UPDATE users SET tier=1')
+mv "$T/redact-cmd.off" "$T/bin/lib/redact-cmd.sh"
+[ "$RC" != 0 ] && ok || bad "a missing redaction library let the write through (rc=$RC)"
+tail -1 "$LEDGER" | grep -q '<command withheld: redaction unavailable>' && ok || bad "the ledger row does not say the command was withheld: $(tail -1 "$LEDGER")"
+LEAKED=$(grep -rl 'S3CRETpw' "$T/logs" "$T/state/lane-fence" "$T/err" 2>/dev/null | tr '\n' ' ')
+[ -z "$LEAKED" ] && ok || bad "a refusal wrote the password into: $LEAKED"
 
 # --- 2. ordinary work reaches the real binary, argv intact ------------------
 : > "$T/logs/findings.log"
@@ -281,10 +301,15 @@ RC=$(push feat)
   && ok || bad "an execute-lane feature-branch push was let through (rc=$RC)"
 git -C "$T/remote.git" rev-parse --verify -q feat >/dev/null \
   && bad "the refused feature branch landed on the remote anyway" || ok
-# A lane the guard does not fence (lead-review keeps its push) pushes, and the
-# repo's own hook still runs, with the refs it expects on stdin.
-rm -f "$T/orig-hook-ran" "$T/orig-hook-stdin"
+# TEST-CHANGE BH-11952 (F328): lead-review is guarded now, so the lane with no
+# fence in the check after this one is the orchestrator.
 RC=$(push feat HARNESS_LANE=lead-review)
+[ "$RC" != 0 ] && grep -q "BLOCKED by the harness act-time iron-law guard" "$T/err" \
+  && ok || bad "a lead-review push was let through (rc=$RC)"
+# A lane the guard does not fence (the orchestrator keeps its push) pushes, and
+# the repo's own hook still runs, with the refs it expects on stdin.
+rm -f "$T/orig-hook-ran" "$T/orig-hook-stdin"
+RC=$(push feat HARNESS_LANE=orchestrator)
 [ "$RC" = 0 ] && ok || bad "an unfenced lane's feature-branch push was blocked (rc=$RC): $(head -3 "$T/err")"
 [ -f "$T/orig-hook-ran" ] \
   && ok || bad "the repo's own pre-push hook never ran — the fence ate it"

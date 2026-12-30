@@ -46,6 +46,7 @@ mkdir -p "$H/bin/lib" "$H/env" "$H/state" "$H/logs" "$H/prompts" "$T/fakebin"
 cp "$DIR/bin/triage-gate.sh" "$DIR/bin/fleet-conf.sh" "$H/bin/"
 # The gate sources its libs from its own dir: exactly the two it needs for this.
 cp "$DIR/bin/lib/board-creds.sh" "$DIR/bin/lib/internal-token.sh" "$H/bin/lib/" 2>/dev/null
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 chmod +x "$H/bin/"*.sh
 . "$DIR/tests/lib/model-route-stub.sh" || exit 1
 model_routes_fixture "$H" o2d dup dupx dupb || exit 1
@@ -116,7 +117,18 @@ printf 'NC_APP_BASE=https://x.invalid\n# B_INTERNAL_API_TOKEN=x\nNC_INTERNAL_API
 # read answers the id it was asked for (the filer seam reads a create back).
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
-printf '%s\n' "\$*" >> "$T/curl.log"
+# TEST-CHANGE: BH-11972, a header sent on a file descriptor (-H @file) is logged
+# as its text, and so is a header line of a config read on stdin (-K -), without
+# its quotes. The checks below still see which token went with which URL.
+LOG=""; PREV=""
+for a in "\$@"; do
+  case "\$PREV \$a" in
+    "-K -") a=\$(sed -n 's/^header = "\(.*\)"\$/\1/p') ;;
+    *" @"*) a=\$(cat "\${a#@}") ;;
+  esac
+  LOG="\$LOG\${LOG:+ }\$a"; PREV=\$a
+done
+printf '%s\n' "\$LOG" >> "$T/curl.log"
 URL="\${!#}"
 case "\$URL" in
   */boards)             printf '{"boards":[{"id":"b1"}]}\n' ;;
@@ -128,6 +140,9 @@ esac
 exit 0
 EOF
 chmod +x "$T/fakebin/curl"
+# CI leaves HARNESS_TEST_SANDBOX unset, so the board host needs an address (BH-11972).
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/fakebin" || exit 1
 
 reset() { : > "$T/curl.log"; scratch_rm "$H/flags"; : > "$H/logs/ALERTS.log"; rm -f "$H/state/"*.gate* 2>/dev/null; }
 alerts() { grep -c "\[internal-token\] $1:" "$H/logs/ALERTS.log" 2>/dev/null || true; }

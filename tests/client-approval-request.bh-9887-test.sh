@@ -63,7 +63,12 @@ trap 'kill "$FBPID" 2>/dev/null' EXIT
 for _ in $(seq 1 50); do [ -s "$FB/port" ] && break; sleep 0.1; done
 [ -s "$FB/port" ] || { echo "FAIL: the fake board did not start"; exit 1; }
 PORT=$(cat "$FB/port")
-BASE="http://127.0.0.1:$PORT"
+# TEST-CHANGE BH-11972: the board adapter refuses a loopback host, so the fake
+# board has a name; the curl front sends it to 127.0.0.1.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+mkdir -p "$T/netbin" && board_front "$T/netbin" || exit 1
+export PATH="$T/netbin:$PATH"
+BASE="http://board.invalid:$PORT"
 
 cat > "$H/fleet.conf" <<'CONF'
 # <project> <repo> <prod> <board-api-prefix> <offset> [box] [ip]

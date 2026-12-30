@@ -27,6 +27,8 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/prebuild-repro-self-comment.bh-2133-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1  # BH-6049: wait_holder, not a fixed sleep
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -147,6 +149,7 @@ printf 'HTTP/1.1 200 OK\r\n\r\n'; cat "\$store"; echo
 SH
   # curl (in-app board): POST .../comments stores, GET .../tickets/42 lists.
   # CURL_MODE=lost stores the comment and answers an HTML 500.
+  board_getent "$h/fakebin" || exit 1
   cat > "$h/fakebin/curl" <<SH
 #!/bin/bash
 H="$h"

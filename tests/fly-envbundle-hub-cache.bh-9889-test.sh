@@ -74,7 +74,7 @@ cat > "$T/fake/ssh" <<'STUB'
 #!/bin/bash
 for a in "$@"; do case "$a" in root@*) printf '%s\n' "$a" >> "$CAP/ssh.calls" ;; esac; done
 [ "${SSH_RC:-0}" = 0 ] || exit "$SSH_RC"
-printf '===GLOBAL===\nCLAUDE_CODE_OAUTH_TOKEN=tok-cache-fixture\nGH_TOKEN=ghp_cachefixture_pat\n===PROJECT===\nBOARD_TOKEN=board-cache-fixture\n'
+printf '===GLOBAL===\nCLAUDE_CODE_OAUTH_TOKEN=tok-cache-fixture\nGH_TOKEN=ghp_cachefixture_pat\n===PROJECT===\nINTERNAL_API_TOKEN=board-cache-fixture\n'
 STUB
 cat > "$T/fake/curl" <<'STUB'
 #!/bin/bash
@@ -83,7 +83,7 @@ exit 7
 STUB
 chmod +x "$BASE/bin/"*.sh "$T/fake/ssh" "$T/fake/curl"
 printf 'CLAUDE_CODE_OAUTH_TOKEN=tok-cache-fixture\n' > "$BASE/env/global.env"
-printf 'BOARD_TOKEN=board-cache-fixture\n' > "$BASE/env/$P.env"
+printf 'INTERNAL_API_TOKEN=board-cache-fixture\n' > "$BASE/env/$P.env"
 
 # prep <tag> [values json] — a fresh harness copy and a fresh settings cache.
 prep() {

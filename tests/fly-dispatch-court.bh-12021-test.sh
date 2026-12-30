@@ -161,6 +161,9 @@ printf '{"app":"builder-tone","machine_id":"aa11bb22cc33dd"}\n' > "$W/state/fly/
 cp "$REPO/bin/fleet-conf.sh" "$W/bin/"
 ( cd "$REPO" && scratch_install_closure bin/fly-dispatch.sh "$W" ) >/dev/null || bad "D8 setup: closure"
 [ -f "$W/bin/lib/dispatch-court.sh" ] && ok "D8 bin/fly-dispatch.sh sources the lib" || bad "D8 bin/fly-dispatch.sh does not source bin/lib/dispatch-court.sh"
+# BH-11972: a dispatch needs a machine token; the claim is after it.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds_machine_token "$W"
 for f in beat.sh fly-lock-guard.sh fly-sync-harness.sh fly-results-ingest.sh overlap-guard.sh project-of.sh; do printf '#!/bin/bash\nexit 0\n' > "$W/bin/$f"; done
 cat > "$W/bin/jobs-client.sh" <<'EOF'
 queue_list() { return 1; }

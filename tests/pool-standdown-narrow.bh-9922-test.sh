@@ -164,6 +164,10 @@ GH
 chmod +x "$T/fakebin/gh"
 
 QD="$H/state/build-queue/$P"
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() {
   : > "$H/logs/fly-pool.log"; : > "$T/fly-calls"; : > "$T/q.log"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \
@@ -379,6 +383,9 @@ exit 7
 CB
 chmod +x "$T/fakebin/curl-board"
 mkdir -p "$T/cbin"; cp "$T/fakebin/curl-board" "$T/cbin/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/cbin" || exit 1
 bt() { printf '%s\n' "$2" > "$T/board/$1.json"; }
 bt t-arch  '{"id":"t-arch","status":"archived","title":"x"}'
 bt t-arat  '{"ticket":{"id":"t-arat","status":"review","archivedAt":"2026-11-23T15:20:00Z"}}'

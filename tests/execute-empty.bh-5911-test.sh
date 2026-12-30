@@ -40,6 +40,8 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/execute-empty.bh-5911-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -294,6 +296,7 @@ if [ "$post" = 0 ] && [ -s "$BOARDTICKET" ]; then cat "$BOARDTICKET"; exit 0; fi
 echo '{"ok":true}'
 SH
 chmod +x "$H/bin/fleet-conf.sh" "$H/bin/internal-token-for.sh" "$T/fakebin/curl"
+board_getent "$T/fakebin" || exit 1
 BOARD_GATE() {
   ( export HARNESS="$H" EE_NOW="$NOW" HOLDLOG="$T/hold.log" ALERTLOG="$T/alert.log" CURLLOG="$T/curl.log" BOARDTICKET="$T/board-ticket.json" \
            PATH="$T/fakebin:$PATH" HARNESS_ENV_DIR="$H/env" ETC_HARNESS_ENV="$H/env"

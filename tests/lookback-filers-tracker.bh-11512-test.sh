@@ -27,7 +27,7 @@
 #   LB4 a project whose tracker kind is not board: rc 4, zero board calls
 #   FU1 a due Linear row: the follow-up comments on CRO-* through the contract
 #   FU2 an old GitHub row (issue number only): lookback_issue_comment gets it
-#   AD1 _trk_board_curl with TRK_BOARD_TOKEN_STDIN=1: token on stdin, not argv
+#   AD1 _trk_board_curl: token on stdin, not argv, with TRK_BOARD_TOKEN_STDIN set or not (AD2)
 #   AD2 without it: the argv form and log line are unchanged
 #   X   the gh CLI saw 0 calls, nothing left the stubs, no key in any output
 #   HARNESS_TEST_SANDBOX=1 bash tests/lookback-filers-tracker.bh-11512-test.sh
@@ -128,6 +128,9 @@ case "\$m \$url" in
 esac
 SH
 chmod +x "$T/bpath/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/bpath" || exit 1
 
 # File-backed ledger recorders.
 job_ledger_row() {
@@ -322,7 +325,8 @@ check "AD1 the token is not on argv" '! grep -qF ad-tok-fixture-11512 "$T/calls.
 check "AD1 the token is on stdin as a curl config header" '[ "$(cat "$T/calls.cfg" 2>/dev/null)" = "header = \"Authorization: Bearer ad-tok-fixture-11512\"" ]'
 L1=$(cat "$T/ad.log" 2>/dev/null)
 ad
-check "AD2 without the opt-in: the argv form" 'grep -qF -- "-H Authorization: Bearer ad-tok-fixture-11512 https://os.acme.test/api/board/boards" "$T/calls.argv" && [ ! -s "$T/calls.cfg" ]'
+# TEST-CHANGE BH-11972: the stdin form is the only form, with or without the old opt-in.
+check "AD2 without the opt-in: the same call, the token on stdin only" 'grep -qF -- "-K - https://os.acme.test/api/board/boards" "$T/calls.argv" && ! grep -qF ad-tok-fixture-11512 "$T/calls.argv" && [ "$(cat "$T/calls.cfg" 2>/dev/null)" = "header = \"Authorization: Bearer ad-tok-fixture-11512\"" ]'
 check "AD2 the log line is the same in both modes and names the variable ($L1)" \
   '[ -n "$L1" ] && [ "$L1" = "$(cat "$T/ad.log")" ] && [[ "$L1" == *"\$ACME_INTERNAL_API_TOKEN"* ]] && [[ "$L1" != *ad-tok-fixture-11512* ]]'
 

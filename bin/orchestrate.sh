@@ -108,7 +108,11 @@ orc_on_exit() {
 trap orc_on_exit EXIT
 # <<< turn exit
 
+# Holds the bot token: it goes to curl through curl_secret_url, never as an
+# argument (BH-11972). No lib: every send fails, as on a dead network.
 TG="https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN:-}"
+# shellcheck source=bin/lib/curl-auth.sh
+. "$HARNESS/bin/lib/curl-auth.sh" 2>/dev/null || curl_secret_url() { return 2; }
 # Reply to the ORIGIN when the sidecar named one, else the configured chat. A
 # turn with no sidecar (a cron beat, an older poller) is unchanged.
 TG_TO="${META_CHAT:-$TELEGRAM_CHAT_ID}"
@@ -171,7 +175,7 @@ say_voice() { # voice-note reply via ElevenLabs; falls back to text on any failu
   [ "$TG_OK" = 1 ] || return 1
   ogg=$(mktemp --suffix=.ogg)
   if printf '%s' "$text" | "$HARNESS/bin/tts-say.sh" - "$ogg" 2>>"$HARNESS/logs/tts.log"; then
-    if curl -s --max-time 60 "$TG/sendVoice" -F "chat_id=$TG_TO" -F "voice=@$ogg" "${TG_THREAD_FORM[@]}" | grep -q '"ok":true'; then
+    if curl_secret_url "$TG/sendVoice" -F "chat_id=$TG_TO" -F "voice=@$ogg" "${TG_THREAD_FORM[@]}" -s --max-time 60 | grep -q '"ok":true'; then
       rm -f "$ogg"; return 0
     fi
   fi
@@ -203,20 +207,20 @@ say() { # chunked reply: markdown -> Telegram HTML, plain-text fallback per chun
       -e 's/`\([^`][^`]*\)`/<code>\1<\/code>/g' \
       -e 's/\[\([^]]*\)\](\([^)]*\))/<a href="\2">\1<\/a>/g')
     local resp
-    resp=$(curl -s --max-time 20 "$TG/sendMessage" "${TG_THREAD_ARG[@]}" --data-urlencode "chat_id=$TG_TO" \
+    resp=$(curl_secret_url "$TG/sendMessage" "${TG_THREAD_ARG[@]}" --data-urlencode "chat_id=$TG_TO" -s --max-time 20 \
       --data-urlencode "text=$html" --data-urlencode "parse_mode=HTML")
     if ! grep -q '"ok":true' <<<"$resp"; then
       # HTML rejected (bad entity / split tag): resend plain, md tokens stripped
       local plain
       plain=$(printf '%s' "$chunk" | sed -e 's/\*\*//g' -e 's/`//g')
-      curl -s --max-time 20 "$TG/sendMessage" "${TG_THREAD_ARG[@]}" --data-urlencode "chat_id=$TG_TO" \
+      curl_secret_url "$TG/sendMessage" "${TG_THREAD_ARG[@]}" --data-urlencode "chat_id=$TG_TO" -s --max-time 20 \
         --data-urlencode "text=$plain" >/dev/null
     fi
   done
 }
 
 tg_typing_once() { # one "typing…" action, in the topic that asked
-  curl -s --max-time 10 "$TG/sendChatAction" -d "chat_id=$TG_TO" "${TG_THREAD_ARG[@]}" -d "action=typing" >/dev/null
+  curl_secret_url "$TG/sendChatAction" -d "chat_id=$TG_TO" "${TG_THREAD_ARG[@]}" -d "action=typing" -s --max-time 10 >/dev/null
 }
 
 deliver_reply() { # deliver_reply <text> [error] — the ONE place a reply leaves this turn
@@ -566,6 +570,11 @@ $(archie_repo_activity_block 2>/dev/null | tail -n +2)
 
 "
   fi
+  # OTHER PEOPLE'S TEXT IS DATA (BH-11972). The rule opens the prompt; the repo
+  # activity block fences its event lines (PR titles) with ui_wrap.
+  if declare -F ui_notice >/dev/null || . "$HARNESS/bin/lib/untrusted-input.sh" 2>/dev/null; then
+    ui_notice; printf '\n\n'
+  fi
   printf 'You are ARCHIE, the hub orchestrator (v2, fresh-context turns), answering the operator on %s. Your working memory follows; the full turn contract is in /root/orchestrator/CLAUDE.md — including: update STATE.md before your final reply.%s Your reply is signed Archie for you; do not sign it yourself.\n\n%sSELF-IMPROVEMENT (up10) WORK NEVER RUNS ON THIS BOX. Launch it with /root/harness/bin/up10-lane.sh <slug> <brief-file>, which files the ai-build issue and starts the build over ssh on the box that owns cromford. Never git worktree add here, never run agent-call.sh or run-build.sh here — they refuse on the hub since BH-393.\n\nREAD FILES CAPPED. Every file you open, open with a cap: `tail -c 20000` for logs and rolling files, never `cat`. NEVER read /root/orchestrator/conversation-log.md whole — it is ~400KB and rolling, and its rendered tail is already below. A whole-file read becomes a 170-216KB tool result that then rides in the context of every remaining call this turn, which is where this account'"'"'s bill actually comes from. If a capped read genuinely is not enough, say so rather than reading the whole thing.\n\n=== STATE.md (working memory) ===\n%s\n\n%s%s%s%s=== RECENT CONVERSATION (most recent last) ===\n%s\n\n=== OPERATOR'"'"'S MESSAGE, ANSWER THIS ===\n%s' "$via" "$turnnote" "$soul" "$state" "$facts" "$inflight" "$repoact" "$staffm" "$hist" "$TEXT"
 }
 # FRESH IS THE DEFAULT (2026-08-24). It used to require flags/orchestrator-v2 to
@@ -712,6 +721,13 @@ note "turn account: $ORC_ACCOUNT ($ORC_ACCOUNT_REASON)"
 run_turn() { # run_turn <model>; sets OUT/RC
   local m="$1" t0; t0=$(date +%s)
   ORC_TURN_SID=""
+  # THE ONE CLAUDE CALL (BH-11972). The token is exported in a subshell, never an
+  # `env NAME=value` argument, which `ps` shows to every user of the box. Its rc
+  # is the child's. Inside run_turn, so a suite that lifts run_turn lifts it too.
+  orc_claude() ( # orc_claude <claude args...>
+    [ -z "${ORC_TOKEN:-}" ] || export CLAUDE_CODE_OAUTH_TOKEN="$ORC_TOKEN"
+    exec timeout 3600 env IS_SANDBOX=1 HARNESS="$HARNESS" AGENT_CALL_LANE=orc-monitor ${ARCHIE_TURN_KEY:+COST_RUN_ID=staff-turn:$ARCHIE_TURN_KEY} AGENT_CALL_FP="${ORC_TURN_FP:-}" AGENT_CALL_GUARD_STAGE=orchestrator HARNESS_LANE=orchestrator HARNESS_LANE_PROJECT=fleet "$ORC_CLAUDE" -p "$@"
+  )
   if orc_fresh; then
     # ITS OWN SESSION ID PER CALL (BH-5336), so turn_cost_usd prices this call
     # alone while other turns run. A used id is refused, so every model and
@@ -722,7 +738,7 @@ run_turn() { # run_turn <model>; sets OUT/RC
     # compose_v2_prompt made every rung exit 1. The here-string is written in
     # full before claude runs. Stdin, not argv: one argv string caps at 128 KiB.
     local prompt; prompt=$(compose_v2_prompt)
-    OUT=$(timeout 3600 env IS_SANDBOX=1 HARNESS="$HARNESS" AGENT_CALL_LANE=orc-monitor ${ARCHIE_TURN_KEY:+COST_RUN_ID=staff-turn:$ARCHIE_TURN_KEY} AGENT_CALL_FP="${ORC_TURN_FP:-}" AGENT_CALL_GUARD_STAGE=orchestrator HARNESS_LANE=orchestrator HARNESS_LANE_PROJECT=fleet ${ORC_TOKEN:+CLAUDE_CODE_OAUTH_TOKEN=$ORC_TOKEN} "$ORC_CLAUDE" -p --dangerously-skip-permissions ${ORC_TURN_SID:+--session-id "$ORC_TURN_SID"} \
+    OUT=$(orc_claude --dangerously-skip-permissions ${ORC_TURN_SID:+--session-id "$ORC_TURN_SID"} \
       --max-budget-usd "$ORC_BUDGET" --model "$m" "${IRON_LAW_ARM[@]}" <<<"$prompt" 2>&1)
     RC=$?
     # THE DEFAULT PATH MUST BE CHECKED TOO. This `return` skipped budget_check
@@ -741,12 +757,12 @@ run_turn() { # run_turn <model>; sets OUT/RC
     budget_check "$t0"
     return
   fi
-  OUT=$(timeout 3600 env IS_SANDBOX=1 HARNESS="$HARNESS" AGENT_CALL_LANE=orc-monitor ${ARCHIE_TURN_KEY:+COST_RUN_ID=staff-turn:$ARCHIE_TURN_KEY} AGENT_CALL_FP="${ORC_TURN_FP:-}" AGENT_CALL_GUARD_STAGE=orchestrator HARNESS_LANE=orchestrator HARNESS_LANE_PROJECT=fleet ${ORC_TOKEN:+CLAUDE_CODE_OAUTH_TOKEN=$ORC_TOKEN} "$ORC_CLAUDE" -p -c --dangerously-skip-permissions \
+  OUT=$(orc_claude -c --dangerously-skip-permissions \
     --max-budget-usd "$ORC_BUDGET" --model "$m" "${IRON_LAW_ARM[@]}" "$TEXT" 2>&1)
   RC=$?
   # First turn ever: no conversation to continue — start fresh.
   if [ $RC -ne 0 ] && grep -qi "no conversation" <<<"$OUT"; then
-    OUT=$(timeout 3600 env IS_SANDBOX=1 HARNESS="$HARNESS" AGENT_CALL_LANE=orc-monitor ${ARCHIE_TURN_KEY:+COST_RUN_ID=staff-turn:$ARCHIE_TURN_KEY} AGENT_CALL_FP="${ORC_TURN_FP:-}" AGENT_CALL_GUARD_STAGE=orchestrator HARNESS_LANE=orchestrator HARNESS_LANE_PROJECT=fleet ${ORC_TOKEN:+CLAUDE_CODE_OAUTH_TOKEN=$ORC_TOKEN} "$ORC_CLAUDE" -p --dangerously-skip-permissions \
+    OUT=$(orc_claude --dangerously-skip-permissions \
       --max-budget-usd "$ORC_BUDGET" --model "$m" "${IRON_LAW_ARM[@]}" "$TEXT" 2>&1)
     RC=$?
   fi
@@ -852,12 +868,14 @@ happened; if something failed, that is the headline.
 BRIEF
 
 run_survival() { # run_survival <runner>; sets OUT/RC
-  local r="$1" tmp prompt hist; RC=1
-  # An unchecked mktemp would leave $tmp empty, and the cleanup glob below
-  # would then be `rm -f "" .*` in /root/orchestrator: .env and .mcp.json gone
-  # (BH-2307 review). No scratch file, no call.
-  tmp=$(mktemp 2>/dev/null) || tmp=""
-  [ -n "$tmp" ] || { OUT="survival lane $r: mktemp failed, nothing was called"; return 0; }
+  local r="$1" d tmp prompt hist; RC=1
+  # The prompt holds the conversation history, and agent-call writes siblings of
+  # its outfile, so all of it lives in one 0700 directory (mktemp -d) that is
+  # removed below (BH-11972). An empty $d is never used as a path (BH-2307
+  # review): no scratch directory, no call.
+  d=$(mktemp -d 2>/dev/null) || d=""
+  [ -n "$d" ] || { OUT="survival lane $r: mktemp failed, nothing was called"; return 0; }
+  tmp="$d/out"
   # History is INLINED, not just pointed at: a fallback agent that has to go
   # find it may not bother, and the one turn it matters is the turn it fails.
   hist=$("$HARNESS/bin/orc-context.sh" render 2>/dev/null || echo "(history unavailable)")
@@ -890,9 +908,7 @@ run_survival() { # run_survival <runner>; sets OUT/RC
   RC=$?
   OUT=$(cat "$tmp" 2>/dev/null)
   [ -n "$OUT" ] || { RC=1; OUT=$(tail -c 400 "$tmp.err" 2>/dev/null); }
-  # agent-call leaves siblings of its outfile ($tmp.err, .events, .class, ...).
-  # $tmp is a non-empty mktemp path here (checked above), never a bare glob.
-  [ -n "$tmp" ] && rm -f -- "$tmp" "$tmp".*
+  [ -n "$d" ] && rm -rf -- "$d"
 }
 # <<< survival lanes
 

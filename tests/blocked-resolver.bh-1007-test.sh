@@ -21,6 +21,8 @@
 # Run from anywhere: tests/blocked-resolver.bh-1007-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -106,6 +108,7 @@ printf '[{"id":"b1"}]' > "$FA/boards.body"
 printf '200' > "$FA/tickets.code"
 mk_curl "$T/fakebin/curl" "$FA"
 export PATH="$T/fakebin:$ORIG_PATH"
+board_getent "$T/fakebin" || exit 1
 
 BR_TICKET_ID() { H="$H" bash -c '. "$0"; br_ticket_id "$@"' "$T/brlib.sh" "$@"; }
 
@@ -253,6 +256,7 @@ printf '[{"id":"b1"}]' > "$FB/boards.body"
 printf '200' > "$FB/tickets.code"
 printf '%s' '[{"id":"other","number":9999,"title":"other ticket","status":"review","waitingOn":"team"}]' > "$FB/tickets.body"
 mk_curl "$T/rbin/curl" "$FB"
+board_getent "$T/rbin" || exit 1
 
 RUN() { ( HARNESS="$RH" FLEET_CONF="$RH/fleet.conf" REPOS_ROOT="$T/rrepos" \
            BR_SSH="$T/rbin/br-ssh" \
@@ -354,6 +358,7 @@ printf '200' > "$FC/tickets.code"
 # The board carries its own keyPrefix (project-4 Board.keyPrefix, default "AR").
 printf '[{"id":"b1","keyPrefix":"TK"}]' > "$FC/boards.body"
 mk_curl "$SH/bin/curl" "$FC"
+board_getent "$SH/bin" || exit 1
 export PATH="$SH/bin:$ORIG_PATH"
 
 ( HARNESS="$SH" FLEET_CONF="$SH/fleet.conf" bash "$DIR/bin/stale-owed-tickets.sh" >>"$T/stale.log" 2>&1 ) || true

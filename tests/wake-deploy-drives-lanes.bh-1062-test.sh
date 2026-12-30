@@ -318,6 +318,7 @@ fi
 # ---------------------------------------------------------------------------
 cp "$DIR/bin/apply-migrations.sh"    "$T/bin/real-apply-migrations.sh"
 cp "$DIR/bin/migration-autopilot.sh" "$T/bin/real-migration-autopilot.sh"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 chmod +x "$T/bin/real-apply-migrations.sh" "$T/bin/real-migration-autopilot.sh"
 real_apply() { ( PATH="$T/bin:$PATH" HARNESS="$T" "$@" ) >/dev/null 2>&1; }
 

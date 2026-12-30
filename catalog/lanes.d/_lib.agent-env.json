@@ -1,0 +1,19 @@
+{
+  "libs": [
+    {
+      "id": "agent-env",
+      "file": "bin/lib/agent-env.sh",
+      "note": "BH-11952 (F229). Which credentials a stage session does not get. bin/agent-call.sh puts the names that agent_env_unset prints behind `env -u` on every launch line (claude, codex, openrouter, fireworks, grok, gemini). A stage keeps its runner's own credential, the names in its rows in catalog/agent-env.d/*.tsv, and the names in this knob. If the library cannot load, the call is refused with rc 78. Applied with lib_env_apply agent-env \"$PROJECT\"; tests/agent-call-env.bh-11952-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "AGENT_ENV_PASS_EXTRA",
+          "type": "string",
+          "default": "",
+          "required": false,
+          "note": "Names of environment variables, with a comma or a space between them, that every stage session keeps, for a need that no catalog row has yet. Exact names; a glob is not read. A no-tools call ignores it, and no runner but claude gets claude's credential through it. Fallback empty. Settings rows: lib.agent-env.agent_env_pass_extra (fleet) and lib.agent-env.<project>.agent_env_pass_extra (one project).",
+          "read_in": "bin/lib/agent-env.sh"
+        }
+      ]
+    }
+  ]
+}

@@ -40,6 +40,16 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
       return 1
     fi
   fi
+  # THE MACHINE TOKEN, BEFORE ANYTHING IS SPENT (BH-11972). No token, or a jobs
+  # worker that does not take it: no machine, no temp dir, no cap slot. The
+  # fleet bearer is never the fallback.
+  if ! bt_mint "$P" "$KEY"; then
+    say "$KEY: no machine token ($BT_WHY) — no machine spawned, job stays queued"
+    pool_unclaim "$KEY" "no machine token for $KEY: $BT_WHY"
+    command -v bt_alert_once >/dev/null 2>&1 \
+      && bt_alert_once "$P" machine-token "[pool/$P] no builder can start: $BT_WHY. A builder gets a one-project machine token and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Jobs stay queued."
+    return 1
+  fi
   # BUNDLE BEFORE SPAWN (BH-4859). The bundle takes only $P and an outdir and
   # never reads $MID, so nothing it needs comes from the machine. Running it
   # first makes "can this spawn be used at all?" the check before paying for a
@@ -52,10 +62,10 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # bundler below exactly as before. See the `machine pull` block above.
   local PULL=0 PULL_TAG="" PULL_NOTE="" PULL_ARGS=() PULL_SECRET=""
   if [ "${POOL_PULL_ON:-0}" = 1 ] && pool_pull_decide "$KEY" "$JF" "$TMP"; then PULL=1; PULL_TAG="pull, "; fi
-  # --pool (BH-4798): a box with no PAT is a WARN here, not a dead spawn, because
-  # the token block below swaps the line for an App token. Its stderr is captured
+  # The bundle holds no GitHub and no jobs-worker credential (BH-11972): the
+  # block below writes both. Its stderr is captured
   # ($LOG is the capture fd inside the substitution) so a failure can be named;
-  # on success it (a WARN, paths and slugs only) goes to the pool log next to our
+  # on success it (WARNs and dropped names, no values) goes to the pool log next to our
   # own line, and on failure only the filtered reason does.
   if [ "$PULL" = 1 ]; then
     pool_pull_skeleton "$TMP"
@@ -116,18 +126,16 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   command -v spec_repos_load >/dev/null 2>&1 \
     && SPEC_REPOS_GH_TOKEN="${POOL_SLUG_TOK:-}" spec_repos_load "$POOL_SLUG" "$TICKET" 2>>"$LOG"
   [ -n "$SPEC_REPOS" ] && say "$KEY declares spec repos $SPEC_REPOS (read-only)"
-  # PER-MACHINE GITHUB CREDENTIAL (2026-09-14). fly-envbundle.sh puts the owning
-  # box's PAT in the bundle as GH_TOKEN, which is how a builder pushes and opens
-  # its PR. That PAT is the fleet's whole GitHub identity, it never expires, and
-  # every pool machine that ever booted got a copy of it — with 4000 builders that
-  # is 4000 live copies of one credential sharing one 5000/h rate bucket. So the
-  # machine gets its OWN token instead: scoped to this project's repo, dead in an
-  # hour, and useless to anyone who finds it on a destroyed machine's rootfs.
-  # The PAT line is REPLACED rather than appended to, because a second GH_TOKEN=
-  # later in the file is what the builder's `set -a; . global.env` would actually
-  # use — an append would silently keep the PAT.
-  # Unarmed (no env/github-app.env, GH_APP_TOKENS=0, flags/gh-app-tokens-off) this
-  # whole block is skipped and the bundle ships exactly the bytes it ships today.
+  # PER-MACHINE GITHUB CREDENTIAL (2026-09-14). The machine gets its OWN token:
+  # scoped to this project's repo, dead in an hour, and useless to anyone who
+  # finds it on a destroyed machine's rootfs. The box's PAT is the fleet's whole
+  # GitHub identity and never expires, so it is not in the bundle and it is never
+  # the fallback (BH-11972).
+  #
+  # The machine token of BH-11972 is written here too: bt_apply puts it in
+  # global.env as HARNESS_SECRET, with the beat relay as CONSOLE_URL. The pull
+  # path copies each line of global.env into global.override.env, so this one
+  # place serves both paths.
   #
   # AND IT MUST OUTLIVE THE BUILD (2026-09-14, TK-680/681/682). The cache hands a
   # token out until 5 minutes before it dies, which is right for a lane that spends
@@ -142,16 +150,20 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   # unchanged and still the fallback, so everything that never learns about the file
   # keeps working exactly as it does today.
   #
-  # NO CREDENTIAL, NO MACHINE (BH-4798). A --pool bundle may arrive with no PAT
-  # (fly-envbundle.sh lets it through only when armed, i.e. only into this block).
-  # If the mint then answers nothing too, the builder would have no GitHub
-  # credential and fail at push 40+ minutes later, so the spawn is refused now.
+  # NO CREDENTIAL, NO MACHINE (BH-4798, BH-11972). Every miss sets CREDWHY, and
+  # the one exit at the end of the block refuses the spawn: a hub that is not
+  # armed for App tokens, no token, a token that is not an App token (gh-token.sh
+  # prints the PAT when a mint fails), or a file that did not take
+  # the two credentials.
   # BEFORE THE LAUNCH (BH-7215): this block runs before `fly machine run`, so
   # it names the KEY (there is no machine id yet), it pushes nothing, and its
   # refusals buy no machine. The read-only token file it writes is pushed in
   # the push phase below.
   # >>> pool gh credential swap
-  if command -v gh_auth_armed >/dev/null 2>&1 && gh_auth_armed && [ -x "$HARNESS/bin/gh-token.sh" ]; then
+  CREDWHY=""
+  if ! { command -v gh_auth_armed >/dev/null 2>&1 && gh_auth_armed && [ -x "$HARNESS/bin/gh-token.sh" ]; }; then
+    CREDWHY="this hub is not armed for App tokens"
+  else
     PSLUG=$(sed -n 's/^REPO_SLUG=//p' "$TMP/$P.env" 2>/dev/null | head -n 1)
     # gh-token.sh's stderr is kept for ONE line: `hub-retry`, which says the
     # profile could not mint and the hub App answered (#1590 review B2).
@@ -160,8 +172,15 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
     if [ -n "$PSLUG" ]; then
       MTOK=$(pool_gh_token --min-life "$POOL_GH_TOKEN_MIN_LIFE" "$PSLUG" 2>"$TMP/ghtok.err") || MTOK=""
       MAPP=$(pool_gh_answered "$TMP/ghtok.err"); rm -f "$TMP/ghtok.err"
+      # Recorded on the machine json below so the tick can decide about rotation
+      # from a local file rather than a second API call.
+      MEXP=$(pool_gh_token --min-life "$POOL_GH_TOKEN_MIN_LIFE" --expires-at "$PSLUG" 2>/dev/null) || MEXP=""
     fi
-    if [ -n "$MTOK" ]; then
+    if [ -z "$MTOK" ]; then
+      CREDWHY="no App token for ${PSLUG:-unknown repo}"
+    elif ! bt_app_token_ok "${MEXP:-}" "$MTOK"; then
+      CREDWHY="the GitHub token for $PSLUG is not an App token (expiry ${MEXP:-none})"
+    else
       # THE BUCKET TRAVELS WITH THE TOKEN (BH-1578). A builder has no token cache
       # to look its installation up in, so the #1484 ledger there would file every
       # call under the flat `app`; GH_TOKEN_INSTALLATION_ID names the bucket this
@@ -175,13 +194,13 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
         printf 'GH_TOKEN=%s\n' "$MTOK" >> "$TMP/global.env.new"
         [ -n "$MINST" ] && printf 'GH_TOKEN_INSTALLATION_ID=%s\n' "$MINST" >> "$TMP/global.env.new"
         printf '%s\n' "$MTOK" > "$TMP/gh-token" )
-      if [ -s "$TMP/global.env.new" ]; then
-        mv "$TMP/global.env.new" "$TMP/global.env"
-        # Recorded on the machine json below so the tick can decide about rotation
-        # from a local file rather than a second API call. Empty when the answer was
-        # the PAT, and an empty expiry is what tells rotate_gh_token to stay out.
-        MEXP=$(pool_gh_token --min-life "$POOL_GH_TOKEN_MIN_LIFE" --expires-at "$PSLUG" 2>/dev/null) || MEXP=""
-        say "$KEY gets a repo-scoped App token for $PSLUG from the $MAPP App (expires ${MEXP:-?}) instead of the fleet PAT"
+      if grep -q '^GH_TOKEN=.' "$TMP/global.env.new" 2>/dev/null && mv "$TMP/global.env.new" "$TMP/global.env"; then
+        bt_apply "$TMP/global.env" || CREDWHY="the machine token did not land in the env file"
+      else
+        CREDWHY="the GitHub token did not land in the env file"
+      fi
+      if [ -z "$CREDWHY" ]; then
+        say "$KEY gets a repo-scoped App token for $PSLUG from the $MAPP App (expires $MEXP), and a machine token for $P only"
         # EXTRA READ REPOS (BH-5910). The token above sees one repo. When
         # lane.fly-pool.<project>.extra_read_repos names more, a SECOND token reads
         # them (contents+metadata read); fly/gh-credential.sh answers it for those
@@ -256,31 +275,21 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
           XTOK=""; XMISS=""; XLIST=""; XWORDS=()
         fi
         XREAD_SRC=""; XREAD_SPEC=""
-      else
-        rm -f "$TMP/global.env.new" "$TMP/gh-token"
-        if ! grep -q '^GH_TOKEN=' "$TMP/global.env" 2>/dev/null; then
-          say "$KEY: token swap produced an empty bundle and the bundle carries no PAT — no machine spawned, job stays queued"
-          MTOK=""; rm -rf "$TMP"
-          # This runs before the launch (BH-7215), so no machine exists to
-          # destroy. Nothing was built, so it does not count against the cap
-          # (BH-4859). ${SPAWNCAPTS:-}: this block is lifted by its markers into
-          # tests/fly-envbundle-pool-nopat.bh-4798-test.sh under set -u, and an
-          # empty ts is already a no-op in pool_spawn_cap_unrecord.
-          pool_spawn_cap_unrecord "$KEY" "${SPAWNCAPTS:-}"
-          pool_unclaim "$KEY" "no GitHub credential for $KEY"; return 1
-        fi
-        say "$KEY token swap produced an empty bundle — shipping the PAT"
       fi
-    elif ! grep -q '^GH_TOKEN=' "$TMP/global.env" 2>/dev/null; then
-      say "$KEY: no App token for ${PSLUG:-unknown repo} and the bundle carries no PAT — no machine spawned, job stays queued"
-      rm -rf "$TMP"
-      # Before the launch (BH-7215): no machine to destroy, no cap slot spent (BH-4859).
-      pool_spawn_cap_unrecord "$KEY" "${SPAWNCAPTS:-}"
-      pool_unclaim "$KEY" "no GitHub credential for $KEY"; return 1
-    else
-      say "$KEY: no App token for ${PSLUG:-unknown repo} — shipping the PAT"
     fi
     MTOK=""
+  fi
+  if [ -n "$CREDWHY" ]; then
+    say "$KEY: $CREDWHY — no machine spawned, job stays queued"
+    # Before the launch (BH-7215): no machine to destroy, no cap slot spent
+    # (BH-4859). ${SPAWNCAPTS:-}: this block is lifted by its markers into
+    # tests/fly-envbundle-pool-nopat.bh-4798-test.sh under set -u.
+    rm -rf "$TMP"
+    pool_spawn_cap_unrecord "$KEY" "${SPAWNCAPTS:-}"
+    pool_unclaim "$KEY" "no credential for $KEY: $CREDWHY"
+    command -v bt_alert_once >/dev/null 2>&1 \
+      && bt_alert_once "$P" builder-credential "[pool/$P] no builder can start: $CREDWHY. A builder gets a repo-scoped App token and never a PAT. Check bin/gh-token.sh and env/github-app*.env on the hub. Jobs stay queued."
+    return 1
   fi
   # <<< pool gh credential swap
   # >>> pool testhost route

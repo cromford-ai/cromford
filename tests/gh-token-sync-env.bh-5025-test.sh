@@ -182,6 +182,8 @@ mkdir -p "$P/bin/lib" "$P/logs" "$P/flags" "$P/locks" "$P/env" "$P/fly" \
 cp "$DIR/bin/pool-cap.sh" "$DIR/bin/result-prefix-ok.sh" "$P/bin/"
 scratch_install_closure bin/lib/gh-app-auth.sh "$P" >/dev/null || bad "S8 cannot install the gh-app-auth closure"
 scratch_install_closure bin/lib/gh-token-live.sh "$P" >/dev/null || bad "S8 cannot install the gh-token-live closure"
+# TEST-CHANGE: BH-11972, a rotation asks bt_app_token_ok before it ships a token.
+scratch_install_closure bin/lib/builder-token.sh "$P" >/dev/null || bad "S8 cannot install the builder-token closure"
 printf 'HARNESS_SECRET=test-secret\n' > "$P/env/global.env"
 : > "$P/env/fly.env"
 printf 'GH_APP_ID=778899\n' > "$P/env/github-app.env"

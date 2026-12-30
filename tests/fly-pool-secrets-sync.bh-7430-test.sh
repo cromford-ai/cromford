@@ -28,6 +28,7 @@ printf 'FLY_API_TOKEN_project-5=tok-fixture-fly\n' > "$H/env/fly.env"
 printf 'project-5 example-org/project-5 - - 0 boxa 192.0.2.9\n' > "$H/fleet.conf"
 printf '{"app":"pool-project-5"}\n' > "$H/state/fly/project-5.json"
 cp "$DIR/bin/fleet-conf.sh" "$DIR/bin/fly-envbundle.sh" "$H/bin/"
+scratch_install_closure bin/fly-envbundle.sh "$H" >/dev/null || { echo "closure install failed"; exit 1; }
 scratch_install_closure bin/fly-pool-secrets-sync.sh "$H" >/dev/null || { echo "closure install failed"; exit 1; }
 cat > "$H/bin/alert-line.sh" <<EOF
 #!/bin/bash
@@ -39,11 +40,11 @@ cat > "$T/fakebin/ssh" <<'SSH'
 echo "ssh" >> "$SSH_SINK"
 [ "${BOX_DOWN:-0}" = 1 ] && exit 255
 printf '===GLOBAL===\n'
-printf 'CLAUDE_CODE_OAUTH_TOKEN=fixture-claude\nHARNESS_SECRET=fixture-secret\nRUNNER_NOTE=a b=c $d\n'
+printf 'CLAUDE_CODE_OAUTH_TOKEN=fixture-claude\nHARNESS_SECRET=fixture-secret\nIS_SANDBOX=fixture-plain\nRUNNER_NOTE=a b=c $d\n'
 printf 'RUNNER_HASH=say "hi" # not a comment, tail\n'
 [ "${QUOTE_BAD:-0}" = 1 ] && printf "RUNNER_BAD=it's\\n"
 printf 'GH_TOKEN=fixture-pat\n'
-printf '===PROJECT===\nBOARD_TOKEN=fixture-board\nGH_TOKEN_INSTALLATION_ID=99\n'
+printf '===PROJECT===\nINTERNAL_API_TOKEN=fixture-board\nGH_TOKEN_INSTALLATION_ID=99\n'
 SSH
 cat > "$T/flybin/fly" <<'FLY'
 #!/bin/bash
@@ -72,14 +73,15 @@ tmp_left() { find "$T/tmp" -mindepth 1 -maxdepth 1 | grep -c .; }
 sync_run
 [ "$(cat "$T/rc")" = 0 ] && ok || bad "S1: rc 0, got $(cat "$T/rc"): $(cat "$T/out")"
 [ "$(grep -c 'secrets import --stage -a pool-project-5' "$T/fly.txt")" = 1 ] && ok || bad "S1: one import --stage to pool-project-5: $(cat "$T/fly.txt")"
-grep -qx 'HBUNDLE_G_CLAUDE_CODE_OAUTH_TOKEN=fixture-claude' "$T/import.txt" && grep -qx 'HBUNDLE_G_HARNESS_SECRET=fixture-secret' "$T/import.txt" \
+grep -qx 'HBUNDLE_G_CLAUDE_CODE_OAUTH_TOKEN=fixture-claude' "$T/import.txt" && grep -qx 'HBUNDLE_G_IS_SANDBOX=fixture-plain' "$T/import.txt" \
   && ok || bad "S1: the global lines as HBUNDLE_G_: $(cut -d= -f1 "$T/import.txt" | tr '\n' ' ')"
 # `fly secrets import` parses dotenv: a value with a space, \$, # or a double quote
 # is written in single quotes (literal in dotenv); the content is verbatim.
 grep -qxF "HBUNDLE_G_RUNNER_NOTE='a b=c \$d'" "$T/import.txt" && ok || bad "S1: a value with spaces, = and \$ is single-quoted verbatim: $(grep RUNNER_NOTE "$T/import.txt")"
 grep -qxF "HBUNDLE_G_RUNNER_HASH='say \"hi\" # not a comment, tail'" "$T/import.txt" && ok || bad "S1: a value with double quotes and # is single-quoted verbatim: $(grep RUNNER_HASH "$T/import.txt")"
-grep -qx 'HBUNDLE_G_HARNESS_SECRET=fixture-secret' "$T/import.txt" && ok || bad "S1: a plain value is not quoted"
-grep -qx 'HBUNDLE_P_BOARD_TOKEN=fixture-board' "$T/import.txt" && grep -qx 'HBUNDLE_P_REPO_SLUG=example-org/project-5' "$T/import.txt" \
+grep -qx 'HBUNDLE_G_IS_SANDBOX=fixture-plain' "$T/import.txt" && ok || bad "S1: a plain value is not quoted"
+grep -q 'HARNESS_SECRET\|fixture-secret' "$T/import.txt" && bad "S2: the fleet bearer must not be synced (BH-11972)" || ok
+grep -qx 'HBUNDLE_P_INTERNAL_API_TOKEN=fixture-board' "$T/import.txt" && grep -qx 'HBUNDLE_P_REPO_SLUG=example-org/project-5' "$T/import.txt" \
   && ok || bad "S1: the project lines as HBUNDLE_P_ (REPO_SLUG included)"
 grep -qE '^HBUNDLE_SYNCED_AT=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' "$T/import.txt" && ok || bad "S1: the marker HBUNDLE_SYNCED_AT=<UTC>"
 [ "$(grep -c '^ssh' "$T/ssh.txt")" = 1 ] && ok || bad "S1: one box ssh, at operator time"
@@ -104,11 +106,22 @@ grep -qx 'fly secrets unset --stage -a pool-project-5 HBUNDLE_G_OLD_KEY' "$T/fly
 IMP=$(grep -n 'secrets import' "$T/fly.txt" | cut -d: -f1); UNS=$(grep -n 'secrets unset' "$T/fly.txt" | cut -d: -f1)
 [ -n "$IMP" ] && [ -n "$UNS" ] && [ "$IMP" -lt "$UNS" ] && ok || bad "S3: the import comes before the unset"
 
+# The names that an old sync put there go, in the ssh mode too (BH-11972), and a
+# bundler that still sends them (an old copy) syncs neither.
+sync_run -- FLY_LIST='[{"Name":"HBUNDLE_G_HARNESS_SECRET"},{"Name":"HBUNDLE_G_CONSOLE_URL"},{"Name":"HBUNDLE_P_MIGRATION_TOKEN"}]'
+grep -qx 'fly secrets unset --stage -a pool-project-5 HBUNDLE_G_CONSOLE_URL HBUNDLE_G_HARNESS_SECRET HBUNDLE_P_MIGRATION_TOKEN' "$T/fly.txt" \
+  && ok || bad "S3: the bearer, the console and a refused name are unset: $(cat "$T/fly.txt")"
+mv "$H/bin/fly-envbundle.sh" "$T/eb.sh"
+printf '#!/bin/bash\nmkdir -p "$2"; printf "HARNESS_SECRET=fixture-secret\nCONSOLE_URL=https://console.example.com\nIS_SANDBOX=1\n" > "$2/global.env"; : > "$2/$1.env"\n' > "$H/bin/fly-envbundle.sh"; chmod +x "$H/bin/fly-envbundle.sh"
+sync_run
+[ "$(grep '^HBUNDLE_G_' "$T/import.txt")" = HBUNDLE_G_IS_SANDBOX=1 ] && ok || bad "S3: an old bundler: $(cut -d= -f1 "$T/import.txt" | tr '\n' ' ')"
+mv "$T/eb.sh" "$H/bin/fly-envbundle.sh"
+
 # ══ S4: --dry-run ════════════════════════════════════════════════════════════
 sync_run --dry-run -- FLY_LIST='[{"Name":"HBUNDLE_G_OLD_KEY"}]'
 [ "$(cat "$T/rc")" = 0 ] && ok || bad "S4: rc 0"
 grep -q 'secrets import\|secrets unset' "$T/fly.txt" && bad "S4: a dry run changes nothing: $(cat "$T/fly.txt")" || ok
-grep -q 'HBUNDLE_G_HARNESS_SECRET' "$T/out" && grep -q 'HBUNDLE_SYNCED_AT' "$T/out" && grep -q 'HBUNDLE_G_OLD_KEY' "$T/out" \
+grep -q 'HBUNDLE_G_IS_SANDBOX' "$T/out" && grep -q 'HBUNDLE_SYNCED_AT' "$T/out" && grep -q 'HBUNDLE_G_OLD_KEY' "$T/out" \
   && ok || bad "S4: the dry run names what it would import and unset: $(cat "$T/out")"
 grep -q 'fixture\|=' "$T/out" && bad "S4: a dry run prints no value: $(cat "$T/out")" || ok
 [ "$(tmp_left)" = 0 ] && ok || bad "S6: the dry run removes its temp dir"

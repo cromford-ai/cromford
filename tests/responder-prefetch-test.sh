@@ -92,6 +92,7 @@ for s in fleet-conf.sh internal-token-for.sh board-fetch.sh box-for.sh; do
   ln -sf "$DIR/bin/$s" "$H/bin/$s"
 done
 ln -sf "$DIR/bin/lib/gh-budget.sh" "$H/bin/lib/gh-budget.sh"
+ln -sf "$DIR/bin/lib/curl-auth.sh" "$H/bin/lib/curl-auth.sh"   # TEST-CHANGE: BH-11972, board-fetch.sh sends its token through this lib
 for l in lane-switch.sh lane-gate.sh; do ln -sf "$DIR/bin/lib/$l" "$H/bin/lib/$l"; done
 ln -sf "$DIR/bin/lib/untrusted-input.sh" "$H/bin/lib/untrusted-input.sh"   # BH-4491: the notice + the evidence fence
 # BH-5942: a project run sources the per-project runner seam and its runner.

@@ -60,6 +60,7 @@ cp "$DIR/bin/migration-autopilot.sh" "$DIR/bin/check-migration-appliable.sh" "$T
 # scratch-closure-allow: the autopilot runs from a scratch bin/ with stub libs beside these real ones; the closure would copy the real stubs over
 cp "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/alert-state.sh" \
    "$DIR/bin/lib/contract-change-authority.sh" "$DIR/bin/lib/contract-change-record.sh" "$T/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 # The real classifier lib (cc_classify_sql, cc_residue_sql, cc_human_class),
 # with the switch replaced: cc_enabled reads $T/switch (1 = on). The real one
 # reads the settings row through lane-gate.sh; tests/contract-change-lib.bh-9929-test.sh pins it.

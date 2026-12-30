@@ -40,6 +40,7 @@ D0=$(snap "$REALDONE")
 mkdir -p "$T/bin/lib" "$T/logs" "$T/state" "$T/flags" "$T/env" "$T/fakebin" "$T/calls" "$T/repo"
 cp "$DIR/bin/migration-autopilot.sh" "$T/bin/"
 cp "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/gh-pr-list.sh" "$DIR/bin/lib/alert-state.sh" "$T/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 
 # ---- the repo the deploy gate and the classifier read ----------------------
 git -C "$T/repo" init -q -b main

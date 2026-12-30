@@ -64,7 +64,9 @@ command -v lane_gate_or_exit >/dev/null 2>&1 && lane_gate_or_exit fly-dispatch
 . "${HARNESS:-/root/harness}/bin/lib/lane-switch.sh" 2>/dev/null || true
 command -v lane_switch >/dev/null 2>&1 || lane_switch() { [ -f "${HARNESS:-/root/harness}/flags/$1" ]; }
 command -v lane_env_apply    >/dev/null 2>&1 && lane_env_apply    fly-dispatch
-export PATH="/root/.fly/bin:$PATH"   # flyctl lives here; cron PATH lacks it
+# flyctl lives here; cron PATH lacks it. FLY_BIN_DIR is a test seam: without it a
+# suite on a box that has flyctl calls the real one.
+export PATH="${FLY_BIN_DIR:-/root/.fly/bin}:$PATH"
 FLYENV="$HENV/fly.env"
 STATE_DIR="$HARNESS/state/fly"
 QUEUE_ROOT="$HARNESS/state/build-queue"
@@ -96,6 +98,12 @@ FLY_DISPATCH_WIP="${FLY_DISPATCH_WIP:-1}"
 # guard before the claim asks about the picked job only.
 # shellcheck source=bin/lib/dispatch-court.sh
 [ -r "$BIN/lib/dispatch-court.sh" ] && . "$BIN/lib/dispatch-court.sh" 2>/dev/null
+
+# BH-11972: a builder runs repository code, so it gets a one-project machine token
+# and never the fleet bearer. With no lib bt_mint is not found, and nothing is
+# dispatched.
+# shellcheck source=bin/lib/builder-token.sh
+. "$BIN/lib/builder-token.sh" 2>/dev/null || BT_WHY="bin/lib/builder-token.sh is missing"
 
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 log()   { echo "$(STAMP) [fly-dispatch${1:+/$1}] ${2:-$1}"; }
@@ -441,6 +449,62 @@ push_file() {
   return 0
 }
 
+# gh_knob <NAME> <fallback> <project> — one of the pool's GitHub token knobs (lane
+# fly-pool): the settings row, else the environment, else the fallback.
+gh_knob() {
+  local v=""
+  command -v lane_knob >/dev/null 2>&1 && v=$(lane_knob fly-pool "$1" "$3" 2>/dev/null)
+  v=${v:-${!1:-}}; printf '%s' "${v:-$2}"
+}
+
+# app_token <project> <slug> — the repo-scoped App token of a builder in AT_TOK and
+# its expiry in AT_EXP. rc 1 with AT_WHY when there is none: gh-token.sh prints the
+# PAT when a mint fails, and a PAT never goes to a builder (BH-11972). Fallbacks
+# builders and 3300 of the rows lane.fly-pool.pool_gh_app_profile and
+# lane.fly-pool.pool_gh_token_min_life.
+app_token() {
+  local p="$1" slug="$2" prof life; local -a a=()
+  AT_TOK=""; AT_EXP=""; AT_WHY=""
+  [ -n "$slug" ] || { AT_WHY="no REPO_SLUG for $p"; return 1; }
+  prof=$(gh_knob POOL_GH_APP_PROFILE builders "$p"); life=$(gh_knob POOL_GH_TOKEN_MIN_LIFE 3300 "$p")
+  case "$prof" in hub|*[!a-z0-9-]*) ;; *) [ -r "$HENV/github-app-$prof.env" ] && a=(--app "$prof") ;; esac
+  AT_TOK=$("$BIN/gh-token.sh" ${a[@]+"${a[@]}"} --min-life "$life" "$slug" 2>/dev/null) || AT_TOK=""
+  [ -n "$AT_TOK" ] || { AT_WHY="no App token for $slug"; return 1; }
+  AT_EXP=$("$BIN/gh-token.sh" ${a[@]+"${a[@]}"} --min-life "$life" --expires-at "$slug" 2>/dev/null) || AT_EXP=""
+  bt_app_token_ok "$AT_EXP" "$AT_TOK" && return 0
+  AT_TOK=""; AT_WHY="the GitHub token for $slug is not an App token (expiry ${AT_EXP:-none})"
+  return 1
+}
+
+# refresh_gh_token <project> <active-file> — an App token dies after an hour and a
+# build runs longer. Called on each tick of an active job, with the rules of
+# rotate_gh_token (bin/fly-pool.sh): only when it is due (fallback 1200 s left, row
+# lane.fly-pool.pool_gh_token_rotate_before), and only with an App token that dies
+# later. Never fatal: a failure is one line, the builder keeps the token it has,
+# and the next tick tries again.
+refresh_gh_token() {
+  local p="$1" active="$2" old slug exp nexp tf
+  old=$(jq -r '.gh_token_expires_at // ""' "$active" 2>/dev/null); slug=$(jq -r '.gh_token_slug // ""' "$active" 2>/dev/null)
+  [ -n "$old" ] && exp=$(date -u -d "$old" +%s 2>/dev/null) || return 0
+  [ $((exp - $(date -u +%s))) -le "$(gh_knob POOL_GH_TOKEN_ROTATE_BEFORE 1200 "$p")" ] || return 0
+  app_token "$p" "$slug" && [ -n "$AT_EXP" ] && nexp=$(date -u -d "$AT_EXP" +%s 2>/dev/null) || nexp=0
+  if [ "$nexp" -le "$exp" ]; then
+    AT_TOK=""; say "$p" "no fresher App token for $slug — the builder keeps the one it has (expires $old)"; return 0
+  fi
+  tf=$(mktemp /dev/shm/ghtok.XXXXXX) || { AT_TOK=""; return 0; }
+  ( umask 077; printf '%s\n' "$AT_TOK" > "$tf" ); AT_TOK=""
+  if push_file "$p" "$tf" /run/harness-env/gh-token; then
+    if jq -c --arg e "$AT_EXP" '.gh_token_expires_at=$e' "$active" > "$active.tmp" 2>/dev/null && mv "$active.tmp" "$active"; then
+      say "$p" "refreshed the App token for $slug on the builder (expires $AT_EXP)"
+    else
+      rm -f "$active.tmp"; say "$p" "refreshed the App token for $slug, but could not record its expiry — the next tick does it again"
+    fi
+  else
+    say "$p" "could not push the refreshed App token — the builder keeps the one it has (expires $old)"
+  fi
+  rm -f "$tf"
+}
+
 # is the builder reachable over tailnet (connectivity CHECK only, not transport).
 reachable() { # reachable <project>
   # Resolve the builder's tailnet IP from `tailscale status` — the hub does not
@@ -567,6 +631,7 @@ dispatch_project() {
     fi
     # active job, machine started, no RESULT, heartbeat fresh -> still building.
     say "$p" "active job in progress (state=$st) — waiting"
+    [ "$st" != started ] || refresh_gh_token "$p" "$active"
     return 0
   fi
 
@@ -721,7 +786,16 @@ ROWPICK
     return 0
   fi
 
-  # queue has work.
+  # queue has work. THE MACHINE TOKEN FIRST (BH-11972): with none, or with a jobs
+  # worker that does not take it, no machine is started and the job stays queued.
+  # The fleet bearer is never the fallback.
+  local key; key=$(basename "$next_job" .json)
+  if ! bt_mint "$p" "$key"; then
+    say "$p" "$key: no machine token ($BT_WHY) — nothing dispatched, job stays queued"
+    command -v bt_alert_once >/dev/null 2>&1 \
+      && bt_alert_once "$p" machine-token "[fly-dispatch/$p] no builder can start: $BT_WHY. A builder gets a one-project machine token and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Jobs stay queued."
+    return 0
+  fi
   if [ "$st" != "started" ]; then
     say "$p" "queue non-empty, machine $st — starting builder"
     local final; final=$("$BIN/fly-api.sh" "$p" start 2>/dev/null); local rc=$?
@@ -768,7 +842,6 @@ ROWPICK
     say "$p" "at the single-machine dispatcher's wip of $FLY_DISPATCH_WIP — not claiming"
     return 0
   fi
-  local key; key=$(basename "$next_job" .json)
   # >>> client-court guard (BH-411): read ticket id and refuse to hand a queued
   # job to a builder when the ticket is waiting on the client, not ready, or
   # whose newest comment is from the harness/system.
@@ -840,13 +913,34 @@ ROWPICK
   # build the env bundle (pulled from owning box), push bundle + job, then shred.
   local tmp; tmp=$(mktemp -d /dev/shm/flyenv.XXXXXX 2>/dev/null || mktemp -d)
   chmod 700 "$tmp"
+  # This runs in the project's own subshell, so a stop signal removes it too.
+  # shellcheck disable=SC2064 # the path of now
+  trap "rm -rf '$tmp'" EXIT
   if ! "$BIN/fly-envbundle.sh" "$p" "$tmp" >/dev/null 2>>"$DLOG"; then
     say "$p" "env bundle build FAILED — un-claiming $key (retry next tick)"
     unclaim_job "$p" "$key" "$active" "$qdir" "$rows_only"
     rm -rf "$tmp"; return 0
   fi
 
+  # The two credentials of a builder (BH-11972): a repo-scoped App token and the
+  # machine token. A miss gives the job back.
+  local slug credwhy=""
+  slug=$(sed -n 's/^REPO_SLUG=//p' "$tmp/$p.env" 2>/dev/null | head -n 1)
+  if ! app_token "$p" "$slug"; then credwhy="$AT_WHY"
+  elif ! ( umask 077; printf 'GH_TOKEN=%s\n' "$AT_TOK" >> "$tmp/global.env" && printf '%s\n' "$AT_TOK" > "$tmp/gh-token" ); then
+    credwhy="the GitHub token did not land in the env file"
+  elif ! bt_apply "$tmp/global.env"; then credwhy="the machine token did not land in the env file"; fi
+  AT_TOK=""
+  if [ -n "$credwhy" ]; then
+    say "$p" "$key: $credwhy — un-claiming (retry next tick)"
+    unclaim_job "$p" "$key" "$active" "$qdir" "$rows_only"
+    rm -rf "$tmp"
+    bt_alert_once "$p" builder-credential "[fly-dispatch/$p] no builder can start: $credwhy. A builder gets a repo-scoped App token and never a PAT. Check bin/gh-token.sh and env/github-app*.env on the hub. Jobs stay queued."
+    return 0
+  fi
+
   local ok=1
+  push_file "$p" "$tmp/gh-token"       "/run/harness-env/gh-token"   || ok=0
   push_file "$p" "$tmp/global.env"     "/run/harness-env/global.env" || ok=0
   push_file "$p" "$tmp/$p.env"         "/run/harness-env/$p.env"      || ok=0
   # Codex fallback auth (2026-08-01): codex authenticates via ~/.codex files,
@@ -890,7 +984,10 @@ ROWPICK
     return 0
   fi
 
-  say "$p" "dispatched $key to builder-$p (env + job pushed)"
+  # What refresh_gh_token reads on the next ticks. The builder has its own copy.
+  jq -c --arg e "$AT_EXP" --arg s "$slug" '.gh_token_expires_at=$e | .gh_token_slug=$s' "$active" > "$active.tmp" 2>/dev/null \
+    && mv "$active.tmp" "$active" || { rm -f "$active.tmp"; say "$p" "could not record the App token's expiry — it is not refreshed during this build"; }
+  say "$p" "dispatched $key to builder-$p (env + job pushed; App token for $slug expires $AT_EXP, machine token for $p only)"
   beat "$(jq -nc --arg p "$p" --arg k "$key" \
     '{kind:"build",project:$p,ticket_key:$k,stage:"fly_dispatched",host:("builder-"+$p)}')"
 }

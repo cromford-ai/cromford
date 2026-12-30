@@ -110,6 +110,14 @@ activate_row() {
 # shellcheck source=bin/lib/fly-image-row.sh
 [ -r "$H/bin/lib/fly-image-row.sh" ] && . "$H/bin/lib/fly-image-row.sh"
 
+# BH-11972: the smoke machine gets a one-project machine token, never the fleet
+# bearer. The client loads HARNESS_SECRET and JOBS_URL. With no lib bt_mint is not
+# found, and the project is skipped.
+# shellcheck source=/dev/null
+[ -r "$H/bin/jobs-client.sh" ] && [ -d "$H/bin/lib/jobs" ] && . "$H/bin/jobs-client.sh"
+# shellcheck source=bin/lib/builder-token.sh
+. "$H/bin/lib/builder-token.sh" 2>/dev/null || BT_WHY="bin/lib/builder-token.sh is missing"
+
 mexec() { timeout 90 "$FLY" ssh console -a "$2" --machine "$1" -C "/bin/sh -c $(printf '%q' "$3")" 2>/dev/null; }
 mput()  { local B64; B64=$(base64 -w0 "$2"); mexec "$1" "$4" "mkdir -p $(dirname "$3") && echo $B64 | base64 -d > $3 && chmod 600 $3" >/dev/null; }
 
@@ -255,6 +263,13 @@ for P in $PROJECTS; do
   say "[$P] image: $IMG"
 
   # --- 4. live SMOKE through a real pool machine -------------------------------
+  # The token first: with none, no machine is bought.
+  if ! bt_mint "$P" SMOKE; then
+    skip "no machine token ($BT_WHY) — no smoke machine, skipping project"
+    command -v bt_alert_once >/dev/null 2>&1 \
+      && bt_alert_once "$P" machine-token "[rollout/$P] no smoke machine: $BT_WHY. A builder gets a one-project machine token and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Then run the rollout again."
+    unpublish_img; continue
+  fi
   # --region is REQUIRED non-interactively (2026-09-11: every smoke launch failed
   # in one second with no machine id because flyctl prompts for a region on a
   # tty and errors without one; the pool's raw-API spawn always passes it).
@@ -273,9 +288,8 @@ for P in $PROJECTS; do
   # WHICH step failed, and WHY. push_ok=0 alone covers four different failures
   # and reads like a machine that never reported back (BH-668). EB_ERR is the
   # bundler's own `fly-envbundle/<p> FATAL: …` line, which names paths and hosts
-  # only — never env contents, and it must stay that way. --pool (BH-4798): the
-  # smoke machine is a pool machine and a SMOKE job never reads GH_TOKEN, so a
-  # box with no PAT warns here (rc 0) instead of failing every rollout.
+  # only — never env contents, and it must stay that way. The bundle holds no
+  # GitHub token (BH-11972), and a SMOKE job never reads one.
   STEP=""; EB_ERR=""
   # The smoke machine is a volume-less pool machine, so it gets the harness tree
   # the same way bin/fly-pool.sh gives one to every pool build. Without it the
@@ -295,6 +309,7 @@ for P in $PROJECTS; do
   fi
   [ "$OK" = 1 ] && { EB_ERR=$("$H/bin/fly-envbundle.sh" "$P" "$TMP" --pool 2>&1 >/dev/null) || { OK=0; STEP=envbundle; }; }
   EB_ERR=$(printf '%s' "$EB_ERR" | tr '\n' ' ')
+  [ "$OK" = 1 ] && { bt_apply "$TMP/global.env" || { OK=0; STEP=machine-token; }; }
   jq -nc '{ticket_id:"SMOKE",key:"SMOKE",attempt:0}' > "$TMP/job.json"
   [ "$OK" = 1 ] && { mput "$MID" "$TMP/global.env" /run/harness-env/global.env "pool-$P" || { OK=0; STEP=push:global.env; }; }
   [ "$OK" = 1 ] && { mput "$MID" "$TMP/$P.env" "/run/harness-env/$P.env" "pool-$P" || { OK=0; STEP=push:project.env; }; }

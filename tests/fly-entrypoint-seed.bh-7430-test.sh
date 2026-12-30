@@ -48,11 +48,12 @@ cat > "$T/fakebin/curl" <<'C'
 #!/bin/bash
 m=GET; d=""; u=""; prev=""
 for a in "$@"; do
-  case "$prev" in -X) m="$a" ;; --data-binary) d="$a" ;; esac
+  case "$prev" in -X) m="$a" ;; --data-binary) d="$a" ;; -H) case "$a" in @*) cat "${a#@}" >> "$CURL_SINK.hdr" ;; esac ;; esac
   case "$a" in http*) u="$a" ;; esac
   prev="$a"
 done
 printf '%s %s %s\n' "$m" "$u" "$d" >> "$CURL_SINK"
+printf '%s\n' "$@" >> "$CURL_SINK.argv"
 printf '{"ok":true}\n200'
 C
 cat > "$T/fakebin/sleep" <<'S'
@@ -92,7 +93,7 @@ SHA=0123456789abcdef0123456789abcdef01234567
 # boot <root> [VAR=val ...]: run the real blocks; rc in $T/rc, log in $T/e.log.
 boot() {
   local r="$1"; shift
-  : > "$T/e.log"; : > "$T/curl.txt"; : > "$T/sleep.txt"; : > "$T/fetch.calls"; rm -f "$T/left" "$T/seedleft" "$T/reached"
+  : > "$T/e.log"; : > "$T/curl.txt"; rm -f "$T/curl.txt.hdr" "$T/curl.txt.argv"; : > "$T/sleep.txt"; : > "$T/fetch.calls"; rm -f "$T/left" "$T/seedleft" "$T/reached"
   cat > "$T/boot.sh" <<EOF
 log() { echo "entrypoint: \$*" >> "$T/e.log"; }
 PROJECT=project-5 HOST=pool-project-5-m1 FLY_MACHINE_ID=m1fixture BOOT_ROOT="$r"
@@ -188,6 +189,10 @@ DET=$(jq -r .detail <<<"$BODY" 2>/dev/null)
 [ "$(jq -r .rline <<<"$DET" 2>/dev/null)" = "BUILD_DEFERRED harness-fetch: fetch of 0123456789ab from example-org/cromford failed 3 times" ] \
   && [ "$(jq -r .machine <<<"$DET")" = m1fixture ] && ok || bad "F2: the detail carries the deferral line and the machine: $DET"
 "$DIR/bin/result-prefix-ok.sh" "$(jq -r .rline <<<"$DET")" && ok || bad "F3: the reap must read the line as a RESULT"
+# F2: the ledger call carries its token, and not in an argument (BH-11972).
+SECV=$(sed -n 's/^HARNESS_SECRET=//p' "$R/run/harness-env/global.env")
+[ -n "$SECV" ] && [ "$(cat "$T/curl.txt.hdr" 2>/dev/null)" = "Authorization: Bearer $SECV" ] && ! grep -qF -- "$SECV" "$T/curl.txt.argv" && ok \
+  || bad "F2: the token must be on a file descriptor only: hdr [$(cat "$T/curl.txt.hdr" 2>/dev/null)]"
 # F3: no env, no row (nothing to authenticate with), still exit 1.
 mkroot ffail2; seed "$R"
 boot "$R" HARNESS_SHA="$SHA" HARNESS_SLUG=example-org/cromford FETCH_MODE=fail

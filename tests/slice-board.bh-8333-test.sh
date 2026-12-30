@@ -23,6 +23,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/slice-board.bh-8333-test.sh   exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -98,6 +100,7 @@ esac
 exit 0
 SH
 chmod +x "$T/stub/curl"
+board_getent "$T/stub" || exit 1
 # GitHub is never called: mc_settle_merged reads a PR title for a merge with no
 # KEY (BH-10080), and this stub answers every gh call with a failure.
 printf '#!/bin/bash\nexit 1\n' > "$T/stub/gh"; chmod +x "$T/stub/gh"

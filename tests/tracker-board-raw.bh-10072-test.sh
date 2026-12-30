@@ -30,16 +30,20 @@ mkdir -p "$T/stub"
 cat > "$T/stub/curl" <<'STUB'
 #!/bin/bash
 { for a in "$@"; do printf '%s\n' "$a"; done; printf -- '--\n'; } >> "$CURL_LOG"
+case " $* " in *" -K - "*) cat > "$CURL_LOG.cfg" ;; esac
 printf '%s' '{"fixture":"body-10072"}'
 exit "${STUB_RC:-0}"
 STUB
 chmod +x "$T/stub/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/stub" || exit 1
 export CURL_LOG="$T/curl.log"
 
 # run <shell snippet> — a fresh subshell with the seam loaded and the context set;
 # prints the snippet's stdout, then `rc=<n>`.
 run() {
-  : > "$CURL_LOG"
+  : > "$CURL_LOG"; : > "$CURL_LOG.cfg"
   ( PATH="$T/stub:$PATH"
     unset TRK_BOARD_MAX_TIME TRK_LOG TRK_DRY TRK_ERR
     # shellcheck source=/dev/null
@@ -56,7 +60,9 @@ out=$(run 'trk_board_boards_raw')
 eq  "B1 body and rc" $'{"fixture":"body-10072"}rc=0' "$out"
 has "B1 url" " http://b/x/boards --" "$(argv)"
 has "B1 max-time 30" "--max-time 30 " "$(argv)"
-has "B1 token header" "Authorization: Bearer tok-b1" "$(argv)"
+# TEST-CHANGE BH-11972: the board token comes on stdin (`-K -`), never as an argument.
+eq  "B1 token header on stdin" 'header = "Authorization: Bearer tok-b1"' "$(cat "$CURL_LOG.cfg")"
+if grep -q tok-b1 "$CURL_LOG"; then bad "B1 the token is an argument"; else ok; fi
 eq  "B1 one call" 1 "$(calls)"
 
 # B2

@@ -91,13 +91,16 @@ cat > "$STUB/curl" <<'SH'
 # worker on 127.0.0.1, read through a -K config) goes to the real curl.
 S="$TT_STUB"; m=GET; url=""; data=""; out=""; fmt=""; auth=""
 args=("$@")
+# TEST-CHANGE BH-11972: a board call sends its header in the stdin config; the
+# envelope read's config has the URL, so only a board call reads stdin here.
+case "$*" in *" -K - https://board.example.com/"*) auth=$(sed -n 's/^header = "Authorization: \(.*\)"$/\1/p') ;; esac
 while [ $# -gt 0 ]; do
   case "$1" in
     -X) m="$2"; shift ;;
     --data-binary|-d) data="$2"; shift ;;
     -o) out="$2"; shift ;;
     -w) fmt="$2"; shift ;;
-    -m|--max-time|--connect-timeout) shift ;;
+    -m|--max-time|--connect-timeout|-K) shift ;;
     -H) case "$2" in [Aa]uthorization:*) auth="${2#*: }" ;; esac; shift ;;
     http*) url="$1" ;;
   esac
@@ -130,6 +133,10 @@ esac
 exec "$TT_REAL_CURL" "${args[@]}"
 SH
 chmod +x "$STUB/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call; the
+# stub answers a documentation address, so no case does a DNS lookup.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$STUB" || exit 1
 export PATH="$STUB:$PATH"
 
 LIN_FIELDS=$(jq -nc --arg k "$LIN_KEY" '{api_key:$k, team:"CRO", label:"ai-build"}')

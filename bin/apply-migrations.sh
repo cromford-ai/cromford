@@ -105,6 +105,10 @@ case "$PROJECT" in
 esac
 TOKEN="${MIGRATION_TOKEN:-}"
 [ -n "$BASE" ] && [ -n "$TOKEN" ] || NO_ENDPOINT   # not provisioned yet
+# The token goes to curl on a file descriptor, never as an argument (BH-11972).
+# No lib: this box cannot ask the endpoint, the same answer as no endpoint.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || NO_ENDPOINT
 
 exec 8>"$HARNESS/locks/apply-migrations-$PROJECT.lock"
 # Dedupe, never a queue: the */15 tick and a hotfix stage can both want this
@@ -120,7 +124,7 @@ flock -n 8 || { [ "$MODE" = files ] && exit 75; exit 0; }
 [ "$MODE" = cron ] && command -v wake_backstop_skip >/dev/null 2>&1 && wake_backstop_skip apply-migrations "$PROJECT" 3600 && exit 0
 # <<< BH-1062 wake backstop
 
-API() { curl -sf -m 60 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$@"; }
+API() { curl_auth "$TOKEN" -sf -m 60 -H "User-Agent: curl/8" "$@"; }
 
 # Terminal-refusal memory: a classifier verdict is deterministic per checksum, so
 # re-POSTing an unchanged refused file every 15 min can never succeed — it only

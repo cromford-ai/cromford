@@ -1,0 +1,11 @@
+# @ungated each box checks its own projects: the clones, the QA accounts and the version addresses are on the box that owns the project, so the hub cannot check them.
+
+# ── LIVE CHECK AFTER A DEPLOY (BH-12016) ─────────────────────────────────────
+# Every 5 minutes each box looks at what production serves for its projects. For
+# deploy_watch.window_min minutes after a new sha it loads the page and signs in
+# with the QA account. A check that fails two times is a failed deploy, and
+# bin/lib/deploy-revert.sh decides. deploy_watch.mode is `observe` (seeded): one
+# row and one warn alert, nothing changed. No model call. Numbers: the settings
+# rows deploy_watch.*. Table: bin/live-check-coverage.sh.
+# Off: flags/lane-off-deploy-watch, or bin/harness-ctl.sh off deploy-watch.
+*/5 * * * * /root/harness/bin/deploy-watch.sh --box >/dev/null 2>&1

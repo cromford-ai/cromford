@@ -13,44 +13,30 @@
 # WHITELIST (task brief + plan "fly-envbundle.sh" — the single isolation choke
 # point; review this hard). Only these leave the hub for a builder:
 #
-# TWO CREDENTIALS IN THE BUNDLE ARE NOW PER-MACHINE, AND NEITHER IS SWAPPED HERE.
-# This script always writes the owning box's own values; bin/fly-pool.sh then
-# REPLACES two lines in the copy it is about to push, per machine, before it
-# leaves the hub: GH_TOKEN (a repo-scoped App token, 2026-09-14; since BH-1578
-# minted from the builders App, env/github-app-builders.env, with the
-# GH_TOKEN_INSTALLATION_ID line naming its bucket for the ledger) and
-# CLAUDE_CODE_OAUTH_TOKEN (a leased max account, bin/lib/pool-account.sh,
-# 2026-09-14). So "the whole pool shares the box's Claude account" is no longer
-# true on a box with env/tokens.d, and the sanity check at the bottom is about
-# the bundle being COMPLETE, not about which account ends up paying. The
-# whitelist below is unchanged and still the only thing that leaves the hub.
+# THREE CREDENTIALS ARE PER MACHINE, AND NONE IS WRITTEN HERE. The caller adds
+# them to its own copy before that copy leaves the hub:
+#   HARNESS_SECRET + CONSOLE_URL : a one-project machine token and the beat
+#       relay that takes it (bin/lib/builder-token.sh, BH-11972). A builder runs
+#       repository code, so the fleet bearer never ships, in any mode.
+#   GH_TOKEN + GH_TOKEN_INSTALLATION_ID : a repo-scoped App token (2026-09-14;
+#       minted from the builders App since BH-1578). The box's PAT is not read:
+#       until BH-11972 this script asked `gh-token.sh --pat` for it.
+#   CLAUDE_CODE_OAUTH_TOKEN : the owning box's own line ships here, and the pool
+#       replaces it with a leased account (bin/lib/pool-account.sh, 2026-09-14).
 #
-#   from the box's global.env : CLAUDE_CODE_OAUTH_TOKEN, CONSOLE_URL,
-#       HARNESS_SECRET, IS_SANDBOX, VERCEL_PLUGIN_TELEMETRY, TRIAGE_MODEL,
+#   from the box's global.env : CLAUDE_CODE_OAUTH_TOKEN, IS_SANDBOX,
+#       VERCEL_PLUGIN_TELEMETRY, TRIAGE_MODEL,
 #       LOCKS_URL + LOCKS_TOKEN (the cross-harness ticket lock a build takes in
 #       bin/lib/rb/gates.sh, 2026-10-20), all RUNNER_* (runner + failover parity with agent-call.sh), and a
 #       JOBS_URL line verbatim when the box has one (empty included).
-#   ALL of the box's <project>.env (board token/base, Turso/DB creds the QA
-#       stage reads, migration/QA/bypass secrets — every var the pipeline stages
-#       read on a builder for THIS project).
-#   GH_TOKEN : the owning box's `bin/gh-token.sh --pat <slug>` (C2,
-#       2026-09-24) — its PAT ladder (env/global.env, env/gh-pat, the keyring
-#       only as the last rung), so it survives the fleet's keyring logout.
-#       DELIBERATELY NOT AN APP TOKEN (review of #2231): bin/fly-dispatch.sh
-#       ships this bundle as-is and has no rotation, so a 1-hour installation
-#       token would 401 the final push of any dispatch build past ~60 min, and a
-#       hub-App-authored PR cannot be APPROVEd by the same App in review-prs.
-#       The pool route swaps this line per machine for a rotated builders-App
-#       token (bin/fly-pool.sh). So the builder's `gh auth setup-git` + git
-#       push/pr work.
-#       THE PAT IS REQUIRED FOR fly-dispatch ONLY (BH-4798, 2026-10-06). The
-#       pool route (bin/fly-pool.sh spawn, bin/fly-pool-rollout.sh smoke) passes
-#       `--pool`, and there a missing PAT is a WARN and the bundle ships without
-#       a GH_TOKEN line, but only when this hub is armed for App tokens, because
-#       only then does fly-pool.sh swap one in. Unarmed, it still dies. Why: on
-#       2026-10-06 the small box's keyring logout took its only plain PAT, this
-#       script died for every cromford and project-8 pool spawn,
-#       and none of those machines would ever have used that PAT.
+#   MODEL KEYS (BH-11972, F17): OPENROUTER_* and FIREWORKS_* settings, and one
+#       key per vendor. OPENROUTER_API_KEY_<PROJECT> (upper case, "." and "-" as
+#       "_"; FIREWORKS_ the same) ships as OPENROUTER_API_KEY. With none, the
+#       shared key ships and one warn alert per project per day says so. No other
+#       project's key and no OPENROUTER_PROVISIONING_KEY ships.
+#   from the box's <project>.env : only the names on the allow-list of
+#       bin/lib/envbundle-allow.sh (BH-11972, F112). It runs here on the hub, on
+#       a live and on a cached extract. One stderr line names what it dropped.
 #   REPO_SLUG / BASE_BRANCH : resolved from fleet.conf on the hub (warm-up clone
 #       target + PR base) — no hardcoded owner on the builder.
 # NEVER leaves the hub: ORGO_API_KEY, TELEGRAM_*, SLACK_* (the chat transports
@@ -77,9 +63,8 @@
 #
 # --hub-global (BH-8317): the GLOBAL whitelist only, extracted from THIS host's
 # own env/global.env. No owning-box lookup, no ssh, no ssh-off guard, no
-# gh-token.sh call, no <project>.env read: <outdir>/<project>.env is written
-# empty and gets no REPO_SLUG. The CLAUDE_CODE_OAUTH_TOKEN check still applies;
-# the GH_TOKEN check does not (the pool never ships the PAT). Its only caller is
+# <project>.env read: <outdir>/<project>.env is written empty and gets no
+# REPO_SLUG. The CLAUDE_CODE_OAUTH_TOKEN check still applies. Its only caller is
 # `bin/fly-pool-secrets-sync.sh <project> --no-box`, so the whitelist keeps one
 # copy. See docs/notes/2026-10-25-BH-8317-secret-store.md.
 #
@@ -132,10 +117,9 @@ BOX=local; SLUG=""
 if [ -z "$HUBG" ]; then
   BOX=$(owning_box_ip "$PROJECT") || die "no owning box mapping for $PROJECT"
 
-  # The repo the bundle's GH_TOKEN is minted for, resolved BEFORE the extract
-  # (C2): the token is scoped to one repo, so the box has to be told which.
+  # REPO_SLUG of the bundle: the caller mints the App token for this repo.
   SLUG=$("$HARNESS/bin/fleet-conf.sh" "$PROJECT" repo 2>/dev/null || true)
-  case "$SLUG" in */*) ;; *) die "no github repo slug for $PROJECT in fleet.conf — cannot mint the bundle's GH_TOKEN" ;; esac
+  case "$SLUG" in */*) ;; *) die "no github repo slug for $PROJECT in fleet.conf — the bundle needs its REPO_SLUG" ;; esac
 fi
 
 mkdir -p "$OUTDIR"
@@ -143,17 +127,12 @@ chmod 700 "$OUTDIR"
 
 # --- remote extractor: runs on the owning box, prints the whitelisted bundle ---
 # We build the two env files' text on the box (where the secrets live) and stream
-# it back over ssh; nothing is written to the box disk. GH_TOKEN comes from the
-# box's `bin/gh-token.sh --pat` for this project's repo (C2): the box's PLAIN PAT
-# (GH_TOKEN, the keyring, env/gh-pat once the keyring is logged out) and NEVER
-# the org-admin PAT, which --pat refuses even when it is the inherited GH_TOKEN
-# (review round 2 of #2231: a Fly machine running agents must not hold it). Not
-# an App token: see the GH_TOKEN note in the whitelist above.
+# it back over ssh; nothing is written to the box disk.
 REMOTE_SCRIPT='
 . /root/harness/bin/lib/env-path.sh 2>/dev/null || harness_env_dir() { printf "%s\n" /root/harness/env; }; E=$(harness_env_dir)
 set -a; . $E/global.env 2>/dev/null; set +a
 G=""
-for v in CLAUDE_CODE_OAUTH_TOKEN CONSOLE_URL HARNESS_SECRET IS_SANDBOX VERCEL_PLUGIN_TELEMETRY TRIAGE_MODEL; do
+for v in CLAUDE_CODE_OAUTH_TOKEN IS_SANDBOX VERCEL_PLUGIN_TELEMETRY TRIAGE_MODEL; do
   eval "val=\${$v:-}"; [ -n "$val" ] && G="$G$v=$val\n"
 done
 # The cross-harness ticket lock a build takes (bin/lib/rb/gates.sh, 2026-10-20).
@@ -171,16 +150,13 @@ done < <(grep -E "^(RUNNER_[A-Z_]+|JOBS_URL)=" $E/global.env 2>/dev/null)
 # Tier-3/3b survival lanes (2026-08-02/19): OpenRouter + Fireworks creds ride to builders too.
 while IFS= read -r line; do
   case "$line" in OPENROUTER_*=*|FIREWORKS_*=*) G="$G$line\n";; esac
-done < <(grep -E "^(OPENROUTER|FIREWORKS)_[A-Z_]+=" $E/global.env 2>/dev/null)
-GH=$(/root/harness/bin/gh-token.sh --pat __SLUG__ 2>/dev/null | head -n 1)
-[ -n "$GH" ] && G="${G}GH_TOKEN=$GH\n"
+done < <(grep -E "^(OPENROUTER|FIREWORKS)_[A-Z0-9_]+=" $E/global.env 2>/dev/null)
 printf "===GLOBAL===\n"
 printf "$G"
 printf "===PROJECT===\n"
 cat "$E/__PROJECT__.env" 2>/dev/null
 '
 REMOTE_SCRIPT="${REMOTE_SCRIPT//__PROJECT__/$PROJECT}"
-REMOTE_SCRIPT="${REMOTE_SCRIPT//__SLUG__/$SLUG}"
 
 # SSH OFF GUARD (BH-8316, MKF-1). A project whose pool machines pull their
 # bundle (machine_pull) needs no ssh extract. The operator then sets the row
@@ -287,9 +263,8 @@ envbundle_cache_write() {
 # project) runs against this process's own HARNESS, which on the hub is the same
 # path and in a test is the fixture's.
 if [ -n "$HUBG" ]; then
-  # The same extractor minus its two non-global lines: the gh-token.sh mint
-  # (and the line that appends its answer) and the <project>.env cat.
-  HUB_SCRIPT=$(printf '%s\n' "$REMOTE_SCRIPT" | grep -v -e 'gh-token\.sh' -e '^\[ -n "\$GH" \]' -e '^cat "\$E/')
+  # The same extractor minus its one non-global line, the <project>.env cat.
+  HUB_SCRIPT=$(printf '%s\n' "$REMOTE_SCRIPT" | grep -v '^cat "\$E/')
   case "$HUB_SCRIPT" in *gh-token*|*'cat "$E/'*) die "--hub-global could not strip the project lines from the extractor" ;; esac
   RAW=$(bash -c "${HUB_SCRIPT//\/root\/harness/$HARNESS}" 2>/dev/null) || { rc=$?; die "hub global env extract failed (rc $rc)"; }
 elif [ "$BOX" = "local" ]; then
@@ -306,13 +281,47 @@ fi
 # Split the stream into the two bundle files. The remote already expanded the
 # global block's newlines (remote `printf "$G"`), so each var is on its own line
 # in RAW between the markers — a straight awk split is correct, no re-expansion.
+# Only the first PROJECT marker counts: a marker line inside a project value moves
+# nothing into the global half. The per-machine credentials are cut here too: a
+# cache file from before BH-11972 still holds them. The model keys: see the header.
 umask 077
-: > "$OUTDIR/global.env"; : > "$OUTDIR/$PROJECT.env"
-printf '%s\n' "$RAW" | awk '
-  /^===GLOBAL===$/ {mode="g"; next}
-  /^===PROJECT===$/ {mode="p"; next}
-  { if (mode=="g") print > G; else if (mode=="p") print > P }
-' G="$OUTDIR/global.env" P="$OUTDIR/$PROJECT.env"
+PRAW="$OUTDIR/.project.raw"
+drop_bundle() { rm -f "$OUTDIR/global.env" "$OUTDIR/$PROJECT.env" "$PRAW"; }
+: > "$OUTDIR/global.env"; : > "$OUTDIR/$PROJECT.env"; : > "$PRAW"
+UPROJ=$(printf '%s' "$PROJECT" | tr '[:lower:].-' '[:upper:]__')
+SHAREDK=$(printf '%s\n' "$RAW" | awk '
+  p { print > P; next }
+  /^===GLOBAL===$/ { g = 1; next }
+  /^===PROJECT===$/ { p = 1; next }
+  !g || /^[ \t]*(export[ \t]+)?(HARNESS_SECRET|CONSOLE_URL|GH_TOKEN|GH_TOKEN_INSTALLATION_ID|OPENROUTER_PROVISIONING_KEY)=/ { next }
+  /^(OPENROUTER|FIREWORKS)_API_KEY(_[A-Z0-9_]*)?=/ {
+    i = index($0, "="); v = substr($0, i + 1)
+    if (v != "" && v != "\"\"" && v != "\047\047") key[substr($0, 1, i - 1)] = v
+    next
+  }
+  { print > G }
+  END {
+    n = split("OPENROUTER_API_KEY FIREWORKS_API_KEY", names, " ")
+    for (i = 1; i <= n; i++) {
+      k = names[i]
+      if ((k "_" U) in key) print k "=" key[k "_" U] > G
+      else if (k in key) { print k "=" key[k] > G; print k }
+    }
+  }' G="$OUTDIR/global.env" P="$PRAW" U="$UPROJ") || { drop_bundle; die "the extract could not be split into the bundle files"; }
+
+# The bundle never ships unfiltered: no lib or a failed filter stops here.
+# shellcheck source=bin/lib/envbundle-allow.sh
+. "$HARNESS/bin/lib/envbundle-allow.sh" 2>/dev/null || { drop_bundle; die "bin/lib/envbundle-allow.sh is missing under $HARNESS; no project name may ship unfiltered"; }
+envbundle_allow "$PRAW" "$OUTDIR/$PROJECT.env" || { drop_bundle; die "the project env filter failed; no bundle"; }
+rm -f "$PRAW"
+
+if [ -n "$SHAREDK" ]; then
+  SHAREDK=$(paste -sd' ' - <<<"$SHAREDK")
+  # rc 1 of bt_alert_once = already sent today.
+  ( . "$HARNESS/bin/lib/builder-token.sh" 2>/dev/null || exit 9
+    bt_alert_once "$PROJECT" shared-model-key "[fly-envbundle/$PROJECT] builders of $PROJECT get the shared model key ($SHAREDK). They run repository code. Make a capped key at the vendor and put it in env/global.env as ${SHAREDK%% *}_$UPROJ." warn
+    [ $? -le 1 ] ) || echo "fly-envbundle/$PROJECT WARN: builders get the shared model key ($SHAREDK), and the alert could not be sent" >&2
+fi
 
 # --- REPO_SLUG + BASE_BRANCH from fleet.conf on the hub -----------------------
 # SLUG was resolved (and required) above, before the extract. --hub-global
@@ -334,7 +343,7 @@ CAUTH=$( [ -r "$HARNESS/bin/lib/claude-auth.sh" ] || exit 3
 case "$CARC" in
   0) ;;
   3) CAUTH=oauth ;;
-  *) rm -f "$OUTDIR/global.env" "$OUTDIR/$PROJECT.env"
+  *) drop_bundle
      die "settings row claude_auth.$PROJECT is not oauth or api-key; no Claude credential is bundled" ;;
 esac
 # --- a shared pool app refuses an api-key mode (BH-9783) --------------------
@@ -360,7 +369,7 @@ if [ -n "$HUBG" ] && [ "$CAUTH" = api-key ]; then
       done | sort -u | tr '\n' ' ')
     SHARED="${SHARED% }"
     if [ "$(wc -w <<<"$SHARED")" -gt 1 ]; then
-      rm -f "$OUTDIR/global.env" "$OUTDIR/$PROJECT.env"
+      drop_bundle
       die "--hub-global: pool app $SAPP is named by more than one project ($SHARED); claude_auth.$PROJECT is api-key, and its CLAUDE_AUTH_MODE=api-key in the app's HBUNDLE_G_* secrets would reach every one of them. Give $PROJECT its own pool app."
     fi
   fi
@@ -379,20 +388,6 @@ if [ "$CAUTH" = api-key ]; then
   ! grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$OUTDIR/global.env" 2>/dev/null || die "api-key bundle still carries CLAUDE_CODE_OAUTH_TOKEN"
 else
 grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$OUTDIR/global.env" 2>/dev/null || die "bundle missing CLAUDE_CODE_OAUTH_TOKEN"
-fi
-# GH_TOKEN is only required here for fly-dispatch, which ships the bundle as-is.
-# The pool swaps the line for a builders-App token when this hub is armed, so a
-# --pool bundle with no PAT warns and ships (BH-4798; the header has the why).
-if [ -z "$HUBG" ] && ! grep -q '^GH_TOKEN=' "$OUTDIR/global.env" 2>/dev/null; then
-  NOPAT="bin/gh-token.sh --pat $SLUG printed nothing on $BOX — that box has no PAT for the builder (GH_TOKEN in env/global.env, or env/gh-pat once its keyring is logged out)"
-  [ -n "$POOL" ] || die "bundle missing GH_TOKEN: $NOPAT"
-  # shellcheck source=bin/lib/gh-app-auth.sh
-  [ -r "$HARNESS/bin/lib/gh-app-auth.sh" ] && . "$HARNESS/bin/lib/gh-app-auth.sh"
-  if command -v gh_auth_armed >/dev/null 2>&1 && gh_auth_armed; then
-    echo "fly-envbundle/$PROJECT WARN: bundle has no GH_TOKEN (bin/gh-token.sh --pat $SLUG printed nothing on $BOX); the pool route swaps in a builders-App token, so the bundle ships without the PAT. fly-dispatch still needs one: put it in env/gh-pat on $BOX." >&2
-  else
-    die "bundle missing GH_TOKEN: $NOPAT (and this hub is not armed for App tokens, so the pool cannot swap one in)"
-  fi
 fi
 
 envbundle_cache_write

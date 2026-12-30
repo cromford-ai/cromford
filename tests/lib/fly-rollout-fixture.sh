@@ -139,6 +139,11 @@ STUB
             "$F/h/bin/fleet-conf.sh" "$F/h/bin/pool-cap.sh" "$F/h/bin/beat.sh" \
             "$F/h/bin/result-prefix-ok.sh"
 
+  # The smoke machine needs a machine token (BH-11972); the real one and each
+  # refusal are in tests/fly-machine-token.bh-11951-test.sh.
+  . "$R/tests/lib/pool-creds.bh-11972.sh" || exit 1
+  pool_creds_machine_token "$F/h"
+
   sed -i "s|__FT__|$F|g" "$F/fb/flyctl" "$F/h/bin/fly-image-build.sh"
   # Resolved before the fake PATH is in play, so the stub cannot exec itself.
   sed -i "s|__MKTEMP__|$(command -v mktemp)|" "$F/fb/mktemp"

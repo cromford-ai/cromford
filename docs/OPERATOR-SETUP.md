@@ -1325,7 +1325,7 @@ The ones to know:
 | `postmerge-qa-disabled` | Production QA after a merge |
 | `migration-autopilot-disabled` | Automatic migration application |
 | `remediation-disabled` | Both remediation tiers |
-| `gh-app-tokens-off` | GitHub App installation tokens for every WRITE and every lane's ordinary auth — they fall back to the PAT they used before ("GitHub App installation tokens"). It does **not** stop `gh-token.sh --read`, the read-only fallback for Actions reads; remove `env/github-app.env` for that |
+| `gh-app-tokens-off` | GitHub App installation tokens for every WRITE and every lane's ordinary auth — they fall back to the PAT they used before ("GitHub App installation tokens"). **No pool machine starts while it is set** (BH-11972): a builder never gets a PAT, so its job stays queued. It does **not** stop `gh-token.sh --read`, the read-only fallback for Actions reads; remove `env/github-app.env` for that |
 | `gh-app-rotate-off` | **Only** the mid-build token rotation. Pool machines still get a repo-scoped token at spawn; the hub stops replacing it while they run |
 | `cost-autohalt-off` | **Only** the cost breakers' PAUSE (hub). The `$/PR` rate alert, the zero-merge and ceiling pages still fire; nothing is paused. Same as the settings row `lane.pipeline-health.cost_autohalt = 0` — see [COST.md](COST.md) |
 | `clock-sync-off` | The box's clock discipline (`CLOCK_SYNC=0` is the same switch) — see "The box clock" |
@@ -1397,8 +1397,8 @@ default one cannot see. That has two costs that only show up at scale:
   build runs. Past a few hundred concurrent builders GitHub is the throughput
   ceiling, and the symptom is a 403 in a lane that has no idea why.
 - **One credential that never expires, copied everywhere.**
-  `bin/fly-envbundle.sh` puts that PAT on every pool machine. A leak is the
-  fleet's whole GitHub identity, permanently.
+  A leak is the fleet's whole GitHub identity, permanently. (Pool machines got
+  this PAT too until BH-11972. They get a repo-scoped App token or do not start.)
 
 A GitHub App installation token is rate-limited **per installation**, can be
 scoped to **one repo**, and **expires in an hour**. `bin/gh-token.sh` mints and
@@ -1581,7 +1581,7 @@ a project whose builds run longer than 75 minutes is one line, not a code change
 |---|---|
 | `bin/run-build.sh` | resolves `GH_TOKEN` once after sourcing `global.env`; every `gh` call and `git push` in the build uses the repo-scoped token, and `gh_token_live` re-reads the rotated one immediately before each push, `gh pr create` and the close-out |
 | `bin/merge-conductor.sh` | `use_token` asks for an App token before the PAT probe (`docs/MERGE-CONDUCTOR.md` §7.1) |
-| `bin/fly-pool.sh` | replaces the `GH_TOKEN=` line in each machine's env bundle with a token minted **for that machine** (asking for `POOL_GH_TOKEN_MIN_LIFE` of life), writes the same token to `/run/harness-env/gh-token`, records its expiry on the machine record, and rotates it under long builds |
+| `bin/fly-pool.sh` | adds the `GH_TOKEN=` line to each machine's env bundle, with a token minted **for that machine** (asking for `POOL_GH_TOKEN_MIN_LIFE` of life), writes the same token to `/run/harness-env/gh-token`, records its expiry on the machine record, and rotates it under long builds |
 | `fly/builder-runner.sh` | installs `fly/gh-credential.sh` as git's credential helper when `/run/harness-env/gh-token` is present, so `git push` reads the token at call time rather than at boot |
 | `bin/wake-loop.sh` | keeps the cache warm once per invocation so no build or merge pays for a mint (`docs/EVENTS.md` §8.1) |
 
@@ -1626,10 +1626,11 @@ sed -i 's/^GH_APP_TOKENS=.*/GH_APP_TOKENS=0/' /root/harness/env/github-app.env
 rm /root/harness/env/github-app.env                      # or just never create it
 ```
 
-Every lane then resolves the PAT exactly as it did before, and the unarmed path
-forks no extra process. No pool machine gets `/run/harness-env/gh-token`, so
-`gh_token_live` is a no-op and `fly/builder-runner.sh` keeps the
-`gh auth setup-git` credential helper — the whole path is off, not half off.
+Every lane on a box then resolves the PAT exactly as it did before, and the
+unarmed path forks no extra process. **No new pool machine starts** (BH-11972): a
+builder runs repository code and never gets a PAT, so `bin/fly-pool.sh` leaves
+the job queued and sends one alert a day per project (`this hub is not armed for
+App tokens`). A machine that already runs keeps its token until it expires.
 
 To stop **only** the mid-build rotation and keep the spawn-time swap:
 

@@ -2,13 +2,12 @@
 # must not make. `METHOD route: reason`. The policy denies them by default; this
 # list says that somebody decided it. Test P16 fails on a reachable call that is
 # in neither list, and on a line here that is stale.
-# "BH-11972" = the builder slice reads this list and adds a policy row, with a
-# bind, for a call that a builder really needs.
+# A builder that needs one of these gets a policy row, with a bind, in the
+# change that reads its handler.
 #
 # Closed by the ticket.
 GET re:/^\/api\/jobs\/([^/]+)\/transcript$/: transcripts are closed
 GET re:/^\/api\/jobs\/([^/]+)\/transcripts$/: transcripts are closed
-POST re:/^\/api\/jobs\/([^/]+)\/transcript$/: transcripts are closed; BH-11972 decides about the write
 GET /api/registry: the registry holds every project
 GET /api/flags: the list holds the flags of every scope
 POST /api/lead-reviews: opens a lead review; needs the lead token
@@ -86,15 +85,14 @@ POST /api/fix-rounds/requeue: carries a box or an id, no project
 DELETE /api/call-guard: an operator's reset of a money guard
 DELETE /api/pr-attempts: the merge conductor's reset
 #
-# Closed until the builder slice shows the need and reads the handler.
-GET /api/lead-protected-paths: decides who may merge; BH-11972
-GET /api/metrics/cost-rows: the client asks with no project; BH-11972
-GET /api/metrics/outcomes: BH-11972
-POST /api/metrics/outcomes: BH-11972
-POST /api/metrics/pr-costs: BH-11972
-PUT /api/metrics/flakes: BH-11972
-PUT /api/issue-records: the mirror's writer; BH-11972
-POST /api/issue-record-syncs: the mirror's writer; BH-11972
-POST /api/issue-record-syncs/claim: the mirror's writer; BH-11972
-POST /api/contract-changes: records the approval of a destructive step; BH-11972
-POST /api/review-disprove: changes how a lead BLOCK is read; BH-11972
+# Decided by BH-11972.
+GET /api/lead-protected-paths: decides merge authority
+GET /api/metrics/outcomes: a hub lane; no builder stage calls it
+POST /api/metrics/outcomes: a hub lane; no builder stage calls it
+POST /api/metrics/pr-costs: a hub lane; no builder stage calls it
+PUT /api/metrics/flakes: a hub lane; no builder stage calls it
+PUT /api/issue-records: the mirror's writer; a forged record could lift a HOLD
+POST /api/issue-record-syncs: the mirror's writer; a forged record could lift a HOLD
+POST /api/issue-record-syncs/claim: the mirror's writer; a forged record could lift a HOLD
+POST /api/contract-changes: decides merge authority; it records the approval of a destructive step
+POST /api/review-disprove: decides merge authority; it changes how a lead BLOCK is read

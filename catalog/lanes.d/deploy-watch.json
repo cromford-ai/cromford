@@ -1,0 +1,50 @@
+{
+  "id": "deploy-watch",
+  "name": "Live check after a deploy (page and sign-in for 30 minutes, then the revert library decides)",
+  "scope": "box",
+  "script": "bin/deploy-watch.sh",
+  "cadence": "*/5 * * * *",
+  "boxes": [
+    "project-4",
+    "hub",
+    "project-6",
+    "project-6-os",
+    "project-1",
+    "project-3",
+    "project-10",
+    "project-9",
+    "small",
+    "project-2",
+    "project-5"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-deploy-watch",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "QA_TEST_USER_ID",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "BH-12016: the QA account that the sign-in check uses, from env/<project>.env on the project's box. Not set: the check is `missing` in bin/live-check-coverage.sh. NOT settable from the control plane.",
+      "settable": false
+    },
+    {
+      "env": "VERSION_URL",
+      "type": "string",
+      "default": "",
+      "zero_means": null,
+      "note": "BH-12016: the address that names the sha production serves, from env/<project>.env. Not set: GitHub's newest successful production deployment. NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/deploy-watch.log"
+  }
+}

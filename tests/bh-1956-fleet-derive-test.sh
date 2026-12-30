@@ -30,6 +30,7 @@ for f in apply-migrations.sh fleet-conf.sh board-invariants.sh internal-token-fo
   cp "$DIR/bin/$f" "$H/bin/$f"
 done
 cp "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/internal-token.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 # TEST-CHANGE: BH-11525 — board reads go through the tracker seam
 # scratch-closure-allow: the suite hand-copies on purpose (comment above: the lane gate and wake backstop stay out of the loop); BH-11525 adds only the tracker seam the board read needs
 mkdir -p "$H/bin/lib/tracker"; cp "$DIR/bin/lib/tracker.sh" "$H/bin/lib/"; cp "$DIR/bin/lib/tracker/board.sh" "$H/bin/lib/tracker/"
@@ -62,6 +63,9 @@ ghfake_install "$T/fakebin/gh" --then-rc 0
 ghfake_route "$T/fakebin/gh" '*"--state open"*' --cat "${T}/open-prs.json"
 ghfake_route "$T/fakebin/gh" '*' --out '[]'
 chmod +x "$T/fakebin/curl" "$T/fakebin/gh"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/fakebin" || exit 1
 
 # Hermetic: nothing from the caller's environment (a real *_APP_BASE, a real
 # HARNESS_ENV_DIR) can leak into the scripts under test.

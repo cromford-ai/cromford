@@ -19,6 +19,8 @@
 # Run from anywhere: bash tests/tickets-snapshot-record.bh-9933-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -95,6 +97,7 @@ done
 exit 0
 EOF
 chmod +x "$T/fakebin/curl"
+board_getent "$T/fakebin" || exit 1
 echo '[]' > "$T/ans/refs"
 
 # Fixtures: per repo, PR 7 (AB-7) and PR 9 (AB-9), in GitHub's REST shape and

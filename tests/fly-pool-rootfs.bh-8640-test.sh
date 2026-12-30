@@ -195,7 +195,7 @@ cat > "$T/fakebin/fly" <<'FLY'
 #!/bin/bash
 echo "fly $*" >> "${FLY_SINK:-/dev/null}"
 case "$*" in
-  *"secrets list"*) echo '[{"Name":"HBUNDLE_G_HARNESS_SECRET","Digest":"d1"},{"Name":"HBUNDLE_SYNCED_AT","Digest":"d2"}]' ;;
+  *"secrets list"*) echo '[{"Name":"HBUNDLE_G_IS_SANDBOX","Digest":"d1"},{"Name":"HBUNDLE_SYNCED_AT","Digest":"d2"}]' ;;
   *"secrets import"*) cat > /dev/null ;;
   *"machine status"*) echo "State: started" ;;
   *"machines list"*) echo '[]' ;;
@@ -250,6 +250,10 @@ git -C "$HCO" init -q && git -C "$HCO" -c user.email=t@t -c user.name=t add -A \
   && git -C "$HCO" -c user.email=t@t -c user.name=t commit -qm fixture
 
 POOLD="$H/state/fly-pool/project-5"; QD="$H/state/build-queue/project-5"
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() { # run_pool [VAR=val ...]
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \
            HARNESS_SECRET=fixture-secret JOBS_URL=https://jobs.invalid JOBS_BOX=hub \

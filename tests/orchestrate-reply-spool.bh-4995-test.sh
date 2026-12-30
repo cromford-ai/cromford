@@ -46,7 +46,11 @@ setup() {
   printf 'TELEGRAM_BOT_TOKEN=tok\nTELEGRAM_CHAT_ID=%s\nCONSOLE_URL=https://console.example\nHARNESS_SECRET=%s\n' "$GROUP" "$SECRET" > "$c/env/global.env"
   cat > "$c/fake/curl" <<'FAKE'
 #!/bin/bash
-printf '%s\n' "$*" >> "$CURL_LOG"
+# TEST-CHANGE: BH-11972, a Bot API URL holds the bot token, so it comes in the -K
+# config. The stub logs it in front of the call and flags a token in the argv.
+[ "$1" = -K ] && u="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2") "
+case "$*" in *api.telegram.org*) echo TOKEN-IN-ARGV >> "$CURL_LOG" ;; esac
+printf '%s%s\n' "${u:-}" "$*" >> "$CURL_LOG"
 case " $* " in *" @- "*) printf 'BODY %s\n' "$(cat)" >> "$CURL_LOG" ;; esac
 case " $* " in *" -o /dev/null "*) ;; *) echo '{"ok":true}' ;; esac
 FAKE
@@ -195,6 +199,7 @@ eq L5s_no_tmp    "$(find "$C/orc" -name '*.tmp.*' | wc -l)" 0
 C=$(setup l5t)
 BEAT_RC=1 turn "$C" "{\"command_id\":\"21082\",\"origin\":\"\",\"chat_id\":\"$GROUP\"}"
 eq L5t_telegram  "$(cnt "$C/curl.log" sendMessage)" 1
+eq L5t_no_token_argv "$(cnt "$C/curl.log" TOKEN-IN-ARGV)" 0
 eq L5t_deliver   "$(cat "$C/deliver.rc" 2>/dev/null)" 0
 eq L5t_spool     "$(jq -r .command_id "$C/orc/state/chat-reply-spool/21082.json" 2>/dev/null)" 21082
 eq L5t_alerts    "$(nalerts "$C")" 1

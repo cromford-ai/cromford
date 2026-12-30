@@ -52,7 +52,7 @@ chmod +x "$H/bin/"*.sh
 # The fixture secrets are built at run time, so no key-shaped literal sits here.
 TOK="sk-ant-oat""01-FIXTURE-box-oauth-token"
 HSEC="FIXTURE-harness-secret"
-for p in p-key p-oauth p-bad; do printf 'BOARD_TOKEN=FIXTURE-board-%s\n' "$p" > "$H/env/$p.env"; done
+for p in p-key p-oauth p-bad; do printf 'INTERNAL_API_TOKEN=FIXTURE-board-%s\n' "$p" > "$H/env/$p.env"; done
 box_env() { # box_env <token|none>
   { [ "$1" = token ] && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$TOK"
     printf 'CONSOLE_URL=https://console.invalid\nHARNESS_SECRET=%s\nRUNNER_EXECUTE=claude\nRUNNER_REVIEW=claude\n' "$HSEC" # fixture secret
@@ -76,8 +76,12 @@ apikey_bundle() { # apikey_bundle <case> <tag>
   [ "$(grep -cx 'CLAUDE_AUTH_MODE=api-key' <<<"$(G "$t")")" = 1 ] && ok || bad "$c: one CLAUDE_AUTH_MODE=api-key line, got: $(G "$t" | sed 's/=.*/=…/' | tr '\n' ' ')"
   grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' <<<"$(G "$t")" && bad "$c: the bundle still carries CLAUDE_CODE_OAUTH_TOKEN" || ok
   grep -q 'ANTHROPIC_API_KEY' <<<"$(G "$t")" && bad "$c: the hub bundle must carry no ANTHROPIC_API_KEY line" || ok
-  for k in CONSOLE_URL HARNESS_SECRET RUNNER_EXECUTE RUNNER_REVIEW; do
+  for k in RUNNER_EXECUTE RUNNER_REVIEW; do
     grep -q "^$k=" <<<"$(G "$t")" && ok || bad "$c: whitelisted $k was dropped"
+  done
+  # BH-11972: the caller adds these three per machine; the box's own never ship.
+  for k in CONSOLE_URL HARNESS_SECRET GH_TOKEN; do
+    grep -q "^$k=" <<<"$(G "$t")" && bad "$c: the box's own $k is in the bundle" || ok
   done
   [ "$(stat -c %a "$T/out-$t/global.env" 2>/dev/null)" = 600 ] && ok || bad "$c: global.env must be mode 600"
 }
@@ -94,8 +98,9 @@ run_eb p-key e3 --hub-global; apikey_bundle E3 e3
 run_eb p-key e3d; apikey_bundle E3d e3d
 
 # ── E4 / E5: oauth, today's bytes ───────────────────────────────────────────
-GOLD_G=$(printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\nCONSOLE_URL=https://console.invalid\nHARNESS_SECRET=%s\nRUNNER_EXECUTE=claude\nRUNNER_REVIEW=claude\nGH_TOKEN=ghp_FIXTURE_boxpat' "$TOK" "$HSEC")
-GOLD_P=$(printf 'BOARD_TOKEN=FIXTURE-board-p-oauth\nREPO_SLUG=example-org/fixture-repo')
+# (since BH-11972 with no HARNESS_SECRET, no CONSOLE_URL and no GH_TOKEN line)
+GOLD_G=$(printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\nRUNNER_EXECUTE=claude\nRUNNER_REVIEW=claude' "$TOK")   # TOK is a fixture
+GOLD_P=$(printf 'INTERNAL_API_TOKEN=FIXTURE-board-p-oauth\nREPO_SLUG=example-org/fixture-repo')
 golden() { # golden <case> <tag>
   [ "$RC" = 0 ] && ok || bad "$1: rc 0 expected, got $RC ($(cat "$T/cap/$2.err"))"
   [ "$(G "$2")" = "$GOLD_G" ] && ok || bad "$1: global.env is not today's bundle: $(G "$2" | sed 's/=.*/=…/' | tr '\n' ' ')"

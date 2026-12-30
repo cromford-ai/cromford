@@ -1,0 +1,11 @@
+{
+  "env": "POOL_MACHINE_TOKEN_TTL_S",
+  "type": "int",
+  "default": 43200,
+  "min": 0,
+  "max": 86401,
+  "unit": "seconds",
+  "required": false,
+  "read_in": "bin/lib/builder-token.sh",
+  "note": "BH-11972. The life of the one-project machine token (hmt1) that a builder gets in place of the fleet bearer. The valid range is 1 to 86400. A value outside it, 0 and text included, gives 43200 (12 h). bt_ttl then cuts the answer to 82800, because the jobs worker refuses a life over 24 h on its own clock. min and max are one step outside the valid range on purpose: lane_knob clamps a settings row to them, and with min 1 a row of 0 would give a token that lives 1 second. There is no refresh: a machine that outlives its token loses its jobs-worker calls. The pool, bin/fly-dispatch.sh, bin/fly-pool-rollout.sh and bin/lib/docker-pool-host.sh all read it through bt_ttl. Settings row `lane.fly-pool.pool_machine_token_ttl_s`, or `lane.fly-pool.<project>.pool_machine_token_ttl_s`."
+}

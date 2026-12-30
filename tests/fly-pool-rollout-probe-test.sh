@@ -98,6 +98,9 @@ exit 0
 SH
 printf '#!/bin/sh\nexit 0\n' > "$H/bin/harden-state.sh"
 chmod +x "$H/bin"/*.sh
+# The smoke machine needs a machine token (BH-11972).
+. "$DIR/tests/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds_machine_token "$H"
 
 # --- PATH shims -------------------------------------------------------------
 cat > "$FAKE/flyctl" <<'SH'

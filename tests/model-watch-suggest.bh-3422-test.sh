@@ -292,6 +292,8 @@ got=$(: > "$LOG"; A7LOG="$LOG" PATH="$PB:$PATH" mws mw_probe_run anthropic claud
 A="$T/ac"
 mkdir -p "$A/bin" "$A/fakebin" "$A/flags" "$A/locks" "$A/logs" "$A/state" "$T/rout"
 ln -s "$DIR/bin/agent-call.sh" "$A/bin/agent-call.sh"
+# BH-11952: no launch without the credential list.
+mkdir -p "$A/bin/lib" "$A/catalog"; ln -s "$DIR/bin/lib/agent-env.sh" "$A/bin/lib/agent-env.sh"; ln -s "$DIR/catalog/agent-env.d" "$A/catalog/agent-env.d"
 cat > "$A/fakebin/claude" <<EOF
 #!/bin/bash
 [ "\${1:-}" = --version ] && { echo "2.1.284 (Claude Code)"; exit 0; }

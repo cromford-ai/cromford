@@ -288,6 +288,7 @@ wrun() {
   R="$R" H="$R" SELF="$R/bin" TMP="$R/tmp" HENV="$R/env" TAB=$'\t' bash -c '
     . "$1"/bin/lib/tracker.sh || exit 98
     . "$1"/bin/lib/tracker/board.sh || exit 98
+    . "$1"/bin/lib/curl-auth.sh || exit 98
     . "$0"
     eval "$2"' "$T/sw.sh" "$DIR" "$2"
 }

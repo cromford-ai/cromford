@@ -22,6 +22,7 @@ TOKEN=tok-FIXTURE-SENTINEL-4075
 GHTOK=gh-FIXTURE-SENTINEL-4075
 mkdir -p "$T/h/bin" "$T/h/env" "$T/h/state" "$T/h/logs" "$T/stub" "$T/run" "$T/gs" "$T/bs"
 cp "$DIR/bin/fleet-conf.sh" "$DIR/bin/board-fetch.sh" "$T/h/bin/"
+scratch_install_closure bin/lib/curl-auth.sh "$T/h" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 cat > "$T/h/fleet.conf" <<'CONF'
 # <project> <repo> <prod> <board-api-prefix> <offset>
 ghproj  o/r  https://gh.example     -           9
@@ -95,7 +96,11 @@ while [ $# -gt 0 ]; do
     -o) out="$2"; shift ;;
     -w) fmt="$2"; shift ;;
     -m|--max-time|--connect-timeout) shift ;;
-    -H) case "$2" in "Authorization: Bearer "*) auth="${2#Authorization: Bearer }" ;; esac; shift ;;
+    # TEST-CHANGE: BH-11972, bin/board-fetch.sh sends the header on a file descriptor.
+    -H) h="$2"; case "$h" in @*) h=$(cat "${h#@}") ;; esac
+        case "$h" in "Authorization: Bearer "*) auth="${h#Authorization: Bearer }" ;; esac; shift ;;
+    # TEST-CHANGE BH-11972: the board token comes on stdin (`-K -`), never as an argument.
+    -K) h=$(sed -n 's/^header = "Authorization: Bearer \(.*\)"$/\1/p'); [ -z "$h" ] || auth="$h"; shift ;;
     -f) fail=1 ;;
     http*) url="$1" ;;
   esac
@@ -128,6 +133,9 @@ if [ "$fail" = 1 ] && [ "$code" -ge 400 ]; then echo "curl: (22) The requested U
 printf '%s\n' "$body"
 SH
 chmod +x "$T/stub/gh" "$T/stub/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/stub" || exit 1
 
 # ---- fixtures ---------------------------------------------------------------
 # GitHub: #101 a feature with 3 comments, #102 a question nobody answered, a PR

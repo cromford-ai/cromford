@@ -32,6 +32,7 @@ for f in hotfix-migrate.sh apply-migrations.sh check-migration-appliable.sh; do
   [ -f "$DIR/bin/$f" ] && cp "$DIR/bin/$f" "$T/h/bin/$f"
 done
 cp "$DIR/bin/lib/gh-repo-token.sh" "$DIR/bin/lib/gh-ci-read.sh" "$T/h/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T/h" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 printf '#!/bin/bash\nexit 0\n' > "$T/h/bin/beat.sh"; chmod +x "$T/h/bin/beat.sh"
 printf '#!/bin/bash\nexit 0\n' > "$T/h/bin/gh-token.sh"; chmod +x "$T/h/bin/gh-token.sh"
 : > "$T/h/env/global.env"

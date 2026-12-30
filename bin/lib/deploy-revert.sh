@@ -2,9 +2,14 @@
 # bin/lib/deploy-revert.sh — decide on, and open, the revert of a bad deploy
 # (BH-11925). Sourced, never executed; it defines dr_* functions only.
 #
-# CALLER: bin/deploy-train.sh, when production never served the batch. It opens
-# at most one revert, through drg_gate (bin/lib/deploy-rollback-guard.sh).
-# bin/deploy-stop.sh ends a stop.
+# TWO CALLERS. bin/deploy-train.sh, when production never served the batch, and
+# bin/deploy-watch.sh, when production serves it and a live check fails (BH-12016).
+# Both open at most one revert, through drg_gate (bin/lib/deploy-rollback-guard.sh).
+# bin/deploy-stop.sh ends a stop. The watch sets three more globals; empty is
+# the train:
+#   DR_BY     the `by` field of a deploy_revert row (train)
+#   DR_LANE   the lane of an alert and of the PR trailer (deploy-train)
+#   DR_CHECK  the check that failed: smoke | signin. In the row as `check`.
 #
 # THE MODE. Settings row deploy_watch.mode.<project>, then deploy_watch.mode:
 #   off      nothing but a log line
@@ -14,9 +19,8 @@
 #            the coverage row (ledger deploy_watch/<project>) shows a live check
 #            and a signed-in check that worked, and the drill row
 #            (revert_drill/fleet) is green and not old. If not, the mode is
-#            observe and the log names the missing part. The lanes that write
-#            the two rows are the next slice of BH-11925: until they run, no act
-#            row can act.
+#            observe and the log names the missing part. bin/deploy-watch.sh
+#            writes the first row, bin/deploy-revert-drill.sh the second.
 # No row is the caller's fallback (the train: act, as before this ticket). An
 # outage or a bad value is observe, never act.
 #
@@ -26,7 +30,11 @@
 #
 # Inputs are the caller's globals, as for drg_gate: PROJECT SLUG TARGET SHAS
 # (one full sha per line, oldest first) REPO_DIR LOG. Ledger kinds written:
-#   deploy_revert/<project>@<sha>  observed | opened | stopped
+#   deploy_revert/<project>@<sha>  observed | opened | stopped; and by the watch
+#                                  opening | waiting | conflict | cap | stale
+# THE REVIEW REQUEST. Only the hub has the lead token. A box that cannot send it
+# writes review=hub in its `opened` row and rings the hub (dr_opened_put);
+# bin/deploy-revert-review.sh sends it there.
 #   deploy_stop/<project>          stopped | cleared
 # Clock seam: DEPLOY_ROLLBACK_NOW (epoch seconds), as for drg_gate.
 # gh-rest: no-graphql
@@ -46,15 +54,19 @@ dr_now() { case "${DEPLOY_ROLLBACK_NOW:-}" in ''|*[!0-9]*) date -u +%s ;; *) pri
 dr_log() { [ -n "${LOG:-}" ] && echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') [${PROJECT:-?}] $*" >> "$LOG"; return 0; }
 dr_alert() { # dr_alert <warn|critical> <id> <text> — one condition, one alert
   local r; r=$(_dr_root); [ -n "$r" ] && [ -x "$r/bin/lane-alert.sh" ] || { dr_log "alert not sent (no lane-alert.sh): $3"; return 0; }
-  "$r/bin/lane-alert.sh" --severity "$1" --id "$2" deploy-train "[$PROJECT] $3" >/dev/null 2>&1 || dr_log "alert failed: $3"
+  "$r/bin/lane-alert.sh" --severity "$1" --id "$2" "${DR_LANE:-deploy-train}" "[$PROJECT] $3" >/dev/null 2>&1 || dr_log "alert failed: $3"
 }
 
 # dr_knob <name> — settings row deploy_watch.<name>. The numbers here are the
-# documented fallbacks; the seed file bh-11925-deploy-revert-knobs.sql has the same.
+# documented fallbacks; the seed files bh-11925-deploy-revert-knobs.sql and
+# bh-12016-deploy-watch-knobs.sql have the same.
 dr_knob() {
   local def v rc=2
   case "$1" in
-    drill_max_age_d) def=40 ;; stop_ttl_s) def=604800 ;; verified_rows) def=1000 ;; *) return 1 ;;
+    drill_max_age_d) def=40 ;; stop_ttl_s) def=604800 ;; verified_rows) def=1000 ;;
+    window_min) def=30 ;; recheck_wait_s) def=30 ;; batch_max) def=20 ;; signin_wait_s) def=20 ;; signin_timeout_s) def=180 ;;
+    version_timeout_s) def=15 ;; claim_stale_s) def=1800 ;; parallel) def=4 ;; review_rows) def=200 ;;
+    *) return 1 ;;
   esac
   if [ "$(type -t setting_get)" = function ]; then v=$(setting_get "deploy_watch.$1" 2>/dev/null); rc=$?; fi
   if [ "$rc" = 0 ]; then
@@ -97,10 +109,22 @@ _dr_row() {
   [ -n "$DR_ST" ] || return 1
 }
 
-# DR_COMPLETE_JQ — is a deploy_watch detail a complete coverage row? A check that
-# fails now (state failing) has worked before when it has an ok_at.
-DR_COMPLETE_JQ='def worked: (.state == "ok" or .state == "failing") and ((.ok_at // 0) > 0);
+# DR_WORKED_JQ, DR_COMPLETE_JQ — did one check of a deploy_watch detail work, and
+# is the detail a complete coverage row? A check that fails now (state failing)
+# has worked before when it has an ok_at.
+DR_WORKED_JQ='def worked: (.state == "ok" or .state == "failing") and ((.ok_at // 0) > 0);'
+DR_COMPLETE_JQ="$DR_WORKED_JQ"'
   (.checks.smoke // {} | worked) and (.checks.signin // {} | worked)'
+
+# dr_live_exempt <project> — rc 0 when a merge of this project puts nothing on a
+# production site by itself: no site, deploy.<project>.kind = none, or a hand
+# release. Those projects have no live check. The caller loads deploy-kind.sh and
+# release-model.sh.
+dr_live_exempt() {
+  local u; u=$("$(_dr_bin fleet-conf.sh)" "$1" prod 2>/dev/null)
+  case "$u" in https://*|http://*) ;; *) return 0 ;; esac
+  [ "$(deploy_kind "$1" 2>/dev/null)" = none ] || release_is_staging "$1"
+}
 
 # dr_act_ready <project> — rc 0 when an act row may act. Else DR_NOT_READY.
 dr_act_ready() {
@@ -149,14 +173,31 @@ _dr_runtime() {
   return 1
 }
 
+# _dr_qa_failed — the merges of the batch that the post-merge QA of this box says
+# FAIL for, in batch order. Its file has one line per run: `<date> <time> <build
+# key> <sha8> <verdict>`; the last line of a merge counts. DR_QA_DONE names
+# another file: the revert drill gives the QA list of its scratch box.
+_dr_qa_failed() {
+  local bad; bad=$(awk '{v[$4]=$5} END{for (s in v) if (v[s] == "FAIL") print s}' "${DR_QA_DONE:-$(_dr_root)/state/postmerge-qa-done.txt}" 2>/dev/null)
+  [ -n "$bad" ] || return 1
+  awk 'NR==FNR {bad[$1]; next} substr($1,1,8) in bad' <(printf '%s\n' "$bad") <(printf '%s\n' "$1")
+}
+
 # dr_pick — the smallest set of merges that explains the failure. Prints
 # `<rule> <sha>...`, the shas in the order of SHAS. First rule that matches:
 #   single        the batch has one merge
+#   qa-fail       the SIGN-IN check failed and the post-merge QA says FAIL for
+#                 some merges, but not for all of them
 #   only-runtime  exactly one merge changes a runtime file
 #   batch         everything else, and a diff that cannot be read
 dr_pick() {
   local all n pick="" s c rc; all=$(grep . <<<"$SHAS"); n=$(grep -c . <<<"$all")
   if [ "$n" = 1 ]; then printf 'single %s\n' "$all"; return 0; fi
+  if [ "${DR_CHECK:-}" = signin ]; then
+    pick=$(_dr_qa_failed "$all"); c=$(grep -c . <<<"$pick")
+    if [ "$c" -gt 0 ] && [ "$c" -lt "$n" ]; then echo "qa-fail $(tr '\n' ' ' <<<"$pick" | sed 's/ *$//')"; return 0; fi
+    pick=""
+  fi
   c=0
   while read -r s; do
     rc=0; _dr_runtime "$s" || rc=$?
@@ -272,8 +313,24 @@ dr_migration_why() {
 dr_row_put() {
   [ "$(type -t job_ledger_put)" = function ] || return 1
   job_ledger_put deploy_revert "$PROJECT@$TARGET" "$1" \
-    "$(jq -nc --arg r "$2" --arg s "$3" --arg b "${SHAS:-}" --argjson at "$(dr_now)" --argjson x "$4" \
-      '{v:1, by:"train", rule:$r, shas:($s|split(" ")|map(select(length>0))|.[0:20]), batch:($b|split("\n")|map(select(length>0))|.[0:20]), at:$at} + $x')" >/dev/null 2>&1
+    "$(jq -nc --arg by "${DR_BY:-train}" --arg c "${DR_CHECK:-}" --arg r "$2" --arg s "$3" --arg b "${SHAS:-}" --argjson at "$(dr_now)" --argjson x "$4" \
+      '{v:1, by:$by, rule:$r, shas:($s|split(" ")|map(select(length>0))|.[0:20]), batch:($b|split("\n")|map(select(length>0))|.[0:20]), at:$at} + (if $c == "" then {} else {check:$c} end) + $x')" >/dev/null 2>&1
+}
+
+# dr_opened_put <rule> <migration> <why> — the `opened` row of the PR that
+# dr_open_pr made. The row comes before the ring: the hub reads it. With no row
+# the hub never sends the request, so DR_NOTE then has the command for a person.
+_DR_HUB_NOTE='; the hub sends the review request'
+dr_opened_put() {
+  dr_row_put opened "$1" "$(tr '\n' ' ' <<<"$DR_REVERTED")" \
+    "$(jq -nc --argjson p "$DR_PR" --arg u "$DR_URL" --arg h "$DR_HEAD" --arg v "$DR_REVIEW" --arg n "$DR_NOTE" --arg m "$2" --arg w "$3" \
+      '{pr:$p, url:$u, head:$h, review:$v, note:$n, migration:$m, why:$w, mode:"act"}')" || {
+    DR_NOTE="${DR_NOTE/"$_DR_HUB_NOTE"/; review request failed, run on the hub: bin/harness-ctl.sh review $SLUG $DR_PR $DR_HEAD}"
+    dr_log "the opened row of PR #$DR_PR was not written$DR_NOTE"; return 1; }
+  [ "$DR_REVIEW" = hub ] || return 0
+  _dr_load lcw_ring lead-chain-wake.sh && lcw_ring lead-land "$SLUG" "$DR_PR" "$DR_HEAD" \
+    || dr_log "the hub was not rung for PR #$DR_PR — its next land run sends the review request"
+  return 0
 }
 
 # dr_observe <migration> <what failed> — what act mode would do, once per
@@ -301,12 +358,12 @@ dr_observe() {
 # open the PR in the hotfix lane and ask for its review. A picked subset that
 # does not revert is tried one more time as the whole batch. Never a push to main.
 # rc 0: DR_PR DR_URL DR_HEAD DR_REVERTED (one sha per line) DR_NOTE (what failed
-#       after the PR was open; empty when nothing did)
+#       after the PR was open; empty when nothing did) DR_REVIEW (sent | hub)
 # rc 1: the revert does not apply; DR_NOTE is no | partial | empty | push
 # rc 2: GitHub did not return a PR number; the next run may try again
 dr_open_pr() {
   local want rb wt ok=no body title rc=1 try
-  DR_PR=; DR_URL=; DR_HEAD=; DR_REVERTED=; DR_NOTE=
+  DR_PR=; DR_URL=; DR_HEAD=; DR_REVERTED=; DR_NOTE=; DR_REVIEW=
   _dr_load gi_git git-identity.sh || { DR_NOTE=no; dr_log "bin/lib/git-identity.sh did not load"; return 1; }
   # Keep the order of SHAS (oldest first), whatever order the caller picked in.
   want=$(grep -xF "$(tr ' ' '\n' <<<"$1" | grep .)" <<<"$SHAS")
@@ -341,7 +398,7 @@ The code goes back. The migration files stay as they are on main, and the databa
     { printf '%s\n' "$body" > "$bf"; } 2>/dev/null || { rm -f "$bf"; bf=""; }
     _dr_load pr_trailers_apply pr-trailers.sh || true
     if [ -n "$bf" ] && command -v pr_trailers_apply >/dev/null 2>&1; then
-      pr_trailers_apply "$bf" lane:deploy-train none || dr_log "pr trailers: could not write $bf — PR opened without trailers"
+      pr_trailers_apply "$bf" "lane:${DR_LANE:-deploy-train}" none || dr_log "pr trailers: could not write $bf — PR opened without trailers"
     elif [ -z "$bf" ]; then dr_log "pr trailers: could not write $wt.prbody — PR opened without trailers"; fi
     DR_URL=$(cd "$wt" && gh pr create -R "$SLUG" -B main -H "$rb" -t "$title" --body-file "${bf:--}" <<<"$body" 2>/dev/null)  # gh-guard-allow: a write, moved here from deploy-train.sh; no decision reads GraphQL, and no PR number is rc 2
     [ -z "$bf" ] || rm -f "$bf"
@@ -379,14 +436,14 @@ _dr_revert_all() {
 }
 
 # _dr_hotfix_lane — the labels that put the PR in the hotfix lane, and the one
-# review request its head-bound approval waits for (as _mrb_finish does).
+# review request its head-bound approval waits for (as _mrb_finish does). A box
+# without the lead token leaves the request to the hub (DR_REVIEW=hub).
 _dr_hotfix_lane() {
   local h; h=$(_dr_root)
   _dr_load main_red_label_resolve main-red-label.sh && _dr_load hotfix_label hotfix-lib.sh && _dr_load gh_rest gh-rest.sh \
     && hotfix_labels_add "$SLUG" "$DR_PR" "$(main_red_label_resolve "$h")" "$(hotfix_label "$h")" 2>/dev/null || DR_NOTE="; label failed"
-  if [ -n "$h" ] && [ -x "$h/bin/lead-verdict.sh" ]; then
-    "$h/bin/lead-verdict.sh" request "$SLUG" "$DR_PR" "$DR_HEAD" >/dev/null 2>&1 || DR_NOTE="$DR_NOTE; review request failed"
-  else DR_NOTE="$DR_NOTE; review request failed"; fi
+  DR_REVIEW=sent
+  [ -n "$h" ] && "$h/bin/lead-verdict.sh" request "$SLUG" "$DR_PR" "$DR_HEAD" >/dev/null 2>&1 || { DR_REVIEW=hub; DR_NOTE="$DR_NOTE$_DR_HUB_NOTE"; }
   [ -z "$DR_NOTE" ] || dr_log "revert PR #$DR_PR is open$DR_NOTE"
 }
 

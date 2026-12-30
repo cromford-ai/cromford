@@ -10,7 +10,9 @@
 # justification the rule already requires, and hands both to the reviewer.
 #
 # Counts, over test files only, between <base-sha> and HEAD:
-#   deleted_files   whole test files removed
+#   deleted_files   whole test files removed, or renamed to a path that is not a
+#                   test. A move inside the test set with the same content is
+#                   reported (MOVED_TEST_FILES) and not counted.
 #   deleted_cases   NET loss of test-case openers per surviving file (a retitle or
 #                   a split removes an opener and adds one back: reported as
 #                   reworded_cases, not counted as a deletion)
@@ -57,16 +59,53 @@ is_test_path() {
 # NUL-delimited throughout. The first version joined paths with spaces and let
 # the shell split them, so a tampered test at "tests/my suite.test.js" was
 # silently invisible and the scan reported a clean bill of health.
-git diff --name-only "$BASE"...HEAD >/dev/null 2>&1 || { echo "SCAN_FAILED diff against $BASE failed"; exit 3; }
-TESTS=()
-while IFS= read -r -d '' f; do
-  is_test_path "$f" && TESTS+=("$f")
-done < <(git diff -z --name-only "$BASE"...HEAD 2>/dev/null)
+#
+# --no-renames on every diff of the judged range (BH-11952, F520). With rename
+# detection, git gives only the NEW path of a renamed file. A test that moved out
+# of the test set was then in no list here. The flag also wins over a
+# diff.renames setting of the repo.
+git diff --no-renames --name-only "$BASE"...HEAD >/dev/null 2>&1 || { echo "SCAN_FAILED diff against $BASE failed"; exit 3; }
 
-DEL_FILES=0; DEL_LIST=""; DEL_SET=""
-while IFS= read -r -d '' f; do
-  is_test_path "$f" && { DEL_FILES=$((DEL_FILES+1)); DEL_LIST="$DEL_LIST $f"; DEL_SET="$DEL_SET$f"$'\n'; }
-done < <(git diff -z --name-only --diff-filter=D "$BASE"...HEAD 2>/dev/null)
+# A plain move inside the test set loses no coverage. It is a deleted test file
+# and an ADDED test file with the same content (the same blob), one for one. A
+# move that also edits the file is a deletion: the TEST-CHANGE: block says why.
+runner_name() { # runner_name <path> -> the file NAME says "test" to a runner
+  case "${1##*/}" in *.test.*|*.spec.*|*_test.go|*_test.py|test_*.py|*Test.java|*Tests.cs|*test*.sh) return 0 ;; esac
+  return 1
+}
+same_kind() { # same_kind <old> <new> -> a runner that took <old> also takes <new>
+  # x.test.js -> x.test.js.disabled, or -> x.js, keeps the content and stops the test.
+  [ "${1##*.}" = "${2##*.}" ] || return 1
+  ! runner_name "$1" || runner_name "$2"
+}
+CH_ST=(); CH_BLOB=(); CH_PATH=(); CH_MOVED=()
+while IFS= read -r -d '' meta && IFS= read -r -d '' f; do
+  is_test_path "$f" || continue
+  # :<old mode> <new mode> <old blob> <new blob> <status>
+  read -r _ _ oblob nblob st <<<"$meta"
+  [ "$st" = D ] && nblob="$oblob"
+  CH_ST+=("$st"); CH_BLOB+=("$nblob"); CH_PATH+=("$f"); CH_MOVED+=(0)
+done < <(git diff -z --raw --no-abbrev --no-renames "$BASE"...HEAD 2>/dev/null)
+MOVED=0; MOVED_LINES=""
+for i in "${!CH_PATH[@]}"; do
+  [ "${CH_ST[$i]}" = D ] || continue
+  for j in "${!CH_PATH[@]}"; do
+    [ "${CH_BLOB[$j]}" = "${CH_BLOB[$i]}" ] && [ "${CH_ST[$j]}" = A ] && [ "${CH_MOVED[$j]}" = 0 ] || continue
+    same_kind "${CH_PATH[$i]}" "${CH_PATH[$j]}" || continue
+    CH_MOVED[$i]=1; CH_MOVED[$j]=1; MOVED=$((MOVED+1))
+    MOVED_LINES="$MOVED_LINES  ${CH_PATH[$i]} -> ${CH_PATH[$j]}"$'\n'
+    break
+  done
+done
+
+# Both sides of a move stay out of every count: the new path adds no case, so it
+# cannot pay for a stub, and an old skip marker is not a new one.
+TESTS=(); DEL_FILES=0; DEL_LIST=""; DEL_SET=""
+for i in "${!CH_PATH[@]}"; do
+  [ "${CH_MOVED[$i]}" = 0 ] || continue
+  f="${CH_PATH[$i]}"; TESTS+=("$f")
+  [ "${CH_ST[$i]}" = D ] && { DEL_FILES=$((DEL_FILES+1)); DEL_LIST="$DEL_LIST $f"; DEL_SET="$DEL_SET$f"$'\n'; }
+done
 
 # ---- BH-1047: contract-first lineage ---------------------------------------
 # A contract-first decomposition ships a `.0` child whose test bodies are named
@@ -224,7 +263,9 @@ if [ -n "$CONTRACT_BRANCHES" ]; then
         # unmerged branch the `.0` was itself stacked on.
         zero_wrote "$f" "$ON_ZRE" || continue
         CONTRACT_FILES="$CONTRACT_FILES$f"$'\n'
-      done < <(git diff -z --name-only --diff-filter=A "$CMB..$CBS" 2>/dev/null)
+        # --find-renames, not --no-renames: this list EXEMPTS files. A suite that
+        # the `.0` only renamed is not its work, and its cases are not stubs.
+      done < <(git diff -z --find-renames --name-only --diff-filter=A "$CMB..$CBS" 2>/dev/null)
     fi
   fi
 fi
@@ -284,7 +325,7 @@ DEL_CASES=0; REWORDED=0; ADD_SKIPS=0; ADD_ASSERT=0; RM_ASSERT=0
 STUB_FLIPS=0; PAIR_LINES=""; UNPAIR_LINES=""; DEL_NAMES=""
 if [ "${#TESTS[@]}" -gt 0 ]; then
   # One diff pass over the test files only, pathspecs passed as argv.
-  DIFF=$(git diff "$BASE"...HEAD -- "${TESTS[@]}" 2>/dev/null) || DIFF=""
+  DIFF=$(git diff --no-renames "$BASE"...HEAD -- "${TESTS[@]}" 2>/dev/null) || DIFF=""
   ADD_SKIPS=$(grep -cE "$SKIP_RE" <<<"$DIFF" 2>/dev/null || true)
   ADD_ASSERT=$(grep '^+' <<<"$DIFF" | grep -cE "$ASSERT_RE" 2>/dev/null || true)
   RM_ASSERT=$(grep '^-' <<<"$DIFF" | grep -cE "$ASSERT_RE" 2>/dev/null || true)
@@ -329,7 +370,7 @@ if [ "${#TESTS[@]}" -gt 0 ]; then
   COMMENT_RE='^[[:space:]]*(//|#|/\*|\*|--)'
   declare -A F_A=() F_REALNET=() F_STUBNET=() F_REALTXT=() F_STUBTXT=() F_STUBWHY=()
   for f in "${TESTS[@]}"; do
-    FDIFF=$(git diff "$BASE"...HEAD -- "$f" 2>/dev/null) || FDIFF=""
+    FDIFF=$(git diff --no-renames "$BASE"...HEAD -- "$f" 2>/dev/null) || FDIFF=""
     a=$(grep -E "$ADD_CASE_RE" <<<"$FDIFF" 2>/dev/null | grep -oE "$TOKEN_RE" | wc -l | tr -d ' ')
     case "$a" in ''|*[!0-9]*) a=0 ;; esac
     # A whole-file deletion is NEVER a stub flip, whatever the file is called
@@ -544,6 +585,7 @@ echo "BLOCKING_COUNT: $BLOCKING (deletions only — skip markers are reported, n
 echo "ASSERTION_DELTA: $ASSERT_DELTA (added=$ADD_ASSERT removed=$RM_ASSERT) — reported, not gated"
 echo "REWORDED_CASES: $REWORDED (case openers removed and re-added in the same file — retitles or splits; reported, not gated)"
 [ -n "$DEL_LIST" ] && echo "DELETED_TEST_FILES:$DEL_LIST"
+[ "$MOVED" -gt 0 ] && { echo "MOVED_TEST_FILES: $MOVED (same content at a new test path; reported, not gated)"; printf '%s' "$MOVED_LINES"; }
 # Everything below is AFTER the four count lines and the deleted-file list, so
 # every grep the callers already run (^TAMPER_COUNT, ^BLOCKING_COUNT: [1-9] in
 # bin/run-build.sh and bin/evidence-summary.sh, deleted_cases=N, REWORDED_CASES,

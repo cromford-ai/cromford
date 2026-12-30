@@ -109,6 +109,10 @@ printf '%s\n' "2026-09-23 13:26:00Z [project-5] plan claude: class=account-exhau
   > "$T/machine-failovers.log"
 FOB64=$(base64 < "$T/machine-failovers.log" | tr -d '\n')
 
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() {
   : > "$H/logs/fly-pool.log"; : > "$H/logs/ALERTS.log"; : > "$T/fly-calls"; : > "$T/acct-calls"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \

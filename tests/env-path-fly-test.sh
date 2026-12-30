@@ -172,8 +172,9 @@ done <<< "$SLICE"
 # ---------------------------------------------------------------------------
 # Three since BH-1572: global.env, <project>.env, and the model-routes bundle —
 # all three machine-side paths, all three literal.
+# TEST-CHANGE BH-11972: four. The App token has its own machine file, gh-token.
 PUSH_N=$(grep -c '"/run/harness-env/' "$DIR/bin/fly-dispatch.sh")
-[ "$PUSH_N" = "3" ] && ok || bad "(e) fly-dispatch.sh literal push targets: $PUSH_N, want 3"
+[ "$PUSH_N" = "4" ] && ok || bad "(e) fly-dispatch.sh literal push targets: $PUSH_N, want 4"
 
 echo "env-path-fly-test: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

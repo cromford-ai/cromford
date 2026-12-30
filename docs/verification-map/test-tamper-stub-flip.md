@@ -42,7 +42,9 @@ Since BH-1047 the scanner classifies each removed opener as a **stub** or a
   normalisation, dotted-name equality for Python; bare packages never pair).
   A stub with no such replacement counts as a deletion exactly as before.
 
-What is deliberately NOT exempt: a whole test FILE deleted, the `.0` contract
+What is deliberately NOT exempt: a whole test FILE deleted, or renamed to a path
+that is not a test (BH-11952; a move inside the test set with the same content is
+clean and is listed under `MOVED_TEST_FILES`), the `.0` contract
 child deleting its own stubs, a marker that appears only on an ADDED line, a
 real case that merely sits under a stub, a real case a marker comment reaches
 past a line of setup, a suite created by an unmerged ticket the `.0` child is

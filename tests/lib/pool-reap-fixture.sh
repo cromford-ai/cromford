@@ -68,6 +68,9 @@ if [ -n "$FILE" ]; then exec "$REAL" "${FLAGS[@]}" < "$FILE"; fi
 exec "$REAL" "${FLAGS[@]}"
 B64
   chmod +x "$H/bin/beat.sh" "$H/bin/result-prefix-ok.sh" "$H/bin/fly-envbundle.sh" "$T/fakebin"/*
+  # TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+  . "$DIR/tests/lib/pool-creds.bh-11972.sh" || exit 1
+  pool_creds "$H"
 }
 
 prf_run_pool() { # prf_run_pool [VAR=value...]

@@ -23,6 +23,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/flaky-e2e-ledger.bh-10652-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -59,6 +61,7 @@ done
 printf '#!/bin/bash\nexec python3 -I "%s/fake-gh.py" "$@"\n' "$FIX" > "$SB/gh"
 printf '#!/bin/bash\nexec python3 -I "%s/fake-board.py" "$@"\n' "$FIX" > "$SB/curl"
 chmod +x "$SB/gh" "$SB/curl"
+board_getent "$SB" || exit 1
 cat > "$H/fleet.conf" <<'EOF'
 cromford example-org/cromford https://hub.example - 0 box-a
 project-3  example-org/project-3  https://project-3.example  /api/board  2  box-a

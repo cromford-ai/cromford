@@ -278,7 +278,11 @@ HOLD() { # HOLD <file> <pr#> <merge-commit>
   exit 0
 }
 
-MIG_API() { curl -sf -m "${2:-60}" -H "Authorization: Bearer $MIG_TOKEN" -H "User-Agent: curl/8" "$1"; }
+# Both tokens go to curl on a file descriptor, never as an argument (BH-11972).
+# No lib: every call fails, so the version read below ends the tick.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$BIN/lib/curl-auth.sh" 2>/dev/null || curl_auth() { return 2; }
+MIG_API() { curl_auth "$MIG_TOKEN" -sf -m "${2:-60}" -H "User-Agent: curl/8" "$1"; }
 # is_applied <status-json> <filename> — true iff the app's own ledger lists the
 # file applied. Handles both response shapes: {applied:[...]} (project-1/project-2/
 # project-3) and project-4's multi-target {targets:{prod:{applied:[...]},staging:{...}}}
@@ -309,7 +313,7 @@ CANDS=$(jq -r '[ .[] | select(.mergeCommit != null)
 git -C "$RDIR" fetch -q origin >/dev/null 2>&1 || true
 
 # ---- 2. Deploy gate input: what sha is prod serving right now? -------------
-SERVING=$(curl -sf -m 20 -H "Authorization: Bearer $VER_TOKEN" -H "User-Agent: curl/8" "$VER_URL" \
+SERVING=$(curl_auth "$VER_TOKEN" -sf -m 20 -H "User-Agent: curl/8" "$VER_URL" \
   | jq -r '.sha // empty' 2>/dev/null)
 [ -n "$SERVING" ] || { LOGLINE "version endpoint $VER_URL not answering — skipping this tick"; exit 0; }
 
@@ -399,7 +403,7 @@ while IFS=$'\t' read -r NUM AUTHOR MC; do
     # Job row opened BEFORE the POST: a crash mid-apply leaves an honest
     # "running" row rather than an apply the DB never heard about.
     mig_job_open "$FN"
-    RES=$(curl -sf -m 300 -X POST -H "Authorization: Bearer $MIG_TOKEN" -H "Content-Type: application/json" \
+    RES=$(curl_auth "$MIG_TOKEN" -sf -m 300 -X POST -H "Content-Type: application/json" \
       -H "User-Agent: curl/8" -d "$(jq -nc --arg f "$FN" --arg a "$([ "${CC_KEY:-}" = "$NUM $FN" ] && printf 'contract-change:%s' "$CC_BY" || printf autopilot)" '{filename:$f, actor:$a}')" \
       "$BASE/api/internal/migrations/apply") || FAIL "$FN" "$NUM" "apply POST failed (curl/HTTP error)"
     OK=$(jq -r '.ok // false' <<<"$RES" 2>/dev/null)

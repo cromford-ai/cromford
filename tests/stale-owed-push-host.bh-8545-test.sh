@@ -21,6 +21,8 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/stale-owed-push-host.bh-8545-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null || { echo "jq missing — skipping"; exit 0; }
 
@@ -49,6 +51,7 @@ cat >> "$SSH_IN"
 exit 0
 STUB
 chmod +x "$FB/curl" "$FB/ssh"
+board_getent "$FB" || exit 1
 
 # sweep <case> <box> [ip] — a fresh scratch harness whose one project is on
 # <box>, then one project-mode run of the real lane script.

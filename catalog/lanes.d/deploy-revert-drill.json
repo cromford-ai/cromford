@@ -1,0 +1,32 @@
+{
+  "id": "deploy-revert-drill",
+  "name": "Monthly drill of the deploy revert (scratch box, no vendor call)",
+  "scope": "hub",
+  "script": "bin/deploy-revert-drill.sh",
+  "cadence": "40 5 1 * *",
+  "boxes": [
+    "hub"
+  ],
+  "switch": {
+    "kind": "flag",
+    "name": "lane-off-deploy-revert-drill",
+    "aliases": []
+  },
+  "wired": true,
+  "knobs": [
+    {
+      "env": "DEPLOY_ROLLBACK_NOW",
+      "type": "int",
+      "default": 0,
+      "zero_means": null,
+      "note": "BH-12016 test seam: epoch seconds of the drill row, read as ${DEPLOY_ROLLBACK_NOW:-<date +%s>}. NOT settable from the control plane.",
+      "settable": false
+    }
+  ],
+  "stats": {
+    "cost_stage": null,
+    "cost_project_filter": null,
+    "lanes_row": false,
+    "log": "logs/deploy-revert-drill.log"
+  }
+}

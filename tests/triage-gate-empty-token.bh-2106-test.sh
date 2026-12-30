@@ -28,6 +28,7 @@ H="$T/h"
 mkdir -p "$H/bin/lib" "$H/env" "$H/state" "$H/logs" "$T/fakebin"
 cp "$DIR/bin/triage-gate.sh" "$DIR/bin/fleet-conf.sh" "$H/bin/"
 cp "$DIR/bin/lib/board-creds.sh" "$DIR/bin/lib/internal-token.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 chmod +x "$H/bin/"*.sh
 . "$DIR/tests/lib/model-route-stub.sh" || exit 1
 model_routes_fixture "$H" || exit 1
@@ -52,7 +53,11 @@ printf 'DUP_APP_BASE=https://x.invalid\nA_INTERNAL_API_TOKEN=secret-a\nB_INTERNA
 
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
-printf '%s\n' "\$*" >> "$T/curl.log"
+# TEST-CHANGE: BH-11972, a header sent on a file descriptor (-H @file) is logged
+# as its text, so E5 still sees which token went with the URL.
+LOG=""
+for a in "\$@"; do case "\$a" in @*) a=\$(cat "\${a#@}") ;; esac; LOG="\$LOG\${LOG:+ }\$a"; done
+printf '%s\n' "\$LOG" >> "$T/curl.log"
 URL="\${!#}"
 case "\$URL" in
   */boards)           printf '{"boards":[{"id":"b1"}]}\n' ;;

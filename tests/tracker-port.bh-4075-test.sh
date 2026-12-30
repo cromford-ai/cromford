@@ -23,6 +23,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/tracker-port.bh-4075-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -119,6 +121,7 @@ fi
 exit 0
 SH
 chmod +x "$T/stub/curl" "$T/stub/gh"
+board_getent "$T/stub" || exit 1
 printf 'TK-552.0: contract — metrics table + read API\nTS-552.1: dashboard tile\n' > "$T/s/titles"
 jq -n '{ticket: {id: "cmParent01", key: "LG-9", priority: "high", status: "todo",
   description: "<p>Ship the ledger export.</p>\n\n## Rollout\n\n### Wave 1: Schema\nAdd the export table.\n\n### Wave 2: API\nafter: Schema\nServe the export.\n\n### Wave 3: UI\nafter: Schema, API\nShow it & <b>bold</b>.\n"}}' > "$T/s/parent.json"

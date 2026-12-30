@@ -299,7 +299,7 @@ function route(m, path, body) {
   if (m === 'POST' && path === '/r307') return [307, { location: `http://localhost:${PORT}/login-ok` }, ''];
   if (m === 'GET' && path === '/echo') return [200, {}, page('Echo', form('/echo'))];
   if (m === 'POST' && path === '/echo') return [200, {}, page('Echoed', `<p>Signed in as ${f.get('username')}</p>`)];
-  if (m === 'GET' && path === '/otp-echo') return [200, {}, page('Code', '<form method="post" action="/otp-echo"><input name="otp" autocomplete="one-time-code"><button type="submit">Verify</button></form>')];
+  if (m === 'GET' && path === '/otp-echo') return [200, {}, page('Sign in: your code', '<form method="post" action="/otp-echo"><input name="otp" autocomplete="one-time-code"><button type="submit">Verify</button></form>')];
   if (m === 'POST' && path === '/otp-echo') return [200, {}, page('Code echoed', `<p>Code was ${f.get('otp')}</p>`)];
   if (m === 'POST' && path === '/login-ok') return [303, { location: '/home' }, ''];
   if (m === 'POST' && path === '/beacon-post') return [200, {}, 'ok'];
@@ -490,9 +490,12 @@ run_agent g1d 127.0.0.1,localhost "{\"action\":\"goto\",\"url\":\"$GB/cross\"}" 
 grep -q '^POST ' "$GLOG" && bad "G1: the cross-host form posted: $(grep '^POST' "$GLOG")" || ok
 
 # ── V3b — a code the page echoes back is [code] in the obs ──────────────────
-A_ENV="WEB_TASK_TOTP_CLOCK=$CLOCK" run_agent v3b 127.0.0.1 "{\"action\":\"goto\",\"url\":\"$GB/otp-echo\"}" '{"action":"type_otp"}' '{"action":"done","answer":"x"}'
-[ "$(outc type_otp)" = 'ok: otp passed (127.0.0.1)' ] && grep -q 'Code was \[code\]' "$AD/obs-03.json" 2>/dev/null && ok \
-  || bad "V3b: an echoed code must show as [code]: '$(outc type_otp)' $(jq -r .text "$AD/obs-03.json" 2>/dev/null)"
+# TEST-CHANGE BH-11952 (F232): type_otp needs a sign_in before it, so the case
+# signs in first. The echo check is the same, two steps later.
+A_ENV="WEB_TASK_TOTP_CLOCK=$CLOCK" run_agent v3b 127.0.0.1 "{\"action\":\"goto\",\"url\":\"$GB/echo\"}" '{"action":"sign_in"}' \
+  "{\"action\":\"goto\",\"url\":\"$GB/otp-echo\"}" '{"action":"type_otp"}' '{"action":"done","answer":"x"}'
+[ "$(outc type_otp)" = 'ok: otp passed (127.0.0.1)' ] && grep -q 'Code was \[code\]' "$AD/obs-05.json" 2>/dev/null && ok \
+  || bad "V3b: an echoed code must show as [code]: '$(outc type_otp)' $(jq -r .text "$AD/obs-05.json" 2>/dev/null)"
 grep -qw "$(code_at "$(cat "$CLOCK")")" "$AD"/*.json && bad "V3b: the echoed code is in a run file" || ok
 
 # ── V9 — screenshots after the first step mask the password input ───────────

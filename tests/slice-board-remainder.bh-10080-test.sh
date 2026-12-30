@@ -26,6 +26,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/slice-board-remainder.bh-10080-test.sh   exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
@@ -115,6 +117,7 @@ fi
 exit 1
 SH
 chmod +x "$T/stub/curl" "$T/stub/gh"
+board_getent "$T/stub" || exit 1
 printf '[{"id":"rb-1","capabilities":["dependencies"]}]\n' > "$T/boards-cap.json"
 
 unset GH_TOKEN GITHUB_TOKEN SLICE_BOARD_FILE_OWNER 2>/dev/null || true
@@ -482,6 +485,7 @@ fi
 exit 1
 SH
 chmod +x "$T/mafake/curl" "$T/mafake/gh"
+board_getent "$T/mafake" || exit 1
 ma_run() {
   : > "$MB/REQS.log"; rm -f "$MH/spawned.txt"
   ( export HARNESS="$MH" FLEET_CONF="$MH/fleet.conf" MB JOBS_ALERT=0 PATH="$T/mafake:$PATH"

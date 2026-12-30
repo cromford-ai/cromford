@@ -1262,17 +1262,19 @@ PATH. Those three are the ONLY values — `off` is not a synonym for `0`, becaus
 `bin/agent-call.sh` and the pre-push hook both read anything-but-`0` as armed
 and a shim that disagreed would leave a half-disarmed box. An unrecognized value
 is treated as 1 and alerts, the same rule as `OVERLAP_DEFER_ENFORCE`.
-`IRON_LAW_LANES` picks the fenced stages for both halves, so the two mechanisms
-cannot be armed for different lanes.
+`stage_guarded` in `bin/agent-call.sh` picks the fenced stages for both halves, so
+the two mechanisms cannot be armed for different lanes: every stage except
+`IRON_LAW_EXEMPT`, or exactly `IRON_LAW_LANES` when that is set (BH-11952).
 
 **The refusal does not leak what it refused.** The hook sees the command as the
 model typed it (`"$DATABASE_URL"`); a PATH shim sees argv AFTER the shell
 expanded it, so an expanded connection string arrives in the fence's hands and
 would otherwise be written to `logs/findings.log` — which `bin/rule-miner.sh`
-bundles into a GitHub PR body — and to the `state/lane-fence/` ledger. The shim
-redacts userinfo and password flags ONCE, before it classifies and before it
-records, so no unredacted path exists. The HOST survives, because the host is
-what the classifier decides on.
+bundles into a GitHub PR body — and to the `state/lane-fence/` ledger. The
+classifier judges the real command, and the shim and the guard write only the
+output of `redact_cmd` (`bin/lib/redact-cmd.sh`, BH-11952). If that library cannot
+run, the record names the rule and not the command. The HOST survives, because a
+reader of the record needs it.
 
 **It fails open, loudly.** No classifier on the box, no jq, an unreadable
 verdict: the command RUNS and one ALERTS line says the lane is unguarded — once
@@ -1340,10 +1342,12 @@ and it is also one never-expiring credential copied onto every machine that ever
 `flags/gh-app-tokens-off` exists, and `GH_TOKEN` keeps exactly what `global.env` set. The
 whole rollback is `touch flags/gh-app-tokens-off`.
 
-**Fly pool builders get their own.** `bin/fly-pool.sh` replaces the `GH_TOKEN=` line in each
-machine's env bundle (`bin/fly-envbundle.sh` writes the owning box's PAT there) with a
-freshly minted repo-scoped token before pushing the bundle. The line is *replaced*, not
-appended, because the builder's `set -a; . global.env` would otherwise take the later value.
+**Fly pool builders get their own.** `bin/fly-pool.sh` writes a freshly minted repo-scoped
+token as the `GH_TOKEN=` line of each machine's env bundle before pushing the bundle.
+`bin/fly-envbundle.sh` writes no such line (BH-11972). An older line is *replaced*, not
+appended to, because the builder's `set -a; . global.env` would otherwise take the later
+value. With no App token the machine is not started: the unarmed path above is for a build
+on a box.
 A machine that is destroyed leaves behind an hour of one repo, not the fleet's GitHub
 identity.
 

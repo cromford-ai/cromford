@@ -111,6 +111,9 @@ esac
 exit 0
 EOF
 chmod +x "$T/fakebin/curl"
+# CI leaves HARNESS_TEST_SANDBOX unset, so the board host needs an address (BH-11972).
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/fakebin" || exit 1
 
 B="$T/b"
 fresh() {

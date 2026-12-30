@@ -100,6 +100,10 @@ case "\$m \$url" in
 esac
 SH
 chmod +x "$T/pbin/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call; the
+# stub answers a documentation address, so no case does a DNS lookup.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/pbin" || exit 1
 PATH="$T/pbin:$PATH"
 
 # File-backed ledger recorders (they run inside the lib's subshells too).

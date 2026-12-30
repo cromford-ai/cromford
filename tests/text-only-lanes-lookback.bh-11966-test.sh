@@ -26,7 +26,7 @@ eq()  { if [ "$2" = "$3" ]; then ok; else bad "$1: want [$3] got [$2]"; fi; }
 H="$T/h"; SINK="$T/sink"; RUN="$H/state/lookback/unit"; OUT="$RUN/clusters.json"
 FX="$DIR/tests/fixtures/lookback/cluster"
 mkdir -p "$H/logs" "$H/locks" "$H/flags" "$H/catalog/prompts" "$RUN" "$T/fakebin" "$T/home/.claude" "$SINK"
-for s in bin/agent-call.sh bin/lib/lookback-common.sh bin/lib/lookback-cluster.sh; do
+for s in bin/agent-call.sh bin/iron-law-guard.sh bin/lib/lookback-common.sh bin/lib/lookback-cluster.sh; do
   scratch_install_closure "$s" "$H" >/dev/null || bad "scratch_install_closure $s failed"
 done
 cp "$DIR/catalog/prompts/lookback-cluster.md" "$H/catalog/prompts/"

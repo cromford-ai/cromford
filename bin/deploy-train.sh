@@ -577,8 +577,7 @@ dr_open_pr "${PICK#* }" "Automatic rollback (deploy train, per the operator 2026
 if [ "$DR_RC" = 0 ]; then
   NUM=$DR_PR; PRURL=$DR_URL; BATCH_SHAS=$SHAS
   SHAS=$DR_REVERTED; drg_record "$NUM" "$PRURL"; SHAS=$BATCH_SHAS
-  dr_row_put opened "$RULE" "$(tr '\n' ' ' <<<"$DR_REVERTED")" \
-    "$(jq -nc --argjson p "$NUM" --arg u "$PRURL" --arg n "$DR_NOTE" --arg m "$MIG" '{pr:$p, url:$u, note:$n, migration:$m, mode:"act"}')" || true
+  dr_opened_put "$RULE" "$MIG" "$FAIL_REASON" || true  # before the beat: it can change DR_NOTE
   mkdir -p "$HARNESS/state/merge-queue/$PROJECT"; touch "$HARNESS/state/merge-queue/$PROJECT/$NUM"
   "$HARNESS/bin/merge-queue.sh" "$PROJECT" >/dev/null 2>&1
   # The hook is optional (see the VERSION_URL gate above): a bare

@@ -8,17 +8,18 @@
 # in env/global.env, no env/gh-pat), so `bin/gh-token.sh --pat` printed nothing
 # and bin/fly-envbundle.sh died "bundle missing GH_TOKEN". bin/fly-pool.sh reads
 # any bundle failure as "destroy, job stays queued", so every cromford and
-# project-8 pool spawn failed, the main-red fix included. The pool
-# never ships that PAT anyway: it swaps the line for a builders-App token.
+# project-8 pool spawn failed, the main-red fix included. Since
+# BH-11972 the bundle holds no PAT in any mode, so no missing PAT can stop it.
 #
 # PINNED:
-#   A  armed `fly-envbundle.sh <p> <dir> --pool` with no PAT: rc 0, a WARN, no
-#      GH_TOKEN line; then fly-pool.sh's REAL swap block (lifted by its markers)
-#      puts the App token in.
-#   B  no third arg (fly-dispatch) with no PAT still dies, armed or not.
-#   C  the swap block refuses the spawn when the mint ALSO fails and the bundle
-#      has no PAT (destroy + unclaim, rc 1); with a PAT it still ships the PAT.
-#   D  unarmed `--pool` with no PAT still dies; a junk third arg is a usage die.
+#   A  armed `fly-envbundle.sh <p> <dir> --pool`: rc 0 and no GH_TOKEN line, with
+#      and without a PAT on the box; then fly-pool.sh's REAL swap block (lifted
+#      by its markers) puts the App token and the machine token in.
+#   B  no third arg (fly-dispatch) builds the same bundle, armed or not.
+#   C  the swap block refuses the spawn when the mint gives nothing, and when it
+#      gives a PAT: rc 1, the row unclaimed, the cap slot back, the dir gone.
+#   D  unarmed: the bundle builds and the swap block refuses. A junk third arg
+#      is a usage die.
 #   E  ensure-box-gh-app-default.sh refuses the logout while the keyring is the
 #      only plain PAT (rc 3, one --id alert naming env/gh-pat) and completes it
 #      once env/gh-pat exists.
@@ -84,13 +85,16 @@ run_eb() {
   RC=$?
 }
 
-# ── A1: armed, --pool, no PAT → rc 0, WARN, no GH_TOKEN line ───────────────
+# ── A1: armed, --pool → rc 0, no GH_TOKEN line ─────────────────────────────
 arm; run_eb none a1 --pool
 [ "$RC" = 0 ] && ok || bad "A1: armed --pool with no PAT must build (rc $RC: $(cat "$T/cap/eb-a1.err"))"
 grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' "$T/out-a1/global.env" 2>/dev/null && ok || bad "A1: the bundle keeps CLAUDE_CODE_OAUTH_TOKEN"
 grep -q '^GH_TOKEN=' "$T/out-a1/global.env" 2>/dev/null && bad "A1: a GH_TOKEN line appeared from nowhere" || ok
-grep -q 'WARN: bundle has no GH_TOKEN' "$T/cap/eb-a1.err" && ok || bad "A1: stderr must carry the WARN, got: $(cat "$T/cap/eb-a1.err")"
-grep -q 'env/gh-pat' "$T/cap/eb-a1.err" && ok || bad "A1: the WARN must name env/gh-pat (what fly-dispatch still needs)"
+# TEST-CHANGE BH-11972: this pinned a WARN that the PAT is missing. No launcher
+# wants one now, so a bundle without it is no finding.
+grep -qE 'GH_TOKEN|gh-pat' "$T/cap/eb-a1.err" && bad "A1: stderr complains about a PAT: $(cat "$T/cap/eb-a1.err")" || ok
+run_eb pat a1p --pool
+[ "$RC" = 0 ] && ! grep -rqE 'GH_TOKEN|ghp_' "$T/out-a1p" && ok || bad "A1: a box that has a PAT must ship none either (rc $RC)"
 
 # ── the swap block lifted from bin/fly-pool.sh by its markers ───────────────
 BLOCK=$(sed -n '/^ *# >>> pool gh credential swap/,/^ *# <<< pool gh credential swap/p' "$DIR/bin/fly-pool.sh")
@@ -99,6 +103,9 @@ cat > "$T/swap.sh" <<EOF
 set -uo pipefail
 HARNESS="$H"
 . "\$HARNESS/bin/lib/gh-app-auth.sh"
+. "$DIR/bin/lib/builder-token.sh"
+bt_alert_once() { printf 'ALERT %s\n' "\$*" >> "$T/pool.log"; }
+BT_TOKEN=hmt1.fixture.swap JOBS_URL=https://jobs.fixture.invalid
 say() { echo "fly-pool: \$*" >> "$T/pool.log"; }
 destroy_machine() { printf '%s\n' "\$*" >> "$T/destroy.calls"; }
 pool_unclaim() { printf '%s\n' "\$*" >> "$T/unclaim.calls"; }
@@ -110,7 +117,7 @@ pool_gh_answered() { echo hub; }
 pool_gh_token() {
   case " \$* " in
     *" --installation-id "*) [ -n "\${MINT:-}" ] && echo 4242 ;;
-    *" --expires-at "*) [ -n "\${MINT:-}" ] && echo 2026-10-06T09:00:00Z ;;
+    *" --expires-at "*) [ -n "\${MINT:-}" ] && echo "\$MINTEXP" ;;
     *) [ -n "\${MINT:-}" ] && echo "\$MINT" ;;
   esac
 }
@@ -120,10 +127,10 @@ $BLOCK
 }
 f; echo "RC=\$?"
 EOF
-# run_swap <bundle dir> <mint answer or empty> -> SRC
+# run_swap <bundle dir> <mint answer or empty> [expiry] -> SRC
 run_swap() {
   : > "$T/pool.log"; : > "$T/destroy.calls"; : > "$T/unclaim.calls"; : > "$T/unrecord.calls"
-  SRC=$(env -i PATH="/usr/bin:/bin" HOME="$T" MINT="$2" bash "$T/swap.sh" "$1" 2>"$T/cap/swap.err" | sed -n 's/^RC=//p')
+  SRC=$(env -i PATH="/usr/bin:/bin" HOME="$T" MINT="$2" MINTEXP="${3-2026-10-06T09:00:00Z}" bash "$T/swap.sh" "$1" 2>"$T/cap/swap.err" | sed -n 's/^RC=//p')
 }
 
 # ── A2: the App token fills the PAT-less bundle ─────────────────────────────
@@ -132,10 +139,11 @@ run_swap "$T/out-a1" ghs_poolfixture
 [ "$(grep -c '^GH_TOKEN=' "$T/out-a1/global.env" 2>/dev/null)" = 1 ] && grep -qx 'GH_TOKEN=ghs_poolfixture' "$T/out-a1/global.env" && ok \
   || bad "A2: the bundle must carry exactly one GH_TOKEN=<App token>"
 [ "$(cat "$T/out-a1/gh-token" 2>/dev/null)" = ghs_poolfixture ] && ok || bad "A2: \$TMP/gh-token must hold the App token for rotation"
+grep -qx 'HARNESS_SECRET=hmt1.fixture.swap' "$T/out-a1/global.env" && ok || bad "A2: the bundle must carry the machine token"
 [ ! -s "$T/destroy.calls" ] && [ ! -s "$T/unclaim.calls" ] && ok || bad "A2: nothing may be destroyed or unclaimed"
 [ ! -s "$T/unrecord.calls" ] && ok || bad "A2: a shipped machine keeps its spawn-cap slot, got: $(cat "$T/unrecord.calls")"
 
-# ── C: armed, no PAT, the mint fails too → refuse the spawn ─────────────────
+# ── C: armed, the mint gives nothing → refuse the spawn ─────────────────────
 run_eb none c --pool
 run_swap "$T/out-c" ""
 [ "$SRC" = 1 ] && ok || bad "C: the swap block must return 1 when no credential is left, got '$SRC'"
@@ -143,34 +151,44 @@ run_swap "$T/out-c" ""
 # destroy: the exit spawns nothing and says so.
 [ ! -s "$T/destroy.calls" ] && ok || bad "C: the swap runs before the launch, so nothing may be destroyed, got: $(cat "$T/destroy.calls")"
 grep -q 'no machine spawned, job stays queued' "$T/pool.log" && ok || bad "C: the log must say no machine spawned, got: $(cat "$T/pool.log")"
-[ "$(grep -c 'no GitHub credential' "$T/unclaim.calls")" = 1 ] && ok || bad "C: pool_unclaim once with 'no GitHub credential', got: $(cat "$T/unclaim.calls")"
-grep -q 'carries no PAT' "$T/pool.log" && ok || bad "C: the log must say the bundle carries no PAT, got: $(cat "$T/pool.log")"
+[ "$(grep -c 'no credential for BH-1: no App token for example-org/proj-repo' "$T/unclaim.calls")" = 1 ] && ok || bad "C: pool_unclaim once with the reason, got: $(cat "$T/unclaim.calls")"
+grep -q 'BH-1: no App token for example-org/proj-repo' "$T/pool.log" && ok || bad "C: the log must name the repo with no App token, got: $(cat "$T/pool.log")"
+grep -q '^ALERT proj builder-credential ' "$T/pool.log" && ok || bad "C: one alert for the project, got: $(cat "$T/pool.log")"
+[ ! -e "$T/out-c" ] && ok || bad "C: the bundle dir must be gone"
 [ "$(cat "$T/unrecord.calls")" = "BH-1 1700000000" ] && ok \
   || bad "C: the no-credential exit must give back the spawn-cap slot once (BH-4859), got: $(cat "$T/unrecord.calls")"
 
-# ── C2: the mint fails but the bundle has a PAT → ship it (today) ───────────
-run_eb pat c2 --pool
-grep -qx 'GH_TOKEN=ghp_boxpatfixture' "$T/out-c2/global.env" 2>/dev/null && ok || bad "C2: with a PAT the --pool bundle carries it"
-grep -q 'WARN' "$T/cap/eb-c2.err" && bad "C2: no WARN when the PAT is there" || ok
-run_swap "$T/out-c2" ""
-[ "$SRC" = 0 ] && ok || bad "C2: rc 0 when the PAT ships, got '$SRC'"
-[ ! -s "$T/destroy.calls" ] && ok || bad "C2: nothing destroyed when the PAT ships"
-[ ! -s "$T/unrecord.calls" ] && ok || bad "C2: a shipped machine keeps its spawn-cap slot, got: $(cat "$T/unrecord.calls")"
-grep -q 'shipping the PAT' "$T/pool.log" && ok || bad "C2: 'shipping the PAT' logged as today"
-
-# ── B: no third arg (fly-dispatch) with no PAT still dies, armed or not ────
-for st in armed unarmed; do
-  [ "$st" = armed ] && arm || unarm
-  run_eb none "b-$st"
-  [ "$RC" != 0 ] && ok || bad "B/$st: a dispatch bundle with no PAT must die"
-  grep -q 'bundle missing GH_TOKEN' "$T/cap/eb-b-$st.err" && grep -q 'gh-token.sh --pat example-org/proj-repo printed nothing' "$T/cap/eb-b-$st.err" && ok \
-    || bad "B/$st: the die names gh-token.sh and the repo, got: $(cat "$T/cap/eb-b-$st.err")"
+# ── C2: gh-token.sh answers with a PAT → refuse it ──────────────────────────
+# TEST-CHANGE BH-11972: C2 pinned "the mint fails, ship the PAT". A builder runs
+# repository code, so a PAT is refused: it has no expiry, or it has the prefix of
+# a person's token when only the second call minted.
+for x in "" 2026-10-06T09:00:00Z; do
+  run_eb pat c2 --pool
+  run_swap "$T/out-c2" ghp_mintfixture "$x"
+  [ "$SRC" = 1 ] && ok || bad "C2 [$x]: a PAT must be refused, got rc '$SRC'"
+  [ ! -e "$T/out-c2" ] && ok || bad "C2 [$x]: the bundle dir must be gone"
+  grep -q 'is not an App token' "$T/pool.log" && ok || bad "C2 [$x]: the log must say why, got: $(cat "$T/pool.log")"
+  [ "$(cat "$T/unrecord.calls")" = "BH-1 1700000000" ] && [ "$(wc -l < "$T/unclaim.calls")" = 1 ] && ok \
+    || bad "C2 [$x]: the slot goes back and the row is unclaimed once"
 done
 
-# ── D: unarmed --pool with no PAT still dies ────────────────────────────────
+# ── B: no third arg (fly-dispatch) builds the same bundle, armed or not ────
+# TEST-CHANGE BH-11972: B and D pinned a die when the box has no PAT.
+for st in armed unarmed; do
+  [ "$st" = armed ] && arm || unarm
+  for m in none pat; do
+    run_eb "$m" "b-$st"
+    [ "$RC" = 0 ] && [ -s "$T/out-b-$st/global.env" ] && ! grep -rqE 'GH_TOKEN|ghp_' "$T/out-b-$st" && ok \
+      || bad "B/$st/$m: a dispatch bundle must build and hold no PAT (rc $RC: $(cat "$T/cap/eb-b-$st.err"))"
+  done
+done
+
+# ── D: unarmed: the bundle builds, the swap block refuses ───────────────────
 unarm; run_eb none d --pool
-[ "$RC" != 0 ] && ok || bad "D: unarmed --pool with no PAT must die"
-grep -q 'not armed for App tokens' "$T/cap/eb-d.err" && ok || bad "D: the die says the hub is not armed, got: $(cat "$T/cap/eb-d.err")"
+[ "$RC" = 0 ] && ok || bad "D: the bundle does not read the App files (rc $RC)"
+run_swap "$T/out-d" ghs_poolfixture
+[ "$SRC" = 1 ] && grep -q 'not armed for App tokens' "$T/pool.log" && ok \
+  || bad "D: the swap block must refuse on an unarmed hub, got rc '$SRC': $(cat "$T/pool.log")"
 
 # ── D2: a junk third arg is a usage die and writes nothing ──────────────────
 arm; run_eb pat d2 --poool
@@ -252,7 +270,7 @@ grep -q 'nothing to log out' "$T/cap/en-e6.out" && ok || bad "E6: says 'nothing 
   || bad "G: bin/fly-pool-rollout.sh smoke must call fly-envbundle.sh with --pool"
 DISP=$(grep 'fly-envbundle.sh' "$DIR/bin/fly-dispatch.sh" | grep -v '^ *#')
 [ -n "$DISP" ] && ! grep -q -- '--pool' <<<"$DISP" && ok \
-  || bad "G: bin/fly-dispatch.sh must call fly-envbundle.sh WITHOUT --pool (it ships the PAT as-is), got: $DISP"
+  || bad "G: bin/fly-dispatch.sh must call fly-envbundle.sh WITHOUT --pool (the hub cache is for the pool alone), got: $DISP"
 
 # ── F: no fixture token value leaks anywhere we captured ────────────────────
 LEAK=$(grep -rlE 'ghp_[a-z]*fixture|ghs_[a-z]*fixture' "$T/cap" "$T/pool.log" "$H/logs" 2>/dev/null)

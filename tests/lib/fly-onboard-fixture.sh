@@ -36,6 +36,10 @@ fly_onboard_fixture() {
   printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/logs/harden-state.log"\nexit 0\n' "$FX" \
     > "$FX/bin/harden-state.sh"
   chmod +x "$FX/bin"/*.sh
+  # The smoke machine needs a machine token (BH-11972); the real one and each
+  # refusal are in tests/fly-machine-token.bh-11951-test.sh.
+  . "$DIR/tests/lib/pool-creds.bh-11972.sh" || exit 1
+  pool_creds_machine_token "$FX"
 
   # Two projects, so "never touch another project's anything" is testable.
   # box-small is deliberately NOT the hub name.

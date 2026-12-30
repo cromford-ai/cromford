@@ -13,6 +13,7 @@
 #      hub's env/<project>.env value
 #   N2 stale unset is exactly the stale HBUNDLE_G_* names (never HBUNDLE_P_*,
 #      HBUNDLE_SYNCED_AT, HBUNDLE_GX or a non-HBUNDLE secret)
+#   N6 but an HBUNDLE_P_* name that the builder allow-list refuses is unset
 #   N3 settings row pool.envbundle_ssh.<p>=off does not block --no-box
 #   N4 --no-box --dry-run in either order: names only, 0 import; unknown flag rc 2
 #   N5 no HBUNDLE_P_* on the app: rc 0 and one WARN naming project-secrets.sh import
@@ -85,7 +86,7 @@ run() { # run <args...> [-- VAR=val ...]
   RC=$?; OUT=$(cat "$CAP/out"); ERR=$(cat "$CAP/err")
 }
 tmp_clean() { [ -z "$(find "$T/tmp" -mindepth 1 -maxdepth 1 2>/dev/null)" ]; }
-WITH_P='[{"Name":"HBUNDLE_P_BOARD_TOKEN"},{"Name":"HBUNDLE_SYNCED_AT"}]'
+WITH_P='[{"Name":"HBUNDLE_P_INTERNAL_API_TOKEN"},{"Name":"HBUNDLE_SYNCED_AT"}]'
 
 # ══ N1 a no-box sync ═════════════════════════════════════════════════════════
 reset; : > "$T/net.calls"
@@ -94,7 +95,7 @@ run --no-box -- FLY_LIST="$WITH_P"
 [ ! -s "$T/net.calls" ] && ok || bad "N1: 0 ssh, 0 gh-token, 0 owning-box lookups: $(cat "$T/net.calls")"
 [ "$(grep -c "secrets import --stage -a $POOL" "$CAP/fly.argv")" = 1 ] && ok || bad "N1: one import --stage: $(cat "$CAP/fly.argv")"
 grep -qx 'HBUNDLE_G_CLAUDE_CODE_OAUTH_TOKEN=fixture-hub-claude' "$CAP/import.txt" 2>/dev/null && ok || bad "N1: the hub's CLAUDE_CODE_OAUTH_TOKEN as HBUNDLE_G_: $(cut -d= -f1 "$CAP/import.txt" 2>/dev/null | tr '\n' ' ')"
-grep -qx 'HBUNDLE_G_RUNNER_X=fixture-runner' "$CAP/import.txt" 2>/dev/null && grep -qx 'HBUNDLE_G_HARNESS_SECRET=fixture-hub-secret' "$CAP/import.txt" 2>/dev/null && ok || bad "N1: RUNNER_* and HARNESS_SECRET ride"
+grep -qx 'HBUNDLE_G_RUNNER_X=fixture-runner' "$CAP/import.txt" 2>/dev/null && ! grep -q 'HARNESS_SECRET\|fixture-hub-secret' "$CAP/import.txt" && ok || bad "N1: RUNNER_* rides and the fleet bearer does not (BH-11972)"
 grep -qE '^HBUNDLE_SYNCED_AT=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' "$CAP/import.txt" 2>/dev/null && ok || bad "N1: the marker"
 grep -q '^HBUNDLE_P_' "$CAP/import.txt" 2>/dev/null && bad "N1: no HBUNDLE_P_ line in a no-box import" || ok
 grep -qE 'TELEGRAM_|ORGO_API_KEY|FLY_|GH_TOKEN' "$CAP/import.txt" 2>/dev/null && bad "N1: no hub-only key leaves: $(cut -d= -f1 "$CAP/import.txt")" || ok
@@ -107,10 +108,21 @@ tmp_clean && ok || bad "N1: the temp dir is removed"
 
 # ══ N2 the stale set is only HBUNDLE_G_* ═════════════════════════════════════
 reset
-run --no-box -- FLY_LIST='[{"Name":"HBUNDLE_G_OLD"},{"Name":"HBUNDLE_P_BOARD_TOKEN"},{"Name":"HBUNDLE_SYNCED_AT"},{"Name":"HBUNDLE_GX"},{"Name":"HARNESS_SECRET"},{"Name":"HBUNDLE_G_RUNNER_X"}]'
+run --no-box -- FLY_LIST='[{"Name":"HBUNDLE_G_OLD"},{"Name":"HBUNDLE_P_INTERNAL_API_TOKEN"},{"Name":"HBUNDLE_SYNCED_AT"},{"Name":"HBUNDLE_GX"},{"Name":"HARNESS_SECRET"},{"Name":"HBUNDLE_G_RUNNER_X"}]'
 [ "$RC" = 0 ] && ok || bad "N2: rc 0, got $RC: $ERR"
 grep -qx "fly secrets unset --stage -a $POOL HBUNDLE_G_OLD" "$CAP/fly.argv" && ok || bad "N2: the unset argv is exactly HBUNDLE_G_OLD: $(grep unset "$CAP/fly.argv")"
 [ "$(grep -c 'secrets unset' "$CAP/fly.argv")" = 1 ] && ok || bad "N2: one unset call"
+
+# ══ N6 a project name that the builder allow-list refuses is unset (BH-11972) ═══
+reset
+REFUSED='[{"Name":"HBUNDLE_P_MIGRATION_TOKEN"},{"Name":"HBUNDLE_P_QA_DATABASE_URL"},{"Name":"HBUNDLE_P_QA_TEST_EMAIL"},{"Name":"HBUNDLE_P_REPO_SLUG"},{"Name":"HBUNDLE_G_RUNNER_X"},{"Name":"HBUNDLE_G_HARNESS_SECRET"},{"Name":"HBUNDLE_G_CONSOLE_URL"}]'
+run --no-box -- FLY_LIST="$REFUSED"
+[ "$RC" = 0 ] && ok || bad "N6: rc 0, got $RC: $ERR"
+[ "$(grep 'secrets unset' "$CAP/fly.argv" | tr ' ' '\n' | grep '^HBUNDLE_' | sort | paste -sd' ')" = "HBUNDLE_G_CONSOLE_URL HBUNDLE_G_HARNESS_SECRET HBUNDLE_P_MIGRATION_TOKEN HBUNDLE_P_QA_DATABASE_URL" ] \
+  && ok || bad "N6: the unset names: $(grep unset "$CAP/fly.argv")"
+grep -q '2 refused HBUNDLE_P' <<<"$OUT" && ok || bad "N6: the summary counts them: $OUT"
+reset; run --no-box --dry-run -- FLY_LIST="$REFUSED"
+grep -q 'HBUNDLE_P_MIGRATION_TOKEN' <<<"$OUT" && ! grep -q 'secrets unset' "$CAP/fly.argv" && ok || bad "N6: the dry run names it and unsets nothing: $OUT"
 
 # ══ N3 the BH-8316 ssh-off row does not block --no-box ═══════════════════════
 reset
@@ -123,11 +135,11 @@ rm -f "$H/state/settings-cache.json"
 for order in "--no-box --dry-run" "--dry-run --no-box"; do
   reset
   # shellcheck disable=SC2086 # two flags on purpose
-  run $order -- FLY_LIST='[{"Name":"HBUNDLE_G_OLD"},{"Name":"HBUNDLE_P_BOARD_TOKEN"}]'
+  run $order -- FLY_LIST='[{"Name":"HBUNDLE_G_OLD"},{"Name":"HBUNDLE_P_INTERNAL_API_TOKEN"}]'
   [ "$RC" = 0 ] && ok || bad "N4 ($order): rc 0, got $RC: $ERR"
   grep -q 'secrets import\|secrets unset' "$CAP/fly.argv" && bad "N4 ($order): a dry run changes nothing" || ok
   grep -q 'HBUNDLE_G_CLAUDE_CODE_OAUTH_TOKEN' <<<"$OUT" && grep -q 'HBUNDLE_G_OLD' <<<"$OUT" && ok || bad "N4 ($order): names what it would import and unset: $OUT"
-  grep -q 'HBUNDLE_P_BOARD_TOKEN' <<<"$OUT" && bad "N4 ($order): never lists an HBUNDLE_P_ name to unset" || ok
+  grep -q 'HBUNDLE_P_INTERNAL_API_TOKEN' <<<"$OUT" && bad "N4 ($order): never lists an HBUNDLE_P_ name to unset" || ok
   grep -q 'fixture\|=' <<<"$OUT" && bad "N4 ($order): names only, no value" || ok
 done
 reset; run --no-box --force

@@ -131,6 +131,10 @@ machine() { # machine <expires-at-offset|-> [rotated-at-offset]
      + (if $e == "" then {} else {gh_token_expires_at:$e} end)
      + (if $r == "" then {} else {gh_token_rotated_at:$r} end)' > "$MF"
 }
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 tick() { # tick [VAR=VAL ...] — one bin/fly-pool.sh pass over the scratch tree
   : > "$H/logs/fly-pool.log"; : > "$T/ghtok.log"; rm -f "$T/rec"/*
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLY_BIN_DIR="$T/fakebin" \
@@ -230,6 +234,19 @@ grep -q 'no fresher App token' "$H/logs/fly-pool.log" \
   && ok || bad "a refused rotation must say so: $(cat "$H/logs/fly-pool.log")"
 [ "$(jq -r '.gh_token_expires_at' "$MF")" = "$EXP0" ] \
   && ok || bad "a refused rotation must leave the record alone"
+# BH-11972: --expires-at answers from the cached row, so a failed mint can give
+# the PAT beside an expiry that IS later. The expiry test alone ships it.
+for pat in ghp_fixture github_pat_fixture; do
+  machine '+10 minutes'
+  EXP0=$(jq -r '.gh_token_expires_at' "$MF")
+  tick GHTOK_VALUE="$pat" GHTOK_EXP='+50 minutes'
+  bought && ok || bad "$pat: the rotation did not ask for a token, so this case proves nothing"
+  [ "$(rotated)" = 0 ] && ok || bad "$pat with a later expiry must not be logged as a rotation"
+  [ ! -e "$T/rec/token-$MID" ] && ok || bad "$pat with a later expiry was pushed to the machine"
+  grep -q 'no fresher App token' "$H/logs/fly-pool.log" && ok || bad "$pat: the refusal must be said"
+  [ "$(jq -r '.gh_token_expires_at' "$MF")" = "$EXP0" ] && ok || bad "$pat: the record must stay as it was"
+  grep -q "$pat" "$H/logs/fly-pool.log" && bad "$pat reached logs/fly-pool.log" || ok
+done
 
 # ══ 5. KILL FLAGS ═══════════════════════════════════════════════════════════
 machine '+10 minutes'

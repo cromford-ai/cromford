@@ -59,7 +59,7 @@ STUB
 cat > "$T/fake/ssh" <<'STUB'
 #!/bin/bash
 for a in "$@"; do case "$a" in root@*) printf '%s\n' "$a" >> "$CAP/ssh.calls" ;; esac; done
-printf '===GLOBAL===\nCLAUDE_CODE_OAUTH_TOKEN=tok-fixture-1\nGH_TOKEN=ghp_fixture_pat\n===PROJECT===\nX=1\n'
+printf '===GLOBAL===\nCLAUDE_CODE_OAUTH_TOKEN=tok-fixture-1\nGH_TOKEN=ghp_fixture_pat\n===PROJECT===\nQA_X=1\n'
 STUB
 # curl is never the real one: an unreachable worker.
 cat > "$T/fake/curl" <<'STUB'
@@ -70,7 +70,7 @@ STUB
 chmod +x "$BASE/bin/"*.sh "$T/fake/ssh" "$T/fake/curl"
 # The local extract (case D) reads these.
 printf 'CLAUDE_CODE_OAUTH_TOKEN=tok-fixture-1\n' > "$BASE/env/global.env"
-printf 'X=1\n' > "$BASE/env/$P.env"
+printf 'QA_X=1\n' > "$BASE/env/$P.env"
 
 # cache <h> <json values object> — a fresh settings cache, so setting_get
 # answers with no request.

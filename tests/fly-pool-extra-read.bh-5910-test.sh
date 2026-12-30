@@ -50,6 +50,9 @@ cat > "$T/swap.sh" <<EOF
 set -uo pipefail
 HARNESS="$H"
 . "\$HARNESS/bin/lib/gh-app-auth.sh"
+# TEST-CHANGE BH-11972: the block needs a machine token that is minted already.
+. "$DIR/bin/lib/builder-token.sh"
+BT_TOKEN=hmt1.fixture.swap JOBS_URL=https://jobs.fixture.invalid
 say() { echo "fly-pool: \$*" >> "$T/pool.log"; }
 destroy_machine() { printf '%s\n' "\$*" >> "$T/destroy.calls"; }
 pool_unclaim() { printf '%s\n' "\$*" >> "$T/unclaim.calls"; }

@@ -31,6 +31,8 @@
 # Idempotency-Key's position. No network, no real board, no model.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -84,6 +86,7 @@ esac
 exit 0
 SH
 chmod +x "$T/stub/curl"
+board_getent "$T/stub" || exit 1
 
 # The model. AGENT_MODE=spec writes the spec, labels files "the way a model did"
 # (title labels in children.txt), anything else writes nothing.

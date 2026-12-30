@@ -157,10 +157,13 @@ else
   # exit so the machine autostops rather than hanging unreachable.
   log "FATAL: tailscale up failed — posting fleet_alert and exiting"
   if [ -n "${CONSOLE_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ]; then
-    curl -s --max-time 15 -X POST -H "Authorization: Bearer $HARNESS_SECRET" \
+    # The project is in the body: the relay takes a beat for the token's own
+    # project only (BH-11972). The token goes on a file descriptor, never in an
+    # argument; inline, because no harness is on this disk yet.
+    curl -s --max-time 15 -X POST -H @/dev/fd/9 \
       -H 'Content-Type: application/json' \
-      -d "{\"kind\":\"fleet_alert\",\"host\":\"$HOST\",\"detail\":\"tailscale up failed on builder $PROJECT\"}" \
-      "$CONSOLE_URL/api/beat" >/dev/null 2>&1 || true
+      -d "$(jq -nc --arg p "$PROJECT" --arg h "$HOST" '{kind:"fleet_alert",project:$p,host:$h,detail:("tailscale up failed on builder "+$p)}')" \
+      "$CONSOLE_URL/api/beat" 9<<<"Authorization: Bearer $HARNESS_SECRET" >/dev/null 2>&1 || true
   fi
   exit 1
 fi
@@ -315,8 +318,9 @@ seed_deferred() { # seed_deferred <why> — rc 0 when the row was written
       '{rline:$r,machine:$m,at:$a}') || exit 1
     body=$(jq -nc --arg v "$PROJECT/$key" --arg a "$HOST" --arg d "$detail" \
       '{kind:"pool-result",key:$v,status:"result",actor:$a,detail:$d}') || exit 1
-    curl -sS -m 15 -o /dev/null -X PUT -H "Authorization: Bearer $HARNESS_SECRET" \
-      -H 'Content-Type: application/json' --data-binary "$body" "$JOBS_URL/api/ledger" )
+    curl -sS -m 15 -o /dev/null -X PUT -H @/dev/fd/9 \
+      -H 'Content-Type: application/json' --data-binary "$body" "$JOBS_URL/api/ledger" \
+      9<<<"Authorization: Bearer $HARNESS_SECRET" )
 }
 mkdir -p "$BOOT_ROOT/data/harness/bin" "$BOOT_ROOT/data/harness/fly"
 if [ -n "$SEED_UNSEAL_FAIL" ]; then

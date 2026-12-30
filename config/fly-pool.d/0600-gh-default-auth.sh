@@ -1,6 +1,12 @@
 # >>> gh default auth
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "$HARNESS/bin/lib/gh-app-auth.sh" ] && . "$HARNESS/bin/lib/gh-app-auth.sh"
+# BH-11972: a builder runs repository code, so it gets a one-project machine
+# token and never the fleet bearer. With no lib bt_mint is not found, and
+# spawn_one refuses.
+# shellcheck source=bin/lib/builder-token.sh
+. "$HARNESS/bin/lib/builder-token.sh" 2>/dev/null \
+  || { BT_WHY="bin/lib/builder-token.sh is missing"; say "$BT_WHY — no machine can be spawned"; }
 # #469's rate-limit identity line, on the same fail-open terms as the lib above.
 # shellcheck source=bin/lib/gh-limit-logger.sh
 [ -r "$HARNESS/bin/lib/gh-limit-logger.sh" ] && . "$HARNESS/bin/lib/gh-limit-logger.sh"

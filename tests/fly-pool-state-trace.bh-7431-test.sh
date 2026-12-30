@@ -77,6 +77,10 @@ for s in alert-line.sh beat.sh fly-envbundle.sh gh-token.sh pool-cap.sh sibling-
 done
 chmod +x "$H"/bin/*.sh 2>/dev/null
 
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 # --- the counting shim (the note's Appendix A, verbatim in behaviour) -------
 cat > "$SH/countshim" <<'SHIM'
 #!/bin/bash

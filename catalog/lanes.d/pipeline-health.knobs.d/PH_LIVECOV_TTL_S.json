@@ -1,0 +1,11 @@
+{
+  "env": "PH_LIVECOV_TTL_S",
+  "type": "int",
+  "default": 86400,
+  "min": 3600,
+  "max": 604800,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/pipeline-health.sh",
+  "note": "BH-12016: how often bin/pipeline-health.sh repeats the one digest line that names the projects with no complete live check after a deploy. Not a whole number falls back to 86400."
+}

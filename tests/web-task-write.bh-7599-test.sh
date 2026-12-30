@@ -143,7 +143,10 @@ const delta = async (before) => { const s = await state(); return { settings: s.
     ['W11', { tag: 'select', name: 'theme' }, false],
     ['W11b', { tag: 'input', type: 'text', name: 'theme' }, false],
     ['W12', { tag: 'button', type: 'button', name: 'Saved searches' }, false],
-    ['W12b', { tag: 'button', type: 'button', name: 'Unsubscribe info' }, false],
+    // TEST-CHANGE BH-11952 (F510): `unsubscribe` is a write word now, so the
+    // whole-word check of `subscribe` uses another name and W12b2 pins the new word.
+    ['W12b', { tag: 'button', type: 'button', name: 'Resubscribed users' }, false],
+    ['W12b2', { tag: 'button', type: 'button', name: 'Unsubscribe info' }, true],
     ['W12c', { tag: 'button', type: 'button', name: 'Menu', role: 'submit' }, true],
     ['W12d', { tag: 'button', type: 'button', name: 'Show more', inForm: true }, false],
   ];

@@ -15,7 +15,9 @@
 #         not-due      more than POOL_GH_TOKEN_ROTATE_BEFORE (1200) s left, or
 #                      rotated less than POOL_GH_TOKEN_ROTATE_EVERY (1800) s ago
 #         no-fresher   the mint gave no token, or no expiry later than the old
-#                      one (bin/gh-token.sh prints the PAT when a mint fails)
+#                      one (bin/gh-token.sh prints the PAT when a mint fails),
+#                      or the answer is a person's token (bt_app_token_ok,
+#                      BH-11972), or bin/lib/builder-token.sh is missing
 #         rotated <expires_at>
 #                      <env-dir>/gh-token and gh-installation-id written (mode
 #                      600, temp file + mv), GH_TOKEN in <env-dir>/global.env
@@ -81,7 +83,13 @@ docker_pool_token_rotate() {
   tok=$("$root/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life "$ml" "$slug" 2>/dev/null | tr -d ' \t\r\n') || tok=""
   newexp=$("$root/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life "$ml" --expires-at "$slug" 2>/dev/null | tr -d ' \t\r\n') || newexp=""
   nexp=0; [ -n "$newexp" ] && nexp=$(date -u -d "$newexp" +%s 2>/dev/null) || nexp=0
-  if [ -z "$tok" ] || [ "$nexp" -le "$exp" ]; then tok=""; echo no-fresher; return 0; fi
+  # A failed mint can give the PAT beside the later expiry of a cached row. With
+  # no guard function the check fails, so nothing is written.
+  # shellcheck source=bin/lib/builder-token.sh
+  declare -F bt_app_token_ok >/dev/null || . "${BASH_SOURCE[0]%/*}/builder-token.sh" 2>/dev/null || true
+  if [ -z "$tok" ] || [ "$nexp" -le "$exp" ] || ! bt_app_token_ok "$newexp" "$tok" 2>/dev/null; then
+    tok=""; echo no-fresher; return 0
+  fi
   ninst=$("$root/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life "$ml" --installation-id "$slug" 2>/dev/null | tr -d ' \t\r\n') || ninst=""
   case "$ninst" in *[!0-9]*) ninst="" ;; esac
   if ! _dpt_put "$envd" gh-token "$tok"; then tok=""; echo "keep token-write-failed"; return 0; fi

@@ -1,0 +1,49 @@
+# catalog/agent-env.d/build.tsv: the credentials a stage session keeps (BH-11952 F229).
+# <stage>[/<project>] TAB <ENV name> TAB <why>. Read by bin/lib/agent-env.sh.
+# `-` = the stage needs none. *_INTERNAL_API_TOKEN is the only glob.
+# The credential of the stage's own runner always passes; do not list it.
+plan	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+plan	JIRA_API_TOKEN	reads the thread of a Jira board
+plan	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+plan	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+plan	LOCKS_TOKEN	the lock service that the project prompts call
+plan	SENTRY_API_TOKEN	bin/sentry-lookup.sh, for an error ticket
+plan	GH_TOKEN	gh reads: PRs, issues, checks
+plan	GH_EXTRA_READ_TOKEN	gh reads of a second org
+preplan	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+preplan	JIRA_API_TOKEN	reads the thread of a Jira board
+preplan	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+preplan	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+preplan	LOCKS_TOKEN	the lock service that the project prompts call
+preplan	GH_TOKEN	gh reads: PRs, issues, checks
+preplan	GH_EXTRA_READ_TOKEN	gh reads of a second org
+preplan-files	-	reads the repo only
+decompose	*_INTERNAL_API_TOKEN	reads and comments on the project board (prompts/<project>.md)
+decompose	JIRA_API_TOKEN	reads the thread of a Jira board
+decompose	CONFLUENCE_API_TOKEN	reads the pages that a Jira ticket links
+decompose	PROJECT_2_DATABASE_URL	project-2 board reads, in SQL
+decompose	LOCKS_TOKEN	the lock service that the project prompts call
+decompose	GH_TOKEN	gh reads: PRs, issues, checks
+decompose	GH_EXTRA_READ_TOKEN	gh reads of a second org
+replan	-	judges the text in its prompt
+execute	GH_TOKEN	gh reads: PRs, issues, checks
+execute	GH_EXTRA_READ_TOKEN	gh reads of a second org
+fix	GH_TOKEN	gh reads: PRs, issues, checks
+fix	GH_EXTRA_READ_TOKEN	gh reads of a second org
+review	GH_TOKEN	gh reads: PRs, issues, checks
+review	GH_EXTRA_READ_TOKEN	gh reads of a second org
+lead-review	GH_TOKEN	gh reads: PRs, issues, checks
+lead-review	GH_EXTRA_READ_TOKEN	gh reads of a second org
+qa	VERCEL_AUTOMATION_BYPASS_SECRET	opens a protected preview or prod URL
+qa	QA_CLERK_SECRET_KEY	signs in a test user
+qa	GH_TOKEN	gh reads: PRs, issues, checks
+qa	GH_EXTRA_READ_TOKEN	gh reads of a second org
+prodqa	VERCEL_AUTOMATION_BYPASS_SECRET	opens a protected preview or prod URL
+prodqa	QA_CLERK_SECRET_KEY	signs in a test user
+repro	QA_CLERK_SECRET_KEY	signs in a test user
+repro	VERCEL_AUTOMATION_BYPASS_SECRET	opens a protected preview or prod URL
+feature-map-draft	QA_CLERK_SECRET_KEY	signs in a test user
+disprove	-	no tools: it only answers text
+break-it	-	no tools: it only answers text
+ci-log-reader	-	reads one log file
+video-points	-	no tools: it only answers text

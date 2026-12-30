@@ -359,6 +359,10 @@ esac
 # Fingerprint is ONE JSON object {boardId: [ticket,...]} so the self-write
 # classifier can diff it. Old "bid:[...]" text fingerprints fail to parse there
 # and fail-open to RUN, which then absorbs the new format — self-migrating.
+# The board token goes to curl on a file descriptor, never as an argument (BH-11972).
+# No lib: every call fails, which is this script's failed-request path.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || curl_auth() { return 2; }
 fetch_fingerprint() { # -> fingerprint on stdout, rc!=0 on any failure
   command -v jq >/dev/null || return 1
   # Jira and Linear (TRK_GATE): the OPEN labeled list through the contract,
@@ -493,14 +497,14 @@ PYEOF
   fi
   [ -n "$BASE" ] && [ -n "$TOKEN" ] || return 1
   local boards ids fp all='{}' rawf capped derived='[]' pfx dk
-  boards=$(curl -sf -m 20 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" "$BASE$BP/boards") || return 1
+  boards=$(curl_auth "$TOKEN" -sf -m 20 -H "User-Agent: curl/8" "$BASE$BP/boards") || return 1
   ids=$(jq -r '(.boards? // .) | .[]?.id' <<<"$boards" 2>/dev/null) || return 1
   [ -n "$ids" ] || return 1
   while IFS= read -r bid; do
     # Write the listing to a file so a 500-row body never lands on jq argv
     # (same MAX_ARG_STRLEN cliff as the merge below).
     rawf=$(mktemp) || return 1
-    curl -sf -m 20 -H "Authorization: Bearer $TOKEN" -H "User-Agent: curl/8" \
+    curl_auth "$TOKEN" -sf -m 20 -H "User-Agent: curl/8" \
       "$BASE$BP/boards/$bid/tickets" -o "$rawf" || { rm -f "$rawf"; return 1; }
     # `(.blocked | type) == "boolean"` and NOT jq's `//`: `false // x` falls
     # through to x, so the alternative operator would read an UNBLOCKED ticket

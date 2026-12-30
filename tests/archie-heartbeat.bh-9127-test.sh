@@ -204,7 +204,10 @@ eq H3_replied_nothing "$(posts /api/staff/turns)" 0
 # Every orc-monitor model call of a turn carries its cost run id.
 NL=$(grep -c 'AGENT_CALL_LANE=orc-monitor' "$SRC")
 NC=$(grep 'AGENT_CALL_LANE=orc-monitor' "$SRC" | grep -c 'COST_RUN_ID=staff-turn:\$ARCHIE_TURN_KEY')
-[ "${NL:-0}" -ge 4 ] && [ "$NL" = "$NC" ] && ok || bad "H3 every AGENT_CALL_LANE=orc-monitor line sets COST_RUN_ID=staff-turn:\$ARCHIE_TURN_KEY ($NC of $NL)"
+# TEST-CHANGE: BH-11972, run_turn's three claude calls go through one function,
+# orc_claude, so the lane is on two lines: that one and run_survival's.
+eq H3_three_claude_calls "$(grep -c 'OUT=\$(orc_claude ' "$SRC")/$(grep -cE '^[^#]*"\$ORC_CLAUDE" -p' "$SRC")" "3/1"
+[ "${NL:-0}" -ge 2 ] && [ "$NL" = "$NC" ] && ok || bad "H3 every AGENT_CALL_LANE=orc-monitor line sets COST_RUN_ID=staff-turn:\$ARCHIE_TURN_KEY ($NC of $NL)"
 
 # ═════ H4: the turn body ═════════════════════════════════════════════════════
 reset

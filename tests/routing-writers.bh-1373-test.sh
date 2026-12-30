@@ -152,6 +152,9 @@ rollout_fixture() { # rollout_fixture <harness> [jobs|nomods|none]
   # BH-2523: a hub's bin/lib holds the fly_images row seam whatever the client's
   # state, and the rollout loads it from the harness root.
   mkdir -p "$R/bin/lib"; cp "$DIR/bin/lib/fly-image-row.sh" "$R/bin/lib/"
+  # The smoke machine needs a machine token (BH-11972).
+  . "$DIR/tests/lib/pool-creds.bh-11972.sh" || exit 1
+  pool_creds_machine_token "$R"
 }
 # nonfir_reqs — the request sink without the fly_images row traffic (BH-2523),
 # which has its own kill switch (FLY_IMAGES_DB) and is not the routing knob's.

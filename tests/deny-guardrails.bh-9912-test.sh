@@ -3,8 +3,8 @@
 #
 # Two halves, both DRIVEN (no source greps):
 #   * bin/iron-law-guard.sh family 8 (DENY_GUARDRAILS=1, guarded lanes only):
-#     `gh api` merge calls, `wrangler d1 … --remote` writes, and the
-#     `pnpm|yarn|bun <bin>` runner forms. Real PreToolUse payloads on stdin; the
+#     `wrangler d1 … --remote` writes and the `pnpm|yarn|bun <bin>` runner forms,
+#     and `gh api` merge calls, which need no switch. Real PreToolUse payloads on stdin; the
 #     rc, the stderr reason and the findings.log row are read back off disk.
 #   * bin/deny-guardrails-settings.json + bin/agent-call.sh: run for real with a
 #     fake claude that dumps its argv, so what reaches the CLI's
@@ -14,6 +14,10 @@
 #   A  family 8 denies with the knob on          B  the knob: off means off
 #   C  look-alikes stay allowed                  D  the deny list itself
 #   E  the agent-call wiring
+#
+# TEST-CHANGE (BH-11952 F63): `gh api` merge calls no longer need the switch, so
+# B1 asserts that they are refused with it off. The D1 and runner rows of B1, and
+# every look-alike in C, are as they were.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -126,12 +130,21 @@ for knob in - 0 yes 2 ""; do
     [ -n "$CMD" ] || continue
     RC=$(guard execute "$knob" "$CMD")
     [ "$RC" = 0 ] && ok || bad "B1 knob='$knob' (off) still denied (rc=$RC): $CMD"
-  done <<<"$A_API
-$A_D1
+  done <<<"$A_D1
 $(cut -d'|' -f2 <<<"$A_RUN")"
 done
 [ "$(frows 'dg-api-merge')$(frows 'dg-d1-remote')" = "00" ] \
   && ok || bad "B1 the knob off still wrote family-8 findings rows"
+# B1b: the merge forms are refused whatever the knob says (BH-11952 F63).
+for knob in - 0; do
+  while IFS= read -r CMD; do
+    [ -n "$CMD" ] || continue
+    before=$(frows dg-api-merge)
+    RC=$(guard execute "$knob" "$CMD")
+    [ "$RC" = 2 ] && [ "$(( $(frows dg-api-merge) - before ))" = 1 ] \
+      && ok || bad "B1b knob='$knob': a gh api merge was not refused as dg-api-merge (rc=$RC): $CMD"
+  done <<<"$A_API"
+done
 # B2: families 1-5 judge the same with the knob off and on.
 for knob in - 1; do
   for CMD in "gh pr merge 1" "git push origin HEAD:main" "git push -f origin ticket/x" "prisma db push"; do
@@ -260,11 +273,18 @@ for k in "" DENY_GUARDRAILS=0; do
     && ok || bad "E2 knob '${k:-unset}' still put a permissions key in --settings"
 done
 
-# E3: a non-guarded stage gets no specs; the remediate stage keeps its own list.
+# E3: a non-guarded stage gets no specs, and keeps the caller's own list as it is.
+# TEST-CHANGE BH-11952 (F328): remediate is a guarded stage now, so with the knob
+# on it gets the specs in addition to its own list. With the knob off its list is
+# still exactly its own, and an exempt stage's list never changes.
 call orchestrator DENY_GUARDRAILS=1
 ! grep -q '^Bash(' "$T/argv.txt" && ok || bad "E3 the orchestrator stage got deny specs"
 call remediate DENY_GUARDRAILS=1 AGENT_DISALLOWED_TOOLS='Bash(own-spec:*)'
-[ "$(dt_specs)" = 'Bash(own-spec:*)' ] && ok || bad "E3 remediate's AGENT_DISALLOWED_TOOLS list changed: $(dt_specs | tr '\n' ' ')"
+dt_specs | grep -qxF 'Bash(own-spec:*)' && [ "$(dt_specs | wc -l)" -gt 5 ] && ok || bad "E3 remediate must keep its own spec and get the deny specs: $(dt_specs | tr '\n' ' ')"
+call remediate AGENT_DISALLOWED_TOOLS='Bash(own-spec:*)'
+[ "$(dt_specs)" = 'Bash(own-spec:*)' ] && ok || bad "E3 knob off: remediate's AGENT_DISALLOWED_TOOLS list changed: $(dt_specs | tr '\n' ' ')"
+call orchestrator DENY_GUARDRAILS=1 AGENT_DISALLOWED_TOOLS='Bash(own-spec:*)'
+[ "$(dt_specs)" = 'Bash(own-spec:*)' ] && ok || bad "E3 an exempt stage's AGENT_DISALLOWED_TOOLS list changed: $(dt_specs | tr '\n' ' ')"
 
 # E4: knob on + fragment missing: ONE ALERTS line per call, and the call runs.
 rm -f "$T/bin/deny-guardrails-settings.json"

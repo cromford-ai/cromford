@@ -33,6 +33,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -287,6 +289,7 @@ case "$url" in
 esac
 SH
 chmod +x "$T/fake/gh" "$T/fake/curl"
+board_getent "$T/fake" || exit 1
 printf 'GAMMA_OS_API_BASE=https://gamma.example\nGAMMA_OS_INTERNAL_API_TOKEN=tok-fixture-7931\n' > "$H/env/gamma-os.env"
 s13() { ( unset BUILDS_RETENTION_TICKET_STATE_FILE; export GH_ETAG=0 PATH="$T/fake:$PATH"
           . "$H/bin/lib/ticket-state.sh"; out=$(tks_state "$H" "$1" "$2"); echo "$?:$out" ); }

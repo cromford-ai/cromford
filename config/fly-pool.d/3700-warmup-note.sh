@@ -85,6 +85,11 @@ pool_pull_prime() {
   fi
   names=$(jq -r '.[]? | (.Name // .name // empty)' 2>/dev/null <<<"$out")
   pool_pull_sweep "$names"
+  # BH-11972: every machine of the app boots with its secrets, so a pull machine
+  # would get the fleet bearer. The sweep above unsets it; this tick pushes.
+  if grep -qx HBUNDLE_G_HARNESS_SECRET <<<"$names"; then
+    POOL_PULL_WHY="the $APP secrets still held HBUNDLE_G_HARNESS_SECRET at the start of this tick"; return 0
+  fi
   if ! grep -qx HBUNDLE_SYNCED_AT <<<"$names"; then
     POOL_PULL_WHY="no HBUNDLE_SYNCED_AT in the $APP secrets"; return 0
   fi
@@ -94,21 +99,24 @@ pool_pull_prime() {
 # (pool_pull_seal) has done its job once its machine has booted. Unset every one
 # older than POOL_SEED_SECRET_TTL_S, staged, in one call, from the names the
 # prime already listed (no extra list call). A failed unset is one line; the
-# next tick tries again.
+# next tick tries again. HBUNDLE_G_HARNESS_SECRET goes too, at any age (BH-11972):
+# an old secrets sync put the fleet bearer there, and no cron runs the sync.
 POOL_SEED_SECRET_TTL_S=900
 pool_pull_sweep() {
-  local now n t stale=()
+  local now n t bearer=0 stale=()
   now=$(date +%s)
   while IFS= read -r n; do
+    [ "$n" != HBUNDLE_G_HARNESS_SECRET ] || { stale+=("$n"); bearer=1; continue; }
     [[ "$n" =~ ^SEED_([0-9]{10})_[0-9a-f]{12}$ ]] || continue
     t="${BASH_REMATCH[1]}"
     [ $((now - 10#$t)) -gt "$POOL_SEED_SECRET_TTL_S" ] && stale+=("$n")
   done <<<"${1:-}"
   [ "${#stale[@]}" -gt 0 ] || return 0
   if timeout 60 "$FLY" secrets unset --stage -a "$APP" "${stale[@]}" >/dev/null 2>&1; then
-    say "seed secrets: unset ${#stale[@]} spent SEED_ secret(s) from $APP"
+    [ "${#stale[@]}" -eq "$bearer" ] || say "seed secrets: unset $((${#stale[@]} - bearer)) spent SEED_ secret(s) from $APP"
+    [ "$bearer" = 0 ] || say "machine pull: unset HBUNDLE_G_HARNESS_SECRET (the fleet bearer) from $APP"
   else
-    say "seed secrets: could not unset ${#stale[@]} spent SEED_ secret(s) on $APP, retried next tick"
+    say "seed secrets: could not unset ${#stale[@]} secret(s) on $APP (${stale[*]:0:3}), retried next tick"
   fi
 }
 # pool_pull_decide <key> <job-file> <tmp> -> rc 0 pull, rc 1 push (after one

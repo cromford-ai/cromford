@@ -269,6 +269,10 @@ PM="$H/state/pool-marks/project-5"
 LOG="$H/logs/fly-pool.log"; ALERTS="$H/logs/ALERTS.log"
 LEASE_ENV=(POOL_ON_MACHINE=1 POOL_LEASE_FENCE=1 POOL_LEASE_PROJECT=project-5 POOL_LEASE_HOLDER=h1 POOL_STOP_FILE="$T/stop")
 
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() { # one tick
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \
            HARNESS_SECRET=test-secret JOBS_URL=https://jobs.invalid JOBS_BOX=hub \

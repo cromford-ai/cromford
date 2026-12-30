@@ -23,6 +23,8 @@
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/reopen-reason.bh-6159-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 # TEST-CHANGE BH-6052: the day stamp below is read by the code and again here; never straddle 00:00Z.
 . "$(dirname "$0")/lib/day-boundary.sh" || exit 1
 clear_boundary 86400 60 || exit 1
@@ -155,6 +157,7 @@ echo '[]'
 EOF
 sed -i "s|__T__|$T|" "$T/stub/curl" "$T/stub/gh"
 chmod +x "$T/stub/curl" "$T/stub/gh"
+board_getent "$T/stub" || exit 1
 export PATH="$T/stub:$PATH"
 rules() { printf '%s\n' "$@" > "$T/rules"; }
 JENV=(HARNESS_SECRET=test-fixture-secret JOBS_URL=http://jobs.test JOBS_RETRIES=0)

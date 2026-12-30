@@ -266,6 +266,10 @@ done
 # Fail OPEN — a missing guard must not take the fleet's build lanes down.
 mkdir -p "$T/nolib/bin2" "$T/nolib/logs" "$T/nolib/state" "$T/nolib/flags"
 cp "$DIR/bin/agent-call.sh" "$T/nolib/bin2/agent-call.sh"
+# TEST-CHANGE BH-11952: this case is about the hub-box lib. bin/lib/agent-env.sh is
+# the one lib that agent-call.sh does not start a session without (rc 78, pinned
+# in tests/agent-call-env.bh-11952-test.sh), so the half-synced box has it.
+( cd "$DIR" && scratch_install_closure bin/lib/agent-env.sh "$T/nolib" ) >/dev/null || bad "fixture: agent-env.sh was not installed"
 printf 'box-hub\n' > "$T/nolib/state/box-name"
 rm -f "$T/claude-was-called"
 RC=$( ( export ARGV_SINK="$T/argv.txt" T_SENTINEL_DIR="$T" PATH="$T/fakebin:$PATH" \

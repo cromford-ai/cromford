@@ -78,11 +78,13 @@ const guard = async (c) => {
   return Boolean(r) && r.project === c.p;
 };
 
-// A repo is p's when registry_projects says so. GitHub reads owner/name without
-// case, so this does too.
+// A repo is p's when the token says so: the hub signs it, from its fleet.conf.
+// A token with no repo claim asks registry_projects, which is empty on a fleet
+// that still reads the file (BH-12113). GitHub reads owner/name without case, so
+// this does too.
 async function ownRepo(c, repo) {
   if (typeof repo !== "string" || !repo) return false;
-  const r = await lookup(c, "repo", c.p);
+  const r = c.repo ? { repo: c.repo } : await lookup(c, "repo", c.p);
   return Boolean(r && r.repo) && String(r.repo).toLowerCase() === repo.toLowerCase();
 }
 const PR_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/[0-9]+$/;
@@ -189,6 +191,7 @@ export const POLICY = [
   ["GET", "/api/pool/records", query],
   ["GET", "/api/migration-numbers/holder", query],
   ["GET", "/api/metrics/llm-spend", query],
+  ["GET", "/api/metrics/cost-rows", query],
   ["GET", "/api/hub-probe", query],
   ["GET", "/api/conflict-hotspots", query],
   ["GET", "/api/fix-rounds", query, noBox],
@@ -228,6 +231,7 @@ export const POLICY = [
   ["POST", JOB(String.raw`\/events`), job],
   ["POST", JOB(String.raw`\/heartbeat`), job],
   ["POST", JOB(String.raw`\/retry`), job],
+  ["POST", JOB(String.raw`\/transcript`), job], // the write only; a read stays refused
   ["GET", JOB(String.raw`\/phases`), job],
   ["POST", JOB(String.raw`\/phases`), job],
   ["POST", JOB(String.raw`\/phases\/close`), job],
@@ -239,7 +243,7 @@ export const POLICY = [
   ["POST", "/api/steer/settle", jobField],
   ["POST", "/api/call-guard/settle", guard],
 
-  // The request names a repo, and registry_projects says whose it is.
+  // The request names a repo, and ownRepo says whose it is.
   ["GET", "/api/pr-attempts", repoQuery],
   ["GET", "/api/pr-records", repoQuery],
   ["GET", "/api/pr-owners", repoQuery],
@@ -302,7 +306,7 @@ export async function machineTokenDispatch({ req, env, url, path, t }, routes) {
   const checks = BY_ROUTE.get(`${req.method} ${pattern}`);
   const requestBody = checks ? await readBody(req) : null;
   const ctx = { req, env, url, path, t, body: requestBody, m: hit ? hit.m : null };
-  if (!checks || !(await allowed({ ...ctx, p: claims.p }, checks))) {
+  if (!checks || !(await allowed({ ...ctx, p: claims.p, repo: claims.repo }, checks))) {
     console.warn(`machine-token refused ${req.method} ${pattern} project=${claims.p}`);
     return json(403, REFUSED);
   }

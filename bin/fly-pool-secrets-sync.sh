@@ -21,7 +21,10 @@
 # be carried: the sync stops with an alert naming the key, never the value.
 # NOT SYNCED: GH_TOKEN and GH_TOKEN_INSTALLATION_ID. A pull spawn always gets a
 # minted App token in its seed (no mint, no pull), so the owning box's PAT has
-# no reader on a pull machine and stays off the app.
+# no reader on a pull machine and stays off the app. HARNESS_SECRET and
+# CONSOLE_URL neither (BH-11972): every machine of the app boots with its
+# secrets, and a builder never gets the fleet bearer. The spawn gives each
+# machine its own token and the beat relay.
 # STALE NAMES: an HBUNDLE_* secret the new bundle no longer has is unset
 # (--stage) after the import, so a key removed on the box leaves the app too.
 #
@@ -31,9 +34,10 @@
 #
 # --no-box (BH-8317): rewrite only HBUNDLE_G_*, from the HUB's own global.env
 # through the same whitelist (`bin/fly-envbundle.sh <p> <dir> --hub-global`):
-# 0 ssh calls, no owning box. Every HBUNDLE_P_* secret is left as it is: those
-# are the project's build secrets, kept by bin/project-secrets.sh. The stale
-# set is HBUNDLE_G_* names only. An app with no HBUNDLE_P_* gets one WARN
+# 0 ssh calls, no owning box. An HBUNDLE_P_* secret is one of the project's
+# build secrets, kept by bin/project-secrets.sh: it is left as it is, unless
+# the builder allow-list (bin/lib/envbundle-allow.sh) refuses its name
+# (BH-11972). The stale set is those names and HBUNDLE_G_* names. An app with no HBUNDLE_P_* gets one WARN
 # naming `bin/project-secrets.sh import <p>`. The default (ssh) mode does not
 # change; it stays the one-time import source from the owning box.
 set -uo pipefail
@@ -95,7 +99,7 @@ HARNESS="$HARNESS" "$HARNESS/bin/fly-envbundle.sh" "$P" "$TMP/b" "$BUNDLE_MODE" 
         if (index(v, "\047") > 0) { print pre k >> bad; return "" }
         return "\047" v "\047"
       }
-      $1 == "GH_TOKEN" || $1 == "GH_TOKEN_INSTALLATION_ID" { next }
+      $1 == "GH_TOKEN" || $1 == "GH_TOKEN_INSTALLATION_ID" || $1 == "HARNESS_SECRET" || $1 == "CONSOLE_URL" { next }
       { k = $1; v = substr($0, length($1) + 2); if (!(k in seen)) order[++n] = k; seen[k] = v }
       END { for (i = 1; i <= n; i++) print pre order[i] "=" q(order[i], seen[order[i]]) }'
   done > "$TMP/import"
@@ -107,8 +111,20 @@ NEW=$(cut -d= -f1 "$TMP/import" | sort -u)
 
 LIST=$(timeout 60 "$FLY" secrets list -a "$APP" --json 2>/dev/null); LIST_RC=$?
 OLD=$(printf '%s\n' "$LIST" | jq -r '.[]? | (.Name // .name // empty)' 2>/dev/null | grep '^HBUNDLE_' | sort -u)
-# --no-box owns only the HBUNDLE_G_* names: an HBUNDLE_P_* name is never stale.
-[ -z "$NOBOX" ] || OLD=$(grep '^HBUNDLE_G_' <<<"$OLD")
+# --no-box owns the HBUNDLE_G_* names, and the HBUNDLE_P_* names that must not be
+# on a builder. Any other HBUNDLE_P_* name is never stale.
+REFUSED=0
+if [ -n "$NOBOX" ]; then
+  # shellcheck source=bin/lib/envbundle-allow.sh
+  . "$HARNESS/bin/lib/envbundle-allow.sh" 2>/dev/null || fail "stale names" "bin/lib/envbundle-allow.sh is missing"
+  OLD=$(while IFS= read -r n; do
+    case "$n" in
+      HBUNDLE_G_*) printf '%s\n' "$n" ;;
+      HBUNDLE_P_*) envbundle_name_ok "${n#HBUNDLE_P_}" || printf '%s\n' "$n" ;;
+    esac
+  done <<<"$OLD")
+  REFUSED=$(grep -c '^HBUNDLE_P_' <<<"$OLD")
+fi
 STALE=$(comm -23 <(printf '%s\n' "$OLD" | grep -v '^$') <(printf '%s\n' "$NEW"))
 if [ -n "$NOBOX" ] && [ "$LIST_RC" = 0 ] && ! printf '%s\n' "$LIST" | jq -r '.[]? | (.Name // .name // empty)' 2>/dev/null | grep -q '^HBUNDLE_P_'; then
   echo "fly-pool-secrets-sync/$P WARN: $APP has no HBUNDLE_P_* secret, so pool builds get no project env. Run bin/project-secrets.sh import $P after one ssh-mode sync, or bin/project-secrets.sh set $P <NAME> per secret." >&2
@@ -129,7 +145,7 @@ if [ -n "$STALE" ]; then
     || fail "stale unset" "the new bundle is in, but $(grep -c . <<<"$STALE") stale HBUNDLE secret(s) are still on the app"
 fi
 if [ -n "$NOBOX" ]; then
-  echo "fly-pool-secrets-sync/$P: no-box: $APP has $(grep -c '^HBUNDLE_G_' <<<"$NEW") HBUNDLE_G secret(s) from the hub, HBUNDLE_P_* untouched, $(grep -c . <<<"$STALE") stale unset"
+  echo "fly-pool-secrets-sync/$P: no-box: $APP has $(grep -c '^HBUNDLE_G_' <<<"$NEW") HBUNDLE_G secret(s) from the hub, $(grep -c . <<<"$STALE") stale unset ($REFUSED refused HBUNDLE_P_*, the others untouched)"
   exit 0
 fi
 echo "fly-pool-secrets-sync/$P: $APP has $(grep -c . <<<"$NEW") HBUNDLE secret(s), $(grep -c . <<<"$STALE") stale unset"

@@ -31,6 +31,9 @@ H="$T/h"
 mkdir -p "$H/logs" "$H/bin/lib"
 ( cd "$DIR" && scratch_install_closure bin/iron-law-guard.sh "$H" ) >/dev/null \
   || { echo "setup: could not install bin/iron-law-guard.sh"; exit 1; }
+# TEST-CHANGE BH-11952: the guard reads commands through bin/lib/shell-words.py,
+# so a scratch copy of the guard needs it (scratch_install_closure copies .sh only).
+cp "$DIR/bin/lib/shell-words.py" "$H/bin/lib/"
 GUARD="${GUARD_OVERRIDE:-$H/bin/iron-law-guard.sh}"
 # P1's agent-push deny makes the guard's one hold read. No vendor call: gh and
 # curl are stubs that fail and log, and the suite asserts the log stays empty.

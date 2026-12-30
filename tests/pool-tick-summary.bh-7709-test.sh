@@ -153,11 +153,17 @@ one_tick "skipping BH-10: hold check unreadable (gh rc 1) — will retry" \
   "machine run FAILED for BH-20 — job stays queued" \
   "harness sync FAILED to m4 for BH-21 — destroying, job stays queued" \
   "BH-22: no App token for o/r and the bundle carries no PAT — no machine spawned, job stays queued" \
+  "BH-32: no App token for o/r — no machine spawned, job stays queued" \
+  "BH-33: no machine token (JOBS_URL is empty) — no machine spawned, job stays queued" \
+  "BH-34: this hub is not armed for App tokens — no machine spawned, job stays queued" \
+  "BH-35: the GitHub token for o/r is not an App token (expiry none) — no machine spawned, job stays queued" \
+  "BH-36: the machine token did not land in the env file — no machine spawned, job stays queued" \
+  "BH-37: the GitHub token did not land in the env file — no machine spawned, job stays queued" \
   "BH-23: token swap produced an empty bundle and the bundle carries no PAT — no machine spawned, job stays queued" \
   "skipping BH-24: open PR exists" \
   "skipping BH-10: HOLD (label)"
 run_lane
-[ "$(decs)" = "BH-10=other,BH-17=spawned,BH-18=other,BH-19=other,BH-20=other,BH-21=other,BH-22=other,BH-23=other,BH-24=other" ] && ok || bad "L3 near misses: $(decs)"
+[ "$(decs)" = "BH-10=other,BH-17=spawned,BH-18=other,BH-19=other,BH-20=other,BH-21=other,BH-22=other,BH-32=other,BH-33=other,BH-34=other,BH-35=other,BH-36=other,BH-37=other,BH-23=other,BH-24=other" ] && ok || bad "L3 near misses: $(decs)"
 [ "$(row p | jq -r '.last_tick.window_stop')" = done ] && ok || bad "L3 a REAP budget line is not window_stop=budget: $(row p)"
 # a line of project q inside p's window is ignored
 { echo "$(ts 600) [pool/p] pool p: queued=1 running=0 spawning=1 cap=2"

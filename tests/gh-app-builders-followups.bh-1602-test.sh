@@ -183,6 +183,10 @@ exit 0
 STUB
 chmod +x "$T/fakebin/fly" "$H/bin"/*.sh
 
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H" own-gh-token
+
 tick() { # tick [VAR=VAL ...] — one bin/fly-pool.sh pass over the scratch tree
   : > "$H/logs/fly-pool.log"; : > "$T/curl.log"; rm -f "$T/rec"/*
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLY_BIN_DIR="$T/fakebin" \

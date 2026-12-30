@@ -64,7 +64,7 @@ _ptl_board() {
   if [ "$rc" = 0 ]; then
     PTL_CLASS=$(ptl_classify <<<"$raw")
     PTL_STATUS=$(jq -r '(.ticket // .).status // "" | tostring' 2>/dev/null <<<"$raw")
-  elif [ "$rc" = 22 ] && grep -q 'error: 404' "$err" 2>/dev/null \
+  elif [ "$rc" = 22 ] && grep -q ' http=404$' "$err" 2>/dev/null \
        && declare -F trk_board_boards_raw >/dev/null 2>&1 \
        && TRK_ERR=/dev/null trk_board_boards_raw >/dev/null; then
     PTL_CLASS=not-found

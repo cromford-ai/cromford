@@ -75,10 +75,16 @@ fi
 # shellcheck source=bin/lib/result-pr-url.sh
 [ -r "$HARNESS/bin/lib/result-pr-url.sh" ] && . "$HARNESS/bin/lib/result-pr-url.sh"
 
-# --- console beat (outbound HTTPS; env bundle carries CONSOLE_URL/HARNESS_SECRET)
+# --- console beat (outbound HTTPS; CONSOLE_URL is the relay on the jobs worker and
+# HARNESS_SECRET this machine's one-project token, bin/lib/builder-token.sh)
+# The token goes on a file descriptor, never in an argument. A volume with no
+# lib yet gets the same form inline.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$HARNESS/bin/lib/curl-auth.sh" 2>/dev/null \
+  || curl_auth() { local t="$1"; shift; curl -H @/dev/fd/9 "$@" 9<<<"Authorization: Bearer $t"; }
 beat() { # beat '<json>'
   [ -n "${CONSOLE_URL:-}" ] && [ -n "${HARNESS_SECRET:-}" ] || return 0
-  curl -s --max-time 15 -X POST -H "Authorization: Bearer $HARNESS_SECRET" \
+  curl_auth "$HARNESS_SECRET" -s --max-time 15 -X POST \
     -H 'Content-Type: application/json' -d "$1" "$CONSOLE_URL/api/beat" >/dev/null 2>&1 || true
 }
 

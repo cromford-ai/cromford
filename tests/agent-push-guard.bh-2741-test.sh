@@ -44,6 +44,9 @@ mkdir -p "$T/fakebin" "$T/gh" "$H/bin/lib" "$H/logs"
 cp "$DIR/bin/iron-law-guard.sh" "$DIR/bin/fleet-conf.sh" "$DIR/bin/lane-fence.sh" "$H/bin/"
 cp "$DIR/bin/lib/hold.sh" "$DIR/bin/lib/hold-push.sh" "$H/bin/lib/"
 cp -r "$DIR/bin/lane-shims" "$H/bin/"
+# TEST-CHANGE BH-11952: the guard reads commands through bin/lib/shell-words.py,
+# so a scratch copy of the guard needs it (scratch_install_closure copies .sh only).
+cp "$DIR/bin/lib/shell-words.py" "$H/bin/lib/"
 GUARD="$H/bin/iron-law-guard.sh"
 FIND="$H/logs/findings.log"
 
@@ -168,12 +171,20 @@ grep -q 'hold=unchecked' "$FIND" 2>/dev/null && ok || bad "A5 a hanging read mus
 rm -f "$T/gh/hang"
 
 # ── A6. sessions that keep push authority ───────────────────────────────────
+# TEST-CHANGE BH-11952 (F328): lead-review is guarded now, so orchestrator takes
+# its place here and lead-review gets the opposite check below.
 HELD; : > "$FIND"
-for L in - chat lead-review remediate; do
+for L in - chat orchestrator; do
   RC=$(guard "$L" tproj "git push origin ticket/TK-9")
   [ "$RC" = 0 ] && ok || bad "A6 lane '$L' must keep its push (rc $RC)"
 done
 [ -s "$FIND" ] && bad "A6 an allowed push filed a finding: $(cat "$FIND")" || ok
+: > "$FIND"; export HARNESS_LANE_GUARDED=1   # as bin/agent-call.sh sets it for a stage that is not exempt
+RC=$(guard remediate tproj "git push origin ticket/TK-9"); unset HARNESS_LANE_GUARDED
+[ "$RC" = 2 ] && ok || bad "A6 remediate must not push (rc $RC)"
+: > "$FIND"
+RC=$(guard lead-review tproj "git push origin ticket/TK-9")
+[ "$RC" = 2 ] && grep -q 'family=actguard-agent-push' "$FIND" && ok || bad "A6 lead-review must not push (rc $RC): $(cat "$FIND")"
 
 # ── A7. commands that only mention a push ───────────────────────────────────
 : > "$FIND"

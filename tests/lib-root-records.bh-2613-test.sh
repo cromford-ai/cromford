@@ -43,6 +43,8 @@
 #   "$DIR/bin/lib/verdict-parse.sh"
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd -P)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -384,6 +386,7 @@ case "$method $url" in
 esac
 SH
 chmod +x "$T/stub/curl"
+board_getent "$T/stub" || exit 1
 SPEC='[{"title":"Types","body":"The export types.","after":[]},{"title":"Server","body":"The route.","after":[1]}]'
 for b in nb pb; do mkdir -p "$T/allowed/$b"; printf '%s\n' "$SPEC" > "$T/allowed/$b/children.json"; done
 FC='. "$REPO/bin/lib/file-children.sh"

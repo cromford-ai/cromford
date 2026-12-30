@@ -32,6 +32,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/connection-probe.bh-7924-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "jq missing — skipping"; exit 0; }
@@ -153,6 +155,7 @@ echo "UNEXPECTED gh $*" >> "$CP_STATE/unexpected"
 exit 7
 SH
 chmod +x "$T/stub/curl" "$T/stub/gh"
+board_getent "$T/stub" || exit 1
 export HARNESS="$H" FLEET_CONF="$H/fleet.conf" PATH="$T/stub:$PATH" GH_ETAG=0 BOX_NAME=box-a
 export CP_STATE="$S" CP_LKEY="$LKEY" CP_STRAY="$STRAY" CONNECTION_PROBE_NOW="$NOW"
 export JOBS_RETRIES=0 JOBS_RETRY_SLEEP=0 JOBS_SETTINGS_CACHE_S=0

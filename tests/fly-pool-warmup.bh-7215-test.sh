@@ -203,6 +203,10 @@ CLOCK="$T/clock"; ORDER="$T/order.txt"; T_START="$T/mstart"
 QF="$H/state/build-queue/project-5/BH-1.json"
 POOLD="$H/state/fly-pool/project-5"
 EB_MARK="bh7215-$$-$(date +%s)"
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() { # run_pool [VAR=val ...]
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \
            HARNESS_SECRET=test-secret JOBS_URL=https://jobs.invalid JOBS_BOX=hub \
@@ -220,6 +224,7 @@ reset_case() {
   : > "$H/logs/fly-pool.log"; : > "$H/logs/ALERTS.log"
   [ -e "$H/env/github-app.env" ] && scratch_rm "$H/env/github-app.env"
   [ -e "$H/bin/gh-token.sh" ] && scratch_rm "$H/bin/gh-token.sh"
+  pool_creds_gh "$H"
   jq -nc '{ticket_id:"1",key:"BH-1",attempt:1,deferrals:0,deaths:0,enqueued_at:"2026-10-17T00:00:00Z"}' > "$QF"
   return 0
 }

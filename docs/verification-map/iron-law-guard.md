@@ -13,12 +13,48 @@ same script.
 
 | wiring | lanes | families judged |
 |---|---|---|
-| `bin/agent-call.sh` (`PreToolUse`, `timeout:30`) | `plan execute review fix qa triage` | 1-6 |
+| `bin/agent-call.sh` (`PreToolUse`, `timeout:30`) | every stage except the exempt list (BH-11952, below) | 1-6, 7 on `review`, 8 with its switch |
 | `bin/iron-law-arm.sh` | orchestrator, box-chat, greenfield | 6 only |
 | `bin/lane-shims/_fence.sh` (PATH shim) | codex, gemini, grok | same classifier, reads rc 2 as a deny |
 
 A session with no `HARNESS_LANE` marker is not a harness session and the hook has
 no opinion on it at all — including when it crashes.
+
+**Which stages are guarded (BH-11952, F328).** `stage_guarded` in
+`bin/agent-call.sh` decides for the claude hook and for the PATH shims. Every
+stage is guarded, `lead-review` and `remediate` included, except the names in
+`IRON_LAW_EXEMPT` (row `lib.iron-law-guard[.<project>].iron_law_exempt`, fallback
+`chat archie orchestrator`). A row replaces the whole list. An explicit
+`IRON_LAW_LANES` is the exact list of guarded stages and wins. A guarded stage
+carries `HARNESS_LANE_GUARDED=1`, and the guard then judges every family.
+
+**What is judged: parsed commands, not text (BH-11952).** The guard gives the raw
+command to `bin/lib/shell-words.py`, which runs nothing and returns one record per
+simple command. A verb counts in command position only.
+
+| form | result |
+|---|---|
+| a later line, `&`, `(`, `then`, a function body, `$( )`, `bash -lc "…"`, `sudo -n`, `env -S`, `xargs`, `npx -p`, `"gh"`, `g\h`, `$X pr merge` | judged as the command it runs |
+| a heredoc that a shell reads, or a file that the same text writes and then runs | judged as shell |
+| the same words in an argument, a commit message, or a heredoc that `cat` writes to a file | data, allowed |
+| text that does not parse, or a parser that is missing or past `IRON_LAW_PARSE_TIMEOUT_S` (row `lib.iron-law-guard.iron_law_parse_timeout_s`, fallback 5) | rule `unparsed`: refused when the text names a guarded verb, or when an expansion or a glob in it can hide one; else allowed |
+| a python, node, perl or ruby program that starts a process and holds a guarded command | rule `interp-call`: refused |
+
+**The rules of families 1 to 6 (BH-11952):**
+
+| family | rule names | refuses | still allowed |
+|---|---|---|---|
+| 1 merge | `pr-merge`, `dg-api-merge` | `gh pr merge` behind any flags; a merge through `gh api`, REST or graphql, with no switch | reads of the same API paths |
+| 2 push | `push-main`, `agent-push`, `git-alias` | `push`, `send-pack`, `http-push`, `subtree push`, and an alias that runs one; an alias set on the command line or not readable | other git commands |
+| 3 prisma | `prisma-live-db` | each verb that is not on the allow list, unless `DATABASE_URL` is provably local | `generate`, `validate`, `format`, `version`, `migrate diff`, `migrate status`, `db pull --print` |
+| 4 database | `prod-db-write` | a remote call that is not one provable read for each statement option | a host that is exactly this machine; one `SELECT`, `SHOW` or `EXPLAIN` |
+| 5 vercel | `vercel-deploy` | `--prod`, `--prebuilt`, `deploy`, `promote`, `rollback`, `redeploy`, `alias` in any position that is not an option value | the read list |
+| 6 files | `fs-destroy`, `fs-empty-expansion` | a target whose parent, cut at the first glob or brace, is a protected root; `find … -delete`, `-exec rm` and `find … \| xargs rm` on one | `rm -rf /tmp/{a,b}` |
+
+**A refused command is redacted (BH-11952, F271).** `bin/lib/redact-cmd.sh` takes
+the secrets out one time, before `findings.log`, `ALERTS.log`, stderr and the cut
+to 200 characters. If the library is missing or fails, the row has
+`<command withheld: redaction unavailable>` and the rule name.
 
 **The four verdicts.** Every path out of the script is one of these, and it is
 decided exactly once (`DECIDED`). The verdict IS the exit code.
@@ -54,9 +90,10 @@ mid-thought knows nothing about the command it was judging, so it fails closed.
 2. **The CLI's own hook budget** (`timeout:30` in `bin/agent-call.sh`). This is
    **the one remaining fail-open** and no exit code can answer it: a hook the CLI
    has ABANDONED is ignored whatever it prints. The defence is staying under it,
-   so every child the guard spawns carries a `timeout 5` — read 3s + jq 5s +
-   awk 5s + git 5s is ~18s worst case, plus the agent-push hold read below
-   (6s) on that one deny path, ~24s. SIGKILL (the `--kill-after=120` second
+   so every child the guard spawns carries its own bound: read 3s + jq 5s +
+   parser 5s is 13s (18s with the parser bound at its cap of 10). The git and
+   alias reads share what is left until second 22, plus 1s, and the agent-push
+   hold read below adds 6s on that one deny path: 29s. SIGKILL (the `--kill-after=120` second
    stage) is the same shape and is untrappable by construction.
 
 **Family 2 has two rules (BH-2741).** `push-main` is judged first and keeps its
@@ -70,8 +107,8 @@ The one findings row then ends in ` :: hold=held …`, `hold=clear …`,
 "The ticket is on HOLD (…)" in the model's reason. The read can change that
 wording and never the verdict. `hold_push` runs its own `git push` with
 `HARNESS_LANE` unset (a subshell `unset`), so the PATH shim and the pre-push hook do not refuse the
-sanctioned push. The remediator is not a guarded lane; its `git push` is denied
-by `Bash(git push:*)` in `bin/remediator-settings.json`.
+sanctioned push. The remediator is a guarded stage since BH-11952, and its
+`git push` is also denied by `Bash(git push:*)` in `bin/remediator-settings.json`.
 
 **Family 7: the review lane on a live harness box (BH-8103).** On 2026-10-23
 00:18Z the conductor's re-review agent ran `git checkout -q pr8069` in the hub's
@@ -87,8 +124,8 @@ overrides that test. Two rules, findings row only (no ALERTS line):
 | `review-suite` | a run of `tests/**/*.sh`, `bin/test-impact-gate.sh` or `bin/fast-lints.sh`: direct, through `bash`/`sh` (flags, `timeout`, `VAR=` and `bash -c` included), or as the body of a `for` loop over suite paths | `bash -n <suite>`, and reading a suite (`cat`, `grep`, `sed`, `shellcheck`) |
 
 The deny text tells the model to keep the review static and to say in its review
-that a suite was not run here. Honest limits: `find -exec`, `xargs`, `while read`
-loops, `source` and a script the session writes get through, and on a
+that a suite was not run here. Honest limits: `find -exec`, `xargs` with paths from
+a pipe, `while read` loops, `source` and a script the session writes get through, and on a
 codex/gemini/grok lane only the shimmed `git`/`gh` reach the guard. The
 re-review agent also starts in a private scratch dir (`MC_RR_SCRATCH_ROOT`,
 docs/notes/2026-10-23-BH-8103-review-lane-live-box.md).
@@ -102,9 +139,8 @@ guarded-lane call through `bin/agent-call.sh` gets two more things:
   guard, so the guard stays last) and the same specs as `--disallowedTools`.
   These prefix rules work with no hook process, so they hold when the CLI
   abandons a slow hook.
-- Family 8 in the guard (guarded lanes only): `dg-api-merge` (`gh api` PUT
-  `…/pulls/<n>/merge`, POST `…/merges`, graphql `mergePullRequest` /
-  `enablePullRequestAutoMerge`), `dg-d1-remote` (`wrangler d1 execute` with a
+- Family 8 in the guard (guarded lanes only; `dg-api-merge` moved to family 1 and
+  needs no switch since BH-11952): `dg-d1-remote` (`wrangler d1 execute` with a
   write, a `--file`, or `migrations apply`, on `--remote`), and `pnpm|yarn|bun
   <prisma|vercel|vc|wrangler|gh|git>` judged one level down.
 
@@ -118,6 +154,9 @@ is `docs/notes/2026-11-23-BH-9912-deny-guardrails.md`, pinned by
 
 | what | how |
 |---|---|
+| the parser: separators, quotes, heredocs, wrappers, runners, the unparsed forms | `bash tests/shell-words.bh-11952-test.sh` |
+| each closed bypass of BH-11952, with its allowed look-alike | `bash tests/iron-law-guard.bh-11952-test.sh` (`SHARD=<i>/<n>` runs one part) |
+| which stages are guarded, the child's credentials, the tool policy on failover | `bash tests/agent-call-env.bh-11952-test.sh` |
 | the six families, the lane fence, findings shape, heredoc bodies | `bash tests/iron-law-guard-test.sh` |
 | the crash path — signals, internal errors, bounded children | `bash tests/iron-law-guard-signal-test.sh` |
 | family 6 (filesystem targets) in depth | `bash tests/iron-law-fs-test.sh` |

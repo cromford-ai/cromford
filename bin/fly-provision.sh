@@ -119,7 +119,8 @@ fi
 if [ -z "$REBUILD" ]; then
   if [ -n "$TS_AUTHKEY" ]; then
     log "staging TS_AUTHKEY secret on $APP"
-    "$FLY" secrets set "TS_AUTHKEY=$TS_AUTHKEY" -a "$APP" --stage || die "secrets set failed"
+    # On stdin (BH-11972): ps shows an argument to every user of the box.
+    printf 'TS_AUTHKEY=%s\n' "$TS_AUTHKEY" | "$FLY" secrets import --stage -a "$APP" || die "secrets import failed"
   else
     log "WARN: $TS_VAR not set in $FLYENV — machine will only boot if a prior tailscaled.state exists on the volume"
   fi

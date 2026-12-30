@@ -53,6 +53,7 @@ for b in gh gh-rest-shim; do
   chmod +x "$T/fakebin/$b"
 done
 : > "$T/fake.calls"
+# TEST-CHANGE BH-11972: V1, Q1 and Q2 want the header on stdin (Authorization-stdin).
 # curl: one line per call in $CURL_LOG (`<METHOD> <url> mt=<n> auth=<header
 # name> body=<compact JSON>`) and the raw request body in $CURL_LOG.body.<n>.
 # Answers: POST */comments = $CURL_COMMENT, POST */turn = {"ok":true}, GET
@@ -89,6 +90,9 @@ esac
 exit "${CURL_RC:-0}"
 SH
 chmod +x "$T/fakebin/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/fakebin" || exit 1
 export PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" CURL_STRAY="$T/curl-stray.log"
 
 # ── the trees: H has every closure; NA lacks the GitHub adapter, NB the board
@@ -195,7 +199,7 @@ eq "V1 rc" "$rc" 0
 eq "V1 one POST to the turn route" "$(curls)" "POST $BASE/tickets/42/turn"
 eq "V1 body exactly" "$(cat "$C/curl.log.body.1" 2>/dev/null)" '{"to":"client"}'
 eq "V1 the answer is printed" "$(cat "$C/out")" '{"ok":true}'
-grep -q ' auth=Authorization ' "$C/curl.log" && ok || bad "V1 no Authorization header: $(cat "$C/curl.log")"
+grep -q ' auth=Authorization-stdin ' "$C/curl.log" && ok || bad "V1 no Authorization header: $(cat "$C/curl.log")"
 
 newcase V2
 for s in Client court '' 'client '; do
@@ -209,8 +213,9 @@ eq "V3 empty id rc" "$(TRK_BOARD_BASE=$BASE run "$H" "$BOARD" trk_board_turn '' 
 eq "V3 empty base rc" "$(TRK_BOARD_BASE='' run "$H" "$BOARD" trk_board_turn 42 client)" 1
 eq "V3 no curl call" "$(cat "$C/curl.log")" ""
 
+# TEST-CHANGE BH-11972: V4 passes the token; a call with none is refused now.
 newcase V4
-eq "V4 team rc" "$(TRK_BOARD_BASE=$BASE run "$H" "$BOARD" trk_board_turn 7 team)" 0
+eq "V4 team rc" "$(TRK_BOARD_BASE=$BASE TRK_BOARD_TOKEN=$TOK run "$H" "$BOARD" trk_board_turn 7 team)" 0
 eq "V4 team route" "$(curls)" "POST $BASE/tickets/7/turn"
 eq "V4 team body" "$(cat "$C/curl.log.body.1" 2>/dev/null)" '{"to":"team"}'
 
@@ -286,7 +291,7 @@ jq -nc --arg m "$MARK" '{ticket:{id:"42"}, comments:[{id:"a1", body:("x " + $m),
 jq -nc --arg m "$MARK" '{ticket:{id:"42"}, comments:[{id:"a1", body:("quoted " + $m), isInternal:false}]}' > "$C/t-client.json"
 eq "Q1 ours there rc" "$(CURL_TICKET="$C/t-ours.json" run "$H" "$SLIB" _prs_posted proj 42 BH-42 "$MARK" /api/board)" 0
 eq "Q1 the GET" "$(curls)" "GET $BASE/tickets/42"
-grep -q ' mt=25 auth=Authorization ' "$C/curl.log" && ok || bad "Q1 max-time or Authorization: $(cat "$C/curl.log")"
+grep -q ' mt=25 auth=Authorization-stdin ' "$C/curl.log" && ok || bad "Q1 max-time or Authorization: $(cat "$C/curl.log")"
 eq "Q1 a client comment with the marker rc" "$(CURL_TICKET="$C/t-client.json" run "$H" "$SLIB" _prs_posted proj 42 BH-42 "$MARK" /api/board)" 1
 
 newcase Q2
@@ -298,7 +303,7 @@ case "$(jq -r .body "$C/curl.log.body.1" 2>/dev/null)" in
   *) bad "Q2 comment body: $(cat "$C/curl.log.body.1" 2>/dev/null)" ;;
 esac
 eq "Q2 turn body" "$(cat "$C/curl.log.body.2" 2>/dev/null)" '{"to":"client"}'
-eq "Q2 both at max-time 25" "$(grep -c ' mt=25 auth=Authorization ' "$C/curl.log")" 2
+eq "Q2 both at max-time 25" "$(grep -c ' mt=25 auth=Authorization-stdin ' "$C/curl.log")" 2
 eq "Q2 ledger done" "$(grep -c '^jobs ledger-put repro_gate proj/BH-42/k11694 not_reproduced$' "$C/calls")" 1
 grep -q 'turn to client was refused' "$H/logs/proj.log" 2>/dev/null && bad "Q2 the turn was logged as refused" || ok
 

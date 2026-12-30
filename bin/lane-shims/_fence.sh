@@ -95,18 +95,16 @@ quote_cmd() {
 # logs/findings.log, which bin/rule-miner.sh bundles into a GitHub PR body, and
 # record() writes it into state/lane-fence/. That is iron law 3, and a fence
 # that leaks a prod password while refusing a prod write has done net harm.
-# Redacted ONCE, before classify and record, so no unredacted path exists.
-# The classifier still reads everything it decides on: it keys on the HOST of a
-# URL (is_local_db), never on userinfo, and never on a password flag's value.
-# The `-p` rule requires a space and a value glued to the flag (mysql's
-# -pSECRET), so `--prod` and a bare `-p` are untouched — over-redacting a flag
-# the classifier reads would turn a leak fix into a hole.
-redact() {
-  printf '%s' "$1" | sed -E '
-    s#([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]'"'"'"]*@#\1***@#g
-    s/((^|[[:space:]])(-{1,2}(password|pass|pwd|token|secret|api-key)|PGPASSWORD|MYSQL_PWD)[= ])[^[:space:]'"'"'"]+/\1***/g
-    s/((^|[[:space:]])-p)[^-=[:space:]'"'"'"][^[:space:]'"'"'"]*/\1***/g
-  ' 2>/dev/null || printf '%s' "$1"
+# Each writer redacts with the one library, bin/lib/redact-cmd.sh (BH-11952):
+# the guard for its own files, and shown() for the ledger here. The classifier
+# gets the real command, because a `***` can stand where a host was.
+# shellcheck source=bin/lib/redact-cmd.sh
+if   [ -r "$SELFDIR/../lib/redact-cmd.sh" ];  then . "$SELFDIR/../lib/redact-cmd.sh" 2>/dev/null
+elif [ -r "$HARNESS/bin/lib/redact-cmd.sh" ]; then . "$HARNESS/bin/lib/redact-cmd.sh" 2>/dev/null; fi
+shown() { # shown <command> -> the text a file may hold
+  local out
+  if declare -F redact_cmd >/dev/null && out=$(redact_cmd "$1") && [ -n "$out" ]; then printf '%s' "$out"
+  else printf '%s' '<command withheld: redaction unavailable>'; fi
 }
 
 # classify <mechanism> <command> [cwd]
@@ -142,7 +140,7 @@ record() { # record <verb> <mode> <command>
   mkdir -p "$HARNESS/state/lane-fence" 2>/dev/null || return 0
   f="$HARNESS/state/lane-fence/$key.log"
   printf '%s\t%s\t%s\t%s\t%s\n' "$(STAMP)" "${LANE:-none}" "$mode" "$verb" \
-    "$(printf '%s' "$cmd" | cut -c1-200)" >> "$f" 2>/dev/null
+    "$(shown "$cmd" | tr '\t\n' '  ' | cut -c1-200)" >> "$f" 2>/dev/null
   [ -n "${JOB_ID:-}" ] && [ -r "$HARNESS/bin/jobs-client.sh" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
   n=$(wc -l < "$f" 2>/dev/null | tr -d ' '); case "$n" in ''|*[!0-9]*) return 0 ;; esac
@@ -205,7 +203,7 @@ case "$MODE" in
   *) ALERT "mode" "act-time lane fence: LANE_FENCE=$MODE is not a value this fence knows — treating it as 1 (deny). Set 1, warn or 0 in env/global.env."; MODE=1 ;;
 esac
 
-CMD=$(redact "$(quote_cmd "$NAME" "$@")")
+CMD=$(quote_cmd "$NAME" "$@")
 # The classifier's OWN fast path, copied verbatim: a command naming none of these
 # cannot match any of its five rules, and this shim also stands in front of npm,
 # pnpm and yarn (the wrappers that reach prisma and vercel), where that is the

@@ -37,6 +37,7 @@ LIB_SRC="$DIR/bin/lib/split-chain.sh"
 cp "$DIR/bin/triage-gate.sh" "$H/bin/triage-gate.sh"
 # BH-1955: the generic arm resolves its token through these two libs.
 mkdir -p "$H/bin/lib" && cp "$DIR/bin/lib/board-creds.sh" "$DIR/bin/lib/internal-token.sh" "$H/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 chmod +x "$H/bin/triage-gate.sh"
 : > "$H/env/global.env"
 printf 'PROJECT_3_APP_BASE=https://project-3.example\nproject-3_INTERNAL_API_TOKEN=tok\n' > "$H/env/project-3.env"

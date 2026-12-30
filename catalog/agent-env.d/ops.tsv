@@ -1,0 +1,30 @@
+# catalog/agent-env.d/ops.tsv: the credentials a stage session keeps (BH-11952 F229).
+# <stage>[/<project>] TAB <ENV name> TAB <why>. Read by bin/lib/agent-env.sh.
+# `-` = the stage needs none. *_INTERNAL_API_TOKEN is the only glob.
+# The credential of the stage's own runner always passes; do not list it.
+orchestrator	GH_TOKEN	gh reads: PRs, issues, checks
+orchestrator	GH_EXTRA_READ_TOKEN	gh reads of a second org
+remediate	GH_TOKEN	gh reads: PRs, issues, checks
+remediate	GH_EXTRA_READ_TOKEN	gh reads of a second org
+mine	GH_TOKEN	gh reads: PRs, issues, checks
+mine	GH_EXTRA_READ_TOKEN	gh reads of a second org
+audit	-	reads the repo only
+archie	-	no tools: it only answers text
+archie-card	-	no tools: it only answers text
+archie-replay	-	no tools: it only answers text
+archie-research	-	no tools: it only answers text
+lookback	-	no tools: it only answers text
+lesson-classify	-	no tools: it only answers text
+lesson-propose	-	no tools: it only answers text
+component-watch	-	no tools: it only answers text
+ci-test-value	-	no tools: it only answers text
+staff-tick	-	no tools: it only answers text
+web-task	-	no tools: it only answers text
+bench	-	a measured or fixed prompt, no outside system
+eval	-	a measured or fixed prompt, no outside system
+trapeval	-	a measured or fixed prompt, no outside system
+reviewbench	-	a measured or fixed prompt, no outside system
+canary	-	a measured or fixed prompt, no outside system
+probe	-	a measured or fixed prompt, no outside system
+claude-cli-smoke	-	a measured or fixed prompt, no outside system
+mr-red-fix	-	Mr Red commits and pushes; it removes the GitHub token from this session

@@ -18,8 +18,13 @@
 #                            else answers 404 and is logged too.
 #   ffw_net_guard            a `curl` first on PATH that runs the real curl only
 #                            for http://127.0.0.1 and logs any other URL to
-#                            $T/ffw-net.log and fails (B1).
-#   ffw_board                a fake in-app board on 127.0.0.1: GET <base>/x/boards
+#                            $T/ffw-net.log and fails (B1). http://board.invalid
+#                            goes to 127.0.0.1: the board adapter refuses a
+#                            loopback host (BH-11972), so the fake boards have a
+#                            name. A `getent` beside it answers a
+#                            documentation address for every name.
+#   ffw_board                a fake in-app board on 127.0.0.1, named
+#                            board.invalid (needs ffw_net_guard): GET <base>/x/boards
 #                            serves $T/ffw-board/boards.json, GET
 #                            <base>/x/boards/<id>/tickets $T/ffw-board/tickets.json.
 #                            Sets FFW_BOARD_BASE.
@@ -35,6 +40,7 @@
 # per sibling slice, BH-9924.2 to .9).
 
 FFW_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$FFW_DIR/board-net.bh-11972.sh" || return 1
 FFW_PIDS=""
 FFW_SECRET=fixture-harness-secret
 FFW_REAL_CURL=$(command -v curl)
@@ -99,15 +105,18 @@ ffw_net_guard() {
   cat > "$T/ffw-stub/curl" <<EOF
 #!/bin/bash
 # fake curl guard (tests/lib/fake-flow-world.bh-9924.sh): 127.0.0.1 only
+to=()
 for a in "\$@"; do
   case "\$a" in
+    http://board.invalid:*) to=(--noproxy '*' --connect-to board.invalid::127.0.0.1:) ;;
     http://127.0.0.1:*|http://127.0.0.1/*) ;;
     http://*|https://*) echo "\$a" >> "$T/ffw-net.log"; exit 7 ;;
   esac
 done
-exec "$FFW_REAL_CURL" "\$@"
+exec "$FFW_REAL_CURL" \${to[@]+"\${to[@]}"} "\$@"
 EOF
   chmod +x "$T/ffw-stub/curl"
+  board_getent "$T/ffw-stub" || return 1
   case ":$PATH:" in *":$T/ffw-stub:"*) ;; *) export PATH="$T/ffw-stub:$PATH" ;; esac
 }
 
@@ -140,7 +149,7 @@ print(s.server_address[1], flush=True)
 s.timeout = 300
 s.serve_forever()
 ' "$T/ffw-board.port" "$T/ffw-board")
-  FFW_BOARD_BASE="http://127.0.0.1:$port"
+  FFW_BOARD_BASE="http://board.invalid:$port"   # 127.0.0.1, through the curl of ffw_net_guard
 }
 
 ffw_stub_http() {

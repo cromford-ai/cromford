@@ -43,6 +43,9 @@ setup() { # setup <name> [token] -> prints the case dir
 # and Slack from FAKE_* env.
 printf '%s\n' "$*" >> "$CURL_LOG"
 OUTF=""; HDRF=""; WFMT=""; MAXSZ=""; URL=""
+# TEST-CHANGE: BH-11972, a Bot API URL holds the bot token, so it comes in the -K
+# config. It is logged apart from the argv.
+if [ "$1" = -K ]; then URL=$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2"); printf '%s\n' "$URL" >> "$CURL_LOG.cfg"; shift 2; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     -o|-D|-w|--max-filesize|-H|-d|-F|--data-urlencode|--max-time)
@@ -140,8 +143,9 @@ hasnt c4_stderr "$(cat "$C/stderr.log")" "$TOKEN"
 C=$(setup tg)
 TG_ITEM='{"text":"a photo","media":[{"kind":"photo","file_id":"AgACAg","file_name":"shot.jpg","mime":"image/jpeg"}]}'
 OUT=$(run_media "$C" "$TG_ITEM" tg-media.sh)
-eq   c5_getfile "$(cnt "$C/curl.log" getFile)" 1
-eq   c5_download "$(cnt "$C/curl.log" 'api.telegram.org/file/bottgtest')" 1
+eq   c5_getfile "$(cnt "$C/curl.log.cfg" getFile)" 1
+eq   c5_download "$(cnt "$C/curl.log.cfg" 'api.telegram.org/file/bottgtest')" 1
+eq   c5_no_token_argv "$(cnt "$C/curl.log" bottgtest)" 0
 eq   c5_no_bearer "$(cnt "$C/curl.log" Authorization)" 0
 eq   c5_saved   "$(files_in "$C/media")" 1
 has  c5_named   "$OUT" "shot.jpg"
@@ -177,7 +181,7 @@ MIX='{"text":"both","media":[{"kind":"photo","url_private":"'"$URLP"'","file_nam
 OUT=$(run_media "$C" "$MIX")
 eq   c9_saved    "$(files_in "$C/media")" 2
 eq   c9_slack    "$(cnt "$C/curl.log" "$URLP")" 1
-eq   c9_telegram "$(cnt "$C/curl.log" getFile)" 1
+eq   c9_telegram "$(cnt "$C/curl.log.cfg" getFile)" 1
 has  c9_a        "$OUT" "a.png"
 has  c9_b        "$OUT" "b.jpg"
 

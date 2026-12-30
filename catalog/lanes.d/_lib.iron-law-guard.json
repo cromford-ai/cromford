@@ -1,0 +1,102 @@
+{
+  "libs": [
+    {
+      "id": "iron-law-guard",
+      "file": "bin/iron-law-guard.sh",
+      "note": "BH-11952. The act-time iron-law guard (a PreToolUse hook on Bash) and its shell parser bin/lib/shell-words.py. Applied by bin/agent-call.sh with lib_env_apply iron-law-guard \"$PROJECT\", so the hook inherits the value. Each knob is a settings row lib.iron-law-guard.<env lowercased>, or lib.iron-law-guard.<project>.<env lowercased> for one project; the code default is the documented fallback.",
+      "knobs": [
+        {
+          "env": "IRON_LAW_EXEMPT",
+          "type": "string",
+          "default": "chat archie orchestrator",
+          "required": false,
+          "note": "Stages of bin/agent-call.sh, with a comma or a space between them, that do not get the act-time guard. Every other stage is guarded: the PreToolUse hook on claude, the PATH shims on the other runners. A row replaces the whole list. An explicit IRON_LAW_LANES in the environment is the exact list of guarded stages and wins over this. Fallback: the conversations that keep merge authority. Settings rows: lib.iron-law-guard.iron_law_exempt (fleet) and lib.iron-law-guard.<project>.iron_law_exempt (one project).",
+          "read_in": "bin/agent-call.sh"
+        },
+        {
+          "env": "IRON_LAW_PARSE_TIMEOUT_S",
+          "type": "int",
+          "default": 5,
+          "min": 1,
+          "max": 10,
+          "zero_means": null,
+          "required": false,
+          "note": "Seconds bin/iron-law-guard.sh waits for bin/lib/shell-words.py. Past it, a command that names a guarded verb is refused (rule unparsed), the rest run, and one ALERTS line per session says so. The hook budget of the CLI is 30 s and a hook past it is ignored, so a value that is not a whole number from 1 to 10 is 5. Read as ${IRON_LAW_PARSE_TIMEOUT_S:-5}. Settings row: lib.iron-law-guard.iron_law_parse_timeout_s."
+        },
+        {
+          "env": "IRON_LAW_PARSE_MAX_DEPTH",
+          "type": "int",
+          "default": 25,
+          "min": 5,
+          "max": 50,
+          "zero_means": null,
+          "required": false,
+          "note": "How deep shell texts may sit in each other for the parser. A text past it is unparsed: refused when it names a guarded verb or an expansion can hide one, else allowed. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_parse_max_depth.",
+          "read_in": "bin/lib/shell-words.py"
+        },
+        {
+          "env": "IRON_LAW_PARSE_MAX_RECORDS",
+          "type": "int",
+          "default": 20000,
+          "min": 1000,
+          "max": 50000,
+          "zero_means": null,
+          "required": false,
+          "note": "How many simple commands one text may hold for the parser. A text past it is unparsed: refused when it names a guarded verb or an expansion can hide one, else allowed. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_parse_max_records.",
+          "read_in": "bin/lib/shell-words.py"
+        },
+        {
+          "env": "IRON_LAW_PARSE_MAX_BRACE",
+          "type": "int",
+          "default": 256,
+          "min": 16,
+          "max": 4096,
+          "zero_means": null,
+          "required": false,
+          "note": "How many words one comma-brace group may give. A text past it is unparsed: refused when it names a guarded verb or an expansion can hide one, else allowed. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_parse_max_brace.",
+          "read_in": "bin/lib/shell-words.py"
+        },
+        {
+          "env": "IRON_LAW_CHILD_DEADLINE_S",
+          "type": "int",
+          "default": 22,
+          "min": 10,
+          "max": 22,
+          "zero_means": null,
+          "required": false,
+          "note": "The second after which the guard starts no new child (alias read, hold read). The hook budget of the CLI is 30 s and the last hold read takes 6 s, so the maximum is the fallback. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_child_deadline_s."
+        },
+        {
+          "env": "IRON_LAW_GREP_TIMEOUT_S",
+          "type": "int",
+          "default": 2,
+          "min": 1,
+          "max": 2,
+          "zero_means": null,
+          "required": false,
+          "note": "Seconds for one grep of the guard. A grep that does not finish counts as a match. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_grep_timeout_s."
+        },
+        {
+          "env": "IRON_LAW_ALIAS_MAX_DEPTH",
+          "type": "int",
+          "default": 4,
+          "min": 1,
+          "max": 10,
+          "zero_means": null,
+          "required": false,
+          "note": "How many git aliases may run each other before the guard refuses the command. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_alias_max_depth."
+        },
+        {
+          "env": "IRON_LAW_GIT_READ_TIMEOUT_S",
+          "type": "int",
+          "default": 5,
+          "min": 1,
+          "max": 5,
+          "zero_means": null,
+          "required": false,
+          "note": "Seconds for one git read of the guard (an alias, the current branch). An alias read that does not finish is refused. The 30 s hook budget sets the maximum. A value out of range is the fallback. Settings row: lib.iron-law-guard.iron_law_git_read_timeout_s."
+        }
+      ]
+    }
+  ]
+}

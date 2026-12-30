@@ -6,8 +6,10 @@
 #
 # Sourced, never executed. Functions only.
 #
-#   mt_mint <project> <key> <role> <ttl_s>
-#     Prints one token, hmt1.<base64url JSON {p,k,r,iat,exp}>.<hex HMAC>. Reads
+#   mt_mint <project> <key> <role> <ttl_s> [owner/repo]
+#     Prints one token, hmt1.<base64url JSON {p,k,r,repo?,iat,exp}>.<hex HMAC>.
+#     The repo is the one the worker lets the token name; with none the worker
+#     asks its registry. Reads
 #     HARNESS_SECRET from the environment. role is build or lane, ttl_s is 1 to
 #     86400. rc 2 and no output on bad input, no secret or no openssl. The worker
 #     refuses a life over 24 h on ITS clock, so a ttl of 86400 fails on a machine
@@ -41,16 +43,17 @@ _mt_hmac() {
 }
 
 mt_mint() {
-  local LC_ALL=C s="${HARNESS_SECRET:-}" name='^[A-Za-z0-9._-]{1,64}$' iat part key sig
+  local LC_ALL=C s="${HARNESS_SECRET:-}" name='^[A-Za-z0-9._-]{1,64}$' slug='^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,100}$' repo='' iat part key sig
   # The worker trims the secret too.
   s=${s#"${s%%[![:space:]]*}"}; s=${s%"${s##*[![:space:]]}"}
-  [ "$#" -eq 4 ] && [ -n "$s" ] && [[ "$1" =~ $name ]] && [[ "$2" =~ $name ]] || return 2
+  { [ "$#" -eq 4 ] || [ "$#" -eq 5 ]; } && [ -n "$s" ] && [[ "$1" =~ $name ]] && [[ "$2" =~ $name ]] || return 2
   case "$3" in build|lane) ;; *) return 2 ;; esac
   [[ "$4" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$4" -le 86400 ] || return 2
+  if [ "$#" -eq 5 ]; then [[ "$5" =~ $slug ]] || return 2; repo="\"repo\":\"$5\","; fi
   command -v openssl >/dev/null 2>&1 || return 2
   iat=$(date +%s) || return 2
   # Checked names and whole numbers only: nothing here needs JSON quoting.
-  part=$(printf '{"p":"%s","k":"%s","r":"%s","iat":%d,"exp":%d}' "$1" "$2" "$3" "$iat" $((iat + $4)) \
+  part=$(printf '{"p":"%s","k":"%s","r":"%s",%s"iat":%d,"exp":%d}' "$1" "$2" "$3" "$repo" "$iat" $((iat + $4)) \
     | openssl base64 -A | tr '+/' '-_' | tr -d '=')
   key=$(printf 'machine-token-v1' | _mt_hmac "$(printf '%s' "$s" | _mt_hex)")
   [[ "$key" =~ ^[0-9a-f]{64}$ ]] || return 2

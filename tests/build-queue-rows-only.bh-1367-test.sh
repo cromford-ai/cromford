@@ -199,6 +199,10 @@ STUB
 chmod +x "$T/fakebin"/*
 
 # ── drivers ─────────────────────────────────────────────────────────────────
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 dispatch() { # dispatch  (knobs FLAG_BQ / CURL_MODE come from the caller)
   : > "$T/req.txt"; : > "$T/ssh.txt"; : > "$T/fly.txt"
   : > "$H/logs/fly-dispatch.log"
@@ -206,7 +210,7 @@ dispatch() { # dispatch  (knobs FLAG_BQ / CURL_MODE come from the caller)
            JOBS_URL=https://jobs.invalid JOBS_BOX=hub JOBS_RETRIES=0 JOBS_TIMEOUT=5 \
            REQ_SINK="$T/req.txt" SSH_SINK="$T/ssh.txt" FLY_SINK="$T/fly.txt" \
            ROWS="$ROWS" BOXQ="$BOXQ" FLEET_CONF="$H/fleet.conf" \
-           CURL_MODE="${CURL_MODE:-up}" FLAG_BQ="${FLAG_BQ:-0}"
+           FLY_BIN_DIR="$T/fakebin" CURL_MODE="${CURL_MODE:-up}" FLAG_BQ="${FLAG_BQ:-0}"
     bash "$DIR/bin/fly-dispatch.sh" >/dev/null 2>&1 )
 }
 pool() { # pool  — one fly-pool tick for project-5

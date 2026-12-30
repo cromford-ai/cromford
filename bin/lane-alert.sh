@@ -226,10 +226,14 @@ if [ -n "$CRITICAL" ] && monitor_off; then
     CB_TOK="$TOK"; CB_CHAT="$CHAT"
     cb_route "${ID:-$(printf '%s' "$BODY" | cksum | cut -d' ' -f1)}" "$L" "$BODY" && exit 0
   fi
+  # The URL holds the bot token, so it goes to curl on a file descriptor
+  # (BH-11972). No lib: the send fails and the line below says so.
+  # shellcheck source=bin/lib/curl-auth.sh
+  . "$BIN/lib/curl-auth.sh" 2>/dev/null || curl_secret_url() { return 2; }
   MSG="CRITICAL $BODY"$'\n'"(monitor is off; DM sent directly by lane-alert.sh --critical)"
   while [ -n "$MSG" ]; do
     CHUNK="${MSG:0:3800}"; MSG="${MSG:3800}"
-    curl -s --max-time 20 "https://api.telegram.org/bot$TOK/sendMessage" \
+    curl_secret_url "https://api.telegram.org/bot$TOK/sendMessage" -s --max-time 20 \
       --data-urlencode "chat_id=$CHAT" --data-urlencode "text=$CHUNK" \
       --data-urlencode "disable_web_page_preview=true" >/dev/null 2>&1 || \
       echo "$(STAMP) [orchestrator/$L] --critical DM to the operator FAILED (curl) — the ALERTS line above is the only copy" >> "$H/logs/ALERTS.log"

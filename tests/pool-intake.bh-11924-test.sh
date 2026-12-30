@@ -98,6 +98,9 @@ esac
 exit 0
 SH
 chmod +x "$TPL/bin"/*.sh "$FB"/*
+# The credentials a spawn needs since BH-11972; this suite's subject is the intake.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$TPL"
 : > "$T/net-calls"
 
 # newh <name> — a scratch harness; H is its root.

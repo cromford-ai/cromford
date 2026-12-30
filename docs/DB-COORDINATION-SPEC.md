@@ -1130,9 +1130,10 @@ that reaches nobody is the most expensive failure in this system.
 
 ### Confirmed rather than assumed
 
-A fly machine reaches the worker with the credential it already has:
-`bin/fly-envbundle.sh`'s whitelist ships `HARNESS_SECRET` and `CONSOLE_URL` in
-`global.env`, `fly/builder-runner.sh` sources that bundle with `set -a`, and
+A fly machine reaches the worker with the credential in its `global.env`. Since
+BH-11972 `bin/fly-envbundle.sh` ships no `HARNESS_SECRET` and no `CONSOLE_URL`:
+`bin/fly-pool.sh` writes both, as a machine token for one project and the beat
+relay on the worker (`bin/lib/builder-token.sh`). `fly/builder-runner.sh` sources that bundle with `set -a`, and
 `bin/jobs-client.sh` defaults `JOBS_URL` to the worker — which is why fly builds
 already carry job rows today. **`JOBS_URL` is NOT in the bundle**: if the worker
 ever moves, a fly machine keeps the compiled-in default until that whitelist

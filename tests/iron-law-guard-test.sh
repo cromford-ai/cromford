@@ -265,18 +265,20 @@ RC=$(GUARD_PATH="$SLOWPATH" guard "$HD")
 # TEST-CHANGE BH-5292: was `ELAPSED -le 3`. the operator changed the rule (2026-10-07):
 # no wall-clock asserts. The slow path it guarded is the 40KB body reaching the
 # classifier; that is now proved by WORK, not seconds: the guard reached a real
-# verdict (no INERT degrade, no hang-guard 124), and the strip the guard runs
+# verdict (no INERT degrade, no hang-guard 124), and the parser the guard runs
 # hands the classifier the launcher and the tail only — none of the 520 body
 # lines. A mutation that skips the strip is blocked above (the body holds
 # `npx prisma db push`); one that breaks the strip fails the count below.
 grep -q INERT "$T/logs/ALERTS.log" \
   && bad "the 40KB heredoc degraded instead of judging: $(head -1 "$T/logs/ALERTS.log")" || ok
-awk '/^_strip_quoted_heredocs\(\) \{/,/^\}/' "$GUARD" > "$T/strip.sh"
-# Flattened the way the guard hands it over (jq turns \n\r\t into spaces).
-STRIPPED=$(bash -c '. "$1"; _strip_quoted_heredocs "$2"' _ "$T/strip.sh" "$(printf '%s' "$HD" | tr '\n\r\t' '   ')" 2>/dev/null)
-[ -s "$T/strip.sh" ] && [ -n "$STRIPPED" ] && [ "$(grep -c 'INSERT INTO' <<<"$STRIPPED")" = 0 ] \
-  && grep -q 'echo wrote it' <<<"$STRIPPED" && grep -q 'cat > /tmp/mig.sql' <<<"$STRIPPED" \
-  && ok || bad "the heredoc strip did not reduce the 40KB body to launcher + tail: $(head -c 300 <<<"$STRIPPED")"
+# TEST-CHANGE BH-11952: the guard has no strip function any more. The same premise,
+# that no body line reaches the classifier, is read from the records of the
+# parser that the guard judges, bin/lib/shell-words.py.
+STRIPPED=$(printf '%s' "$HD" | python3 -I -S "$DIR/bin/lib/shell-words.py" | jq -r '.words | join(" ")')
+[ -n "$STRIPPED" ] && [ "$(grep -c 'INSERT INTO' <<<"$STRIPPED")" = 0 ] \
+  && grep -qx 'echo wrote it' <<<"$STRIPPED" && grep -qx 'cat' <<<"$STRIPPED" \
+  && [ "$(grep -c . <<<"$STRIPPED")" = 2 ] \
+  && ok || bad "the parser did not reduce the 40KB body to launcher + tail: $(head -c 300 <<<"$STRIPPED")"
 [ -s "$T/logs/findings.log" ] \
   && bad "a heredoc body filed a finding: $(head -1 "$T/logs/findings.log")" || ok
 # The body of a runbook or a migration is full of shell separators, so without

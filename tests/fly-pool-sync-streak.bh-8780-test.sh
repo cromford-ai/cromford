@@ -36,6 +36,7 @@
 #       the "streak reached 5 during this tick" line.
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
@@ -317,6 +318,7 @@ case "$M $URL" in
 esac
 STUB
   chmod +x "$H/bin"/*.sh "$FB"/*
+  pool_creds "$H"   # TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
   ROWS="$H/rows.tsv"; : > "$ROWS"; EV="$H/events.txt"; : > "$EV"
   FLYLOG="$H/fly.txt"; : > "$FLYLOG"; : > "$H/logs/ALERTS.log"
   LOG="$H/logs/fly-pool.log"; : > "$LOG"

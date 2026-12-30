@@ -274,6 +274,21 @@ rotate
 [ "$(cat "$T/tok.out")" = no-fresher ] && [ ! -e "$ENVD/gh-token" ] && grep -qx "expires_at=$OLDEXP" "$STATE" \
   && ok "T5 the same expiry (PAT fallback): no-fresher, no file, state untouched" || bad "T5 out='$(cat "$T/tok.out")' file=$([ -e "$ENVD/gh-token" ] && echo yes)"
 
+# BH-11972: a failed mint can give the PAT beside the later expiry of a cached row.
+for pat in ghp_fixture_pat github_pat_fixture; do
+  reset_env; state "$OLDEXP" "$(iso $((NOW - 1900)))"; mint "$pat" "$LATER"
+  rotate
+  [ "$(cat "$T/tok.out")" = no-fresher ] && [ -s "$T/gh.log" ] && [ ! -e "$ENVD/gh-token" ] \
+    && grep -qx GH_TOKEN=tok-fixture-old "$ENVD/global.env" && grep -qx "expires_at=$OLDEXP" "$STATE" \
+    && ok "T5 $pat with a later expiry: no-fresher, nothing written" || bad "T5 $pat out='$(cat "$T/tok.out")' file=$([ -e "$ENVD/gh-token" ] && echo yes)"
+done
+mv "$H/bin/lib/builder-token.sh" "$T/builder-token.off"
+reset_env; state "$OLDEXP" "$(iso $((NOW - 1900)))"; mint tok-fixture-new "$LATER"
+rotate; RC=$?
+mv "$T/builder-token.off" "$H/bin/lib/builder-token.sh"
+[ "$RC" = 0 ] && [ "$(cat "$T/tok.out")" = no-fresher ] && [ ! -e "$ENVD/gh-token" ] \
+  && ok "T5 no bin/lib/builder-token.sh: no-fresher, nothing written" || bad "T5 no lib rc=$RC out='$(cat "$T/tok.out")'"
+
 reset_env; state "$OLDEXP" "$(iso $((NOW - 1900)))"; mint "" "$LATER"
 rotate
 [ "$(cat "$T/tok.out")" = no-fresher ] && [ ! -e "$ENVD/gh-token" ] && ok "T6 an empty mint: no-fresher" || bad "T6 out='$(cat "$T/tok.out")'"

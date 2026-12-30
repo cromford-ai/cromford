@@ -122,10 +122,12 @@ extract() {
 }
 [ -s "$T/extract.sh" ] && ok || bad "§4 could not lift REMOTE_SCRIPT out of bin/fly-envbundle.sh"
 : > "$T/h/env/project-3.env"
-printf 'HARNESS_SECRET=s\nJOBS_URL=\nRUNNER_X=1\n' > "$T/h/env/global.env"
+printf 'HARNESS_SECRET=fixture\nIS_SANDBOX=s\nJOBS_URL=\nRUNNER_X=1\n' > "$T/h/env/global.env"
 BUNDLE=$(extract)
 BUNDLE_EMPTY="$BUNDLE"
-grep -qx 'HARNESS_SECRET=s' <<<"$BUNDLE" \
+# BH-11972: the bearer is not bundled any more, so the proof is another line.
+grep -q '^HARNESS_SECRET=' <<<"$BUNDLE" && bad "§4 the extractor must not read the fleet bearer" || ok
+grep -qx 'IS_SANDBOX=s' <<<"$BUNDLE" \
   && ok || bad "§4 the extractor must read the FIXTURE env, not the box's (keys: $(grep -o '^[A-Z_]*=' <<<"$BUNDLE" | tr '\n' ' '))"
 grep -qx 'JOBS_URL=' <<<"$BUNDLE" \
   && ok || bad "§4 a box that set JOBS_URL= must hand that EMPTY line to its pool machines (bundle keys: $(grep -o '^[A-Z_]*=' <<<"$BUNDLE" | tr '\n' ' '))"

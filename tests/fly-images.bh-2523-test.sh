@@ -479,6 +479,10 @@ exit 0
 STUB
 cp "$FB/curl" "$T/qfb/curl"
 chmod +x "$QH/bin"/*.sh "$T/qfb"/*
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$QH"
+
 qtick() {
   rm -f "$QH/state/fly-pool/tproj"/*.json "$T/run.args"; : > "$QH/logs/fly-pool.log"
   jq -nc '{key:"SP-1",ticket_id:"2",attempt:0,deferrals:0,deaths:0}' > "$QH/state/build-queue/tproj/SP-1.json"

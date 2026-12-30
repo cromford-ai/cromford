@@ -12,6 +12,8 @@
 # Run from anywhere: tests/blocked-resolver-done-ticket.bh-4438-test.sh (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -27,6 +29,7 @@ cnt() { local n; n=$(grep -c -- "$1" "$2" 2>/dev/null); printf '%s' "${n:-0}"; }
 # /boards/<id>/tickets from tickets.body + tickets.code, and logs every URL to
 # <fixture-dir>/curl.txt so a section can assert the board was (or was not) read.
 mk_curl() {
+  board_getent "${1%/*}" || exit 1
   cat > "$1" <<INNER
 #!/bin/bash
 OUT=""; WANTCODE=0; URL=""

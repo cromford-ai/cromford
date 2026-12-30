@@ -24,6 +24,8 @@
 set -uo pipefail
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 # TEST-CHANGE BH-6052: the day stamp below is read by the code and again here; never straddle 00:00Z.
 . "$(dirname "$0")/lib/day-boundary.sh" || exit 1
 clear_boundary 86400 30 || exit 1
@@ -47,6 +49,8 @@ done
 # TEST-CHANGE BH-9264: the secret moved to a curl config (watchdog_curl). The
 # fake curl also logs that config as "cfg <line>", so the header is pinned.
 printf '#!/bin/bash\necho "curl $*" >> "${WUHL_NET:-/dev/null}"\n[ "$1" = --config ] && sed "s/^/cfg /" "$2" >> "${WUHL_NET:-/dev/null}"\necho "[]"\nexit 0\n' > "$T/fakebin/curl"
+
+board_getent "$T/fakebin" || exit 1
 
 # mkh <case> <script> [nolib] -> prints the scratch harness root
 mkh() {

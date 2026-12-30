@@ -79,6 +79,10 @@ for _p in project-1 project-2 project-3 project-4; do
   else echo "$(date -u '+%Y-%m-%d %H:%M:%SZ') [$_p] migration PRs: no repo slug in fleet.conf — skipped" >> "$HARNESS/logs/migrations.log"; fi
 done
 unset _p _r
+# The migration token goes to curl on a file descriptor, never as an argument (BH-11972).
+# No lib: every call fails, which is this script's failed-request path.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || curl_auth() { return 2; }
 # Self-serve era (wave 2, 2026-07-27): before pinging a human, ask the app's own
 # migration endpoint whether the PR's SQL is ALREADY APPLIED (docs/
 # MIGRATION_ENDPOINT_SPEC.html). Applied → quiet log line. The ping now means
@@ -95,7 +99,7 @@ applied_files_for() { # applied_files_for <project> -> newline list (empty on an
   tok="${MIGRATION_TOKEN:-}"
   unset MIGRATION_TOKEN
   [ -n "$base" ] && [ -n "$tok" ] || return 0
-  curl -sf -m 30 -H "Authorization: Bearer $tok" -H "User-Agent: curl/8" \
+  curl_auth "$tok" -sf -m 30 -H "User-Agent: curl/8" \
     "$base/api/internal/migrations/status" 2>/dev/null | jq -r '.applied[]?.filename' 2>/dev/null
 }
 

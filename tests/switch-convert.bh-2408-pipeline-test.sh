@@ -48,6 +48,7 @@ build_root() { # build_root <root>
   cp "$DIR/bin/lib/preplan-lib.sh" "$DIR/bin/lib/env-path.sh" "$DIR/bin/lib/alert-state.sh" \
      "$DIR/bin/lib/main-red-label.sh" "$1/bin/lib/" || return 1
   cp "$DIR/bin/lib/rb/plan.sh" "$1/bin/lib/rb/" || return 1
+  scratch_install_closure bin/lib/curl-auth.sh "$1" >/dev/null || return 1  # TEST-CHANGE: BH-11972, the DM goes to curl through this lib
   printf '#!/bin/bash\nexit 0\n' > "$1/bin/beat.sh" && chmod +x "$1/bin/beat.sh"
   echo 'TELEGRAM_BOT_TOKEN=tok-test' > "$1/env/global.env"
 }
@@ -122,7 +123,9 @@ site5() { # lane-alert.sh --critical: a DM is sent only while the monitor is off
   local id; id=$(mktemp -u XXXXXX); : > "$T/stub/calls.log"
   HARNESS="$T/h" ORCHESTRATOR="$T/orc" LANE_ALERT_DM_CHAT=4242 \
     "$T/h/bin/lane-alert.sh" --critical "pipe-$id" "case $id went red" >/dev/null 2>&1
-  if grep -q '^curl .*sendMessage' "$T/stub/calls.log"; then echo off; else echo run; fi
+  # TEST-CHANGE: BH-11972, the URL holds the bot token and is not in argv; the DM is
+  # the one call here with a chat id and a text.
+  if grep -q '^curl .*chat_id=.*text=CRITICAL' "$T/stub/calls.log"; then echo off; else echo run; fi
 }
 pp() { # pp <fn> — the function called for $T/h2 from a shell whose HARNESS is $T/h
   ( HARNESS="$T/h"; . "$T/h/bin/lib/preplan-lib.sh" >/dev/null 2>&1; "$1" "$T/h2" 2>/dev/null )

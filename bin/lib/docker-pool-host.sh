@@ -156,39 +156,63 @@ _dph_env_set() {
 #   <work>/data/harness   the harness tree, with state/auth-accounts.local.json
 #   <work>/gh-token.state expires_at=<ISO> of the App token (C2's rotation)
 # Sets DPH_ACCT (the leased account, `default` when none) and DPH_SLUG.
-# rc 1: no bundle, no GitHub credential, or no fly/builder-runner.sh shipped.
+# The env holds a one-project machine token and an App token, never the fleet
+# bearer or a PAT (BH-11972).
+# rc 1: no machine token, no bundle, no App token, or no fly/builder-runner.sh
+# shipped.
 dph_fileset() {
-  local p="${1:-}" key="${2:-}" work="${3:-}" tag="${4:-}" h env ck tgz tok inst exp line kv rc
+  local p="${1:-}" key="${2:-}" work="${3:-}" tag="${4:-}" h env ck tgz tok inst exp line kv rc why=""
   local -a app=() paths=()
   h=$(_dph_h); [ -n "$h" ] && [ -n "$work" ] || return 1
   env="$work/env"; DPH_ACCT=default; DPH_SLUG=""
+  # shellcheck source=bin/lib/builder-token.sh
+  declare -F bt_mint >/dev/null || . "$_DPH_LIB/builder-token.sh" 2>/dev/null \
+    || { _dph_log "$p $key: no machine token (bin/lib/builder-token.sh is missing)"; return 1; }
+  if ! bt_mint "$p" "$key"; then
+    _dph_log "$p $key: no machine token ($BT_WHY)"
+    bt_alert_once "$p" machine-token "[docker-pool/$p] no builder can start on this host: $BT_WHY. A builder gets a one-project machine token and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET, and that the jobs worker answers /api/machine-token/self." || true
+    return 1
+  fi
   ( umask 077; mkdir -p "$env" ) && chmod 700 "$env" || return 1
   mkdir -p "$work/run" "$work/data/harness" || return 1
   "$h/bin/fly-envbundle.sh" "$p" "$env" --pool >/dev/null 2>>"$h/logs/docker-pool-runner.log" \
     || { _dph_log "$p $key: env bundle FAILED"; return 1; }
   DPH_SLUG=$(sed -n 's/^REPO_SLUG=//p' "$env/$p.env" 2>/dev/null | head -n 1)
-  # A repo-scoped App token instead of the fleet PAT, as spawn_one does.
+  # A repo-scoped App token, as spawn_one does. gh-token.sh prints the PAT when a
+  # mint fails, and a PAT is refused.
   { declare -F gh_auth_armed >/dev/null || . "$_DPH_LIB/gh-app-auth.sh" >/dev/null 2>&1; } || true
-  if [ -n "$DPH_SLUG" ] && declare -F gh_auth_armed >/dev/null && gh_auth_armed; then
+  if ! { declare -F gh_auth_armed >/dev/null && gh_auth_armed; }; then
+    why="this host is not armed for App tokens"
+  elif [ -z "$DPH_SLUG" ]; then
+    why="no REPO_SLUG in the bundle"
+  else
     case "${POOL_GH_APP_PROFILE:-}" in
       ''|hub) ;;
       *) [ -r "$h/env/github-app-$POOL_GH_APP_PROFILE.env" ] && app=(--app "$POOL_GH_APP_PROFILE") ;;
     esac
     tok=$("$h/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life 3300 "$DPH_SLUG" 2>/dev/null) || tok=""
-    if [ -n "$tok" ]; then
+    [ -z "$tok" ] || exp=$("$h/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life 3300 --expires-at "$DPH_SLUG" 2>/dev/null) || exp=""
+    if [ -z "$tok" ]; then
+      why="no App token for $DPH_SLUG"
+    elif ! bt_app_token_ok "${exp:-}" "$tok"; then
+      why="the GitHub token for $DPH_SLUG is not an App token (expiry ${exp:-none})"
+    else
       inst=$("$h/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life 3300 --installation-id "$DPH_SLUG" 2>/dev/null) || inst=""
       case "$inst" in *[!0-9]*) inst="" ;; esac
       _dph_env_set "$env/global.env" GH_TOKEN "$tok" || return 1
       if [ -n "$inst" ]; then _dph_env_set "$env/global.env" GH_TOKEN_INSTALLATION_ID "$inst" || return 1; fi
       ( umask 077; printf '%s\n' "$tok" > "$env/gh-token" ) || return 1
-      exp=$("$h/bin/gh-token.sh" ${app[@]+"${app[@]}"} --min-life 3300 --expires-at "$DPH_SLUG" 2>/dev/null) || exp=""
+      bt_apply "$env/global.env" || why="the machine token did not land in the env file"
       printf 'expires_at=%s\n' "$exp" > "$work/gh-token.state"
-      _dph_log "$p $key: repo-scoped App token for $DPH_SLUG (expires ${exp:-?})"
+      [ -n "$why" ] || _dph_log "$p $key: repo-scoped App token for $DPH_SLUG (expires $exp), and a machine token for $p only"
     fi
     tok=""
   fi
-  grep -q '^GH_TOKEN=.' "$env/global.env" 2>/dev/null \
-    || { _dph_log "$p $key: no App token and no PAT in the bundle: no GitHub credential"; return 1; }
+  if [ -n "$why" ]; then
+    _dph_log "$p $key: no credential: $why"
+    bt_alert_once "$p" builder-credential "[docker-pool/$p] no builder can start on this host: $why. A builder gets a repo-scoped App token and never a PAT. Check bin/gh-token.sh and env/github-app*.env." || true
+    return 1
+  fi
   # The leased claude account (pool_account_lease always exits 0; `default`
   # when unarmed or saturated).
   if { declare -F pool_account_lease >/dev/null || . "$_DPH_LIB/pool-account.sh" >/dev/null 2>&1; } \

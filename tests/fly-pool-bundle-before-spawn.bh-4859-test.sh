@@ -195,6 +195,10 @@ SP="$H/state/pool/project-5/BH-1016.spawns"
 QF="$H/state/build-queue/project-5/BH-1016.json"
 POOLD="$H/state/fly-pool/project-5"
 
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() { # run_pool [VAR=val ...] — one tick; logs are KEPT across calls in a case
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \
            HARNESS_SECRET=test-secret JOBS_URL=https://jobs.invalid JOBS_BOX=hub \
@@ -258,6 +262,27 @@ run_pool EB_MODE=fail FLAG_BQ=1
   && ok || bad "A5: the row's reason must name the bundler's failure, got '$(cat "$ROWS.lastreason" 2>/dev/null)'"
 [ "$(claims)" = 1 ] && ok || bad "A5: exactly one claim, before the bundle, got $(claims)"
 [ "$(machine_runs)" = 0 ] && ok || bad "A5: no machine run under rows-only either"
+
+# ══ A5b, A5c (BH-11972): rows-only, no machine token or no App token: the row
+# that this spawn claimed goes back queued with the reason, and nothing is spent.
+back() { # back <case> <reason>
+  [ "$(claims)" = 1 ] && [ "$(rowstat)" = queued ] && ok || bad "$1: one claim, and the row handed back queued, got '$(rowstat)': $(log)"
+  [ "$(cat "$ROWS.lastreason" 2>/dev/null)" = "$2" ] && ok || bad "$1: the row's reason, got '$(cat "$ROWS.lastreason" 2>/dev/null)'"
+  [ "$(machine_runs)" = 0 ] && [ ! -s "$SP" ] && ok || bad "$1: a machine or a cap slot was spent"
+  [ "$(leftover_bundles)" = 0 ] && ok || bad "$1: the bundle dir survived"
+}
+reset_case
+queue_row
+printf 'bt_mint() { BT_WHY="fixture reason"; return 1; }\n' >> "$H/bin/lib/builder-token.sh"
+run_pool FLAG_BQ=1
+back A5b 'no machine token for BH-1016: fixture reason'
+pool_creds "$H"
+reset_case
+queue_row
+mv "$H/env/github-app.env" "$T/app.env"
+run_pool FLAG_BQ=1
+back A5c 'no credential for BH-1016: this hub is not armed for App tokens'
+mv "$T/app.env" "$H/env/github-app.env"
 
 # ══ A6: a bundler that says nothing still leaves a reason ═══════════════════
 reset_case
@@ -323,7 +348,7 @@ cmp -s "$SP" "$T/spawns.before" && ok || bad "B4: a machine that never got its j
 
 # ══ B5: no GitHub credential for the machine (lead review lr-4895) ══════════
 # App tokens are armed (env/github-app.env + an executable bin/gh-token.sh),
-# the mint answers nothing and the bundle carries no PAT: fly-pool.sh refuses
+# and the mint answers nothing: fly-pool.sh refuses
 # the spawn before it buys a machine (BH-7215). The cap entry must go too
 # (ticket item 2).
 reset_case
@@ -332,7 +357,9 @@ printf '%s\n' "$((NOW-3000))" > "$SP"; cp "$SP" "$T/spawns.before"
 printf 'GH_APP_ID=1\n' > "$H/env/github-app.env"
 printf '#!/bin/bash\nexit 1\n' > "$H/bin/gh-token.sh"; chmod +x "$H/bin/gh-token.sh"
 run_pool
-grep -q 'no App token for .* and the bundle carries no PAT' "$H/logs/fly-pool.log" && ok \
+# TEST-CHANGE BH-11972: the bundle never carries a PAT, so the line names the
+# App token alone.
+grep -q 'BH-1016: no App token for .* no machine spawned, job stays queued' "$H/logs/fly-pool.log" && ok \
   || bad "B5 precondition: the no-credential exit was not reached: $(log)"
 # BH-7215: the credential swap runs before `fly machine run`, so no machine is
 # bought and none is destroyed.
@@ -341,7 +368,7 @@ grep -q 'machine destroy' "$T/fly.txt" && bad "B5: no machine was bought, yet de
 cmp -s "$SP" "$T/spawns.before" && ok \
   || bad "B5: a machine destroyed for no GitHub credential must not count against the cap: [$(tr '\n' ' ' < "$SP")]"
 [ -f "$QF" ] && ok || bad "B5: the queue file must be kept"
-scratch_rm "$H/env/github-app.env"; scratch_rm "$H/bin/gh-token.sh"
+scratch_rm "$H/env/github-app.env"; scratch_rm "$H/bin/gh-token.sh"; pool_creds_gh "$H"
 
 # ══ B3: control — a real spawn still records exactly one entry ══════════════
 reset_case

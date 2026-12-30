@@ -58,8 +58,11 @@ done
 #
 # So the status code is checked, and a refusal says so in words the agent will
 # not mistake for data.
-HTTP=$(curl -sS -m 60 -o "$TMPBODY" -w '%{http_code}' \
-  -H "Authorization: Bearer ${INTERNAL_TOKEN:-${HARNESS_SECRET:-}}" \
+# The board token goes to curl on a file descriptor, never as an argument (BH-11972).
+# No lib: every call fails, which is this script's failed-request path.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/curl-auth.sh" 2>/dev/null || curl_auth() { return 2; }
+HTTP=$(curl_auth "${INTERNAL_TOKEN:-${HARNESS_SECRET:-}}" -sS -m 60 -o "$TMPBODY" -w '%{http_code}' \
   -H "User-Agent: curl/8" "$URL" 2>/dev/null) || HTTP=000
 RAW=$(cat "$TMPBODY" 2>/dev/null)
 rm -f "$TMPBODY"

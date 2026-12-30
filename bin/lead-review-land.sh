@@ -859,6 +859,13 @@ if ! [[ "$KEEP_DAYS" =~ ^[1-9][0-9]{0,2}$ ]] || [ "$KEEP_DAYS" -gt 365 ]; then
   log "LEAD_REVIEW_EMPTY_KEEP_DAYS='$KEEP_DAYS' is not 1..365; using 30"; KEEP_DAYS=30
 fi
 
+# BH-12016: a project box cannot ask for the review of the revert PR it opened.
+# This lane is on the hub, runs each 15 minutes and is what the box rings. Before
+# the list below, and never a reason to stop.
+if [ -x "$H/bin/deploy-revert-review.sh" ]; then
+  "$H/bin/deploy-revert-review.sh" </dev/null >/dev/null 2>&1 9>&- || log "deploy-revert-review.sh failed (rc=$?); next tick retries"
+fi
+
 LIST=$(mktemp "${TMPDIR:-/tmp}/lead-review-land.XXXXXX") || { log "mktemp failed; tick skipped"; exit 0; }
 trap 'rm -f "$LIST"' EXIT
 lr_get '?status=done,failed,requested,running&promoted=0' > "$LIST" 2>/dev/null; RC=$?

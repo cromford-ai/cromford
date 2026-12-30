@@ -71,7 +71,7 @@ if [ "${1:-} ${2:-}" = "pr create" ]; then
   if [ -n "$bf" ] && [ "$bf" != - ]; then cp "$bf" "$HARNESS/calls/body-$n"; else cat > "$HARNESS/calls/body-$n"; fi
   jq -nc --argjson n "$n" --arg h "$head" --rawfile b "$HARNESS/calls/body-$n" \
     --arg c "$(date -u -d "@$DEPLOY_ROLLBACK_NOW" '+%Y-%m-%dT%H:%M:%SZ')" \
-    '{number:$n, html_url:("https://github.com/org/repo/pull/"+($n|tostring)), head:{ref:$h}, body:$b, created_at:$c}' \
+    '{number:$n, html_url:("https://github.com/org/repo/pull/"+($n|tostring)), head:{ref:$h, repo:{full_name:"org/repo"}}, base:{repo:{full_name:"org/repo"}}, user:{login:"cromford[bot]"}, body:$b, created_at:$c}' \
     >> "$HARNESS/open-prs.jsonl"
   echo "https://github.com/org/repo/pull/$n"; exit 0
 fi
@@ -146,7 +146,7 @@ enqueue() { # enqueue <sha> [age_s] — the mtime sets the batch order (`ls -tr`
 }
 addpr() { # addpr <n> <head> <body> <created epoch>
   jq -nc --argjson n "$1" --arg h "$2" --arg b "$3" --arg c "$(iso "$4")" \
-    '{number:$n, html_url:("https://github.com/org/repo/pull/"+($n|tostring)), head:{ref:$h}, body:$b, created_at:$c}' \
+    '{number:$n, html_url:("https://github.com/org/repo/pull/"+($n|tostring)), head:{ref:$h, repo:{full_name:"org/repo"}}, base:{repo:{full_name:"org/repo"}}, user:{login:"cromford[bot]"}, body:$b, created_at:$c}' \
     >> "$T/open-prs.jsonl"
 }
 hbody() { # hbody <target line or -> <failed-to-serve sha> <reverted shas...>
@@ -235,6 +235,14 @@ addpr 702 rollback/x "a human revert of $TARGET" "$DEPLOY_ROLLBACK_NOW"
 addpr 703 docs/notes "We quote it: Automatic rollback (deploy train ... $TARGET" "$DEPLOY_ROLLBACK_NOW"
 run
 [ "$(creates)" = 1 ] && ok || bad "D6: none of the look-alikes is ours, the train opens ($(logl | tail -1))"
+
+# D7 (BH-11952, F522). A PR of an outside person with a rollback/ head and the
+# copied marker, from a fork: the real train ignores it and opens its rollback.
+reset; enqueue "$TARGET"
+addpr 704 rollback/202610131403 "$(hbody "$TARGET" "$TARGET" "$TARGET")" "$DEPLOY_ROLLBACK_NOW"
+jq -c '.user.login="mallory" | .head.repo.full_name="mallory/repo"' "$T/open-prs.jsonl" > "$T/o.n" && mv "$T/o.n" "$T/open-prs.jsonl"
+run
+[ "$(creates)" = 1 ] && ok || bad "D7: an outside PR does not stop the rollback ($(logl | tail -1))"
 
 # C1. Over the cap: one open harness PR for another target, max 1.
 reset; enqueue "$TARGET"; addpr 700 rollback/202610131403 "$(hbody "$OTHER" "$OTHER" "$OTHER")" "$DEPLOY_ROLLBACK_NOW"

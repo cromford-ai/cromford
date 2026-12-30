@@ -1,6 +1,6 @@
 #!/bin/bash
 # bin/lib/deploy-rollback-guard.sh — the gate in front of the deploy train's
-# automatic rollback. Sourced by bin/deploy-train.sh, never executed.
+# automatic rollback. Sourced by bin/deploy-train.sh and bin/deploy-watch.sh, never executed.
 #
 # THE INCIDENT. On project-4 the train failed verify on one target every hour from
 # 2026-10-13 14:03Z to 2026-10-14 18:03Z, and every run cut a new
@@ -10,8 +10,12 @@
 #
 # ONE CALL, drg_gate, once per failed verify with DEPLOY_ROLLBACK=on:
 #   1 LIST   the open PRs over REST. A HARNESS rollback PR has a `rollback/`
-#            head AND the body marker below. A list that does not answer is
-#            UNKNOWN, never "none" (#768).
+#            head AND the body marker below AND a harness author AND a head
+#            branch in the base repository (BH-11952: the first two are text
+#            that any person can copy). A marked PR that is not ours is ignored
+#            with one log line. A list that does not answer is UNKNOWN, never
+#            "none" (#768). With no author list, no PR counts and the ledger
+#            row alone decides; if that does not answer either, UNKNOWN.
 #   2 SWEEP  a harness rollback PR older than max_age_min is commented on and
 #            closed, its merge-queue marker removed, its target row `closed`.
 #            At most DRG_SWEEP_MAX per run; the log line names what is left.
@@ -27,7 +31,9 @@
 # row (cap, stale), and returns 1. `cap` and `stale` write a row so the next run
 # on the same target is `dup`: one beat per target, not one per hour.
 #
-# Inputs are the caller's globals: PROJECT SLUG TARGET SHAS REPO_DIR LOG.
+# Inputs are the caller's globals: PROJECT SLUG TARGET SHAS REPO_DIR LOG. A
+# second caller (bin/deploy-watch.sh) names itself and the failure in the beats
+# with DRG_WHO and DRG_FAIL_WHAT; empty is the train.
 # Outputs: DRG_VERDICT, DRG_URL (the known PR of a `dup`, or empty), DRG_REASON.
 # Clock seam: DEPLOY_ROLLBACK_NOW (epoch seconds).
 #
@@ -36,11 +42,14 @@ if [ -n "${DRG_LIB:-}" ]; then return 0 2>/dev/null; fi
 DRG_LIB=1
 # shellcheck source=bin/lib/gh-rest-list.sh
 . "$(dirname "${BASH_SOURCE[0]}")/gh-rest-list.sh" 2>/dev/null
+# shellcheck source=bin/lib/gh-pr-list.sh
+. "$(dirname "${BASH_SOURCE[0]}")/gh-pr-list.sh" 2>/dev/null
 
 DRG_KIND=deploy_train_rollback
 DRG_MARK='Automatic rollback (deploy train'
 DRG_SWEEP_MAX=20
 DRG_VERDICT=; DRG_URL=; DRG_REASON=; DRG_MAX_OPEN=1; DRG_MAX_AGE_MIN=120
+DRG_LEDGER_ONLY=no   # yes = no author list, so the open PRs prove nothing
 
 _drg_now() {
   case "${DEPLOY_ROLLBACK_NOW:-}" in ''|*[!0-9]*) date -u +%s ;; *) printf '%s\n' "$DEPLOY_ROLLBACK_NOW" ;; esac
@@ -69,10 +78,21 @@ drg_knobs() {
   _drg_log "rollback guard: max_open=$DRG_MAX_OPEN max_age_min=$DRG_MAX_AGE_MIN"
 }
 
+# _drg_authors — the harness PR authors as a JSON array of lowercase REST logins
+# (`app/x` is `x[bot]` there). `[]` when the list is empty or not readable. The
+# match is exact: a person may own the login `x`.
+_drg_authors() {
+  local j=""
+  command -v harness_pr_authors >/dev/null 2>&1 \
+    && j=$(harness_pr_authors 2>/dev/null | jq -Rsc '[splits("[ \n]+") | select(length > 0) | ascii_downcase
+         | if startswith("app/") then ltrimstr("app/") + "[bot]" else . end] | unique' 2>/dev/null)
+  printf '%s' "${j:-[]}"
+}
+
 # drg_open_list <outfile> — the open harness rollback PRs, reduced to
 # {number,url,created_s,target,legacy8,reverted[]}. rc 0 only on a full list.
 drg_open_list() {
-  local out="$1" raw rc=0 GH_REST_TIMEOUT_S=30
+  local out="$1" raw rc=0 authors n why GH_REST_TIMEOUT_S=30
   command -v gh_rest_pr_list_all >/dev/null 2>&1 || { DRG_REASON="REST list helper not loaded"; return 75; }
   raw=$(mktemp "${TMPDIR:-/tmp}/drg.XXXXXX") || { DRG_REASON="no temp file"; return 75; }
   gh_rest_pr_list_all "$SLUG" open 1000 > "$raw" || rc=$?
@@ -80,16 +100,35 @@ drg_open_list() {
     DRG_REASON="open-PR list rc $rc (HTTP ${GH_REST_STATUS:-000}${GH_REST_REASON:+ $GH_REST_REASON})"
     rm -f "$raw"; return "$rc"
   fi
-  jq -c --arg mark "$DRG_MARK" '
+  authors=$(_drg_authors); DRG_LEDGER_ONLY=no
+  if [ "$authors" = '[]' ]; then
+    DRG_LEDGER_ONLY=yes
+    _drg_log "rollback guard: no harness author list — no open PR counts, the ledger row alone decides"
+  fi
+  # .why is null for a harness PR, else the test that the PR failed.
+  jq -c --arg mark "$DRG_MARK" --arg slug "$SLUG" --argjson authors "$authors" '
     [ .[] | select(((.head.ref // "") | startswith("rollback/")) and ((.body // "") | contains($mark)))
+      | ((.user.login // "") | ascii_downcase) as $who
+      | ((.head.repo.full_name // "") | ascii_downcase) as $from
+      | ((.base.repo.full_name // $slug) | ascii_downcase) as $base
+      | .why = (if ($authors | index([$who])) == null then "author \($who | if . == "" then "missing" else . end) is not a harness author"
+                elif $from != $base then "head repository \($from | if . == "" then "missing" else . end) is not \($base)"
+                else null end) ]' "$raw" > "$raw.m" 2>/dev/null || rc=75
+  if [ "$rc" = 0 ]; then
+    while IFS=$'\t' read -r n why; do
+      [ -n "$n" ] && _drg_log "rollback guard: ignored PR #$n ($why)"
+    done < <(jq -r '.[] | select(.why != null) | [.number, .why] | @tsv' "$raw.m" 2>/dev/null)
+  fi
+  [ "$rc" != 0 ] || jq -c '
+    [ .[] | select(.why == null)
       | (.body // "" | split("\n") | map(sub("\r$"; ""))) as $l
       | { number, url: (.html_url // ""),
           created_s: (try (.created_at | fromdateiso8601) catch null),
           target: ([$l[] | select(startswith("Rollback-Target:")) | ltrimstr("Rollback-Target:") | gsub(" "; "")] | .[0] // null),
           legacy8: ([.body // "" | match("failed to serve ([0-9a-f]{8})"; "g") | .captures[0].string] | .[0] // null),
           reverted: ([$l[] | select(startswith("Reverted:")) | ltrimstr("Reverted:") | split(" ")[] | select(length > 0)] | unique) } ]' \
-    "$raw" > "$out" 2>/dev/null || rc=75
-  rm -f "$raw"
+    "$raw.m" > "$out" 2>/dev/null || rc=75
+  rm -f "$raw" "$raw.m"
   [ "$rc" = 0 ] || { DRG_REASON="open-PR list did not parse"; return 75; }
   return 0
 }
@@ -162,6 +201,9 @@ drg_decide() {
     DRG_VERDICT=dup; DRG_REASON="ledger row $PROJECT@${TARGET:0:8} ${st:-?}${m:+ PR #$m}"; return 0
   fi
   if [ -z "$list" ]; then DRG_VERDICT=unknown; return 0; fi
+  if [ "$DRG_LEDGER_ONLY" = yes ] && [ "$rc" != 2 ]; then
+    DRG_VERDICT=unknown; DRG_REASON="no harness author list and the ledger did not answer"; return 0
+  fi
   m=$(jq -r --arg t "$TARGET" --arg s "${SHAS:-}" '
       ($s | split("\n") | map(select(length > 0)) | unique) as $set
       | [ (.[] | select(.target == $t or (.target == null and .legacy8 == ($t[0:8]))) | "names target\t\(.number)\t\(.url)"),
@@ -218,16 +260,16 @@ drg_gate() {
     dup) _drg_log "rollback skipped (dup): $DRG_REASON" ;;
     cap)
       _drg_log "rollback skipped (cap): $DRG_REASON"
-      _drg_beat rollback-cap "DEPLOY TRAIN: $PROJECT failed to serve ${TARGET:0:8} and $DRG_REASON automatic rollback PR(s) — no new rollback opened. Land or close the open rollback first." critical
+      _drg_beat rollback-cap "${DRG_WHO:-DEPLOY TRAIN}: $PROJECT ${DRG_FAIL_WHAT:-failed to serve ${TARGET:0:8}} and $DRG_REASON automatic rollback PR(s) — no new rollback opened. Land or close the open rollback first." critical
       _drg_put "$TARGET" capped "$(_drg_detail "" "" capped_at)" || _drg_log "rollback guard: capped row for ${TARGET:0:8} not written — the next run beats again" ;;
     stale)
       _drg_log "rollback skipped (stale): $DRG_REASON"
-      _drg_beat rollback-stale "DEPLOY TRAIN: $PROJECT failed to serve ${TARGET:0:8}, but the $DRG_REASON — no revert opened. Production is likely on a newer sha, or the target is stale; check the deploy."
+      _drg_beat rollback-stale "${DRG_WHO:-DEPLOY TRAIN}: $PROJECT ${DRG_FAIL_WHAT:-failed to serve ${TARGET:0:8}}, but the $DRG_REASON — no revert opened. Production is likely on a newer sha, or the target is stale; check the deploy."
       _drg_put "$TARGET" stale "$(_drg_detail "" "" stale_at)" || _drg_log "rollback guard: stale row for ${TARGET:0:8} not written — the next run beats again" ;;
     *)
       DRG_VERDICT=unknown
       _drg_log "rollback skipped (unknown): ${DRG_REASON:-no reason}"
-      _drg_beat rollback-unknown "DEPLOY TRAIN: $PROJECT failed to serve ${TARGET:0:8} and the rollback gate could not decide (${DRG_REASON:-no reason}) — no revert opened; the next run retries." ;;
+      _drg_beat rollback-unknown "${DRG_WHO:-DEPLOY TRAIN}: $PROJECT ${DRG_FAIL_WHAT:-failed to serve ${TARGET:0:8}} and the rollback gate could not decide (${DRG_REASON:-no reason}) — no revert opened; the next run retries." ;;
   esac
   return 1
 }

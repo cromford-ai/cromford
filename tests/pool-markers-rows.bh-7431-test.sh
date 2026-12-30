@@ -320,6 +320,10 @@ printf '#!/bin/bash\nexit 0\n' > "$A/bin/beat.sh"
 printf '#!/bin/bash\nmkdir -p "$2"; : > "$2/global.env"; : > "$2/$1.env"; exit 0\n' > "$A/bin/fly-envbundle.sh"
 chmod +x "$A/bin/beat.sh" "$A/bin/fly-envbundle.sh"
 JENV=(HARNESS_SECRET=s JOBS_URL=https://jobs.test JOBS_RETRIES=0 JOBS_RETRY_SLEEP=0 JOBS_TIMEOUT=30 JOBS_ALERT=0)
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$A"
+
 tick() {
   : > "$A/logs/fly-pool.log"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$A" JOBS_HARNESS="$A" FLEET_CONF="$A/fleet.conf" \

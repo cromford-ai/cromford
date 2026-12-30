@@ -100,7 +100,11 @@ setup() { # setup <name> [voice] -> prints the case dir
   cp "$DIR/bin/alert-line.sh" "$DIR/bin/alert_family.py" "$c/bin/"
   cat > "$c/fake/curl" <<'FAKE'
 #!/bin/bash
-printf '%s\n' "$*" >> "$CURL_LOG"
+# TEST-CHANGE: BH-11972, a Bot API URL holds the bot token, so it comes in the -K
+# config. The stub logs it in front of the call and flags a token in the argv.
+[ "$1" = -K ] && u="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2") "
+case "$*" in *api.telegram.org*) echo TOKEN-IN-ARGV >> "$CURL_LOG" ;; esac
+printf '%s%s\n' "${u:-}" "$*" >> "$CURL_LOG"
 echo '{"ok":true}'
 FAKE
   cat > "$c/bin/beat.sh" <<'FAKE'
@@ -140,6 +144,7 @@ deliver() { # deliver <dir> <relay> <transport> <cmd_id> <origin> <chat> <thread
 # --- case 1: flag absent, telegram, topic origin — Telegram + a ledger beat -
 C=$(setup case1); deliver "$C" 0 telegram c1 "" "$GROUP" 6
 eq c1_one_send      "$(cnt "$C/curl.log" sendMessage)" 1
+eq c1_no_token_argv "$(cnt "$C/curl.log" TOKEN-IN-ARGV)" 0
 eq c1_thread        "$(cnt "$C/curl.log" 'message_thread_id=6')" 1
 eq c1_chat          "$(cnt "$C/curl.log" "chat_id=$GROUP")" 1
 eq c1_one_beat      "$(cnt "$C/beats.jsonl" chat_reply)" 1
@@ -149,6 +154,7 @@ eq c1_strict        "$(cnt "$C/beats.jsonl.strict" 'strict=1')" 1
 # --- case 1b: flag absent + voice — the voice reply is untouched -------------
 C=$(setup case1b voice); deliver "$C" 0 telegram c1 "" "$GROUP" 6
 eq c1b_voice        "$(cnt "$C/curl.log" sendVoice)" 1
+eq c1b_no_token_argv "$(cnt "$C/curl.log" TOKEN-IN-ARGV)" 0
 eq c1b_no_text      "$(cnt "$C/curl.log" sendMessage)" 0
 eq c1b_tts_ran      "$([ -f "$C/logs/tts.log" ] && echo yes || echo no)" yes
 

@@ -140,7 +140,8 @@ done <<< "$out"
 # form action and method, fields) and clicks the pinned handle. Chromium is not
 # run on the PR path: a static read of the call shape plus node --check.
 if node --check "$AGENT" 2>"$T/check.err"; then ok "V8a node --check bin/web-task-agent.mjs"; else bad "V8a node --check: $(cat "$T/check.err")"; fi
-grep -q 'g\.gate\.gate(page, desc, run, validate)' "$AGENT" \
+# TEST-CHANGE BH-11952 (F232): gated() takes the page it judges as an argument (pg).
+grep -q 'g\.gate\.gate(pg, desc, run, validate)' "$AGENT" \
   && ok "V8b gated() passes validate to gate()" || bad "V8b gated() does not pass validate to gate()"
 grep -q 'el\.loc\.elementHandle(' "$AGENT" \
   && ok "V8c the write control is pinned to an element handle" || bad "V8c no elementHandle() pin in the agent"

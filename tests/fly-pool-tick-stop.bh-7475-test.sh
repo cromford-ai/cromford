@@ -76,6 +76,10 @@ exec "$REAL" "${FLAGS[@]}"
 B64
 chmod +x "$H/bin/beat.sh" "$H/bin/result-prefix-ok.sh" "$H/bin/fly-envbundle.sh" "$T/fakebin"/*
 
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() {
   : > "$H/logs/fly-pool.log"; [ "${KEEP_ALERTS:-0}" = 1 ] || : > "$H/logs/ALERTS.log"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \

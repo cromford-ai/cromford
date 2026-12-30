@@ -8,6 +8,8 @@
 //   P13 each lookup is a SEARCH on a primary key
 //   P14 the relay       P15 every row names a real route
 //   P16 every call a builder can reach has a row or a reason
+//   P17 a transcript write on its own job (BH-11972)
+//   P18 cost rows of its own project, read (BH-11972)
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -196,6 +198,27 @@ test('P6 repo binds go through registry_projects', async (t) => {
   await w.refuse('POST', '/api/merge-queue', { body: { project: 'alpha', pr: 9, repo: 'Acme/beta-app' } });
 });
 
+test('P6b an empty registry: the repo in the token decides, for every bind that names a repo (BH-12113)', async (t) => {
+  const w = await world(t); if (!w) return;
+  w.run('DELETE FROM registry_projects');
+  const own = { auth: `Bearer ${token('alpha', { repo: 'Acme/alpha-app' })}` };
+  const pr = (r) => encodeURIComponent(`https://github.com/${r}/pull/7`);
+  for (const p of ['pr-attempts', 'pr-records', 'pr-owners', 'verdicts', 'issue-records', 'pr-state', 'pr-state/needs-review', 'lead-reviews']) {
+    await w.pass('GET', `/api/${p}?repo=acme/ALPHA-app&number=7&pr=7`, own);
+    await w.refuse('GET', `/api/${p}?repo=Acme/beta-app&number=7&pr=7`, own);
+    // No claim and no row: refused, as before.
+    await w.refuse('GET', `/api/${p}?repo=Acme/alpha-app&number=7&pr=7`);
+  }
+  await w.pass('GET', `/api/verdict?pr=${pr('Acme/alpha-app')}`, own);
+  await w.refuse('GET', `/api/verdict?pr=${pr('Acme/beta-app')}`, own);
+  await w.pass('PUT', '/api/pr-attempts', { ...own, body: { repo: 'Acme/alpha-app', number: 7, kind: 'k', sha: SHA } }, 201);
+  await w.refuse('PUT', '/api/pr-attempts', { ...own, body: { repo: 'Acme/beta-app', number: 7, kind: 'k', sha: SHA } });
+  // The claim opens a repo, never another project.
+  await w.refuse('PUT', '/api/pr-owners', { ...own, body: { repo: 'Acme/alpha-app', project: 'beta', rows: [] } });
+  await w.pass('GET', '/api/lead-reviews/lr-alpha', own, 200);
+  await w.refuse('GET', '/api/lead-reviews/lr-beta', own);
+});
+
 test('P7 a machine token never makes a lead verdict', async (t) => {
   const w = await world(t); if (!w) return;
   const h = { 'x-participant-token': PART };
@@ -269,7 +292,7 @@ test('P9 the closed list: one case for each thing the ticket closes', async (t) 
   const w = await world(t); if (!w) return;
   await w.refuse('GET', '/api/jobs/job-alpha/transcript');
   await w.refuse('GET', '/api/jobs/job-alpha/transcripts');
-  await w.refuse('POST', '/api/jobs/job-alpha/transcript', { body: { text: 'x' } });
+  await w.refuse('GET', '/api/jobs/job-alpha/transcript?phase_id=1&attempt=1');
   await w.refuse('GET', '/api/otp?to=a@otp.example.test');
   for (const sig of ROUTES.map(([m, x]) => [m, matcherSignature(x)]).filter(([m, s]) => m === 'GET' && !s.startsWith('re:') && /vault|secret|envelope|registry|prompt/.test(s))) {
     await w.refuse('GET', sig[1].replace(/^(prefix|any):/, '').split('|')[0]);
@@ -445,11 +468,49 @@ test('P16 every call a builder can reach has a policy row or a reason', () => {
   assert.deepEqual([...unresolved.keys()].sort(), ['GET /api/*', 'POST /api/wakes']);
   const refused = new Map(REFUSED_ON_PURPOSE.map((m) => [m[1], m[2]]));
   assert.equal(refused.size, REFUSED_ON_PURPOSE.length, 'no line twice');
+  assert.deepEqual([...refused].filter(([, why]) => why.includes('BH-11972')), [], 'BH-11972 decided each line');
+  // These three decide who may merge, so no row may open them.
+  for (const k of ['GET /api/lead-protected-paths', 'POST /api/contract-changes', 'POST /api/review-disprove']) assert.match(refused.get(k) || '', /merge authority/, k);
   const open = [...calls.keys()].filter((k) => !DECIDED.has(k) && !refused.has(k));
   assert.deepEqual(open, [], `no policy row and no reason:\n${open.map((k) => `${k}  <- ${[...calls.get(k)][0]}`).join('\n')}`);
   for (const k of refused.keys()) {
     assert.ok(SIGS.has(k), `stale line, no such route: ${k}`);
     assert.ok(!DECIDED.has(k), `stale line, it has a policy row: ${k}`);
     assert.ok(calls.has(k), `stale line, no builder script reaches it: ${k}`);
+  }
+});
+
+test('P17 a build writes the transcript of its own job, and reads none', async (t) => {
+  const w = await world(t); if (!w) return;
+  const path = (id) => `/api/jobs/${id}/transcript`;
+  const body = { body: 'fixture transcript', phase_id: 1, attempt: 1, stage: 'plan' };
+  const stored = () => w.db.prepare('SELECT job_id, body FROM job_transcripts ORDER BY job_id').all().map((r) => ({ ...r }));
+  const r = await w.pass('POST', path('job-alpha'), { body }, 200);
+  assert.equal(r.body.transcript.job_id, 'job-alpha');
+  await w.pass('POST', path('job-alpha'), { body: { ...body, project: 'alpha' } }, 200);
+  for (const id of ['job-beta', 'job-unknown', '%E0%A4%A']) await w.refuse('POST', path(id), { body });
+  await w.refuse('POST', path('job-alpha'), { body: { ...body, project: 'beta' } });
+  await w.refuse('POST', `${path('job-alpha')}?project=beta`, { body });
+  // The row is keyed on the path. A job id in the body moves nothing.
+  await w.pass('POST', path('job-alpha'), { body: { ...body, job_id: 'job-beta' } }, 200);
+  assert.deepEqual(stored(), [{ job_id: 'job-alpha', body: 'fixture transcript' }]);
+  for (const q of ['', '?phase_id=1&attempt=1']) await w.refuse('GET', path('job-alpha') + q);
+  await w.refuse('GET', `${path('job-alpha')}s`);
+});
+
+test('P18 cost rows: a read names exactly its own project', async (t) => {
+  const w = await world(t); if (!w) return;
+  const row = (project) => ({ project, line_no: 1, ticket: 'BH-1', row_hash: `h-${project}`, session_id: 's', cost_usd: 1, ts: T0, stage: 'plan' });
+  for (const p of ['alpha', 'beta']) {
+    const seed = await w.call('POST', '/api/metrics/cost-rows', { auth: FLEET, body: { box: 'b', rows: [row(p)] } });
+    assert.equal(seed.status, 200, seed.text);
+  }
+  const all = await w.call('GET', '/api/metrics/cost-rows?ticket=BH-1', { auth: FLEET });
+  assert.deepEqual(all.body.cost_rows.map((r) => r.project).sort(), ['alpha', 'beta'], 'the fleet bearer sees both');
+  // The query of bin/lib/child-plan-tripwire.sh.
+  const own = await w.pass('GET', '/api/metrics/cost-rows?project=alpha&ticket=BH-1&stage=plan&limit=2000', {}, 200);
+  assert.deepEqual(own.body.cost_rows.map((r) => r.project), ['alpha']);
+  for (const q of ['?project=beta', '', '?ticket=BH-1', '?box=b', '?project=', '?project=alpha&project=beta', '?project=alpha&project=alpha']) {
+    await w.refuse('GET', `/api/metrics/cost-rows${q}`);
   }
 });

@@ -155,6 +155,10 @@ reset() {
   : > "$H/logs/fly-pool.log"; : > "$H/logs/ALERTS.log"; : > "$H/logs/jobs-client.log"; : > "$T/req.log"
   printf '100\n' > "$T/mid-counter"
 }
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 tick() {
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLY_BIN_DIR="$T/fakebin" \
            FLY_API_TOKEN_TPROJ=tok FLY_CALLS="$T/fly-calls.log" FIX="$T" \

@@ -62,6 +62,10 @@ exec "$REAL" "${FLAGS[@]}"
 B64
 chmod +x "$H/bin/beat.sh" "$H/bin/result-prefix-ok.sh" "$H/bin/fly-envbundle.sh" "$T/fakebin"/*
 
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 # run_pool_keep: same tick, but ALERTS.log survives — a page that repeats every
 # tick is only visible across two of them, and "one ALERTS line" is what the
 # ticket asked for.
@@ -686,7 +690,8 @@ GRB
   cp "$DIR/bin/lib/gh-app-auth.sh" "$DIR/bin/lib/gh-repo-token.sh" "$H/bin/lib/"
   printf 'GH_APP_ID=1\nGH_APP_INSTALL_ID=2\nGH_APP_PRIVATE_KEY_FILE=%s/env/app.pem\n' "$H" > "$H/env/github-app.env"
   : > "$H/env/app.pem"
-  printf '#!/bin/bash\nprintf "apptok\\n"\n' > "$H/bin/gh-token.sh"
+  # TEST-CHANGE BH-11972: a spawn needs an App token with an expiry.
+  printf '#!/bin/bash\ncase " $* " in *" --expires-at "*) echo 2099-01-01T00:00:00Z ;; *) echo apptok ;; esac\n' > "$H/bin/gh-token.sh"
   chmod +x "$H/bin/gh-token.sh"
   # Armed, the spawn mints for the bundle's REPO_SLUG, which the real
   # fly-envbundle.sh always writes, and since BH-4798 refuses a machine left with
@@ -735,9 +740,10 @@ GL
   grep -q '^defaultpat :: .*pulls?state=open' "$GHCALLS" \
     && bad "l: the PR-list read ran on the box default PAT" \
     || ok "l: no PR-list read on the box default PAT"
-  scratch_rm "$H/bin/lib/gh-app-auth.sh"; scratch_rm "$H/bin/lib/gh-repo-token.sh"
-  scratch_rm "$H/env/github-app.env"; scratch_rm "$H/env/app.pem"; scratch_rm "$H/bin/gh-token.sh"
-  printf '#!/bin/bash\nmkdir -p "$2"; : > "$2/global.env"; : > "$2/$1.env"; exit 0\n' > "$H/bin/fly-envbundle.sh"
+  # TEST-CHANGE BH-11972: gh-app-auth.sh stays. A spawn needs it now.
+  scratch_rm "$H/bin/lib/gh-repo-token.sh"
+  scratch_rm "$H/env/github-app.env"; scratch_rm "$H/env/app.pem"; scratch_rm "$H/bin/gh-token.sh"; pool_creds_gh "$H"
+  printf '#!/bin/bash\nmkdir -p "$2"; : > "$2/global.env"; echo REPO_SLUG=example-org/project-5 > "$2/$1.env"; exit 0\n' > "$H/bin/fly-envbundle.sh"
 }
 
 # ── m: a repo NO credential can see is a PAGE, not a silent frozen project ──
@@ -762,7 +768,8 @@ GM
     || bad "m: expected the spawn to proceed on an invisible repo, got $N"
   grep -q 'is INVISIBLE to the default gh token' "$H/logs/ALERTS.log" \
     && ok "m: the invisible repo pages once" || bad "m: no ALERTS line for an invisible repo"
-  scratch_rm "$H/bin/lib/gh-app-auth.sh"; scratch_rm "$H/bin/lib/gh-repo-token.sh"
+  # TEST-CHANGE BH-11972: gh-app-auth.sh stays. A spawn needs it now.
+  scratch_rm "$H/bin/lib/gh-repo-token.sh"
   for p in "$H"/flags/alerted-repo-invisible-*; do [ -e "$p" ] && scratch_rm "$p"; done
 }
 

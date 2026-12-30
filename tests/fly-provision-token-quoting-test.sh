@@ -39,7 +39,9 @@ provision_fixture() {
   printf 'FLY_ORG=testorg\nFLY_API_TOKEN="FlyV1 fm2_bootstrap"\n' > "$F/h/env/fly.env"
   cat > "$F/fb/flyctl" <<'STUB'
 #!/bin/bash
+printf '%s\n' "$*" >> "$HARNESS/fly.argv"
 case "$1 $2" in
+  "secrets import") cat > "$HARNESS/import.txt"; exit "${IMPORT_RC:-0}" ;;
   "apps list")     printf '[]\n' ;;
   "apps create")   : ;;
   "volumes list")  printf '[{"id":"vol_aaa","name":"builder_data"}]\n' ;;
@@ -100,6 +102,23 @@ provision_run "$T/c" proj-x
   && ok || bad "C a mint that printed nothing must write no line (got: $(grep -n FLY_API_TOKEN_PROJ_X "$T/c/h/env/fly.env"))"
 grep -q 'could not mint deploy token' "$T/c/run.out" \
   && ok || bad "C a failed mint must say so with the by-hand remediation (got: $(tail -3 "$T/c/run.out"))"
+
+# ---------- D. the Tailscale key goes on stdin, never in an argument (BH-11972) ----
+provision_fixture "$T/d"
+printf 'TS_AUTHKEY_PROJ_X=tskey-fixture-0001\n' >> "$T/d/h/env/fly.env"
+provision_run "$T/d" proj-x
+[ "$(cat "$T/d/h/import.txt" 2>/dev/null)" = TS_AUTHKEY=tskey-fixture-0001 ] \
+  && ok || bad "D the key must reach flyctl on stdin (got: $(cat "$T/d/h/import.txt" 2>/dev/null))"
+grep -qx 'secrets import --stage -a builder-proj-x' "$T/d/h/fly.argv" \
+  && ok || bad "D one staged import (got: $(grep secrets "$T/d/h/fly.argv"))"
+grep -q 'tskey-fixture' "$T/d/h/fly.argv" "$T/d/run.out" \
+  && bad "D the key is in an argument or the output" || ok
+[ -s "$T/d/h/state/fly/proj-x.json" ] && ok || bad "D the run must finish (got: $(tail -3 "$T/d/run.out"))"
+provision_fixture "$T/e"
+printf 'TS_AUTHKEY_PROJ_X=tskey-fixture-0001\n' >> "$T/e/h/env/fly.env"
+IMPORT_RC=1 provision_run "$T/e" proj-x; RC=$?
+[ "$RC" != 0 ] && [ ! -e "$T/e/h/state/fly/proj-x.json" ] \
+  && ok || bad "D a failed import must stop the run (rc $RC)"
 
 echo "fly-provision-token-quoting-test: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

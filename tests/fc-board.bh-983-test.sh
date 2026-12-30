@@ -26,6 +26,8 @@
 #   A11 this ticket's branch touches none of the eight do-not-touch files
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -99,6 +101,7 @@ esac
 exit 0
 SH
 chmod +x "$T/stub/curl"
+board_getent "$T/stub" || exit 1
 
 # The parent: a real rollout body (for A9's parse) plus the priority the
 # children inherit.

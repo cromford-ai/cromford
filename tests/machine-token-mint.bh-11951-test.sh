@@ -13,6 +13,8 @@
 #   M6 mt_ready: rc 1 on 401, 403, a 200 with other claims, a 200 that is not
 #      JSON, a curl failure, no JOBS_URL, and an absent curl-auth.sh.
 #
+#   M7 mt_mint with a repo: the worker lets the token name that repo and no other.
+#
 # curl is a stub on PATH. It gives the request to worker.fetch in node, with a
 # node:sqlite D1. 0 network calls.
 # Run from anywhere: HARNESS_TEST_SANDBOX=1 bash tests/machine-token-mint.bh-11951-test.sh
@@ -104,6 +106,8 @@ for p in "" "a b" "a/b" $'a\nb' "$(printf 'a%.0s' {1..65})" 'a"b' 'é'; do no "p
 for r in "" admin BUILD "build lane"; do no "role [$r]" "$SEC" alpha BH-1 "$r" 60; done
 for n in "" 0 -1 1.5 86401 1e3 abc 060 99999999999999999999 '60 '; do no "ttl [$n]" "$SEC" alpha BH-1 build "$n"; done
 no "3 arguments" "$SEC" alpha BH-1 build
+for p in "" alpha-app Acme/ /a Acme/a/b 'Acme/a b' 'Acme/a"b' $'Acme/a\nb'; do no "repo [$p]" "$SEC" alpha BH-1 build 60 "$p"; done
+no "6 arguments" "$SEC" alpha BH-1 build 60 Acme/a x
 mkdir -p "$T/bare"; for c in bash jq od tr date; do ln -sf "$(command -v "$c")" "$T/bare/$c"; done
 out=$(HARNESS_SECRET="$SEC" PATH="$T/bare" "$T/bare/bash" -c '. "$1"; mt_mint alpha BH-1 build 60' _ "$LIB" 2>/dev/null); eq "M2 no openssl" "$?:$out" "2:"
 printf '#!/bin/bash\nexit 1\n' > "$T/bare/openssl"; chmod +x "$T/bare/openssl"
@@ -126,6 +130,12 @@ done
 tk=$(mt "$SEC" alpha BH-1 build 600)
 eq "M4 own queue" "$(ask "$SEC" "$tk" '/api/queue?project=alpha')" 200
 eq "M4 another project's queue" "$(ask "$SEC" "$tk" '/api/queue?project=beta')" 403
+# M7 (BH-12113): the repo is a signed claim. This D1 has no registry row, as on a fleet that reads fleet.conf.
+eq "M7 no repo claim, no registry row" "$(ask "$SEC" "$tk" '/api/pr-owners?repo=Acme/alpha-app')" 403
+tr=$(mt "$SEC" alpha BH-1 build 600 Acme/alpha-app)
+eq "M7 its own repo" "$(ask "$SEC" "$tr" '/api/pr-owners?repo=Acme/alpha-app')" 200
+eq "M7 another repo" "$(ask "$SEC" "$tr" '/api/pr-owners?repo=Acme/beta-app')" 403
+eq "M7 /self names it" "$(ask "$SEC" "$tr" /api/machine-token/self; jq -r .repo "$REC/b4")" $'200\nAcme/alpha-app'
 eq "M4 another secret" "$(ask tok-fixture-other "$tk" /api/machine-token/self)" 401
 
 # --- M5, M6 mt_ready -------------------------------------------------------------

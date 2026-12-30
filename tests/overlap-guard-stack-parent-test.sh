@@ -158,6 +158,10 @@ OUT=$(STACKED_BUILDS=0 STACK_BASE="$PARENT" "$G" proj AB-5 2>/dev/null); RC=$?
 #    it; the dispatcher must pass it. The guard is stubbed to record what it got.
 mkdir -p "$T/h/state/fly"
 cp "$DIR/bin/fly-dispatch.sh" "$T/h/bin/"
+# TEST-CHANGE BH-11972: the dispatcher needs a machine token before it picks a job.
+. "$DIR/tests/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds_machine_token "$T/h"
+export FLY_BIN_DIR="$T/fakebin"
 : > "$T/h/env/fly.env"
 touch "$T/h/flags/builder-fly-proj"
 printf '{"app":"builder-proj"}\n' > "$T/h/state/fly/proj.json"

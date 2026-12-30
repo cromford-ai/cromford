@@ -58,9 +58,13 @@ S="$TT_STUB"; m=GET; url=""; data=""; out=""; fmt=""; auth=""; fail=0; hub=""
 args=("$@")
 while [ $# -gt 0 ]; do
   case "$1" in
-    -K) cfg=$(cat)
-      url=$(sed -n 's/^url = "\(.*\)"$/\1/p' <<<"$cfg"); m=$(sed -n 's/^request = "\(.*\)"$/\1/p' <<<"$cfg")
-      hub=$(sed -n 's/^header = "x-envelope-hub-token: \(.*\)"$/\1/p' <<<"$cfg"); shift ;;
+    # TEST-CHANGE BH-11972: a board call sends its header here; only the envelope read has a url line.
+    -K) cfg=$(cat); h=$(sed -n 's/^header = "Authorization: \(.*\)"$/\1/p' <<<"$cfg")
+      if [ -n "$h" ]; then auth="$h"
+      else
+        url=$(sed -n 's/^url = "\(.*\)"$/\1/p' <<<"$cfg"); m=$(sed -n 's/^request = "\(.*\)"$/\1/p' <<<"$cfg")
+        hub=$(sed -n 's/^header = "x-envelope-hub-token: \(.*\)"$/\1/p' <<<"$cfg")
+      fi; shift ;;
     -X) m="$2"; shift ;;
     --data-binary|-d) data="$2"; shift ;;
     -o) out="$2"; shift ;;
@@ -132,6 +136,10 @@ echo "OFFBASE $m $url" >> "$S/vendor.log"
 exit 7
 SH
 chmod +x "$STUB/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call; the
+# stub answers a documentation address, so no case does a DNS lookup.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$STUB" || exit 1
 
 echo 0 > "$T/env-seq"
 # seal_row <kind> <fields json> — an envelope with scope tracker:<kind>:newproj,

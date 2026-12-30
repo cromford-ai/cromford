@@ -57,7 +57,7 @@ M=""; C=""; prev=""
 for a in "\$@"; do [ "\$prev" = --machine ] && M="\$a"; [ "\$prev" = -C ] && C="\$a"; prev="\$a"; done
 U=\$(printf '%s' "\$C" | sed 's/\\\\\\(.\\)/\\1/g')
 case "\$*" in
-  *"secrets list"*) echo '[{"Name":"HBUNDLE_G_HARNESS_SECRET","Digest":"d1"},{"Name":"HBUNDLE_SYNCED_AT","Digest":"d2"}]' ;;
+  *"secrets list"*) echo '[{"Name":"HBUNDLE_G_IS_SANDBOX","Digest":"d1"},{"Name":"HBUNDLE_SYNCED_AT","Digest":"d2"}]' ;;
   *"secrets import"*) cat > /dev/null ;;
   *"machine status"*) echo "State: started" ;;
   *"machines list"*) echo '[]' ;;
@@ -104,6 +104,10 @@ exit 0
 GT
 chmod +x "$H/bin"/*.sh "$T/fakebin"/*
 POOLD="$H/state/fly-pool/project-5"; QD="$H/state/build-queue/project-5"; PD="$H/state/pool/project-5"
+# BH-11972: a spawn needs an App token and a machine token.
+. "$DIR/tests/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() { # run_pool [VAR=val ...]
   : > "$H/logs/fly-pool.log"; : > "$H/qrow.log"; : > "$T/fly.txt"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \

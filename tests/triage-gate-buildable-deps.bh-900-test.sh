@@ -48,6 +48,7 @@ mkdir -p "$T/bin" "$T/env" "$T/state" "$T/logs" "$T/flags" "$T/fixture"
 cp "$GATE_SRC"               "$T/bin/triage-gate.sh"
 # BH-1955: the generic arm resolves its token through these two libs.
 mkdir -p "$T/bin/lib" && cp "$DIR/bin/lib/board-creds.sh" "$DIR/bin/lib/internal-token.sh" "$T/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 cp "$DIR/bin/board-fetch.sh" "$T/bin/board-fetch.sh"
 chmod +x "$T/bin/triage-gate.sh" "$T/bin/board-fetch.sh"
 

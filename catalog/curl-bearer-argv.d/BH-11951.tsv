@@ -1,0 +1,52 @@
+# catalog/curl-bearer-argv.d/BH-11951.tsv: the files that still put
+# `authorization: Bearer $VAR` on a command line, and how many times.
+# Reader: bin/curl-bearer-argv-lint.sh --all. Rows: <path> TAB <count>.
+# A count above its row, or a file with no row, is red. Lower a row or remove it
+# when its sites go; never raise one: send the token with bin/lib/curl-auth.sh.
+bin/alerts-groom.sh	1
+bin/blocked-resolver.sh	3
+bin/board-closeout.sh	1
+bin/capture-ticket-shape.sh	1
+bin/chat-media.sh	1
+bin/console-preview-deploy.sh	2
+bin/decompose-parent-close.sh	2
+bin/fly-api.sh	2
+bin/fly-idle-check.sh	1
+bin/gh-token.sh	2
+bin/lib/board-conformance/common.sh	1
+bin/lib/client-approval.sh	1
+bin/lib/cred-probe.sh	5
+bin/lib/failover-drill-proofs.sh	2
+bin/lib/inapp-deps/core.sh	2
+bin/lib/inapp-deps/release.sh	1
+bin/lib/pr-owner/stale.sh	3
+bin/lib/pr-owner/superseded.sh	2
+bin/lib/prebuild-repro/thread.sh	1
+bin/lib/rb/plan.sh	2
+bin/lib/reopen-reason.sh	1
+bin/lib/sentry-triage.sh	1
+bin/lib/trigger-actor.sh	2
+bin/lib/untriaged-board-read.sh	2
+bin/lib/untrusted-input.sh	2
+bin/lib/vendor/resend.sh	1
+bin/locks-mint-digest.sh	1
+bin/merged-ticket-advance.sh	4
+bin/collaborator-5-watch.sh	1
+bin/openrouter-audit.sh	1
+bin/pipeline-health.sh	1
+bin/post-proposal.sh	2
+bin/preplan-candidates.sh	2
+bin/qa-clerk-ban.sh	2
+bin/qa-session.sh	2
+bin/run-decompose.sh	4
+bin/run-preplan.sh	1
+bin/run-rollout.sh	1
+bin/sentry-lookup.sh	1
+bin/vendor-spend-pull.sh	1
+bin/vercel-deploy-snapshot.sh	1
+bin/watchdog-responder.sh	2
+config/blocked-resolver.d/1100-br-board-status.txt	1
+config/blocked-resolver.d/1200-br-resolve-merged.txt	1
+config/blocked-resolver.d/5500-br-abandon-rebuild.txt	1
+config/pipeline-health.d/3900-hub-sync-stall.txt	1
+config/rb-plan.d/0400-stage-lane-verdict-bh-1853.txt	2

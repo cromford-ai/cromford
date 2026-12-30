@@ -23,6 +23,8 @@
 # Run from anywhere: bash tests/deploy-rollback-board.bh-4915-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 export HARNESS="$T" TRAIN_POLLS=2 TRAIN_POLL_SECS=0
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -146,6 +148,7 @@ scratch_install_closure bin/deploy-rollback-board.sh "$T" >/dev/null \
 scratch_install_closure bin/lib/deploy-rollback-guard.sh "$T" >/dev/null \
   || echo "note: bin/lib/deploy-rollback-guard.sh closure not installed"
 chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
+board_getent "$T/bin" || exit 1
 
 TOKEN=sekret-token-4915
 write_env() { # write_env <on|off>

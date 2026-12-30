@@ -25,6 +25,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/tracker-seam-callers.bh-8682-test.sh   exit 0 = pass
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -68,6 +70,7 @@ case "\$url" in
 esac
 SH
 chmod +x "$T/shim/gh" "$T/shim/curl"
+board_getent "$T/shim" || exit 1
 
 SET="$T/settings.tsv"
 export HARNESS="$H" FLEET_CONF="$H/fleet.conf" TMPDIR="$T/tmp" PATH="$T/shim:$PATH" GH_ETAG=0 SEAM_FX_SETTINGS="$SET"

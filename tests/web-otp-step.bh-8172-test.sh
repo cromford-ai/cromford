@@ -158,10 +158,15 @@ for (const [name, url, site, al, host] of [
   const ri = await wi.call();
   say(ri.outcome === 'ok: otp passed (127.0.0.1)' && j(wi.page.events) === j(['fill pin', 'click button', 'submit /verify', 'wait load 20000']),
     'S1 selector overrides are used for the otp input and the submit', j({ ri, e: wi.page.events }));
-  for (const inp of ['<input name="code">', '<input name="totp">', '<input inputmode="numeric" name="x">']) {
+  for (const inp of ['<input name="code">', '<input name="totp">']) {
     const wx = rig({ html: `<form method="post" action="/verify">${inp}<button type="submit">Go</button></form>` });
     say((await wx.call()).outcome === 'ok: otp passed (127.0.0.1)', `S1 the otp input is found: ${inp}`);
   }
+  // TEST-CHANGE BH-11952 (F232): a numeric field alone was a code field here. A
+  // quantity or an amount is numeric too, so it is refused now.
+  const wn = rig({ html: '<form method="post" action="/verify"><input inputmode="numeric" name="x"><button type="submit">Go</button></form>' });
+  const rn = await wn.call();
+  say(rn.outcome === 'error: no otp field on 127.0.0.1' && none(wn), 'S1 a numeric field is not an otp input: no code made, nothing sent', j({ rn, e: wn.page.events }));
 }
 // S2 no submit control: Enter on the OTP input
 {

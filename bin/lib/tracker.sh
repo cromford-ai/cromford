@@ -44,10 +44,11 @@
 #   TRK_ADAPTER          set by tracker_load
 #   TRK_SLUG             github-issues: owner/repo
 #   TRK_BOARD_BASE       board: <API base><board prefix>
-#   TRK_BOARD_TOKEN      board: the bearer token (only ever on curl's argv)
+#   TRK_BOARD_TOKEN      board: the bearer token (only ever on curl's stdin)
 #   TRK_BOARD_TOKEN_VAR  board: its variable NAME, which is what a log shows
 #   TRK_LOG              command log file; empty = no log
-#   TRK_ERR              board, linear: where curl's stderr goes; empty = /dev/null
+#   TRK_ERR              linear: where curl's stderr goes; board: where its one
+#                        `board-call-failed` line goes; empty = /dev/null
 #   TRK_DRY              1 = every WRITE prints `DRYRUN <line>` and sends
 #                        nothing, rc 0. Reads (list/read) are always sent.
 #   TRK_REQ_FILE         board, linear: where a request body is written;

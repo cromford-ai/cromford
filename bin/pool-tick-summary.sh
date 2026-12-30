@@ -172,6 +172,8 @@ function cls(s, p,   r, k, i) {
   i = index(s, ": "); if (!i) return ""
   k = substr(s, 1, i - 1); r = substr(s, i + 2); if (!key_ok(k)) return ""
   if (starts(r, "the queue row refused this claim") || starts(r, "the project lease is lost") \
+      || starts(r, "no machine token (") || starts(r, "this hub is not armed for App tokens") \
+      || starts(r, "the machine token did not land") || starts(r, "the GitHub token ") \
       || starts(r, "no App token for ") || starts(r, "token swap produced an empty bundle")) { K = k; return "other" }
   return ""
 }

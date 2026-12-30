@@ -50,5 +50,5 @@ s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 print(s.server_address[1], flush=True)
 s.serve_forever()
 ' "$T/ffw-brw.port" "$T/ffw-brw")
-  FFW_BRW_BASE="http://127.0.0.1:$port"
+  FFW_BRW_BASE="http://board.invalid:$port"   # 127.0.0.1, through the curl of ffw_net_guard (BH-11972)
 }

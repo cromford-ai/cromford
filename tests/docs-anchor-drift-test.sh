@@ -1,4 +1,5 @@
 #!/bin/bash
+# hub-load: names hub scripts only as the targets of file:line citations; it runs none of them
 # tests/docs-anchor-drift-test.sh — a file:line citation in prose is a fact with
 # no owner, and this is the owner.
 # Run from anywhere: bash tests/docs-anchor-drift-test.sh   (exit 0 = all pass)
@@ -60,7 +61,7 @@ ANCHORS=(
   'bin/fly-dispatch.sh	flag_on fly-pool "$p" && return 0'
   'bin/fly-envbundle.sh	for v in CLAUDE_CODE_OAUTH_TOKEN'
   'bin/fly-envbundle.sh	die "bundle missing CLAUDE_CODE_OAUTH_TOKEN"'
-  'bin/fly-envbundle.sh	die "bundle missing GH_TOKEN'
+  'bin/fly-pool.sh	CREDWHY="this hub is not armed for App tokens"'
   'fly/builder-runner.sh	BUILDER_EXEC=1 BUILDER_NO_MERGE=1'
 )
 

@@ -148,6 +148,10 @@ exec "$REAL" "${FLAGS[@]}"
 B64
 chmod +x "$H/bin"/*.sh "$FB"/*
 
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 # tick [VAR=val ...] — one whole pool tick. Sinks are NOT reset here: a case
 # that counts across ticks resets them itself (sinks).
 tick() {

@@ -93,7 +93,9 @@ alive "$M7" && bad "L7b the background child is still alive" || ok
 
 # ── L8-L11: bin/agent-call.sh with a stub claude ────────────────────────────
 H="$T/h"; mkdir -p "$H/logs" "$H/locks" "$H/flags" "$H/state" "$H/.claude" "$T/fakebin" "$T/wt"
-for f in bin/lib/agent-cmd-limit.sh bin/agent-cmd-limit.sh; do
+# TEST-CHANGE BH-11952 (F229): agent-call.sh does not launch without
+# bin/lib/agent-env.sh, so the box that runs the mutated copy (L8) has it.
+for f in bin/lib/agent-cmd-limit.sh bin/agent-cmd-limit.sh bin/lib/agent-env.sh; do
   scratch_install_closure "$f" "$H" >/dev/null || { echo "FAIL: setup: closure install of $f"; exit 1; }
 done
 [ -x "$H/bin/agent-cmd-limit.sh" ] && ok || bad "setup: the wrapper is installed and executable"

@@ -27,10 +27,12 @@ ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 
 printf '#!/bin/bash\nprintf "%%s\\n" "$1" >> "$BEAT_SINK"\n' > "$T/bin/beat.sh"; chmod +x "$T/bin/beat.sh"
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CURL_SINK"\n' > "$T/fakebin/curl"; chmod +x "$T/fakebin/curl"
+# TEST-CHANGE: BH-11972, the URL holds the bot token, so it comes in the -K config
+# and never in an argument. The stub keeps the two apart.
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "$CURL_SINK"\n[ "$1" = -K ] && cat "$2" >> "$CURL_SINK.cfg"\n' > "$T/fakebin/curl"; chmod +x "$T/fakebin/curl"
 echo 'TELEGRAM_BOT_TOKEN=tok123' > "$T/env/global.env"
 la() { # la [args...]
-  : > "$T/beats.txt"; : > "$T/curl.txt"; : > "$T/logs/ALERTS.log"
+  : > "$T/beats.txt"; : > "$T/curl.txt"; : > "$T/curl.txt.cfg"; : > "$T/logs/ALERTS.log"
   # ALERT_CRITICAL_BATCH_S=0: the --critical DM goes inline, not through the
   # BH-9448 batch (tests/lane-alert-critical-batch.bh-9448-test.sh pins that).
   ( export PATH="$T/fakebin:$PATH" HARNESS="$T" ORCHESTRATOR="$T/orc" BEAT_SINK="$T/beats.txt" CURL_SINK="$T/curl.txt" ALERT_CRITICAL_BATCH_S=0
@@ -51,10 +53,10 @@ la --critical pr254-gate "x" >/dev/null
 # 3. --critical with the monitor OFF (orchestrator flag): a DM to the operator's chat, carrying the lane and text
 touch "$T/orc/flags/monitor-off"
 la --critical pr254-gate "CI FAILED" >/dev/null
-grep -q "api.telegram.org/bottok123/sendMessage" "$T/curl.txt" && grep -q "chat_id=100000000" "$T/curl.txt" \
+grep -q "api.telegram.org/bottok123/sendMessage" "$T/curl.txt.cfg" && grep -q "chat_id=100000000" "$T/curl.txt" \
   && grep -q "text=CRITICAL \[orchestrator/pr254-gate\] CI FAILED" "$T/curl.txt" \
   && ok || bad "no DM: $(cat "$T/curl.txt")"
-grep -q tok123 "$T/logs/ALERTS.log" "$T/beats.txt" && bad "the bot token leaked into a log/beat" || ok
+grep -q tok123 "$T/logs/ALERTS.log" "$T/beats.txt" "$T/curl.txt" && bad "the bot token leaked into a log, a beat or curl's argv" || ok
 # 4. the harness-side flag works too, and the chat id is overridable
 rm -f "$T/orc/flags/monitor-off"; touch "$T/flags/monitor-off"
 LANE_ALERT_DM_CHAT=1 la --critical l "y" >/dev/null

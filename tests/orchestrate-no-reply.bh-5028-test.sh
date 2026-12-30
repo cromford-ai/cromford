@@ -56,7 +56,11 @@ setup() { # setup <name> [token] -> prints the case dir (a scratch HARNESS)
   printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\nCONSOLE_URL=https://console.example\nHARNESS_SECRET=s3cret\n' "$tok" "$GROUP" > "$c/env/global.env"
   cat > "$c/fake/curl" <<'FAKE'
 #!/bin/bash
-printf '%s\n' "$*" >> "$CURL_LOG"
+# TEST-CHANGE: BH-11972, a Bot API URL holds the bot token, so it comes in the -K
+# config. The stub logs it in front of the call and flags a token in the argv.
+[ "$1" = -K ] && u="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2") "
+case "$*" in *api.telegram.org*) echo TOKEN-IN-ARGV >> "$CURL_LOG" ;; esac
+printf '%s%s\n' "${u:-}" "$*" >> "$CURL_LOG"
 case " $* " in *" @- "*) printf 'BODY %s\n' "$(cat)" >> "$CURL_LOG" ;; esac
 case " $* " in *" -o /dev/null "*) ;; *) echo '{"ok":true}' ;; esac
 FAKE
@@ -152,6 +156,7 @@ bodies "$C" | grep -Eq "^duplicate:$iso\$" && ok || bad "L8 21099 must be acked 
 eq L8_claude_once "$(cnt "$C/claude.calls" .)" 1
 eq L8_tg_dup     "$(cnt "$C/curl.log" sendMessage)" 0
 eq L8_tg_total   "$(( $(cnt "$C/curl.first.log" sendMessage) + $(cnt "$C/curl.log" sendMessage) ))" 1
+eq L8_no_token_argv "$(cnt "$C/curl.log" TOKEN-IN-ARGV)" 0
 # Relay on: the duplicate beat still carries no relay, so the console sends nothing.
 C=$(setup l8r); : > "$C/flags/orc-reply-via-console"
 turn "$C" "{\"command_id\":\"21095\",\"origin\":\"\",\"chat_id\":\"$GROUP\"}" "again"

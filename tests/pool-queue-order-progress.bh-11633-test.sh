@@ -184,6 +184,10 @@ setup() {
   # hands the slot to NEW-1, so PROG-1 winning is the progress rule.
   touch -d '2020-01-01' "$QD/NEW-1.json"
 }
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 tick() {
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLY_BIN_DIR="$T/fakebin" FLY_API_TOKEN_TPROJ=tok-fixture-proj "$@"
     bash "$DIR/bin/fly-pool.sh" tproj >/dev/null 2>&1 )

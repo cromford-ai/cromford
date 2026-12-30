@@ -1,0 +1,10 @@
+# @hub-lanes
+
+# ── MONTHLY REVERT DRILL (BH-12016) ──────────────────────────────────────────
+# On day 1 of each month at 05:40Z the hub plays one bad deploy in a scratch box
+# with the real scripts: one revert PR, one review request, no vendor call. The
+# result is the ledger row revert_drill/fleet. No project acts on a bad deploy
+# without a green row younger than deploy_watch.drill_max_age_d days (40). Red is
+# one critical alert. No model call. By hand: bin/deploy-revert-drill.sh.
+# Off: flags/lane-off-deploy-revert-drill.
+40 5 1 * * /root/harness/bin/hub-lease.sh check && /root/harness/bin/deploy-revert-drill.sh >/dev/null 2>&1

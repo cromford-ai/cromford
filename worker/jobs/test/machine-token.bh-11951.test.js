@@ -47,6 +47,13 @@ test('V2 a bad claim or a bad time is null', async () => {
   }
 });
 
+test('V2b the repo claim is optional; a bad one voids the token (BH-12113)', async () => {
+  const at = (repo) => verifyMachineToken(mint({ p: 'alpha', k: 'BH-1', r: 'build', repo, iat: 1000, exp: 2000 }, 'tok-fixture-12113'), 'tok-fixture-12113', 1500);
+  assert.equal((await at('Acme/alpha-app')).repo, 'Acme/alpha-app');
+  assert.equal('repo' in (await at(undefined)), false);
+  for (const bad of ['', 'alpha-app', 'Acme/', '/alpha-app', 'Acme/a/b', 'Acme/a b', 'Acme/a\n', null, 7, ['Acme/alpha-app']]) assert.equal(await at(bad), null, JSON.stringify(bad));
+});
+
 test('V3 one changed byte in any part, or a wrong part count, is null', async () => {
   const good = mint(base, SECRET);
   assert.ok(await verifyMachineToken(good, SECRET, NOW), 'not vacuous');

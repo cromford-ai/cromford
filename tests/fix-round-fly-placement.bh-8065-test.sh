@@ -583,6 +583,10 @@ exit 0
 FLY
 chmod +x "$PH/bin/beat.sh" "$PH/bin/result-prefix-ok.sh" "$T/pbin"/*
 jq -nc --arg k "$FX1" '{queue:[{project:"tproj",ticket_key:$k,ticket_id:"12",status:"claimed",target:"fly",attempt:0,meta:"{}"}]}' > "$T/prow.json"
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$PH"
+
 preap() { # preap <key> <result-file-or-empty> [machine-state]
   local p
   for p in "$PH/builds"/* "$PH/state/build-queue/tproj"/* "$PH/logs/ALERTS.log" \

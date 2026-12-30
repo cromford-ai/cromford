@@ -9,7 +9,13 @@
 #
 #   <owner/repo> <iso> <kind> #<n> <sha8> <detail>
 #
-# and, when the cap cut lines, one line that says how many. The lines come
+# The event lines hold PR titles and workflow names, which other people write,
+# so they are fenced by `ui_wrap repo-activity` (bin/lib/untrusted-input.sh,
+# BH-11972). The header, the notes and the cut line are ours and stay outside.
+# With no usable ui_wrap an event line is its first five fields, plus the
+# conclusion of a ci line: never a title or a workflow name. No events, no fence.
+#
+# When the cap cut lines, one line says how many. The lines come
 # from bin/repo-activity.sh <repo> --since <n>h, run for HARNESS_REPO (default
 # example-org/cromford) and for every repo in fleet.conf (bin/fleet-conf.sh),
 # each repo once. A repo-activity run that exits non-zero with no UNREADABLE
@@ -74,6 +80,22 @@ archie_repo_activity_knobs() {
   # catalog/lanes.d/_lib.orchestrate.json (row lib.orchestrate.repo_activity_budget_s).
   if ! [[ ${bu:-} =~ ^[0-9]{1,3}$ ]] || [ "$((10#$bu))" -lt 1 ] || [ "$((10#$bu))" -gt 120 ]; then bu=10; fi
   printf '%s %s\n' "$((10#$to))" "$((10#$bu))"
+}
+
+# _ara_events — event lines on stdin, fenced on stdout; without a fence, only
+# the fields that GitHub sets.
+_ara_events() {
+  local h="${HARNESS:-${H:-}}" raw out
+  raw=$(cat)
+  [ -n "$raw" ] || return 0
+  # shellcheck source=bin/lib/untrusted-input.sh
+  declare -F ui_wrap >/dev/null || . "$h/bin/lib/untrusted-input.sh" 2>/dev/null
+  if out=$(ui_wrap repo-activity <<<"$raw" 2>/dev/null) && [ -n "$out" ]; then
+    printf '%s\n' "$out"; return 0
+  fi
+  awk '{ st = ""
+         if ($3 == "ci" && $NF ~ /^(success|failure|cancelled|skipped|neutral|timed_out|action_required|startup_failure|stale|none)$/) st = " " $NF
+         print $1, $2, $3, $4, $5 st }' <<<"$raw"
 }
 
 archie_repo_activity_block() {
@@ -155,7 +177,7 @@ archie_repo_activity_block() {
   cat "$w/notes"
   [ -n "$late" ] && printf '(not finished in %ss:%s)\n' "$budget" "$late"
   LC_ALL=C sort -s -r -k2,2 "$w/events" > "$w/sorted"
-  head -n "$cap" "$w/sorted"
+  head -n "$cap" "$w/sorted" | _ara_events
   local n; n=$(wc -l < "$w/sorted")
   if [ "$n" -gt "$cap" ]; then
     printf '(%s older events cut at ARCHIE_REPO_ACTIVITY_LINES=%s; run bin/repo-activity.sh <repo> for all)\n' "$((n - cap))" "$cap"

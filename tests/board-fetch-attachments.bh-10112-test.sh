@@ -39,7 +39,8 @@ printf '%s' "\${FMT//%\{http_code\}/200}"
 EOF
 chmod +x "$T/stub/curl"
 
-out=$(PATH="$T/stub:$PATH" HARNESS="$T" bash "$DIR/bin/board-fetch.sh" "https://board.example/api/board/tickets/t-fixture-1")
+# TEST-CHANGE: BH-11972, a fetch with no token at all makes no call.
+out=$(PATH="$T/stub:$PATH" HARNESS="$T" INTERNAL_TOKEN=tok-fixture bash "$DIR/bin/board-fetch.sh" "https://board.example/api/board/tickets/t-fixture-1")
 c0=$(jq -c '.comments[0].attachments' <<<"$out")
 eq "A1 name"  "$(jq -r '.[0].name' <<<"$c0")" "walk.mp4"
 eq "A1 type"  "$(jq -r '.[0].type' <<<"$c0")" "video/mp4"

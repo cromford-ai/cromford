@@ -12,10 +12,20 @@
 //     case-insensitive, spaces around them trimmed). A `>` quote, an inline
 //     "mode: write", `Mode: writer` or no line at all is 'read'.
 //
-//   isWriteAction(desc) -> boolean. desc is { tag, type, name, role, inForm }.
+//   isWriteAction(desc) -> boolean. desc is { tag, type, name, role, inForm, write }.
+//     write true: the caller knows it is one (a URL that isWriteUrl names, or a
+//     control of a page with an open socket, BH-11952).
 //     A submit or image input, a button that submits its form (type submit,
 //     or no type inside a form), or a name or role that reads as a write word
-//     (WRITE_WORDS, whole words only: `Saved` is not `save`).
+//     (WRITE_WORDS, whole words only: `Saved` is not `save`). A cookie banner's
+//     accept, reject or decline is not a write.
+//
+//   isWriteUrl(url, { signedIn }) -> boolean (BH-11952). True when a word of the
+//     path, or of a query name or value, is a write word (`/items/5/delete`,
+//     `?do=remove`, `/deleteAccount`), after decoding, whole words only. The
+//     text of a search (`?q=delete account`), a sort order (`?order=asc`) and the
+//     path segment `checkout` (a payment page has its own rule) are not read. signedIn true: also when a query name is `action` or holds a
+//     nonce or a CSRF token.
 //
 //   paymentReason(page) -> Promise<string>. Non-empty on a payment page: an
 //     input with a card autocomplete token or a card-like name, or a URL path
@@ -96,8 +106,17 @@ const WAIT_FALLBACK_S = 300;
 const WAIT_MIN_S = 10;
 const WAIT_MAX_S = 3600;
 // Matching rules, not tunables. WRITE_WORDS is S1's isSubmitLike list
-// (bin/lib/web-task/guards.mjs on PR #7650) plus the ticket's words.
-const WRITE_WORDS = /\b(submit|pay|purchase|buy|checkout|order|delete|remove|send|save|confirm|subscribe|sign ?up|place order|update|apply)\b/i;
+// (bin/lib/web-task/guards.mjs on PR #7650) plus the ticket's words, and since
+// BH-11952 the verbs that end a session or change a state.
+// WRITE_VERBS is one list for a click, a URL and the two form proofs
+// (bin/lib/web-signin-step.mjs), so a verb added here is known everywhere.
+export const WRITE_VERBS = 'submit|pay|purchase|buy|checkout|order|delete|remove|send|save|confirm|subscribe|sign ?up|place order|update|apply|log ?out|sign ?out|unsubscribe|revoke|approve|reject|archive|disable|enable|leave|transfer|reset|accept|decline|destroy|cancel|publish|unpublish|deactivate|activate|suspend|merge|deletion|deactivation|closure|termination|terminate|erase|erasure|purge|trash|wipe|ban|disconnect|restart|turn ?(?:off|on)|regenerate';
+const WRITE_WORDS = new RegExp(`\\b(${WRITE_VERBS})\\b`, 'i');
+// Closing a cookie banner changes no record of the site.
+const COOKIE_CHOICE = /\b(accept|reject|decline)\b(?=.*\bcookies?\b)/gi;
+const SEARCH_NAME = /^(q|query|search|keywords?)$/i;
+const SORT_NAME = /^(sort|order)([-_]?by)?$/i;
+const TOKEN_NAME = /^(action|_token)$|nonce|csrf|authenticity_token/i;
 const CARD_SELECTORS = ['input[autocomplete="cc-number"]', 'input[autocomplete="cc-csc"]', 'input[autocomplete="cc-exp"]',
   'input[autocomplete="cc-exp-month"]', 'input[autocomplete="cc-exp-year"]', 'input[name="cardnumber"]', 'input[name="card-number"]',
   'input[name="card_number"]', 'input[name="ccnumber"]', 'input[name="cvc"]', 'input[name="cvv"]'];
@@ -134,11 +153,34 @@ export function parseTaskMode(body) {
 
 export function isWriteAction(desc) {
   const d = desc || {};
+  if (d.write === true) return true;
   const tag = String(d.tag || '').toLowerCase();
   const type = String(d.type || '').toLowerCase();
   if (tag === 'input' && (type === 'submit' || type === 'image')) return true;
   if (tag === 'button' && (type === 'submit' || (type === '' && d.inForm))) return true;
-  return WRITE_WORDS.test(String(d.name || '')) || WRITE_WORDS.test(String(d.role || ''));
+  return WRITE_WORDS.test(String(d.name || '').replace(COOKIE_CHOICE, '')) || WRITE_WORDS.test(String(d.role || ''));
+}
+
+// words(s) — `deleteAccount`, `delete-item.php` and `x/delete` as plain words.
+const words = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[^A-Za-z0-9]+/g, ' ');
+
+export function isWriteUrl(url, { signedIn = false } = {}) {
+  let u;
+  try { u = new URL(String(url)); } catch { return false; }
+  let path = u.pathname;
+  try { path = decodeURIComponent(path); } catch { /* a bad escape: read it as it is */ }
+  // A checkout page is the payment rule's (paymentReason): it stops the run there.
+  // The route of a one-page site is in its hash (`/#/items/5/delete`).
+  if (/^#!?\//.test(u.hash)) { try { path += decodeURIComponent(u.hash.slice(1)); } catch { path += u.hash.slice(1); } }
+  if (path.split('/').some((s) => s.toLowerCase() !== 'checkout' && WRITE_WORDS.test(words(s)))) return true;
+  for (const [name, value] of u.searchParams) {
+    if (signedIn && TOKEN_NAME.test(name)) return true;
+    if (SORT_NAME.test(name)) continue;
+    if (WRITE_WORDS.test(words(name))) return true;
+    // A search text is words of a person, but `?q=node/5/delete` is a route.
+    if (WRITE_WORDS.test(words(value)) && !(SEARCH_NAME.test(name) && !value.includes('/'))) return true;
+  }
+  return false;
 }
 
 export async function paymentReason(page) {

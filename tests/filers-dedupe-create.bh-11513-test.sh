@@ -26,6 +26,8 @@
 #   HARNESS_TEST_SANDBOX=1 bash tests/filers-dedupe-create.bh-11513-test.sh
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 . "$(dirname "$0")/lib/linear-stub.bh-7923.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 command -v jq >/dev/null 2>&1 || { echo "filers-dedupe-create.bh-11513: jq is required"; exit 1; }
@@ -217,6 +219,7 @@ case "$m $p" in
 esac
 SH
 chmod +x "$FH/fb/curl"
+board_getent "$FH/fb" || exit 1
 fh_run() {
   : > "$FH/curl.log"
   ( export HARNESS="$FH" HARNESS_ENV_DIR="$FH/env" FLEET_CONF="$FH/fleet.conf" TMPDIR="$T/tmp" \

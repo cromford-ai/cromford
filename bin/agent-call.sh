@@ -664,9 +664,42 @@ command -v advisor_refused_flag   >/dev/null 2>&1 || advisor_refused_flag()   { 
 # bin/deny-guardrails-settings.json to the guarded lanes below and turns on
 # family 8 in bin/iron-law-guard.sh, which inherits the exported value.
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply deny-guardrails "$PROJECT"; } || true
+# BH-11952: exports an operator row of IRON_LAW_PARSE_TIMEOUT_S, so the
+# PreToolUse guard (bin/iron-law-guard.sh) inherits it, and of IRON_LAW_EXEMPT.
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply iron-law-guard "$PROJECT"; } || true
+# WHICH STAGES THE ACT-TIME GUARD IS ON FOR (BH-11952 F328): all of them, except
+# the conversations that keep merge authority. A new stage is guarded with no
+# edit here. The exempt list is IRON_LAW_EXEMPT (row
+# lib.iron-law-guard.iron_law_exempt); the list below is its fallback. An
+# explicit IRON_LAW_LANES is the exact list of guarded stages and wins.
+# Both wiring points (the PATH shims and the claude hook) ask this function. It
+# exports HARNESS_LANE_GUARDED=1, which tells the guard to judge every family,
+# and unsets it for an exempt stage: a nested call must not inherit it.
+stage_guarded() {
+  local on=1 list="${IRON_LAW_EXEMPT:-chat archie orchestrator}"
+  if [ -n "${IRON_LAW_LANES:-}" ]; then
+    case " $IRON_LAW_LANES " in *" $STAGE "*) ;; *) on=0 ;; esac
+  else
+    case " ${list//,/ } " in *" $STAGE "*) on=0 ;; esac
+  fi
+  if [ "$on" = 1 ]; then export HARNESS_LANE_GUARDED=1; else unset HARNESS_LANE_GUARDED; return 1; fi
+}
 # BH-10204: exports an operator row of REPAIR_SELECT / REPAIR_SUITE_GUARD /
 # REPAIR_GUARD_FULL_SCRIPTS so the repair-suite-guard hook sees it.
 [ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply repair-tests "$PROJECT"; } || true
+# THE CHILD'S CREDENTIALS (BH-11952 F229): bin/lib/agent-env.sh names what the CLI
+# must not inherit, and every launch line below unsets it. With no answer from the
+# library there is no launch: a session with the box's whole environment is what
+# it exists to stop. The probe here is before any gate or account pick.
+# shellcheck source=bin/lib/agent-env.sh
+if   [ -r "$(dirname "$0")/lib/agent-env.sh" ]; then . "$(dirname "$0")/lib/agent-env.sh"
+elif [ -r "$HARNESS/bin/lib/agent-env.sh" ];    then . "$HARNESS/bin/lib/agent-env.sh"; fi
+[ "${LANE_GATE_DISABLE:-0}" = 1 ] || { command -v lib_env_apply >/dev/null 2>&1 && lib_env_apply agent-env "$PROJECT"; } || true
+if ! { command -v agent_env_unset >/dev/null 2>&1 && agent_env_unset "$STAGE" claude "$PROJECT" >/dev/null 2>&1; }; then
+  HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] $STAGE REFUSED: bin/lib/agent-env.sh is missing or does not load, so this call cannot keep the box's credentials from the session. Nothing was called and nothing was billed. Deploy the harness: bin/harness-sync.sh."
+  printf 'AGENT_CALL_REFUSED bin/lib/agent-env.sh is missing or does not load\n' > "$OUT" 2>/dev/null
+  exit 78
+fi
 # ADV_DROPPED: this call's launch refused --advisor once, so no later attempt
 # carries it. ADV_ATTEMPT: the advisor the last claude attempt ran with.
 ADV_DROPPED=""; ADV_ATTEMPT=""
@@ -963,6 +996,15 @@ if [ "$NO_TOOLS" != 1 ] && [ -n "${AGENT_CALL_TOOLS:-}" ]; then
 fi
 TOOL_FENCED=0
 { [ "$NO_TOOLS" = 1 ] || [ -n "$TOOLS_ALLOW" ] || [ -n "$TOOLS_BAD" ]; } && TOOL_FENCED=1
+# THE CALLER'S DENY POLICY (BH-11952 F228). AGENT_DISALLOWED_TOOLS and
+# AGENT_SETTINGS are claude flags. A claude failure used to move the same prompt to
+# a vendor that has neither, with every tool. So a call with a policy runs on
+# claude or not at all: any other runner refuses (rc 78) and the ladder stops. Not
+# TOOL_FENCED: that also drops the advisor and the session profile's MCP servers.
+# After a claude attempt that ran and failed the exit code is claude's own: 78
+# says "nothing was billed", and that attempt was.
+POLICY_FENCED=0
+{ [ -n "${AGENT_DISALLOWED_TOOLS:-}" ] || [ -n "${AGENT_SETTINGS:-}" ]; } && POLICY_FENCED=1
 
 # IS THE OPENROUTER FLOOR KNOWN DEAD? (2026-09-23 pool loop) A key past its own
 # spend limit answers every call with a 403 "Key limit exceeded", and a ladder
@@ -2960,6 +3002,13 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
     RC=78
     return 78
   fi
+  # The caller's deny policy, the same way (BH-11952 F228).
+  if [ "$POLICY_FENCED" = 1 ] && [ "$runner" != "claude" ]; then
+    HARNESS="$HARNESS" "$HARNESS/bin/alert-line.sh" "[$PROJECT] $STAGE REFUSED on runner '$runner': the caller set a tool policy (AGENT_DISALLOWED_TOOLS or AGENT_SETTINGS) and only the claude lane can enforce it. Nothing was called and nothing was billed."
+    printf 'AGENT_CALL_REFUSED tool policy cannot be enforced on runner %s\n' "$runner" > "$OUT" 2>/dev/null
+    RC=78
+    return 78
+  fi
   # >>> llm-gate-runner
   # THE PER-RUNG GATE (BH-1141 phase 2), in the ONE place every rung of the
   # ladder passes through. `runner_allowed` is per LANE, where the caller-side
@@ -3176,30 +3225,28 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # silent ungated lane, and the fence never refuses the CALL — a fence that
   # fails closed takes the lane down with it.
   local -a FENCE_ENV=(); local _FENCE_PATH="" _kv
-  if [ "$runner" != claude ] && [ "${LANE_FENCE:-1}" != 0 ]; then
-    case " ${IRON_LAW_LANES:-plan execute review fix qa triage} " in
-      *" $STAGE "*)
-        if [ -x "$HARNESS/bin/lane-shims/_fence.sh" ]; then
-          # Prepend ONCE. A fenced session that calls agent-call.sh itself (or a
-          # resumed lane inheriting the env) already carries the dir; a second
-          # copy makes _fence.sh's single strip leave one behind, the real
-          # binary resolves back to the shim, and every shimmed command —
-          # git, npm, everything — exits 127. Already there is already fenced.
-          case ":$PATH:" in
-            *":$HARNESS/bin/lane-shims:"*) _FENCE_PATH="" ;;
-            *) _FENCE_PATH="$HARNESS/bin/lane-shims:" ;;
-          esac
-          FENCE_ENV=(HARNESS="$HARNESS" HARNESS_LANE="$STAGE" HARNESS_LANE_PROJECT="$PROJECT" \
-                     HARNESS_LANE_WT="$PWD" LANE_FENCE="${LANE_FENCE:-1}")
-          # The hooks half is best-effort on top: no git repo here, or a hooks
-          # dir this box cannot write, leaves the PATH shims doing their job.
-          while IFS= read -r _kv; do
-            [ -n "$_kv" ] && FENCE_ENV+=("$_kv")
-          done < <("$HARNESS/bin/lane-fence.sh" hooks-env "$PWD" 2>/dev/null)
-        else
-          echo "$(STAMP) [$PROJECT] $STAGE: act-time lane fence MISSING at $HARNESS/bin/lane-shims/_fence.sh — this $runner lane is running UNGUARDED (merge/push/deploy/prod-write are prompt-only here). Deploy the harness: bin/harness-sync.sh." >> "$ALERTS"
-        fi ;;
-    esac
+  local _guarded=0; stage_guarded && _guarded=1
+  if [ "$runner" != claude ] && [ "${LANE_FENCE:-1}" != 0 ] && [ "$_guarded" = 1 ]; then
+    if [ -x "$HARNESS/bin/lane-shims/_fence.sh" ]; then
+      # Prepend ONCE. A fenced session that calls agent-call.sh itself (or a
+      # resumed lane inheriting the env) already carries the dir; a second
+      # copy makes _fence.sh's single strip leave one behind, the real
+      # binary resolves back to the shim, and every shimmed command —
+      # git, npm, everything — exits 127. Already there is already fenced.
+      case ":$PATH:" in
+        *":$HARNESS/bin/lane-shims:"*) _FENCE_PATH="" ;;
+        *) _FENCE_PATH="$HARNESS/bin/lane-shims:" ;;
+      esac
+      FENCE_ENV=(HARNESS="$HARNESS" HARNESS_LANE="$STAGE" HARNESS_LANE_GUARDED=1 HARNESS_LANE_PROJECT="$PROJECT" \
+                 HARNESS_LANE_WT="$PWD" LANE_FENCE="${LANE_FENCE:-1}")
+      # The hooks half is best-effort on top: no git repo here, or a hooks
+      # dir this box cannot write, leaves the PATH shims doing their job.
+      while IFS= read -r _kv; do
+        [ -n "$_kv" ] && FENCE_ENV+=("$_kv")
+      done < <("$HARNESS/bin/lane-fence.sh" hooks-env "$PWD" 2>/dev/null)
+    else
+      echo "$(STAMP) [$PROJECT] $STAGE: act-time lane fence MISSING at $HARNESS/bin/lane-shims/_fence.sh — this $runner lane is running UNGUARDED (merge/push/deploy/prod-write are prompt-only here). Deploy the harness: bin/harness-sync.sh." >> "$ALERTS"
+    fi
   fi
   # THE EGRESS ALLOWLIST (BH-4492). A build-dir call whose stage has an
   # egress.stage.<stage>.hosts row runs its CLI inside its own network
@@ -3208,6 +3255,16 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
   # land in $BUILD/egress.log, one line per call in $BUILD/egress-state.txt.
   # Empty EG_WRAP (no row, not a build, or a box that cannot fence — the last
   # one alerts) leaves every argv exactly as it was.
+  # What the CLI must not inherit (BH-11952 F229): `env -u` words for the launch
+  # lines below, in front of every assignment. One log line per attempt, names only.
+  local -a CRED_DROP=(); local _cd_names _cd _cd_bare=""
+  [ "$NO_TOOLS" = 1 ] && _cd_bare=no-tools
+  _cd_names=$(agent_env_unset "$STAGE" "$runner" "$PROJECT" $_cd_bare) || { RC=78; printf 'AGENT_CALL_REFUSED bin/lib/agent-env.sh gave no answer\n' > "$OUT" 2>/dev/null; return 78; }
+  for _cd in $_cd_names; do CRED_DROP+=(-u "$_cd"); done
+  if [ -n "$_cd_names" ]; then
+    _cd=$(agent_env_row_note "$STAGE" "$PROJECT")
+    echo "$(STAMP) [$PROJECT] child environment $STAGE/$runner: without $(tr '\n' ' ' <<<"$_cd_names")${_cd:+($_cd)}" >> "$HARNESS/logs/claude-cost.log" 2>/dev/null
+  fi
   local -a EG_WRAP=(); local _egrc=0
   eg_begin "$STAGE" "$OUT" "$runner" || _egrc=$?
   # rc 78 is "this call must not run without its fence" (BH-11966). $OUT keeps
@@ -3476,12 +3533,12 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         #      front of every tool, for a policy that allows any.
         [ -n "${UL_HOOK_SETTINGS:-}" ] && _sets+=("$UL_HOOK_SETTINGS")
         # ACT-TIME IRON-LAW GUARD (SDLC item 1, 2026-08-29). A PreToolUse hook
-        # that mechanically DENIES the five irreversible families on the build
-        # and triage lanes — merging a PR, pushing main, prisma at a live DB, a
+        # that mechanically DENIES the five irreversible families on every stage
+        # that stage_guarded names — merging a PR, pushing main, prisma at a live DB, a
         # raw client writing prod, a Vercel deploy/promote — at the moment the
         # agent reaches for them instead of at review time. HARNESS_LANE is the
-        # marker the hook fences on; the orchestrator, box-chat, greenfield and
-        # every merge-lane script never come through here with a guarded stage,
+        # marker the hook fences on; the orchestrator, box-chat and archie are
+        # exempt, and greenfield and every merge-lane script never come through here,
         # so they keep the authority they are supposed to have. The first three
         # are not unmarked, though: each arms the SAME hook from its own launcher
         # through bin/iron-law-arm.sh, which puts them in the guard's family-6
@@ -3495,37 +3552,36 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # mode this must not have is the fleet quietly running unguarded while
         # everyone believes otherwise. It does not refuse the call — a guard
         # that fails closed takes every build lane down with it.
-        case " ${IRON_LAW_LANES:-plan execute review fix qa triage} " in
-          *" $STAGE "*)
-            # THE DENY LAYER (BH-9912), knob-gated: permissions.deny for the
-            # prefix shapes, added BEFORE the guard so the guard stays last for
-            # the merge-failure fallback. The same specs go to --disallowedTools
-            # below. A missing or empty fragment is an ALERT and the call runs on
-            # the hook guard alone — the same doctrine as a missing guard.
-            if [ "${DENY_GUARDRAILS:-0}" = 1 ]; then
-              _dg=$(jq -r '.permissions.deny[]?' "$HARNESS/bin/deny-guardrails-settings.json" 2>/dev/null) || _dg=""
-              if [ -n "$_dg" ]; then
-                _sets+=("$HARNESS/bin/deny-guardrails-settings.json")
-              else
-                _al="$(dirname "$0")/alert-line.sh"; [ -x "$_al" ] || _al="$HARNESS/bin/alert-line.sh"
-                HARNESS="$HARNESS" "$_al" --project "$PROJECT" "[$PROJECT] $STAGE: DENY_GUARDRAILS=1 but the deny layer MISSING or empty at $HARNESS/bin/deny-guardrails-settings.json — running with the hook guard only. Deploy the harness: bin/harness-sync.sh." >/dev/null 2>&1
-              fi
-            fi
-            if [ -x "$HARNESS/bin/iron-law-guard.sh" ]; then
-              export HARNESS HARNESS_LANE="$STAGE" HARNESS_LANE_PROJECT="$PROJECT" HARNESS_LANE_WT="$PWD"
-              mkdir -p "$HARNESS/state" 2>/dev/null
-              _guard="$HARNESS/state/iron-law-guard-settings.json"
-              # 30s, not 10: a hook the CLI KILLS on its timeout runs the
-              # command UNGUARDED, so the ceiling sits well above anything the
-              # guard's own bounded read and classifier can take.
-              jq -n --arg c "$HARNESS/bin/iron-law-guard.sh" \
-                '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:$c,timeout:30}]}]}}' \
-                > "$_guard.tmp.$$" 2>/dev/null \
-                && mv -f "$_guard.tmp.$$" "$_guard" 2>/dev/null && _sets+=("$_guard")
+        if [ "$_guarded" = 1 ]; then
+          # THE DENY LAYER (BH-9912), knob-gated: permissions.deny for the
+          # prefix shapes, added BEFORE the guard so the guard stays last for
+          # the merge-failure fallback. The same specs go to --disallowedTools
+          # below. A missing or empty fragment is an ALERT and the call runs on
+          # the hook guard alone — the same doctrine as a missing guard.
+          if [ "${DENY_GUARDRAILS:-0}" = 1 ]; then
+            _dg=$(jq -r '.permissions.deny[]?' "$HARNESS/bin/deny-guardrails-settings.json" 2>/dev/null) || _dg=""
+            if [ -n "$_dg" ]; then
+              _sets+=("$HARNESS/bin/deny-guardrails-settings.json")
             else
-              echo "$(STAMP) [$PROJECT] $STAGE: act-time iron-law guard MISSING at $HARNESS/bin/iron-law-guard.sh — this lane is running UNGUARDED (merge/push/deploy/prod-write are prompt-only here). Deploy the harness: bin/harness-sync.sh." >> "$ALERTS"
-            fi ;;
-        esac
+              _al="$(dirname "$0")/alert-line.sh"; [ -x "$_al" ] || _al="$HARNESS/bin/alert-line.sh"
+              HARNESS="$HARNESS" "$_al" --project "$PROJECT" "[$PROJECT] $STAGE: DENY_GUARDRAILS=1 but the deny layer MISSING or empty at $HARNESS/bin/deny-guardrails-settings.json — running with the hook guard only. Deploy the harness: bin/harness-sync.sh." >/dev/null 2>&1
+            fi
+          fi
+          if [ -x "$HARNESS/bin/iron-law-guard.sh" ]; then
+            export HARNESS HARNESS_LANE="$STAGE" HARNESS_LANE_PROJECT="$PROJECT" HARNESS_LANE_WT="$PWD"
+            mkdir -p "$HARNESS/state" 2>/dev/null
+            _guard="$HARNESS/state/iron-law-guard-settings.json"
+            # 30s, not 10: a hook the CLI KILLS on its timeout runs the
+            # command UNGUARDED, so the ceiling sits well above anything the
+            # guard's own bounded read and classifier can take.
+            jq -n --arg c "$HARNESS/bin/iron-law-guard.sh" \
+              '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:$c,timeout:30}]}]}}' \
+              > "$_guard.tmp.$$" 2>/dev/null \
+              && mv -f "$_guard.tmp.$$" "$_guard" 2>/dev/null && _sets+=("$_guard")
+          else
+            echo "$(STAMP) [$PROJECT] $STAGE: act-time iron-law guard MISSING at $HARNESS/bin/iron-law-guard.sh — this lane is running UNGUARDED (merge/push/deploy/prod-write are prompt-only here). Deploy the harness: bin/harness-sync.sh." >> "$ALERTS"
+          fi
+        fi
         if [ "${#_sets[@]}" -eq 1 ]; then
           _settings="${_sets[0]}"
         elif [ "${#_sets[@]}" -gt 1 ]; then
@@ -3668,7 +3724,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           # pipeline's last element — the subshell, which execs into timeout, so
           # a TERM to it is forwarded to the whole process group the CLI runs in
           # (and --kill-after=120 still SIGKILLs a CLI that ignores it).
-          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; [ -z "$UL_ON" ] || ul_env_args "${#EG_WRAP[@]}" || exit 78; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${UL_ENV_ARGS[@]+"${UL_ENV_ARGS[@]}"} -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err" &
+          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; [ -z "$UL_ON" ] || ul_env_args "${EG_WRAP[*]:+1}" || exit 78; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${UL_ENV_ARGS[@]+"${UL_ENV_ARGS[@]}"} ${CRED_DROP[@]+"${CRED_DROP[@]}"} -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err" &
           _CPID=$!
           if [ -n "$_CAP" ] || [ -n "$_DCL" ]; then
             context_meter "$_CPID" "$SESSION_ID" "$_CAP" "$PWD" "$_NPS" "$_NPT" "${_NP_MIN:-0}" "${_NP_PCT:-0}" "$cm" "$(rsb_tokens "$RESUME_BASE_LINE")" "${_NP_IDLE_S:-0}" &
@@ -3683,7 +3739,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
           [ -n "$_MPID" ] && { kill "$_MPID" 2>/dev/null; wait "$_MPID" 2>/dev/null; }
           [ -n "$_LPID" ] && { kill "$_LPID" 2>/dev/null; wait "$_LPID" 2>/dev/null; }
         else
-          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; [ -z "$UL_ON" ] || ul_env_args "${#EG_WRAP[@]}" || exit 78; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${UL_ENV_ARGS[@]+"${UL_ENV_ARGS[@]}"} -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err"
+          printf '%s' "$PROMPT" | ( eval "$ACCT_EXPORTS"; [ -z "$UL_ON" ] || ul_env_args "${EG_WRAP[*]:+1}" || exit 78; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${UL_ENV_ARGS[@]+"${UL_ENV_ARGS[@]}"} ${CRED_DROP[@]+"${CRED_DROP[@]}"} -u AGENT_CALL_RUNNERS -u AGENT_CALL_ROLE -u CONTEXT_KILL_TOKENS -u CONTEXT_KILL_CLIFF -u CONTEXT_KILL_CLIFF_MARGIN IS_SANDBOX=1 ${SP_ENV[@]+"${SP_ENV[@]}"} claude "${ARGS[@]}" ) > "$OUT.json" 2> "$OUT.err"
           RC=$?
         fi
         if jq -e '.result' "$OUT.json" >/dev/null 2>&1; then
@@ -3929,10 +3985,10 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       # prompt as one argv element is E2BIG before any model runs (BH-495).
       # Under the ceiling, argv byte-for-byte as before.
       if agent_argv_too_big "$P"; then
-        printf '%s' "$P" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+        printf '%s' "$P" | ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
           codex "${CARGS[@]}" - ) > "$OUT.events" 2> "$OUT.err"
       else
-        ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+        ( eval "$ACCT_EXPORTS"; exec timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
           codex "${CARGS[@]}" "$P" ) > "$OUT.events" 2> "$OUT.err"
       fi
       RC=$?
@@ -4019,10 +4075,10 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # this pid alone would sit for up to $TO; `wait` returns at once.
         _ac_or_arm
         if agent_argv_too_big "$P"; then
-          printf '%s' "$P" | timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+          printf '%s' "$P" | timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
             "${ORC[@]}" - > "$OUT.events" 2> "$OUT.err" &
         else
-          timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+          timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
             "${ORC[@]}" "$P" </dev/null > "$OUT.events" 2> "$OUT.err" &
         fi
         _AC_OR_PID=$!
@@ -4101,10 +4157,10 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
         # is the floor of the survival ladder, and a rung that E2BIGs on every
         # review-sized prompt is not a rung.
         if agent_argv_too_big "$P"; then
-          printf '%s' "$P" | timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+          printf '%s' "$P" | timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
             "${FWC[@]}" - > "$OUT.events" 2> "$OUT.err"
         else
-          timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+          timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
             "${FWC[@]}" "$P" </dev/null > "$OUT.events" 2> "$OUT.err"
         fi
         RC=$?
@@ -4218,7 +4274,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       if agent_argv_too_big "$P"; then
         agent_argv_refuse grok "$P"; RC=$?
       else
-        timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} "${GROK_ENV[@]}" "${FENCE_ENV[@]}" \
+        timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} "${GROK_ENV[@]}" ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" \
           PATH="$_FENCE_PATH$HOME/.grok/bin:$PATH" \
           grok --always-approve ${GROK_FMT[@]+"${GROK_FMT[@]}"} \
             ${GROK_EFFORT:+--reasoning-effort "$GROK_EFFORT"} \
@@ -4317,7 +4373,7 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       if agent_argv_too_big "$P"; then
         agent_argv_refuse gemini "$P"; RC=$?
       else
-        timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
+        timeout --kill-after=120 "$TO" ${EG_WRAP[@]+"${EG_WRAP[@]}"} env ${CRED_DROP[@]+"${CRED_DROP[@]}"} "${FENCE_ENV[@]}" PATH="$_FENCE_PATH$PATH" \
           gemini -y ${GEMINI_MODEL:+-m "$GEMINI_MODEL"} -p "$P" > "$OUT" 2> "$OUT.err"
         RC=$?
       fi
@@ -5265,6 +5321,12 @@ if [ "$RC" -ne 0 ] && [ -n "${KILL_STOP:-}" ]; then
   run_attempt "$RUNNER"
 fi
 
+# The caller's tool policy holds the whole ladder (BH-11952 F228): every check of
+# POLICY_FENCED below is "another vendor cannot enforce it".
+if [ "$RC" -ne 0 ] && [ "$POLICY_FENCED" = 1 ]; then
+  echo "$(STAMP) [$PROJECT] $STAGE on $RUNNER exited rc=$RC under a caller tool policy (AGENT_DISALLOWED_TOOLS or AGENT_SETTINGS): no other vendor can enforce it, so there is no failover" >> "$HARNESS/logs/failovers.log"
+fi
+
 # Tier-2 fallback (the operator, 2026-08-30): Grok is the first provider fallback after
 # the primary runner. A successful failover is routine and stays in
 # failovers.log; only exhausting Grok advances to the configured fallback and
@@ -5273,7 +5335,7 @@ fi
 # LADDER_TIER2_GROK=0 removes this rung entirely (claude -> configured fallback
 # -> OpenRouter): a box that does not want a third vendor in the middle of its
 # descent says so once in env/global.env. Default 1 — the rung as it shipped.
-if [ "$RC" -ne 0 ] && [ "${LADDER_TIER2_GROK:-1}" = 1 ] && [ -z "${BUDGET_STOP:-}" ] && [ -z "${KILL_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$RUNNER" != "grok" ] && runner_allowed grok && runner_ready grok; then
+if [ "$RC" -ne 0 ] && [ "${LADDER_TIER2_GROK:-1}" = 1 ] && [ -z "${BUDGET_STOP:-}" ] && [ -z "${KILL_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$POLICY_FENCED" != 1 ] && [ "$RUNNER" != "grok" ] && runner_allowed grok && runner_ready grok; then
   echo "$(STAMP) [$PROJECT] $STAGE tier-2: engaging Grok fallback" >> "$HARNESS/logs/failovers.log"
   run_attempt grok
   # Grok gets the same recovery the primary got: a blip on the fallback vendor
@@ -5310,7 +5372,7 @@ fi
 # claude takes that rung, through the configured-fallback arm below. If claude
 # runs out too, tier-3 reaches OpenRouter through the unchanged gate:
 # primary -> grok tier-2 -> claude (all accounts) -> OpenRouter only if claude is out.
-if [ "$RC" -ne 0 ] && [ -z "${KILL_STOP:-}" ] && [ -z "${BUDGET_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] \
+if [ "$RC" -ne 0 ] && [ -z "${KILL_STOP:-}" ] && [ -z "${BUDGET_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$POLICY_FENCED" != 1 ] \
    && [ "$RUNNER" != claude ] && [ "$RUNNER" != openrouter ] && { [ -z "$FALLBACK" ] || [ "$FALLBACK" = openrouter ]; } \
    && runner_allowed openrouter && runner_ready openrouter && runner_allowed claude && runner_ready claude \
    && ! openrouter_fallback_ok; then
@@ -5356,7 +5418,7 @@ elif [ "$RC" -ne 0 ] && [ -n "${BUDGET_STOP:-}" ]; then
     [[ ${_BS_USD:-} =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] || _BS_USD='?'
     echo "$(STAMP) [$PROJECT] $STAGE BUDGET STOP: ${PHASE_RUNNER:-$RUNNER} hit its configured bound (cost \$${_BS_USD}) — stage fails by policy; lower fallback/survival lanes NOT engaged. If the cap is wrong, fix the lane in catalog/context-budgets.json." >> "$ALERTS"
   fi
-elif [ "$RC" -ne 0 ] && [ "$TOOL_FENCED" != 1 ] && [ -n "$FALLBACK" ] && [ "$FALLBACK" != "$RUNNER" ] && [ "$FALLBACK" != "grok" ] && runner_ready "$FALLBACK" \
+elif [ "$RC" -ne 0 ] && [ "$TOOL_FENCED" != 1 ] && [ "$POLICY_FENCED" != 1 ] && [ -n "$FALLBACK" ] && [ "$FALLBACK" != "$RUNNER" ] && [ "$FALLBACK" != "grok" ] && runner_ready "$FALLBACK" \
      && { [ "$FALLBACK" != openrouter ] || openrouter_fallback_ok; }; then
   PRIMARY="$RUNNER"; PRC="$RC"
   echo "$(STAMP) [$PROJECT] $STAGE on $PRIMARY exited rc=$PRC — failing over to $FALLBACK (see $OUT.err)" >> "$HARNESS/logs/failovers.log"
@@ -5372,7 +5434,7 @@ fi
 # Tier-3 survival lane (2026-08-02): after the primary, Grok tier-2 and any
 # configured fallback fail (or are unavailable), alert LOUDLY, then try OpenRouter.
 # Downstream review/verify gates still apply to anything it produces.
-if [ "$RC" -ne 0 ] && [ -z "${BUDGET_STOP:-}" ] && [ -z "${KILL_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$RUNNER" != "openrouter" ] && [ "${FALLBACK:-}" != "openrouter" ] && runner_allowed openrouter && runner_ready openrouter \
+if [ "$RC" -ne 0 ] && [ -z "${BUDGET_STOP:-}" ] && [ -z "${KILL_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$POLICY_FENCED" != 1 ] && [ "$RUNNER" != "openrouter" ] && [ "${FALLBACK:-}" != "openrouter" ] && runner_allowed openrouter && runner_ready openrouter \
    && openrouter_fallback_ok; then
   # A CLIFF ROUTE IS NOT AN EXHAUSTED LADDER (BH-656): no vendor failed, we
   # chose a cheaper rung on purpose, and paging hourly about a working failover
@@ -5409,7 +5471,7 @@ fi
 # mode. Engages only after OpenRouter also failed; the stage model is not
 # preserved (open models only). Downstream review gates + the .runner marker
 # still keep anything it produces from auto-merging.
-if [ "$RC" -ne 0 ] && [ -z "${BUDGET_STOP:-}" ] && [ -z "${KILL_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$RUNNER" != "fireworks" ] && [ "${FALLBACK:-}" != "fireworks" ] && runner_allowed fireworks && runner_ready fireworks; then
+if [ "$RC" -ne 0 ] && [ -z "${BUDGET_STOP:-}" ] && [ -z "${KILL_STOP:-}" ] && [ "$TOOL_FENCED" != 1 ] && [ "$POLICY_FENCED" != 1 ] && [ "$RUNNER" != "fireworks" ] && [ "${FALLBACK:-}" != "fireworks" ] && runner_allowed fireworks && runner_ready fireworks; then
   # Same reading as tier-3 above: routed here rather than driven here by a
   # failure. (Reached only when tier-3 was itself unavailable — if OpenRouter
   # ran and failed, RC is ITS rc and this is a real page again.)

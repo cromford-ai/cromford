@@ -23,6 +23,8 @@
 # Run from anywhere: tests/gh-policy-reads.bh-1586-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -250,6 +252,7 @@ done
 exit 0
 EOF
 chmod +x "$T/fakebin/curl"
+board_getent "$T/fakebin" || exit 1
 ans openprs 200 '[]'; echo '"W/\"open-1\""' > "$T/ans/openprs.etag"
 ans refs 200 '[{"ref":"refs/heads/ticket/ab-7","object":{"sha":"a7a7a7"}},{"ref":"refs/heads/ticket/ab-8","object":{"sha":"b8b8b8"}}]'
 echo '"W/\"refs-1\""' > "$T/ans/refs.etag"

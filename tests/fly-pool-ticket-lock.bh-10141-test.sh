@@ -232,7 +232,7 @@ fi
 
 # --- F3: the real bundler writes its source; the spawn line reads it ---------
 FH="$T/fh"; mkdir -p "$FH/bin/lib" "$FH/env" "$T/bundle"
-cp "$DIR/bin/fly-envbundle.sh" "$FH/bin/"
+scratch_install_closure bin/fly-envbundle.sh "$FH" >/dev/null || { echo "closure install failed"; exit 1; }
 printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\nCONSOLE_URL=https://c.example\n' "$TOK" > "$FH/env/global.env"
 HARNESS_ENV_DIR="$FH/env" HARNESS="$FH" bash "$FH/bin/fly-envbundle.sh" proj "$T/bundle" --hub-global >/dev/null 2>"$T/eb.err"; rc=$?
 [ "$rc" = 0 ] && ok || bad "F3 fly-envbundle --hub-global rc $rc: $(cat "$T/eb.err")"

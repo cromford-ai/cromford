@@ -113,7 +113,11 @@ outbound() { # outbound <meta_chat> <meta_thread> -> the fake curl log
   mkdir -p "$c/bin" "$c/logs" "$c/fake"
   cat > "$c/fake/curl" <<'FAKE'
 #!/bin/bash
-printf '%s\n' "$*" >> "$CURL_LOG"
+# TEST-CHANGE: BH-11972, a Bot API URL holds the bot token, so it comes in the -K
+# config. The stub logs it in front of the call and flags a token in the argv.
+[ "$1" = -K ] && u="$(sed -n 's/^url = "\(.*\)"$/\1/p' "$2") "
+case "$*" in *api.telegram.org*) echo TOKEN-IN-ARGV >> "$CURL_LOG" ;; esac
+printf '%s%s\n' "${u:-}" "$*" >> "$CURL_LOG"
 echo '{"ok":true}'
 FAKE
   cat > "$c/bin/tts-say.sh" <<'FAKE'
@@ -129,6 +133,7 @@ FAKE
     META_CHAT=\"\$META_CHAT\"; META_THREAD=\"\$META_THREAD\"
     $DEST
     TG=https://api.telegram.org/botTESTTOKEN
+    . \"$DIR/bin/lib/curl-auth.sh\"
     TG_OK=1
     $VOICE
     $TYPING
@@ -143,6 +148,8 @@ LOG=$(outbound "$GROUP" 6)
   || bad "a voice reply must be sent into the topic that asked (log: $LOG)"
 [ "$(grep -c 'sendChatAction.*message_thread_id=6' <<<"$LOG")" = 1 ] && ok \
   || bad "the typing indicator must be shown in the topic that asked (log: $LOG)"
+
+grep -q TOKEN-IN-ARGV <<<"$LOG" && bad "a send put the bot token in curl's arguments (log: $LOG)" || ok
 
 LOG=$(outbound "$DM" "")
 [ "$(grep -c 'message_thread_id' <<<"$LOG")" = 0 ] && ok \

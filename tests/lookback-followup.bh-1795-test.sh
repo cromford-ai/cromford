@@ -264,6 +264,9 @@ printf 'POST %s\n' "\$url" >> "$T/calls.curl"
 echo '{"ok":true}'
 SH
 chmod +x "$H/bin/"*.sh "$T/pbin/curl"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/pbin" || exit 1
 env -i PATH="$T/pbin:$PATH" HOME="$T" HARNESS="$H" LANE_GATE_NOW="$NOW" STUB_SET=match bash "$H/bin/lookback.sh" > "$T/out" 2>&1
 eq "D2 rc" "$?" 0
 eq "D2 one board comment" "$(cat "$T/calls.curl" 2>/dev/null)" "POST https://os.acme.test/api/board/tickets/t-500/comments"

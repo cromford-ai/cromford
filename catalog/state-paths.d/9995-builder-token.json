@@ -1,0 +1,3 @@
+[
+    {"path": "builder-token", "class": "box-local", "authority": "the alerts row (bin/alert-line.sh --id builder-token-<kind>-<project>-<host>); these files only stop a repeat on the same day (BH-11972)", "note": "state/builder-token/alerted-<project>+<kind>+<YYYYMMDD>: empty marks made noclobber by bt_alert_once (bin/lib/builder-token.sh), one per project, kind and UTC day. The next day's mark of the same project and kind deletes the older ones, so there is no growth. Losing one costs one repeated alert, never a spawn. Machine-local, never carried"}
+]

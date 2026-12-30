@@ -93,6 +93,10 @@ poolqueue() { # poolqueue — one plain job and one hotfix job, plus a live mach
   jq -nc '{machine:"m0",key:"HF-0",ticket_id:"0",attempt:0,deferrals:0,deaths:0}' \
     > "$H/state/fly-pool/tproj/m0.json"
 }
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 pooltick() { # pooltick [env...] — one pass; prints the count of NEW machine jsons
   : > "$H/logs/fly-pool.log"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLY_BIN_DIR="$T/fakebin" \
@@ -428,13 +432,16 @@ case "$URL" in
 esac
 STUB
 chmod +x "$DB/fakebin"/*
+# TEST-CHANGE BH-11972: a dispatch needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$DB/h"
 dbqfile="$DB/h/state/build-queue/project-3/TK-9.json"
 dispatch_db() { # dispatch_db <row-meta-json-fragment>
   rm -f "$dbqfile"; : > "$DB/ssh.txt"; : > "$DB/h/logs/fly-dispatch.log"
   ( export PATH="$DB/fakebin:$PATH" HARNESS="$DB/h" HARNESS_SECRET=test-secret \
            JOBS_URL=https://jobs.invalid JOBS_BOX=hub JOBS_RETRIES=0 \
            SSH_SINK="$DB/ssh.txt" BOXQ="$DB/boxq" ROW_META="$1" \
-           FLEET_CONF="$DB/h/fleet.conf"
+           FLEET_CONF="$DB/h/fleet.conf" FLY_BIN_DIR="$DB/fakebin"
     bash "$DIR/bin/fly-dispatch.sh" >/dev/null 2>&1 )
 }
 dispatch_db ',"meta":{"hotfix":true}'
@@ -479,7 +486,7 @@ dispatch_pick() { # dispatch_pick -> the KEY this tick claimed, or nothing
   ( export PATH="$DB/fakebin:$PATH" HARNESS="$DB/h" HARNESS_SECRET=test-secret \
            JOBS_URL=https://jobs.invalid JOBS_BOX=hub JOBS_RETRIES=0 \
            SSH_SINK="$DB/ssh.txt" BOXQ="$DB/boxq" ROW_META="" NO_QUEUE_ROWS=1 \
-           FLEET_CONF="$DB/h/fleet.conf" FLY_API_TOKEN_project-3_OS=tok
+           FLEET_CONF="$DB/h/fleet.conf" FLY_BIN_DIR="$DB/fakebin" FLY_API_TOKEN_project-3_OS=tok
     bash "$DIR/bin/fly-dispatch.sh" >/dev/null 2>&1 )
   sed -n 's/.*claiming job \([^ ]*\) -> active.*/\1/p' "$DB/h/logs/fly-dispatch.log" | head -1
 }

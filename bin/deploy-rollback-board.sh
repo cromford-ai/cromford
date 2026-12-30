@@ -1,6 +1,6 @@
 #!/bin/bash
 # gh-rest: no-graphql
-# bin/deploy-rollback-board.sh <project> <revert-pr-url> <reason> <members-file>
+# bin/deploy-rollback-board.sh <project> <revert-pr-url> <reason> <members-file> [live-check]
 # — a deploy-train revert reopens the ticket it rolled back (BH-4915).
 #
 # bin/deploy-train.sh calls this once it has opened and enqueued an automatic
@@ -14,6 +14,10 @@
 #      Tripwires. That row is the flag: nothing re-queues a build.
 # Comment first, move second, never the reverse (bin/board-closeout.sh's rule):
 # a ticket is never moved without the comment that says why.
+#
+# `live-check` is the call of bin/deploy-watch.sh (BH-12016): production DOES
+# serve the merges and a check of the live site failed. The comment then says
+# that, and that the change stays in production until the revert PR is merged.
 #
 # <members-file> is one `<merge sha>\t<build dir>` line per reverted merge.
 # With no job.json in the build dir (merge-queue, self-sourced), a GitHub-issues
@@ -40,9 +44,9 @@
 # Always exits 0 once the arguments are there (2 without them): the train's own
 # outcome never depends on this.
 set -uo pipefail
-PROJECT="${1:-}"; REVERT="${2:-}"; REASON="${3:-}"; MEMBERS="${4:-}"
+PROJECT="${1:-}"; REVERT="${2:-}"; REASON="${3:-}"; MEMBERS="${4:-}"; WHAT="${5:-}"
 if [ -z "$PROJECT" ] || [ -z "$REVERT" ] || [ -z "$REASON" ] || [ -z "$MEMBERS" ]; then
-  echo "usage: deploy-rollback-board.sh <project> <revert-pr-url> <reason> <members-file>" >&2
+  echo "usage: deploy-rollback-board.sh <project> <revert-pr-url> <reason> <members-file> [live-check]" >&2
   exit 2
 fi
 HARNESS="${HARNESS:-/root/harness}"
@@ -98,18 +102,25 @@ link() { printf '<a href="%s">%s</a>' "$(esc "$1")" "$(esc "$1")"; }
 # the ledger records which one happened.
 write_body() {
   local a="$1" m="$2" f="$3" p2 p4
+  local lead="We had to roll this one back." bad="but production never started serving it"
+  local by="The deploy train reverted it in" now="this change is not live"
+  if [ "$WHAT" = live-check ]; then
+    lead="We are rolling this one back."; bad="and it went live, but production then failed a check"
+    by="The revert is open in"
+    now="this change leaves production when that pull request merges"
+  fi
   if [ "$a" = board ]; then
-    if [ -n "$m" ]; then p2="The merge ($(link "$m")) went in, but production never started serving it: $(esc "$REASON")."
-    else p2="The change was merged, but production never started serving it: $(esc "$REASON")."; fi
+    if [ -n "$m" ]; then p2="The merge ($(link "$m")) went in, $bad: $(esc "$REASON")."
+    else p2="The change was merged, $bad: $(esc "$REASON")."; fi
     p4="We're moving the ticket back to in progress and flagging it in the daily factory report so it gets picked up again."
-    printf '<p>We had to roll this one back.</p><p>%s</p><p>The deploy train reverted it in %s, so this change is not live.</p><p>%s</p>' \
-      "$p2" "$(link "$REVERT")" "$p4" > "$f"
+    printf '<p>%s</p><p>%s</p><p>%s %s, so %s.</p><p>%s</p>' \
+      "$lead" "$p2" "$by" "$(link "$REVERT")" "$now" "$p4" > "$f"
   else
-    if [ -n "$m" ]; then p2="The merge ($m) went in, but production never started serving it: $REASON."
-    else p2="The change was merged, but production never started serving it: $REASON."; fi
+    if [ -n "$m" ]; then p2="The merge ($m) went in, $bad: $REASON."
+    else p2="The change was merged, $bad: $REASON."; fi
     p4="We're reopening this issue and flagging it in the daily factory report so it gets picked up again."
-    printf 'We had to roll this one back.\n\n%s\n\nThe deploy train reverted it in %s, so this change is not live.\n\n%s\n' \
-      "$p2" "$REVERT" "$p4" > "$f"
+    printf '%s\n\n%s\n\n%s %s, so %s.\n\n%s\n' \
+      "$lead" "$p2" "$by" "$REVERT" "$now" "$p4" > "$f"
   fi
 }
 

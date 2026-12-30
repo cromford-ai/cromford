@@ -57,7 +57,11 @@ unset JOBS_URL JOBS_BOX HARNESS_SECRET REGISTRY_SOURCE
 # The aa board holds one client-filed ticket that is untriaged for >1h.
 cat > "$T/fakebin/curl" <<EOF
 #!/bin/bash
-printf '%s\n' "\$*" >> "$T/curl.log"
+# TEST-CHANGE: BH-11972, a header sent on a file descriptor (-H @file) is logged
+# as its text, so the checks below still see which token went with which URL.
+LOG=""
+for a in "\$@"; do case "\$a" in @*) a=\$(cat "\${a#@}") ;; esac; LOG="\$LOG\${LOG:+ }\$a"; done
+printf '%s\n' "\$LOG" >> "$T/curl.log"
 URL="\${!#}"
 case "\$URL" in
   */boards)                 printf '{"boards":[{"id":"b1"}]}\n' ;;

@@ -14,6 +14,9 @@
 # one that keeps a PAT off the machine: bin/gh-token.sh prints the fleet PAT rather
 # than nothing when a mint fails, and a PAT carries no cache expiry, so an expiry
 # that did not move forward means no mint happened and nothing is shipped.
+# That test is not enough (BH-11972): --expires-at answers from the cached row,
+# so a failed mint can give the PAT beside a later expiry. bt_app_token_ok
+# refuses the PAT by its prefix, as at a spawn.
 rotate_gh_token() { # rotate_gh_token <machine-id> <machine-json>
   local mid="$1" mf="$2" expat exp now left rotat tok newexp nexp tf ghe gapp=hub ninst
   gh_rotate_armed || return 0
@@ -38,7 +41,8 @@ rotate_gh_token() { # rotate_gh_token <machine-id> <machine-json>
   gapp=$(pool_gh_answered "${ghe:-/dev/null}"); [ -z "$ghe" ] || rm -f "$ghe"
   newexp=$(pool_gh_token --min-life "$POOL_GH_TOKEN_MIN_LIFE" --expires-at "$POOL_SLUG" 2>/dev/null) || newexp=""
   nexp=0; [ -n "$newexp" ] && nexp=$(date -u -d "$newexp" +%s 2>/dev/null) || nexp=0
-  if [ -z "$tok" ] || [ "$nexp" -le "$exp" ]; then
+  if [ -z "$tok" ] || [ "$nexp" -le "$exp" ] || ! bt_app_token_ok "$newexp" "$tok"; then
+    tok=""
     say "$mid: no fresher App token for $POOL_SLUG — it keeps the one it has (expires $expat)"
     return 0
   fi

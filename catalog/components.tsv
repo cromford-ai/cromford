@@ -23,6 +23,8 @@ triage	^\[(orchestrator/)?(alert-triage|run-triage|sentry-triage)\]	alert-triage
 triage	^(\[[^]]+\] )?TRIAGE STAGE MISSING	run-triage	logs/triage.log	docs/TRIAGE-STATE.md
 # deploy-train: bin/deploy-train.sh:144 `[<project>] DEPLOY HOLD: …` and :401 `[<project>] DEPLOY TRAIN: …`; the beat line at :403 has no project tag.
 deploy-train	^(\[(orchestrator/)?deploy-train\]|(\[[^]]+\] )?DEPLOY (TRAIN|HOLD):)	deploy-train	logs/deploy-train.log	-
+# deploy-train, second row, the live check watch and its drill: bin/lib/deploy-revert.sh dr_alert with lane deploy-watch, `[orchestrator/deploy-watch] [<project>] …`; the drill's page; the guard's beat `DEPLOY WATCH: <project> …`; the review request of a revert PR.
+deploy-train	^(\[(orchestrator/)?(deploy-watch|deploy-revert-drill|deploy-revert-review)\]|(\[[^]]+\] )?DEPLOY WATCH:)	deploy-watch,deploy-revert-drill	logs/deploy-watch.log,logs/deploy-revert-drill.log,logs/deploy-revert-review.log	docs/notes/2026-12-29-BH-12016-live-check-watch.md
 # main-red-bisect: bin/main-red-bisect.sh:123 lane-alert.sh main-red-bisect.
 main-red-bisect	^\[(orchestrator/)?main-red-bisect\]	main-red-bisect	logs/main-red-bisect.log	-
 # jobs-worker: bin/jobs-watchdog.sh `[jobs-watchdog] LEDGER RECONCILED …`; bin/lib/jobs/req.sh:94 `[jobs-client] harness-jobs unreachable …`.

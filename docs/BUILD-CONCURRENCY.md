@@ -654,11 +654,9 @@ on how much **shipping** it can do, and until this change the whole fleet shared
 
 - every lane on every box authenticates with `GH_TOKEN` from `env/global.env` (and
   `GH_ADMIN_TOKEN` from `env/github-admin.env` for the repos the default one cannot see);
-- `bin/fly-envbundle.sh` copies that same PAT into **every** pool machine's bundle on its own
-  `GH_TOKEN=` line, appended right after that copy loop rather than inside it, from the box's
-  `gh auth token`, and `die "bundle missing GH_TOKEN …"` refuses a bundle without it. (Since
-  2026-09-14 `bin/fly-pool.sh` replaces that line per machine when the App is armed — see the
-  table below.)
+- until BH-11972, `bin/fly-envbundle.sh` copied that same PAT into **every** pool machine's
+  bundle. It does not now: the bundle holds no GitHub token, `bin/fly-pool.sh` adds a
+  repo-scoped App token per machine, and with no App token it starts no machine.
 
 A personal access token gets **5000 REST requests per hour for the whole account**. The
 pollers in `docs/EVENTS.md` §8 spend a few hundred an hour between them before a single build
@@ -672,19 +670,21 @@ expires**.
 token**: rate-limited per installation (and scaling with the installation's repo count rather
 than being a flat per-account number), scoped to one repo, dead in an hour.
 
-| | PAT (today, and the fallback) | App installation token |
+| | PAT (the fallback of a lane on a box) | App installation token |
 |---|---|---|
 | Rate bucket | 5000/h for the whole account, shared by every box and builder | per installation |
 | Lifetime | until revoked | 1 hour |
 | Blast radius of a leak | the fleet's whole GitHub identity, forever | one repo, one hour |
-| Where a builder gets it | `fly-envbundle.sh` copies the owning box's PAT | `fly-pool.sh` mints one per machine |
+| Where a builder gets it | nowhere: `fly-pool.sh` refuses to ship one (BH-11972) | `fly-pool.sh` mints one per machine |
 
 This is **not** a cap and it is not a queue. Nothing is refused, deferred or serialised on a
 rate limit; the change only stops thousands of machines from drawing on one bucket.
 
 **Off switch:** `touch flags/gh-app-tokens-off`, or `GH_APP_TOKENS=0`, or just never create
-`env/github-app.env` — every lane resolves the PAT exactly as it does today, and the unarmed
-path forks no extra process. Setup: `docs/OPERATOR-SETUP.md`, "GitHub App installation
+`env/github-app.env` — every lane on a box resolves the PAT, and the unarmed path forks no
+extra process. **The switch also stops the pool** (BH-11972): a builder never gets a PAT, so
+while it is on no pool machine starts, the jobs stay queued and one alert a day per project
+says `this hub is not armed for App tokens`. Setup: `docs/OPERATOR-SETUP.md`, "GitHub App installation
 tokens". Visibility: `bin/gh-token.sh --status` and `logs/gh-rate.log` (one line per mint,
 counts only — no token value is ever logged).
 

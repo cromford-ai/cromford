@@ -124,7 +124,7 @@ echo "fly $*" >> "${FLY_SINK:-/dev/null}"
 case "$*" in
   *"secrets list"*)
     case "${FLY_SECRETS:-ok}" in
-      ok)   echo '[{"Name":"HBUNDLE_G_HARNESS_SECRET","Digest":"d1"},{"Name":"HBUNDLE_SYNCED_AT","Digest":"d2"}]' ;;
+      ok)   echo '[{"Name":"HBUNDLE_G_IS_SANDBOX","Digest":"d1"},{"Name":"HBUNDLE_SYNCED_AT","Digest":"d2"}]' ;;
       lower) echo '[{"name":"HBUNDLE_SYNCED_AT","digest":"d2"}]' ;;
       old)  echo '[{"Name":"HBUNDLE_SYNCED_AT_OLD","Digest":"d2"}]' ;;
       fail) exit 1 ;;
@@ -244,6 +244,10 @@ HSHA=$(git -C "$HCO" rev-parse HEAD)
 # only the seed dirs that hold THIS value (the bundle-before-spawn suite's way).
 RUN_MARK="bh7430-$$-${T##*/}"   # the pid and this run's own scratch dir name
 ORDER="$T/order.txt"; POOLD="$H/state/fly-pool/project-5"; QD="$H/state/build-queue/project-5"
+# TEST-CHANGE BH-11972: a spawn needs a machine token and an App token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() { # run_pool [script] -- [VAR=val ...]
   local script="$DIR/bin/fly-pool.sh"
   if [ "${1:-}" != -- ]; then script="$1"; fi; shift
@@ -485,7 +489,6 @@ dcase D2 push "no HBUNDLE_SYNCED_AT in the pool-project-5 secrets" -- POOL_MACHI
 dcase D2b push "no HBUNDLE_SYNCED_AT in the pool-project-5 secrets" -- POOL_MACHINE_PULL=1 FLY_SECRETS=fail
 dcase D2c pull "" -- POOL_MACHINE_PULL=1 FLY_SECRETS=lower
 dcase D3 push "no harness read token" -- POOL_MACHINE_PULL=1 HARNESS_TOK=
-dcase D4 push "no App token" -- POOL_MACHINE_PULL=1 APP_TOK=
 dcase D6 push "" -- POOL_MACHINE_PULL=0
 dcase D7 pull "" -- "POOL_MACHINE_PULL=1 "
 dcase D8 push "" -- POOL_MACHINE_PULL=true
@@ -493,10 +496,15 @@ dcase D8b push "" -- POOL_MACHINE_PULL=01x
 mv "$HCO/.git" "$T/hco.git"
 dcase D9 push "no git HEAD in the harness checkout" -- POOL_MACHINE_PULL=1
 mv "$T/hco.git" "$HCO/.git"
-# D4 near miss: the push path still ships the PAT there, as today.
-reset_case 1
-run_pool -- POOL_MACHINE_PULL=1 APP_TOK=
-grep -q 'shipping the PAT' "$H/logs/fly-pool.log" && ok || bad "D4: the push fallback ships the PAT as today: $(log)"
+# D4, TEST-CHANGE BH-11972: with no App token there is no push path that ships
+# the box's PAT any more. No machine starts, on either path, and the job stays.
+for k in 0 1; do
+  reset_case 1
+  run_pool -- POOL_MACHINE_PULL=$k APP_TOK=
+  [ "$(runs)" = 0 ] && [ -f "$QD/BH-1.json" ] && ok || bad "D4 (pull=$k): no App token must start no machine and keep the job: $(log)"
+  grep -q 'BH-1: no App token for example-org/project-5 — no machine spawned' "$H/logs/fly-pool.log" && ok || bad "D4 (pull=$k): the reason: $(log)"
+  grep -rqF fixture-pat "$T/push" "$T/seed" "$T/secrets" "$T/fly.txt" "$H/logs" 2>/dev/null && bad "D4 (pull=$k): the box's PAT left the hub" || ok
+done
 # D5 needs a real big file: the build note.
 reset_case 1
 head -c 6000 /dev/zero | tr '\0' 'n' > "$H/state/build-notes/project-5/BH-1.md"
@@ -518,7 +526,7 @@ grep -qE '^release pre-BH-1-[0-9]+-[0-9]+$' "$ORDER" && ok || bad "N2: the pre-l
 BASE="${BH7430_BASE_REF:-$(git -C "$DIR" merge-base HEAD origin/main 2>/dev/null || true)}"
 [ -n "$BASE" ] && [ "$(git -C "$DIR" rev-parse "$BASE" 2>/dev/null)" = "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" ] && BASE=""
 if [ -n "$BASE" ] && git -C "$DIR" show "$BASE:bin/fly-pool.sh" > "$T/base-fly-pool.sh" 2>/dev/null; then
-  norm() { sed -E 's#/tmp/poolsync-[A-Za-z0-9]+\.tgz#TB#g; s#/dev/shm/pool\.[A-Za-z0-9]+#TMP#g' "$1"; }
+  norm() { sed -E 's#/tmp/poolsync-[A-Za-z0-9]+\.tgz#TB#g; s#/dev/shm/pool\.[A-Za-z0-9]+#TMP#g; /base64.*harness-env\/global\.env/s#echo\\ [A-Za-z0-9+/=\\]+#echo GENV#' "$1"; }   # soak-ok: a pattern that removes temp names, not a path that is used
   reset_case 1; seed_fixtures
   # The base run gets the same two BH-9065 knobs. A base from before BH-9065
   # ignores them; a base from after it (every PR branched since #9197 merged)
@@ -527,6 +535,7 @@ if [ -n "$BASE" ] && git -C "$DIR" show "$BASE:bin/fly-pool.sh" > "$T/base-fly-p
   # settings, not two scripts.
   run_pool "$T/base-fly-pool.sh" -- POOL_MACHINE_SOFT_CAP_S=0 VM_CLASS=build=compute PA_NAME=max3
   cat "$T/fly.txt" "$T/ssh.txt" "$T/sleep.txt" > "$T/shim.base"
+  cp "$T/push/run/harness-env/global.env" "$T/genv.base" 2>/dev/null
   reset_case 1; seed_fixtures
   # POOL_MACHINE_SOFT_CAP_S=0 and VM_CLASS=build=compute (BH-9065): the soft
   # cap adds soft_cap_s to the pushed job.json, and the fallback class map
@@ -534,6 +543,14 @@ if [ -n "$BASE" ] && git -C "$DIR" show "$BASE:bin/fly-pool.sh" > "$T/base-fly-p
   # Neither is this knob's subject. Off, the argv and the job are the base's.
   run_pool -- POOL_MACHINE_PULL=0 POOL_MACHINE_SOFT_CAP_S=0 VM_CLASS=build=compute PA_NAME=max3
   cat "$T/fly.txt" "$T/ssh.txt" "$T/sleep.txt" > "$T/shim.head"
+  cp "$T/push/run/harness-env/global.env" "$T/genv.head" 2>/dev/null
+  # TEST-CHANGE BH-11972: the head adds the machine token and the relay address
+  # to global.env, and a base from before it does not. The payload of that one
+  # push is compared here, decoded; the argv of every call is compared below.
+  own() { grep -vE '^(HARNESS_SECRET|CONSOLE_URL)=' "$1"; }
+  [ -s "$T/genv.base" ] && diff <(own "$T/genv.base") <(own "$T/genv.head") >/dev/null && ok \
+    || bad "B1: global.env differs in more than the machine token: $(diff <(own "$T/genv.base") <(own "$T/genv.head") | sed 's/=.*//' | tr '\n' ' ')"
+  [ "$(grep -cE '^(HARNESS_SECRET=hmt1\.|CONSOLE_URL=.*/api/machine-token/console$)' "$T/genv.head")" = 2 ] && ok || bad "B1: the head pushes the (fixture) machine token and the relay"
   [ -s "$T/shim.base" ] && ok || bad "B1 precondition: the base run recorded nothing"
   if diff <(norm "$T/shim.base") <(norm "$T/shim.head") >/dev/null; then ok; else
     bad "B1: knob 0 must be byte-identical to the base ($BASE): $(diff <(norm "$T/shim.base") <(norm "$T/shim.head") | head -5 | cut -c1-200)"; fi

@@ -72,6 +72,8 @@ while [ $# -gt 0 ]; do
     -f) failf=1 ;;
     -sSf|-fsS) failf=1 ;;
     -m|--max-time|--connect-timeout|-u) shift ;;
+    # TEST-CHANGE BH-11972: the board token comes on stdin (`-K -`), never as an argument.
+    -K) h=$(sed -n 's/^header = "Authorization: \(.*\)"$/\1/p'); [ -z "$h" ] || auth="$h"; shift ;;
     -H) case "$2" in Authorization:*) auth="${2#Authorization: }" ;; Idempotency-Key:*) idem="${2#Idempotency-Key: }" ;; esac; shift ;;
     http*) url="$1" ;;
   esac
@@ -189,6 +191,9 @@ SH
 ghfake_install "$T/stub/gh" --log '${TS_ST}/stray-gh' --log-format 'gh %s\n'
 ghfake_route "$T/stub/gh" '*' --rc 1
 chmod +x "$T/stub/curl" "$T/stub/gh"
+# TEST-CHANGE BH-11972: the adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/stub" || exit 1
 
 # ---- the GitHub fake: gh_rest, before the adapter loads -----------------------
 G="$ST/gh"; GH_ARM=""

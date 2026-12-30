@@ -124,6 +124,10 @@ FLY
 chmod +x "$H/bin/beat.sh" "$H/bin/alert-line.sh" "$H/bin/result-prefix-ok.sh" "$H/bin/fly-envbundle.sh" "$T/fakebin"/*
 
 LOG="$H/logs/fly-pool.log"
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$H"
+
 run_pool() {
   : > "$LOG"; : > "$H/logs/ALERTS.log"; : > "$T/fly-calls"
   ( export PATH="$T/fakebin:$PATH" HARNESS="$H" FLEET_CONF="$H/fleet.conf" \

@@ -46,6 +46,9 @@ CONF
 
 export HARNESS="$H" FLEET_CONF="$H/fleet.conf" FXT="$T" GH_ETAG=0
 export JOBS_URL="http://jobs.test" HARNESS_SECRET="test-secret" JOBS_RETRIES=0 JOBS_TIMEOUT=5
+# CI leaves HARNESS_TEST_SANDBOX unset, so the board host needs an address (BH-11972).
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
+board_getent "$T/fakebin" || exit 1
 export PATH="$T/fakebin:$PATH"
 unset SPLIT_WATCHDOG_PROJECTS SPLIT_WATCHDOG_TICK_CAP SPLIT_WATCHDOG_MAX_FAMILIES SPLIT_WATCHDOG_FIXTURE 2>/dev/null || true
 

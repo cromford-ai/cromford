@@ -34,6 +34,8 @@
 # Run from anywhere: bash tests/tickets-snapshot-branch-cache.bh-10217-test.sh  (exit 0 = pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# TEST-CHANGE BH-11972: the board adapter resolves the board host before the call.
+. "$(dirname "$0")/lib/board-net.bh-11972.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -119,6 +121,7 @@ done
 exit 0
 EOF
 } > "$T/fakebin/curl"
+board_getent "$T/fakebin" || exit 1
 # The fixture clock: `date +%s` answers $T/now; every other form is the real date.
 { printf '#!/bin/bash\nTT=%q\n' "$T"; printf 'RD=%q\n' "$REAL_DATE"; cat <<'EOF'
 if [ "$*" = "+%s" ] && [ -s "$TT/now" ]; then cat "$TT/now"; exit 0; fi

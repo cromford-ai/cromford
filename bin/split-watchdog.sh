@@ -191,6 +191,11 @@ child_row() {
     "$(pr_fields "$1" "$2" "$3")" "$(lock_field "$1" "$3")" "$(queue_fields "$1" "$3")"
 }
 
+# The board token goes to curl on a file descriptor, never as an argument (BH-11972).
+# No lib: every call fails, which is this script's failed-request path.
+# shellcheck source=bin/lib/curl-auth.sh
+. "$SELF/lib/curl-auth.sh" 2>/dev/null || curl_auth() { return 2; }
+
 # ── family discovery ────────────────────────────────────────────────────────
 # Each writes $TMP/fam.list: `<parent sort id>\t<family label>\t<members file>`,
 # one per open family, and prints the number it could not resolve (deferred).
@@ -214,7 +219,7 @@ inapp_families() { # <project> <prefix>
   echo '[]' > "$TMP/all.json"
   for bid in $(jq -r '(.boards? // .) | .[]?.id // empty' "$TMP/boards.json" 2>/dev/null); do
     n=$((n + 1))
-    code=$(curl -s -m 30 -o "$TMP/list-$n.json" -w '%{http_code}' -H "Authorization: Bearer $tok" \
+    code=$(curl_auth "$tok" -s -m 30 -o "$TMP/list-$n.json" -w '%{http_code}' \
            "$base$bp/boards/$bid/tickets" </dev/null 2>/dev/null) || code=000
     # One board that did not answer makes the project's families unknown.
     [ "$code" = 200 ] || { echo 1; : > "$TMP/fam.list"; return 0; }

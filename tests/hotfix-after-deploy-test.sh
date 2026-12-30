@@ -29,6 +29,7 @@ done
 cp "$DIR/bin/lib/gh-repo-token.sh" "$DIR/bin/lib/env-path.sh" "$H/bin/lib/"
 cp "$DIR/bin/lib/gh-rest.sh" "$DIR/bin/lib/gh-rest-var.sh" "$H/bin/lib/"   # TEST-CHANGE BH-1651: issue close-out is REST
 cp "$DIR/bin/lib/issue-state-lib.sh" "$H/bin/lib/"   # TEST-CHANGE BH-2508: the issue close-out asks issue_close_guard first
+scratch_install_closure bin/lib/curl-auth.sh "$H" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the migration token goes to curl through this lib
 chmod +x "$H/bin/"*.sh 2>/dev/null
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> '"$T"'/beat.txt\nexit 0\n' > "$H/bin/beat.sh"
 chmod +x "$H/bin/beat.sh"

@@ -42,6 +42,7 @@ cp "$DIR/bin/triage-gate.sh" "$DIR/bin/board-fetch.sh" "$DIR/bin/preplan-candida
 cp "$DIR/bin/lib/inapp-deps.sh" "$DIR/bin/lib/board-creds.sh" "$DIR/bin/lib/internal-token.sh" \
    "$DIR/bin/lib/split-chain.sh" "$DIR/bin/lib/dep-verify-lib.sh" "$DIR/bin/lib/gh-rest.sh" \
    "$DIR/bin/lib/preplan-lib.sh" "$T/bin/lib/"
+scratch_install_closure bin/lib/curl-auth.sh "$T" >/dev/null || exit 1  # TEST-CHANGE: BH-11972, the board token goes to curl through this lib
 cp "$DIR/bin/lib/inapp-deps/core.sh" "$DIR/bin/lib/inapp-deps/release.sh" "$T/bin/lib/inapp-deps/"
 chmod +x "$T/bin/"*.sh
 

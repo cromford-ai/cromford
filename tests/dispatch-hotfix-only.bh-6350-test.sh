@@ -347,6 +347,10 @@ poolreset() {
   done
   rm -f "$Q/flags/dispatch-mode-$PP" "$T/fly-calls" "$T/fly-result"
 }
+# BH-11972: a spawn needs an App token and a machine token.
+. "$(dirname "$0")/lib/pool-creds.bh-11972.sh" || exit 1
+pool_creds "$Q"
+
 pooltick() {
   : > "$Q/logs/fly-pool.log"
   ( export PATH="$T/qbin:$PATH" HARNESS="$Q" FLEET_CONF="$Q/fleet.conf" FLY_API_TOKEN_project-5=tok-fixture-1 FLY_BIN_DIR="$T/qbin"
