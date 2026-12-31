@@ -1,0 +1,5 @@
+{
+  "lane": "metrics-collect",
+  "command": "bin/metrics-collect.sh",
+  "args": []
+}

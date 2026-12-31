@@ -33,6 +33,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 # BH-6005: worker/jobs/schema.sql is composed from schema.d/, not committed.
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -72,6 +74,8 @@ INSTALL() {
     ( cd "$DIR" && scratch_install_closure "$L" "$r" ) >/dev/null || { echo "setup: could not install $L"; return 1; }
   done
   mkdir -p "$r/catalog" && cp -r "$DIR/catalog/lane-run-inputs.d" "$r/catalog/" || return 1
+  # BH-11964: the worker runs only a registered command.
+  lrcf_real "$r" || return 1
   mv "$r/bin/jobs-client.sh" "$r/bin/jobs-client-real.sh"
   cat > "$r/bin/jobs-client.sh" <<'EOF'
 # shellcheck shell=bash
@@ -522,6 +526,7 @@ export JOBS_URL="$URL_B"
 # 0, so the final checkpoint is the only write-back of the run.
 printf '#!/bin/bash\necho "fixture line from a run that exits 0" >> "$HARNESS/logs/blocked-resolver.log"\nexit 0\n' > "$M/bin/fake-wb-lane.sh"
 chmod +x "$M/bin/fake-wb-lane.sh"
+lrcf_add "$M" blocked-resolver bin/fake-wb-lane.sh || bad "O7a setup: registry"
 "$HUB/bin/lane-snapshot-publish.sh" > /dev/null
 curl -sS -X POST -H "authorization: Bearer $HARNESS_SECRET" -H 'content-type: application/json' \
   -d '{"lane":"blocked-resolver","project":"p1","args":["bin/fake-wb-lane.sh"]}' "$JOBS_URL/api/lane-runs" > /dev/null
@@ -529,6 +534,7 @@ hook PUT __fail '{"method":"POST","match":"/writebacks","status":500}' >/dev/nul
 ( export HARNESS="$M" FLEET_CONF="$M/fleet.conf" FLY_MACHINE_ID=m1
   "$M/bin/lane-run-worker.sh" --once ) > "$T/m7a-worker.out" 2>&1
 R7=$(rows)
+lrcf_real "$M" || bad "O7b setup: registry"
 P1=$(jq -c '[.rows[] | select(.project == "p1")] | last' <<<"$R7")
 [ "$(jq -r .rc <<<"$P1")" = 75 ] && [ "$(jq -r .status <<<"$P1")" = done ] && grep -q 'blocked-resolver/p1 rc 0: the final write-back failed (checkpoint: write-back not accepted (http 500))' "$M/logs/lane-run-worker.log" \
   && ok "O7 a run that exited 0 with a failed final write-back is done rc 75" || bad "O7 p1: $P1 $(grep p1 "$M/logs/lane-run-worker.log" | tail -2)"

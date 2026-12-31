@@ -1,0 +1,11 @@
+{
+  "env": "MC_LEAD_LIVE_HOLD",
+  "read_in": "bin/merge-conductor.d/bh-12055-lead-live.sh",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "unit": null,
+  "zero_means": "off",
+  "note": "BH-12055: 1 = a restamp rebase and a land rebase wait while a lead review of the exact head is live and no lead or human approval stands on it, because the push would end the review. A running review is live while its last beat is not older than the settings row lead_review_claim_stale_s (fallback 900 s). An unreadable answer holds nothing. A rebase of a real conflict never waits. 0 = off: the rebases run as before."
+}

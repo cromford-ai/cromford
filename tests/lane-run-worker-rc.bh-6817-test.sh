@@ -25,6 +25,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -71,6 +73,10 @@ exit 126
 EOF
 chmod +x "$H/bin/boom.sh" "$H/bin/okay.sh" "$H/bin/self126.sh"
 chmod -x "$H/bin/noexec.sh"
+# BH-11964: the worker runs only a registered command.
+for E in "lane-a bin/absent.sh" "lane-b bin/boom.sh" "lane-c bin/okay.sh" "lane-d bin/absent.sh" "lane-e bin/noexec.sh" "lane-f bin/self126.sh"; do
+  lrcf_add "$H" "${E% *}" "${E#* }" || bad "setup: registry entry $E"
+done
 
 export HARNESS="$H" FLEET_CONF="$H/fleet.conf"
 export HARNESS_SECRET=fixture-harness-secret GH_TOKEN=tok-fixture-default

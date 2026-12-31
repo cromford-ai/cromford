@@ -22,7 +22,7 @@
 //
 // Prints the port on stdout once it listens. Every request appends one line
 // `<METHOD> <path> <status>` to <log>. Exits 3 when node:sqlite is missing, and
-// on its own after 300 s.
+// on its own after 600 s.
 import { createServer } from 'node:http';
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -88,4 +88,4 @@ const server = createServer((req, res) => {
   });
 });
 server.listen(0, '127.0.0.1', () => { console.log(server.address().port); });
-setTimeout(() => process.exit(0), 300000).unref();
+setTimeout(() => process.exit(0), 600000).unref();

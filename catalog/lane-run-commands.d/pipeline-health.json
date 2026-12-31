@@ -1,0 +1,7 @@
+{
+  "lane": "pipeline-health",
+  "command": "bin/pipeline-health.sh",
+  "args": [
+    "--project"
+  ]
+}

@@ -47,6 +47,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -73,6 +75,8 @@ printf '%s' "$FLEET" > "$H/fleet.conf"
 printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/alerts.txt"\nexit 0\n' "$T" > "$H/bin/lane-alert.sh"
 printf '#!/bin/bash\necho "PROF ok x=1"\nexit 0\n' > "$H/bin/ok.sh"
 chmod +x "$H/bin/lane-alert.sh" "$H/bin/ok.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$H" merge-conductor-pr bin/ok.sh || bad "setup: registry"
 
 # The gh stub. $T/mode-<x|y>: 200 | 404 | 401 | 403rl | 502 | none (no status line).
 cat > "$T/fakebin/gh" <<EOF
@@ -293,6 +297,7 @@ OUT=$(feo 8 "$HB")
 [ "$OUT" = "rc8 withdrawn" ] && ok "H8 the hub reads the withdrawn B row as no-capacity (rc 8), not a machine failure" || bad "H8 withdrawn B: '$OUT' (want rc8 withdrawn)"
 
 echo "H9: 3 pushes on an unreadable repo leave at most 1 live row"
+lrcf_real "$H" || bad "H9 setup: registry"
 MAXLIVE=0; H9OK=1
 for HH in 1111aaaa2222bbbb3333cccc4444dddd5555eeee 6666ffff7777aaaa8888bbbb9999cccc0000dddd abab1212cdcd3434efef5656abab7878cdcd9090; do
   OUT=$(feo 9 "$HH")

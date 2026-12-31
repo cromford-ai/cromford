@@ -51,19 +51,26 @@
 #                machine): lw_warm_refresh (lib/lane-run-warm.sh) runs before
 #                each claim and fetches or clones every fleet repo at most
 #                once per lane_run.warm_refresh_s.
-#   1c. beat     BH-8745: right after the step-2 name checks, lrh_start <id> ""
+#   1c. beat     BH-8745: right after the step-2 command check, lrh_start <id> ""
 #                <lane_run.prerun_beat_max_s> (1..3600, fallback 600) beats the
 #                row through steps 2b and 3, so a slow pre-run never lets the
 #                row lease run out and be claimed again. It is stopped before
 #                every pre-run report and before the spawn; when the row was
 #                lost meanwhile (409 `lost`: re-claimed or swept to died) the
 #                lane is NOT run and NOT reported, with one log line.
-#   2. check     lane and project are path-safe names and args[0] is a path
-#                under bin/ with no `..`. A bad row is logged and NOT run and
-#                NOT reported: its lease runs out and the row is re-claimed.
-#                When $H/<args[0]> is not an executable file, the row is NOT
+#   2. check     lane and project are path-safe names. A row that fails this is
+#                logged and NOT run and NOT reported: its lease runs out and the
+#                row is re-claimed.
+#                BH-11964: then the row's args must be the lane's entry in
+#                catalog/lane-run-commands.d/ (lrcmd_check,
+#                lib/lane-run-commands.sh). A row that is not starts nothing (no
+#                heartbeat, clone or fetch) and is reported rc 127 at once (no
+#                retry), with prof `PROF lane-run rc=127 reason=command-refused
+#                err=<word> harness <HARNESS_COMMIT 12|unknown>`, one log line
+#                and one warn alert (lw_alert_refused). There is no off switch.
+#                When $H/<command> is not an executable file, the row is NOT
 #                run and is reported rc 127 at once (no retry), with prof
-#                `PROF lane-run rc=127 reason=command-missing err=<args[0]> not
+#                `PROF lane-run rc=127 reason=command-missing err=<command> not
 #                in harness <HARNESS_COMMIT 12|unknown>`.
 #   2b. ensure   BH-7716, only with LANE_RUN_WARM_CLONES=1: lw_warm_ensure
 #                <project> makes or fetches ${REPOS_ROOT:-/root/repos}/<project>
@@ -79,7 +86,7 @@
 #                first such failure of a lane in this process writes ONE
 #                `lane-alert.sh --id lane-inputs-<lane>` line naming the project.
 #   4. run       LANE_RUN_ID=<id> setsid -w bin/project-lane-run.sh <lane>
-#                <project> 0 $H/<args[0]> <args[1..]>, with lrh_start/lrh_stop
+#                <project> 0 $H/<command> <args[1..]>, with lrh_start/lrh_stop
 #                (lib/lane-run-heartbeat.sh) around the wait. Its stdout, then
 #                its stderr, go to logs/<lane>-cron.log, as on the hub. The
 #                row has beaten since the claim (step 1c), so it is never
@@ -152,6 +159,8 @@ export HARNESS="$H"
 . "$H/bin/lib/lane-run-heartbeat.sh" || exit 1
 # shellcheck source=bin/lib/lane-run-inputs.sh
 . "$H/bin/lib/lane-run-inputs.sh" || exit 1
+# shellcheck source=bin/lib/lane-run-commands.sh
+. "$H/bin/lib/lane-run-commands.sh" || exit 1
 # shellcheck source=bin/lib/lane-run-code.sh
 . "$H/bin/lib/lane-run-code.sh" || exit 1
 # shellcheck source=bin/lib/lane-run-repos.sh
@@ -356,21 +365,38 @@ lw_missing_alert_s() {
   printf '%s' "$v"
 }
 
-# lw_alert_missing <lane> <project> <rc> <detail> — at most one alert per lane
-# per lw_missing_alert_s. The stamp holds the epoch of the last alert and is
-# written only after lane-alert.sh returns.
-lw_alert_missing() {
-  local lane="$1" project="$2" rc="$3" detail="$4" stamp now last
-  stamp="$H/state/lane-run-worker/command-missing-$lane.at"
+# lw_alert_window <name> <lane> <text> — one warn alert `lane-run-<name>`, at
+# most one per lw_missing_alert_s. The stamp <name>.at holds the epoch of the
+# last alert and is written only after lane-alert.sh returns.
+lw_alert_window() {
+  local stamp="$H/state/lane-run-worker/$1.at" now last
   now=$(lw_now)
   last=$(head -n 1 "$stamp" 2>/dev/null)
   if [[ $last =~ ^[0-9]+$ ]] && [ $((now - last)) -lt "$(lw_missing_alert_s)" ]; then return 0; fi
   [ -x "$H/bin/lane-alert.sh" ] || return 0
-  "$H/bin/lane-alert.sh" --severity warn --id "lane-run-command-missing-$lane" "$lane" \
-    "lane machine $MACHINE ran $lane/$project with rc $rc (command-missing: $detail); harness $(lw_commit12). The row is failed and not retried. Check that the lane-run machine runs current harness code." \
-    >/dev/null 2>&1
+  "$H/bin/lane-alert.sh" --severity warn --id "lane-run-$1" "$2" "$3" >/dev/null 2>&1
   printf '%s\n' "$now" > "$stamp" 2>/dev/null
   return 0
+}
+
+# lw_alert_missing <lane> <project> <rc> <detail> — at most one alert per lane
+# per window.
+lw_alert_missing() {
+  lw_alert_window "command-missing-$1" "$1" \
+    "lane machine $MACHINE ran $1/$2 with rc $3 (command-missing: $4); harness $(lw_commit12). The row is failed and not retried. Check that the lane-run machine runs current harness code."
+}
+
+# lw_alert_refused <lane> <project> <why> — BH-11964: one warn alert for a lane
+# whose row was refused, at most one per process and per window, so a --once
+# cron does not repeat it. A lane with no registry entry is a name the row
+# chose, so all of them share one alert.
+lw_alert_refused() {
+  local key="$1"
+  [ "$3" = no-entry ] && key=unregistered
+  [ -z "${LW_ALERTED[refused:$key]:-}" ] || return 0
+  LW_ALERTED[refused:$key]=1
+  lw_alert_window "command-refused-$key" "$1" \
+    "lane machine $MACHINE refused a run of $1/$2 (command-refused: $3); harness $(lw_commit12). Nothing was started; the row is failed and not retried. If a lane's command changed, update catalog/lane-run-commands.d/$1.json. If not, find who enqueued the row (lane_runs.enqueued_by)."
 }
 
 # lw_release <id> <lane> <project> — the TERM hand-off's write.
@@ -414,7 +440,7 @@ lw_report() {
 
 # lw_run <claim payload file> — steps 2-6 for one claimed row.
 lw_run() {
-  local f="$1" id lane project n out err pid rc prof fo frc reason eline wp vtok=""
+  local f="$1" id lane project n out err pid rc prof fo frc reason eline wp vtok="" cmd why
   local -a args=()
   id=$(jq -r '.id // empty' "$f" 2>/dev/null)
   lane=$(jq -r '.lane // empty' "$f" 2>/dev/null)
@@ -425,20 +451,29 @@ lw_run() {
   # gets it as WEB_VAULT_RUN_TOKEN (bin/lib/web-vault.sh wv_read); it is never logged.
   [ "$lane" = web-task ] && vtok=$(jq -r '.vault_token // empty' "$f" 2>/dev/null)
   case "$id" in ''|*[!0-9]*) lw_log "claim answer without an id: $(head -c 200 "$f")"; return 0 ;; esac
-  if ! pl_name_ok "$lane" || ! pl_name_ok "$project" || [ "${#args[@]}" -lt 1 ] || [ "${#args[@]}" != "$n" ]; then
-    lw_log "run $id: bad lane, project or args; not run, not reported"; return 0
+  if ! pl_name_ok "$lane" || ! pl_name_ok "$project"; then
+    lw_log "run $id: bad lane or project; not run, not reported"; return 0
   fi
-  if ! [[ ${args[0]} =~ ^bin/[A-Za-z0-9._/-]+$ ]] || [[ /${args[0]}/ == */../* ]]; then
-    lw_log "run $id: args[0] '${args[0]}' is not a path under bin/; not run, not reported"; return 0
+  # BH-11964: before any other work of this row. The refusal never prints the
+  # row's args: they are text from outside.
+  why=""
+  if ! lrcmd_check "$lane" "${args[@]}"; then why="$LRCMD_WHY"
+  elif [ "${#args[@]}" != "$n" ]; then why=arg-count; fi
+  if [ -n "$why" ]; then
+    lw_log "run $id $lane/$project: command refused ($why); not run"
+    lw_alert_refused "$lane" "$project" "$why"
+    lw_report "$id" "$lane" "$project" 127 "PROF lane-run rc=127 reason=command-refused err=$why harness $(lw_commit12)"
+    return 0
   fi
+  cmd="$LRCMD_CMD"
   # BH-8745: the row beats from the claim, so a slow pre-run (the warm lock,
   # the fetch, the snapshot download) never lets the lease run out under it.
   lrh_start "$id" "" "$(lw_prerun_beat_max_s)"
-  if [ ! -f "$H/${args[0]}" ] || [ ! -x "$H/${args[0]}" ]; then
-    lw_log "run $id $lane/$project: ${args[0]} is not an executable file in the harness; not run"
-    prof="PROF lane-run rc=127 reason=command-missing err=${args[0]} not in harness $(lw_commit12)"
+  if [ ! -f "$H/$cmd" ] || [ ! -x "$H/$cmd" ]; then
+    lw_log "run $id $lane/$project: $cmd is not an executable file in the harness; not run"
+    prof="PROF lane-run rc=127 reason=command-missing err=$cmd not in harness $(lw_commit12)"
     lw_prerun_lost "$id" && return 0
-    lw_alert_missing "$lane" "$project" 127 "${args[0]} not in harness"
+    lw_alert_missing "$lane" "$project" 127 "$cmd not in harness"
     lw_report "$id" "$lane" "$project" 127 "${prof:0:512}"
     return 0
   fi
@@ -476,10 +511,10 @@ lw_run() {
   err="$H/state/lane-run-worker/run-$id.err"
   LW_GRACE=$(lw_term_grace_s)
   if command -v setsid >/dev/null 2>&1; then
-    LANE_RUN_ID="$id" WEB_VAULT_RUN_TOKEN="$vtok" setsid -w "$H/bin/project-lane-run.sh" "$lane" "$project" 0 "$H/${args[0]}" "${args[@]:1}" \
+    LANE_RUN_ID="$id" WEB_VAULT_RUN_TOKEN="$vtok" setsid -w "$H/bin/project-lane-run.sh" "$lane" "$project" 0 "$H/$cmd" "${args[@]:1}" \
       > "$out" 2> "$err" < /dev/null &
   else
-    LANE_RUN_ID="$id" WEB_VAULT_RUN_TOKEN="$vtok" "$H/bin/project-lane-run.sh" "$lane" "$project" 0 "$H/${args[0]}" "${args[@]:1}" \
+    LANE_RUN_ID="$id" WEB_VAULT_RUN_TOKEN="$vtok" "$H/bin/project-lane-run.sh" "$lane" "$project" 0 "$H/$cmd" "${args[@]:1}" \
       > "$out" 2> "$err" < /dev/null &
   fi
   pid=$!
@@ -495,7 +530,7 @@ lw_run() {
     eline=$(grep -m 1 -v '^[[:space:]]*$' "$err" 2>/dev/null | tr -d '\r')
     prof="${prof:-PROF lane-run} rc=$rc reason=$reason err=$eline"
     prof=$(head -c 512 < <(printf '%s' "$prof"))
-    [ "$reason" = command-missing ] && lw_alert_missing "$lane" "$project" "$rc" "${eline:-${args[0]} exited $rc}"
+    [ "$reason" = command-missing ] && lw_alert_missing "$lane" "$project" "$rc" "${eline:-$cmd exited $rc}"
   fi
   rm -f "$out" "$err"
   if lrh_lost; then

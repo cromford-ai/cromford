@@ -1,0 +1,8 @@
+{
+  "lane": "fly-pool",
+  "command": "bin/fly-pool-project.sh",
+  "args": [
+    "[A-Za-z0-9_-][A-Za-z0-9._-]*"
+  ],
+  "optional": 1
+}

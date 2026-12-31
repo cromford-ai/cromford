@@ -27,6 +27,10 @@
 # the spawn and cleared when nothing was spent, so the next tick asks again.
 # The ordinary `rebase <key> <head>` mark is written after a spawn.
 #
+# A live lead review of this head holds the rebase (mc_rebase_gate, reason
+# lead-review, BH-12055): the push would end the review. The row stays READY,
+# no mark is written, and the next tick asks again.
+#
 # Knob: MC_PQ_RESTAMP_REBASE (env, default 1). 0 restores today's NEEDS_REBASE
 # line exactly. Pool mode: the BH-9154 hook holds a reviewed stale head there
 # (REBASE_ON_POOL), so this path is a defence only and answers rc 1.
@@ -41,7 +45,9 @@ mc_pq_restamp_rebase() {
   # Another lane owns the PR (a live Mergify hold, a migration apply lane), or
   # a read failed: no rebase this tick. The gate logs its own line.
   if ! mc_rebase_gate restamp; then
-    mc_ready_why "$KEY" "$HEAD" prequeue-restamp "$why: the restamp rebase waits (${MC_RBG_WHY:-gate}); asked next tick"
+    if [ "${MC_RBG_WHY:-}" = lead-review ]; then why="$why: the restamp waits for the lead review ($MC_LL_WHY)"
+    else why="$why: the restamp rebase waits (${MC_RBG_WHY:-gate})"; fi
+    mc_ready_why "$KEY" "$HEAD" prequeue-restamp "$why; asked next tick"
     return 0
   fi
   if mc_attempt_has "pqrestamp $KEY $HEAD" 2>/dev/null || mc_attempt_has "rebase $KEY $HEAD" 2>/dev/null; then

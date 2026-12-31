@@ -28,6 +28,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -58,6 +60,8 @@ while [ "$#" -gt 0 ]; do case "$1" in --repo) r="$2"; shift 2 ;; *) shift ;; esa
 printf '{"composed":true}\n' > "$r/catalog/llm-sites.json"
 EOF
 chmod +x "$S/bin/"*.sh
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$S" new-lane bin/new-lane.sh && lrcf_add "$S" okay bin/c.sh || bad "setup: registry"
 git_s() { git -C "$S" -c user.email=fixture@example.invalid -c user.name=fixture "$@"; }
 git_s init -q -b main . && git_s add -A && git_s commit -q -m A || { echo "setup: git repo"; exit 1; }
 A=$(git_s rev-parse HEAD)

@@ -28,6 +28,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$REPO/tests/lib/lane-fleet-worker.bh-6126.mjs"
 NODE_HALF="$REPO/tests/lib/lane-runs-claim-prefer.bh-6885.mjs"
@@ -204,6 +206,8 @@ echo "\${@: -1}" >> "$T/runs.txt"
 exit 0
 EOF
 chmod +x "$H/bin/fake-lane.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$H" demo bin/fake-lane.sh || bad "setup: registry"
 R="$T/repos"
 # clones <name:epoch> ... — fresh \$R with one git clone dir per name, mtime epoch.
 clones() { local a; [ ! -e "$R" ] || scratch_rm "$R" || exit 1; mkdir -p "$R"

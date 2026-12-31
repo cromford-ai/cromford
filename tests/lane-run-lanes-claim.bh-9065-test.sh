@@ -24,6 +24,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$REPO/tests/lib/lane-fleet-worker.bh-6126.mjs"
 PASS=0; FAIL=0
@@ -55,6 +57,8 @@ echo "\${@: -1}" >> "$T/runs.txt"
 exit 0
 EOF
 chmod +x "$H/bin/fake-lane.sh"
+# BH-11964: the worker runs only a registered command.
+for L in "$LD" "$LU" "$LX"; do lrcf_add "$H" "$L" bin/fake-lane.sh || bad "setup: registry entry $L"; done
 
 export HARNESS="$H" HARNESS_SECRET=fixture-harness-secret BOX_NAME=fixture-hub FLEET_CONF="$H/fleet.conf"
 export GH_TOKEN=tok-fixture-default JOBS_SETTINGS_CACHE_S=0 JOBS_RETRIES=0 JOBS_OVERLOAD_RETRIES=0

@@ -1,0 +1,5 @@
+{
+  "lane": "alert-triage",
+  "command": "bin/alert-triage.sh",
+  "args": []
+}

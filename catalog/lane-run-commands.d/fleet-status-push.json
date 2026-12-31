@@ -1,0 +1,5 @@
+{
+  "lane": "fleet-status-push",
+  "command": "bin/fleet-status-push.sh",
+  "args": []
+}

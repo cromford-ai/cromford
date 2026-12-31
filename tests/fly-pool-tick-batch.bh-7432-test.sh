@@ -41,6 +41,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
@@ -183,6 +185,8 @@ mkdir -p "$MAC/bin/lib" "$MAC/logs" "$MAC/state" "$MAC/locks" "$MAC/env" "$MAC/c
 for d in bin prompts rules catalog fly; do mkdir -p "$SRCD/$d"; done; : > "$SRCD/fleet.conf"
 printf '%s example-org/%s - - 1 local local\n' "$P10" "$P10" > "$MAC/fleet.conf"; : > "$MAC/env/global.env"
 cp -r "$DIR/catalog/lane-run-inputs.d" "$MAC/catalog/"
+# BH-11964: the worker runs only a registered command.
+lrcf_real "$MAC" || bad "B10 setup: registry"
 for L in bin/fleet-conf.sh bin/lane-run-worker.sh bin/project-lane-run.sh bin/fly-pool-project.sh bin/lib/pool-placement.sh bin/lib/project-lease.sh \
          bin/lib/lane-run-inputs.sh bin/lane-alert.sh bin/lib/alert-line-remote.sh bin/jobs-client.sh; do
   ( cd "$DIR" && scratch_install_closure "$L" "$MAC" ) >/dev/null 2>&1 || bad "B10 setup: closure of $L on the machine failed"

@@ -33,6 +33,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -63,6 +65,8 @@ echo "PROF rec p=\$p"
 exit 0
 EOF
 chmod +x "$H/bin/rec-lane.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$H" blocked-resolver bin/rec-lane.sh && lrcf_add "$H" merge-conductor-pr bin/rec-lane.sh || bad "setup: registry"
 
 # The origin: a bare repo with one commit, at <base>/o/p1.git.
 git init -q "$T/src" && git -C "$T/src" -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m one \

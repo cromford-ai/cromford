@@ -1,0 +1,5 @@
+{
+  "lane": "ticket-status-comment",
+  "command": "bin/ticket-status-comment.sh",
+  "args": []
+}

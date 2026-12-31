@@ -4754,9 +4754,12 @@ mc_skippush_recent() {
 #     rc 0  no other lane holds it: spawn as before
 #     rc 1  held: Mergify holds it (mc_mergify_holds, BH-8021), or the migration
 #           hold gives it to an apply lane (mc_rebase_mig_lane). One LAND_SKIP
-#           line per (PR, head, reason).
+#           line per (PR, head, reason). For `restamp` and `land` also: a live
+#           lead review reads this head (mc_lead_live_hold, BH-12055); the
+#           restamp arm records that hold itself, so it gets no line here.
 #     rc 2  a read failed: spawn nothing this tick. One LAND_DEFER line.
-#   MC_RBG_WHY is the reason word: mergify-queue | migration-apply-lane.
+#   MC_RBG_WHY is the reason word: mergify-queue | migration-apply-lane |
+#   lead-review.
 #   A push cancels a waiting `@mergifyio queue` request (project-6 #2300) and
 #   resets the apply lane's run (project-6 #2305, #2362).
 mc_rebase_gate() {
@@ -4806,7 +4809,14 @@ mc_rebase_gate() {
        mc_log "$KEY LAND_DEFER migration-apply-lane: $MMH_DETAIL on ${HEAD:0:8} — no $what rebase this tick (BH-8021, BH-8035)"
        return 2 ;;
   esac
-  return 0
+  case "$what" in restamp|land) ;; *) return 0 ;; esac
+  command -v mc_lead_live_hold >/dev/null 2>&1 && mc_lead_live_hold "$SLUG" "$NUM" "$HEAD" || return 0
+  MC_RBG_WHY=lead-review; mark="rbgate $KEY $HEAD $MC_RBG_WHY"
+  [ "$what" = land ] || return 1
+  mc_attempt_has "$mark" 2>/dev/null \
+    || mc_log "$KEY LAND_SKIP lead-review: $MC_LL_WHY on ${HEAD:0:8} — a push would end the review, no $what rebase for this landing (BH-12055)"
+  mc_attempt_put "$mark"
+  return 1
 }
 
 # mc_pool_rebase_meta_extra <slug> <project> <num> <head> [provider] — BH-8035.

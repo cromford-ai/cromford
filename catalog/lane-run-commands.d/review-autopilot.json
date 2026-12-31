@@ -1,0 +1,5 @@
+{
+  "lane": "review-autopilot",
+  "command": "bin/review-autopilot.sh",
+  "args": []
+}

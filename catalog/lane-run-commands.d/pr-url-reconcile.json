@@ -1,0 +1,7 @@
+{
+  "lane": "pr-url-reconcile",
+  "command": "bin/pr-url-reconcile.sh",
+  "args": [
+    "--project"
+  ]
+}

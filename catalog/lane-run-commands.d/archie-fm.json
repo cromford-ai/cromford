@@ -1,0 +1,8 @@
+{
+  "lane": "archie-fm",
+  "command": "bin/archie-fm.sh",
+  "args": [
+    "tick",
+    "--project"
+  ]
+}

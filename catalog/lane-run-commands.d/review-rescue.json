@@ -1,0 +1,7 @@
+{
+  "lane": "review-rescue",
+  "command": "bin/review-rescue.sh",
+  "args": [
+    "--project"
+  ]
+}

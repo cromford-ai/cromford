@@ -1,0 +1,8 @@
+{
+  "lane": "mr-red",
+  "command": "bin/staff/mr-red.sh",
+  "args": [
+    "work",
+    "\\{.*\"lever\":\"[a-z][a-z0-9_]*\".*\\}"
+  ]
+}

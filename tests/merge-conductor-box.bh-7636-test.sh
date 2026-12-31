@@ -39,6 +39,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 # Part B starts the real worker (tests/lib/mc-budget.bh-6887.mjs), which imports
 # catalog/llm-sites.json: compose it, or a fresh checkout dies in node (BH-6452).
@@ -236,6 +238,8 @@ for L in bin/lane-run-worker.sh bin/project-lane-run.sh bin/jobs-client.sh bin/l
 done
 cp "$DIR/bin/fleet-conf.sh" "$KH/bin/fleet-conf.sh"
 scratch_rm "$KH/catalog/lane-run-inputs.d"
+# BH-11964: the worker runs only a registered command.
+lrcf_real "$KH" || bad "setup: registry"
 : > "$KH/env/global.env"
 printf '%s example-org/project-6 - - 1 %s\n' "$P" "$BOX" > "$KH/fleet.conf"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/logs/ALERTS.log"\nexit 0\n' "$KH" > "$KH/bin/lane-alert.sh"

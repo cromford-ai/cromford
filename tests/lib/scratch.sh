@@ -253,6 +253,10 @@ trap __scratch_exit_trap EXIT
 #
 # The repo is the one this library lives in; SCRATCH_CLOSURE_REPO overrides it
 # for a suite's synthetic repos.
+#
+# scratch_install_closure keeps each script's list for the life of the shell
+# that called it: no suite edits the checkout, so its list cannot change. A
+# SCRATCH_CLOSURE_REPO list is never kept: a suite edits its synthetic repo.
 
 __scratch_closure_lib=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -398,7 +402,13 @@ scratch_install_closure() {
   if [ -z "$dest" ] || ! __scratch_inside "$dest"; then
     echo "scratch_install_closure: refusing dest outside SCRATCH: '$dest'" >&2; return 2
   fi
-  list=$(scratch_closure_list "$script") || return $?
+  declare -p __scratch_closure_memo >/dev/null 2>&1 || declare -gA __scratch_closure_memo=()
+  if [ -z "${SCRATCH_CLOSURE_REPO:-}" ] && [ -n "$script" ] && [ -n "${__scratch_closure_memo[$script]:-}" ]; then
+    list="${__scratch_closure_memo[$script]}"
+  else
+    list=$(scratch_closure_list "$script") || return $?
+    [ -n "${SCRATCH_CLOSURE_REPO:-}" ] || __scratch_closure_memo[$script]="$list"
+  fi
   repo=$(__scratch_closure_repo) || return 2
   while IFS= read -r f; do
     [ -e "$dest/$f" ] || [ -L "$dest/$f" ] && continue

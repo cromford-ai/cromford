@@ -24,6 +24,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 # BH-6005: worker/jobs/schema.sql is composed from schema.d/, not committed.
 . "$(dirname "$0")/lib/jobs-schema.sh" && jobs_schema_render || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -56,6 +58,8 @@ INSTALL() {
   done
   # BH-6719: the lane's inputs are the catalog manifests, not a list in the lib.
   mkdir -p "$r/catalog" && cp -r "$DIR/catalog/lane-run-inputs.d" "$r/catalog/" || return 1
+  # BH-11964: the worker runs only a registered command.
+  lrcf_real "$r" || return 1
   mv "$r/bin/jobs-client.sh" "$r/bin/jobs-client-real.sh"
   cat > "$r/bin/jobs-client.sh" <<'EOF'
 # shellcheck shell=bash

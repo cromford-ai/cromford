@@ -1,0 +1,5 @@
+{
+  "lane": "alerts-medic",
+  "command": "bin/alerts-medic.sh",
+  "args": []
+}

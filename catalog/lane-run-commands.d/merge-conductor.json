@@ -1,0 +1,7 @@
+{
+  "lane": "merge-conductor",
+  "command": "bin/merge-conductor-project.sh",
+  "args": [
+    "[A-Za-z0-9_-][A-Za-z0-9._-]*"
+  ]
+}

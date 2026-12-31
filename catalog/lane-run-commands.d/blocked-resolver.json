@@ -1,0 +1,5 @@
+{
+  "lane": "blocked-resolver",
+  "command": "bin/blocked-resolver.sh",
+  "args": []
+}

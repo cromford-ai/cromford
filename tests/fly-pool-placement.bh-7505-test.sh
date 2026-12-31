@@ -43,6 +43,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
@@ -68,6 +70,8 @@ mkroot() { # mkroot <root>
   printf '%s example-org/project-6 - - 1 local local\n' "$P" > "$1/fleet.conf"
   : > "$1/env/global.env"
   cp -r "$DIR/catalog/lane-run-inputs.d" "$1/catalog/"
+  # BH-11964: the worker runs only a registered command.
+  lrcf_real "$1" || bad "setup: registry"
   cp "$DIR/bin/fleet-conf.sh" "$1/bin/fleet-conf.sh"
 }
 mkroot "$HUB"; mkroot "$MAC"

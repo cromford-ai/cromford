@@ -24,6 +24,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$DIR/tests/lib/lane-run-lease.bh-6125.mjs"
@@ -60,6 +62,8 @@ sleep "\$1"
 exit 3
 EOF
 chmod +x "$H/bin/fake-lane.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$H" demo bin/fake-lane.sh '[0-9]+' || bad "setup: registry"
 : > "$T/runs.tsv"
 
 : > "$T/srv.log"; : > "$T/srv.port"

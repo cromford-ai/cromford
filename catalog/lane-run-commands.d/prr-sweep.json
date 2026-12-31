@@ -1,0 +1,7 @@
+{
+  "lane": "prr-sweep",
+  "command": "bin/prr-sweep.sh",
+  "args": [
+    "project"
+  ]
+}

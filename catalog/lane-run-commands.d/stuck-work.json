@@ -1,0 +1,5 @@
+{
+  "lane": "stuck-work",
+  "command": "bin/stuck-work.sh",
+  "args": []
+}

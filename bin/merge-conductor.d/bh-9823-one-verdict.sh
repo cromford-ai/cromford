@@ -56,6 +56,9 @@ mc_ovh_wait_s() {
 #   rc 2 unreadable (no client, a failed read, no .requests array).
 # Memoised per (num, head) in this process (_MC_OVH_MEMO_K/_RC/_V, set on the
 # first call; a fragment sets no top-level variable, BH-7453).
+# _MC_OVH_MEMO_ROW is the matched row as JSON (status, id, created_at, reset_at,
+# heartbeat_at, updated_at) with the answer's as_of; empty on every other
+# answer. mc_lead_live (bh-12055-lead-live.sh) reads the lease from it.
 mc_ovh_lead_pending() {
   local slug="$1" num="$2" head resp row st at id ts age rc=0
   head=$(printf '%s' "${3:-}" | tr 'A-F' 'a-f')
@@ -70,12 +73,14 @@ mc_ovh_lead_pending() {
     rc=2
   else
     row=$(printf '%s' "$resp" | jq -r --arg h "$head" '
-      [.requests[] | select(((.head_sha // "") | ascii_downcase) == $h and (.status == "requested" or .status == "running"))]
-      | first // empty | [.status, (.created_at // ""), (.id // "-" | tostring)] | @tsv' 2>/dev/null) || rc=2
+      .as_of as $now | [.requests[] | select(((.head_sha // "") | ascii_downcase) == $h and (.status == "requested" or .status == "running"))]
+      | first // empty | ([.status, (.created_at // ""), (.id // "-" | tostring)] | @tsv),
+        ({status, id: (.id // "-"), created_at, reset_at, heartbeat_at, updated_at, as_of: $now} | tojson)' 2>/dev/null) || rc=2
     if [ "$rc" = 0 ] && [ -z "$row" ]; then rc=1; fi
   fi
-  _MC_OVH_MEMO_V=""
+  _MC_OVH_MEMO_V=""; _MC_OVH_MEMO_ROW=""
   if [ "$rc" = 0 ]; then
+    _MC_OVH_MEMO_ROW="${row#*$'\n'}"
     IFS=$'\t' read -r st at id <<<"$row"
     # An unreadable created_at reads as past the limit: a wait must end.
     # GNU date reads "" as today 00:00Z, so an empty created_at is guarded first.

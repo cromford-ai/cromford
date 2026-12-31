@@ -38,6 +38,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -129,6 +131,8 @@ printf '%s\t%s\n' "\${@: -1}" "\${LANE_RUN_ID:-hub}" >> "$T/br-runs.tsv"
 echo "PROF fake-br ok"
 EOF
 chmod +x "$BH/bin/"*.sh 2>/dev/null
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$BH" blocked-resolver bin/fake-br.sh || bad "setup: registry"
 SPIDS=()
 trap 'for p in "${SPIDS[@]}"; do kill "$p" 2>/dev/null; done' EXIT
 : > "$T/w1.log"; : > "$T/w1.port"
@@ -190,6 +194,7 @@ done
 cp "$DIR/bin/fleet-conf.sh" "$KH/bin/fleet-conf.sh"
 mkdir -p "$KH/catalog"; cp "$DIR/catalog/lead-protected-paths.seed.tsv" "$KH/catalog/"
 scratch_rm "$KH/catalog/lane-run-inputs.d"
+lrcf_real "$KH" || bad "setup: registry"
 for s in agent-call beat deploy-request pre-arm-guards codegraph-ensure alert-line; do printf '#!/bin/bash\nexit 0\n' > "$KH/bin/$s.sh"; done
 printf '#!/bin/bash\nprintf "%%s %%s\\n" "$(date -u +%%FT%%TZ)" "$*" >> "%s/logs/ALERTS.log"\nexit 0\n' "$KH" > "$KH/bin/lane-alert.sh"
 chmod +x "$KH/bin/"*.sh

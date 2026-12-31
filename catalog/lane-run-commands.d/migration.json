@@ -1,0 +1,5 @@
+{
+  "lane": "migration",
+  "command": "bin/migration-lane.sh",
+  "args": []
+}

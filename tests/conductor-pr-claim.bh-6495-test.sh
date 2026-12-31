@@ -32,6 +32,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -68,6 +70,8 @@ for n in 31 32 33 34; do eval "H$n=$(hd "$n")"; done
 H31B=$(hd 3b)
 # The PR heads the stub serves, one file per PR, so a section moves a head.
 mkdir -p "$T/heads"
+# BH-11964: the worker runs only a registered command.
+lrcf_real "$T/h" || exit 1
 for n in 31 32 33 34; do eval "echo \$H$n" > "$T/heads/$n"; done
 
 cat > "$T/fakebin/gh" <<EOF

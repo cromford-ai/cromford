@@ -29,6 +29,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 SRV="$DIR/tests/lib/lane-runs-worker.bh-6124.mjs"
@@ -73,6 +75,8 @@ echo "PROF fake p=\$p ms=1"
 exit \$(( \${p#p} % 3 ))
 EOF
 chmod +x "$H/bin/fake-lane.sh"
+# BH-11964: the worker runs only a registered command.
+LRCF_OPTIONAL=2 lrcf_add "$H" demo bin/fake-lane.sh --x 'a b' && lrcf_add "$H" nope bin/nope.sh || bad "setup: registry"
 
 PIDS=()
 # srv <name> [env...] -> PORT, or rc 3 (no node:sqlite)

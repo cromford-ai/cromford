@@ -26,6 +26,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); echo "  ok   $1"; }
@@ -381,6 +383,8 @@ done
 printf 'p1 o/p1 - - 2 box-p1 192.0.2.1\n' > "$WH/fleet.conf"
 printf '#!/bin/bash\nexit 0\n' > "$WH/bin/lane-alert.sh"
 printf '#!/bin/bash\necho "PROF okay x=1"\nexit 0\n' > "$WH/bin/okay.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$WH" lane-w1 bin/okay.sh && lrcf_add "$WH" lane-w2 bin/okay.sh || bad "setup: registry"
 chmod +x "$WH/bin/"*.sh 2>/dev/null
 if start_worker "$DIR/tests/lib/lane-runs-worker.bh-6124.mjs" lrw; then
   wapi() { curl -sS -X "$1" -H "authorization: Bearer fixture-harness-secret" -H 'content-type: application/json' ${3:+-d "$3"} "$JOBS_URL$2"; }

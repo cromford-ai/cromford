@@ -22,6 +22,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
 [ -f "$DIR/catalog/lanes.json" ] || HARNESS_TEST_SANDBOX=1 "$DIR/bin/lanes-build.sh" --write >/dev/null \
@@ -55,6 +57,8 @@ echo "PROF slow p=\${@: -1}"
 exit 0
 EOF
 chmod +x "$H/bin/slow-lane.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$H" slow bin/slow-lane.sh || bad "setup: registry"
 
 PIDS=()
 srv() {

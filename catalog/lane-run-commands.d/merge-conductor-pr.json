@@ -1,0 +1,9 @@
+{
+  "lane": "merge-conductor-pr",
+  "command": "bin/merge-conductor-pr.sh",
+  "args": [
+    "[A-Za-z0-9_-][A-Za-z0-9._-]*",
+    "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*",
+    "[0-9a-f]{40}"
+  ]
+}

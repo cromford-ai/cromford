@@ -42,6 +42,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 "$DIR/bin/llm-sites-build.sh" --compose --repo "$DIR" >/dev/null || { echo "FAIL: cannot compose catalog/llm-sites.json"; exit 1; }
@@ -70,6 +72,8 @@ mkdir -p "$KH/catalog"; cp "$DIR/catalog/lead-protected-paths.seed.tsv" "$KH/cat
 # nothing to carry, so the worker runs the row (the snapshot is
 # tests/lane-run-inputs-mc-manifest.bh-6889-test.sh's subject).
 scratch_rm "$KH/catalog/lane-run-inputs.d"
+# BH-11964: the worker runs only a registered command.
+lrcf_real "$KH" || bad "setup: registry"
 for s in agent-call beat deploy-request pre-arm-guards codegraph-ensure alert-line; do printf '#!/bin/bash\nexit 0\n' > "$KH/bin/$s.sh"; done
 # The hub's lane-alert: one ALERTS.log line per call (the real one is P8's).
 mv "$KH/bin/lane-alert.sh" "$KH/bin/lane-alert.real.sh"

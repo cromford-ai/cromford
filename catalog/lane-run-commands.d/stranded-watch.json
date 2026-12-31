@@ -1,0 +1,7 @@
+{
+  "lane": "stranded-watch",
+  "command": "bin/orphan-reconcile.sh",
+  "args": [
+    "--stranded"
+  ]
+}

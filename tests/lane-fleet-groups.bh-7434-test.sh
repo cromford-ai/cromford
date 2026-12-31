@@ -35,6 +35,8 @@
 set -uo pipefail
 # shellcheck source=tests/lib/scratch.sh
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# shellcheck source=tests/lib/lane-run-registry.sh
+. "$(dirname "$0")/lib/lane-run-registry.sh" || exit 1
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 SRV="$REPO/tests/lib/lane-fleet-worker.bh-6126.mjs"
 PASS=0; FAIL=0
@@ -244,6 +246,8 @@ echo "\${@: -1}" >> "$T/runs.txt"
 exit 0
 EOF
 chmod +x "$H/bin/fake-lane.sh"
+# BH-11964: the worker runs only a registered command.
+lrcf_add "$H" demo bin/fake-lane.sh && lrcf_add "$H" demo2 bin/fake-lane.sh || bad "setup: registry"
 work() { : > "$T/runs.txt"; env REPOS_ROOT="$T/norepos" "$@" "$H/bin/lane-run-worker.sh" --once --machine m1 > "$T/wk.out" 2>&1; WRC=$?; }
 qleft() { sql "SELECT project FROM lane_runs WHERE status='queued' ORDER BY project" | jq -r '[.rows[].project] | join(" ")'; }
 

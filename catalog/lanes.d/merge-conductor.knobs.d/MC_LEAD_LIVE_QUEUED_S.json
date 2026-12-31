@@ -1,0 +1,11 @@
+{
+  "env": "MC_LEAD_LIVE_QUEUED_S",
+  "read_in": "bin/merge-conductor.d/bh-12055-lead-live.sh",
+  "type": "int",
+  "default": 21600,
+  "min": 0,
+  "max": 604800,
+  "unit": "s",
+  "zero_means": "off",
+  "note": "BH-12055: how long a requested lead review that no reviewer has claimed holds the restamp and land rebases of its head, from its last reset, else from its request. It has no lease yet, so this limit keeps a stopped review lane from holding a PR for ever. The same 6 h as MC_PQ_RESTAMP_STUCK_S. 0 = an unclaimed request never holds."
+}

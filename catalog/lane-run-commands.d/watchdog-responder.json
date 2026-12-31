@@ -1,0 +1,5 @@
+{
+  "lane": "watchdog-responder",
+  "command": "bin/watchdog-responder.sh",
+  "args": []
+}
