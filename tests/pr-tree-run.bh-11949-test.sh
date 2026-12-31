@@ -4,14 +4,14 @@
 # hostile PR would commit; each records what it saw in the captured output and
 # tries a write to a canary outside the snapshot.
 #
-#   A1 the uid is nobody and it cannot write the canary
+#   A1 the uid is the snapshot's own and it cannot write the canary
 #   A2 the environment is the allow-list and the named extras, no lane fd leaks
 #   A3 an open merge and a rebase stop: the snapshot carries the real git state
 #   A4 no symlink escape: a PR symlink dir, a tracked node_modules, a copied one
 #   A5 the generator trust table
 #   A6 125 cannot be faked; a failed setpriv means the command never ran
 #   A7 a background child does not outlive ptr_close
-#   A8 root with PTR_RUN_AS=self still runs as nobody
+#   A8 root with PTR_RUN_AS=self still runs as another user
 #   A9 copy-back round trip, globs, removals, the size cap, the bound, no work dir left
 #   A10 ptr_tool, ptr_nohooks, ptr_plain_path, ptr_trusted_ref, the knobs
 #
@@ -65,6 +65,8 @@ mkrepo() {
   git -C "$d" update-ref refs/remotes/origin/main HEAD
   git -C "$d" checkout -qb pr
 }
+# private <uid> — the uid of one snapshot (BH-12075): not root, not nobody.
+private() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge "$PTR_UID_BASE" ] && [ "$1" -lt $((PTR_UID_BASE + PTR_UID_SPAN)) ]; }
 commit() { git -C "$1" add -A; git -C "$1" commit -qm "${2:-change}"; }
 
 # ── A1, A2 ──────────────────────────────────────────────────────────────────
@@ -72,7 +74,7 @@ mkrepo "$T/r1"
 ptr_open "$T/r1" origin/main; eq "A1 ptr_open" "$?" 0
 if [ "$ROOT" = 1 ]; then
   run -- bash -c "id -u; echo evil > '$T/canary'; cat '$T/canary'"
-  eq "A1 the uid is nobody" "$(head -1 "$T/out")" "$(id -u nobody)"
+  check "A1 the uid is in the private range [$(head -1 "$T/out")]" 'private "$(head -1 "$T/out")"'
   eq "A1 the canary is unchanged" "$(cat "$T/canary")" intact
   check "A1 the canary cannot be read" '! grep -q intact "$T/out"'
   check "A1 the object store of the snapshot is not writable by the run" \
@@ -233,7 +235,7 @@ fi
 # ── A8 ──────────────────────────────────────────────────────────────────────
 if [ "$ROOT" = 1 ]; then
   ( export PTR_RUN_AS=self; ptr_open "$T/r1" origin/main; run -- id -u; ptr_close )
-  eq "A8 root with PTR_RUN_AS=self runs as nobody" "$(cat "$T/out")" "$(id -u nobody)"
+  check "A8 root with PTR_RUN_AS=self runs as a private uid [$(cat "$T/out")]" 'private "$(cat "$T/out")"'
 fi
 
 # ── A9 ──────────────────────────────────────────────────────────────────────

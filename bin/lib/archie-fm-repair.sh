@@ -30,9 +30,10 @@
 #               bin/blocked-resolver.sh puts in the fix round's brief (afm_first);
 #            d. generated-file drift regenerated IN PLACE (afm_rr_regen): the
 #               commands main's Generated-files table and the archie.fm.regen
-#               row declare, run as `nobody` in a snapshot (afm_isolated), their
-#               declared paths carried back as a tar that is refused whole on a
-#               symlink, a `..` or a path nobody declared;
+#               row declare, run on the shared runner for PR code
+#               (bin/lib/pr-tree-run.sh), their declared paths carried back by
+#               ptr_collect, which refuses all of them on a symlink, a `..` or a
+#               path that no row declares;
 #            e. the selected suites (afm_suites_flaky: a red made only of known
 #               flakes, bin/lib/flaky.sh, is run ONCE more before it is blamed);
 #            f. green: ONE hold_push with the lease on the listed head, then the
@@ -44,7 +45,8 @@
 #
 # Knobs are settings rows with the code default as the documented fallback:
 # archie.cap.rebase-repair (10), archie.fm.union_globs, archie.fm.regen,
-# archie.fm.first_s (1200). Note: docs/notes/2026-10-05-BH-4585-archie-fm-playbooks.md.
+# archie.fm.first_s (1200), archie.fm.validator_s (10) and
+# archie.fm.validator_mb (512). Note: docs/notes/2026-10-05-BH-4585-archie-fm-playbooks.md.
 # gh-rest: no-graphql
 
 # BH-9211: every commit here carries THE row (gi_git, bin/lib/git-identity.sh).
@@ -60,6 +62,8 @@ AFM_RR_GLOBS_DEFAULT='worker/*/src/index.js,worker/*/schema.sql,catalog/*.json,*
 AFM_RR_REGEN_DEFAULT='docs/config-inventory/deployment.md=bin/config-inventory.sh;docs/config-inventory/deployment.json=bin/config-inventory.sh'
 AFM_RR_FIRST_S_DEFAULT=1200
 AFM_RR_DIAG_MAX=6000
+AFM_RR_VALIDATOR_S_DEFAULT=10     # settings row archie.fm.validator_s
+AFM_RR_VALIDATOR_MB_DEFAULT=512   # settings row archie.fm.validator_mb
 
 # afm_rr_setting <key> <default> -> the row's value (trimmed), or the default
 #   when there is no row; an unreadable row is the default and one log line.
@@ -72,6 +76,15 @@ afm_rr_setting() {
     2) ;;
     *) afm_log "warn: $1 unreadable (rc=$rc); using the default" ;;
   esac
+  printf '%s' "$2"
+}
+
+# afm_rr_int_setting <key> <default> <min> <max> -> the row's integer; out of range
+#   is the default and one log line.
+afm_rr_int_setting() {
+  local v; v=$(afm_rr_setting "$1" "$2")
+  if [[ $v =~ ^[0-9]{1,9}$ ]] && [ "$((10#$v))" -ge "$3" ] && [ "$((10#$v))" -le "$4" ]; then printf '%s' "$((10#$v))"; return 0; fi
+  afm_log "warn: $1='$v' is not $3..$4; using the default $2"
   printf '%s' "$2"
 }
 
@@ -148,7 +161,8 @@ afm_rr_act() {
     afm_log "$slug#$n: would repair the park (${AFM_RR_REASON:0:80}); observe mode, nothing written"
     AFM_RESULT=would; return 0
   fi
-  afm_rr_run "$p" "$slug" "$n" "$br" "$head" "$target"; rc=$?
+  # With the repo's hooks off (F128): see afm_act.
+  ptr_nohooks afm_rr_run "$p" "$slug" "$n" "$br" "$head" "$target"; rc=$?
   AFM_CUR_WT=""
   case "$rc" in
     0)
@@ -294,7 +308,8 @@ afm_rr_resolve_path() {
   fi
   if afm_rr_union_match "$f"; then
     errf=$(mktemp "${TMPDIR:-/tmp}/afm-union.XXXXXX") || { AFM_RR_NOTE="mktemp failed"; return 1; }
-    out=$(python3 "$AFM_RR_PY" resolve "$wt" "$f" 2>"$errf"); rc=$?
+    # The PR's SQL is run to check it: bounded, and not as root (F531).
+    out=$(AFM_VALIDATOR_S="${AFM_RR_VALIDATOR_S:-}" AFM_VALIDATOR_MB="${AFM_RR_VALIDATOR_MB:-}" python3 -I "$AFM_RR_PY" resolve "$wt" "$f" 2>"$errf"); rc=$?
     if [ "$rc" = 0 ] && git -C "$wt" add -- "$f" >/dev/null 2>&1; then
       rm -f "$errf"; AFM_RR_SHAPE=${out#shape=}; return 0
     fi
@@ -332,8 +347,8 @@ afm_rr_regen_rows() {
 
 # afm_rr_stamp_only <worktree> <path>... — a regenerated .json whose only change
 #   from HEAD is its `generated_at_commit` is put back to HEAD's copy. The
-#   snapshot afm_isolated runs in is a throwaway commit, so bin/config-inventory.py
-#   stamps a sha main never has: kept, it is a "regenerate" commit on every repair
+#   snapshot stands on the unpushed merge, so bin/config-inventory.py stamps a sha
+#   main does not have: kept, it is a "regenerate" commit on every repair
 #   and a line-2 conflict with main once one of them merges. The same field
 #   tests/no-hardcoded-deployment.bh-4080-test.sh's R1 ignores.
 afm_rr_stamp_only() {
@@ -348,20 +363,21 @@ afm_rr_stamp_only() {
 }
 
 # afm_rr_regen <worktree> <target> — generated-file drift regenerated IN PLACE.
-#   Each distinct command runs once through afm_isolated (a snapshot of the
-#   merged tree, as nobody, env -i, bounded by the suite knob or the time left)
-#   as `<cmd> && tar` of ITS declared paths, and only a declared path that is
-#   tracked in the merged tree counts (an ignored render commits nothing). The
-#   tar comes back to root through archie-fm-union.py untar, which refuses the
-#   whole archive on anything but plain files and directories under a declared
-#   path. A failing command is evidence (AFM_RR_REGEN_FAILED), never a failed
-#   action: nothing of it reaches the tree, and the suites and CI stay the
-#   arbiters (mc_regen_generated's contract). Commits once when the index moved.
+#   Each distinct command runs once on the shared runner (bin/lib/pr-tree-run.sh;
+#   bounded by the suite knob or the time left), in ONE snapshot of the merged
+#   tree, so a command can read what an earlier one rendered; a command that fails
+#   gets the next one a fresh snapshot. Only a declared path that is tracked in the
+#   merged tree counts (an ignored render commits nothing). ptr_collect brings ITS
+#   declared paths back, and refuses all of them on anything but plain files. A
+#   failing command is evidence (AFM_RR_REGEN_FAILED), never a failed action:
+#   nothing of it reaches the tree, and the suites and CI stay the arbiters
+#   (mc_regen_generated's contract). The generator is the PR tree's own, so
+#   ptr_trust is not called: config-inventory reads bin/ as data, and main's copy
+#   there would make its render stale. Commits once when the index moved.
 afm_rr_regen() {
-  local wt="$1" target="$2" rows cmds cmd paths p outd errf rc bound left as=nobody
+  local wt="$1" target="$2" rows cmds cmd p errf rc bound left
   local -a pv
   AFM_RR_REGENERATED=""; AFM_RR_REGEN_FAILED=""
-  [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ "${ARCHIE_FM_SUITE_AS:-}" = self ] && as=self
   rows=$(afm_rr_regen_rows "$wt" "$target" | awk -F'\t' 'NF >= 2 && $1 != "" && $2 != "" && !seen[$0]++')
   [ -n "$rows" ] || return 0
   cmds=$(cut -f2- <<<"$rows" | awk '!seen[$0]++')
@@ -377,29 +393,31 @@ afm_rr_regen() {
     left=$(( $(afm_time_left) - 60 )); bound=$AFM_SUITE_TIMEOUT_S
     [ "$left" -lt "$bound" ] && bound=$left
     if [ "$bound" -le 0 ]; then AFM_RR_REGEN_FAILED="$AFM_RR_REGEN_FAILED$cmd (no time left in the tick)"$'\n'; continue; fi
-    outd=$(mktemp -d "${TMPDIR:-/tmp}/afm-regen-XXXXXX") || { AFM_RR_REGEN_FAILED="$AFM_RR_REGEN_FAILED$cmd (mktemp failed)"$'\n'; continue; }
-    errf="$outd.log"; : > "$errf"
-    if [ "$as" = nobody ]; then chown nobody "$outd" 2>/dev/null; fi
-    chmod 700 "$outd"
-    # shellcheck disable=SC2016
-    afm_isolated "$wt" "$target" "$errf" "$bound" bash -c \
-      'o=$1; c=$2; shift 2; ( eval "$c" ) </dev/null && tar -cf "$o/out.tar" -- "$@"' _ "$outd" "$cmd" "${pv[@]}"
-    rc=$?
-    if [ "$rc" = 0 ] && [ -f "$outd/out.tar" ]; then
-      if python3 "$AFM_RR_PY" untar "$outd/out.tar" "$wt" "${pv[@]}" 2>>"$errf"; then
+    errf=$(mktemp "${TMPDIR:-/tmp}/afm-regen-XXXXXX") || { AFM_RR_REGEN_FAILED="$AFM_RR_REGEN_FAILED$cmd (mktemp failed)"$'\n'; continue; }
+    rc=0
+    [ -n "$PTR_W" ] || _afm_ptr_open "$wt" "$target" "$errf" || rc=125
+    if [ "$rc" = 0 ]; then
+      ptr_run "$bound" "$errf" HARNESS_TEST_SANDBOX=1 -- bash -c "$cmd"; rc=$?
+      [ "$rc" != 125 ] || echo "$PTR_WHY" >> "$errf"
+    fi
+    if [ "$rc" = 0 ]; then
+      if ptr_collect "$wt" "${pv[@]}"; then
         afm_rr_stamp_only "$wt" "${pv[@]}"
         git -C "$wt" add -A -- "${pv[@]}" >/dev/null 2>&1
         AFM_RR_REGENERATED="$AFM_RR_REGENERATED ${pv[*]}"
       else
-        AFM_RR_REGEN_FAILED="$AFM_RR_REGEN_FAILED$cmd (output refused: $(tail -1 "$errf" | cut -c1-200))"$'\n'
+        rc=1
+        AFM_RR_REGEN_FAILED="$AFM_RR_REGEN_FAILED$cmd (${PTR_WHY:0:240})"$'\n'
         git -C "$wt" checkout -q -- "${pv[@]}" >/dev/null 2>&1
       fi
     else
       AFM_RR_REGEN_FAILED="$AFM_RR_REGEN_FAILED$cmd (rc $rc: $(tail -1 "$errf" | cut -c1-200))"$'\n'
       afm_log "regenerate FAILED: $cmd (rc $rc); nothing of it reaches the tree"
     fi
-    rm -rf "$outd" "$errf"
+    [ "$rc" = 0 ] || ptr_close
+    rm -f "$errf"
   done <<<"$cmds"
+  ptr_close
   AFM_RR_REGENERATED=$(tr ' ' '\n' <<<"$AFM_RR_REGENERATED" | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ *$//')
   git -C "$wt" diff --cached --quiet >/dev/null 2>&1 && { AFM_RR_REGENERATED=""; return 0; }
   if gi_git -C "$wt" -c commit.gpgsign=false \
@@ -462,13 +480,15 @@ afm_rr_run() {
     # c. EVERY path is tried, so the diagnosis can name all of them.
     mine=$(mc_ticket_of_branch "$br" 2>/dev/null) || mine=""
     diag=""
+    AFM_RR_VALIDATOR_S=$(afm_rr_int_setting archie.fm.validator_s "$AFM_RR_VALIDATOR_S_DEFAULT" 1 300)
+    AFM_RR_VALIDATOR_MB=$(afm_rr_int_setting archie.fm.validator_mb "$AFM_RR_VALIDATOR_MB_DEFAULT" 128 4096)
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       if afm_rr_resolve_path "$wt" "$f" "$mine"; then
         AFM_RR_RESOLVED="$AFM_RR_RESOLVED $f"; AFM_RR_SHAPES="$AFM_RR_SHAPES $AFM_RR_SHAPE"
       else
         AFM_RR_UNRESOLVED="$AFM_RR_UNRESOLVED $f"
-        diag="$diag"$'\n'"$(python3 "$AFM_RR_PY" diagnose "$wt" "$f" "$AFM_RR_NOTE" 2>/dev/null || printf -- '--- %s ---\nshape: %s\n' "$f" "$AFM_RR_NOTE")"
+        diag="$diag"$'\n'"$(python3 -I "$AFM_RR_PY" diagnose "$wt" "$f" "$AFM_RR_NOTE" 2>/dev/null || printf -- '--- %s ---\nshape: %s\n' "$f" "$AFM_RR_NOTE")"
       fi
     done <<<"$conf"
     AFM_RR_RESOLVED=${AFM_RR_RESOLVED# }; AFM_RR_UNRESOLVED=${AFM_RR_UNRESOLVED# }; AFM_RR_SHAPES=${AFM_RR_SHAPES# }
@@ -486,7 +506,8 @@ afm_rr_run() {
     fi
   fi
   # d. drift, then e. the suites. The token is disarmed first and re-armed only
-  #    for the push: both run PR code (as nobody, under env -i).
+  #    for the push: both run PR code.
+  _afm_blobs "$wt" "$target"   # a failure is could-not-run in _afm_ptr_open
   mc_git_auth_clear
   afm_rr_regen "$wt" "$target"
   src=$(mktemp "${TMPDIR:-/tmp}/afm-suites.XXXXXX") || { mc_rebase_cleanup "$repo" "$wt" "$cloned"; AFM_RR_WHY="mktemp failed"; return 4; }

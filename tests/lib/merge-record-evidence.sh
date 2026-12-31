@@ -12,6 +12,7 @@
 #   functions in this shell: _jobs_req, job_ledger_put, setting_get, vd_standing,
 #   gh_rest, ae_mergify_admit_checks. A path it does not know is an error. Files:
 #     settings/<key>   ledger/<kind>/<key with / as _>   checks/<id>
+#     specialists.json (GET /api/review-plan/ready; absent = 404)
 #     risk.json  verdict.tsv  gh/{pull,checkruns,status,compare}.json
 #     attempts (the pr_attempts rows)  required.txt  calls (one line per request)  down (every request fails)
 MRE_AT=2026-12-27T12:00:00Z
@@ -42,6 +43,7 @@ mre_green() {
   jq -nc --arg h "$h" '{base:("b"*40), head:$h, truncated:false, files:[{filename:"console-ui/src/app/x.tsx"},{filename:"bin/a.sh"}], messages:["a change"]}' > "$d/compare.json"
   jq -nc --arg h "$h" '{head:{sha:$h}, body:"What and why."}' > "$d/pull.json"
   mre_ledger "$r@$h:preview-qa" pass "{\"v\":1,\"why\":\"QA: PASS\"}" > "$d/qa.json"
+  jq -nc --arg h "$h" --arg t "$MRE_AT" '{mode:"enforce", ready:true, why:"", owed:[], lenses:[{lens:"access", vendor_required:1}], at:$t, head:$h}' > "$d/specialists.json"
   rm -f "$d/findings.json"
 }
 
@@ -73,6 +75,7 @@ mre_store() {
         id=$((100 + id)); [ -e "$MRE/checks/$id" ] || jq -c --argjson i "$id" '{check_id:$i, project, ref, sha:null, status:"queued", rc:null, log_tail:null}' <<<"$b" > "$MRE/checks/$id"
         printf '{"check_id":%s,"status":"queued","deduped":false}' "$id" ;;
       "GET /api/risk-tiers?"*) cat "$MRE/risk.json" 2>/dev/null || echo '{"rows":[]}' ;;
+      "GET /api/review-plan/ready?"*) [ -s "$MRE/specialists.json" ] || { JOBS_HTTP=404; return 2; }; cat "$MRE/specialists.json" ;;
       # pr_attempts, as worker/jobs/src/routes/pr-state.js: `sha` is cut at 64.
       "PUT /api/pr-attempts") jq -r '[.repo, .number, .kind, .sha[0:64]] | @tsv' <<<"$b" > "$MRE/att.n"
         grep -qxF -f "$MRE/att.n" "$MRE/attempts" 2>/dev/null || cat "$MRE/att.n" >> "$MRE/attempts"; echo '{"recorded":true}' ;;
@@ -107,6 +110,7 @@ mre_store() {
 mre_store_green() {
   local g="$MRE/green"; mre_green "$g" "$1" "$2" "$3"
   printf 'MERGE\tlead\tlv-9\t%s\t-\t-\n' "$MRE_AT" > "$MRE/verdict.tsv"
+  jq -c 'del(.head)' "$g/specialists.json" > "$MRE/specialists.json"
   cp "$g/risk.json" "$MRE/risk.json"; cp "$g/required.txt" "$MRE/required.txt"
   cp "$g/checkruns.json" "$g/status.json" "$g/pull.json" "$MRE/gh/"
   jq -c '{merge_base_commit:{sha:.base}, total_commits:1, commits:[{sha:.head, commit:{message:.messages[0]}}], files}' "$g/compare.json" > "$MRE/gh/compare.json"

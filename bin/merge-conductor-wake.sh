@@ -39,8 +39,17 @@
 # the conductor's other ringers). That tick can have read the PR before this
 # event, so the key goes to state/merge-conductor-wake/carry.tsv
 # (`<slug>#<n> TAB <event> TAB <at> TAB <wake id>`, one line per key, the first
-# `at` kept) and is paid first on the next tick. A wake or carry line older than
+# `at` kept; a deferral names one head, so another event of its PR gets a line
+# of its own) and is paid first on the next tick. A wake or carry line older than
 # MC_WAKE_MAX_AGE_S is skipped `stale`: the backstop and the full tick own it.
+#
+# A FLY WORKER'S DEFERRAL (BH-11942). Between the carry and the wakes the lane
+# reads the merge-conductor-pr rows that finished since its last tick
+# (mdw_pass, bin/lib/mc-deferred-wake.sh; cursor box `merge-conductor-deferred`)
+# and rings each PR whose row handed work back to the hub, from the same
+# MC_WAKE_BUDGET. Its event is `fly-deferred head=<head12> deferred=<word>`, and
+# a carried one checks that head again. Knobs: MC_WAKE_DEFERRED (1, 0 = off),
+# MC_WAKE_DEFERRED_ROWS (100), MC_WAKE_DEFERRED_SETTLE_S (5).
 #
 # BH-7139: every minute this lane also starts one bin/mc-keyed-pool.sh drain
 # (the keyed-tick queue backstop) and runs mc_tick_clock_check (one alert for a
@@ -107,6 +116,8 @@ LOOKUPS=$(knob MC_WAKE_SHA_LOOKUPS 5)
 # runs read paged at MC_WAKE_PREQUEUE_PAGE (1..100, wpk_done_prs clamps).
 PQ_MAIN=$(knob MC_WAKE_PREQUEUE_MAIN 1)
 PQ_PAGE=$(knob MC_WAKE_PREQUEUE_PAGE 100)
+# BH-11942: ring the PRs a Fly worker returned to the hub (0 = off).
+DEFERRED=$(knob MC_WAKE_DEFERRED 1)
 
 # THE KEYED POOL BACKSTOP (BH-7139): a keyed tick waits in
 # state/merge-conductor/keyed-queue while every MC_KEYED_MAX_PARALLEL slot is
@@ -134,6 +145,11 @@ command -v kw_conductor >/dev/null 2>&1 || { say "kw_conductor not available —
 [ -r "$HARNESS/bin/lib/wake-conductor-keys.sh" ] && . "$HARNESS/bin/lib/wake-conductor-keys.sh"
 # shellcheck source=bin/lib/wake-prequeue-keys.sh
 [ -r "$HARNESS/bin/lib/wake-prequeue-keys.sh" ] && . "$HARNESS/bin/lib/wake-prequeue-keys.sh"
+# shellcheck source=bin/lib/mc-deferred-wake.sh
+[ -r "$HARNESS/bin/lib/mc-deferred-wake.sh" ] && . "$HARNESS/bin/lib/mc-deferred-wake.sh"
+if [ "$DEFERRED" != 0 ] && ! command -v mdw_pass >/dev/null 2>&1; then
+  say "bin/lib/mc-deferred-wake.sh missing — no deferral is rung"; DEFERRED=0
+fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/merge-conductor-wake.XXXXXX") || { say "mktemp failed — nothing done"; exit 0; }
 trap 'rm -rf "$TMP"' EXIT
@@ -201,8 +217,11 @@ launch() {
   fi
   return 0
 }
-carry() { # carry <key> <event> <at> <wake> — one line per key, the first kept
-  cut -f1 "$TMP/carry.new" | grep -qxF "$1" && return 0
+carry() { # carry <key> <event> <at> <wake> — one line per key, the first kept.
+  # A deferral line rings only while its head is current, so it stands for no
+  # other event of its PR: that event is kept too (one tick still rings once).
+  awk -F'\t' -v k="$1" -v e="$2" '$1 == k && ($2 !~ /^fly-deferred / || $2 == e) { f = 1 } END { exit !f }' \
+    "$TMP/carry.new" && return 0
   printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$TMP/carry.new"
   CARRIED=$((CARRIED+1))
 }
@@ -214,11 +233,20 @@ if [ -s "$CDIR/carry.tsv" ]; then
     [[ "$K" =~ ^([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)#([0-9]+)$ ]] || continue
     S="${BASH_REMATCH[1]}"; NUM="${BASH_REMATCH[2]}"
     if stale "$AT"; then line "$NUM" "$EV" "$AT" "$S" carry skip stale; continue; fi
-    if ! launch "$S" "$NUM" "$EV" "$AT" carry; then
+    RING=(launch "$S" "$NUM")
+    if [[ "$EV" == fly-deferred* ]]; then
+      # `fly-deferred head=<head12> deferred=<word>`: the head can have moved.
+      if [ "$DEFERRED" = 0 ]; then line "$NUM" "$EV" "$AT" "$S" carry skip deferred-off; continue; fi
+      HD="${EV#*head=}"; RING=(mdw_ring "$S" "$NUM" "${HD%% *}")
+    fi
+    if ! "${RING[@]}" "$EV" "$AT" carry; then
       carry "$K" "$EV" "$AT" "$WID"; line "$NUM" "$EV" "$AT" "$S" carry hold budget
     fi
   done < "$CDIR/carry.tsv"
 fi
+
+# THE ROWS A FLY WORKER RETURNED (BH-11942).
+[ "$DEFERRED" = 0 ] || mdw_pass
 
 # THE WAKES, in id order.
 PC=0; HELD=""; LASTDONE="$CUR"; NLOOK=0

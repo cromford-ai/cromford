@@ -227,6 +227,7 @@ tests/mc-state-drill.bh-4156-test.sh:generic-api-key:141
 tests/merge-conductor-box.bh-7636-test.sh:curl-auth-header:271
 tests/merge-conductor-box.bh-7636-test.sh:curl-auth-header:318
 tests/merge-pr-release.bh-4917-test.sh:generic-api-key:59
+tests/merge-record-specialists.bh-12097-test.sh:curl-auth-header:131
 tests/nightly-ticket-split.bh-6838-test.sh:generic-api-key:238
 tests/no-client-identifiers-test.sh:aws-access-token:51
 tests/onboard-envelope.bh-7937-test.sh:generic-api-key:180
@@ -277,7 +278,7 @@ tests/queue-lanes-flip.bh-10987-test.sh:generic-api-key:367
 tests/queue-partition.bh-4979-test.sh:generic-api-key:196
 tests/queue-scopes-evidence.bh-8052-test.sh:generic-api-key:32
 tests/queue-scopes-put.bh-11804-test.sh:generic-api-key:50
-tests/rebase-train-pr-tree.bh-11949-test.sh:generic-api-key:116
+tests/rebase-train-pr-tree.bh-11949-test.sh:generic-api-key:118
 tests/roadmap-file.bh-7243-test.sh:generic-api-key:218
 tests/roadmap-issue-sync.bh-7243-test.sh:generic-api-key:175
 tests/roadmap-render.bh-7243-test.sh:generic-api-key:263

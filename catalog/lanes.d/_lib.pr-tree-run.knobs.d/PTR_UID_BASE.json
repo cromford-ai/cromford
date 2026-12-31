@@ -1,0 +1,12 @@
+{
+  "env": "PTR_UID_BASE",
+  "type": "int",
+  "default": 1900000000,
+  "min": 1000000,
+  "max": 2000000000,
+  "unit": "uid",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-12075. The first uid of the range that a snapshot's own uid is drawn from. No account, container or systemd range may overlap it. With PTR_UID_SPAN it must stay under 2^31, else both take their defaults.",
+  "read_in": "bin/lib/pr-tree-run.sh"
+}

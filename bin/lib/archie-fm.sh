@@ -28,8 +28,8 @@
 #            c. `git rebase --onto origin/<target> <fork-point>`: only the
 #               child's own commits are replayed;
 #            d. the repo's selected suites on the replayed tree (afm_suites),
-#               as `nobody` in a snapshot under env -i (afm_isolated): PR code
-#               never sees the lane's token or env;
+#               on the shared runner for PR code (afm_isolated): it never sees
+#               the lane's token or env;
 #            e. green: retarget the PR FIRST (mc_retarget_base, REST), then
 #               hold_push with the lease on the head the list read. The push is
 #               the `synchronize` CI runs on, so it lands on the final base
@@ -97,7 +97,7 @@ AFM_DL_BOUND_S=360          # one data-lane apply: bin/data-lane-apply.sh's own 
 AFM_DEADLINE=${AFM_DEADLINE:-0}
 # What a stopped tick has to undo (afm_on_term): the worktree, the suite
 # snapshot and its runner, and a retarget whose push has not landed.
-AFM_CUR_REPO=""; AFM_CUR_WT=""; AFM_CUR_CLONED=""; AFM_CUR_SNAP=""; AFM_SUITE_PID=""; AFM_CUR_REVERT=""
+AFM_CUR_REPO=""; AFM_CUR_WT=""; AFM_CUR_CLONED=""; AFM_SUITE_PID=""; AFM_CUR_REVERT=""
 
 # afm_time_left -> seconds before AFM_DEADLINE (a large number when there is none).
 afm_time_left() {
@@ -377,7 +377,7 @@ afm_claim() {
         lastwhy=$(jq -r '.why // "no reason recorded"' <<<"$AFM_ROW" | cut -c1-200)
         if afm_close failed "" "deferred $att times"; then
           if [ "$AFM_PLAYBOOK" = rebase-repair ]; then
-            HARNESS="${AFM_H:-}" "${AFM_H:-}/bin/alert-line.sh" "archie-fm: $slug#$n rebase-repair could not run after $att tries ($lastwhy); bin/blocked-resolver.sh's fix round takes the park now. Check this box's isolated runner (setpriv, nobody, tmp space): https://github.com/$slug/pull/$n" >/dev/null 2>&1 || true
+            HARNESS="${AFM_H:-}" "${AFM_H:-}/bin/alert-line.sh" "archie-fm: $slug#$n rebase-repair could not run after $att tries ($lastwhy); bin/blocked-resolver.sh's fix round takes the park now. Check this box's isolated runner (setpriv, tmp space; the reason is in logs/merge-conductor.log, lines ptr:): https://github.com/$slug/pull/$n" >/dev/null 2>&1 || true
           else
           HARNESS="${AFM_H:-}" "${AFM_H:-}/bin/alert-line.sh" "archie-fm: $slug#$n stacked on a merged parent could not be restacked after $att tries. Run \`git rebase --onto origin/$onto $up\` on it and push: https://github.com/$slug/pull/$n" >/dev/null 2>&1 || true
           fi
@@ -413,74 +413,64 @@ afm_close() {
   return 1
 }
 
+# _afm_blobs <worktree> <target> -> rc 0 when each file of origin/<target> and HEAD
+#   is on this box. A partial clone (the conductor's scratch clone) fetches what is
+#   missing here. The runner's snapshot has no remote, so it cannot. The playbooks
+#   call this before they drop the token too: a private repo needs it.
+_afm_blobs() {
+  [ "$(git -C "$1" config --get remote.origin.promisor 2>/dev/null)" = true ] || return 0
+  git -C "$1" archive --format=tar "origin/$2" >/dev/null 2>&1 && git -C "$1" archive --format=tar HEAD >/dev/null 2>&1
+}
+
+# _afm_ptr_open <worktree> <target> <outfile> -> rc 0 with a snapshot of <worktree>
+#   open on the shared runner (bin/lib/pr-tree-run.sh); 125 = could not run, with
+#   the reason in <outfile>. The hub clone's node_modules goes in as a copy that the
+#   run user writes. A PR that tracks node_modules is refused (F319).
+_afm_ptr_open() {
+  local wt="$1" target="$2" out="$3" nm pkg
+  # shellcheck disable=SC2034  # ptr_open reads it
+  local PTR_NODE_MODULES=""
+  PTR_WHY=""
+  if ! _afm_blobs "$wt" "$target"; then
+    echo "archie-fm: isolated runner: could not fetch the files of origin/$target into this partial clone" >> "$out"; return 125
+  fi
+  nm="${MC_REPOS:-/root/repos}/${AFM_PROJECT:-}/node_modules"
+  if pkg=$(git -C "$wt" show HEAD:package.json 2>/dev/null); then
+    if [ -n "${AFM_PROJECT:-}" ] && [ -d "$nm" ]; then
+      # shellcheck disable=SC2034
+      PTR_NODE_MODULES="$nm"
+    elif grep -q '"\(dev\)\{0,1\}[dD]ependencies"' <<<"$pkg"; then
+      # No installed tree for a package with dependencies: the suites cannot run,
+      # which is "could not run" (deferred), never "red" (review I5: a red here
+      # parks the PR for paid fix rounds it does not need).
+      echo "archie-fm: isolated runner: no node_modules at $nm for a package with dependencies" >> "$out"; return 125
+    fi
+  fi
+  ptr_open "$wt" "origin/$target" && return 0
+  echo "archie-fm: isolated runner: $PTR_WHY" >> "$out"
+  return 125
+}
+
 # afm_isolated <worktree> <target> <outfile> <bound-s> <cmd...> -> the
-#   command's rc; 125 when it could not be run at all.
+#   command's rc; 124 when the bound ended it, 125 when it could not be run at all.
 #   PR CODE NEVER RUNS AS THE LANE. The suites are the child PR's own code
 #   (its package.json scripts, its bin/test-impact-gate.sh), unreviewed, and
 #   the lane is root with the hub's env exported (env/global.env, the jobs
-#   bearer, a GitHub token). So the run is bin/test-impact-gate.sh's
-#   isolated_run shape: a SNAPSHOT of the replayed tree (git archive of
-#   origin/<target>, then of HEAD, as two commits in a fresh repo, so a gate
-#   that diffs against origin/<target> still can), owned by `nobody`, run
-#   through setpriv under `env -i` with an explicit allowlist. Nothing of the
-#   lane's environment, its .git/config or the hub clone reaches it. A hub
-#   node_modules is COPIED into the snapshot (never linked: a suite must not
-#   write a tree other hub work reads). The runner is backgrounded and waited
-#   on, so a TERM to the tick reaches the trap at once (afm_on_term kills it).
-#   ARCHIE_FM_SUITE_AS=self (HARNESS_TEST_SANDBOX=1 only) keeps the snapshot
-#   and the env -i but skips the uid switch, for a suite that cannot setpriv.
+#   bearer, a GitHub token). So the run is one snapshot of the shared runner: a
+#   uid of its own, `env -i`, the real HEAD and origin/<target>. Its header has the
+#   contract. A TERM to the tick reaches the trap at once, and afm_on_term closes
+#   the snapshot. The runner turns a command's own 124 and 125 into 1; a gate that
+#   says 125 could not run, so it is 126 here, which afm_suites also reads that way.
 afm_isolated() {
-  local wt="$1" target="$2" out="$3" bound="$4" as=nobody w uid="" gid="" nm r
+  local wt="$1" target="$2" out="$3" bound="$4" r
   shift 4
-  if [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ "${ARCHIE_FM_SUITE_AS:-}" = self ]; then as=self; fi
-  if [ "$as" = nobody ]; then
-    command -v setpriv >/dev/null 2>&1 || { echo "archie-fm: isolated runner: setpriv is not installed" >> "$out"; return 125; }
-    uid=$(id -u nobody 2>/dev/null) && gid=$(id -g nobody 2>/dev/null) \
-      || { echo "archie-fm: isolated runner: there is no 'nobody' user" >> "$out"; return 125; }
-    setpriv --reuid="$uid" --regid="$gid" --clear-groups true >/dev/null 2>&1 \
-      || { echo "archie-fm: isolated runner: setpriv cannot switch to nobody here" >> "$out"; return 125; }
-  fi
-  w=$(mktemp -d "${TMPDIR:-/tmp}/afm-suite-XXXXXX") || return 125
-  AFM_CUR_SNAP="$w"
-  if ! { mkdir -p "$w/repo" "$w/home" "$w/tmp" \
-      && git -C "$wt" archive --format=tar "origin/$target" | tar -x -C "$w/repo" \
-      && ( cd "$w/repo" && git init -q && git add -A \
-           && git -c user.email=afm@harness -c user.name=afm -c commit.gpgsign=false commit -qm base --allow-empty \
-           && git update-ref "refs/remotes/origin/$target" HEAD && git rm -rqf --ignore-unmatch . ) >/dev/null 2>&1 \
-      && git -C "$wt" archive --format=tar HEAD | tar -x -C "$w/repo" \
-      && ( cd "$w/repo" && git add -A \
-           && git -c user.email=afm@harness -c user.name=afm -c commit.gpgsign=false commit -qm head --allow-empty ) >/dev/null 2>&1; }; then
-    echo "archie-fm: isolated runner: could not snapshot the replayed tree" >> "$out"
-    rm -rf "$w"; AFM_CUR_SNAP=""; return 125
-  fi
-  nm="${MC_REPOS:-/root/repos}/${AFM_PROJECT:-}/node_modules"
-  if [ -f "$w/repo/package.json" ] && [ -n "${AFM_PROJECT:-}" ] && [ -d "$nm" ]; then
-    cp -a --reflink=auto "$nm" "$w/repo/node_modules" 2>/dev/null \
-      || { echo "archie-fm: isolated runner: could not copy $nm" >> "$out"; rm -rf "$w"; AFM_CUR_SNAP=""; return 125; }
-  elif grep -q '"\(dev\)\{0,1\}[dD]ependencies"' "$w/repo/package.json" 2>/dev/null; then
-    # No installed tree for a package with dependencies: the suites cannot run,
-    # which is "could not run" (deferred), never "red" (review I5: a red here
-    # parks the PR for paid fix rounds it does not need).
-    echo "archie-fm: isolated runner: no node_modules at $nm for a package with dependencies" >> "$out"
-    rm -rf "$w"; AFM_CUR_SNAP=""; return 125
-  fi
-  if [ "$as" = nobody ]; then
-    chmod 711 "$w" && chown -R "$uid:$gid" "$w" \
-      && setpriv --reuid="$uid" --regid="$gid" --clear-groups test -w "$w/repo" \
-      || { echo "archie-fm: isolated runner: nobody cannot reach the snapshot (is ${TMPDIR:-/tmp} traversable?)" >> "$out"
-           rm -rf "$w"; AFM_CUR_SNAP=""; return 125; }
-    timeout -k 30 "$bound" setpriv --reuid="$uid" --regid="$gid" --clear-groups \
-      env -i PATH="$PATH" HOME="$w/home" TMPDIR="$w/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 HARNESS_TEST_SANDBOX=1 \
-      bash -c 'cd "$1" || exit 125; shift; exec "$@"' _ "$w/repo" "$@" >> "$out" 2>&1 </dev/null 4>&- 5>&- 7>&- 8>&- 9>&- &
-  else
-    timeout -k 30 "$bound" \
-      env -i PATH="$PATH" HOME="$w/home" TMPDIR="$w/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 HARNESS_TEST_SANDBOX=1 \
-      bash -c 'cd "$1" || exit 125; shift; exec "$@"' _ "$w/repo" "$@" >> "$out" 2>&1 </dev/null 4>&- 5>&- 7>&- 8>&- 9>&- &
-  fi
-  AFM_SUITE_PID=$!
-  wait "$AFM_SUITE_PID"; r=$?
-  AFM_SUITE_PID=""
-  rm -rf "$w"; AFM_CUR_SNAP=""
+  _afm_ptr_open "$wt" "$target" "$out" || return 125
+  # shellcheck disable=SC2016
+  ptr_run "$bound" "$out" HARNESS_TEST_SANDBOX=1 -- \
+    bash -c '"$@"; r=$?; case "$r" in 124|125) r=126 ;; esac; exit "$r"' _ "$@"
+  r=$?
+  [ "$r" != 125 ] || echo "archie-fm: isolated runner: $PTR_WHY" >> "$out"
+  ptr_close
   return "$r"
 }
 
@@ -629,8 +619,9 @@ afm_restack() {
   fi
   new=$(git -C "$wt" rev-parse HEAD)
   # d. the selected suites, on the replayed tree. The token is disarmed first
-  #    (afm_isolated also runs them under env -i, as nobody) and re-armed only
-  #    for the retarget and the push.
+  #    (afm_isolated also runs them under env -i, as another user) and re-armed
+  #    only for the retarget and the push.
+  _afm_blobs "$wt" "$target"   # a failure is could-not-run in _afm_ptr_open
   mc_git_auth_clear
   src=$(mktemp "${TMPDIR:-/tmp}/afm-suites.XXXXXX") || { mc_rebase_cleanup "$repo" "$wt" "$cloned"; AFM_RES_WHY="mktemp failed"; return 4; }
   # A red made only of known flakes is run once more first (BH-4585).
@@ -667,7 +658,7 @@ afm_restack() {
 
 # afm_on_term — the TERM/INT/HUP trap bin/archie-fm.sh sets: a tick stopped
 #   mid-action (its outer timeout, a kill) undoes what it started instead of
-#   leaving it for the stale-row ladder. It kills the suite runner, removes the
+#   leaving it for the stale-row ladder. It ends the suite run, removes its
 #   snapshot and the worktree, puts a retarget whose push did not land back on
 #   the child's base (the remote head is read first: a push that landed keeps
 #   its retarget), and closes this tick's `started` row deferred, so the next
@@ -677,8 +668,7 @@ afm_on_term() {
   local slug n obase br new remote cur
   trap - TERM INT HUP
   if [ -n "${AFM_SUITE_PID:-}" ]; then kill -TERM "$AFM_SUITE_PID" 2>/dev/null; wait "$AFM_SUITE_PID" 2>/dev/null; AFM_SUITE_PID=""; fi
-  [ -n "${AFM_CUR_SNAP:-}" ] && rm -rf "$AFM_CUR_SNAP"
-  AFM_CUR_SNAP=""
+  if command -v ptr_close >/dev/null 2>&1; then ptr_close; fi
   if [ -n "${AFM_CUR_REVERT:-}" ]; then
     IFS=$'\t' read -r slug n obase br new remote <<<"$AFM_CUR_REVERT"
     cur=$(git -c credential.helper= ls-remote "$remote" "refs/heads/$br" 2>/dev/null | cut -f1)
@@ -743,7 +733,9 @@ afm_act() {
     AFM_RESULT=would; return 0
   fi
   # <<< afm observe
-  afm_restack "$p" "$slug" "$n" "$br" "$head" "$pn" "$purl" "$phead" "$target" "$obase"; rc=$?
+  # With the repo's hooks off (F494): a relative core.hooksPath makes a hook a file
+  # that the PR commits, and each git command of the playbook would run it as root.
+  ptr_nohooks afm_restack "$p" "$slug" "$n" "$br" "$head" "$pn" "$purl" "$phead" "$target" "$obase"; rc=$?
   AFM_CUR_WT=""
   case "$rc" in
     0)

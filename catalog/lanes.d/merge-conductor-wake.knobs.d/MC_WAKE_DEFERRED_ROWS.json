@@ -1,0 +1,12 @@
+{
+  "env": "MC_WAKE_DEFERRED_ROWS",
+  "type": "int",
+  "default": 100,
+  "min": 1,
+  "max": 500,
+  "unit": "rows",
+  "zero_means": null,
+  "read_in": "bin/lib/mc-deferred-wake.sh",
+  "note": "BH-11942: finished merge-conductor-pr rows read per tick. Over it the read is cut and the rest come on the next tick. Fallback 100 in the lib.",
+  "settable": true
+}

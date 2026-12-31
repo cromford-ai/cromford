@@ -167,7 +167,8 @@ bi_compose() {
 # cannot switch or reach the snapshot: could-not-run, and nothing runs (fail
 # closed). Prints the result word and writes the failing names to
 # <outdir>/break-it.failed. Only counted result lines decide: clean needs rc 0
-# and one PASS line per case.
+# and one PASS line per case. A symlink at or above the file's path in <head>, or
+# a directory at it, is could-not-run too: root writes the file there (BH-12078).
 bi_exec() {
   local wt="$1" od="$2" left="$3" n="$4" head="$5" sb uid gid rc=0 total fails tmo run
   # bi_exec runs in $( ): the reason goes to the file of THIS outdir.
@@ -179,10 +180,23 @@ bi_exec() {
     || { _bi_cnr no-nobody "there is no 'nobody' user; the cases do not run"; return 0; }
   sb=$(mktemp -d "${TMPDIR:-/tmp}/break-it.XXXXXX") && [ -n "$sb" ] \
     || { _bi_cnr no-tmpdir "cannot make a temp dir in ${TMPDIR:-/tmp}; the cases do not run"; return 0; }
+  command -v ptr_plain_path >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/pr-tree-run.sh" 2>/dev/null
+  if ! command -v ptr_plain_path >/dev/null 2>&1; then
+    rm -rf "$sb"; _bi_cnr snapshot "bin/lib/pr-tree-run.sh is missing; the cases do not run"; return 0
+  fi
   if ! { mkdir -p "$sb/repo" "$sb/home" "$sb/tmp" \
          && git -C "$wt" archive --format=tar -o "$sb/head.tar" "$head" \
-         && tar -xf "$sb/head.tar" -C "$sb/repo" && rm -f "$sb/head.tar" \
-         && cp -f "$od/break-it.file" "$sb/repo/$BI_PATH" \
+         && tar -xf "$sb/head.tar" -C "$sb/repo" && rm -f "$sb/head.tar"; } >/dev/null 2>&1; then
+    rm -rf "$sb"; _bi_cnr snapshot "could not build a snapshot of ${head:0:12} for nobody; the cases do not run"; return 0
+  fi
+  if ! ptr_plain_path "$sb/repo" "$BI_PATH"; then
+    rm -rf "$sb"; _bi_cnr snapshot "${head:0:12} has a symlink at or above $BI_PATH; the cases do not run"; return 0
+  fi
+  # cp puts the file IN a directory, and follows a link named break-it.file there.
+  if [ -e "$sb/repo/$BI_PATH" ] && [ ! -f "$sb/repo/$BI_PATH" ]; then
+    rm -rf "$sb"; _bi_cnr snapshot "$BI_PATH is not a regular file in ${head:0:12}; the cases do not run"; return 0
+  fi
+  if ! { cp -fT "$od/break-it.file" "$sb/repo/$BI_PATH" \
          && chmod 711 "$sb" && chown -R "$uid:$gid" "$sb/repo" "$sb/home" "$sb/tmp"; } >/dev/null 2>&1; then
     rm -rf "$sb"; _bi_cnr snapshot "could not build a snapshot of ${head:0:12} for nobody; the cases do not run"; return 0
   fi
@@ -333,12 +347,14 @@ bi_run() {
     jq -c '.imports = []' "$od/break-it.json" > "$od/break-it.json.t" && mv -f "$od/break-it.json.t" "$od/break-it.json"
   fi
   _BI_N="$kept"; jq -r '.cases[].name' "$od/break-it.json" > "$od/break-it.cases"
-  # 9. one file, syntax checked where it runs.
+  # 9. one file, syntax checked in <outdir>, never in the worktree: the PR can
+  # commit a link at BI_PATH (BH-12078). Both node areas are ES modules: .mjs.
   bi_compose "$od" "$head"
-  cp -f "$od/break-it.file" "$wt/$BI_PATH" 2>/dev/null || { _bi_log "cannot write $BI_PATH in the worktree"; _bi_why write-file; _bi_done could-not-run; return 0; }
-  if [ "$BI_FW" = shell ]; then bash -n "$wt/$BI_PATH" > "$od/break-it.txt" 2>&1; rc=$?
-  else ( cd "$wt/$BI_RUNDIR" && node --check "$BI_RUNREL" ) > "$od/break-it.txt" 2>&1; rc=$?; fi
-  rm -f "$wt/$BI_PATH"
+  w="$od/break-it.file"; [ "$BI_FW" = shell ] || w="$od/break-it.check.mjs"
+  { [ "$BI_FW" = shell ] || cp -f "$od/break-it.file" "$w" 2>/dev/null; } && [ -s "$w" ] \
+    || { _bi_log "cannot write the composed file in $od"; _bi_why write-file; _bi_done could-not-run; return 0; }
+  if [ "$BI_FW" = shell ]; then bash -n "$w" > "$od/break-it.txt" 2>&1; rc=$?
+  else node --check "$w" > "$od/break-it.txt" 2>&1; rc=$?; rm -f "$w"; fi
   [ "$rc" = 0 ] || { _bi_log "the composed file does not parse"; _bi_why parse-error; _bi_done could-not-run; return 0; }
   # 10. run it at the head, as nobody, in a snapshot (bi_exec).
   _bi_done "$(bi_exec "$wt" "$od" "$left" "$kept" "$head")"

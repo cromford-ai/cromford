@@ -1,6 +1,6 @@
 #!/bin/bash
 # tests/fixround-pr-tree.bh-11949-test.sh — BH-11949. A blocked-resolver fix
-# round judges a PR with main's copy of the lint drivers, as nobody, with an
+# round judges a PR with main's copy of the lint drivers, as another user, with an
 # emptied environment. The PR's own copy never runs (F33, F26).
 #
 #   X1 the rules pack: frpk_verify_lines
@@ -33,7 +33,10 @@ unset CI_LOCAL_GATE CI_LOCAL_BUDGET_S CL_BUDGET_CAP FRPK_BUDGET_S FIXROUND_CLOSU
 mkdir -p "$HOME" "$TMPDIR" "$T/drop" "$T/st"; chmod 755 "$TMPDIR"; chmod 777 "$T/drop"
 ROOT=0; [ "$(id -u)" = 0 ] && ROOT=1
 [ "$ROOT" = 1 ] || echo "SKIP: not root, so the uid lines and X4 do not run"
-WHO=$(id -un); [ "$ROOT" = 1 ] && WHO=nobody
+WHO=$(id -un); [ "$ROOT" = 1 ] && WHO=private
+# who <log> — `private` for the uid of one snapshot (BH-12075), else what the driver
+# printed. With a mount namespace that uid has the name ptr-run.
+who() { local w; w=$(sed -n 's/^who //p' <<<"$1"); if [ "$w" = ptr-run ] || [[ "$w" =~ ^19[0-9]{8}$ ]]; then echo private; else echo "$w"; fi; }
 
 # The box's own install, and the functions a round calls.
 export HARNESS="$T/h"; H="$HARNESS"; mkdir -p "$H/bin/blocked-resolver.d" "$H/catalog/lanes.d"
@@ -61,7 +64,7 @@ driver() {
 #!/bin/bash
 echo "argv \$*"
 while [ \$# -gt 0 ]; do case "\$1" in --out) out="\$2" ;; --tree) tree="\$2" ;; esac; shift; done
-echo "who \$(id -un)"; echo "env \$(env | cut -d= -f1 | sort | tr '\n' ' ')"; echo "knobs \${RULES_PACK_BUDGET_S:-} \${RULES_PACK_JOBS:-} \${CI_LOCALE:-}"
+echo "who \$(id -un 2>/dev/null || true)"; echo "env \$(env | cut -d= -f1 | sort | tr '\n' ' ')"; echo "knobs \${RULES_PACK_BUDGET_S:-} \${RULES_PACK_JOBS:-} \${CI_LOCALE:-}"
 c="\$HOME/.cache/bh-shellcheck-cache/results"; echo "cache \$(cat "\$c/k" 2>&1)"; { mkdir -p "\$c"; echo poison > "\$c/k"; echo poison > "\$c/new"; } 2>/dev/null
 echo "component: skip (nothing to judge)" >&2
 mkdir -p "\$out"
@@ -102,7 +105,7 @@ got=$(frpk_verify_lines "$T/good" origin/main "$OD" 2>&1)
 eq "X1 a clean pack" "$(last "$got")" "RULES_PACK_EXIT: 0"
 eq "X1 no finding is left" "$(ls "$OD/findings.txt" 2>/dev/null)" ""
 log=$(cat "$OD/pack/stdout" 2>/dev/null)
-eq "X1 the pack runs as" "$(sed -n 's/^who //p' <<<"$log")" "$WHO"
+eq "X1 the pack runs as" "$(who "$log")" "$WHO"
 hasnt "X1 no secret name in its environment" "$log" HARNESS_SECRET
 hasnt "X1 no token name in its environment" "$log" GH_TOKEN
 has "X1 CI's own arguments" "$log" "--base origin/main"
@@ -138,7 +141,7 @@ has "X2 the step output is kept" "$(cat "$CO/logs.txt" 2>&1)" "a step log"
 got=$(cl_verify_lines "$T/good" origin/main "$CO" --skip-rules-pack 2>&1)
 eq "X2 clean" "$(last "$got")" "CI_LOCAL_EXIT: 0"
 log=$(cat "$CO.stdout" 2>/dev/null)
-eq "X2 ci-local runs as" "$(sed -n 's/^who //p' <<<"$log")" "$WHO"
+eq "X2 ci-local runs as" "$(who "$log")" "$WHO"
 hasnt "X2 no secret name in its environment" "$log" HARNESS_SECRET
 has "X2 the budget and the caller's arguments" "$log" "--budget 900 --skip-rules-pack"
 got=$(cl_verify_lines "$T/plain" origin/main "$CO" 2>&1)
@@ -205,7 +208,7 @@ if [ "$ROOT" = 1 ]; then
   OLDPATH="$PATH"; PATH="$T/nosp:$PATH"; : > "$SAY"
   got=$(frpk_verify_lines "$T/good" origin/main "$OD" 2>&1)
   has "X4 the pack" "$(last "$got")" "RULES_PACK_EXIT: could-not-run (rc 125, "
-  has "X4 ...with the reason" "$got" "setpriv cannot switch to nobody"
+  has "X4 ...with the reason" "$got" "setpriv cannot switch to a private uid here"
   has "X4 ...and one countable line" "$(cat "$SAY")" "FIXROUND-PACK-COULD-NOT-RUN"
   got=$(cl_verify_lines "$T/good" origin/main "$CO" 2>&1); eq "X4 ci-local" "$(last "$got")" "CI_LOCAL_EXIT: could-not-run"
   eq "X4 the closure lint" "$(frcl_scan "$T/good" origin/main "$T/st/cl5" 2>/dev/null)" could-not-run

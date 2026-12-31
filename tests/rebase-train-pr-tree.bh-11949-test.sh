@@ -5,7 +5,7 @@
 # hub-load: the whole train runs, because the claim is about its wiring
 #
 #   T1 the PR's prisma generator, typecheck and test:unit see no secret, run as
-#      nobody, and write neither a root file nor the hub clone's node_modules; no
+#      a private uid, and write neither a root file nor the hub clone's node_modules; no
 #      hook that the PR commits runs; the PR is still pushed and rebound (F19)
 #   T2 a head that is not the reviewed sha: no install, no push, no rebind, no
 #      strike, and the budget goes to the next PRs. The sha is the ledger's, else
@@ -27,6 +27,8 @@ DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
+# private <uid> — a uid of the runner's range (BH-12075): not root, not nobody.
+private() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1900000000 ] && [ "$1" -lt 2000000000 ] && echo private || echo "$1"; }
 eq()  { if [ "$2" = "$3" ]; then ok; else bad "$1: want [$3] got [$2]"; fi; }
 has() { if grep -qF -- "$2" "$3" 2>/dev/null; then ok; else bad "$1: no [$2] in [$(tail -n 8 "$3" 2>&1)]"; fi; }
 hasnt() { if grep -qF -- "$2" "$3" 2>/dev/null; then bad "$1: [$2] is in $3"; else ok; fi; }
@@ -143,8 +145,8 @@ g_t1() {
   eq "T1 the unit run sees the client that prisma generated" "$(cat "$DROP/ut-dep" 2>&1)" evil
   eq "T1 the hub clone's node_modules is unchanged" "$(cat "$FX/repos/tproj/node_modules/dep/v")" hub
   if [ "$(id -u)" = 0 ]; then
-    eq "T1 the generator runs as nobody" "$(cat "$DROP/pg-uid" 2>&1)" "$(id -u nobody)"
-    eq "T1 the unit run runs as nobody" "$(cat "$DROP/ut-uid" 2>&1)" "$(id -u nobody)"
+    eq "T1 the generator runs as a private uid" "$(private "$(cat "$DROP/pg-uid" 2>&1)")" private
+    eq "T1 the unit run runs as a private uid" "$(private "$(cat "$DROP/ut-uid" 2>&1)")" private
     eq "T1 the canary is intact" "$(cat "$CANARY")" intact
   else echo "SKIP: not root, so the uid and the canary of T1 are not checked"; fi
 }

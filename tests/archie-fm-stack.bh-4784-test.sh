@@ -45,7 +45,7 @@ DAY=2026-10-05
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid \
        GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 export GIT_CONFIG_NOSYSTEM=1 HOME="$T/home"
-mkdir -p "$T/home" "$T/tmp"
+mkdir -p "$T/home" "$T/tmp"; chmod 755 "$T" "$T/tmp"
 
 # ═════ the scratch harness ═══════════════════════════════════════════════════
 H="$T/h"
@@ -168,10 +168,13 @@ SH
 export HARNESS="$H" FXT="$T" PATH="$T/fakebin:$PATH" JOBS_URL=https://jobs.invalid HARNESS_SECRET=test \
        MC_REPOS="$T/repos" MC_REHYDRATE=0 TMPDIR="$T/tmp"
 unset ARCHIE_FM_ENABLED ARCHIE_FM_RETRY_S ARCHIE_FM_MAX_ATTEMPTS ARCHIE_FM_SUITE_TIMEOUT_S ARCHIE_FM_PROJECTS_PER_TICK \
-  ARCHIE_FM_NOW ARCHIE_FM_FIXTURE ARCHIE_FM_TIMED ARCHIE_FM_DEADLINE ARCHIE_FM_TICK_CEILING_S ARCHIE_FM_SUITE_AS 2>/dev/null || true
+  ARCHIE_FM_NOW ARCHIE_FM_FIXTURE ARCHIE_FM_TIMED ARCHIE_FM_DEADLINE ARCHIE_FM_TICK_CEILING_S 2>/dev/null || true
 
 G() { git -C "$T/work" "$@" >/dev/null 2>&1; }
 # world [gate|nogate] — a fresh stack of three, db, PR list and harness state.
+# The gate runs as a user of its own when this suite is root (BH-12075). It gets the
+# files it records in, and the bare origin only in a case where it is the other writer.
+other_writer() { : > "$T/move.child"; chmod -R a+rwX "$T/origin.git"; }
 world() {
   local v="${1:-gate}" p
   for p in origin.git repos work mergework db.json reqlog gh.log ghrest.log order.log suites.log suite.rc alerts.log net.log \
@@ -187,6 +190,7 @@ world() {
     { printf '#!/bin/bash\nFXT=%q\n' "$T"; cat <<'SH'; } > "$T/work/bin/test-impact-gate.sh"
 echo "run $*" >> "$FXT/suites.log"
 if [ -f "$FXT/move.child" ]; then
+  HOME=$(mktemp -d); export HOME; git config --global safe.directory '*'
   d=$(mktemp -d)
   git clone -q "$FXT/origin.git" "$d" && git -C "$d" checkout -q ticket/bh-9002 \
     && echo moved > "$d/src/x.txt" && git -C "$d" add -A \
@@ -262,7 +266,7 @@ seed() { # seed <pr> <mode> <action> <outcome> [evidence-json] [repo] [updated_a
        created_at: $ts, updated_at: $ts}]' "$T/db.json" > "$T/db.tmp" && mv "$T/db.tmp" "$T/db.json"
 }
 tick() { # tick [VAR=value ...]  — one tick of the shipped lane
-  env HARNESS_TEST_SANDBOX=1 ARCHIE_FM_NOW="$NOW" ARCHIE_FM_FIXTURE="$T/fx.sh" LANE_GATE_DISABLE=1 ARCHIE_FM_SUITE_AS=self "$@" \
+  env HARNESS_TEST_SANDBOX=1 ARCHIE_FM_NOW="$NOW" ARCHIE_FM_FIXTURE="$T/fx.sh" LANE_GATE_DISABLE=1 PTR_RUN_AS=self "$@" \
     bash "$H/bin/archie-fm.sh" > "$T/out" 2>&1
   echo $? > "$T/rc"
 }
@@ -427,7 +431,7 @@ check "S7 control: a requested row is not recovered (no new POST, no push)" \
 # ── S7b: the recovery's push is refused ─────────────────────────────────────
 s7_world started
 tick
-: > "$T/move.child"
+other_writer
 tick ARCHIE_FM_NOW=$((NOW + 1800))
 eq "S7b the row is deferred" "$(prow 2 outcome)" deferred
 eq "S7b the base is put back on child_base" "$(basein 2)" ticket/bh-9001

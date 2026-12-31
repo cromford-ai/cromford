@@ -64,7 +64,7 @@ DAY=2026-10-05
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid \
        GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 export GIT_CONFIG_NOSYSTEM=1 HOME="$T/home" PYTHONDONTWRITEBYTECODE=1
-mkdir -p "$T/home" "$T/tmp"
+mkdir -p "$T/home" "$T/tmp"; chmod 755 "$T" "$T/tmp"
 
 # ═════ U: the union tool on real merges ══════════════════════════════════════
 # mkconf <dir> <path> <base> <ours> <theirs> — a repo whose `git merge main`
@@ -262,7 +262,7 @@ SH
 export HARNESS="$H" FXT="$T" PATH="$T/fakebin:$PATH" JOBS_URL=https://jobs.invalid HARNESS_SECRET=test \
        MC_REPOS="$T/repos" MC_REHYDRATE=0 TMPDIR="$T/tmp"
 unset ARCHIE_FM_ENABLED ARCHIE_FM_RETRY_S ARCHIE_FM_MAX_ATTEMPTS ARCHIE_FM_SUITE_TIMEOUT_S ARCHIE_FM_PROJECTS_PER_TICK \
-  ARCHIE_FM_NOW ARCHIE_FM_FIXTURE ARCHIE_FM_TIMED ARCHIE_FM_DEADLINE ARCHIE_FM_TICK_CEILING_S ARCHIE_FM_SUITE_AS 2>/dev/null || true
+  ARCHIE_FM_NOW ARCHIE_FM_FIXTURE ARCHIE_FM_TIMED ARCHIE_FM_DEADLINE ARCHIE_FM_TICK_CEILING_S 2>/dev/null || true
 
 W="$T/work"
 G() { git -C "$W" "$@" >/dev/null 2>&1; }
@@ -287,6 +287,9 @@ variant() {
 # world [variant...] — a fresh repo, PR #5, db and harness state. The PR's
 # branch and main each make every named variant's edit, so the merge meets
 # all of them at once.
+# The gate runs as a user of its own when this suite is root (BH-12075). It gets the
+# files it records in, and the bare origin only in a case where it is the other writer.
+other_writer() { : > "$T/move.branch"; chmod -R a+rwX "$T/origin.git"; }
 world() {
   local p v
   for p in origin.git repos work db.json reqlog gh.log ghrest.log order.log suites.log suite.rc suite.rcs suite.red \
@@ -315,6 +318,7 @@ world() {
   { printf '#!/bin/bash\nFXT=%q\n' "$T"; cat <<'SH'; } > "$W/bin/test-impact-gate.sh"
 echo "run $*" >> "$FXT/suites.log"
 if [ -f "$FXT/move.branch" ]; then
+  HOME=$(mktemp -d); export HOME; git config --global safe.directory '*'
   d=$(mktemp -d)
   git clone -q "$FXT/origin.git" "$d" && git -C "$d" checkout -q ticket/bh-9005 \
     && echo moved > "$d/moved.txt" && git -C "$d" add -A \
@@ -348,6 +352,7 @@ SH
            "archie.fm.regen": "docs/config-inventory/inventory.json=bash bin/inv.sh"}, actions: []}' > "$T/db.json"
   park "conflict-unresolvable: merge of origin/main conflicts in worker/jobs/src/index.js"
   : > "$T/reqlog"; : > "$T/gh.log"; : > "$T/order.log"; : > "$T/suites.log"
+  chmod 666 "$T/order.log" "$T/suites.log"
 }
 # park <reason> [head] [since] — the conductor's row for acme/fixt#5.
 park() {
@@ -356,7 +361,7 @@ park() {
 }
 setting() { jq --arg k "$1" --arg v "$2" '.settings[$k] = $v' "$T/db.json" > "$T/db.tmp" && mv "$T/db.tmp" "$T/db.json"; }
 tick() { # tick [VAR=value ...] — one tick of the shipped lane at NOW
-  env HARNESS_TEST_SANDBOX=1 ARCHIE_FM_NOW="$NOW" ARCHIE_FM_FIXTURE="$T/fx.sh" LANE_GATE_DISABLE=1 ARCHIE_FM_SUITE_AS=self "$@" \
+  env HARNESS_TEST_SANDBOX=1 ARCHIE_FM_NOW="$NOW" ARCHIE_FM_FIXTURE="$T/fx.sh" LANE_GATE_DISABLE=1 PTR_RUN_AS=self "$@" \
     bash "$H/bin/archie-fm.sh" > "$T/out" 2>&1
   echo $? > "$T/rc"
 }
@@ -488,7 +493,7 @@ jq --arg h "$HEAD5" --arg d "$DAY" '.actions += [{id: 1, dedupe_key: ("rebase-re
 tick
 check "C9 a different payload on the key (409): refused, no git" \
   '[ "$(rows)" = 1 ] && [ "$(oref ticket/bh-9005)" = "$HEAD5" ] && [ ! -s "$T/suites.log" ] && grep -q "different payload (409)" "$H/logs/archie-fm.log"'
-c9b_world_ticked() { world routes; : > "$T/move.branch"; tick; }
+c9b_world_ticked() { world routes; other_writer; tick; }
 c9b_world_ticked
 check "C9b the push refused (the lease): deferred, never done ($(row outcome): $(row why))" \
   '[ "$(row outcome)" = deferred ] && [[ "$(row why)" == "the push was refused"* ]] && [ "$(git -C "$T/origin.git" log -1 --format=%s ticket/bh-9005)" = "someone else" ]'

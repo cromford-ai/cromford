@@ -13,8 +13,8 @@
 # the lane's suite step runs a real script in the replayed tree. The lane runs
 # it in a snapshot under env -i (afm_isolated), so the script carries $T as a
 # literal and records its env and cwd in $T/suite.env / $T/suite.pwd. tick()
-# passes ARCHIE_FM_SUITE_AS=self (the uid switch needs root + setpriv); AT8
-# drives the nobody path against a setpriv that refuses.
+# passes PTR_RUN_AS=self, which the runner reads only when the caller is not
+# root; AT8 also drives a setpriv that refuses.
 #
 # WHAT IS STUBBED, and only this. ARCHIE_FM_FIXTURE=$T/fx.sh (sandbox-only)
 # replaces:
@@ -72,7 +72,7 @@ DAY=2026-10-05
 export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid \
        GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
 export GIT_CONFIG_NOSYSTEM=1 HOME="$T/home"
-mkdir -p "$T/home" "$T/tmp"
+mkdir -p "$T/home" "$T/tmp"; chmod 755 "$T" "$T/tmp"
 
 # ═════ the scratch harness ═══════════════════════════════════════════════════
 H="$T/h"
@@ -196,10 +196,13 @@ SH
 export HARNESS="$H" FXT="$T" PATH="$T/fakebin:$PATH" JOBS_URL=https://jobs.invalid HARNESS_SECRET=test \
        MC_REPOS="$T/repos" MC_REHYDRATE=0 TMPDIR="$T/tmp"
 unset ARCHIE_FM_ENABLED ARCHIE_FM_RETRY_S ARCHIE_FM_MAX_ATTEMPTS ARCHIE_FM_SUITE_TIMEOUT_S ARCHIE_FM_PROJECTS_PER_TICK \
-  ARCHIE_FM_NOW ARCHIE_FM_FIXTURE ARCHIE_FM_TIMED ARCHIE_FM_DEADLINE ARCHIE_FM_TICK_CEILING_S ARCHIE_FM_SUITE_AS 2>/dev/null || true
+  ARCHIE_FM_NOW ARCHIE_FM_FIXTURE ARCHIE_FM_TIMED ARCHIE_FM_DEADLINE ARCHIE_FM_TICK_CEILING_S 2>/dev/null || true
 
 G() { git -C "$T/work" "$@" >/dev/null 2>&1; }
 # world [clean|conflict|byhand] — a fresh repo, db, PR list and harness state.
+# The gate runs as a user of its own when this suite is root (BH-12075). It gets the
+# files it records in, and the bare origin only in a case where it is the other writer.
+other_writer() { : > "$T/move.child"; chmod -R a+rwX "$T/origin.git"; }
 world() {
   local v="${1:-clean}" p
   for p in origin.git repos work db.json reqlog gh.log ghrest.log order.log suites.log suite.rc alerts.log net.log projects \
@@ -223,6 +226,7 @@ if [ -f "$FXT/suite.sleep" ]; then
   exit 1
 fi
 if [ -f "$FXT/move.child" ]; then
+  HOME=$(mktemp -d); export HOME; git config --global safe.directory '*'
   d=$(mktemp -d)
   git clone -q "$FXT/origin.git" "$d" && git -C "$d" checkout -q ticket/bh-9002 \
     && echo moved > "$d/src/x.txt" && git -C "$d" add -A \
@@ -271,10 +275,12 @@ SH
      head: {ref: "ticket/bh-9003", sha: "3333333333333333333333333333333333333333", repo: {full_name: "acme/fixt"}}, base: {ref: "main"}}]' > "$T/prs.json"
   jq -n '{settings: {"archie.manage": "on", "archie.cap.stacked-parent-merged": "20"}, actions: []}' > "$T/db.json"
   : > "$T/reqlog"; : > "$T/gh.log"; : > "$T/order.log"; : > "$T/suites.log"
+  : > "$T/suite.env"; : > "$T/suite.pwd"; : > "$T/suite.woke"
+  chmod 666 "$T/order.log" "$T/suites.log" "$T/suite.env" "$T/suite.pwd" "$T/suite.woke"
 }
 setting() { jq --arg k "$1" --arg v "$2" '.settings[$k] = $v' "$T/db.json" > "$T/db.tmp" && mv "$T/db.tmp" "$T/db.json"; }
 tick() { # tick [VAR=value ...]  — one tick of the shipped lane at NOW
-  env HARNESS_TEST_SANDBOX=1 ARCHIE_FM_NOW="$NOW" ARCHIE_FM_FIXTURE="$T/fx.sh" LANE_GATE_DISABLE=1 ARCHIE_FM_SUITE_AS=self "$@" \
+  env HARNESS_TEST_SANDBOX=1 ARCHIE_FM_NOW="$NOW" ARCHIE_FM_FIXTURE="$T/fx.sh" LANE_GATE_DISABLE=1 PTR_RUN_AS=self "$@" \
     bash "$H/bin/archie-fm.sh" > "$T/out" 2>&1
   echo $? > "$T/rc"
 }
@@ -514,7 +520,7 @@ check "AT5 ...and two ticks reach both projects ($(grep "open $" "$T/ghrest.log"
   'grep -q "^list acme/fixt open $" "$T/ghrest.log" && grep -q "^list acme/zeta open $" "$T/ghrest.log"'
 
 # ── AT6: deferred, reclaimed, failed ─────────────────────────────────────────
-world clean; : > "$T/move.child"
+world clean; other_writer
 tick
 eq "AT6 lease refused: the row is deferred" "$(row outcome)" deferred
 check "AT6 ...the other writer's commit stands" '[ "$(git -C "$T/origin.git" log -1 --format=%s ticket/bh-9002)" = "someone else" ]'
@@ -531,7 +537,7 @@ check "AT6 ...the next tick classifies it again and restacks the new head ($(las
 
 # A refused push whose base cannot be put back is the one state no later tick
 # can see: failed at once, with ONE alert.
-world clean; : > "$T/move.child"; : > "$T/patch.refuse.second"
+world clean; other_writer; : > "$T/patch.refuse.second"
 tick
 eq "AT6 stranded: the row closes failed at once" "$(row outcome)" failed
 check "AT6 stranded: the why says the base could not be put back ($(row why))" '[[ "$(row why)" == *"could not be put back on ticket/bh-9001"* ]]'
@@ -576,12 +582,12 @@ check "AT8 the restack still lands (the token is re-armed for the push)" 'at1_ow
 check "AT8 the suite's env carries no secret: no HARNESS_SECRET, MC_GIT_TOKEN, GIT_ASKPASS, GH_TOKEN, JOBS_URL" \
   '[ -s "$T/suite.env" ] && ! grep -qE "^(HARNESS_SECRET|MC_GIT_TOKEN|GIT_ASKPASS|GH_TOKEN|JOBS_URL|HARNESS)=" "$T/suite.env"'
 check "AT8 the suite ran in a snapshot, not the hub clone's worktree ($(cat "$T/suite.pwd"))" \
-  '[[ "$(cat "$T/suite.pwd")" == "$T/tmp/afm-suite-"*/repo ]]'
-check "AT8 the snapshot is gone after the run" '! ls -d "$T"/tmp/afm-suite-* >/dev/null 2>&1'
+  '[[ "$(cat "$T/suite.pwd")" == "$T/tmp/ptr."*/repo ]]'
+check "AT8 the snapshot is gone after the run" '! ls -d "$T/tmp/ptr."* >/dev/null 2>&1'
 world clean
 mkdir -p "$T/fakebin2"; printf '#!/bin/bash\nexit 1\n' > "$T/fakebin2/setpriv"; chmod +x "$T/fakebin2/setpriv"
-tick ARCHIE_FM_SUITE_AS= PATH="$T/fakebin2:$PATH"
-check "AT8 as nobody, a setpriv that cannot switch: deferred, no suite ran, no PATCH, no push ($(row why))" \
+tick PTR_RUN_AS= PATH="$T/fakebin2:$PATH"
+check "AT8 a setpriv that cannot switch: deferred, no suite ran, no PATCH, no push ($(row why))" \
   '[ "$(row outcome)" = deferred ] && [[ "$(row why)" == "the suites could not run"* ]] && [ ! -s "$T/suites.log" ] && [ "$(patches)" = 0 ] && [ "$(oref ticket/bh-9002)" = "$CHILD" ]'
 
 # ── AT9: the tick's deadline, and a tick that outlives its backstop ─────────
@@ -593,14 +599,14 @@ world clean; : > "$T/suite.sleep"
 tick ARCHIE_FM_TICK_CEILING_S=3
 # BH-11436: order of events, not wall time. The hung suite writes suite.woke only when
 # it ends, and it ends only after suite.sleep goes (below) or after its 30 s bound.
-WOKE=0; [ -e "$T/suite.woke" ] && WOKE=1
+WOKE=0; [ -s "$T/suite.woke" ] && WOKE=1
 check "AT9 a suite outliving the tick: the trap runs before the hung suite ends" '[ "$WOKE" = 0 ]'
 check "AT9 ...the row closes deferred, not left started ($(row outcome): $(row why))" \
   '[ "$(row outcome)" = deferred ] && [[ "$(row why)" == "the tick was stopped mid-action"* ]]'
 check "AT9 ...no PATCH, no push, the base unchanged" \
   '[ "$(patches)" = 0 ] && [ "$(oref ticket/bh-9002)" = "$CHILD" ] && [ "$(jq -r ".[] | select(.number == 2) | .base.ref" "$T/prs.json")" = ticket/bh-9001 ]'
 eq "AT9 ...no worktree left on the hub clone" "$(git -C "$T/repos/fixt" worktree list | wc -l | tr -d ' ')" 1
-check "AT9 ...no worktree or snapshot left in TMPDIR" '! ls -d "$T"/tmp/afm-restack-* "$T"/tmp/afm-suite-* >/dev/null 2>&1'
+check "AT9 ...no worktree or snapshot left in TMPDIR" '! ls -d "$T/tmp/afm-restack-"* "$T/tmp/ptr."* >/dev/null 2>&1'
 rm -f "$T/suite.sleep"
 tick ARCHIE_FM_NOW=$((NOW + 1800))
 check "AT9 ...and a tick past ARCHIE_FM_RETRY_S reclaims it and restacks" '[ "$(row outcome)/$(row attempts)" = done/2 ] && at1_own_only'
@@ -616,14 +622,16 @@ check "registry: hub lane, flag switch, no cost stage" \
   'jq -e ".scope == \"hub\" and .script == \"bin/archie-fm.sh\" and .switch.name == \"lane-off-archie-fm\" and .stats.cost_stage == null" "$DIR/catalog/lanes.d/archie-fm.json" >/dev/null'
 
 # ═════ X: mutations of the lib, each must turn its case red ══════════════════
-LIB="$H/bin/lib/archie-fm.sh"
-mutate() { # mutate <python-expr over s>
+LIB="$H/bin/lib/archie-fm.sh"; RUNNER="$H/bin/lib/pr-tree-run.sh"
+mutate() { # mutate <python-expr over s> [lib]
+  local LIB="${2:-$LIB}" src
+  src="$DIR/bin/lib/${LIB##*/}"
   rm -f "$LIB"
-  python3 -c "import sys; s=open(sys.argv[1]).read(); $1; open(sys.argv[2],'w').write(s)" "$DIR/bin/lib/archie-fm.sh" "$LIB"
-  cmp -s "$LIB" "$DIR/bin/lib/archie-fm.sh" && { echo "mutation did not change the lib"; return 1; }
+  python3 -c "import sys; s=open(sys.argv[1]).read(); $1; open(sys.argv[2],'w').write(s)" "$src" "$LIB"
+  cmp -s "$LIB" "$src" && { echo "mutation did not change the lib"; return 1; }
   return 0
 }
-restore() { rm -f "$LIB"; ln -s "$DIR/bin/lib/archie-fm.sh" "$LIB"; }
+restore() { local LIB="${1:-$LIB}"; rm -f "$LIB"; ln -s "$DIR/bin/lib/${LIB##*/}" "$LIB"; }
 if command -v python3 >/dev/null 2>&1; then
   # X1: a plain rebase onto the target, not --onto <target> <parent-head>.
   if mutate 's=s.replace("rebase --onto \"origin/$target\" \"$fork\"", "rebase \"origin/$target\"")'; then
@@ -642,14 +650,14 @@ if command -v python3 >/dev/null 2>&1; then
   else bad "X3 mutation not applied"; fi
   restore
   # X4: the suite runner keeps the lane's env (no env -i).
-  if mutate 's=s.replace("env -i PATH=", "env PATH=")'; then
+  if mutate 's=s.replace("env -i PATH=", "env PATH=")' "$RUNNER"; then
     world clean; tick
     if ! grep -qE "^(HARNESS_SECRET|JOBS_URL)=" "$T/suite.env"; then bad "X4 dropping env -i must leak the lane's env into the suite"; else ok "X4 RED: without env -i the suite sees the lane's env"; fi
   else bad "X4 mutation not applied"; fi
-  restore
+  restore "$RUNNER"
   # X5: a refused push leaves the retarget standing.
   if mutate 's=s.replace("if mc_retarget_base \"$slug\" \"$n\" \"$obase\"; then\n      AFM_RES_WHY=", "if true; then\n      AFM_RES_WHY=")'; then
-    world clean; : > "$T/move.child"; tick
+    world clean; other_writer; tick
     if [ "$(jq -r '.[] | select(.number == 2) | .base.ref' "$T/prs.json")" = ticket/bh-9001 ]; then bad "X5 skipping the put-back must leave the base on main"; else ok "X5 RED: without the put-back the PR is left on main"; fi
   else bad "X5 mutation not applied"; fi
   restore

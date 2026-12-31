@@ -31,7 +31,7 @@
       "min": 60,
       "max": 3600,
       "zero_means": null,
-      "note": "BH-4583: seconds the selected suites may run on a replayed child before the action is deferred (could not run, no push). The tick's deadline is derived from it (start + this + 600 s), so the bound is always reachable; a suite started late in a tick gets the time left if that is less. Suites run as nobody under env -i in a snapshot (afm_isolated). Read by bin/archie-fm.sh as ${ARCHIE_FM_SUITE_TIMEOUT_S:-900}; outside 60..3600 is one warn line and the default.",
+      "note": "BH-4583: seconds the selected suites may run on a replayed child before the action is deferred (could not run, no push). The tick's deadline is derived from it (start + this + 600 s), so the bound is always reachable; a suite started late in a tick gets the time left if that is less. Suites run on bin/lib/pr-tree-run.sh (afm_isolated). Read by bin/archie-fm.sh as ${ARCHIE_FM_SUITE_TIMEOUT_S:-900}; outside 60..3600 is one warn line and the default.",
       "settable": true
     },
     {
@@ -105,20 +105,11 @@
       "settable": false
     },
     {
-      "env": "ARCHIE_FM_SUITE_AS",
-      "read_in": "bin/lib/archie-fm.sh",
-      "type": "string",
-      "default": "",
-      "zero_means": null,
-      "note": "Test seam: `self` keeps the suite snapshot and env -i but skips the switch to nobody, only when HARNESS_TEST_SANDBOX=1 (a test runner that cannot setpriv). NOT settable from the control plane: on a box PR code always runs as nobody.",
-      "settable": false
-    },
-    {
       "env": "HARNESS_TEST_SANDBOX",
       "type": "string",
       "default": "",
       "zero_means": null,
-      "note": "Test seam gate: bin/archie-fm.sh honours ARCHIE_FM_NOW, ARCHIE_FM_DEADLINE, ARCHIE_FM_TICK_CEILING_S and ARCHIE_FM_SUITE_AS and sources ARCHIE_FM_FIXTURE only when this is 1 (the test harness sets it), and the suites it runs on a replayed child run with it set. Never set on a box, and NOT settable from the control plane.",
+      "note": "Test seam gate: bin/archie-fm.sh honours ARCHIE_FM_NOW, ARCHIE_FM_DEADLINE and ARCHIE_FM_TICK_CEILING_S and sources ARCHIE_FM_FIXTURE only when this is 1 (the test harness sets it), and the suites it runs on a replayed child run with it set. Never set on a box, and NOT settable from the control plane.",
       "settable": false
     }
   ],

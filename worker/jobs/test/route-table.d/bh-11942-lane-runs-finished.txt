@@ -1,0 +1,5 @@
+# FINISHED LANE RUNS (BH-11942): one lane's rows that finished after a cursor,
+# bounded by a window and a limit. Read once a minute by the hub lane
+# bin/merge-conductor-wake.sh (bin/lib/mc-deferred-wake.sh). Bearer-gated.
+GET /api/lane-runs/finished
+#@ GET /api/lane-runs/finished => hub

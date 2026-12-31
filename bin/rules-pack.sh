@@ -47,12 +47,17 @@
 #             under RULES_PACK_SNAPSHOT_TMP (default /tmp); no reachable dir, a
 #             failed build, or a base that does not resolve as nobody makes
 #             every component could-not-run (rc 125), never a finding.
+#             Root writes nothing that nobody can turn into a link (BH-12078):
+#             nobody owns only $TOP/snap (the head) and $TOP/rerun (the base,
+#             built after the head's processes are gone), and root writes in
+#             neither after it hands them over.
 # A tree component red at HEAD is re-run once on a tree of the fork; red there
 # too is pre-existing (stderr and preexisting.txt, never stdout, never rc 1).
 # route-fragments needs the generated, git-ignored catalog/lanes.json and
 # catalog/llm-sites.json (the worker imports both): when the judged tree lacks
 # them, bin/lanes-build.sh --write and the tree's own bin/llm-sites-build.sh
-# --compose render them first, and a failed render makes that component
+# --compose render them first (as nobody in the isolated runner). A source that
+# is a symlink is refused. A refusal or a failed render makes that component
 # could-not-run.
 set -uo pipefail
 
@@ -157,7 +162,8 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/rules-pack.XXXXXX") || { echo "rules-pack: cannot
 SW=""  # the isolated snapshot's own dir, when it cannot live in $W
 trap 'rm -rf "$W" ${SW:+"$SW"}' EXIT
 mkdir -p "$W/run"
-[ -n "$OUT" ] || OUT="$W/out"
+OWN_OUT=""
+[ -n "$OUT" ] || { OUT="$W/out"; OWN_OUT=$OUT; }
 mkdir -p "$OUT" || die2 "--out $OUT cannot be created"
 
 # ── the runner ─────────────────────────────────────────────────────────────
@@ -167,7 +173,10 @@ if [ "$RUNNER" = auto ]; then
 fi
 ALL_CNR="" RUN_DIR=$TREE SUBST=$FORK
 BASE_DIR=""
+TOP=""  # isolated: root's own dir, mode 711, that holds what nobody gets
 if [ "$RUNNER" = isolated ]; then
+  chmod 700 "$W/run" ${OWN_OUT:+"$OWN_OUT"}
+  export RP_SNAPSHOT_NS=1
   # shellcheck source=bin/lib/rules-pack-snapshot.sh
   if ! . "$ROOT/bin/lib/rules-pack-snapshot.sh"; then ALL_CNR="cannot load the snapshot lib"
   elif ! rp_snapshot_probe; then ALL_CNR="the snapshot probe failed"
@@ -177,20 +186,21 @@ if [ "$RUNNER" = isolated ]; then
     # /root/harness/tmp/<queue>.pool/tmp.<id>, BH-5284) is not reachable:
     # build it under RULES_PACK_SNAPSHOT_TMP (default /tmp) instead, and when
     # that is not reachable either, nothing can run (never a red).
-    chmod 711 "$W"; SD=$W
-    if ! rp_snapshot_reachable "$SD"; then
+    chmod 711 "$W"; TOP=$W
+    if ! rp_snapshot_reachable "$TOP"; then
       SP="${RULES_PACK_SNAPSHOT_TMP:-/tmp}"
       echo "rules-pack: snapshot: $W is not reachable by nobody; building the snapshot under $SP" >&2
       if SW=$(mktemp -d "$SP/rules-pack-snap.XXXXXX" 2>/dev/null) && chmod 711 "$SW" && rp_snapshot_reachable "$SW"; then
-        SD=$SW
-      else SD=""; ALL_CNR="no snapshot dir reachable by nobody (tried $W and $SP)"; fi
+        TOP=$SW
+      else TOP=""; ALL_CNR="no snapshot dir reachable by nobody (tried $W and $SP)"; fi
     fi
-    if [ -z "$SD" ]; then :
-    elif ! SB=$(rp_snapshot_build "$TREE" "$FORK" "$HEAD_SHA" "$SD"); then ALL_CNR="the snapshot build failed"
+    SD="$TOP/snap"
+    if [ -z "$TOP" ]; then :
+    elif ! SB=$(rp_snapshot_build "$TREE" "$FORK" "$HEAD_SHA" "$SD" no-base); then ALL_CNR="the snapshot build failed"
     # The base every component gets must resolve where they run, as nobody.
     elif ! rp_snapshot_run "$SD/repo" git rev-parse -q --verify "$SB^{commit}" >/dev/null 2>&1; then
       ALL_CNR="the snapshot base $SB does not resolve as nobody in $SD/repo"
-    else RUN_DIR="$SD/repo" BASE_DIR="$SD/base" SUBST=$SB; fi
+    else RUN_DIR="$SD/repo" SUBST=$SB; fi
   fi
 else
   RUN_DIR=$TREE SUBST=$FORK
@@ -224,25 +234,49 @@ done
 # catalog/llm-sites.json composed from catalog/llm-sites.d/ (BH-4987), and the
 # catalog/context-budgets.json composed from catalog/context-budgets.d/
 # (BH-6487). A tree with no .d/ directory still commits that file and needs no
-# compose. All three renders run THIS checkout's trusted script against <dir>, never <dir>'s own
-# copy: <dir> is the judged PR head, and this runs as root outside the nobody
-# sandbox.
+# compose. All three renders run THIS checkout's trusted script against <dir>,
+# never <dir>'s own copy. The sources are the PR's: a link there would compose a
+# root-only file into the tree, so one is refused, and the isolated runner
+# renders as nobody (BH-12078). rc 1 sets RENDER_WHY.
 rp_lanes_render() {
-  if [ -d "$1/catalog/llm-sites.d" ] && [ ! -e "$1/catalog/llm-sites.json" ]; then
-    [ -x "$ROOT/bin/llm-sites-build.sh" ] || return 1
-    "$ROOT/bin/llm-sites-build.sh" --repo "$1" --compose >>"$W/lanes-render.log" 2>&1 || return 1
+  # rp_render_tool <dir> <script> <args...>: one renderer of this checkout. The
+  # isolated runner uses a copy in $TOP/tool: nobody cannot reach this checkout.
+  # It is in here because two suites eval rp_lanes_render on its own.
+  rp_render_tool() {
+    local d="$1" s="$2" f
+    shift 2
+    [ -x "$ROOT/bin/$s" ] || return 1
+    if [ "${RUNNER:-local}" != isolated ]; then "$ROOT/bin/$s" "$@" >>"$W/lanes-render.log" 2>&1; return; fi
+    for f in "$s" lib/lanes-registry.sh; do
+      [ -e "$TOP/tool/bin/$f" ] && continue
+      [ -r "$ROOT/bin/$f" ] || continue
+      (umask 022; install -D -m 755 "$ROOT/bin/$f" "$TOP/tool/bin/$f") || return 1
+    done
+    rp_snapshot_run "$d" "$TOP/tool/bin/$s" "$@" >>"$W/lanes-render.log" 2>&1
+  }
+  local d="$1" p l
+  local -a src=()
+  RENDER_WHY="bin/lanes-build.sh could not render catalog/lanes.json, bin/llm-sites-build.sh could not compose catalog/llm-sites.json, or bin/context-budgets-build.sh could not compose catalog/context-budgets.json"
+  [ ! -L "$d/catalog" ] || { RENDER_WHY="catalog is a symlink"; return 1; }
+  for p in lanes.d llm-sites.d context-budgets.d; do
+    if [ -e "$d/catalog/$p" ] || [ -L "$d/catalog/$p" ]; then src+=("$d/catalog/$p"); fi
+  done
+  if [ "${#src[@]}" -gt 0 ]; then
+    l=$(find "${src[@]}" -type l -print -quit 2>/dev/null) || { RENDER_WHY="cannot read the catalog sources"; return 1; }
+    [ -z "$l" ] || { RENDER_WHY="${l#"$d"/} is a symlink"; return 1; }
   fi
-  if [ -d "$1/catalog/context-budgets.d" ] && [ ! -e "$1/catalog/context-budgets.json" ]; then
-    [ -x "$ROOT/bin/context-budgets-build.sh" ] || return 1
-    "$ROOT/bin/context-budgets-build.sh" --repo "$1" --compose >>"$W/lanes-render.log" 2>&1 || return 1
+  if [ -d "$d/catalog/llm-sites.d" ] && [ ! -e "$d/catalog/llm-sites.json" ]; then
+    rp_render_tool "$d" llm-sites-build.sh --repo "$d" --compose || return 1
   fi
-  [ -e "$1/catalog/lanes.json" ] && return 0
-  [ -x "$ROOT/bin/lanes-build.sh" ] || return 1
-  "$ROOT/bin/lanes-build.sh" --root "$1" --write >>"$W/lanes-render.log" 2>&1
+  if [ -d "$d/catalog/context-budgets.d" ] && [ ! -e "$d/catalog/context-budgets.json" ]; then
+    rp_render_tool "$d" context-budgets-build.sh --repo "$d" --compose || return 1
+  fi
+  [ -e "$d/catalog/lanes.json" ] && return 0
+  rp_render_tool "$d" lanes-build.sh --root "$d" --write
 }
 case " ${SEL[*]} " in *" route-fragments "*)
   if [ -z "${CNR_WHY[route-fragments]:-}" ] && ! rp_lanes_render "$RUN_DIR"; then
-    CNR_WHY[route-fragments]="bin/lanes-build.sh could not render catalog/lanes.json, bin/llm-sites-build.sh could not compose catalog/llm-sites.json, or bin/context-budgets-build.sh could not compose catalog/context-budgets.json"
+    CNR_WHY[route-fragments]=$RENDER_WHY
   fi ;;
 esac
 for id in "${SEL[@]}"; do
@@ -338,7 +372,15 @@ for id in "${SEL[@]}"; do
 done
 
 # ── re-run red tree components on the fork ─────────────────────────────────
-if [ "${#REBASE[@]}" -gt 0 ] && [ -z "$BASE_DIR" ]; then
+if [ "${#REBASE[@]}" -gt 0 ] && [ "$RUNNER" = isolated ]; then
+  # A tree that head code never owned, built when that code is gone. A head that
+  # could write in it would make its own red pre-existing.
+  rp_snapshot_reap "$SD"
+  if BB=$(rp_snapshot_base "$TREE" "$FORK" "$TOP/rerun"); then
+    BASE_DIR="$TOP/rerun/base" SUBST=$BB
+    export RATCHET_BASE="$BB" TI_BASE="$BB"
+  else echo "rules-pack: cannot build the base tree; red tree components stay findings" >&2; REBASE=(); fi
+elif [ "${#REBASE[@]}" -gt 0 ]; then
   BASE_DIR="$W/base"
   mkdir -p "$BASE_DIR" \
     && git -C "$TREE" archive "$FORK" | tar -x -C "$BASE_DIR" \
@@ -349,7 +391,11 @@ if [ "${#REBASE[@]}" -gt 0 ] && [ -z "$BASE_DIR" ]; then
     || { echo "rules-pack: cannot build the base tree; red tree components stay findings" >&2; REBASE=(); }
 fi
 if [ "${#REBASE[@]}" -gt 0 ]; then
-  case " ${REBASE[*]} " in *" route-fragments "*) rp_lanes_render "$BASE_DIR" ;; esac
+  # A base that did not render cannot say that the head's red is old.
+  case " ${REBASE[*]} " in *" route-fragments "*)
+    rp_lanes_render "$BASE_DIR" || { CNR_WHY[route-fragments]="the base tree: $RENDER_WHY"
+      echo "rules-pack: could-not-run: route-fragments on the base tree: $RENDER_WHY; its red stays a finding" >&2; } ;;
+  esac
   rp_parallel base "$BASE_DIR" "${REBASE[@]}"
   for id in "${REBASE[@]}"; do
     [ "$(rp_state "${KIND[$id]}" "$(cat "$W/run/$id.base.rc")")" = red ] && STATE[$id]=pre-existing

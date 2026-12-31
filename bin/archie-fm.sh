@@ -72,7 +72,8 @@
 #
 # NEVER: a merge, a push to main (hold_push refuses main/master/HEAD as the
 # destination), a model call, or a state file of its own. PR code (suites,
-# regenerators) runs only as `nobody` in a snapshot (afm_isolated). Every
+# regenerators) runs only on bin/lib/pr-tree-run.sh, and git runs with the
+# repo's hooks off (BH-12075). Without that lib the tick stops. Every
 # action is an archie_actions row (worker/jobs/src/routes/archie-actions.js).
 #
 # OFF: ARCHIE_FM_ENABLED=0, flags/lane-off-archie-fm, bin/harness-ctl.sh off
@@ -125,6 +126,7 @@ HENV=$(harness_env_dir "$H")
   . "$SELF/lib/gh-rest.sh" 2>/dev/null || true
   . "$SELF/lib/merge-conductor-lib.sh" 2>/dev/null || true
   . "$SELF/lib/flaky.sh" 2>/dev/null || true
+  . "$SELF/lib/pr-tree-run.sh" 2>/dev/null || true
   . "$SELF/lib/archie-fm.sh" 2>/dev/null || true
   . "$SELF/lib/archie-fm-repair.sh" 2>/dev/null || true
   # Optional: a tree without the data-lane contract still restacks, and simply
@@ -136,7 +138,7 @@ if [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] && [ -n "${ARCHIE_FM_FIXTURE:-}" ]; then
   # shellcheck disable=SC1090
   . "$ARCHIE_FM_FIXTURE"
 fi
-for f in afm_act afm_on_term afm_fork_point afm_recover_load afm_recover_classify afm_rr_one afm_rr_classify _jobs_req setting_get gh_rest_pr_list_var mc_init mc_transition mc_retarget_base; do
+for f in ptr_open ptr_nohooks afm_act afm_on_term afm_fork_point afm_recover_load afm_recover_classify afm_rr_one afm_rr_classify _jobs_req setting_get gh_rest_pr_list_var mc_init mc_transition mc_retarget_base; do
   command -v "$f" >/dev/null 2>&1 || { echo "archie-fm: $f is not defined (a lib is missing)" >&2; exit 1; }
 done
 command -v jq >/dev/null 2>&1 || { echo "archie-fm: jq missing" >&2; exit 1; }

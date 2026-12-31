@@ -31,6 +31,7 @@
 #     prose lane is the only thing that ever writes to the harness
 #   * TARGET not listed in fleet.conf. "owner/repo"-shaped is not "ours", and
 #     an invented TARGET would otherwise be cloned and pushed to.
+#   * the target repo commits a symlink at or above a path this lane writes.
 #   * no check file
 #   * ci-step.yml missing the `skip-guardrail` label condition, or missing
 #     GUARDRAIL_JUSTIFICATION. A guardrail with no way out gets deleted the
@@ -59,6 +60,8 @@ SELF="$(cd "$(dirname "$0")" && pwd)" || exit 0
 # The App token for the repo each draft targets; unarmed box = no arm, as today.
 # shellcheck source=bin/lib/gh-app-auth.sh
 [ -r "$SELF/lib/gh-app-auth.sh" ] && . "$SELF/lib/gh-app-auth.sh" 2>/dev/null
+# shellcheck source=bin/lib/pr-tree-run.sh
+[ -r "$SELF/lib/pr-tree-run.sh" ] && . "$SELF/lib/pr-tree-run.sh" 2>/dev/null
 STAMP() { date -u '+%Y-%m-%d %H:%M:%SZ'; }
 LOG="$HARNESS/logs/rule-miner.log"
 ALERTS="$HARNESS/logs/ALERTS.log"
@@ -85,11 +88,17 @@ regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
 FLEET_REPOS=$("$SELF/fleet-conf.sh" --projects 2>/dev/null | while IFS= read -r P; do
   [ -n "$P" ] && "$SELF/fleet-conf.sh" "$P" repo 2>/dev/null
 done)
-if [ -z "$FLEET_REPOS" ]; then
+# Two gates of this lane that nothing may skip: the repo allow-list, and the
+# check that a link in the target repo cannot send a write out of the clone
+# (BH-12078).
+GATE=""
+[ -n "$FLEET_REPOS" ] || GATE="cannot read fleet.conf repo slugs"
+command -v ptr_plain_path >/dev/null 2>&1 || GATE="cannot load $SELF/lib/pr-tree-run.sh (ptr_plain_path)"
+if [ -n "$GATE" ]; then
   # Deliberately fail CLOSED, against this repo's usual fail-open house style.
   # Everywhere else fail-open costs a missed observation; here it would mean
   # pushing branches to unvalidated repos because a config read failed.
-  echo "$(STAMP) [guardrail-promote] cannot read fleet.conf repo slugs — refusing ALL promotions this run (fail-closed: this gate protects client repos)" >> "$ALERTS"
+  echo "$(STAMP) [guardrail-promote] $GATE — refusing ALL promotions this run (fail-closed: this gate protects client repos)" >> "$ALERTS"
   exit 0
 fi
 
@@ -146,13 +155,24 @@ find "$CHECKS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | while IFS= r
 
   # One check dir is one target repo: the repo boundary, after $TARGET is validated.
   command -v gh_auth_for >/dev/null 2>&1 && gh_auth_for "$TARGET" || true
-  WT=$(mktemp -d "/tmp/guardrail-$SLUG-XXXXXX") || { refuse "$SLUG" "no workspace"; continue; }
+  WT=$(mktemp -d "${TMPDIR:-/tmp}/guardrail-$SLUG-XXXXXX") || { refuse "$SLUG" "no workspace"; continue; }
+  # The PR body is not in the clone: the target repo can commit any name there.
+  BD=$(mktemp -d "${TMPDIR:-/tmp}/guardrail-body-XXXXXX") || { refuse "$SLUG" "no workspace for the PR body"; rm -rf "$WT"; continue; }
   if ! gh repo clone "$TARGET" "$WT" -- -q >/dev/null 2>&1; then
     refuse "$SLUG" "clone of $TARGET failed (gh auth or network)"
-    rm -rf "$WT"; continue
+    rm -rf "$WT" "$BD"; continue
+  fi
+  LINKED=""
+  for F in "$CHECKFILE" ci-step.yml README.md; do
+    ptr_plain_path "$WT" ".guardrails/$SLUG/$F" || { LINKED=".guardrails/$SLUG/$F"; break; }
+  done
+  if [ -n "$LINKED" ]; then
+    refuse "$SLUG" "$TARGET has a symlink at or above $LINKED — a write there would leave the clone"
+    command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
+    rm -rf "$WT" "$BD"; continue
   fi
   BRANCH="guardrails/$SLUG-$DATE"
-  BODY="$WT/.guardrail-pr-body.md"
+  BODY="$BD/body.md"
   {
     echo "Drafted by the harness rule miner (\`bin/rule-miner.sh\` → \`bin/guardrail-promote.sh\`) from a **recurring review-finding family**: the same review comment was written repeatedly across recent builds, and a recurring review comment is a bug in the guardrails rather than a bug in that week's build."
     echo
@@ -213,6 +233,6 @@ find "$CHECKS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort | while IFS= r
   # End of this repo's section — inside the body, because the `find | … | while`
   # pipeline is a subshell and a reset after `done` would never see the arm.
   command -v gh_auth_reset >/dev/null 2>&1 && gh_auth_reset
-  rm -rf "$WT"
+  rm -rf "$WT" "$BD"
 done
 exit 0

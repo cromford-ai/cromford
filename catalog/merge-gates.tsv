@@ -16,6 +16,7 @@ gate	iron-law	merge conductor	the mc-merge-verdict ledger row that starts with t
 gate	test-proof	the checks queue	the checks row whose sha is the head, last line MERGE_PROOF	a changed test is red on the merge base and green on the head, or the path rule exempts the change
 gate	weakened-tests	the checks queue	the same checks row, and the TEST-CHANGE: reason	no weakened test, or a TEST-CHANGE: line in the PR body or in a commit
 gate	preview-qa	build stage qa	the merge_gate ledger row <repo>@<head>:preview-qa	QA: PASS, no UI file changed, or a project with no previews
+gate	specialists	lead-review	GET /api/review-plan/ready for the head	each planned lens stands, a lens BLOCK has no proven critical or high finding, or the mode is not enforce
 fail-open	prequeue	changed	bin/lib/mc-prequeue.d/status.sh publishes success for could-not-run and for "no red pre-queue verdict"	the gate reads the text: only a run that finished is a pass, the rest is could-not-run
 fail-open	repro	changed	bin/lib/rb/execute.sh goes on when bin/repro-gate.sh exits 3, crashes or is missing	the merge evidence is test-proof on the head; the repro gate stays as the early signal of the builder
 fail-open	tamper	changed	bin/lib/rb/execute.sh goes on when the tamper scan exits 3, crashes or is missing	the merge evidence is weakened-tests on the head

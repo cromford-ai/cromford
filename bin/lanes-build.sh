@@ -86,7 +86,7 @@ LIBF="$SRC/_lib.json"
 [ -f "$HDR" ] || { echo "lanes-build.sh: no $SRC/_registry.json (the version and note)" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "lanes-build.sh: jq is required" >&2; exit 1; }
 
-TMP=$(mktemp "${TMPDIR:-/tmp}/lanes-build.XXXXXX"); trap 'rm -f "$TMP" "$TMP.ids" "$TMP.2"' EXIT
+TMP=$(mktemp "${TMPDIR:-/tmp}/lanes-build.XXXXXX"); PUB=""; trap 'rm -f "$TMP" "$TMP.ids" "$TMP.2" ${PUB:+"$PUB"}' EXIT
 
 # compose <outfile> — the whole composition, in a function so `--check` can run
 # it TWICE over the same sources and compare. That second run is what replaced
@@ -226,7 +226,10 @@ case "$MODE" in
   print) cat "$TMP" ;;
   to)    [ -n "$TO" ] || { echo "lanes-build.sh: --to needs a path" >&2; exit 2; }
          cp "$TMP" "$TO" ;;
-  write) cp "$TMP" "$OUT"
+  write) # A rename, never a write into $OUT: $OUT can be a link that a PR
+         # commits, and root runs this on a PR's tree (BH-12078).
+         PUB=$(mktemp "$ROOT/catalog/.lanes.json.XXXXXX")
+         cp "$TMP" "$PUB"; chmod 644 "$PUB"; mv -fT "$PUB" "$OUT"; PUB=""
          # Tell the loader this render is current, so a checkout that
          # harness-sync or CI has just composed is not re-composed by the very
          # next reader. The stamp lives outside the tree (see

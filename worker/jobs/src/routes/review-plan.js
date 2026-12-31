@@ -270,6 +270,8 @@ export const routes = [
   ],
 
   // ── GET /api/review-plan/ready?repo=&head=[&pr=&project=] ──────────────────
+  // `lenses` = each planned lens and whether the high tier asked for it, `at` =
+  // the time of the newest row (null = no row). Both are for the merge record.
   [
     "GET", "/api/review-plan/ready",
     guarded(async ({ env, url }) => {
@@ -281,7 +283,11 @@ export const routes = [
       const rows = res.results || [];
       const mode = modeOf(byKey, k.project || rows.find((r) => r.project)?.project);
       const owed = owedOf(rows);
-      return json(200, { mode, ready: mode !== "enforce" || owed.length === 0, why: owed.map((o) => o.why).join("; "), owed });
+      return json(200, {
+        mode, ready: mode !== "enforce" || owed.length === 0, why: owed.map((o) => o.why).join("; "), owed,
+        lenses: rows.filter((r) => r.lens !== ROUTER).map((r) => ({ lens: r.lens, vendor_required: r.vendor_required })),
+        at: rows.reduce((max, r) => (max === null || r.updated_at > max ? r.updated_at : max), null),
+      });
     }),
   ],
 

@@ -1,0 +1,12 @@
+{
+  "env": "MC_WAKE_DEFERRED_SETTLE_S",
+  "type": "int",
+  "default": 5,
+  "min": 0,
+  "max": 60,
+  "unit": "seconds",
+  "zero_means": null,
+  "read_in": "bin/lib/mc-deferred-wake.sh",
+  "note": "BH-11942: rows that finished less than this long ago are left for the next tick: the jobs worker stamps finished_at before its write commits, so a row could land behind the cursor. Fallback 5 in the lib.",
+  "settable": true
+}

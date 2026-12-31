@@ -3,7 +3,7 @@
     {
       "id": "pr-tree-run",
       "file": "bin/lib/pr-tree-run.sh",
-      "note": "BH-11949. The one runner for code from a PR's tree: nobody, env -i, a snapshot, a checked copy-back. ptr_open resolves these once per snapshot (lib_env_apply pr-tree-run when the lane has it, else the env, else the fallback in the file). There is no off switch on purpose. PTR_RUN_AS is a test seam that root ignores, so it is not a knob. tests/pr-tree-run.bh-11949-test.sh drives it.",
+      "note": "BH-11949. The one runner for code from a PR's tree: a uid per snapshot (BH-12075), env -i, a snapshot, a checked copy-back. ptr_open resolves these once per snapshot (lib_env_apply pr-tree-run when the lane has it, else the env, else the fallback in the file). There is no off switch on purpose. PTR_RUN_AS is a test seam that root ignores, so it is not a knob. tests/pr-tree-run.bh-11949-test.sh drives it.",
       "knobs": [
         {
           "env": "PTR_GEN_TIMEOUT_S",

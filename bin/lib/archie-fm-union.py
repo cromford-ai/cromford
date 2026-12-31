@@ -35,9 +35,12 @@ it equals Oa).
     inserted at the same point and neither changed or deleted a base line —
     and the result passes the extension's validator (node --check for
     .js/.mjs/.cjs, an in-memory sqlite run under an authorizer that denies
-    ATTACH/DETACH/PRAGMA for .sql, bash -n for .sh). A validator that rejects
-    origin/<target>'s own copy cannot vouch for anything, so the path is
-    refused, never "validated".
+    ATTACH/DETACH/PRAGMA and recursion for .sql, bash -n for .sh). A validator
+    that rejects origin/<target>'s own copy cannot vouch for anything, so the
+    path is refused, never "validated". The text is a PR's, so each validator
+    has a deadline and a CPU limit, and the .sql one, which runs the text, does
+    so in a child with a memory limit, no file writes and, under root, the user
+    nobody (BH-12075). A validator that is stopped is a refusal.
   * JSON: the text is the two sides' own (never re-serialized, formatting and
     escapes stay byte for byte), a comma is repaired at the ours|theirs
     junction, and the candidate is accepted only when json.loads of it equals
@@ -49,14 +52,19 @@ it equals Oa).
 import itertools
 import json
 import os
+import pwd
 import re
+import resource
+import select
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 MARK = 31
 OPEN, BASE, MID, CLOSE = "<" * MARK, "|" * MARK, "=" * MARK, ">" * MARK
@@ -147,6 +155,109 @@ def norm_eol(lines):
 
 
 # ── validators ──────────────────────────────────────────────────────────────
+def bounds():
+    """(seconds, MB) for one validator run. The caller passes the settings rows
+    archie.fm.validator_s and archie.fm.validator_mb; the fallbacks are here."""
+    out = []
+    for name, default, low, high in (("AFM_VALIDATOR_S", 10, 1, 300), ("AFM_VALIDATOR_MB", 512, 128, 4096)):
+        v = os.environ.get(name, "")
+        out.append(int(v) if re.fullmatch(r"[0-9]{1,9}", v) and low <= int(v) <= high else default)
+    return tuple(out)
+
+
+def _cpu_limit(seconds):
+    # Above the deadline: the deadline is what names the reason.
+    resource.setrlimit(resource.RLIMIT_CPU, (seconds + 1, seconds + 2))
+
+
+def _drop_root():
+    if os.geteuid() != 0:
+        return
+    who = pwd.getpwnam("nobody")
+    os.setgroups([])
+    os.setresgid(who.pw_gid, who.pw_gid, who.pw_gid)
+    os.setresuid(who.pw_uid, who.pw_uid, who.pw_uid)
+    if os.getresuid() != (who.pw_uid,) * 3 or who.pw_uid == 0:
+        raise OSError("still root")
+
+
+def _bounded_child(fd, fn, seconds, mb):
+    """The child: one line on <fd>. `ok`, `no <reason>` or `norun <reason>`."""
+    line = "norun the child did not start"
+    try:
+        _cpu_limit(seconds)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        try:
+            _drop_root()
+        except (KeyError, OSError) as e:
+            line = "norun cannot switch to nobody: %s" % e
+        else:
+            resource.setrlimit(resource.RLIMIT_AS, (mb << 20, mb << 20))
+            why = fn()
+            line = "ok" if why is None else "no %s" % why
+    except MemoryError:
+        line = "no it needs more than %d MB of memory" % mb
+    except BaseException as e:
+        line = "no %s: %s" % (type(e).__name__, e)
+    finally:
+        os.write(fd, " ".join(line[:400].split()).encode("utf-8", "replace"))
+        os._exit(0)
+
+
+def _bounded(fn, name):
+    """fn() in a bounded child that is not root: None when it returned None, else
+    a reason. Only the child's own `ok` and exit 0 is a pass."""
+    seconds, mb = bounds()
+    rfd, wfd = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(rfd)
+        _bounded_child(wfd, fn, seconds, mb)
+    os.close(wfd)
+    got, late, end = b"", False, time.monotonic() + seconds
+    try:
+        while True:
+            left = end - time.monotonic()
+            if left <= 0 or not select.select([rfd], [], [], left)[0]:
+                late = True
+                break
+            part = os.read(rfd, 4096)
+            if not part:
+                break
+            got += part
+    finally:
+        os.close(rfd)
+        if late:
+            os.kill(pid, signal.SIGKILL)
+        status = os.waitpid(pid, 0)[1]
+    if late:
+        return "%s: it did not finish in %d s" % (name, seconds)
+    line = got.decode("utf-8", "replace")
+    if line.startswith("norun "):
+        raise RuntimeError("%s: %s" % (name, line[6:]))
+    if status == 0 and line == "ok":
+        return None
+    if status == 0 and line.startswith("no "):
+        return line[3:]
+    return "%s: the check ended with no result (status %d)" % (name, status)
+
+
+def _tool(argv, stdin=b""):
+    """A parser of the box on a PR's text -> (rc, stderr), or a reason. In a
+    session of its own: at the deadline what it started is ended with it."""
+    seconds = bounds()[0]
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                         start_new_session=True, preexec_fn=lambda: _cpu_limit(seconds))
+    try:
+        err = p.communicate(stdin, timeout=seconds)[1]
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        return None, "%s %s did not finish in %d s" % (argv[0], argv[1], seconds)
+    return p.returncode, enc(err)
+
+
 def _node_check(text):
     with tempfile.TemporaryDirectory(prefix="afm-node-") as d:
         last = ""
@@ -154,10 +265,12 @@ def _node_check(text):
             f = os.path.join(d, "candidate" + ext)
             with open(f, "w", encoding="utf-8", errors="surrogateescape") as fh:
                 fh.write(text)
-            r = subprocess.run(["node", "--check", f], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            if r.returncode == 0:
+            rc, err = _tool(["node", "--check", f])
+            if rc is None:
+                return err
+            if rc == 0:
                 return None
-            last = enc(r.stderr).strip().splitlines()
+            last = err.strip().splitlines()
             last = next((x for x in last if "Error" in x), last[-1] if last else "node --check failed")
         return last
 
@@ -170,10 +283,11 @@ def _sql_strip_comments(text):
     return re.sub(r"--[^\n]*", " ", text)
 
 
-def _sql_check(text):
+def _sql_run(text):
+    # In the child too: the comment scan is slow on a text made to be slow.
     if SQL_DENY.search(_sql_strip_comments(text)):
         return "ATTACH/DETACH/VACUUM/load_extension is not allowed in a resolved .sql file"
-    deny = {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_PRAGMA}
+    deny = {sqlite3.SQLITE_ATTACH, sqlite3.SQLITE_DETACH, sqlite3.SQLITE_PRAGMA, sqlite3.SQLITE_RECURSIVE}
 
     def auth(action, *_):
         return sqlite3.SQLITE_DENY if action in deny else sqlite3.SQLITE_OK
@@ -188,10 +302,15 @@ def _sql_check(text):
     return None
 
 
+def _sql_check(text):
+    return _bounded(lambda: _sql_run(text), "sql")
+
+
 def _bash_check(text):
-    r = subprocess.run(["bash", "-n"], input=text.encode("utf-8", "surrogateescape"),
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    return None if r.returncode == 0 else (enc(r.stderr).strip().splitlines() or ["bash -n failed"])[0]
+    rc, err = _tool(["bash", "-n"], text.encode("utf-8", "surrogateescape"))
+    if rc is None:
+        return err
+    return None if rc == 0 else (err.strip().splitlines() or ["bash -n failed"])[0]
 
 
 def _json_check(text):

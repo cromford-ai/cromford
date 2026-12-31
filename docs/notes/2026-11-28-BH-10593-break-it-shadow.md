@@ -56,12 +56,12 @@ it on the log line and the report line
 | `no-case` | bi_run | 0 usable cases (an answer with no `{...}` ends here too) | yes |
 | `framework-mismatch` | bi_run | the answer names another framework | yes |
 | `bad-import` | bi_run | a node import outside `node:` and `../src/` | yes |
-| `write-file` | bi_run | cannot write the test file in the worktree | yes |
+| `write-file` | bi_run | cannot write the composed file in the out dir | yes |
 | `parse-error` | bi_run | `bash -n` / `node --check` failed | yes |
 | `no-setpriv` | bi_exec | `setpriv` not installed | yes |
 | `no-nobody` | bi_exec | no `nobody` user | yes |
 | `no-tmpdir` | bi_exec | `mktemp -d` in `$TMPDIR` failed | yes |
-| `snapshot` | bi_exec | `git archive`/`tar`/`chown` of the head failed | yes |
+| `snapshot` | bi_exec | `git archive`/`tar`/`chown` of the head failed, or the test path in the head is a symlink or a directory | yes |
 | `probe-failed` | bi_exec | `setpriv` cannot switch, or nobody cannot reach the snapshot | yes |
 | `timeout` | bi_exec | the run hit half of the time left (rc 124/137) | yes |
 | `result-count` | bi_exec | result lines do not match the case count | yes |

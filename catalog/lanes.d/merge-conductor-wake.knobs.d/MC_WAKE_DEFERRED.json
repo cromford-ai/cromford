@@ -1,0 +1,11 @@
+{
+  "env": "MC_WAKE_DEFERRED",
+  "type": "int",
+  "default": 1,
+  "min": 0,
+  "max": 1,
+  "zero_means": "off",
+  "read_in": "bin/merge-conductor-wake.sh",
+  "note": "BH-11942: 1 = each tick reads the merge-conductor-pr rows that finished since the last one (GET /api/lane-runs/finished, cursor box merge-conductor-deferred) and starts one keyed tick for each PR whose row ended with a deferred= word (mdw_pass in bin/lib/mc-deferred-wake.sh). 0 = no read and no ring: such a PR waits for the full tick. Fallback 1 in the script.",
+  "settable": true
+}

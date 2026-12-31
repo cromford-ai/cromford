@@ -918,6 +918,8 @@ rs_only() {
     job_update "$job" status=done; log "$key: lens-only run not finished: $RS_SUM"; R=superseded; return 0
   fi
   cp -f "$rep" "$report.tmp.$$" 2>/dev/null && mv -f "$report.tmp.$$" "$report" || { log "could not write $report"; job_update "$job" status=failed; return 0; }
+  # The merge record reads the findings of a BLOCK. A MERGE keeps the row of the first review.
+  if [ "$word" = BLOCK ] && command -v rf_record >/dev/null 2>&1; then rf_record "$slug" "$head" BLOCK "$report"; fi
   finish_done "$id" "$job" "$head" "$word" "$report" lens-only "host suite: not run (lens-only)" "$key"
   return 0
 }

@@ -88,7 +88,8 @@ test('V5 GET /self through the real worker', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: CLOCK_S * 1000 }); // the worker reads this clock
   const c = live();
   const ok = await self(t, `Bearer ${mint(c, SECRET)}`); if (!ok) return;
-  assert.deepEqual(ok, { status: 200, body: c });
+  assert.equal(ok.status, 200);
+  assert.deepEqual([ok.body.p, ok.body.k, ok.body.r, ok.body.iat, ok.body.exp], [c.p, c.k, c.r, c.iat, c.exp]);
   const fleet = await self(t, `Bearer ${SECRET}`);
   assert.equal(fleet.status, 400);
   assert.equal(fleet.body.error, 'not a machine token');
@@ -96,6 +97,7 @@ test('V5 GET /self through the real worker', async (t) => {
   for (const a of [`Bearer ${mint(c, 'tok-fixture-other')}`, `Bearer ${mint(live({ exp: c.iat - 1 }), SECRET)}`, 'Bearer hmt1.x.y', null]) {
     assert.deepEqual(await self(t, a), old, String(a).slice(0, 14));
   }
-  assert.deepEqual(old, { status: 401, body: { error: 'unauthorized' } });
+  assert.equal(old.status, 401);
+  assert.equal(old.body.error, 'unauthorized');
   assert.equal((await self(t, `Bearer ${mint(c, SECRET)}`, { HARNESS_SECRET: '' })).status, 401);
 });

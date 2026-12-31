@@ -61,13 +61,14 @@ cmp -s "$T/a1" "$T/a2" && [ "$(jq -r .v "$T/a1" 2>/dev/null)" = 1 ] && ok || bad
 # T2 and T3: one case per catalog gate: the file to drop, and the edit that
 # makes the gate could-not-run while its evidence is still there.
 declare -A DROP=( [verdict]=verdict.json [risk]=risk.json [ci]=checkruns.json [prequeue]=status.json [iron-law]=ironlaw.json
-  [test-proof]=check.json [weakened-tests]=check.json [preview-qa]=qa.json )
+  [test-proof]=check.json [weakened-tests]=check.json [preview-qa]=qa.json [specialists]=specialists.json )
 declare -A CNR=(
   [verdict]='verdict.json .head="x"' [risk]='risk.json .rows[0].tier="unclassified"'
   [ci]='checkruns.json .check_runs[0].conclusion="cancelled"' [prequeue]='status.json .statuses[0].state="pending"'
   [iron-law]='ironlaw.json .ledger|=(.status="hold"|.detail="'"$HD"' diff-unread: HTTP 500")'
   [test-proof]='check.json .status="running"' [weakened-tests]='check.json .log_tail="no proof line"'
-  [preview-qa]='qa.json .ledger.status="could-not-run"' )
+  [preview-qa]='qa.json .ledger.status="could-not-run"'
+  [specialists]='specialists.json .why="access planned"|.owed=[{lens:"access",status:"planned",verdict:null,why:.why}]' )
 state_of() { echo "$(gres "$1") $(rec | jq -r --arg i "$1" '"\(.decision) \(.blockers|index($i)!=null)"' 2>/dev/null)"; }
 for g in $(gate_ids); do
   [ -n "${DROP[$g]:-}" ] && [ -n "${CNR[$g]:-}" ] || { bad "T2 the catalog gate '$g' has no case in this suite"; continue; }
@@ -113,7 +114,7 @@ fnd "$HD" '{"v":1,"verdict":"MERGE","count":0,"stopping":0,"first":[]}'; eq "G1h
 fresh; ed verdict.json '.verdict="MAYBE"'; eq "G1i an unknown verdict word" "$(gres verdict)" could-not-run
 
 fresh; ed risk.json '.rows[0].tier="high"'
-eq "G2 high risk merges when every gate passes, and names #8811" "$(dec)|$(rec | jq -r '"\(.risk.level) \(.risk.rule|contains("specialists: #8811 not released"))"' 2>/dev/null)" "merge |high true"
+eq "G2 high risk merges when every gate passes, and names the specialists" "$(dec)|$(rec | jq -r '"\(.risk.level) \(.risk.rule|contains("specialists: enforce"))"' 2>/dev/null)" "merge |high true"
 fresh; ed risk.json ".rows=[{head_sha:\"$HD\",tier:\"low\",reasons:\"new\",created_at:\"2026-12-27T13:00:00Z\"}]+.rows"; eq "G2b the newest row of the head" "$(rec | jq -r .risk.level 2>/dev/null)" low
 
 for c in failure timed_out startup_failure action_required; do fresh; ed checkruns.json ".check_runs[1].conclusion=\"$c\""; eq "G3 ci $c" "$(gres ci)" fail; done

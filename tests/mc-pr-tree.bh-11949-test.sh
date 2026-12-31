@@ -40,6 +40,8 @@ DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL: $1"; }
+# private <uid> — a uid of the runner's range (BH-12075): not root, not nobody.
+private() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1900000000 ] && [ "$1" -lt 2000000000 ] && echo private || echo "$1"; }
 eq()  { if [ "$2" = "$3" ]; then ok; else bad "$1: want [$3] got [$2]"; fi; }
 has() { if grep -qF -- "$2" "$3" 2>/dev/null; then ok; else bad "$1: no [$2] in $(tail -n 8 "$3" 2>&1)"; fi; }
 
@@ -110,7 +112,7 @@ eq "R0 the pushed render has both sides" "$(git -C "$O" show ticket/x:docs/out.m
 case "$(subject ticket/x)" in "regenerate docs/out.md"*) ok ;; *) bad "R0 the regenerate commit is on top: $(subject ticket/x)" ;; esac
 eq "R0 the drop dir sees a generator that runs" "$(dropped)" "env gen-ran uid "
 grep -q fixture- "$DROP/env" && bad "R0 the generator sees a secret" || ok
-if [ "$(id -u)" = 0 ]; then eq "R0 the generator runs as nobody" "$(cat "$DROP/uid")" "$(id -u nobody)"
+if [ "$(id -u)" = 0 ]; then eq "R0 the generator runs as a private uid" "$(private "$(cat "$DROP/uid")")" private
 else echo "SKIP: not root, so the uid of the generator is not checked"; fi
 has "R0 the work dir is under our TMPDIR, where left() looks" "TMPDIR=$T/tmp/ptr." "$DROP/env"
 eq "R0 no work dir is left" "$(left)" 0
@@ -282,7 +284,7 @@ eq "G1 the typecheck reads the installed packages" "$(cat "$DROP/tc-dep" 2>/dev/
 has "G1 the typecheck keeps its heap" "NODE_OPTIONS=--max-old-space-size=12288" "$DROP/tc-env"
 eq "G1 the hub clone's node_modules is unchanged" "$(cat "$MC_REPOS/demo-os/node_modules/dep/v")" hub
 if [ "$(id -u)" = 0 ]; then
-  eq "G1 the gate runs as nobody" "$(cat "$DROP/tc-uid" 2>/dev/null)" "$(id -u nobody)"; eq "G1 the canary is intact" "$(cat "$CANARY")" intact
+  eq "G1 the gate runs as a private uid" "$(private "$(cat "$DROP/tc-uid" 2>/dev/null)")" private; eq "G1 the canary is intact" "$(cat "$CANARY")" intact
 else echo "SKIP: not root, so the uid and the canary of G1 are not checked"; fi
 eq "G1 no work dir is left" "$(left)" 0
 

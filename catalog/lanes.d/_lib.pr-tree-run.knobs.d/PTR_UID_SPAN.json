@@ -1,0 +1,12 @@
+{
+  "env": "PTR_UID_SPAN",
+  "type": "int",
+  "default": 100000000,
+  "min": 100,
+  "max": 100000000,
+  "unit": "uids",
+  "zero_means": null,
+  "required": false,
+  "note": "BH-12075. How many uids the range holds. A small range makes two open snapshots more likely to draw one uid.",
+  "read_in": "bin/lib/pr-tree-run.sh"
+}

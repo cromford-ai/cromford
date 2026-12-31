@@ -27,6 +27,9 @@
 #   leaves its file out. MR_PBASE = the base branch for the first compare (main).
 #   After a merge, <merge-base> must be given: main then holds the head, and a
 #   compare from main is empty. Always rc 0.
+#   Column 1 of fleet.conf names the project for GET /api/review-plan/ready, so
+#   the mode is review.specialists_mode.<project>. The gate `specialists` binds
+#   only in enforce. In shadow and off it is n/a and its rule says what is owed.
 # mr_build <dir>            prints the record. Reads files only: no network, no
 #   clock. rc 1 and no output for a head that is not 40 hex or an empty catalog.
 # mr_decide                 stdin: a gates array; prints {decision, blockers}.
@@ -127,6 +130,13 @@ _mr_read_verdict() { # <dir> <repo> <pr> <head> — and the findings row of a ma
   [ "$w" = BLOCK ] && [ "$s" != human ] && _mr_ledger "$1/findings.json" merge_gate "$2@$4:findings"
   return 0
 }
+_mr_read_specialists() { # <dir> <repo> <pr> <head> <project|""> — what the specialist lenses of this head owe
+  local f="$1/specialists.json"
+  _mr_save "$f.raw" _jobs_req GET "/api/review-plan/ready?repo=$(_mr_uri "$2")&head=$4&pr=$3${5:+&project=$(_mr_uri "$5")}"
+  [ -s "$f.raw" ] && jq -c --arg h "$4" 'select((.mode | IN("off", "shadow", "enforce")) and (.owed | type) == "array") | . + {head:$h}' "$f.raw" > "$f.part" 2>/dev/null \
+    && [ -s "$f.part" ] && mv -f "$f.part" "$f"
+  rm -f "$f.raw" "$f.part"
+}
 _mr_read_required() { # <dir> <repo> — the check names that Mergify asks for
   local n
   n=$(ae_mergify_admit_checks "$2" 2>/dev/null) || return 0
@@ -142,10 +152,10 @@ _mr_read_compare() { # <dir> <repo> <base sha or branch> <head> — a base that 
 }
 
 mr_collect() {
-  local d="$1" repo="$2" pr="$3" head="$4" live="$5" chk="${6:-}" mb="${7:-}" root prev pids=() p
+  local d="$1" repo="$2" pr="$3" head="$4" live="$5" chk="${6:-}" mb="${7:-}" root prev project pids=() p
   root=$(_mr_root); mkdir -p "$d" || return 0
-  # Column 3 of fleet.conf is the production URL; `-` = no web app, so no preview.
-  prev=$(awk -v r="$repo" '$1 !~ /^#/ && $2 == r {print ($3 == "-" ? "false" : "true"); exit}' "${FLEET_CONF:-$root/fleet.conf}" 2>/dev/null)
+  # fleet.conf: column 1 is the project; column 3 is the production URL, `-` = no web app, so no preview.
+  read -r project prev < <(awk -v r="$repo" '$1 !~ /^#/ && $2 == r {print $1, ($3 == "-" ? "false" : "true"); exit}' "${FLEET_CONF:-$root/fleet.conf}" 2>/dev/null)
   jq -nc --arg r "$repo" --argjson n "$pr" --arg h "$head" --arg l "$live" --argjson p "${prev:-null}" --arg b "$mb" \
     '{repo:$r, pr:$n, head:$h, live:$l, previews:$p} + (if $b == "" then {} else {base:$b} end)' > "$d/meta.json"
   _mr_read_verdict "$d" "$repo" "$pr" "$head" & pids+=($!)
@@ -153,6 +163,7 @@ mr_collect() {
   _mr_ledger "$d/ironlaw.json" mc-merge-verdict "$repo#$pr" & pids+=($!)
   _mr_ledger "$d/qa.json" merge_gate "$repo@$head:preview-qa" & pids+=($!)
   [ -z "$chk" ] || { _mr_save "$d/check.json" _jobs_req GET "/api/checks/$chk" & pids+=($!); }
+  _mr_read_specialists "$d" "$repo" "$pr" "$head" "$project" & pids+=($!)
   _mr_read_required "$d" "$repo" & pids+=($!)
   GH_REASON=record-miss:merge-record _mr_save "$d/checkruns.json" gh_rest GET "repos/$repo/commits/$head/check-runs?per_page=100" & pids+=($!)
   GH_REASON=record-miss:merge-record _mr_save "$d/status.json" gh_rest GET "repos/$repo/commits/$head/status" & pids+=($!)
@@ -192,15 +203,21 @@ def detail: ((.detail // "") | j) | if type == "object" then . else {} end;
 | ($risk | j | (.rows? // []) | to_entries | map(select(.value.head_sha == $h)) | sort_by([.value.created_at // "", -.key]) | last | .value // null) as $rt
 | ($verdict | j | if type == "object" and .head == $h then . else null end) as $v
 
-| def gate_verdict: "verdict:\($v.id)" as $ev
+| ($specialists | j | if type == "object" and .head == $h and (.mode | IN("off", "shadow", "enforce")) and (.owed | type) == "array" then . else null end) as $sp
+
+# The findings row of this head under a BLOCK that is not from a person, or null.
+| def block_findings: if $v.verdict != "BLOCK" or $v.source == "human" then null
+      else ($findings | j | row("\($repo)@\($h):findings")) as $f | ($f // {} | detail)
+        | if .verdict == "BLOCK" and (.count | type) == "number" and (.stopping | type) == "number" and .count >= 1 then . else null end end;
+  def first_finding: "\(.first[0].class // "?") \(.first[0].loc // "")";
+  def gate_verdict: "verdict:\($v.id)" as $ev
     | if $v == null then cnr("no standing verdict on this head"; "\($gh)/pull/\($pr)")
       elif $v.verdict == "MERGE" or $v.verdict == "MERGE-WITH-NOTES" then g("pass"; "\($v.verdict) by \($v.source)"; $ev; $v.created_at)
       elif $v.verdict != "BLOCK" then cnr("the verdict word is \($v.verdict)"; $ev)
       elif $v.source == "human" then g("fail"; "a person blocked this head"; $ev; $v.created_at)
-      else ($findings | j | row("\($repo)@\($h):findings")) as $f | ($f // {} | detail) as $d
-        | if $d.verdict != "BLOCK" or ($d.count | type) != "number" or ($d.stopping | type) != "number" or $d.count < 1
-          then cnr("a \($v.source) BLOCK with no findings row"; $ev)
-          elif $d.stopping > 0 then g("fail"; "\($d.stopping) of \($d.count) finding(s) stop: \($d.first[0].class // "?") \($d.first[0].loc // "")"; $ev; $v.created_at)
+      else block_findings as $d
+        | if $d == null then cnr("a \($v.source) BLOCK with no findings row"; $ev)
+          elif $d.stopping > 0 then g("fail"; "\($d.stopping) of \($d.count) finding(s) stop: \($d | first_finding)"; $ev; $v.created_at)
           else g("pass"; "a \($v.source) BLOCK with no proven critical or high finding (\($d.count) finding(s))"; $ev; $v.created_at) end end;
   def gate_risk: "risk-tiers:\($repo)#\($pr)" as $ev
     | if $rt == null then cnr("no risk tier for this head"; $ev)
@@ -253,16 +270,34 @@ def detail: ((.detail // "") | j) | if type == "object" then . else {} end;
       elif any($cmp.files[].filename; test("\\.(tsx|jsx|css)$|(^|/)app/|(^|/)components/|(^|/)pages/"; "i")) then cnr("a UI file changed and no preview QA is recorded"; $files)
       elif $cmp.truncated then cnr("the changed files were not read whole"; $files)
       else g("pass"; "n/a: no UI file changed"; $files; "") end;
+  # High risk adds the specialist reviews (#8811), never a person. The rule of rs_ready
+  # (bin/lib/review-ready.sh), and: a high head needs a lens that the high tier planned.
+  def gate_specialists: "review-plan:\($repo)#\($pr)@\($h)" as $ev
+    | if $sp == null then cnr("the review plan was not read"; $ev)
+      elif $sp.mode != "enforce" then g("pass"; "n/a: review.specialists_mode is \($sp.mode)\(if ($sp.why // "") == "" then "" else "; owed: \($sp.why)" end)"; $ev; $sp.at)
+      elif $v.source == "human" and ($v.verdict | IN("MERGE", "MERGE-WITH-NOTES")) then g("pass"; "a person\u0027s \($v.verdict) stands"; $ev; $v.created_at)
+      else ($sp.owed | map(select(type == "object" and .why == "\(.lens) BLOCK") | .lens)) as $blocks
+        | ($blocks | join(", ")) as $names | block_findings as $d
+        | (if ($sp.lenses | type) == "array" then $sp.lenses else null end) as $lenses
+        | if $blocks != [] and $d != null and $d.stopping > 0 then g("fail"; "\($names) BLOCK: \($d | first_finding)"; $ev; $sp.at)
+          elif ($sp.owed | length) > ($blocks | length) then cnr($sp.why // "a specialist review is owed"; $ev)
+          elif $blocks != [] and $d == null then cnr("the BLOCK of \($names) is not in the findings of the standing verdict"; $ev)
+          elif $rt.tier == "high" and (any($lenses[]?; .vendor_required == 1) | not) then cnr("no specialist is planned for this high-risk head"; $ev)
+          elif $blocks != [] then g("pass"; "\($names) BLOCK with no proven critical or high finding"; $ev; $sp.at)
+          elif $lenses == null then g("pass"; "nothing is owed; the answer does not name the lenses"; $ev; $sp.at)
+          elif $lenses == [] then g("pass"; "n/a: no trigger matched"; $ev; $sp.at)
+          else g("pass"; "each planned lens stands: \($lenses | map(.lens) | join(", "))"; $ev; $sp.at) end end;
   def gate($id): if $id == "verdict" then gate_verdict elif $id == "risk" then gate_risk elif $id == "ci" then gate_ci
       elif $id == "prequeue" then gate_prequeue elif $id == "iron-law" then gate_iron_law elif $id == "test-proof" then gate_test_proof
       elif $id == "weakened-tests" then gate_weakened_tests elif $id == "preview-qa" then gate_preview_qa
+      elif $id == "specialists" then gate_specialists
       else cnr("no reader for this gate"; "catalog/merge-gates.tsv") end;
   ($gates | split("\n") | map(split("\t") | select(.[0] == "gate" and (.[1] // "") != "") | .[1])) as $ids
 | select($ids != [] and ($h // "" | test("^[0-9a-f]{40}$")) and ($repo // "" | contains("/")) and ($pr | type) == "number")
 | ($ids | map(. as $id | {id: $id} + gate($id))) as $gs
 | {v: 1, repo: $repo, pr: $pr, head: $h, base: ($m.base // $cmp.base), live: $m.live,
    risk: {level: ($rt.tier // "unknown"), rule: ((($rt.reasons // "no risk tier for this head") | tostring | .[0:240])
-     + (if $rt.tier == "high" then "; specialists: #8811 not released" else "" end))},
+     + (if $rt.tier == "high" then "; specialists: \($sp.mode // "not read")" else "" end))},
    gates: $gs, verdict: {word: ($v.verdict // "none"), source: ($v.source // "none"), id: (($v.id // "none") | tostring)}} + ($gs | decide)'
 
 mr_decide() { jq -c "$_MR_DECIDE"' if type == "array" then decide else {decision: "no-merge", blockers: []} end'; }
@@ -270,7 +305,7 @@ mr_decide() { jq -c "$_MR_DECIDE"' if type == "array" then decide else {decision
 mr_build() {
   local d="$1" n f a=() cat out
   cat="${MR_GATES:-$(_mr_root)/catalog/merge-gates.tsv}"
-  for n in meta verdict findings risk checkruns status ironlaw check compare pull qa; do
+  for n in meta verdict findings risk checkruns status ironlaw check compare pull qa specialists; do
     f="$d/$n.json"; [ -r "$f" ] || f=/dev/null
     a+=(--rawfile "$n" "$f")
   done

@@ -4,9 +4,10 @@
 # (BH-11949). Sourced, never executed. Functions only, prefix ptr_.
 #
 # WHY. The merge lanes run as root beside the fleet's secrets, and they run a
-# PR's generators, typecheck and lint drivers. Here that code runs as `nobody`,
-# under `env -i` with an allow-list, on a snapshot; root reads back only declared
-# plain files. One snapshot, any number of commands, one checked copy-back:
+# PR's generators, typecheck and lint drivers. Here that code runs under a uid
+# that only this snapshot has, under `env -i` with an allow-list, on a snapshot;
+# root reads back only declared plain files. One snapshot, any number of commands,
+# one checked copy-back:
 #
 #   ptr_open "$wt" "$(ptr_trusted_ref "$wt" "$ref")" || return   # sets PTR_W
 #   ptr_trust "$cmd" "${paths[@]}" && ptr_run "$PTR_GEN_TIMEOUT_S" "$out" -- bash -c "$cmd" \
@@ -19,6 +20,10 @@
 #   REBASE_HEAD and the index with its conflict stages. The merge guards of the
 #   generators read those; a two-commit snapshot would let them pass and drop a
 #   hand edit. Never copied: .git/config, hooks. An open snapshot is closed first.
+#   The installed packages come from <wt>/node_modules, or from the directory in
+#   PTR_NODE_MODULES when the calling lane sets that as a local around this call
+#   (a value in the environment is dropped when this file is sourced). They are
+#   copied, never linked.
 # ptr_trust <cmd> [declared-path-or-glob...]
 #   Put the trusted ref's copy of the generator <cmd> names over the snapshot.
 #   Pass the paths that ptr_collect will read: a declared output keeps the PR's
@@ -58,20 +63,28 @@
 # ptr_trusted_ref <wt> <fallback> origin/main when it resolves, else <fallback>
 #
 # rc 125 is "could not run" for every function: PR code did NOT run (no root, no
-# setpriv, no nobody, no snapshot). PTR_WHY holds the last reason. A caller must
+# setpriv, no free uid, no snapshot). PTR_WHY holds the last reason. A caller must
 # never read 125 as a pass.
 #
 # INVARIANTS. Root never writes inside $PTR_W/repo and never runs git there.
 # $PTR_W/objects can share inodes with the real object store: never chown or
 # chmod a file in it.
 #
-# Not covered: the network stays open, and concurrent runs share the uid nobody.
+# THE UID (BH-12075). ptr_open draws one per snapshot from PTR_UID_BASE and
+# PTR_UID_SPAN. $PTR_W is mode 710 with the run's group, so another run, and
+# `nobody`, cannot reach a file in it. A box that cannot switch to such a uid runs
+# nothing (125); there is no fallback to `nobody`. The uid has no row in the box's
+# /etc/passwd. With a PID namespace the run sees a copy that has one (`ptr-run`).
+# With none, a lookup of its own name fails (`id -un`, node's os.userInfo()).
+#
+# Not covered: the network stays open.
 #
 # PTR_RUN_AS=self (tests on a non-root runner) is read only when the caller is
 # not root, so it can never weaken a root lane.
 
 PTR_W=""; PTR_TOOL=""; PTR_WHY=""; PTR_PID=""; PTR_UID=""
 PTR_DROP=(); PTR_NS=(); PTR_TOPS=()
+PTR_NODE_MODULES=""   # only the calling lane sets it, never an inherited env
 # Absolute, now: a caller can source this by a relative path and cd later.
 PTR_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -91,26 +104,49 @@ _ptr_knobs() {
   [[ $PTR_GEN_TIMEOUT_S =~ ^[1-9][0-9]*$ ]] || PTR_GEN_TIMEOUT_S=600
   [[ $PTR_GATE_TIMEOUT_S =~ ^[1-9][0-9]*$ ]] || PTR_GATE_TIMEOUT_S=3600
   [[ $PTR_OUT_MAX_MB =~ ^[1-9][0-9]*$ ]] || PTR_OUT_MAX_MB=256
+  # Above the login, system and container ranges, and below 2^31.
+  PTR_UID_BASE="${PTR_UID_BASE:-1900000000}"        # lib.pr-tree-run.ptr_uid_base
+  PTR_UID_SPAN="${PTR_UID_SPAN:-100000000}"         # lib.pr-tree-run.ptr_uid_span
+  if ! { [[ $PTR_UID_BASE =~ ^[1-9][0-9]{6,9}$ ]] && [[ $PTR_UID_SPAN =~ ^[1-9][0-9]{2,8}$ ]] \
+         && [ $((PTR_UID_BASE + PTR_UID_SPAN)) -le 2147483647 ]; }; then
+    PTR_UID_BASE=1900000000; PTR_UID_SPAN=100000000
+  fi
 }
 
 # _ptr_git <wt> <args...> — the lane's own git on a PR worktree.
 _ptr_git() { local d="$1"; shift; git -C "$d" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 
-# _ptr_who — PTR_DROP: the command prefix that drops the user (empty for self).
+# _ptr_draw — one number from the uid range.
+_ptr_draw() {
+  local n
+  n=$(od -An -N4 -tu4 /dev/urandom | tr -d ' ') && [[ $n =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$((PTR_UID_BASE + n % PTR_UID_SPAN))"
+}
+
+# _ptr_pids <uid> — the processes that hold <uid>. By the Uid line: a process can
+# make its /proc directory root's (PR_SET_DUMPABLE), but not that line.
+_ptr_pids() { grep -lsE "^Uid:.*[[:space:]]$1([[:space:]]|\$)" /proc/[0-9]*/status | cut -d/ -f3; }
+
+# _ptr_who — PTR_UID, a uid of this snapshot's own, and PTR_DROP, the command
+# prefix that switches to it (both empty for self).
 _ptr_who() {
-  local uid gid
+  local uid _
   PTR_DROP=(); PTR_UID=""
   if [ "$(id -u)" != 0 ]; then
     [ "${PTR_RUN_AS:-}" = self ] && return 0
-    _ptr_fail 125 "could not run: not root, so it cannot switch to nobody"; return
+    _ptr_fail 125 "could not run: not root, so it cannot switch to a private uid"; return
   fi
   command -v setpriv >/dev/null 2>&1 || { _ptr_fail 125 "could not run: setpriv is not installed"; return; }
-  uid=$(id -u nobody 2>/dev/null) && gid=$(id -g nobody 2>/dev/null) && [ "$uid" != 0 ] \
-    || { _ptr_fail 125 "could not run: there is no nobody user"; return; }
-  PTR_UID="$uid"
-  PTR_DROP=(setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs)
+  for _ in 1 2 3 4 5 6; do
+    uid=$(_ptr_draw) || uid=""
+    [ -n "$uid" ] && [ -z "$(_ptr_pids "$uid")" ] && break
+    uid=""
+  done
+  [ -n "$uid" ] || { _ptr_fail 125 "could not run: no free private uid in $PTR_UID_BASE+$PTR_UID_SPAN"; return; }
+  PTR_DROP=(setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs)
   [ "$("${PTR_DROP[@]}" id -u 2>/dev/null)" = "$uid" ] \
-    || { _ptr_fail 125 "could not run: setpriv cannot switch to nobody here"; return; }
+    || { PTR_DROP=(); _ptr_fail 125 "could not run: setpriv cannot switch to a private uid here"; return; }
+  PTR_UID="$uid"
 }
 
 # _ptr_close_fds — for a subshell: no lock or pipe of the lane reaches the child.
@@ -136,13 +172,15 @@ _ptr_as() (
 # shellcheck disable=SC2016
 _ptr_put() { _ptr_as bash -c 'cat > "$1"' _ "$1"; }
 
-# _ptr_workdir — make PTR_W where the runner user can reach it.
+# _ptr_workdir — make PTR_W where the runner user can reach it, and no other
+# unprivileged user can (mode 710, the run's own group).
 _ptr_workdir() {
   local base
   for base in "${TMPDIR:-/tmp}" /tmp; do
     PTR_W=$(mktemp -d "$base/ptr.XXXXXX" 2>/dev/null) || { PTR_W=""; continue; }
     PTR_W=$(cd "$PTR_W" && pwd -P)
-    if mkdir "$PTR_W/repo" "$PTR_W/home" "$PTR_W/tmp" && chmod 711 "$PTR_W" \
+    if mkdir "$PTR_W/repo" "$PTR_W/home" "$PTR_W/tmp" \
+       && { [ -z "$PTR_UID" ] || chgrp "$PTR_UID" "$PTR_W"; } && chmod 710 "$PTR_W" \
        && { [ -z "$PTR_UID" ] || chown "$PTR_UID" "$PTR_W/repo" "$PTR_W/home" "$PTR_W/tmp"; } \
        && _ptr_as test -w "$PTR_W/repo" 2>/dev/null; then
       return 0
@@ -205,7 +243,7 @@ for p in sys.stdin.buffer.read().split(b"\0"):
   [ "${PIPESTATUS[*]}" = "0 0" ]
 }
 
-# _ptr_gitstate <wt> <trusted-ref> — the snapshot's .git, written as nobody.
+# _ptr_gitstate <wt> <trusted-ref> — the snapshot's .git, written as the runner user.
 _ptr_gitstate() {
   local wt="$1" ref="$2" f p sha stores
   stores=$(_ptr_objects "$(_ptr_git "$wt" rev-parse --path-format=absolute --git-path objects)") || return 1
@@ -232,7 +270,7 @@ ptr_open() {
   [ -z "$PTR_W" ] || ptr_close
   PTR_WHY=""; PTR_TOOL=""; PTR_TOPS=(); PTR_NM=0
   wt=$(cd "$wt" 2>/dev/null && pwd -P) && [ -n "$ref" ] || { _ptr_fail 125 "could not run: usage: ptr_open <worktree> <trusted-ref>"; return; }
-  PTR_WT="$wt"
+  PTR_WT="$wt"; PTR_NM_SRC="${PTR_NODE_MODULES:-$wt/node_modules}"
   PTR_SHA=$(_ptr_git "$wt" rev-parse -q --verify "$ref^{commit}" 2>/dev/null) \
     || { _ptr_fail 125 "could not run: the trusted ref $ref does not resolve in $wt"; return; }
   # A tracked node_modules is PR content where the runner puts installed packages.
@@ -240,7 +278,7 @@ ptr_open() {
     || { _ptr_fail 125 "could not run: the PR tracks node_modules in git"; return; }
   _ptr_knobs
   _ptr_who || return
-  _ptr_workdir || { _ptr_fail 125 "could not run: no work dir that nobody can reach (TMPDIR, /tmp)"; return; }
+  _ptr_workdir || { _ptr_fail 125 "could not run: no work dir that the run user can reach (TMPDIR, /tmp)"; return; }
   if ! _ptr_files "$wt" > "$PTR_W/files.lst"; then
     ptr_close; _ptr_fail 125 "could not run: cannot list the tracked files of $wt"; return
   fi
@@ -259,8 +297,8 @@ ptr_open() {
 _ptr_node_modules() {
   local src ps
   [ "$PTR_NM" = 0 ] || return 0
-  [ -d "$PTR_WT/node_modules" ] || { PTR_NM=1; return 0; }
-  src=$(realpath -e "$PTR_WT/node_modules") && _ptr_as mkdir node_modules 2>/dev/null || return 1
+  [ -d "$PTR_NM_SRC" ] || { PTR_NM=1; return 0; }
+  src=$(realpath -e "$PTR_NM_SRC") && _ptr_as mkdir node_modules 2>/dev/null || return 1
   tar -C "$src" -cf - . 2>/dev/null | _ptr_as tar --no-same-owner -C node_modules -xf - 2>/dev/null
   ps="${PIPESTATUS[*]}"
   # tar -c rc 1: a file changed while it was read (a shared cache); not fatal.
@@ -550,6 +588,18 @@ _ptr_ns() {
   _ptr_log "no pid namespace on this box; the run still drops the user and the environment"
 }
 
+# _ptr_passwd — PTR_SEE: the prefix that shows the run a passwd file with a row for
+# its uid. It binds in the mount namespace that PTR_NS made, never on the box. A
+# bind that fails is not fatal: the run then has no name.
+_ptr_passwd() {
+  PTR_SEE=()
+  [ -n "$PTR_UID" ] && [ "${#PTR_NS[@]}" -gt 0 ] || return 0
+  { cat /etc/passwd && echo "ptr-run:x:$PTR_UID:$PTR_UID::$PTR_W/home:/bin/sh"; } > "$PTR_W/passwd" 2>/dev/null \
+    && chmod 644 "$PTR_W/passwd" || return 0
+  # shellcheck disable=SC2016
+  PTR_SEE=(bash -c 'mount --bind "$1" /etc/passwd 2>/dev/null; shift; exec "$@"' _ "$PTR_W/passwd")
+}
+
 ptr_run() {
   local bound="${1:-}" out="${2:-}" rc=0 start
   local -a extra=()
@@ -567,6 +617,7 @@ ptr_run() {
   _ptr_as true 2>/dev/null || { _ptr_fail 125 "could not run: cannot switch to the runner user"; return; }
   _ptr_node_modules || { _ptr_fail 125 "could not run: cannot copy node_modules"; return; }
   _ptr_ns
+  _ptr_passwd
   start=$SECONDS
   # KILL at once: untrusted code gets no grace, and the init of a PID namespace
   # ignores TERM. The inner bash is that init: it reaps. The file cap is set
@@ -576,7 +627,7 @@ ptr_run() {
     umask 022
     cd "$PTR_W/repo" || exit 125
     ulimit -f "$((PTR_OUT_MAX_MB * 1024))" 2>/dev/null
-    exec setsid --wait timeout -s KILL "$bound" "${PTR_NS[@]}" "${PTR_DROP[@]}" \
+    exec setsid --wait timeout -s KILL "$bound" "${PTR_NS[@]}" "${PTR_SEE[@]}" "${PTR_DROP[@]}" \
       env -i PATH="$PATH" HOME="$PTR_W/home" TMPDIR="$PTR_W/tmp" LANG=C.UTF-8 LC_ALL=C.UTF-8 "${extra[@]}" \
       bash -c '"$@"; rc=$?; exit "$rc"' _ "$@"
   ) >> "$out" 2>&1 </dev/null &
@@ -586,6 +637,7 @@ ptr_run() {
     while kill -0 "$PTR_PID"; do rc=0; wait "$PTR_PID" || rc=$?; done
   } 2>/dev/null
   PTR_PID=""
+  [ "${#PTR_NS[@]}" -gt 0 ] || _ptr_leftovers
   if [ "$rc" = 137 ] && [ $((SECONDS - start)) -ge "$bound" ]; then
     _ptr_fail 124 "stopped after ${bound}s: $1"; return
   fi
@@ -634,7 +686,7 @@ ptr_ships() {
 }
 
 # _ptr_driver_knobs — sets KNOBS: the settings the lint drivers read. They run as
-# nobody and cannot reach the settings, so the lane resolves them: row, then env.
+# the runner user and cannot reach the settings, so the lane resolves them: row, then env.
 _ptr_driver_knobs() {
   local _LG_KIND k v
   KNOBS=()
@@ -676,7 +728,7 @@ ptr_judge() (
   [ "$rc" != 125 ] || cannot
   ptr_read "$PTR_W/tmp/judge.err" "$out/stderr"
   for f in findings.txt summary.json steps.tsv preexisting.txt; do ptr_read "$PTR_W/tmp/judge/$f" "$out/$f"; done
-  # Joined as nobody, then read like any other file.
+  # Joined as the runner user, then read like any other file.
   # shellcheck disable=SC2016
   _ptr_as timeout -s KILL "$PTR_GEN_TIMEOUT_S" bash -c '
     ulimit -f "$2" 2>/dev/null; cd "$1" || exit 0
@@ -743,23 +795,27 @@ ptr_collect() {
   return 0
 }
 
-# _ptr_leftovers — with no PID namespace, a child that left the process group:
-# the runner user's processes whose environment names this work dir. A child that
-# also cleared its environment is missed; the namespace is what stops that one.
+# _ptr_leftovers — end each process of the run's uid. Nothing else has that uid, so
+# a child that left the process group or cleared its environment is ended too.
+# Twice: a child can fork between the listing and the kill. For self the uid is the
+# caller's, so only a process whose environment names this work dir is ended.
 _ptr_leftovers() {
-  local p
-  while IFS= read -r p; do
-    [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] || continue
-    grep -qsF "HOME=$PTR_W/home" "/proc/$p/environ" && kill -KILL "$p" 2>/dev/null
-  done < <(find /proc -maxdepth 1 -name '[0-9]*' ${PTR_UID:+-uid "$PTR_UID"} -printf '%f\n' 2>/dev/null)
+  local p _
+  for _ in 1 2; do
+    while IFS= read -r p; do
+      [ -n "$p" ] && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] || continue
+      [ -n "$PTR_UID" ] || grep -qsF "HOME=$PTR_W/home" "/proc/$p/environ" || continue
+      kill -KILL "$p" 2>/dev/null
+    done < <(_ptr_pids "${PTR_UID:-$(id -u)}")
+  done
   return 0
 }
 
 ptr_close() {
   [ -n "$PTR_W" ] || return 0
   if [ -n "$PTR_PID" ]; then kill -KILL -- "-$PTR_PID" 2>/dev/null; PTR_PID=""; fi
-  # Twice: a child can fork between the listing and the kill.
-  [ "${#PTR_NS[@]}" -gt 0 ] || { _ptr_leftovers; _ptr_leftovers; }
+  # With a namespace too: a tool of the lane that runs in the snapshot has none.
+  _ptr_leftovers
   rm -rf "${PTR_W:?}" 2>/dev/null || rm -rf "${PTR_W:?}"
   PTR_W=""; PTR_TOOL=""
   return 0

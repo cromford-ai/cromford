@@ -74,7 +74,10 @@
 #       member head bound to the batch, BH-9540 r10) merged in when given,
 #       else refs/pull/<pr>/head as fetched now. Git runs through
 #       _lw_warm_git (bin/lib/lane-run-warm.sh: the token as an http header,
-#       never in argv; LANE_RUN_WARM_URL_BASE is its test seam). Prints
+#       never in argv; LANE_RUN_WARM_URL_BASE is its test seam). The worktree
+#       and the merge run with the repo's hooks off (BH-12075: with a relative
+#       core.hooksPath a hook is a file the PR commits). No
+#       bin/lib/pr-tree-run.sh beside this file = rc 1. Prints
 #       `<tree> <pr-head>`; prints `conflict` (rc 3) on a merge conflict and
 #       removes the tree; rc 1 on a git failure.
 #   mrm_tree_rm <clone> <tree>
@@ -86,6 +89,15 @@
 #   mrm_fp12 <kind> <repo> <part>...
 #       the first 12 hex of sha256 of the `|`-joined arguments.
 # Note: docs/notes/2026-11-28-BH-9540-mr-red-culprit.md.
+
+# _mrm_runner — load bin/lib/pr-tree-run.sh on first use, for ptr_nohooks. rc 1 =
+# it is not here, and the caller runs no git in a PR's tree.
+_mrm_runner() {
+  declare -F ptr_nohooks >/dev/null && return 0
+  # shellcheck source=bin/lib/pr-tree-run.sh
+  . "${BASH_SOURCE[0]%/*}/pr-tree-run.sh" 2>/dev/null || return 1
+  declare -F ptr_nohooks >/dev/null
+}
 
 mrm_failing_suites() {
   local f
@@ -188,6 +200,7 @@ mrm_proof_run() {
   local -a as=() keep=() cmd
   case "/$suite/" in */../*) printf '127\n'; return 0 ;; esac
   [ -f "$tree/$suite" ] || { printf '127\n'; return 0; }
+  _mrm_runner || { printf 'norun\n'; return 0; }
   if [ "$(id -u)" -eq 0 ]; then
     # root: the suite runs as nobody, or not at all
     command -v setpriv >/dev/null 2>&1 && uid=$(id -u nobody 2>/dev/null) && gid=$(id -g nobody 2>/dev/null) \
@@ -200,9 +213,9 @@ mrm_proof_run() {
   # a repo of its own (a suite may read git), owned by the user that runs it
   if ! { mkdir -p "$w/repo" "$w/home" "$w/tmp" \
       && tar -C "$tree" --exclude=./.git -cf - . | tar -x --no-same-owner -C "$w/repo" \
-      && git -C "$w/repo" -c init.defaultBranch=main init -q \
-      && git -C "$w/repo" add -A \
-      && git -C "$w/repo" -c user.name=mr-red -c user.email=mr-red@harness -c commit.gpgsign=false \
+      && ptr_nohooks git -C "$w/repo" -c init.defaultBranch=main init -q \
+      && ptr_nohooks git -C "$w/repo" add -A \
+      && ptr_nohooks git -C "$w/repo" -c user.name=mr-red -c user.email=mr-red@harness -c commit.gpgsign=false \
            -c gc.auto=0 commit -q --no-verify --allow-empty -m snapshot \
       && chmod 711 "$w" \
       && { [ -z "$uid" ] || chown -R "$uid:$gid" "$w/repo" "$w/home" "$w/tmp"; }; } >/dev/null 2>&1; then
@@ -259,6 +272,7 @@ mrm_tree() {
   [ -z "$pr" ] || [[ $pr =~ ^[0-9]+$ ]] || return 1
   [ -z "$pin" ] || { [ -n "$pr" ] && [[ $pin =~ ^[0-9a-f]{40}$ ]]; } || return 1
   declare -F _lw_warm_git >/dev/null || return 1
+  _mrm_runner || return 1
   if ! git -C "$clone" cat-file -e "$base^{commit}" 2>/dev/null; then
     _lw_warm_git "$slug" -C "$clone" fetch -q origin "$base" >/dev/null 2>&1 || return 1
   fi
@@ -275,8 +289,8 @@ mrm_tree() {
   fi
   tree=$(mktemp -d "${TMPDIR:-/tmp}/mr-red-tree.XXXXXX") || return 1
   rmdir "$tree"
-  git -C "$clone" worktree add -q --detach "$tree" "$base" >/dev/null 2>&1 || return 1
-  if [ -n "$pr" ] && ! git -C "$tree" -c user.name=mr-red -c user.email=mr-red@invalid merge --no-edit -q "$ref" >/dev/null 2>&1; then
+  ptr_nohooks git -C "$clone" worktree add -q --detach "$tree" "$base" >/dev/null 2>&1 || return 1
+  if [ -n "$pr" ] && ! ptr_nohooks git -C "$tree" -c user.name=mr-red -c user.email=mr-red@invalid merge --no-edit -q "$ref" >/dev/null 2>&1; then
     mrm_tree_rm "$clone" "$tree"
     printf 'conflict\n'; return 3
   fi
@@ -310,7 +324,7 @@ mrm_in_batch() {
 
 mrm_tree_rm() {
   [ -n "${2:-}" ] || return 0
-  git -C "${1:-}" worktree remove --force "$2" >/dev/null 2>&1 || rm -rf -- "$2"
+  { _mrm_runner && ptr_nohooks git -C "${1:-}" worktree remove --force "$2" >/dev/null 2>&1; } || rm -rf -- "$2"
   return 0
 }
 
