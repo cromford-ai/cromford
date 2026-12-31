@@ -111,7 +111,7 @@ case "$ARGS" in
     s=$(ST comments 200)
     case "$s" in 2*) ;; *) SEND "$s" "$(ERRB "$s")" ;; esac
     [ "$PAGE" = 1 ] || SEND 200 '[]'
-    SEND 200 "$(jq -c --argjson n "$n" '[ .[] | select(.number==$n) | (.comments // [])[] ]' \
+    SEND 200 "$(jq -c --argjson n "$n" '[ .[] | select(.number==$n) | (.comments // [])[] | {author_association:"OWNER"} + . ]' \
                  "$HARNESS/fixture/open.json")" ;;
   *"/pulls"*)
     s=$(ST pulls 200)

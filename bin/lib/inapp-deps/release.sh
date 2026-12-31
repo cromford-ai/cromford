@@ -287,7 +287,8 @@ inapp_deps_hold_check() {
             | map(select(type == "string") | ascii_downcase | gsub("^\\s+|\\s+$"; ""))) as $who
         | { id, body: ((.body // "") | text), created_at: (.createdAt // .created_at),
             user: { type: (if .isInternal == true or any($who[]; . as $w | $selves | index($w) != null)
-                           then "Bot" else "User" end) } } ]' "$f" 2>/dev/null) \
+                           then "Bot" else "User" end) } }
+        | if .user.type == "User" then . + {trust: "tracker"} else . end ]' "$f" 2>/dev/null) \
     || { echo unreadable; return 0; }
   { IFS= read -r ij; IFS= read -r cj; } <<<"$docs"
   out=$(hold_classify "$ij" "$cj")

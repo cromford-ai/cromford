@@ -11,8 +11,7 @@
 #   --tree DIR       the checkout to judge (default .)
 #   --base REF       the PR's base (default origin/main). It must resolve. An
 #                    `origin/<name>` base is github.base_ref=<name>; any other
-#                    ref gets a temporary refs/remotes/origin/ci-local-base-*
-#                    ref for the run, removed on exit.
+#                    ref is origin/ci-local-base-* in the steps' snapshot.
 #   --workflow FILE  default .github/workflows/harness-ci.yml at HEAD
 #   --jobs CSV       job `name:`s, default the lint job and the determinism job
 #   --step NAME      run only the named step(s); repeatable. No match is rc 2.
@@ -38,7 +37,7 @@
 # `uses:` step, a catalog/ci-local-skip.d row, or an `if:` that is false for a
 # pull_request. UNSUPPORTED an expression bin/ci-local-plan.py cannot evaluate.
 # COULD-NOT-RUN rc 124 (timeout) or no budget left. A step with any other rc is
-# re-run on a detached worktree of merge-base(<base>, HEAD): green there is
+# re-run on a snapshot of merge-base(<base>, HEAD): green there is
 # RED; red there is PREEXISTING (listed, not counted), except that rc 127 there
 # beside another rc here is RED (the step's command is new in this diff), and
 # rc 2 or more on both sides is COULD-NOT-RUN (the step could not judge: a
@@ -49,16 +48,20 @@
 # bin/rules-pack.sh itself ended PASS or RED (CI's "fast always-lints" does;
 # catalog/ci-local-skip.d skips that step, so there the pack runs here).
 #
-# The steps run on a fresh detached worktree of <tree>'s committed HEAD, as
-# CI's checkout is; an uncommitted edit in <tree> is not judged (a stderr
-# note says so), and a step never writes into <tree>. Steps run with the env CI gives them (CI=true, GITHUB_*, RUNNER_TEMP, the
+# ISOLATED (BH-11957). A step is the PR's own code. It runs through
+# bin/lib/unpriv-run.sh: as another user, in its own PID namespace, on a snapshot
+# of <tree>'s committed HEAD (two commits, the fork and the head, so the
+# github.*.sha values are the snapshot's own). An uncommitted edit in <tree> is
+# not judged (a stderr note says so), and a step never writes into <tree>. A box
+# that cannot isolate is COULD-NOT-RUN "not isolated", rc 2. Steps run with the env CI gives them (CI=true, GITHUB_*, RUNNER_TEMP, the
 # step's env:) plus PATH, HOME, the locale and HARNESS_TEST_SANDBOX=1, and
 # nothing else from the caller: a HARNESS a lane exported never reaches a step.
-# `${{ github.token }}` is empty unless CI_LOCAL_GH_TOKEN is set: the steps are
-# the PR's own code, and a box token is not scoped to one run as CI's is (the
+# `${{ github.token }}` is always empty, and so is any other step env value the
+# runner refuses (a name with TOKEN, SECRET, KEY or PASSWORD, a database URL that
+# is not loopback): a box token is not scoped to one run as CI's is (the
 # durations fetch exits 0 with no token).
-# The ShellCheck per-file cache is BH_SHELLCHECK_CACHE, default
-# ${XDG_CACHE_HOME:-$HOME/.cache}/bh-shellcheck-cache, kept between runs.
+# The ShellCheck per-file cache (BH_SHELLCHECK_CACHE) is new for each run: one
+# kept between runs is a file that one PR writes and the next PR's run trusts.
 #
 # Output: one `ci-local: <STATE> <job> / <step> (<s>s)[ — <reason>]` line per
 # step, then the summary line `ci-local: <clean|red|could-not-run> — R red,
@@ -103,6 +106,11 @@ if [ -z "$BUDGET" ]; then
   # shellcheck source=bin/lib/ci-local-verify.sh
   . "$HERE/lib/ci-local-verify.sh" 2>/dev/null && BUDGET=$(cl_budget)
 fi
+# The limit of one git read of the tracked state (tracked, below). Fallback 60:
+# row lib.ci-local.ci_local_git_read_s.
+# shellcheck source=bin/lib/ci-local-verify.sh
+GIT_READ_S=$( . "$HERE/lib/ci-local-verify.sh" 2>/dev/null && cl_git_read_s )
+GIT_READ_S="${GIT_READ_S:-60}"
 case "$BUDGET" in ''|*[!0-9]*|0) die2 "no budget (--budget S, or CI_LOCAL_BUDGET_S from catalog/lanes.d/_lib.ci-local.json)" ;; esac
 
 HEAD_SHA=$(git -C "$TREE" rev-parse --verify -q HEAD) || die2 "$TREE has no HEAD"
@@ -110,21 +118,18 @@ BASE_TIP=$(git -C "$TREE" rev-parse --verify -q "$BASE^{commit}") || die2 "base 
 FORK=$(git -C "$TREE" merge-base "$BASE_TIP" HEAD 2>/dev/null) || die2 "no merge-base of $BASE and HEAD"
 
 RT=$(mktemp -d "${TMPDIR:-/tmp}/ci-local.XXXXXX") || die2 "mktemp failed"
-BASE_WT="$RT/base"; BASE_WT_STATE=none; HEAD_WT="$RT/head"; HEAD_WT_STATE=none; TMP_REF=""; CHILD=""
+BASE_WT=""; BASE_WT_STATE=none; HEAD_WT=""; HEAD_U=""; BASE_U=""; CHILD=""
 cleanup() {
-  local w
-  for w in head base; do
-    if { [ "$w" = head ] && [ "$HEAD_WT_STATE" = added ]; } || { [ "$w" = base ] && [ "$BASE_WT_STATE" = added ]; }; then
-      git -C "$TREE" worktree remove --force "$RT/$w" >/dev/null 2>&1
-    fi
-  done
-  git -C "$TREE" worktree prune >/dev/null 2>&1
-  [ -n "$TMP_REF" ] && git -C "$TREE" update-ref -d "$TMP_REF" >/dev/null 2>&1
+  local i=0
+  # A stopped step gets 2 s to end before its tree goes; the runner's own KILL
+  # follows (bin/lib/unpriv-run.sh).
+  while [ -n "$CHILD" ] && kill -0 "$CHILD" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  for UPR_U in "$HEAD_U" "$BASE_U"; do [ -z "$UPR_U" ] || upr_close; done
   rm -rf -- "${RT:?}"
 }
 trap cleanup EXIT
 # A step runs as a waited child, so a signal lands here at once: stop the step
-# (timeout passes TERM on to it), then the EXIT trap cleans up.
+# (the runner passes TERM on to it), then the EXIT trap cleans up.
 trap '[ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null; exit 2' INT TERM
 
 # The workflow CI would run is the committed one.
@@ -152,8 +157,7 @@ fi
 
 case "$BASE" in
   origin/*) BASE_REF="${BASE#origin/}" ;;
-  *) BASE_REF="ci-local-base-$$-${RT##*.}"; TMP_REF="refs/remotes/origin/$BASE_REF"
-     git -C "$TREE" update-ref "$TMP_REF" "$BASE_TIP" || die2 "could not write the temporary ref $TMP_REF" ;;
+  *) BASE_REF="ci-local-base-$$-${RT##*.}" ;;
 esac
 HEAD_REF=$(git -C "$TREE" symbolic-ref --short -q HEAD || true)
 REPO=$(git -C "$TREE" remote get-url origin 2>/dev/null | sed -E 's#^(https?://[^/]+/|git@[^:]+:)##; s#\.git$##')
@@ -165,9 +169,31 @@ OUT=$(cd "$OUT" && pwd)
 rm -f "$OUT"/step-*.log "$OUT/findings.txt" "$OUT/preexisting.txt" "$OUT/steps.tsv" "$OUT/summary.txt"
 : > "$OUT/findings.txt"; : > "$OUT/preexisting.txt"; : > "$OUT/steps.tsv"
 
-CTX=$(jq -n --arg base_ref "$BASE_REF" --arg head_ref "$HEAD_REF" --arg sha "$HEAD_SHA" \
-  --arg base_sha "$FORK" --arg pr_body "$PR_BODY" --arg repository "$REPO" \
-  --arg token "${CI_LOCAL_GH_TOKEN:-}" --arg runner_temp "$RT" \
+# THE SNAPSHOTS. snap <var-prefix> — one snapshot of head over fork: <p>_U is its
+# root-owned dir, <p>_WT its tree. The same input gives the same commit ids, so
+# the base side is the same snapshot, checked out at its base commit. The step's
+# side files are made here, before the PR's user owns the dir.
+# shellcheck source=bin/lib/unpriv-run.sh
+. "${UPR_LIB:-$HERE/lib/unpriv-run.sh}" 2>/dev/null || die2 "not isolated: no bin/lib/unpriv-run.sh"
+unset UPR_SELF_ENV   # a step's environment is CI's, in the test mode too
+snap() {
+  upr_new || { UPR_U=""; return 125; }
+  printf -v "$1_U" '%s' "$UPR_U"; printf -v "$1_WT" '%s' "$UPR_TREE"
+  mkdir -p "$UPR_ROOT/rt" && : > "$UPR_ROOT/rt/github-output" && : > "$UPR_ROOT/rt/github-env" && : > "$UPR_ROOT/rt/step-summary.md" \
+    && upr_snapshot "$TREE" "$HEAD_SHA" "$UPR_TREE" "$FORK" "$BASE_REF" || return 125
+  [ "$1" != BASE ] || git -c core.hooksPath=/dev/null -C "$UPR_TREE" checkout -q --detach HEAD~1
+}
+S_HEAD="$HEAD_SHA" S_BASE="$FORK" ISO_WHY=""
+if [ "$LIST" = 0 ]; then
+  if snap HEAD 2> "$RT/snap.err"; then
+    S_HEAD=$(git -C "$HEAD_WT" rev-parse HEAD); S_BASE=$(git -C "$HEAD_WT" rev-parse HEAD~1)
+  else ISO_WHY="not isolated: $(tail -n 1 "$RT/snap.err")"; fi
+fi
+
+# runner_temp is a placeholder: run_step puts the dir of the step's own side in.
+CTX=$(jq -n --arg base_ref "$BASE_REF" --arg head_ref "$HEAD_REF" --arg sha "$S_HEAD" \
+  --arg base_sha "$S_BASE" --arg pr_body "$PR_BODY" --arg repository "$REPO" \
+  --arg token "" --arg runner_temp "@CI_LOCAL_RT@" \
   '{event_name: "pull_request", base_ref: $base_ref, head_ref: $head_ref, sha: $sha,
     base_sha: $base_sha, head_sha: $sha, pr_body: $pr_body, repository: $repository,
     token: $token, runner_temp: $runner_temp}') || die2 "jq failed"
@@ -193,16 +219,11 @@ jq --rawfile last "$RT/last.tsv" --args '
   ${FIRST[@]+"${FIRST[@]}"} \
   < "$RT/plan.json" > "$RT/plan.ord" 2>/dev/null && [ -s "$RT/plan.ord" ] && mv -f "$RT/plan.ord" "$RT/plan.json"
 
-# The steps run on a fresh detached worktree of the committed HEAD, as CI's
-# checkout is: git-ignored renders and uncommitted edits in <tree> never change
+# The steps run on a snapshot of the committed HEAD, as CI's checkout is:
+# git-ignored renders and uncommitted edits in <tree> never change
 # a step's answer, and a step never writes into <tree>.
 [ -z "$(git -C "$TREE" status --porcelain --untracked-files=no 2>/dev/null)" ] \
   || echo "ci-local: note: $TREE has uncommitted tracked changes; the steps judge the committed HEAD ${HEAD_SHA:0:12}" >&2
-git -C "$TREE" worktree add -q --detach "$HEAD_WT" "$HEAD_SHA" >/dev/null 2>"$RT/head-add.err" \
-  || die2 "git worktree add of HEAD ${HEAD_SHA:0:12} failed: $(head -1 "$RT/head-add.err")"
-HEAD_WT_STATE=added
-
-export BH_SHELLCHECK_CACHE="${BH_SHELLCHECK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/bh-shellcheck-cache}"
 START=$SECONDS
 n_red=0 n_pass=0 n_note=0 n_pre=0 n_skip=0 n_cnr=0 n_ran=0
 
@@ -210,42 +231,56 @@ n_red=0 n_pass=0 n_note=0 n_pre=0 n_skip=0 n_cnr=0 n_ran=0
 SPENT=0
 left() { if [ "$SPENT" = 1 ]; then echo 0; else echo $((BUDGET - (SECONDS - START))); fi; }
 # tracked <dir> — the tracked-file state: porcelain lines plus a checksum of
-# the diff against HEAD, so an edit to an already-changed file shows too.
+# the diff against HEAD, so an edit to an already-changed file shows too. As the
+# step's user: the .git/config is the PR's by now, and it can name commands.
+# rc 1 when a read fails or passes GIT_READ_S: that is never "no change".
 tracked() {
-  git -C "$1" status --porcelain --untracked-files=no 2>/dev/null
-  printf 'diff %s\n' "$(git -C "$1" diff HEAD --no-ext-diff 2>/dev/null | cksum)"
+  local UPR_ENV=(GIT_CONFIG_NOSYSTEM=1) sum
+  upr_run "${1%/tree}" "$1" "$GIT_READ_S" git status --porcelain --untracked-files=no 2>/dev/null || return 1
+  sum=$(upr_run "${1%/tree}" "$1" "$GIT_READ_S" git diff HEAD --no-ext-diff 2>/dev/null | cksum; exit "${PIPESTATUS[0]}") || return 1
+  printf 'diff %s\n' "$sum"
 }
 
 # run_step <dir> <n> <log> — the step's script in <dir> with the CI env;
-# prints nothing, returns the step's true rc.
+# prints nothing, returns the step's true rc. 125 is "not isolated".
 run_step() {
-  local dir="$1" n="$2" log="$3" wd flags t envs=() kv rc
+  local dir="$1" n="$2" log="$3" wd flags t envs=() kv rc root="${1%/tree}" script UPR_ENV=()
   wd=$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .working_directory' "$RT/plan.json")
   flags=$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .shell_flags' "$RT/plan.json")
   while IFS= read -r -d '' kv; do envs+=("$kv"); done \
     < <(jq -j --argjson n "$n" '.[] | select(.n == $n) | .env | to_entries[] | "\(.key)=\(.value)\u0000"' "$RT/plan.json")
-  : > "$RT/github-output.$n"; : > "$RT/github-env.$n"
+  # The script is in the root-owned dir: a step cannot rewrite the next one.
+  script="$HEAD_U/step-$n.${log##*/step-"$n".}.sh"
+  sed "s#@CI_LOCAL_RT@#$root/rt#g" "$RT/step-$n.sh" > "$script" && chmod 644 "$script" || return 125
   t=$(left); [ "$t" -gt 0 ] || return 124
+  UPR_ENV=(USER="${USER:-}" LANG="$STEP_LANG" LC_ALL="$STEP_LC_ALL" TERM="${TERM:-dumb}"
+    BH_SHELLCHECK_CACHE="$root/rt/shellcheck-cache" HARNESS_TEST_SANDBOX=1
+    CI=true GITHUB_ACTIONS=true GITHUB_WORKSPACE="$dir" GITHUB_EVENT_NAME=pull_request
+    GITHUB_BASE_REF="$BASE_REF" GITHUB_HEAD_REF="$HEAD_REF" GITHUB_SHA="$S_HEAD" GITHUB_REPOSITORY="$REPO"
+    RUNNER_TEMP="$root/rt" GITHUB_STEP_SUMMARY="$root/rt/step-summary.md" GITHUB_OUTPUT="$root/rt/github-output"
+    GITHUB_ENV="$root/rt/github-env")
+  for kv in ${envs[@]+"${envs[@]}"}; do
+    kv="${kv//@CI_LOCAL_RT@/$root/rt}"
+    upr_env_ok "$kv" 2>/dev/null || kv="${kv%%=*}="
+    UPR_ENV+=("$kv")
+  done
   # shellcheck disable=SC2086
-  env -i -C "$dir/${wd}" PATH="$PATH" HOME="${HOME:-/root}" USER="${USER:-}" LANG="$STEP_LANG" \
-      LC_ALL="$STEP_LC_ALL" TERM="${TERM:-dumb}" TMPDIR="${TMPDIR:-/tmp}" XDG_CACHE_HOME="${XDG_CACHE_HOME:-}" \
-      BH_SHELLCHECK_CACHE="$BH_SHELLCHECK_CACHE" HARNESS_TEST_SANDBOX=1 \
-      CI=true GITHUB_ACTIONS=true GITHUB_WORKSPACE="$dir" GITHUB_EVENT_NAME=pull_request \
-      GITHUB_BASE_REF="$BASE_REF" GITHUB_HEAD_REF="$HEAD_REF" GITHUB_SHA="$HEAD_SHA" GITHUB_REPOSITORY="$REPO" \
-      RUNNER_TEMP="$RT" GITHUB_STEP_SUMMARY="$RT/step-summary.md" GITHUB_OUTPUT="$RT/github-output.$n" \
-      GITHUB_ENV="$RT/github-env.$n" "${envs[@]}" \
-      timeout "$t" bash $flags "$RT/step-$n.sh" < /dev/null > "$log" 2>&1 &
+  upr_prep "$root" "$dir/${wd}" "$t" bash $flags "$script" > "$log" 2>&1 || return 125
+  # Its own process group: a TERM to this script's group reaches the step once,
+  # through the trap above.
+  UPR_CMD=(setsid "${UPR_CMD[@]}")
+  ( upr_go ) > "$log" 2>&1 &
   CHILD=$!
   wait "$CHILD"; rc=$?
   CHILD=""
-  return "$rc"
+  upr_rc "$rc" 2>> "$log"
 }
 
-# base_wt — add the detached worktree of the fork once, in THIS shell so the
-# EXIT trap sees it. rc 1 when it cannot be added.
+# base_wt — make the fork's snapshot once, in THIS shell so the EXIT trap sees
+# it. rc 1 when it cannot be made.
 base_wt() {
   if [ "$BASE_WT_STATE" = none ]; then
-    if git -C "$TREE" worktree add -q --detach "$BASE_WT" "$FORK" >/dev/null 2>"$RT/base-add.err"; then
+    if snap BASE 2>"$RT/base-add.err"; then
       BASE_WT_STATE=added
     else
       BASE_WT_STATE=failed
@@ -269,7 +304,7 @@ record() { # <n> <job> <step> <state> <rc> <secs> <reason>
   printf 'ci-local: %s %s / %s (%ss)%s\n' "$4" "$2" "$3" "$6" "${7:+ — $7}"
 }
 
-before=$(tracked "$HEAD_WT")
+[ -n "$ISO_WHY" ] || before=$(tracked "$HEAD_WT") || ISO_WHY="the tracked files could not be read before the first step"
 while IFS=$'\t' read -r n job step action reason; do
   case "$action" in
     skip) n_skip=$((n_skip + 1)); record "$n" "$job" "$step" SKIP - 0 "$reason"; continue ;;
@@ -278,6 +313,9 @@ while IFS=$'\t' read -r n job step action reason; do
   if [ -n "$LOCALE_WHY" ]; then
     n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN - 0 "$LOCALE_WHY"; continue
   fi
+  if [ -n "$ISO_WHY" ]; then
+    n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN 125 0 "$ISO_WHY"; continue
+  fi
   jq -r --argjson n "$n" '.[] | select(.n == $n) | .script' "$RT/plan.json" > "$RT/step-$n.sh"
   coe=$(jq -r --argjson n "$n" '.[] | select(.n == $n) | .continue_on_error' "$RT/plan.json")
   t0=$SECONDS
@@ -285,8 +323,13 @@ while IFS=$'\t' read -r n job step action reason; do
     n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN - 0 "no budget left (--budget $BUDGET)"; continue
   fi
   run_step "$HEAD_WT" "$n" "$OUT/step-$n.log"; rc=$?
+  if [ "$rc" = 125 ]; then
+    n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN 125 $((SECONDS - t0)) "not isolated: $(lastline "$OUT/step-$n.log")"; continue
+  fi
   n_ran=$((n_ran + 1))
-  after=$(tracked "$HEAD_WT")
+  if ! after=$(tracked "$HEAD_WT"); then
+    n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN "$rc" $((SECONDS - t0)) "the tracked files could not be read after the step (limit $GIT_READ_S s)"; continue
+  fi
   if [ "$after" != "$before" ]; then
     paths=$(diff <(printf '%s\n' "$before") <(printf '%s\n' "$after") | grep -v '^> diff ' | sed -n 's/^> ...//p' | tr '\n' ' ')
     [ -n "$paths" ] || paths="(the content of a file that was already changed)"
@@ -308,10 +351,11 @@ while IFS=$'\t' read -r n job step action reason; do
     run_step "$BASE_WT" "$n" "$OUT/step-$n.base.log"; b=$?
     [ "$b" = 124 ] && SPENT=1
   else
-    b="none: git worktree add of ${FORK:0:12} failed: $(head -1 "$RT/base-add.err")"
+    b="none: the snapshot of ${FORK:0:12} failed: $(head -1 "$RT/base-add.err")"
   fi
   why=$(why "$OUT/step-$n.log")
   case "$b" in
+    125) n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN "$rc" $((SECONDS - t0)) "red here (rc $rc), the base check was not isolated" ;;
     none:*) n_cnr=$((n_cnr + 1)); record "$n" "$job" "$step" COULD-NOT-RUN "$rc" $((SECONDS - t0)) "red here (rc $rc), base check could not run: ${b#none: }" ;;
     0) n_red=$((n_red + 1)); record "$n" "$job" "$step" RED "$rc" $((SECONDS - t0)) "$why"
        printf 'CI-LOCAL %s / %s: %s\n' "$job" "$step" "$why" >> "$OUT/findings.txt" ;;

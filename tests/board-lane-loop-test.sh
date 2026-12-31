@@ -41,5 +41,12 @@ for P in $PROMPTS; do
     && ok || bad "$N: the second sighting escalates once, it does not re-derive"
 done
 
+# BH-11957: the egress fence lets a watcher session reach the board hosts and the
+# harness's own services (bin/lib/egress.sh, _eg_own_hosts). Each direct URL
+# variable that a board prompt calls must be one of those. The check is here and
+# not in egress-default.bh-11957: this suite already runs on every prompt change.
+URLS=$(grep -hoE 'curl[^`]*\$\{?[A-Z_]*URL' "$DIR"/prompts/*-os.md | grep -oE '[A-Z_]*URL$' | sort -u | tr '\n' ' ')
+[ "$URLS" = "LOCKS_URL " ] && ok || bad "a board prompt calls a service that the egress fence does not know: $URLS"
+
 echo "board-lane-loop-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

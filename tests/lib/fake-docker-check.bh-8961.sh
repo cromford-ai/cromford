@@ -8,11 +8,14 @@
 #   image inspect <img>   rc 1 when $FAKE_DOCKER_NO_IMAGE exists, else rc 0
 #   run [opts] <img> <argv...>
 #                         Needs --rm, --name, one -v <dir>:/work, one
-#                         -v <file>:/check/cmd.sh:ro and -w /work, else rc 125.
+#                         -v <dir>/.git:/work/.git:ro, one
+#                         -v <file>:/check/cmd.sh:ro, -w /work, --user
+#                         65534:65534, --cap-drop ALL and --security-opt
+#                         no-new-privileges (BH-11957), else rc 125.
 #                         Runs <argv> with /check/cmd.sh read as the mounted
-#                         file, in <dir>, in a new session, under `env -i` (no
-#                         variable of the caller reaches it, as in a container
-#                         run with no -e), with PATH set to a dir whose `sleep`
+#                         file, in <dir>, in a new session, under `env -i` with
+#                         the -e NAME=VALUE words (no other variable of the
+#                         caller reaches it), with PATH set to a dir whose `sleep`
 #                         sleeps for its argument / $FAKE_DOCKER_TIME_SCALE
 #                         (default 1). The session id goes to
 #                         $FAKE_DOCKER_STATE/<name>.pid while it runs. A TERM
@@ -50,7 +53,7 @@ case "${1:-}" in
 esac
 
 [ -e "${FAKE_DOCKER_NO_IMAGE:-/nonexistent}" ] && { echo "fake docker: no such image" >&2; exit 125; }
-rm_flag=""; name=""; work=""; cmdfile=""; wdir=""
+rm_flag=""; name=""; work=""; cmdfile=""; wdir=""; gitro=""; user=""; caps=""; sec=""; envs=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --rm) rm_flag=1; shift ;;
@@ -58,9 +61,14 @@ while [ $# -gt 0 ]; do
     --label|--cpus|--network) shift 2 ;;
     --cpus=*|--label=*|--network=*) shift ;;
     -w) wdir="$2"; shift 2 ;;
+    --user) user="$2"; shift 2 ;;
+    --cap-drop) caps="$2"; shift 2 ;;
+    --security-opt) sec="$2"; shift 2 ;;
+    -e) case "$2" in *=*) envs+=("$2") ;; *) echo "fake docker: -e $2 would pass a variable of the box" >&2; exit 125 ;; esac; shift 2 ;;
     -v)
       case "$2" in
         *:/work) work="${2%:/work}" ;;
+        *:/work/.git:ro) gitro="${2%:/work/.git:ro}" ;;
         *:/check/cmd.sh:ro) cmdfile="${2%:/check/cmd.sh:ro}" ;;
         *) echo "fake docker: unexpected mount $2" >&2; exit 125 ;;
       esac
@@ -72,6 +80,10 @@ done
 image="${1:-}"; shift || true
 if [ -z "$rm_flag" ] || [ -z "$name" ] || [ -z "$work" ] || [ -z "$cmdfile" ] || [ "$wdir" != /work ] || [ -z "$image" ]; then
   echo "fake docker: run needs --rm, --name, -v <dir>:/work, -v <file>:/check/cmd.sh:ro and -w /work" >&2
+  exit 125
+fi
+if [ "$gitro" != "$work/.git" ] || [ "$user" != 65534:65534 ] || [ "$caps" != ALL ] || [ "$sec" != no-new-privileges ]; then
+  echo "fake docker: run needs --user 65534:65534, --cap-drop ALL, --security-opt no-new-privileges and a read-only .git mount" >&2
   exit 125
 fi
 args=()
@@ -86,7 +98,7 @@ EOF
 chmod +x "$shim/sleep"
 
 cd "$work" || exit 125
-setsid env -i PATH="$shim:/usr/bin:/bin" HOME=/nonexistent "${args[@]}" &
+setsid env -i PATH="$shim:/usr/bin:/bin" HOME=/nonexistent "${envs[@]}" "${args[@]}" &
 child=$!
 echo "$child" > "$STATE/$name.pid"
 trap 'kill -KILL -- "-$child" 2>/dev/null; rm -f "$STATE/$name.pid"; exit 143' TERM INT

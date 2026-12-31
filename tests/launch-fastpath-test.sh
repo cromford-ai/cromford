@@ -166,7 +166,7 @@ case "$ARGS" in
     [ "$PAGE" = 1 ] || SEND 200 '[]'
     [ -f "$HARNESS/fixture/issue-$n.json" ] || SEND 404 '{"message":"Not Found"}'
     t=$(cat "$HARNESS/trim-comments" 2>/dev/null || echo 200)
-    SEND 200 "$(jq -c --argjson t "$t" '[ (.comments // [])[] ] | .[:$t]' \
+    SEND 200 "$(jq -c --argjson t "$t" '[ (.comments // [])[] | {author_association:"OWNER"} + . ] | .[:$t]' \
                  "$HARNESS/fixture/issue-$n.json")" ;;
   *"/issues/"*)
     n=$(printf '%s' "$ARGS" | sed -nE 's#.*/issues/([0-9]+).*#\1#p')

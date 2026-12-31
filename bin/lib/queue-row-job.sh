@@ -337,7 +337,8 @@ _qrj_leadreview() {
 #   (BH-8030), or rc 1 with the name of the first bad field on stdout. Only the
 #   documented fields are carried, each held to the charset the machine body
 #   (bin/lib/console-preview-job.sh) checks again: `slug` owner/repo, `pr` a
-#   number, `head` 40 lowercase hex, `alias` a Pages branch alias, `acct` an
+#   number, `head` 40 lowercase hex, `alias` a Pages branch alias that is not
+#   reserved (cpv_alias_ok, bin/lib/console-pages.sh), `acct` an
 #   account id, `project` a Pages project name, `wrangler` x.y.z. The key must
 #   be CP-<pr>-<head8>-<job>.
 _qrj_console_preview() {
@@ -353,7 +354,9 @@ _qrj_console_preview() {
       slug)     [[ "$v" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || { printf 'slug'; return 1; } ;;
       pr)       [[ "$v" =~ ^[0-9]{1,9}$ ]] || { printf 'pr'; return 1; }; pr="$v" ;;
       head)     [[ "$v" =~ ^[0-9a-f]{40}$ ]] || { printf 'head'; return 1; }; head="$v" ;;
-      alias)    [[ "$v" =~ ^[a-z0-9][a-z0-9-]{0,27}$ ]] || { printf 'alias'; return 1; } ;;
+      alias)
+        declare -F cpv_alias_ok >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/console-pages.sh" 2>/dev/null
+        [[ "$v" =~ ^[a-z0-9][a-z0-9-]{0,27}$ ]] && cpv_alias_ok "$v" 2>/dev/null || { printf 'alias'; return 1; } ;;
       acct)     [[ "$v" =~ ^[0-9a-zA-Z-]{6,64}$ ]] || { printf 'acct'; return 1; } ;;
       project)  [[ "$v" =~ ^[a-z0-9][a-z0-9-]{0,57}$ ]] || { printf 'project'; return 1; } ;;
       wrangler) [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { printf 'wrangler'; return 1; } ;;

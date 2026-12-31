@@ -22,7 +22,8 @@
 #     checkouts rv*, wt*, r[0-9]*, bh[0-9]*, pr[0-9]*, pb*-*, lanes-build.*,
 #     review-prs-*, a lead-review worker's own lr[0-9]* dir and a
 #     rules-pack-snap.* snapshot a killed worker left, and the project-3 project
-#     tests' fr[0-9]*-template-* copies);
+#     tests' fr[0-9]*-template-* copies, and the upr.* snapshot of a killed
+#     unprivileged run, bin/lib/unpriv-run.sh);
 #   - it is not a symlink, socket or FIFO, and sits on the same mount as /tmp;
 #   - its NEWEST mtime anywhere inside is older than MIN_AGE_MIN minutes
 #     (default 180), read within TMP_SWEEP_SCAN_TIMEOUT_S, else it is kept;
@@ -103,7 +104,7 @@ ROOT="${TMP_SWEEP_ROOT:-/tmp}"
 PROC="${TMP_SWEEP_PROC:-/proc}"
 NOW_S="${TMP_SWEEP_NOW:-$(date +%s)}"
 STOPGAP="${TMP_SWEEP_STOPGAP_FILE:-/etc/cron.d/tmp-sweep}"
-PATTERNS="${TMP_SWEEP_PATTERNS:-pb*-proto pb*-sg bh*-proto bh*-rp scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]* lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-* fr[0-9]*-template-*}"
+PATTERNS="${TMP_SWEEP_PATTERNS:-pb*-proto pb*-sg bh*-proto bh*-rp scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]* lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-* fr[0-9]*-template-* upr[.-]*}"
 CLAIMS="${TMP_SWEEP_CLAIMS:-$H/state/claims}"
 HOST=$(hostname)
 

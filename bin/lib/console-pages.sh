@@ -19,6 +19,17 @@ CONSOLE_PAGES_SHA_KEY=deploy.console-ui.sha
 
 console_pages_project() { printf '%s\n' "${CONSOLE_PAGES_PROJECT:-mission-control}"; }
 
+# cpv_alias_ok <alias> — rc 0 when a PR preview may deploy under <alias>
+# (BH-11957). Refused: `main` (Pages serves that branch as production),
+# `production`, `postmerge-qa` (the alias bin/console-postmerge-qa.sh deploys the
+# shipped build to), and <8 hex>, the name of a production deployment's own URL.
+# A name Pages would rewrite is refused too, so `MAIN` is.
+cpv_alias_ok() {
+  case "${1:-}" in main|production|postmerge-qa|*-) return 1 ;; esac
+  [[ "${1:-}" =~ ^[0-9a-f]{8}$ ]] && return 1
+  [[ "${1:-}" =~ ^[a-z0-9-]{1,28}$ ]]
+}
+
 console_pages_url() {
   local u="${CONSOLE_PAGES_URL:-https://console.example.pages.dev}"
   while [ "${u%/}" != "$u" ]; do u=${u%/}; done

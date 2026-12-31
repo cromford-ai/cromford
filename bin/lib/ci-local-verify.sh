@@ -32,12 +32,18 @@
 #                           off            rc 4  cl_on says 0
 #   cl_run_tree <wt> <base> <out> [args...]
 #                         cl_run for a PR's tree that nobody reviewed: main's
-#                         bin/ci-local.sh runs as nobody, with an emptied
-#                         environment, on a snapshot of <wt> (ptr_judge in
+#                         bin/ci-local.sh, never the PR's copy. A copy that
+#                         isolates each step itself (it loads
+#                         bin/lib/unpriv-run.sh, BH-11957) runs as the caller:
+#                         only root can drop a step to nobody, and a step must
+#                         not share a user with the script that judges it. An
+#                         older copy runs as nobody, with an emptied environment,
+#                         on a snapshot of <wt> (ptr_judge in
 #                         bin/lib/pr-tree-run.sh). The same words and rcs, and
 #                         skipped = main ships no executable bin/ci-local.sh,
 #                         whatever the PR adds. <out> holds findings.txt,
-#                         steps.tsv and the step logs joined in logs.txt.
+#                         steps.tsv and the step logs (joined in logs.txt
+#                         when an older copy ran).
 #   cl_findings <out>     <out>/findings.txt, at most 40 lines.
 #   cl_verify_lines <wt> <base> <out> [args...]  (args go to bin/ci-local.sh, e.g. --skip-rules-pack, BH-10018)
 #                         The fix-round verify block: `== ci-local ==`, the
@@ -45,7 +51,8 @@
 #                         `CI_LOCAL_EXIT: 0` (clean) or `CI_LOCAL_EXIT: <word>`.
 #                         Runs main's bin/ci-local.sh on <wt> (cl_run_tree).
 #
-# Knobs: CI_LOCAL_GATE, CI_LOCAL_BUDGET_S (catalog/lanes.d/_lib.ci-local.json).
+# Knobs: CI_LOCAL_GATE, CI_LOCAL_BUDGET_S (catalog/lanes.d/_lib.ci-local.json) and
+# CI_LOCAL_GIT_READ_S (catalog/lanes.d/_lib.ci-local.knobs.d/).
 
 _CL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Seconds over the budget before the kill, so ci-local can report its own timeout.
@@ -60,6 +67,8 @@ _cl_default() {
     [ -r "$f" ] || continue
     v=$(jq -r --arg e "$1" '.libs[]? | select(.id == "ci-local") | .knobs[]?
                | select(.env == $e) | .default // empty' "$f" 2>/dev/null)
+    # A newer knob is its own file beside the fragment (BH-4987).
+    [ -n "$v" ] || v=$(jq -r --arg e "$1" 'select(.env == $e) | .default // empty' "${f%.json}.knobs.d/$1.json" 2>/dev/null)
     [ -n "$v" ] && break
   done
   printf '%s' "$v"
@@ -100,6 +109,15 @@ cl_budget() {
   printf '%s' "$v"
 }
 
+# cl_git_read_s — CI_LOCAL_GIT_READ_S, resolved as cl_budget is.
+cl_git_read_s() {
+  local v
+  v=$(_cl_knob CI_LOCAL_GIT_READ_S)
+  case "$v" in ''|*[!0-9]*) v="" ;; *) { [ "$v" -lt 5 ] || [ "$v" -gt 900 ]; } && v="" ;; esac
+  [ -n "$v" ] || v=$(_cl_default CI_LOCAL_GIT_READ_S)
+  printf '%s' "$v"
+}
+
 # _cl_budget_capped — cl_budget, lowered to CL_BUDGET_CAP by a caller with its own
 # deadline (the lead review). rc 1 when there is no number.
 _cl_budget_capped() {
@@ -131,6 +149,18 @@ cl_run() {
   _cl_word "$rc" "$out"
 }
 
+# _cl_run_isolating <wt> <base> <out> [args...] — cl_run with main's copy when it
+# isolates its own steps. rc 9 and no output: it does not, so nothing ran.
+_cl_run_isolating() (
+  wt="$1" base="$2" out="$3"; shift 3
+  PTR_W=""; PTR_PID=""   # an open snapshot is the caller's
+  trap ptr_close EXIT; trap 'exit 143' TERM INT HUP
+  ptr_open "$wt" "$base" >/dev/null && ptr_tool "$(ptr_trusted_ref "$wt" "$base")" >/dev/null \
+    || { printf '%s\n' "$PTR_WHY" > "$out.stdout"; echo could-not-run; exit 2; }
+  [ -r "$PTR_TOOL/bin/lib/unpriv-run.sh" ] && grep -qF '/lib/unpriv-run.sh' "$PTR_TOOL/bin/ci-local.sh" || exit 9
+  cl_run "$PTR_TOOL/bin/ci-local.sh" "$wt" "$base" "$out" "$@"
+)
+
 cl_run_tree() {
   local wt="${1:-}" base="${2:-}" out="${3:-}" budget rc=0
   shift 3 2>/dev/null || { echo could-not-run; return 2; }
@@ -142,6 +172,9 @@ cl_run_tree() {
   ptr_ships "$wt" "$base" bin/ci-local.sh || rc=$?
   if [ "$rc" = 1 ]; then echo skipped; return 3; fi
   budget=$(_cl_budget_capped) && [ "$rc" = 0 ] || { echo could-not-run; return 2; }
+  _cl_run_isolating "$wt" "$base" "$out" "$@"; rc=$?
+  [ "$rc" = 9 ] || return "$rc"
+  rc=0
   ptr_judge "$wt" "$base" $((budget + _CL_GRACE_S)) "$out" bin/ci-local.sh -- --budget "$budget" "$@" || rc=$?
   mv -f "$out/stdout" "$out.stdout" 2>/dev/null; mv -f "$out/stderr" "$out.stderr" 2>/dev/null
   _cl_word "$rc" "$out"

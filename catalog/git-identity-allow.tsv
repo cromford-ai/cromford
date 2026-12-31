@@ -34,3 +34,4 @@ bin/lib/mr-red-map.sh	user.email=mr-red@harness	scratch	mrm proof snapshot: a pr
 bin/lib/mr-red-map.sh	user.email=mr-red@invalid	scratch	mrm merges the PR into a detached temp worktree (mr-red-tree.XXXXXX) that mrm_tree_rm removes; nothing pushes it (BH-9540)
 bin/prequeue-combined.sh	user.email=prequeue-combined@localhost	scratch	the trial merge of main and the candidate heads in a --shared clone under the run's work dir; nothing pushes it (BH-10235)
 bin/suite-break-sample.sh	user.email=sample@harness	scratch	sgit commits the HEAD snapshot in the sampler's private temp repo; nothing pushes it
+bin/lib/unpriv-run.sh	user.email=unpriv-run@harness	scratch	the snapshot commit of the tree that an isolated PR command runs in; nothing pushes it

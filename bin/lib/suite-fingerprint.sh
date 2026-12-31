@@ -65,6 +65,11 @@
 #
 # The root is $HARNESS_CHECKOUT, else the git toplevel of $PWD. No other default.
 
+# The selector and the fast-lint list run from beside this file, never from the
+# tree that is fingerprinted: that tree can be a branch under test, and the
+# caller's environment holds the ledger credential.
+SFP_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
 SFP_OUT_OF_TREE_RE='RATCHET_BASE|origin/main|merge-base|git[ \t]+fetch|ls-remote|gh[ \t]+api|/root/harness/(state|logs|builds)'
 
 _sfp_sha256() { # _sfp_sha256 <file>... — `<hex>  <file>` lines
@@ -134,10 +139,10 @@ _sfp_compute() {
   git -C "$root" ls-tree -r -t --full-tree -z "$rsha" | tr '\0' '\n' \
     | awk '{ i = index($0, "\t"); split(substr($0, 1, i - 1), a, " "); print substr($0, i + 1) "\t" a[3] }' > "$w/tree" \
     || { echo "suite-fingerprint: git ls-tree failed" >&2; return 2; }
-  "$root/bin/test-impact.sh" --root "$root" inputs > "$w/inputs" \
+  "$SFP_BIN/test-impact.sh" --root "$root" inputs > "$w/inputs" \
     || { echo "suite-fingerprint: bin/test-impact.sh inputs failed" >&2; return 2; }
   [ -s "$w/inputs" ] || { echo "suite-fingerprint: bin/test-impact.sh inputs printed nothing" >&2; return 2; }
-  "$root/bin/fast-lints.sh" --list > "$w/fast" 2>/dev/null \
+  "$SFP_BIN/fast-lints.sh" --list > "$w/fast" 2>/dev/null \
     || { echo "suite-fingerprint: bin/fast-lints.sh --list failed" >&2; return 2; }
   : > "$w/never"
   [ -r "$root/catalog/suite-reuse-never.tsv" ] && cp "$root/catalog/suite-reuse-never.tsv" "$w/never"

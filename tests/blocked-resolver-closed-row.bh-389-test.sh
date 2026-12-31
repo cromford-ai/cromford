@@ -170,7 +170,7 @@ BEAT_LN=$(grep -n '^BEAT build$' "$T/seq.txt" | head -1 | cut -d: -f1)
 # 2. The ticket says ABANDON -> br_hold_abandon closes the PR -> abandoned.
 # ============================================================================
 CLEAN; JOBS_OK; SPENT 0; ROW
-jq -nc --arg c "$(ISO 1800)" '[{body:"ABANDON — the operator: drop this one.",created_at:$c,user:{type:"User"}}]' \
+jq -nc --arg c "$(ISO 1800)" '[{body:"ABANDON — the operator: drop this one.",created_at:$c,author_association:"OWNER",user:{type:"User"}}]' \
   > "$T/comments-9.json"
 RUN
 [ "$(STATEJSON tproj-TK-9 | jq -r .outcome)" = ABANDONED ] && ok \

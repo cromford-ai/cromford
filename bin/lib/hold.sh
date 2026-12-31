@@ -27,8 +27,20 @@
 # the caller retries next tick instead of spending a rung on a rebuild GitHub
 # never authorised.
 #
+# WHO MAY SAY IT (BH-11957, F116 and F119). Anyone can comment on a public repo,
+# so a word that frees or ends work needs a trusted author: our own App, an
+# OWNER, MEMBER or COLLABORATOR, or a person GitHub says can write to the repo
+# (bin/lib/comment-trust.sh). On a ticket that is a lift, a done, an ABANDON and
+# a human-fix; HOLD and NEEDS-HUMAN stay open to every person, because they fail
+# safe. On a PR it is HOLD, RESUME and ABANDON. An untrusted word is as if it
+# were not there, and a held answer names the newest lift that was ignored:
+# ` (ignored RESUME by <login>)` at the end of the line. A clear answer never
+# carries that suffix: its readers take the last word as a time.
+#
 # Sourced, never executed. Two entry points:
-#   hold_classify <issue-json> <comments-json>   PURE (jq only, no network)
+#   hold_classify <issue-json> <comments-json> [owner/repo]
+#       jq, plus one permission read per author whose association cannot settle
+#       it (hold__trust). No such author, or no repo to ask about: no network.
 #   hold_check    <owner/repo> <issue-number>    the gh read, then hold_classify
 # Both print "<held|clear|unreadable><TAB><why>" and answer rc 1 / 0 / 2.
 # The held tails are hold:comment|title|body|label, abandon:comment, closed,
@@ -188,14 +200,15 @@ HOLD_HG_DONE_TAG_RE='<!--[ \t]*hg-done:g-[0-9]+[ \t]*-->'
 HOLD_HG_DONE_FIRST_RE='\A[ \t\r\n]*HUMAN-STEP-DONE:'
 export HOLD_HG_DONE_TAG_RE HOLD_HG_DONE_FIRST_RE
 
-# hold__self_load <comments-json>: when the thread holds `hg-done:`, source
-# bin/lib/harness-self.sh once per shell (in THIS shell, never in a $( )
+# hold__self_load <comments-json> [1]: when the thread holds `hg-done:`, or the
+# caller saw a hold word a person wrote through an App (the second argument, 1),
+# source bin/lib/harness-self.sh once per shell (in THIS shell, never in a $( )
 # subshell, so HARNESS_SELF_JQ_DEF reaches the caller) and set HOLD__APPS to
 # the HARNESS_SELF_APPS JSON array. Otherwise, or when it does not load,
 # HOLD__APPS is `[]`.
 hold__self_load() {
   HOLD__APPS='[]'
-  case "${1:-}" in *hg-done:*) ;; *) return 0 ;; esac
+  case "${2:-0}${1:-}" in 1*|*hg-done:*) ;; *) return 0 ;; esac
   if ! command -v harness_self_apps_json >/dev/null 2>&1; then
     # shellcheck source=bin/lib/harness-self.sh
     . "${BASH_SOURCE[0]%/*}/harness-self.sh" >/dev/null 2>&1 || return 0
@@ -206,6 +219,18 @@ hold__self_load() {
 }
 # The jq def of hs_ours when harness-self.sh did not load: nothing is ours.
 HOLD__NOT_OURS_DEF='def hs_ours($apps): false;'
+# The trust rules (BH-11957). A box that synced this file before
+# comment-trust.sh keeps the association half of the rule: an owner still lifts,
+# a stranger does not, and nobody is asked about.
+# shellcheck source=bin/lib/comment-trust.sh
+CT_LAZY=1 . "${BASH_SOURCE[0]%/*}/comment-trust.sh" 2>/dev/null || true
+[ -n "${CT_JQ_RULES:-}" ] || CT_JQ_RULES='
+    def ct_ours($apps): hs_ours($apps);
+    def ct_trusted($apps): ct_ours($apps) or ((((.user // {}).type // "") | ascii_downcase) != "bot"
+      and (((.author_association // "") | IN("OWNER", "MEMBER", "COLLABORATOR"))
+        or (.trust == "tracker" and .html_url == null and .issue_url == null)));
+    def ct_ambiguous: false;
+'
 # A PERSON HAS TAKEN THE FIX (BH-5125). On 2026-10-07 triage skipped #5022 four
 # ticks running with "fix round … is already in progress (orchestrator/operator)":
 # the operator had posted a narrowing comment, which was DIRECTION for the next agent
@@ -283,6 +308,10 @@ hold__read() {
 # it was neither of those; neutral otherwise. A negated lead word is neutral,
 # never a hold: the sentence was about lifting.
 #
+# A `>` QUOTED LINE IS SOMEBODY ELSE'S WORD (BH-11957, unq): it neither lifts
+# nor abandons. An owner who quotes a stranger's RESUME to say no to it must not
+# lend it their own trust.
+#
 # A comment that OPENS with `HOLD:` or `HOLD —` (HOLD_LEAD_RE, BH-6091) is
 # DECISIVE-HOLD, asked right after the lead-lift and before the lift
 # vocabulary: "HOLD: the lead reversed the RESUME above" is a hold.
@@ -311,13 +340,14 @@ hold__read() {
 # original index breaks ties, so two comments in the same second keep the order
 # GitHub gave them.
 HOLD__JQ_DEFS='
+    def unq: split("\n") | map(select(test("^[ \t]*>") | not)) | join("\n");
     def decide: if test($nh) and test($gl) then "golive"
                 elif test($nh) then "needs-human"
                 elif test($hf) then "human-fix"
                 elif test($lead) then (if test($neg) then "none" else "lift" end)
                 elif test($holdlead) then "hold"
-                elif test($lift) and ((test($neg)) | not) then "lift"
-                elif test($ab) and ((test($neg)) | not) then "abandon"
+                elif (unq | test($lift)) and ((test($neg)) | not) then "lift"
+                elif (unq | test($ab)) and ((test($neg)) | not) then "abandon"
                 elif test($done) then "done"
                 elif test($hold) then "hold"
                 else "none" end;
@@ -333,10 +363,108 @@ HOLD__JQ_DEFS='
       ] | sort_by([.k, .i]) | reverse;
     def people($c): thread($c) | map(select(.bot | not));
 '
+# The same three names for a PR thread, line-anchored (hold_classify_thread).
+HOLD__PR_JQ_DEFS='
+    def unq: .;
+    def decide: if test($lift) then "lift" elif test($ab) then "abandon" elif test($hold) then "hold" else "none" end;
+    def hit($re): [ (split("\n")[] | sub("\r$"; "")) | select(test($re)) ] | first // "";
+    def say($re): (hit($re) | gsub("\t"; " ") | .[0:160]) as $l | if $l == "" then "" else " " + $l end;
+    def people($c): [ ($c | to_entries[])
+          | select((.value | type) == "object")
+          | select((((.value.user // {}).type // "") | ascii_downcase) != "bot")
+          | { body: ((.value.body // "") | tostring | gsub("\r"; "")), at: ((.value.created_at // "") | tostring), i: .key }
+          | . + { k: (if (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) then .at else "" end) }
+        ] | sort_by([.k, .i]) | reverse;
+'
+# WHO SAID IT (BH-11957), over the REST row $c[.i] of a thread() or people()
+# row. believed: the author may say a word that needs trust; $writers is the
+# lower-case logins hold__trust read as writers. kept: a word that STOPS work,
+# from an author whose permission could not be read ($unread); hold__settle runs
+# the classify with it and without it. ignored: the suffix a held
+# answer ends with, for the newest row of $drop (newest first) that is of one
+# of $kinds and newer than $from (null = any).
+HOLD__TRUST_JQ_DEFS='
+    def login: ((.user // {}).login // "") | tostring;
+    def believed($c; $apps; $writers): $c[.i]
+        | ct_trusted($apps) or (ct_ambiguous and (login | ascii_downcase) as $l | $l != "" and ($writers | index($l)) != null);
+    def kept($c; $unread): (.d | IN("hold", "abandon", "human-fix"))
+        and ($c[.i] | ct_ambiguous and (login | ascii_downcase) as $l | ($unread | index($l)) != null);
+    def ignored($c; $drop; $kinds; $from; $word):
+        [ $drop[] | select(.d as $d | $kinds | index($d)) | select($from == null or [.k, .i] > [$from.k, $from.i]) ] | first
+        | if . == null then "" else
+            (if .d == "done" then "HUMAN-STEP-DONE" else (.body | unq | match($word).string | gsub("^\\s+"; "") | gsub("\\s+"; " ") | ascii_upcase) end) as $w
+            | " (ignored " + $w + " by " + ($c[.i] | login | gsub("[^A-Za-z0-9_\\[\\]-]"; "") | if . == "" then "unknown" else .[0:60] end) + ")"
+          end;
+'
 
-# hold_classify <issue-json> <comments-json>
+# hold__trust <comments-json> <issue-json> <owner/repo or empty> <kinds-json>
+#   <jq-defs> <jq args...> — WHO MUST BE ASKED ABOUT, before the classify. Sets
+#   HOLD__APPS (hold__self_load) and HOLD__WRITERS, a JSON array of lower-case
+#   logins that can write, and HOLD__UNREAD, those GitHub gave no answer for.
+#   Only a person who said one of <kinds>, whose
+#   association is ambiguous, is asked about, once each. The repo is the
+#   argument, else the first GitHub URL a row carries, else the issue's
+#   repository_url; with none nobody is asked and each of them is unread.
+hold__trust() {
+  local cj="$1" ij="$2" slug="$3" kinds="$4" defs="$5" kind val app=0 out="" un="" logins="" rc
+  shift 5
+  HOLD__WRITERS='[]' HOLD__UNREAD='[]'
+  while IFS=$'\t' read -r kind val; do
+    case "$kind" in
+      app)   app=1 ;;
+      slug)  [ -n "$slug" ] || slug="$val" ;;
+      login) logins="$logins$val"$'\n' ;;
+    esac
+  done < <({ printf '%s\n' "$ij"; printf '%s\n' "$cj"; } | jq -rn --argjson kinds "$kinds" "$@" \
+      "$HOLD__NOT_OURS_DEF$CT_JQ_RULES$defs$HOLD__TRUST_JQ_DEFS"'
+      input as $i | input as $c
+      | [ people($c)[] | select((.body | decide) as $d | $kinds | index($d)) | $c[.i] ] as $w
+      | (if any($w[]; .performed_via_github_app != null) then "app" else empty end),
+        ([ $w[] | select(ct_ambiguous and (ct_trusted([]) | not)) | login | ascii_downcase | select(. != "") ] | unique
+          | if length == 0 then empty else
+              ([ ($c[] | objects | .issue_url, .html_url, .url), ($i | objects | .repository_url) | strings
+                 | capture("^https://(api\\.github\\.com/repos|github\\.com)/(?<s>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/|$)").s ]
+                | first // empty | "slug\t" + .),
+              (.[] | "login\t" + .)
+            end)' 2>/dev/null)
+  hold__self_load "$cj" "$app"
+  [ -n "$logins" ] || return 0
+  if [ -n "$slug" ] && command -v ct_can_write >/dev/null 2>&1; then
+    while IFS= read -r val; do
+      [ -n "$val" ] || continue
+      rc=0; ct_can_write "$slug" "$val" || rc=$?
+      case "$rc" in 0) out="$out$val"$'\n' ;; 1) ;; *) un="$un$val"$'\n' ;; esac
+    done <<<"$logins"
+  else
+    un="$logins"
+  fi
+  [ -z "$out" ] || HOLD__WRITERS=$(printf '%s' "$out" | jq -Rnc '[inputs]' 2>/dev/null) || HOLD__WRITERS='[]'
+  [ -z "$un" ] || HOLD__UNREAD=$(printf '%s' "$un" | jq -Rnc '[inputs]' 2>/dev/null) || HOLD__UNREAD='[]'
+  return 0
+}
+
+# hold__settle <classify fn> <args...> — the answer when an author's permission
+# may be unread. <classify fn> runs with no unread author; when that is clear and
+# someone is unread, it runs again with their stop words kept. Two different
+# answers mean the thread turns on a read that failed: unreadable, never clear.
+hold__settle() {
+  local a b
+  a=$("$1" '[]' "${@:2}")
+  case "$a" in clear*) ;; *) printf '%s' "$a"; return 0 ;; esac
+  if [ "$HOLD__UNREAD" != '[]' ]; then
+    b=$("$1" "$HOLD__UNREAD" "${@:2}")
+    [ "$a" = "$b" ] || { printf 'unreadable\tcannot read if %s may stop this work (%s)' \
+      "$(jq -r 'join(", ")' <<<"$HOLD__UNREAD" 2>/dev/null)" "$(printf '%s' "${b#*$'\t'}" | tr '\t' ' ')"; return 0; }
+  fi
+  printf '%s' "$a"
+}
+
+# hold_classify <issue-json> <comments-json> [owner/repo]
 #   Input: the REST issue object (state, title, body, labels[].name) and the
-#   REST comments array (body, created_at, user.type).
+#   REST comments array (body, created_at, user.login, user.type,
+#   author_association; a URL field names the repo when the argument does not).
+#   An in-app board adapter builds its rows itself and marks a person's row
+#   `trust: "tracker"`.
 #   stdout: "held\t<why>" | "clear\t<why>" | "unreadable\t<why>"
 #   rc:     1 held, 0 clear, 2 unreadable.
 #
@@ -348,7 +476,7 @@ HOLD__JQ_DEFS='
 #   ABSENT IS NOT CLEAR (D11). An issue object that does not parse, or that
 #   carries no `state` at all, is UNREADABLE — never defaulted into an answer.
 hold_classify() {
-  local ij cj out apps selfdef
+  local ij cj out apps selfdef args
   ij=$(hold__read "${1:-}")
   cj=$(hold__read "${2:-}")
   [ -n "$cj" ] || cj='[]'
@@ -358,7 +486,11 @@ hold_classify() {
     || { printf 'unreadable\tthe issue json carries no state field\n'; return 2; }
   printf '%s' "$cj" | jq -e 'type=="array"' >/dev/null 2>&1 \
     || { printf 'unreadable\tthe comments json did not parse as an array\n'; return 2; }
-  hold__self_load "$cj"; apps=$HOLD__APPS
+  args=(--arg hold "$HOLD_COMMENT_RE" --arg lift "$HOLD_LIFT_RE" --arg neg "$HOLD_NEG_RE" --arg ab "$HOLD_ABANDON_RE"
+        --arg lead "$HOLD_LIFT_LEAD_RE" --arg holdlead "$HOLD_LEAD_RE" --arg mark "$HOLD_AMBIGUOUS_MARK"
+        --arg nh "$HOLD_NEEDS_HUMAN_RE" --arg hf "$HOLD_HUMAN_FIX_RE" --arg done "$HOLD_HUMAN_DONE_RE" --arg gl "$HOLD_GOLIVE_RE")
+  hold__trust "$cj" "$ij" "${3:-}" '["lift","done","abandon","human-fix"]' "$HOLD__JQ_DEFS" "${args[@]}"
+  apps=$HOLD__APPS
   selfdef=${HARNESS_SELF_JQ_DEF:-$HOLD__NOT_OURS_DEF}
   [ "$apps" = '[]' ] && selfdef=$HOLD__NOT_OURS_DEF
   # BOTH DOCUMENTS RIDE IN ON STDIN, and that is not a style choice. A thread is
@@ -370,20 +502,17 @@ hold_classify() {
   # silent about it. A pipe has no such ceiling, so the two JSON values are fed
   # to `jq -n` and picked up with `input`. Pinned in section 1 of the suite with
   # a thread larger than the argv limit.
-  out=$( { printf '%s\n' "$ij"; printf '%s\n' "$cj"; } | jq -rn \
-        --arg hold "$HOLD_COMMENT_RE" --arg lift "$HOLD_LIFT_RE" --arg neg "$HOLD_NEG_RE" \
-        --arg bodyre "$HOLD_BODY_RE" --arg ab "$HOLD_ABANDON_RE" --arg titlere "$HOLD_TITLE_RE" \
-        --arg lead "$HOLD_LIFT_LEAD_RE" --arg holdlead "$HOLD_LEAD_RE" --arg mark "$HOLD_AMBIGUOUS_MARK" \
-        --arg nh "$HOLD_NEEDS_HUMAN_RE" --arg hf "$HOLD_HUMAN_FIX_RE" --arg done "$HOLD_HUMAN_DONE_RE" \
-        --arg gl "$HOLD_GOLIVE_RE" \
-        --arg nhtag "$HOLD_NH_TAG_RE" --arg hgdone "$HOLD_HG_DONE_TAG_RE" --arg hgfirst "$HOLD_HG_DONE_FIRST_RE" \
-        --argjson selfapps "$apps" "$selfdef$HOLD__JQ_DEFS"'
+  # hold__settle calls it once or twice; $1 is the unread authors.
+  hold__ticket_jq() { { printf '%s\n' "$ij"; printf '%s\n' "$cj"; } | jq -rn --argjson unread "$1" \
+        "${args[@]}" --arg bodyre "$HOLD_BODY_RE" --arg titlere "$HOLD_TITLE_RE" \
+        --argjson writers "$HOLD__WRITERS" --arg nhtag "$HOLD_NH_TAG_RE" --arg hgdone "$HOLD_HG_DONE_TAG_RE" --arg hgfirst "$HOLD_HG_DONE_FIRST_RE" \
+        --argjson selfapps "$apps" "$selfdef$CT_JQ_RULES$HOLD__JQ_DEFS$HOLD__TRUST_JQ_DEFS"'
     input as $i
     | input as $c
     # The REST indexes of the comments our own Apps wrote (BH-9581). Empty on
     # an ordinary thread ($selfapps is [] unless the thread holds hg-done:).
     | [ ($c | to_entries[]) | select((.value | type) == "object")
-        | select(.value | hs_ours($selfapps)) | .key ] as $oursi
+        | select(.value | ct_ours($selfapps)) | .key ] as $oursi
     | (($i.state // "") | ascii_downcase) as $state
     | [ ($i.labels // [])[] | if type == "object" then (.name // "") else tostring end ] as $labels
     | if $state != "open" then "held\t" + $state
@@ -399,9 +528,14 @@ hold_classify() {
         # gate answer tagged done from our own App (BH-9581), so the filter
         # runs after decide: every other bot comment is dropped, as before — a
         # human-fix from a bot included (BH-5125: only a person takes a fix).
+        # A lift, done, abandon or human-fix from a person needs a believed author
+        # (BH-11957); the ones that have none are $drop, kept for the suffix.
         ( thread($c)
             | map(. + { d: (.body | decide) })
             | map(select(.d != "none"))
+            | map(. + { drop: ((.bot | not) and (.d | IN("lift", "done", "abandon", "human-fix")) and ((believed($c; $selfapps; $writers) or kept($c; $unread)) | not)) }) ) as $said
+        | ($said | map(select(.drop))) as $drop
+        | ( $said | map(select(.drop | not))
             | map(select((.bot | not) or (.d == "needs-human" and (.body | test($nhtag))) or (.d == "golive" and (.body | test($nhtag)))
                          or (.d == "done" and (.body | test($hgfirst)) and (.body | test($hgdone)) and (.i as $x | $oursi | index($x)) != null))) ) as $dsall
         # THE GO-LIVE STEP IS TRANSPARENT TO THE DECISION (BH-7123 wave B): the
@@ -415,9 +549,10 @@ hold_classify() {
         # THE BODY NEEDS AN EXPLICIT LINE, THE TITLE ITS IDIOM (HOLD_TITLE_RE):
         # `Compliance P7 (HOLD): EU residency`. A title that names the hold
         # FEATURE ("per-PR HOLD / RESUME") is a description, not a hold.
-        | def titlebody($dflt):
-            if ($title | test($titlere)) then "held\thold:title" + ($title | say($titlere))
-            elif ($body | test($bodyre)) then "held\thold:body" + ($body | say($bodyre))
+        | def ign($kinds; $from): ignored($c; $drop; $kinds; $from; "(" + $lead + ")|" + $lift);
+          def titlebody($dflt):
+            if ($title | test($titlere)) then "held\thold:title" + ($title | say($titlere)) + ign(["lift"]; null)
+            elif ($body | test($bodyre)) then "held\thold:body" + ($body | say($bodyre)) + ign(["lift"]; null)
             else $dflt end;
         # golive($ans): a clear answer names the newest go-live marker that no
         # newer lift word lifted: a done DIRECTLY over it lifts it (the ordinary
@@ -444,24 +579,26 @@ hold_classify() {
             $ds[$k - 1] as $lifter
             | ($ds[$k + 1:] | map(select(.d == "hold" or .d == "abandon" or .d == "lift")) | first) as $rest
             | if $rest == null then titlebody("clear\tlifted-by-human-step " + $lifter.at)
-              elif $rest.d == "hold" then "held\thold:comment " + $rest.at + ($rest.body | say($hold))
-              elif $rest.d == "abandon" then "held\tabandon:comment " + $rest.at + ($rest.body | say($ab))
+              elif $rest.d == "hold" then "held\thold:comment " + $rest.at + ($rest.body | say($hold)) + ign(["lift"]; $rest)
+              elif $rest.d == "abandon" then "held\tabandon:comment " + $rest.at + ($rest.body | say($ab)) + ign(["lift"]; $rest)
               else "clear\tlifted-by-human-step " + $lifter.at end
           else
             # A done with no marker directly beneath it is neutral.
             ($ds | map(select(.d != "done")) | first) as $dec
             | if $dec == null then titlebody("clear\tno-hold")
               elif $dec.d == "lift" then "clear\tlifted-by-comment " + $dec.at
-              elif $dec.d == "abandon" then "held\tabandon:comment " + $dec.at + ($dec.body | say($ab))
+              elif $dec.d == "abandon" then "held\tabandon:comment " + $dec.at + ($dec.body | say($ab)) + ign(["lift"]; $dec)
               elif $dec.d == "needs-human" then "held\thold:waiting-on-human " + $dec.at + " "
-                + ($dec.body | hit($nh) | sub("^NEEDS-HUMAN:[ \t]*"; "") | gsub("\t"; " ") | .[0:160])
-              elif $dec.d == "human-fix" then "held\thold:human-fix " + $dec.at + ($dec.body | say($hf))
-              else "held\thold:comment " + $dec.at + ($dec.body | say($hold)) end
+                + ($dec.body | hit($nh) | sub("^NEEDS-HUMAN:[ \t]*"; "") | gsub("\t"; " ") | .[0:160]) + ign(["lift", "done"]; $dec)
+              elif $dec.d == "human-fix" then "held\thold:human-fix " + $dec.at + ($dec.body | say($hf)) + ign(["lift", "done"]; $dec)
+              else "held\thold:comment " + $dec.at + ($dec.body | say($hold)) + ign(["lift"]; $dec) end
           end)
-      end' 2>/dev/null)
+      end' 2>/dev/null; }
+  out=$(hold__settle hold__ticket_jq)
   case "$out" in
     held*)  printf '%s\n' "$out"; return 1 ;;
     clear*) printf '%s\n' "$out"; return 0 ;;
+    unreadable*) printf '%s\n' "$out"; return 2 ;;
     *)      printf 'unreadable\tthe classifier produced no verdict for this issue json\n'; return 2 ;;
   esac
 }
@@ -545,7 +682,7 @@ hold__from_issue() {
     [ -n "$cj" ] || { printf 'unreadable\tthe comments for %s#%s did not parse\n' "$slug" "$n"; return 2; }
   fi
   local v vrc
-  v=$(hold_classify "$ij" "$cj"); vrc=$?
+  v=$(hold_classify "$ij" "$cj" "$slug"); vrc=$?
   printf '%s\n' "$v"
   # A held ticket whose newest person comment says neither (BH-3435) reaches
   # the operator. The verdict line and rc above are unchanged by it.
@@ -555,7 +692,7 @@ hold__from_issue() {
   return "$vrc"
 }
 
-# hold_ambiguous <issue-json> <comments-json> — PURE (jq only). Is this a HELD
+# hold_ambiguous <issue-json> <comments-json> [owner/repo] — Is this a HELD
 # ticket (by a comment, the title or the body — not the `hold` label, which a
 # comment never lifts) whose NEWEST person comment neither lifts nor re-holds
 # it? That is a person talking to a held ticket in words the classifier does
@@ -565,10 +702,10 @@ hold__from_issue() {
 #         is decisive, or it carries no numeric id to dedupe on); prints nothing.
 hold_ambiguous() {
   local ij cj v out
+  # The newest comment is asked first: it is pure, and it spares the classify
+  # (and its permission reads) when the answer is no.
   ij=$(hold__read "${1:-}")
   cj=$(hold__read "${2:-}")
-  v=$(hold_classify "$ij" "$cj"); [ $? = 1 ] || return 1
-  case "$v" in "held	hold:comment"*|"held	hold:title"*|"held	hold:body"*) ;; *) return 1 ;; esac
   [ -n "$cj" ] || return 1
   out=$(printf '%s\n' "$cj" | jq -rn \
         --arg hold "$HOLD_COMMENT_RE" --arg lift "$HOLD_LIFT_RE" --arg neg "$HOLD_NEG_RE" \
@@ -583,6 +720,8 @@ hold_ambiguous() {
               | gsub("\t"; " ") | .[0:160])
       end' 2>/dev/null)
   [ -n "$out" ] || return 1
+  v=$(hold_classify "$ij" "$cj" "${3:-}"); [ $? = 1 ] || return 1
+  case "$v" in "held	hold:comment"*|"held	hold:title"*|"held	hold:body"*) ;; *) return 1 ;; esac
   printf '%s\n' "$out"
 }
 
@@ -601,7 +740,7 @@ hold_ambiguous_note() {
   local slug="${1:-}" n="${2:-}" root="${HARNESS:-${H:-}}" amb id at first why claim f
   [ -n "$root" ] && [ -x "$root/bin/lane-alert.sh" ] || return 0
   case "$slug" in */*) ;; *) return 0 ;; esac
-  amb=$(hold_ambiguous "${3:-}" "${4:-}") || return 0
+  amb=$(hold_ambiguous "${3:-}" "${4:-}" "$slug") || return 0
   IFS='	' read -r id at first <<<"$amb"
   mkdir -p "$root/state/hold-ambiguous" 2>/dev/null || return 0
   claim="$root/state/hold-ambiguous/${slug%%/*}__${slug#*/}-$n-$id"
@@ -609,7 +748,7 @@ hold_ambiguous_note() {
   if command -v job_ledger_get >/dev/null 2>&1; then
     job_ledger_get hold_ambiguous "$slug#$n $id" >/dev/null 2>&1 </dev/null && return 0
   fi
-  why=$(hold_classify "${3:-}" "${4:-}" | cut -f2 | cut -d' ' -f1)
+  why=$(hold_classify "${3:-}" "${4:-}" "$slug" | cut -f2 | cut -d' ' -f1)
   if ! "$root/bin/lane-alert.sh" --severity warn --id "hold-ambiguous:$slug#$n:$id" hold \
       "$slug#$n is on HOLD ($why) and a person's newest comment ($at) neither lifts nor re-holds it: \"$first\". It stays held. A comment starting with RESUME, RELEASE, RELEASED, UNHOLD or PROCEED lifts it." \
       >/dev/null 2>&1 </dev/null; then
@@ -661,7 +800,7 @@ hold_check_thread() {
   fi
   acc=$(jq -c '.comments' "$t" 2>/dev/null)
   rm -f "$t" "$t.err"
-  hold_classify_thread "$acc"
+  hold_classify_thread "$acc" "$slug"
 }
 
 # hold__thread_gh <out> <owner/repo> <n> — hold_check_thread's GitHub read
@@ -705,39 +844,41 @@ HOLD_LIFT_LINE_RE='(?m)^(RESUME|UNHOLD)(?![A-Za-z0-9_-])'
 HOLD_ABANDON_LINE_RE='(?m)^(ABANDON|CLOSE-PR)(?![A-Za-z0-9_-])'
 export HOLD_LIFT_LINE_RE HOLD_ABANDON_LINE_RE
 
-# hold_classify_thread <comments-json> — PURE (jq only). The newest decisive
-# HUMAN comment wins (bots skipped, the same recency law and tie-break as
-# hold_classify); a comment with no instruction LINE is neutral. Output and rc
-# are hold_classify's: "held\thold:comment <at> <line>" rc 1,
-# "held\tabandon:comment …" rc 1, "clear\tlifted-by-comment <at>" rc 0,
-# "clear\tno-hold" rc 0, "unreadable\t…" rc 2.
+# hold_classify_thread <comments-json> [owner/repo]. The newest decisive comment
+# of a TRUSTED person wins (bots skipped, the same recency law and tie-break as
+# hold_classify); a comment with no instruction LINE is neutral. Here HOLD needs
+# trust too (BH-11957): a PR HOLD stops a merge, so a stranger could stop every
+# merge with one line. Output and rc are hold_classify's:
+# "held\thold:comment <at> <line>" rc 1, "held\tabandon:comment …" rc 1,
+# "clear\tlifted-by-comment <at>" rc 0, "clear\tno-hold" rc 0,
+# "unreadable\t…" rc 2.
 hold_classify_thread() {
-  local cj out
+  local cj out selfdef args
   cj=$(hold__read "${1:-}")
   [ -n "$cj" ] || cj='[]'
   printf '%s' "$cj" | jq -e 'type=="array"' >/dev/null 2>&1 \
     || { printf 'unreadable\tthe comments json did not parse as an array\n'; return 2; }
-  out=$(printf '%s\n' "$cj" | jq -rn \
-        --arg hold "$HOLD_BODY_RE" --arg lift "$HOLD_LIFT_LINE_RE" --arg ab "$HOLD_ABANDON_LINE_RE" '
-    def decide: if test($lift) then "lift" elif test($ab) then "abandon" elif test($hold) then "hold" else "none" end;
-    def hit($re): [ (split("\n")[] | sub("\r$"; "")) | select(test($re)) ] | first // "";
-    def say($re): (hit($re) | gsub("\t"; " ") | .[0:160]) as $l | if $l == "" then "" else " " + $l end;
+  args=(--arg hold "$HOLD_BODY_RE" --arg lift "$HOLD_LIFT_LINE_RE" --arg ab "$HOLD_ABANDON_LINE_RE")
+  hold__trust "$cj" null "${2:-}" '["lift","abandon","hold"]' "$HOLD__PR_JQ_DEFS" "${args[@]}"
+  selfdef=${HARNESS_SELF_JQ_DEF:-$HOLD__NOT_OURS_DEF}
+  [ "$HOLD__APPS" = '[]' ] && selfdef=$HOLD__NOT_OURS_DEF
+  hold__pr_jq() { printf '%s\n' "$cj" | jq -rn --argjson unread "$1" "${args[@]}" --argjson selfapps "$HOLD__APPS" --argjson writers "$HOLD__WRITERS" \
+        "$selfdef$CT_JQ_RULES$HOLD__PR_JQ_DEFS$HOLD__TRUST_JQ_DEFS"'
     input as $c
-    | ( [ ($c | to_entries[])
-          | select((.value | type) == "object")
-          | select((((.value.user // {}).type // "") | ascii_downcase) != "bot")
-          | { body: ((.value.body // "") | tostring | gsub("\r"; "")), at: ((.value.created_at // "") | tostring), i: .key }
-          | . + { k: (if (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) then .at else "" end) }
-        ] | sort_by([.k, .i]) | reverse
-          | map(. + { d: (.body | decide) })
-          | map(select(.d != "none")) | first ) as $dec
-    | if $dec == null then "clear\tno-hold"
+    | ( people($c) | map(. + { d: (.body | decide) }) | map(select(.d != "none"))
+        | map(. + { drop: ((believed($c; $selfapps; $writers) or kept($c; $unread)) | not) }) ) as $said
+    | ($said | map(select(.drop))) as $drop
+    | ($said | map(select(.drop | not)) | first) as $dec
+    | def ign: ignored($c; $drop; ["lift"]; $dec; $lift);
+      if $dec == null then "clear\tno-hold"
       elif $dec.d == "lift" then "clear\tlifted-by-comment " + $dec.at
-      elif $dec.d == "abandon" then "held\tabandon:comment " + $dec.at + ($dec.body | say($ab))
-      else "held\thold:comment " + $dec.at + ($dec.body | say($hold)) end' 2>/dev/null)
+      elif $dec.d == "abandon" then "held\tabandon:comment " + $dec.at + ($dec.body | say($ab)) + ign
+      else "held\thold:comment " + $dec.at + ($dec.body | say($hold)) + ign end' 2>/dev/null; }
+  out=$(hold__settle hold__pr_jq)
   case "$out" in
     held*)  printf '%s\n' "$out"; return 1 ;;
     clear*) printf '%s\n' "$out"; return 0 ;;
+    unreadable*) printf '%s\n' "$out"; return 2 ;;
     *)      printf 'unreadable\tthe thread classifier produced no verdict\n'; return 2 ;;
   esac
 }

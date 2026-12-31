@@ -117,7 +117,9 @@ case "${GATE_MODE:-}" in
 esac
 exit 99
 EOF
-      chmod +x "$d/wt/bin/test-impact-gate.sh" ;;
+      chmod +x "$d/wt/bin/test-impact-gate.sh"
+      # TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so the stub is installed there too.
+      cp "$d/wt/bin/test-impact-gate.sh" "$T/h/bin/" ;;
   esac
   : > "$d/settings"
   echo "$d"
@@ -134,6 +136,20 @@ run_suite() {
       setting_get() { local v; v=$(grep -m1 "^$1=" "$CASE_DIR/settings") || return 2; printf "%s" "${v#*=}"; }
       . "$1"
       HARNESS_SUITE_RUN "$2" prepr' _ "$T/suite-run.sh" "$out" ) > "$d/run.out" 2>&1
+}
+# run_watch — the same, through sgp_run itself. HARNESS_SUITE_RUN's suite has its
+# own PID namespace (BH-11957), so the pid a fake /proc is keyed by is not the
+# pid the watcher sees. C3 is the end-to-end case, on the real /proc.
+run_watch() {
+  local d="$1" out="$2"; shift 2
+  ( cd "$d/wt" || exit 99
+    export PROJECT=p CASE_DIR="$d" PATH="$T/fakebin:$PATH"
+    for kv in "$@"; do export "${kv?}"; done
+    bash -c 'set -uo pipefail
+      setting_get() { local v; v=$(grep -m1 "^$1=" "$CASE_DIR/settings") || return 2; printf "%s" "${v#*=}"; }
+      . "$1"; : > "$2"
+      sgp_run "$2" npm "" npm run test; rc=$?
+      printf "%s\nHARNESS_EXIT: %s\n" "$SGP_STALL" "$rc" >> "$2"' _ "$LIB" "$d/b/$out" ) > "$d/run.out" 2>&1
 }
 knobs() { printf '%s\n' "${@:2}" > "$1/settings"; }
 exit_of() { sed -n 's/^HARNESS_EXIT: *//p' "$1" | tail -1; }
@@ -238,11 +254,11 @@ run_suite "$D" e2.txt NPM_MODE=term-exit0
 # second is 8 CPU seconds per window: the run goes on to its own exit 0.
 TCK=$(getconf CLK_TCK 2>/dev/null); case "$TCK" in ''|*[!0-9]*|0) TCK=100 ;; esac
 D=$(case_dir c1 npm); knobs "$D" run_build.verify.suite_stall_s=4 run_build.verify.suite_stall_cpu_s=2
-run_suite "$D" c1.txt NPM_MODE=fakecpu SGP_PROC_ROOT="$D/proc" FAKE_TICKS=$(( TCK / 10 ))
+run_watch "$D" c1.txt NPM_MODE=fakecpu SGP_PROC_ROOT="$D/proc" FAKE_TICKS=$(( TCK / 10 ))
 [ "$(exit_of "$D/b/c1.txt")" = 124 ] && grep -q '^HARNESS_STALL: .* 0 completed' "$D/b/c1.txt" \
   && ok || bad "C1: steady CPU under the threshold per window must be stopped (got '$(exit_of "$D/b/c1.txt")')"
 D=$(case_dir c2 npm); knobs "$D" run_build.verify.suite_stall_s=4 run_build.verify.suite_stall_cpu_s=2
-run_suite "$D" c2.txt NPM_MODE=fakecpu SGP_PROC_ROOT="$D/proc" FAKE_TICKS="$TCK"
+run_watch "$D" c2.txt NPM_MODE=fakecpu SGP_PROC_ROOT="$D/proc" FAKE_TICKS="$TCK"
 [ "$(exit_of "$D/b/c2.txt")" = 0 ] && ok || bad "C2: CPU over the threshold per window, read from cutime, must not be stopped (got '$(exit_of "$D/b/c2.txt")': $(grep HARNESS_STALL "$D/b/c2.txt"))"
 # C3 (Linux, the real /proc): a silent runner whose work is all in short-lived
 # children. ps alone shows whole seconds of live processes and misses it.

@@ -85,7 +85,7 @@ MARKER=$(jq -nc --arg b "NEEDS-HUMAN: $ACT
 
 Builds of this ticket are paused until a person does the step above.
 <!-- nh-fp:abc123def456 -->" --arg c "$(AGO 5400)" '{body:$b, created_at:$c, user:{type:"Bot"}}')
-DONE=$(jq -nc --arg c "$(AGO 3600)" '{body:"HUMAN-STEP-DONE: ran it", created_at:$c, user:{type:"User"}}')
+DONE=$(jq -nc --arg c "$(AGO 3600)" '{body:"HUMAN-STEP-DONE: ran it", created_at:$c, author_association:"OWNER",user:{type:"User"}}')
 fixture() { # fixture <comments-json>
   printf '%s\n' "$1" > "$H/fixture/comments-41.json"
   jq -nc --arg u "$(AGO 7200)" --argjson n "$(jq length <<<"$1")" \

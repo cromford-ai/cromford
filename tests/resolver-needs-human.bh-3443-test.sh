@@ -161,7 +161,7 @@ ISSUE() {
   jq -nc --arg c "$(ISO 604800)" \
     '{number:9,state:"open",labels:[{name:"ai-build"}],title:"TK-9: the report rebuilt email",body:"## Scope",created_at:$c}'
 }
-CMT() { jq -nc --arg b "$1" --arg c "$(ISO "$2")" --arg u "${3:-User}" '{body:$b,created_at:$c,user:{type:$u}}'; }
+CMT() { jq -nc --arg b "$1" --arg c "$(ISO "$2")" --arg u "${3:-User}" '{body:$b,created_at:$c,author_association:"OWNER",user:{type:$u}}'; }
 printf '%s\n' "$(ISSUE)" > "$T/issue-9.json"
 
 ACT='run vs_publish probe from the hub'

@@ -19,6 +19,7 @@
 //     truncated    a stored body was cut at issue_records.body_max
 //     too-many     more comments than issue_records.comments_max
 //   Every age is the worker clock minus a worker-clock stamp.
+//   A comment carries author_association only when it is known (BH-11957).
 //
 // PUT /api/issue-records  {repo, number, base_rev, issue, comments}
 //   A full GitHub read of the thread: the REST issue object (or null for a
@@ -54,13 +55,14 @@
 //   claim time). Incomplete: the mark moves, synced_at does not. 200
 //   {written, synced_at, mark}.
 import { d1Guarded, json } from "../lib/http.js";
-import { ensureTable } from "../lib/core.js";
+import { ensureColumns, ensureTable } from "../lib/core.js";
 import { settingsRows } from "../lib/settings-cache.js";
 import { REPO_RE } from "./pr-records.js";
 
 const ISO_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$/;
 const LOGIN_RE = /^[A-Za-z0-9-]{1,39}(\[bot\])?$/;
 const TYPE_RE = /^[A-Za-z]{1,32}$/;
+const ASSOC_RE = /^[A-Z_]{1,32}$/;
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const str = (v) => (typeof v === "string" ? v : "");
 const posInt = (v) => (Number.isSafeInteger(v) && v >= 1 && v <= 1e12 ? v : null);
@@ -125,6 +127,7 @@ export function commentOf(c, bodyMax) {
     comment_id: id, author: LOGIN_RE.test(str(user.login)) ? user.login : null,
     author_type: TYPE_RE.test(str(user.type)) ? user.type : null,
     gh_created_at: created, gh_updated_at: updated, body, truncated,
+    author_association: ASSOC_RE.test(str(c.author_association)) ? c.author_association : null,
   };
 }
 
@@ -149,22 +152,31 @@ export const issueUpsertSql = (guard = "") => `INSERT INTO issue_records
     WHERE (issue_records.gh_updated_at IS NULL OR issue_records.gh_updated_at <= excluded.gh_updated_at)
       AND NOT (${SAME_ISSUE} AND issue_records.gh_updated_at IS excluded.gh_updated_at)`;
 
+// WHO WROTE IT (BH-11957). A stored association is never erased by a write that
+// does not know it. A write that knows it fills a NULL even when the rest of
+// the comment is not taken (a replay, an older delivery): COMMENT_SET then
+// keeps every other column, so an older body never comes back.
+const ASSOC_FILL = "(issue_comments.author_association IS NULL AND excluded.author_association IS NOT NULL)";
+const COMMENT_SET = (take) => `${["number", "author", "author_type", "gh_created_at", "gh_updated_at", "body", "truncated", "deleted"]
+  .map((c) => `${c} = CASE WHEN ${take} THEN excluded.${c} ELSE issue_comments.${c} END`).join(",\n      ")},
+      author_association = coalesce(excluded.author_association, issue_comments.author_association),
+      seen_at = excluded.seen_at`;
+const HOOK_TAKE = `(excluded.deleted = 1 OR issue_comments.gh_updated_at IS NULL
+           OR issue_comments.gh_updated_at < excluded.gh_updated_at
+           OR (issue_comments.gh_updated_at = excluded.gh_updated_at AND issue_comments.body IS NOT excluded.body))`;
+const PUT_TAKE = "(issue_comments.gh_updated_at IS NULL OR issue_comments.gh_updated_at <= excluded.gh_updated_at)";
+
 // The webhook upsert of one comment. Binds: ?1 repo ?2 number ?3 comment_id
 // ?4 author ?5 author_type ?6 gh_created_at ?7 gh_updated_at ?8 body
-// ?9 truncated ?10 deleted ?11 now. A deleted comment stays deleted (a late
+// ?9 truncated ?10 deleted ?11 now ?12 author_association. A deleted comment stays deleted (a late
 // `created` does not bring it back); an edit applies only when it is newer,
 // or the same time with another body; a replay changes nothing.
 export const commentUpsertSql = (guard = "") => `INSERT INTO issue_comments
-      (repo, number, comment_id, author, author_type, gh_created_at, gh_updated_at, body, truncated, deleted, seen_at)
-    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE ${guard || "1"}
+      (repo, number, comment_id, author, author_type, gh_created_at, gh_updated_at, body, truncated, deleted, seen_at, author_association)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE ${guard || "1"}
     ON CONFLICT(repo, comment_id) DO UPDATE SET
-      number = excluded.number, author = excluded.author, author_type = excluded.author_type,
-      gh_created_at = excluded.gh_created_at, gh_updated_at = excluded.gh_updated_at, body = excluded.body,
-      truncated = excluded.truncated, deleted = excluded.deleted, seen_at = excluded.seen_at
-    WHERE issue_comments.deleted = 0
-      AND (excluded.deleted = 1 OR issue_comments.gh_updated_at IS NULL
-           OR issue_comments.gh_updated_at < excluded.gh_updated_at
-           OR (issue_comments.gh_updated_at = excluded.gh_updated_at AND issue_comments.body IS NOT excluded.body))`;
+      ${COMMENT_SET(HOOK_TAKE)}
+    WHERE issue_comments.deleted = 0 AND (${HOOK_TAKE} OR ${ASSOC_FILL})`;
 
 // rev + 1 when the statement right before it (the comment upsert) changed a
 // row. Binds: ?1 repo ?2 number ?3 now. changes() is that statement's count.
@@ -194,7 +206,7 @@ export const DROP_COMMENTS_SQL = "DELETE FROM issue_comments WHERE repo = ?1 AND
 
 export const GET_SQL = "SELECT * FROM issue_records WHERE repo = ?1 AND number = ?2";
 // Binds ?1 repo ?2 number ?3 limit. Index: idx_issue_comments_thread.
-export const COMMENTS_SQL = `SELECT comment_id, author, author_type, gh_created_at, gh_updated_at, body, truncated
+export const COMMENTS_SQL = `SELECT comment_id, author, author_type, gh_created_at, gh_updated_at, body, truncated, author_association
     FROM issue_comments WHERE repo = ?1 AND number = ?2 AND deleted = 0
     ORDER BY gh_created_at, comment_id LIMIT ?3`;
 export const SYNC_GET_SQL = "SELECT mark, synced_at, claim_at, rows FROM issue_record_syncs WHERE repo = ?1";
@@ -204,16 +216,14 @@ export const SYNC_GET_SQL = "SELECT mark, synced_at, claim_at, rows FROM issue_r
 const REV_GUARD = (b) => `coalesce((SELECT rev FROM issue_records WHERE repo = ?1 AND number = ?2), 0) = ?${b}`;
 // Binds: ?1 repo ?2 number ?3 comments JSON ?4 now ?5 base_rev.
 export const PUT_COMMENTS_SQL = `INSERT INTO issue_comments
-      (repo, number, comment_id, author, author_type, gh_created_at, gh_updated_at, body, truncated, deleted, seen_at)
+      (repo, number, comment_id, author, author_type, gh_created_at, gh_updated_at, body, truncated, deleted, seen_at, author_association)
     SELECT ?1, ?2, json_extract(value, '$.comment_id'), json_extract(value, '$.author'), json_extract(value, '$.author_type'),
            json_extract(value, '$.gh_created_at'), json_extract(value, '$.gh_updated_at'), json_extract(value, '$.body'),
-           json_extract(value, '$.truncated'), 0, ?4
+           json_extract(value, '$.truncated'), 0, ?4, json_extract(value, '$.author_association')
       FROM json_each(?3) WHERE ${REV_GUARD(5)}
     ON CONFLICT(repo, comment_id) DO UPDATE SET
-      number = excluded.number, author = excluded.author, author_type = excluded.author_type,
-      gh_created_at = excluded.gh_created_at, gh_updated_at = excluded.gh_updated_at, body = excluded.body,
-      truncated = excluded.truncated, deleted = 0, seen_at = excluded.seen_at
-    WHERE issue_comments.gh_updated_at IS NULL OR issue_comments.gh_updated_at <= excluded.gh_updated_at`;
+      ${COMMENT_SET(PUT_TAKE)}
+    WHERE ${PUT_TAKE} OR ${ASSOC_FILL}`;
 // BH-11129: NEVER OLDER. A reader's GitHub answer can be older than the record:
 // the gh PATH shim (bin/lib/gh-cache.sh) replays a list it fetched before an
 // edit when no wake dropped it (the harness's own edits are self-echo
@@ -293,6 +303,7 @@ const TABLES = ["issue_records", "issue_comments", "issue_record_syncs"];
 const guarded = (fn) => (ctx) =>
   d1Guarded("issue_records", async () => {
     for (const tb of TABLES) await ensureTable(ctx.env, tb);
+    await ensureColumns(ctx.env, "issue_comments");
     return fn(ctx);
   });
 const bad = (field) => json(400, { error: "invalid_field", field });
@@ -327,6 +338,8 @@ async function getRecord({ env, url, t }) {
   ]);
   const row = (r && r.results && r.results[0]) || null;
   const comments = (c && c.results) || [];
+  // An unknown association is an absent key, never a null a reader must test.
+  for (const cm of comments) if (cm.author_association === null) delete cm.author_association;
   const sync = (s && s.results && s.results[0]) || null;
   if (row && typeof row.labels === "string") { try { row.labels = JSON.parse(row.labels); } catch { /* left as stored */ } }
   return json(200, {

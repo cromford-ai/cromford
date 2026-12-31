@@ -121,6 +121,7 @@ case "\$*" in
     for a in "\$@"; do case "\$a" in body=@*) cat "\${a#body=@}" > "$T/posted-\$n"; echo x >> "$T/postcount-\$n" ;; esac; done
     send 201 '{"id":1}' ;;
   *"-X GET repos/"*"/issues/"*"/comments"*) send 200 '[]' ;;
+  *"-X GET repos/$SLUG/pulls/21") send 200 "\$(cat "$T/pr21")" ;;
   *"-X GET repos/"*"/pulls"*) send 200 "\$(cat "$T/openprs")" ;;
 esac
 exit 0
@@ -165,6 +166,8 @@ setprs() { printf '%s\n' "$@" | jq -sc . > "$T/openprs"; }
 P21=$(prjson 21 ticket/bh-21 "$S21"); P24=$(prjson 24 ticket/bh-24 "$S24"); P25=$(prjson 25 ticket/bh-25 "$S25" fork/console-fixture)
 P26=$(prjson 26 ticket/bh-26 "$S26"); P27=$(prjson 27 ticket/bh-27 "$S27"); P28=$(prjson 28 ticket/bh-28 "$S28")
 P29=$(prjson 29 ticket/bh-29 "$S29")
+# The machine reads its PR from GitHub (BH-11957).
+jq -c --arg r "$SLUG" '.base.repo.full_name = $r' <<<"$P21" > "$T/pr21"
 reset() {
   rm -f "$T"/posted-* "$T"/postcount-* "$T"/npm.* "$T/routing"
   scratch_rm "$HB/state/console-preview-deploy"; scratch_rm "$T/q"; scratch_rm "$T/settings"

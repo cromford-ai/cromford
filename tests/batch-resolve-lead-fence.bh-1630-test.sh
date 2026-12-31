@@ -306,7 +306,7 @@ member 102 && bad "F3: THE DEFECT — a lead MERGE row on an older head admitted
 # ============================================================================
 reset
 vd_put "$HEAD_L" MERGE lead
-printf '[{"id":1,"user":{"login":"%s"},"created_at":"2026-09-23T10:00:00Z","body":"HOLD\\n\\nThe lead is building this."}]\n' "$LEAD" > "$T/issue-13.comments"
+printf '[{"id":1,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-23T10:00:00Z","body":"HOLD\\n\\nThe lead is building this."}]\n' "$LEAD" > "$T/issue-13.comments"
 run
 member 103 && bad "F4: THE DEFECT — #103's ticket #13 is on HOLD and it rode a train ($(cat "$T/train-body.txt"))" || ok
 tree_has h && bad "F4: THE DEFECT — the held PR's commits are in the pushed union" || ok
@@ -316,7 +316,7 @@ red_marked 103 && bad "F4: a held member is NOT marked red — the hold ends by 
 # RESUME lifts it
 reset
 vd_put "$HEAD_L" MERGE lead
-printf '[{"id":1,"user":{"login":"%s"},"created_at":"2026-09-23T10:00:00Z","body":"HOLD"},{"id":2,"user":{"login":"%s"},"created_at":"2026-09-23T11:00:00Z","body":"RESUME"}]\n' "$LEAD" "$LEAD" > "$T/issue-13.comments"
+printf '[{"id":1,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-23T10:00:00Z","body":"HOLD"},{"id":2,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-23T11:00:00Z","body":"RESUME"}]\n' "$LEAD" "$LEAD" > "$T/issue-13.comments"
 run
 member 103 && ok || bad "F4: RESUME on the ticket lifts the hold and #103 rides again ($(grep -F '#103' "$LOG" | head -3))"
 # the hold read fails: fail closed

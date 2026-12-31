@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { jobsSchemaSql } from './lib/jobs-schema.js';
 
-// BH-4492: the egress allowlist is two settings rows, seeded by schema.sql.
+// BH-4492: the egress allowlist is one settings row per stage, seeded by schema.sql.
 // bin/lib/egress.sh reads egress.stage.<stage>.hosts per build-stage call:
 // execute may reach the model APIs and the package registries, review the
 // model APIs only. Applied, not grepped: the rows must exist after the file is
@@ -46,9 +46,49 @@ test('S1: execute gets registries + model APIs, review gets model APIs only', as
   assert.ok(hosts(rv.value).includes('api.anthropic.com'));
   assert.deepEqual(hosts(rv.value).filter((h) => /registry\.|pypi|pythonhosted/.test(h)), [],
     'the review row must not carry a package registry');
-  for (const s of ['plan', 'fix', 'qa']) {
-    assert.equal(row(d, `egress.stage.${s}.hosts`), undefined, `${s} is not seeded (unfenced until a row is added)`);
+  d.close();
+});
+
+// BH-11957 (F223): plan, fix, triage and qa read untrusted text, so each has a row.
+const ENTRY_RE = /^(\*\.)?[a-z0-9]([a-z0-9.-]{0,251})(:[0-9]{1,5})?$/; // EG_ENTRY_RE, bin/lib/egress.sh
+const GITHUB = ['github.com', 'api.github.com', 'codeload.github.com', '*.githubusercontent.com']; // soak-ok: a host name as data; no call is made
+// fleet.conf: [prod host, serves a product board] per project with a prod URL.
+const FLEET = readFileSync(fileURLToPath(new URL('../../../fleet.conf', import.meta.url)), 'utf8').split('\n')
+  .filter((l) => l && !l.startsWith('#')).map((l) => l.trim().split(/\s+/))
+  .filter((c) => c[2]?.startsWith('https://')).map((c) => [new URL(c[2]).host, c[3] !== '-']);
+const covers = (list, h) => list.some((e) => e === h || (e.startsWith('*.') && h.endsWith(e.slice(1))));
+
+test('S4: plan, fix, triage and qa carry the execute list, GitHub and every board host', async (t) => {
+  const d = await db(t);
+  if (!d) return;
+  const boards = FLEET.filter(([, b]) => b).map(([h]) => h);
+  assert.ok(boards.length >= 6 && boards.includes('os.project-3.example'), `fleet.conf gave ${boards}`);
+  const ex = hosts(row(d, 'egress.stage.execute.hosts').value);
+  for (const s of ['plan', 'fix', 'triage', 'qa']) {
+    const r = row(d, `egress.stage.${s}.hosts`);
+    assert.ok(r, `no egress.stage.${s}.hosts row`);
+    assert.equal(r.actor, 'seed');
+    const have = hosts(r.value);
+    for (const h of have) assert.match(h, ENTRY_RE, `${s}: one bad entry voids the row`);
+    for (const h of [...ex, ...GITHUB, ...boards]) assert.ok(have.includes(h), `${s} is missing ${h}`);
+    // triage reads the shipped screen before a close-out, so it also has each production host.
+    // prompts/project-3.md checks a merge on staging, a host fleet.conf does not name.
+    const prod = s === 'triage' ? [...FLEET.map(([h]) => h), 'staging.project-3.life'] : [];
+    for (const h of prod) assert.ok(have.includes(h), `${s} is missing ${h}`);
+    if (s !== 'qa') assert.deepEqual([...have].sort(), [...new Set([...ex, ...GITHUB, ...boards, ...prod])].sort(), `${s} carries nothing else`);
   }
+  const qa = hosts(row(d, 'egress.stage.qa.hosts').value);
+  for (const h of ['x-preview.vercel.app', 'pr-1.x.pages.dev', 'api.clerk.com', 'a.clerk.accounts.dev', ...FLEET.map(([h]) => h)]) { // soak-ok: a host name as data; no call is made
+    assert.ok(h === 'github.com' || covers(qa, h), `qa is missing ${h}`);
+  }
+  d.close();
+});
+
+test('S5: only the two ssh lanes have an off row, and no stage row is off', async (t) => {
+  const d = await db(t);
+  if (!d) return;
+  const off = d.prepare("SELECT key FROM settings WHERE key LIKE 'egress.stage.%' AND value='off' ORDER BY key").all().map((r) => r.key);
+  assert.deepEqual(off, ['egress.stage.triage.hosts.alert-triage', 'egress.stage.triage.hosts.medic']);
   d.close();
 });
 
@@ -63,18 +103,18 @@ test('S2: a re-apply keeps an operator edit', async (t) => {
 });
 
 // Every runner run_attempt launches is wrapped in the fence, so every host a
-// runner is pointed at must be in BOTH rows. Read from agent-call, not a hand
+// runner is pointed at must be in EVERY row. Read from agent-call, not a hand
 // list: a new base_url that no row carries is a rung that 403s in a fenced
 // stage (Fireworks, the tier-3b survival lane, was missed exactly that way).
 // Plus the token-refresh hosts of the two OAuth logins the fleet runs on.
-test('S3: both rows carry every runner base_url host and the OAuth refresh hosts', async (t) => {
+test('S3: every row carries every runner base_url host and the OAuth refresh hosts', async (t) => {
   const d = await db(t);
   if (!d) return;
   const base = [...AGENT_CALL.matchAll(/base_url="https?:\/\/([^/:"]+)/g)].map((m) => m[1]);
   assert.ok(base.includes('api.fireworks.ai') && base.includes('openrouter.ai'),
     `the base_url scan found only [${base}] in bin/agent-call.sh`);
   const want = [...new Set([...base, 'api.anthropic.com', 'platform.claude.com', 'auth.openai.com', 'chatgpt.com'])];
-  for (const k of ['egress.stage.execute.hosts', 'egress.stage.review.hosts']) {
+  for (const k of ['execute', 'review', 'plan', 'fix', 'triage', 'qa'].map((s) => `egress.stage.${s}.hosts`)) {
     const have = hosts(row(d, k).value);
     for (const h of want) assert.ok(have.includes(h), `${k} is missing ${h}`);
   }

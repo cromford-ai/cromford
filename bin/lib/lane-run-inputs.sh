@@ -43,7 +43,10 @@
 #       client, no snapshot (404) or a transport error. rc 2 = refused: the
 #       root is a live harness, the snapshot is stale or truncated, a sha
 #       does not match, or a member is outside the allow-list. On rc 1 or 2
-#       the overlay is unchanged. <dir> is the contract's argument and is not
+#       the overlay is unchanged. An archive with two x or two L headers before
+#       one member is refused. The snapshot and each write-back are extracted
+#       into a staging dir and walked (_lri_stage, BH-11957): only a regular
+#       file with one link whose real path is allowed is copied to the root. <dir> is the contract's argument and is not
 #       read: the overlay root is the harness root, because the lane reads
 #       $H-relative paths.
 #   lri_checkpoint <lane> <project>                              (machine)
@@ -765,7 +768,7 @@ def pax(data):
         i += n
     return keys
 out, members, expanded = [], 0, 0
-xbytes, xname, lname, xsize = 0, None, None, None
+xbytes, xname, lname, xsize, seen = 0, None, None, None, set()
 try:
     with gzip.open(path, "rb") as f:
         while True:
@@ -779,6 +782,12 @@ try:
             t, size = h[156:157], octal(h[124:136])
             padded = (size + 511) // 512 * 512
             if t in (b"x", b"g", b"L"):
+                # One x and one L at most before a member (BH-11957, F34): tar
+                # and this parser must not read two stacked headers differently.
+                if t in seen:
+                    refuse()
+                if t != b"g":
+                    seen.add(t)
                 xbytes += 512 + padded
                 if xbytes > xmax:
                     refuse()
@@ -814,7 +823,7 @@ try:
                     name = prefix + b"/" + name
             if xsize is not None:
                 size = xsize
-            xbytes, xname, lname, xsize = 0, None, None, None
+            xbytes, xname, lname, xsize, seen = 0, None, None, None, set()
             members += 1
             if members > mmax or not name or len(name) > nmax:
                 refuse()
@@ -877,6 +886,35 @@ _lri_validate() {
     fi
   done <<<"$LRI_ROWS"
   return 0
+}
+
+# _lri_stage <project> <archive> <dir> snapshot|writeback (BH-11957, F34) —
+# extracts a validated archive into the empty staging dir <dir> and walks what
+# tar really wrote. Every entry must be a directory or a regular file with one
+# link, and every file's real relative path must pass the lane's allow-list (ro
+# for a snapshot, rw plus the .lri/ control members for a write-back). Writes
+# the accepted `type TAB relpath` lines to <dir>.ok; a caller copies only those.
+# rc 1 = not extracted, rc 2 = refused.
+_lri_stage() {
+  local p="$1" f="$2" x="$3" kind="$4" mode=ro want got
+  [ "$kind" = writeback ] && mode=rw
+  _lri_row "$p" || return 1
+  rm -rf "$x" "$x.ok"; mkdir -p "$x" || return 1
+  tar -xzf "$f" -C "$x" --no-same-owner 2>/dev/null || return 1
+  # A name with a TAB or a newline breaks the three fields and is refused.
+  find -P "$x" -mindepth 1 -printf '%y\t%n\t%P\n' > "$x.all" || return 1
+  LC_ALL=C awk -F'\t' -v wb="$([ "$kind" = writeback ] && echo 1)" -v row="$LRI_ROW" '
+    NF != 3 { bad = 1; exit }
+    $1 == "d" { print "d\t" $3; next }
+    $1 != "f" || $2 != 1 { bad = 1; exit }
+    wb && ($3 == ".lri/base.tsv" || $3 == ".lri/deletions" || $3 == ".lri/log-append") { next }
+    wb && row != "" && $3 == ".lri/visited.tsv" { next }
+    { print "-\t" $3 }
+    END { exit bad }' "$x.all" > "$x.walk" || return 2
+  _lri_member_filter "$p" "$mode" < "$x.walk" | LC_ALL=C sort > "$x.ok"
+  want=$(awk -F'\t' '$1 == "-"' "$x.walk" | wc -l); got=$(awk -F'\t' '$1 == "-"' "$x.ok" | wc -l)
+  rm -f "$x.all" "$x.walk"
+  [ "$want" = "$got" ] || return 2
 }
 
 # _lri_base_line <project> <line> — rc 0 when one .lri/base.tsv line is
@@ -1044,16 +1082,19 @@ lri_fetch() {
     _lri_b64_file "$dl/wb.json" "$dl/wb-$wb.tgz" || return 2
     [ "$(_lri_sha "$dl/wb-$wb.tgz")" = "$f" ] || { echo "inputs: write-back $wb sha mismatch" >&2; return 2; }
     _lri_validate "$p" "$dl/wb-$wb.tgz" writeback || { echo "inputs: write-back $wb member outside the allow-list" >&2; return 2; }
+    _lri_stage "$p" "$dl/wb-$wb.tgz" "$dl/wb-$wb.x" writeback || { echo "inputs: write-back $wb holds a file outside the allow-list" >&2; return 2; }
     printf '%s\n' "$wb" >> "$dl/wb.order"; k=$((k + 1))
   done <<<"$ids"
+  # The snapshot goes into a staging dir, never into the root (BH-11957, F34).
+  _lri_stage "$p" "$dl/snap.tgz" "$dl/snap-x" snapshot || { echo "inputs: the snapshot holds a file outside the allow-list" >&2; return 2; }
   # Every check passed: now, and only now, the previous overlay goes, with
   # every rw file a run left behind that never reached the hub.
   _lri_unoverlay "$st/manifest.tsv"
   _lri_list "$p" rw 0 | awk -F'\t' '$1 == "-" {print $2}' | while IFS= read -r f; do rm -f "$root/$f"; done
-  tar -xzf "$dl/snap.tgz" -C "$root" --no-same-owner 2>/dev/null || return 1
+  _lri_copy_staged "$dl/snap-x" "$root" || return 1
   _lri_members "$dl/snap.tgz" > "$dl/members"
   if [ -s "$dl/wb.order" ]; then
-    while read -r wb; do _lri_overlay_wb "$p" "$dl/wb-$wb.tgz" "$dl" || return 1; done < "$dl/wb.order"
+    while read -r wb; do _lri_overlay_wb "$p" "$dl/wb-$wb.tgz" "$dl/wb-$wb.x" "$dl" || return 1; done < "$dl/wb.order"
   fi
   _lri_manifest "$dl/members" > "$st/manifest.tsv.tmp" && mv -f "$st/manifest.tsv.tmp" "$st/manifest.tsv"
   stat -c %s "$root/logs/$lane.log" 2>/dev/null > "$st/log-offset" || echo 0 > "$st/log-offset"
@@ -1077,17 +1118,26 @@ _lri_unoverlay() {
   return 0
 }
 
-# _lri_overlay_wb <project> <archive> <dl> — one write-back onto the machine
-# root: its files, its deletions and its @row row. Its log bytes are the
+# _lri_copy_staged <dir> <root> — copies the accepted entries of a staged
+# snapshot (<dir>.ok, _lri_stage) onto <root> with their mtimes, record dirs
+# included. One tar pair, not one cp per file: a snapshot can hold 25,000.
+_lri_copy_staged() {
+  cut -f2 "$1.ok" > "$1.list" || return 1
+  [ -s "$1.list" ] || return 0
+  ( set -o pipefail
+    tar --no-recursion --format=gnu --verbatim-files-from -C "$1" -cf - -T "$1.list" 2>/dev/null \
+      | tar -xf - -C "$2" --no-same-owner 2>/dev/null )
+}
+
+# _lri_overlay_wb <project> <archive> <staged> <dl> — one write-back onto the
+# machine root, from the dir _lri_stage walked: its files, its deletions and its @row row. Its log bytes are the
 # hub's, not the machine's. Appends its members to <dl>/members.
 _lri_overlay_wb() {
-  local p="$1" f="$2" dl="$3" root x rel
-  root=$(_lri_root); x="$dl/x"
+  local p="$1" f="$2" x="$3" dl="$4" root rel
+  root=$(_lri_root)
   _lri_row "$p" || return 1
-  rm -rf "$x"; mkdir -p "$x" || return 1
-  tar -xzf "$f" -C "$x" --no-same-owner 2>/dev/null || return 1
   _lri_members "$f" | grep -v $'\t\\.lri' >> "$dl/members"
-  ( cd "$x" && find . -path ./.lri -prune -o -type f -print | sed 's#^\./##' ) | while IFS= read -r rel; do
+  awk -F'\t' '$1 == "-" {print $2}' "$x.ok" | while IFS= read -r rel; do
     [ -n "$LRI_ROW" ] && [ "$rel" = "$LRI_ROW" ] && continue
     mkdir -p "$root/$(dirname "$rel")" && cp -p "$x/$rel" "$root/$rel"
   done
@@ -1291,8 +1341,13 @@ _lri_apply_locked() {
        || ! _lri_validate "$p" "$tmp/wb.tgz" writeback; then
       rej+=("$id"); rejected=$((rejected + 1)); through="$id"; continue
     fi
-    x="$tmp/x-$id"; mkdir -p "$x"
-    tar -xzf "$tmp/wb.tgz" -C "$x" --no-same-owner 2>/dev/null || { rc=1; break; }
+    x="$tmp/x-$id"
+    _lri_stage "$p" "$tmp/wb.tgz" "$x" writeback
+    case $? in
+      0) ;;
+      2) rej+=("$id"); rejected=$((rejected + 1)); through="$id"; rm -rf "$x"; continue ;;
+      *) rc=1; break ;;
+    esac
     # COMPARE-AND-SET, per file: the hub's copy changes only when it is still
     # the copy the machine started from. Absent equals absent. A hub copy that
     # already equals the machine's (a re-apply) is a no-op, not a conflict.

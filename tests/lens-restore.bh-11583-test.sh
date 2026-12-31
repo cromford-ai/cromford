@@ -213,7 +213,7 @@ run() {
   scratch_rm "$T/lbuild"; mkdir -p "$T/lbuild"; : > "$T/cc.log"; : > "$FIX/calls"; echo 0 > "$FIX/get-rc"
   ( cd "$LREPO" || exit 1
     env HARNESS="$T" BUILD="$T/lbuild" PROJECT=proj KEY=K-1 BASE=main BRANCH=feat TMPDIR="$TMPDIR" \
-        REVIEW_MODEL=rm FIX_MODEL=fm CCLOG="$T/cc.log" FIXDIR="$FIX" PCFLIB="$PCF" RECLIB="$REC" \
+        REVIEW_MODEL=rm FIX_MODEL=fm CCLOG="$T/cc.log" FIXDIR="$FIX" PCFLIB="$PCF" RECLIB="$REC" JOBSLIB="$DIR/bin/lib/jobs/jobs.sh" SRCDIR="$T/src" \
         REOPEN_HOT=0 REOPEN_NOTE="" KIND_SKIP_SECLENS=0 REOPEN_EXTRA_LENS=0 \
         GATES_NOTE="" SPEC_DIR=.harness/specs CG_ORIENT=x RB_CAP_BRIEF_FILE="$BR" \
         "$@" \
@@ -223,7 +223,17 @@ run() {
       RESULT() { echo "$*" > "$BUILD/RESULT"; }
       BB() { :; }
       PUSH_BRANCH() { :; }
+      # TEST-CHANGE (BH-11957): a restored lens counts only with the ledger row the first machine wrote
+      # for this head and this file, so the fixture ledger holds that row for each record artifact.
+      JOBS_BOX=fixture; . "$JOBSLIB"
       _jobs_req() {
+        case "$1 $2" in
+          "PUT /api/ledger") return 0 ;;
+          "GET /api/ledger?kind=lens_checkpoint&key=proj%2FK-1%3A$(git rev-parse HEAD)%3A"*)
+            local l="${2##*%3A}" f; [ "$l" = review ] && f=review.md || f="$l-review.md"
+            [ -f "$SRCDIR/$f" ] || return 2
+            printf "{\"ledger\":{\"status\":\"approved\",\"detail\":\"%s\"}}" "$(sha256sum "$SRCDIR/$f" | cut -d" " -f1)"; return 0 ;;
+        esac
         echo "$1 $2" >> "$FIXDIR/calls"
         local rc; rc=$(cat "$FIXDIR/get-rc" 2>/dev/null || echo 0)
         [ "$rc" = 0 ] && [ "$1" = GET ] && cat "$FIXDIR/get-answer"

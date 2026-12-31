@@ -39,7 +39,7 @@ thread() {
   while [ $# -ge 2 ]; do
     at=$(printf '2026-09-28T%02d:00:00Z' "$i")
     out=$(jq -c --arg t "$1" --arg b "$2" --arg at "$at" --argjson id "$((101 + i))" \
-      '. + [{id:$id, body:$b, created_at:$at, user:{login:"x", type:$t}}]' <<<"$out")
+      '. + [{id:$id, body:$b, created_at:$at, author_association:"OWNER", user:{login:"x", type:$t}}]' <<<"$out")
     i=$((i + 1)); shift 2
   done
   printf '%s' "$out"
@@ -170,12 +170,12 @@ for entry in hold_check hold_read; do
   [ "$(nalerts)" = 1 ] && [ "$(nposts)" = 1 ] && ok || bad "§5/$entry a rerun must not alert or post again: alerts=$(nalerts) posts=$(nposts)"
   # our own posted note fed back into the thread, as User and as Bot: still held, no new alert.
   for ty in User Bot; do
-    jq -c --rawfile b "$FX/posted.1" --arg t "$ty" '. + [{id:900, body:$b, created_at:"2026-09-28T05:00:00Z", user:{type:$t}}]' <<<"$AMB" > "$FX/comments.json"
+    jq -c --rawfile b "$FX/posted.1" --arg t "$ty" '. + [{id:900, body:$b, created_at:"2026-09-28T05:00:00Z", author_association:"OWNER", user:{type:$t}}]' <<<"$AMB" > "$FX/comments.json"
     out=$(HARNESS="$H" "$entry" o/r 7); rc=$?
     [ "$rc" = 1 ] && [ "$(nalerts)" = 1 ] && ok || bad "§5/$entry our note ($ty) must not lift or alert: rc=$rc alerts=$(nalerts)"
   done
   # a NEWER ambiguous comment: one more alert.
-  jq -c '. + [{id:103, body:"any update?", created_at:"2026-09-28T06:00:00Z", user:{type:"User"}}]' <<<"$AMB" > "$FX/comments.json"
+  jq -c '. + [{id:103, body:"any update?", created_at:"2026-09-28T06:00:00Z", author_association:"OWNER", user:{type:"User"}}]' <<<"$AMB" > "$FX/comments.json"
   HARNESS="$H" "$entry" o/r 7 >/dev/null
   [ "$(nalerts)" = 2 ] && ok || bad "§5/$entry a newer ambiguous comment must raise a second alert, got $(nalerts)"
   unset -f gh_rest

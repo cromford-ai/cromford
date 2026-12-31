@@ -1,0 +1,20 @@
+{
+  "libs": [
+    {
+      "id": "unpriv-run",
+      "file": "bin/lib/unpriv-run.sh",
+      "note": "BH-11957: the one unprivileged runner for PR code. bin/ci-local.sh, the suite run (bin/lib/rb/gates.sh), bin/lib/verify-run.sh, bin/repro-gate.sh, the pool rebase (bin/lib/rebase-job.sh) and the console preview build run a PR's commands through it: another user, a snapshot, a clean environment, own PID and mount namespaces. rc 125 is not isolated, which every caller records as could-not-run. tests/unpriv-run.bh-11957-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "UPR_USER",
+          "type": "string",
+          "default": "nobody",
+          "zero_means": null,
+          "required": false,
+          "note": "BH-11957: the user PR code runs as. uid 0 is refused, and there is no value that turns the isolation off. NOT settable from the control plane: the value decides what unreviewed code can read, so only the box env moves it. Read by bin/lib/unpriv-run.sh as ${UPR_USER:-nobody}.",
+          "settable": false
+        }
+      ]
+    }
+  ]
+}

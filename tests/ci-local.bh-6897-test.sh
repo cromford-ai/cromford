@@ -114,7 +114,10 @@ F="$T/fx"; mkdir -p "$F"
     && git config commit.gpgsign false && echo green > state.txt && git add -A && git commit -qm base \
     && echo red > state.txt && printf 'exit 1\n' > new-tool.sh && git add -A && git commit -qm head ) >/dev/null 2>&1
 FBASE=$(git -C "$F" rev-parse HEAD~1)
-cat > "$T/wf.yml" <<'YML'
+# This run's own name for the slow step: two copies of this suite can run at the
+# same time (bin/soak-gate.sh), and X4 and M4 look for the step by its name.
+SLOW="bh6897-slow-step-$$"
+sed "s/@SLOW@/$SLOW/" > "$T/wf.yml" <<'YML'
 name: Fixture CI
 on: pull_request
 jobs:
@@ -146,7 +149,7 @@ jobs:
       - name: unknown expression
         run: echo ${{ foo.bar }}
       - name: slow
-        run: exec -a bh6897-slow-step tail -f /dev/null
+        run: exec -a @SLOW@ tail -f /dev/null
       - name: new command
         run: bash ./new-tool.sh
       - name: edits a tracked file
@@ -316,17 +319,33 @@ cmp -s "$CL" "$T/mutx/bin/ci-local.sh" && bad "M3: the mutation did not apply" |
 git -C "$F" checkout -q -- state.txt
 
 # ── X4: a TERM mid-step stops the step and cleans up ────────────────────────
-timeout -s TERM 3 "$CL" --tree "$F" --base "$FBASE" --workflow "$T/wf.yml" --jobs "Fixture job" --skip-rules-pack \
-  --budget 60 --out "$T/x4" --step slow > "$T/x4.stdout" 2>&1; RC=$?
-[ "$RC" = 124 ] && ok || bad "X4: the run under timeout exited $RC, want 124"
-pgrep -f '^bh6897-slow-step' >/dev/null && bad "X4: the step outlived the run" || ok
+# term_mid_step <ci-local> <out>: run the slow step, wait until it is there (a
+# fixed time is too short on a busy host), then TERM the run's process group.
+# STARTED=1 when the step was seen; RC is the run's own exit.
+term_mid_step() {
+  local p i=0
+  STARTED=0
+  setsid "$1" --tree "$F" --base "$FBASE" --workflow "$T/wf.yml" --jobs "Fixture job" --skip-rules-pack \
+    --budget 120 --out "$2" --step slow > "$2.stdout" 2>&1 &
+  p=$!
+  while [ "$i" -lt 600 ] && kill -0 "$p" 2>/dev/null; do
+    pgrep -f "^$SLOW " >/dev/null && { STARTED=1; break; }
+    sleep 0.1; i=$((i + 1))  # soak-ok: a poll with an end, it stops when the step runs
+  done
+  kill -TERM -- "-$p" 2>/dev/null
+  wait "$p"; RC=$?
+}
+term_mid_step "$CL" "$T/x4"
+[ "$STARTED" = 1 ] && ok || bad "X4: the slow step never started: $(tail -3 "$T/x4.stdout")"
+[ "$RC" = 2 ] && ok || bad "X4: the stopped run exited $RC, want 2"
+pgrep -f "^$SLOW " >/dev/null && bad "X4: the step outlived the run" || ok
 # M4 (D1): a TERM trap that does not stop the step leaves it running.
 sed "s/^trap '\[ -n \"\$CHILD\" \] \&\& kill \"\$CHILD\" 2>\/dev\/null; exit 2' INT TERM$/trap 'exit 2' INT TERM/" "$CL" > "$T/mutx/bin/ci-local.sh"
 cmp -s "$CL" "$T/mutx/bin/ci-local.sh" && bad "M4: the mutation did not apply" || ok
-timeout -s TERM 3 "$T/mutx/bin/ci-local.sh" --tree "$F" --base "$FBASE" --workflow "$T/wf.yml" --jobs "Fixture job" --skip-rules-pack \
-  --budget 60 --out "$T/m4" --step slow > "$T/m4.stdout" 2>&1
-pgrep -f '^bh6897-slow-step' >/dev/null && ok || bad "M4: X4 still passes with the step left running"
-pkill -f '^bh6897-slow-step' 2>/dev/null
+term_mid_step "$T/mutx/bin/ci-local.sh" "$T/m4"
+[ "$STARTED" = 1 ] && ok || bad "M4: the slow step never started: $(tail -3 "$T/m4.stdout")"
+pgrep -f "^$SLOW " >/dev/null && ok || bad "M4: X4 still passes with the step left running"
+pkill -f "^$SLOW " 2>/dev/null
 git -C "$F" worktree prune
 
 # ── X2: nothing left behind ─────────────────────────────────────────────────
@@ -350,7 +369,9 @@ printf '#!/bin/bash\n# a realistic-looking literal\nTOKEN=%s\n' "$HEX" > "$C/tes
 printf '#!/bin/bash\nset -o pipefail\na=$(seq 1 5)\nprintf %s "$a" %s head -1\n' "'%s\\n'" "$PIPE" > "$C/tests/y-bh6897-test.sh"
 printf '#!/bin/bash\nH="${HARNESS:-/tmp}"\necho x > "$H/state/pool/x"\n' > "$C/bin/y-bh6897.sh"
 chmod +x "$C/bin/y-bh6897.sh" "$C/tests/x-bh6897-test.sh" "$C/tests/y-bh6897-test.sh"
-git -C "$C" add -A && git -C "$C" commit -qm "bh6897 fixture: three CI reds" >/dev/null 2>&1
+# Dated as its parent: in a shallow checkout git walks past a parent that is newer
+# than its child, into history that is not there, and finds no merge base.
+git -C "$C" add -A && GIT_COMMITTER_DATE="$(git -C "$C" log -1 --format=%cI)" git -C "$C" commit -qm "bh6897 fixture: three CI reds" >/dev/null 2>&1
 HARNESS_TEST_SANDBOX=1 "$CL" --tree "$C" --base "$CBASE" --step "$STEP_SP" --pack-args "$PACKARGS" --budget 600 --out "$T/c1" > "$T/c1.stdout" 2>&1; RC=$?
 c1_assert() { # <out> <rc> <label>
   local o="$1" rc="$2" l="$3" bad1=""

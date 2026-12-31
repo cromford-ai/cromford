@@ -142,7 +142,8 @@ reset() {
 }
 files() { printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length > 0)) | map({filename:.})' > "$G/files.json"; }
 ghlog() { cat "$G/calls" 2>/dev/null; }
-statuses() { ghlog | grep -c -- '-X POST repos/.*/statuses/'; }
+# TEST-CHANGE (BH-11957): a stored verdict is followed by one merge-verdict post; these cases count verdict statuses.
+statuses() { ghlog | grep -- '-X POST repos/.*/statuses/' | grep -vc -- 'context=merge-verdict'; }
 filescalls() { ghlog | grep -c -- '/files?'; }
 setgets() { cat "$W/log" 2>/dev/null | grep -c '^GET /api/settings/'; }
 nalerts() { [ -f "$T/alerts" ] && grep -c . "$T/alerts" || echo 0; }
@@ -596,7 +597,8 @@ reset() {
 files() { printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(length > 0)) | map({filename:.})' > "$G/files.json"; }
 setrow() { printf '%s' "$2" > "$W/set/$1"; }
 ghlog() { cat "$G/calls" 2>/dev/null; }
-statuses() { ghlog | grep -c -- '-X POST repos/.*/statuses/'; }
+# TEST-CHANGE (BH-11957): a stored verdict is followed by one merge-verdict post; these cases count verdict statuses.
+statuses() { ghlog | grep -- '-X POST repos/.*/statuses/' | grep -vc -- 'context=merge-verdict'; }
 ncomments() { ghlog | grep -c -- "-X POST repos/$IN/issues/7/comments"; }
 setgets() { cat "$W/log" 2>/dev/null | grep -c '^GET /api/settings/'; }
 lib() { ( . "$H/bin/jobs-client.sh" >/dev/null 2>&1; . "$H/bin/lib/verdicts.sh" 2>/dev/null

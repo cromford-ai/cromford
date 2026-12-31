@@ -89,12 +89,12 @@ _jobs_req() {
 AT1='2026-11-27T04:00:00Z'; AT2='2026-11-27T05:00:00Z'
 printf '{"state":"open","title":"T","body":"b","labels":[{"name":"ai-build"}],"updated_at":"%s"}\n' "$AT2" > "$T/gh-issue.json"
 gh_comments() { # <body> — one comment by a person
-  jq -nc --arg b "$1" --arg a "$AT1" '[{id: 11, body: $b, created_at: $a, updated_at: $a, user: {login: "operator", type: "User"}}]' > "$T/gh-comments.json"
+  jq -nc --arg b "$1" --arg a "$AT1" '[{id: 11, body: $b, created_at: $a, updated_at: $a, author_association:"OWNER",user: {login: "operator", type: "User"}}]' > "$T/gh-comments.json"
 }
 rec() { # <why|null> <comment body> [author_type] [rev]
   jq -nc --arg w "$1" --arg b "$2" --arg ty "${3:-User}" --argjson rv "${4:-3}" --arg a1 "$AT1" --arg a2 "$AT2" '{
     row: {rev: $rv, state: "open", title: "T", body: "b", labels: ["ai-build"], gh_updated_at: $a2},
-    comments: [{comment_id: 11, author: "operator", author_type: $ty, gh_created_at: $a1, gh_updated_at: $a1, body: $b, truncated: 0}],
+    comments: [{comment_id: 11, author: "operator", author_type: $ty, author_association: "OWNER", gh_created_at: $a1, gh_updated_at: $a1, body: $b, truncated: 0}],
     why: (if $w == "null" then null else $w end), sync: {synced_at: $a2, mark: $a2, age_s: 10}}' > "$T/rec.json"
 }
 reset() { scratch_rm "$H/state/issue-record-claim"; rm -f "$T"/gh.txt "$T"/jobs.txt "$T"/put.json "$T"/sync.json "$T"/gh-fail "$T"/ghcli.txt "$H/logs/prr-shadow.log"

@@ -3688,7 +3688,8 @@ INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES
 -- Read per build-stage call by eg_hosts (bin/lib/egress.sh): the stage's CLI
 -- runs in its own network namespace and reaches only these hosts, through
 -- bin/egress-proxy.py. execute gets the model APIs plus the npm and PyPI
--- registries; review gets the model APIs only. A stage with no row is unfenced.
+-- registries; review gets the model APIs only. plan, fix, triage and qa have
+-- their own fragment (BH-11957).
 -- INSERT OR IGNORE so a re-apply never resets an operator's edit. One seed per
 -- statement.
 INSERT OR IGNORE INTO settings (key,value,note,actor,updated_at) VALUES

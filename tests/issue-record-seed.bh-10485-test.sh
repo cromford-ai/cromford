@@ -42,7 +42,7 @@ gh_rest() {
   GH_REST_STATUS=200
   case "$2" in
     repos/o/r/issues/*/comments*)
-      jq -nc --arg a "$AT1" '[{id: 11, body: "HOLD", created_at: $a, updated_at: $a, user: {login: "operator", type: "User"}}]' ;;
+      jq -nc --arg a "$AT1" '[{id: 11, body: "HOLD", created_at: $a, updated_at: $a, author_association:"OWNER",user: {login: "operator", type: "User"}}]' ;;
     repos/o/r/issues/[0-9]*)
       [ -f "$T/issue-fail" ] && { GH_REST_STATUS=502; return 75; }
       jq -nc --argjson n "${2##*/}" --arg a "$AT2" '{number: $n, state: "open", title: "T", body: "b", labels: [{name: "ai-build"}], updated_at: $a}' ;;

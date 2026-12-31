@@ -24,7 +24,8 @@
 #   issue_record_peek <owner/repo> <n> <out> [markdir]
 #       ONE jobs GET. rc 0: the record is ready; <out> holds
 #       {"issue": {number, state, title, body, labels: [{name}], updated_at},
-#        "comments": [{id, body, created_at, updated_at, user: {login, type}}]}.
+#        "comments": [{id, body, created_at, updated_at, issue_url, user: {login, type}}]}.
+#       A comment also has author_association when the record knows it (BH-11957).
 #       Else rc 1, an empty <out>, and one miss word on stdout: unreadable
 #       (the jobs read failed), malformed, or the worker's word (no-record
 #       no-backfill stale backfill-old no-sync sync-old truncated too-many).
@@ -115,11 +116,13 @@ issue_record_peek() {
   fi
   why=$(jq -r '.why // empty' <<<"$ans" 2>/dev/null)
   if [ -n "$why" ]; then printf '%s\n' "$why"; return 1; fi
-  if ! jq -c --argjson n "$n" '{
+  if ! jq -c --argjson n "$n" --arg r "$(_irr_lower "$repo")" '{
         issue: {number: $n, state: .row.state, title: (.row.title // ""), body: (.row.body // ""),
                 labels: [(.row.labels // [])[] | {name: .}], updated_at: .row.gh_updated_at},
         comments: [.comments[] | {id: .comment_id, body: (.body // ""), created_at: .gh_created_at,
-                updated_at: .gh_updated_at, user: {login: (.author // ""), type: (.author_type // "User")}}]}' \
+                updated_at: .gh_updated_at, issue_url: "https://api.github.com/repos/\($r)/issues/\($n)",
+                user: {login: (.author // ""), type: (.author_type // "User")}}
+                + (if .author_association then {author_association} else {} end)]}' \
         <<<"$ans" > "$out" 2>/dev/null; then
     : > "$out"; echo malformed; return 1
   fi
@@ -131,7 +134,8 @@ issue_record_put() {
   _irr_args_ok "$repo" "$n" && [[ "$base" =~ ^[0-9]{1,15}$ ]] && [ -r "$f" ] || return 1
   body=$(jq -c --arg r "$(_irr_lower "$repo")" --argjson n "$n" --argjson b "$base" '
       {repo: $r, number: $n, base_rev: $b, issue: (.issue // null),
-       comments: [(.comments // [])[] | {id, body, created_at, updated_at, user: {login: (.user.login // null), type: (.user.type // null)}}]}' \
+       comments: [(.comments // [])[] | {id, body, created_at, updated_at, user: {login: (.user.login // null), type: (.user.type // null)}}
+                  + (if .author_association then {author_association} else {} end)]}' \
       "$f" 2>/dev/null) || return 1
   [ -n "$body" ] && _irr_client || return 1
   if ans=$(_jobs_req PUT /api/issue-records "$body") && jq -e '.applied == true' <<<"$ans" >/dev/null 2>&1; then
@@ -217,11 +221,11 @@ irr_step() {
 irr_thread_norm() {
   jq -c '[{n: "issue", s: (.issue.state // ""), t: (.issue.title // ""), b: (.issue.body // ""),
             l: ([(.issue.labels // [])[] | if type == "object" then (.name // "") else tostring end] | sort)}]
-         + [(.comments // [])[] | {n: .id, b: (.body // ""), c: (.created_at // ""), u: ((.user.type // "") | ascii_downcase)}]
+         + [(.comments // [])[] | {n: .id, b: (.body // ""), c: (.created_at // ""), u: ((.user.type // "") | ascii_downcase), a: (.author_association // "")}]
          | sort_by(.n | tostring)' "${1:-}" 2>/dev/null
 }
 irr_comments_norm() {
-  jq -c '[(.comments // [])[] | {n: .id, b: (.body // ""), c: (.created_at // ""), u: ((.user.type // "") | ascii_downcase)}]
+  jq -c '[(.comments // [])[] | {n: .id, b: (.body // ""), c: (.created_at // ""), u: ((.user.type // "") | ascii_downcase), a: (.author_association // "")}]
          | sort_by(.n)' "${1:-}" 2>/dev/null
 }
 

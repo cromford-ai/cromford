@@ -350,7 +350,7 @@ reset; fx 31 "$H1"; ae "$(row 31 "$H1")"
 # thread is read with bin/lib/hold.sh's own classifier: the newest decisive
 # HUMAN comment wins, bot comments are ignored, RESUME lifts.
 thread() { # thread <num> <json-array of [login, type, created_at, body]>
-  jq -c 'map({user:{login:.[0],type:.[1]},created_at:.[2],body:.[3]})' <<<"$2" > "$T/fx/thread-$1"; }
+  jq -c 'map({author_association:"OWNER",user:{login:.[0],type:.[1]},created_at:.[2],body:.[3]})' <<<"$2" > "$T/fx/thread-$1"; }
 reset; fx 31 "$H1"
 thread 31 '[["operator","User","2026-09-24T12:14:18Z","HOLD: do not enqueue or merge automatically. TK-3108 changes a user sign-in identity."],
             ["operator","User","2026-09-24T12:20:36Z","## Review round (lane F): answers to the harness review. Pushed 8b1461f5."]]'
@@ -629,7 +629,7 @@ case "\$*" in
   # AT-30c: a HOLD on #32's own thread that lands after its label went on.
   *"api -i -X GET repos/$SLUG/issues/32/comments"*)
     if [ -f "$T/c-hold-32-after-label" ] && grep -q "issues/32/labels" "$T/c-cond-cmds.txt" 2>/dev/null; then
-      restpr --raw 200 '[{"user":{"login":"operator","type":"User"},"created_at":"2026-09-24T12:14:18Z","body":"HOLD: do not merge this one yet."}]'
+      restpr --raw 200 '[{"author_association":"OWNER","user":{"login":"operator","type":"User"},"created_at":"2026-09-24T12:14:18Z","body":"HOLD: do not merge this one yet."}]'
     else restpr --raw 200 '[]'; fi ;;
   *"api -i -X GET repos/$SLUG/pulls/32"*"v3.diff"*) restpr --diff ;;
   *"api -i -X GET repos/$SLUG/pulls/32"*) restpr OPEN "$H2" ticket/mg-32 main "" MERGEABLE CLEAN operator "" "" ;;
@@ -716,7 +716,7 @@ printf 'Depends on #32\n' > "$T/c-body"; at22 dependency; rm -f "$T/c-body"
 # clears the head READY, and the step itself refuses on the PR's own thread.
 : > "$T/c-posts.txt"; : > "$T/c-ledger.jsonl"; rm -rf "$T/h/state/merge-conductor" "$T/h/state/tier2-autoenqueue.txt"
 : > "$T/h/logs/merge-conductor.log"
-printf '[{"user":{"login":"operator","type":"User"},"created_at":"2026-09-24T12:14:18Z","body":"HOLD: do not enqueue or merge automatically."}]' > "$T/c-thread"; run_tick; rm -f "$T/c-thread"
+printf '[{"author_association":"OWNER","user":{"login":"operator","type":"User"},"created_at":"2026-09-24T12:14:18Z","body":"HOLD: do not enqueue or merge automatically."}]' > "$T/c-thread"; run_tick; rm -f "$T/c-thread"
 [ "$(cposts)" = 0 ] && ok || bad "AT-22 pr-hold: a HOLD on the PR itself posts nothing through the whole conductor (posts: $(cposts))"
 grep -q "AUTOENQUEUE $SLUG#31 not enqueued at ${H1:0:8}: pr-hold — " "$T/h/logs/merge-conductor.log" && ok \
   || bad "AT-22 pr-hold: the refusal names the PR hold (log: $(grep -i 'autoenqueue' "$T/h/logs/merge-conductor.log" | tail -4))"

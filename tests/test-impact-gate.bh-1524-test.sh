@@ -145,6 +145,9 @@ open(sys.argv[2], "w").write(s[b:e])
 PY
 [ -s "$T/suite-block.sh" ] && ok || bad "G1: could not extract the harness suite block"
 mkdir -p "$T/build"
+# TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so each
+# harness fixture carries the same gate scripts as the checkout.
+mkdir -p "$T/h" "$T/h8"; cp -R "$R/bin" "$T/h/"; cp -R "$R/bin" "$T/h8/"
 suite_run() { # suite_run <outfile> [VAR=value ...] — the block, in the checkout
   local out="$1"; shift
   ( cd "$R" || exit 1

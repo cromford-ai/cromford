@@ -426,12 +426,12 @@ closed 172 && ok || bad "G1 an unowned PR on a done product ticket still closes:
 
 # ---------- H1 a HOLD on the PR thread keeps it ---------------------------------
 p1_fixture
-printf '[{"user":{"login":"operator","type":"User"},"created_at":"2026-10-01T00:00:00Z","body":"HOLD: waiting on me"}]' > "$H/fixture/thread-120.json"
+printf '[{"author_association":"OWNER","user":{"login":"operator","type":"User"},"created_at":"2026-10-01T00:00:00Z","body":"HOLD: waiting on me"}]' > "$H/fixture/thread-120.json"
 run
 nowrite && ok || bad "H1 a held PR is not closed: $(W)"
 grep -q 'held=#120:hold' <<<"$(summary)" && ok || bad "H1 held as #120:hold: $(summary)"
 p1_fixture
-printf '[{"user":{"login":"operator","type":"User"},"created_at":"2026-10-01T00:00:00Z","body":"HOLD"},{"user":{"login":"operator","type":"User"},"created_at":"2026-10-02T00:00:00Z","body":"RESUME"}]' > "$H/fixture/thread-120.json"
+printf '[{"author_association":"OWNER","user":{"login":"operator","type":"User"},"created_at":"2026-10-01T00:00:00Z","body":"HOLD"},{"author_association":"OWNER","user":{"login":"operator","type":"User"},"created_at":"2026-10-02T00:00:00Z","body":"RESUME"}]' > "$H/fixture/thread-120.json"
 run
 closed 120 && ok || bad "H1 a lifted HOLD closes again: $(W)"
 

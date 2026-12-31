@@ -67,7 +67,7 @@ printf '{"fetched_at":%s,"values":{%s},"seeded":{}}\n' "$NOW" "$BASE_SETTINGS" >
 cat > "$T/fakebin/npm" <<'SH'
 #!/bin/bash
 printf 'argv: %s\n' "$*" >> "$NPM_LOG"
-[ -L node_modules ] && echo "node_modules: link" >> "$NPM_LOG"
+[ -f node_modules/keep ] && echo "node_modules: the deps" >> "$NPM_LOG"
 printf 'LC_ALL=%s\n' "${LC_ALL:-}" >> "$NPM_LOG"
 exit "${NPM_RC:-0}"
 SH
@@ -148,8 +148,10 @@ case "$VOUT" in "could-not-run|2|HARNESS_LOCALE: could-not-run (locale zz_ZZ.UTF
 settings "{$BASE_SETTINGS}"
 D="$T/vr-deps"; P="$T/vr-deps-src"; mkdir -p "$D" "$P/node_modules"; printf 'keep\n' > "$P/node_modules/keep"
 printf '{"scripts":{"test:unit":"vitest","test":"x"}}\n' > "$D/package.json"; printf 'x\n' > "$D/a.test.ts"
+# BH-11957: the run is on a snapshot, so <dir> is a git tree and gets no link.
+git init -q "$D"
 : > "$T/npm.log"; VENV=(VR_DEPS_FROM="$P"); vr "$D" 30 a.test.ts; VENV=()
-[ "$VOUT" = "green|0|" ] && grep -qx 'argv: run test:unit -- a.test.ts' "$T/npm.log" && grep -qx 'node_modules: link' "$T/npm.log" \
+[ "$VOUT" = "green|0|" ] && grep -qx 'argv: run test:unit -- a.test.ts' "$T/npm.log" && grep -qx 'node_modules: the deps' "$T/npm.log" \
   && grep -qx 'LC_ALL=C' "$T/npm.log" && [ ! -e "$D/node_modules" ] && [ -f "$P/node_modules/keep" ] \
   && ok || bad "vr-deps-linked-and-removed: '$VOUT' $(cat "$T/npm.log") left=$(ls -a "$D")"
 VENV=(VR_DEPS_FROM="$T/nowhere"); vr "$D" 30 a.test.ts; VENV=()

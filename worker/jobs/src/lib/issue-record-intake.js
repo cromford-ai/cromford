@@ -27,7 +27,7 @@
 // duplicate delivery changes 0 rows; a delivery that makes no wake writes
 // alone. Neither path throws: a lost write is one console.warn, and the list
 // backstop (stale_at) or the backfill age heals the record.
-import { ensureTable } from "./core.js";
+import { ensureColumns, ensureTable } from "./core.js";
 import { CLAIM_GUARD_SQL } from "./webhook-receiver.js";
 import {
   issueFieldsOf, commentOf, knobs, issueUpsertSql, commentUpsertSql, COMMENT_REV_SQL,
@@ -94,8 +94,8 @@ function stmtsOf(DB, writes, t, claim) {
         .bind(w.repo, w.number, f.is_pr, f.state, f.title, f.body, f.labels, f.gh_updated_at, f.truncated, t, ...gb()));
     } else if (w.kind === "comment") {
       const c = w.c;
-      out.push(DB.prepare(commentUpsertSql(g(12)))
-        .bind(w.repo, w.number, c.comment_id, c.author, c.author_type, c.gh_created_at, c.gh_updated_at, c.body, c.truncated, w.deleted, t, ...gb()));
+      out.push(DB.prepare(commentUpsertSql(g(13)))
+        .bind(w.repo, w.number, c.comment_id, c.author, c.author_type, c.gh_created_at, c.gh_updated_at, c.body, c.truncated, w.deleted, t, c.author_association, ...gb()));
       // Right after the comment upsert: changes() is its count. With a
       // claim the guard is already in that count (0 rows on a duplicate).
       out.push(DB.prepare(COMMENT_REV_SQL).bind(w.repo, w.number, t));
@@ -116,6 +116,7 @@ async function prepared(env, event, payload) {
   const writes = issueRecordWritesOf(event, payload, k.bodyMax);
   if (!writes.length) return [];
   for (const tb of ["issue_records", "issue_comments"]) await ensureTable(env, tb);
+  await ensureColumns(env, "issue_comments");
   return writes;
 }
 

@@ -344,6 +344,9 @@ hrun() {
   mkdir -p "$r/bin" "$T/$c/build" "$T/$c/ctl"
   cat > "$r/bin/test-impact-gate.sh" <<'SH'
 #!/bin/bash
+# TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so the
+# stub tree is HARNESS and this stub takes the --root <checkout> pair off its argv first.
+[ "${1:-}" != --root ] || { [ "$2" = "$PWD" ] || exit 98; shift 2; }
 printf '%s\n' "$*" > "$GATE_ARGV"
 echo "stub gate output"
 exit "$GATE_RC"
@@ -351,7 +354,7 @@ SH
   chmod +x "$r/bin/test-impact-gate.sh"
   [ "${3:-}" = nopack ] || cp "$T/rules-pack.stub" "$r/bin/rules-pack.sh"
   ( cd "$r" || exit 1
-    env BUILD="$T/$c/build" PROJECT=cromford KEY=BH-1 BASE=bbb GATE_RC="$2" \
+    env HARNESS="$r" BUILD="$T/$c/build" PROJECT=cromford KEY=BH-1 BASE=bbb GATE_RC="$2" \
         GATE_ARGV="$T/$c/gate-argv" PACK_CTL="$T/$c/ctl" \
     bash -c 'set -uo pipefail
              STAMP() { echo TS; }

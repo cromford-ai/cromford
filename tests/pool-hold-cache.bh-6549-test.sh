@@ -278,9 +278,9 @@ run_pool() {
 reads() { grep -c . "$T/$1" 2>/dev/null || echo 0; }
 reads_of() { grep -cx "$2" "$T/$1" 2>/dev/null || echo 0; }
 
-HOLD_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","user":{"login":"fixture-person","type":"User"}}]'
-RESUME_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","user":{"login":"fixture-person","type":"User"}},
-                {"id":102,"created_at":"2026-10-13T21:00:00Z","body":"RESUME","user":{"login":"fixture-person","type":"User"}}]'
+HOLD_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}}]'
+RESUME_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}},
+                {"id":102,"created_at":"2026-10-13T21:00:00Z","body":"RESUME","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}}]'
 queue() { # queue <n>
   jq -nc --arg k "BH-$1" --arg t "$1" \
     '{ticket_id:$t,key:$k,attempt:1,deferrals:0,deaths:0,enqueued_at:"2026-10-13T02:30:00Z"}' > "$QD/BH-$1.json"

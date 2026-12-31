@@ -410,7 +410,7 @@ merge 1124 "$HW"
 hold_case "G14 ticket HOLD" 1124 hold
 HW=$(sha 1134); pr_world 1134 "$HW"
 gh_put "repos/acme/fixt/issues/1134/comments?per_page=100&page=1" \
-  '[{"id": 1, "body": "HOLD: wait for the sign-in change", "user": {"login": "operator"}, "created_at": "2026-11-06T07:00:00Z"}]'
+  '[{"id": 1, "body": "HOLD: wait for the sign-in change", "author_association":"OWNER","user": {"login": "operator"}, "created_at": "2026-11-06T07:00:00Z"}]'
 merge 1134 "$HW"
 hold_case "G14 PR HOLD comment" 1134 hold
 HW=$(sha 1144); pr_world 1144 "$HW" clean '[{"name": "do-not-merge"}]'

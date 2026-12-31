@@ -26,7 +26,10 @@
 # build counted itself and flags/wip-limit-<p> = 1 deferred every non-hotfix
 # local build (project-6-desktop, 2026-10-27 to 2026-11-06).
 P="${1:-}"; X="${2:-}"
-ps -ww -eo args= 2>/dev/null | awk -v want="$P" -v skip="$X" '
+# Inside a triage session's egress fence `ps` sees that session only. The list the
+# harness keeps outside (egl_watch, bin/lib/egress-launch.sh) is read instead.
+if [ -n "${HARNESS_LAUNCH_REQ:-}" ] && [ -r "$HARNESS_LAUNCH_REQ/ps" ]; then cat "$HARNESS_LAUNCH_REQ/ps"
+else ps -ww -eo args= 2>/dev/null; fi | awk -v want="$P" -v skip="$X" '
   # THE ANCHOR, unchanged in substance: argv[0] is a bash, argv[1] is the script
   # itself. An agent quoting the path carries its runner at argv[0]; a poller
   # carries "-c" at argv[1]. Neither can reach the body. The harness root is not

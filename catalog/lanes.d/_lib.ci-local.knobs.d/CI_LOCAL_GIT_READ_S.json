@@ -1,0 +1,10 @@
+{
+  "env": "CI_LOCAL_GIT_READ_S",
+  "type": "int",
+  "default": 60,
+  "min": 5,
+  "max": 900,
+  "unit": "seconds",
+  "required": false,
+  "note": "BH-11957: the limit of one git read of the tracked files, before the first step and after each step. A read that fails or passes the limit makes the step COULD-NOT-RUN, never a clean tree. Read by cl_git_read_s; the code fallback in bin/ci-local.sh is 60."
+}

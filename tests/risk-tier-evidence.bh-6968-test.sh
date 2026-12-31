@@ -254,7 +254,8 @@ WHEAD=$(git -C "$W" rev-parse HEAD)
 # grun <build dir> — the extracted gate function in the worktree, stub gate.
 grun() {
   mkdir -p "$1"
-  ( cd "$W" && BUILD="$1" BASE=bbb PROJECT=cromford KEY=K-1
+  # TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so HARNESS is the stub tree.
+  ( cd "$W" && HARNESS="$W" BUILD="$1" BASE=bbb PROJECT=cromford KEY=K-1
     STAMP() { echo TS; }; RB_TOKEN_REDACT() { :; }
     # shellcheck source=/dev/null
     . "$T/gate-fn.sh"; HARNESS_IMPACT_GATE_RUN harness-suite.txt lenses ) > /dev/null 2>&1

@@ -21,6 +21,9 @@
 # Run from anywhere: bash tests/rebase-job.bh-543-test.sh   (exit 0 = all pass)
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
+# A builder session exports PROJECT, and then the push reads the hold of a real
+# ticket through the stub: 19 cases red for no fault of the code.
+unset PROJECT
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -335,7 +338,7 @@ SELARGV=$(cat "$T/select-argv.txt" 2>/dev/null)
   && ok || bad "(f) test-select.sh argv 2 must be the branch (got '$SELARGV')"
 [ "$(awk '{print $3}' <<<"$SELARGV")" = main ] \
   && ok || bad "(f) test-select.sh argv 3 must be the base (got '$SELARGV')"
-case "$(awk '{print $1}' <<<"$SELARGV")" in "$T/wt"/*) ok ;; *) bad "(f) test-select.sh argv 1 must be the worktree (got '$SELARGV')" ;; esac
+case "$(awk '{print $1}' <<<"$SELARGV")" in */upr.??????/r/tree) ok ;; *) bad "(f) test-select.sh argv 1 must be the snapshot of the merged commit, BH-11957 (got '$SELARGV')" ;; esac
 [ ! -f "$GATE_UNIT_MARK" ] && ok || bad "(f) test-select.sh REPLACES npm run test:unit — it must not also run"
 after "(f)"
 

@@ -52,7 +52,7 @@ command -v git >/dev/null || { echo "git missing — skipping"; exit 0; }
 . "$DIR/bin/lib/hold.sh" || { echo "FAIL: bin/lib/hold.sh does not source"; exit 1; }
 IJ='{"state":"open","title":"t","body":"b","labels":[{"name":"ai-build"}]}'
 CM() { # CM <type> <iso> <body> — one REST comment
-  jq -nc --arg t "$1" --arg c "$2" --arg b "$3" '{id:1,user:{type:$t},created_at:$c,body:$b}'
+  jq -nc --arg t "$1" --arg c "$2" --arg b "$3" '{id:1,author_association:"OWNER",user:{type:$t},created_at:$c,body:$b}'
 }
 OLD_HOLD=$(CM User 2026-10-11T23:00:00Z 'HOLD: waiting on the lead')
 OLD_RESUME=$(CM User 2026-10-11T23:00:00Z 'RESUME — go ahead')
@@ -129,7 +129,7 @@ jq -nc '{number:9,state:"open",title:"BH-9: a FIXTURE ticket",body:"## Scope",la
 THREAD() { # THREAD [<body> <minute>]... — the REST comments array, oldest first
   local rows=()
   while [ $# -ge 2 ]; do
-    rows+=("$(jq -nc --arg b "$1" --arg c "$(ISO "$2")" '{body:$b,created_at:$c,user:{type:"User"}}')")
+    rows+=("$(jq -nc --arg b "$1" --arg c "$(ISO "$2")" '{body:$b,created_at:$c,author_association:"OWNER",user:{type:"User"}}')")
     shift 2
   done
   local IFS=,; printf '[%s]\n' "${rows[*]}" > "$T/gh/comments-9.json"

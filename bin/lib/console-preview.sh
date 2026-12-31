@@ -26,21 +26,21 @@
 _CPV_LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)
 declare -F console_pages_url >/dev/null || . "$_CPV_LIB/console-pages.sh" || return 1
 declare -F gh_rest >/dev/null || . "$_CPV_LIB/gh-rest.sh" || return 1
+declare -F upr_run >/dev/null || . "$_CPV_LIB/unpriv-run.sh" || return 1
 
 # cpv_alias <branch> — the alias Pages gives a --branch deploy: lower case,
 # every char outside [a-z0-9-] becomes "-", cut to 28 chars, no trailing "-".
-# `main` (the production branch), `postmerge-qa` (the alias
-# bin/console-postmerge-qa.sh deploys the shipped build to) and an all-dash
-# name are refused.
+# An all-dash name and a reserved one (cpv_alias_ok, bin/lib/console-pages.sh)
+# are refused.
 cpv_alias() {
   local a
   a=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-')
   a=${a:0:28}
   while [ "${a%-}" != "$a" ]; do a=${a%-}; done
-  case "$a" in ''|main|postmerge-qa) return 1 ;; esac
   # <8 hex>.<project>.pages.dev is a production deployment's own URL, so an
   # alias of that shape gets a prefix (console-ui/functions/qa-login refuses it).
   [[ "$a" =~ ^[0-9a-f]{8}$ ]] && a="br-$a"
+  cpv_alias_ok "$a" || return 1
   printf '%s\n' "$a"
 }
 
@@ -125,78 +125,40 @@ _cpv_uid_busy() {
 # cpv_run_unpriv <root> <workdir> <timeout> <cmd...> — run <cmd> in <workdir>
 # (under <root>) as an unprivileged user, with a clean environment. The PR head
 # is code nobody has reviewed yet: its package.json and vite.config.js must not
-# run as root beside /etc/harness/env (BH-5909 review). The user is
-# CONSOLE_PREVIEW_BUILD_USER (default nobody); <root> is handed to it, and the
-# env carries PATH and a HOME, npm cache and TMPDIR under <root>, nothing else.
-# NOTHING THE COMMAND STARTS OUTLIVES IT. <cmd> runs in its own PID namespace
-# (unshare --pid --fork --kill-child --mount-proc) under `timeout`, which is
-# the namespace's PID 1. When PID 1 exits, the command ended or timed out, the
-# kernel kills every process left in the namespace: setsid, nohup and a
-# double fork cannot leave it. An outer `timeout` (<timeout> + 30 s) is the
-# backstop. For a real build user, `setpriv` changes the child's credentials,
-# so the kernel clears the PR_SET_PDEATHSIG that --kill-child set. A kill of
-# unshare (the outer timeout, or lane-reaper.sh) then leaves the namespace
-# alive until the inner `timeout -k 5 <timeout>` ends it: at most <timeout> +
-# 5 s. The namespace still holds every process, and the next run's preflight
-# refuses while one is alive. In self mode with no setpriv, --kill-child does
-# take PID 1 and the namespace.
-# The build user must have no live process before the run (one could write
-# the build tree) and none after it (root then reads dist/ from that tree).
-# rc 125, with the reason on stderr, when the build cannot be run isolated:
-# not root, no setpriv, no such user, a uid of 0, a <root> the user cannot
-# write, a box that cannot make a PID namespace, no pgrep, or a live process
-# of the build user before or after the run. Otherwise the command's rc (124
-# on a timeout), with a command rc of 125 returned as 1.
+# run as root beside /etc/harness/env (BH-5909 review). The body is upr_run
+# (bin/lib/unpriv-run.sh, BH-11957): its own PID and mount namespaces, so
+# nothing the command starts outlives it, and one hand-over of <root>. The user
+# is CONSOLE_PREVIEW_BUILD_USER (default nobody), and the env carries PATH, CI=1
+# and a HOME, npm cache and TMPDIR under <root>, nothing else.
+# This wrapper adds the build user's own rule: that user must have no live
+# process before the run (one could write the build tree) and none after it
+# (root then reads dist/ from that tree).
+# rc 125, with the reason on stderr, when the build cannot be run isolated
+# (upr_run's reasons), no pgrep, or a live process of the build user before or
+# after the run. Otherwise the command's rc (124 on a timeout), with a command
+# rc of 125 returned as 1.
 # The ONE other mode is CONSOLE_PREVIEW_BUILD_USER=self, honoured only under
 # HARNESS_TEST_SANDBOX=1: the suites run as themselves with the same clean env.
-# It tries the PID namespace as root, then inside a user namespace, and runs
-# without one (one stderr line) when neither works. It checks live processes
-# of the uid CPV_TEST_UID, and of no uid when that is unset (the runner's own
-# uid always has live processes).
+# It checks live processes of the uid CPV_TEST_UID, and of no uid when that is
+# unset (the runner's own uid always has live processes).
 cpv_run_unpriv() {
-  local root="${1:-}" wd="${2:-}" to="${3:-}" who="${CONSOLE_PREVIEW_BUILD_USER:-nobody}" uid gid chk="" ns=()
-  shift 3 || return 125
-  [ -d "$root" ] && [ -d "$wd" ] && [ "$#" -gt 0 ] || { echo "cpv_run_unpriv: bad arguments" >&2; return 125; }
-  case "$to" in ''|*[!0-9]*) echo "cpv_run_unpriv: bad arguments" >&2; return 125 ;; esac
-  mkdir -p "$root/.cpv-home" "$root/.cpv-tmp" "$root/.cpv-npm" || return 125
-  local cenv=(env -i PATH="$PATH" HOME="$root/.cpv-home" TMPDIR="$root/.cpv-tmp"
-              npm_config_cache="$root/.cpv-npm" LANG=C.UTF-8 CI=1)
-  local pidns=(unshare --pid --fork --kill-child --mount-proc --)
+  local who="${CONSOLE_PREVIEW_BUILD_USER:-nobody}" chk="" rc
+  local UPR_NAME=cpv_run_unpriv UPR_DOT=.cpv UPR_USER="$who" UPR_SANDBOX="" UPR_SELF_ENV="" UPR_FWD="" UPR_U="" HARNESS_SUITE_PROGRESS_FILE=""
+  local UPR_BINDS=() UPR_WRAP=() UPR_ENV=("npm_config_cache=${1:-}/.cpv-npm" CI=1)
+  [ "$#" -gt 3 ] || { echo "cpv_run_unpriv: bad arguments" >&2; return 125; }
   if [ "$who" = self ]; then
     [ "${HARNESS_TEST_SANDBOX:-}" = 1 ] \
       || { echo "cpv_run_unpriv: CONSOLE_PREVIEW_BUILD_USER=self is for the test sandbox only" >&2; return 125; }
+    UPR_SANDBOX=1
     chk=${CPV_TEST_UID:-}
     case "$chk" in *[!0-9]*) echo "cpv_run_unpriv: CPV_TEST_UID '$chk' is not a uid" >&2; return 125 ;; esac
-    if "${pidns[@]}" true >/dev/null 2>&1; then ns=("${pidns[@]}")
-    elif unshare --user --map-root-user --pid --fork --kill-child --mount-proc -- true >/dev/null 2>&1; then
-      ns=(unshare --user --map-root-user --pid --fork --kill-child --mount-proc --)
-    else
-      echo "cpv_run_unpriv: self mode without a PID namespace (test sandbox)" >&2
-    fi
-    if [ -n "$chk" ]; then _cpv_uid_busy "$who" "$chk" before || return; fi
-    ( cd "$wd" && timeout -k 10 "$((to + 30))" "${ns[@]}" "${cenv[@]}" timeout -k 5 "$to" "$@" </dev/null )
   else
-    [ "$(id -u)" = 0 ] || { echo "cpv_run_unpriv: not root, so the build cannot drop to '$who'" >&2; return 125; }
-    command -v setpriv >/dev/null 2>&1 || { echo "cpv_run_unpriv: setpriv is not installed" >&2; return 125; }
-    uid=$(id -u "$who" 2>/dev/null) && gid=$(id -g "$who" 2>/dev/null) \
-      || { echo "cpv_run_unpriv: there is no user '$who'" >&2; return 125; }
-    [ "$uid" != 0 ] || { echo "cpv_run_unpriv: user '$who' is uid 0" >&2; return 125; }
-    chk=$uid
-    command -v unshare >/dev/null 2>&1 && "${pidns[@]}" true >/dev/null 2>&1 \
-      || { echo "cpv_run_unpriv: this box cannot start a PID namespace (unshare --pid refused), so the build cannot be isolated" >&2; return 125; }
-    ns=("${pidns[@]}")
-    _cpv_uid_busy "$who" "$chk" before || return
-    chown -R "$uid:$gid" "$root" || { echo "cpv_run_unpriv: could not hand $root to '$who'" >&2; return 125; }
-    setpriv --reuid="$uid" --regid="$gid" --clear-groups test -w "$wd" 2>/dev/null \
-      || { echo "cpv_run_unpriv: '$who' cannot write $wd" >&2; return 125; }
-    ( cd "$wd" && timeout -k 10 "$((to + 30))" "${ns[@]}" setpriv --reuid="$uid" --regid="$gid" --clear-groups \
-        "${cenv[@]}" timeout -k 5 "$to" "$@" </dev/null )
+    upr_check || return 125
+    chk=$_UPR_UID
   fi
-  local rc=$?
-  # 125 is this function's box-fault code. The PR head picks the command's rc
-  # ("build": "exit 125"), so a 125 from the command is a head failure, never
-  # a box fault: it must not stop the lane or skip the attempt charge.
-  [ "$rc" != 125 ] || rc=1
+  if [ -n "$chk" ]; then _cpv_uid_busy "$who" "$chk" before || return; fi
+  upr_run "$@"; rc=$?
+  [ "$rc" != 125 ] || return 125
   if [ -n "$chk" ]; then _cpv_uid_busy "$who" "$chk" after || return; fi
   return "$rc"
 }
@@ -206,10 +168,16 @@ cpv_run_unpriv() {
 # reason on stderr) if the COPY holds anything but plain files and dirs. A
 # symlink in dist would make a root wrangler upload whatever it points at.
 # The check runs on the copy, so the build user cannot swap a file after it.
+# A hard link to a file of another user is refused before the copy (BH-11957):
+# root can read a file that the build could only link to, and the copy would
+# publish it as a plain file.
 cpv_copy_dist() {
-  local from="${1:-}" to="${2:-}" odd stripped=""
+  local from="${1:-}" to="${2:-}" odd stripped="" own
   [ -d "$from" ] && [ ! -L "$from" ] || { echo "cpv_copy_dist: no dist directory" >&2; return 1; }
   case "$to" in */dist) ;; *) echo "cpv_copy_dist: target '$to' is not a dist path" >&2; return 1 ;; esac
+  own=$(stat -c %u -- "$from") && odd=$(find "$from" -type f -links +1 ! -uid "$own" -print -quit 2>/dev/null) \
+    || { echo "cpv_copy_dist: dist could not be read" >&2; return 1; }
+  [ -z "$odd" ] || { echo "cpv_copy_dist: dist holds a hard link to a file of another user (${odd#"$from"/})" >&2; return 1; }
   rm -rf -- "$to" && cp -RP -- "$from" "$to" || { echo "cpv_copy_dist: copy failed" >&2; return 1; }
   # Pages runs dist/_worker.js (a file or a directory) as the site's server code
   # in place of functions/, and dist/_routes.json decides which paths reach it.
@@ -256,8 +224,9 @@ cpv_coord_writes() {
 #   CPV_ACCT      the Cloudflare account id
 #   CPV_WRANGLER  the exact wrangler version
 #   CPV_TOKV      the API token value, for cpv_scrub
-# It sets CPV_B and CPV_D (the two trees: the caller removes them on every
-# path), BOX_WHY and BOX_STAGE (build|upload) for rc 3, CPV_HEAD_WHY for rc 1,
+# It sets CPV_B and CPV_D (the caller removes both on every path). CPV_B is
+# root's own dir: it holds the build tree t/ and the record that t/ was handed to
+# the build user (bin/lib/unpriv-run.sh). It also sets BOX_WHY and BOX_STAGE (build|upload) for rc 3, CPV_HEAD_WHY for rc 1,
 # and CPV_STRIPPED (the dist entries cpv_copy_dist removed).
 
 # cpv_scrub <file> — the file with the API token (CPV_TOKV) and any Bearer
@@ -288,7 +257,8 @@ cpv_upload_fault() {
 # cpv_build_deploy <n> <alias> <sha> <url> — rc 0 only on a complete deploy.
 #   rc 1  the HEAD's own fault: its npm ci or vite build failed, or its dist was
 #         refused (CPV_HEAD_WHY says which). Only this counts toward
-#         CONSOLE_PREVIEW_MAX_ATTEMPTS.
+#         CONSOLE_PREVIEW_MAX_ATTEMPTS. So is a reserved <alias> (cpv_alias_ok),
+#         asked just before the upload, whatever gate the caller had.
 #   rc 3  the BOX's fault, not the head's (lead BLOCK at 54f3dfea9): no build
 #         dir, a copy that failed, a build that cannot be isolated (rc 125: no
 #         setpriv, no build user, a dir it cannot write), main's Functions not
@@ -301,7 +271,7 @@ cpv_upload_fault() {
 #   prints `npm error code ENOSPC`), a timeout (rc 124), a kill (rc 137) and any
 #   error nobody classified (lead BLOCK at 1f9246916).
 cpv_build_deploy() {
-  local n="$1" alias="$2" sha="$3" url="$4" s7=${3:0:7} drc ps urc=0 brc=0 why
+  local n="$1" alias="$2" sha="$3" url="$4" s7=${3:0:7} drc ps urc=0 brc=0 why tree
   local co="${CPV_CO:-}" bt="${CPV_BT:-/tmp}" snap="${CPV_SNAP_DIR:-}"
   BOX_STAGE=build; BOX_WHY=""; CPV_HEAD_WHY=""; CPV_STRIPPED=""; CPV_B=""; CPV_D=""
   _cpv_box() { BOX_WHY="$1"; log "#$n $1 at $s7 — not charged to the head; this run stops"; return 3; }
@@ -310,14 +280,16 @@ cpv_build_deploy() {
   # 1. The build: the PR head in its own tree, unprivileged, clean env, no
   #    install scripts. Only its dist's plain files come back.
   CPV_B=$(mktemp -d "$bt/console-preview-build.XXXXXX") || { CPV_B=""; _cpv_box "no build dir under $bt"; return; }
-  git -C "$co" archive "$sha" console-ui worker catalog | tar -x -C "$CPV_B"
+  tree="$CPV_B/t"
+  chmod 755 "$CPV_B" && mkdir "$tree" || { _cpv_box "no build tree in $CPV_B"; return; }
+  git -C "$co" archive "$sha" console-ui worker catalog | tar -x -C "$tree"
   ps=("${PIPESTATUS[@]}")
   [ "${ps[0]}" = 0 ] && [ "${ps[1]}" = 0 ] || { _cpv_box "build copy failed (git archive rc=${ps[0]}, tar rc=${ps[1]})"; return; }
   CPV_D=$(mktemp -d "$snap/console-preview-snap.XXXXXX") || { CPV_D=""; _cpv_box "no snapshot dir under $snap"; return; }
-  cpv_run_unpriv "$CPV_B" "$CPV_B/console-ui" 600 npm ci --ignore-scripts --no-audit --no-fund >"$CPV_D/ci.log" 2>&1 || urc=$?
+  cpv_run_unpriv "$tree" "$tree/console-ui" 600 npm ci --ignore-scripts --no-audit --no-fund >"$CPV_D/ci.log" 2>&1 || urc=$?
   [ "$urc" = 125 ] && { _cpv_box "build not isolated: $(tail -n 1 "$CPV_D/ci.log")"; return; }
   [ "$urc" = 0 ] || { _cpv_head "npm ci failed"; return; }
-  cpv_run_unpriv "$CPV_B" "$CPV_B/console-ui" 300 npm run build >"$CPV_D/build.log" 2>&1 || brc=$?
+  cpv_run_unpriv "$tree" "$tree/console-ui" 300 npm run build >"$CPV_D/build.log" 2>&1 || brc=$?
   [ "$brc" = 125 ] && { _cpv_box "build not isolated: $(tail -n 1 "$CPV_D/build.log")"; return; }
   [ "$brc" = 0 ] || { _cpv_head "vite build failed"; return; }
   # 2. The deploy tree: origin/main's functions/ and src/, the PR's dist/ only.
@@ -326,7 +298,7 @@ cpv_build_deploy() {
   [ "${ps[0]}" = 0 ] && [ "${ps[1]}" = 0 ] || { _cpv_box "main's functions could not be copied (git archive rc=${ps[0]}, tar rc=${ps[1]})"; return; }
   # BH-6487: the proxy's #coord-writes import needs package.json and the rendered table.
   why=$(cpv_coord_writes "$co" origin/main "$CPV_D" 2>&1) || { _cpv_box "main's coord write table did not render (${why:-no reason})"; return; }
-  if ! cpv_copy_dist "$CPV_B/console-ui/dist" "$CPV_D/console-ui/dist" 2>>"$CPV_D/build.log"; then
+  if ! cpv_copy_dist "$tree/console-ui/dist" "$CPV_D/console-ui/dist" 2>>"$CPV_D/build.log"; then
     CPV_HEAD_WHY="build output refused: $(tail -n 1 "$CPV_D/build.log")"
     log "#$n build output of $s7 refused: $(tail -n 1 "$CPV_D/build.log") — preview not deployed"; return 1
   fi
@@ -338,6 +310,7 @@ cpv_build_deploy() {
   # The user and global npm configs are two different empty files: npm 10+
   # refuses one path loaded as both ("double-loading config /dev/null").
   : > "$CPV_D/.npmrc-user"; : > "$CPV_D/.npmrc-global"
+  cpv_alias_ok "$alias" || { _cpv_head "the alias '$alias' is reserved, so nothing was uploaded"; return; }
   ( set -a; . "$CPV_CFENV"; set +a
     export CLOUDFLARE_ACCOUNT_ID="$CPV_ACCT" npm_config_userconfig="$CPV_D/.npmrc-user" npm_config_globalconfig="$CPV_D/.npmrc-global" \
            npm_config_registry=https://registry.npmjs.org/ npm_config_cache="$CPV_D/.npm"

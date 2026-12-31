@@ -220,8 +220,8 @@ hold_push_verdict() {
 hold_push_rewrite_guard() {
   local p="$1" wt="$2" remote="$3" src="$4" br="$5" lease="$6" slug kids rc=0
   [ -n "$lease" ] || return 0
-  if git -C "$wt" cat-file -e "$lease^{commit}" 2>/dev/null \
-     && git -C "$wt" merge-base --is-ancestor "$lease" "$src" 2>/dev/null; then
+  if git -c core.hooksPath=/dev/null -C "$wt" cat-file -e "$lease^{commit}" 2>/dev/null \
+     && git -c core.hooksPath=/dev/null -C "$wt" merge-base --is-ancestor "$lease" "$src" 2>/dev/null; then
     return 0
   fi
   [ "${HOLD_PUSH_CHILDREN:-}" = follow ] && return 0
@@ -239,7 +239,7 @@ hold_push_rewrite_guard() {
   slug=$(bash "$(hold_push__dir)/../fleet-conf.sh" "$p" repo 2>/dev/null)
   case "$slug" in
     */*) ;;
-    *) slug=$(git -C "$wt" remote get-url "$remote" 2>/dev/null || printf '%s' "$remote")
+    *) slug=$(git -c core.hooksPath=/dev/null -C "$wt" remote get-url "$remote" 2>/dev/null || printf '%s' "$remote")
        slug=$(sed -nE 's#^(https://([^@/]*@)?github\.com/|git@github\.com:)([^/]+/[^/]+)$#\3#p' <<<"$slug"); slug="${slug%.git}" ;;
   esac
   kids=$(sp_open_children "$slug" "$br") || rc=$?
@@ -271,7 +271,7 @@ hold_push_queue_guard() {
   slug=$(bash "$d/../fleet-conf.sh" "$p" repo 2>/dev/null)
   case "$slug" in
     */*) ;;
-    *) slug=$(git -C "$wt" remote get-url "$remote" 2>/dev/null || printf '%s' "$remote")
+    *) slug=$(git -c core.hooksPath=/dev/null -C "$wt" remote get-url "$remote" 2>/dev/null || printf '%s' "$remote")
        slug=$(sed -nE 's#^(https://([^@/]*@)?github\.com/|git@github\.com:)([^/]+/[^/]+)$#\3#p' <<<"$slug"); slug="${slug%.git}" ;;
   esac
   # No GitHub repo behind the remote (a local path): there is no PR to read.
@@ -331,10 +331,12 @@ hold_push() {
   # shim and pre-push hook judge every push in the session's process tree, and
   # bin/iron-law-guard.sh refuses any push from a guarded lane (rule
   # agent-push). This push is the sanctioned one, and its hold was read just above.
+  # core.hooksPath=/dev/null on every git here (BH-11957): a hook in the branch's
+  # checkout is PR code, and it would run as root beside the push token.
   # A subshell `unset`, not `env -u`: `env` would exec the git binary and skip a
   # caller's `git` function.
   if ( unset HARNESS_LANE
-       git -C "$wt" ${cfg[@]+"${cfg[@]}"} push -q ${up[@]+"${up[@]}"} \
+       git -c core.hooksPath=/dev/null -C "$wt" ${cfg[@]+"${cfg[@]}"} push -q ${up[@]+"${up[@]}"} \
          "--force-with-lease=$br:$lease" "$remote" "$src:refs/heads/$br" ); then
     return 0
   fi

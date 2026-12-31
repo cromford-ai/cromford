@@ -88,15 +88,30 @@ command -v sgp_run >/dev/null 2>&1 || { _pgt_sgp="${BASH_SOURCE[0]%/*}/suite-pro
 # outfile, under sgp_run when it is loaded. Returns the command's rc, or 124
 # when sgp_run stopped it for no progress; then a `HARNESS_PG_STALL: <label>: ...`
 # line follows its output. No sgp_run: the command runs with no limit.
+# PGT_RUNNER (BH-11957): the caller's isolated runner, upr_cmd of
+# bin/lib/unpriv-run.sh with a snapshot open. The setup and the files are the
+# PR's own code. rc 125 is "not isolated": a setup is then red, and a file is
+# could-not-run. Unset: the command runs as the caller.
 _pgt_run() {
   local out="$1" label="$2" rc
   shift 2
+  pgt_fwd
+  [ -z "${PGT_RUNNER:-}" ] || set -- "$PGT_RUNNER" 0 "$@"
   if command -v sgp_run >/dev/null 2>&1; then
     sgp_run "$out" npm "" "$@"; rc=$?
     [ "$rc" = 124 ] && [ -n "${SGP_STALL:-}" ] && echo "HARNESS_PG_STALL: $label: ${SGP_STALL#HARNESS_STALL: }" >> "$out"
     return "$rc"
   fi
   "$@" >> "$out" 2>&1
+}
+
+# pgt_fwd — inside the egress fence (UPR_WRAP) the suite has its own loopback:
+# 127.0.0.1:<port> there reaches this cluster through its socket (UPR_FWD).
+pgt_fwd() {
+  UPR_FWD=""
+  [ -n "${UPR_WRAP[0]:-}" ] && [ -n "${PGT_DIR:-}" ] && pgt_local_url "${PGT_URL:-}" || return 0
+  local p="${PGT_URL##*:}"; p="${p%%/*}"
+  UPR_FWD="$p $PGT_DIR/.s.PGSQL.$p"
 }
 
 # PGT_BIN_DIR is a test seam only. The image installs to /opt/pgtest (bake-pgtest block).
@@ -213,7 +228,9 @@ pgt_start() {
   root=$(pgt_root) || { echo "HARNESS_PG: could-not-start (low disk: $root)" >> "$out"; return 2; }
   w=$(mktemp -d "$root/pgtest.XXXXXX") || { echo "HARNESS_PG: could-not-start (no temp dir)" >> "$out"; return 1; }
   PGT_DIR="$w"
-  [ "$(id -u)" = 0 ] && chown nobody:nogroup "$w"
+  # Shared by group, not handed over: root inside the egress fence has no
+  # CAP_DAC_OVERRIDE and could not write its log in a directory of nobody.
+  [ "$(id -u)" = 0 ] && chgrp nogroup "$w" && chmod 770 "$w"
   if ! _pgt_as initdb -D "$w/data" -U harness --auth=trust -E UTF8 ${loc[@]+"${loc[@]}"} --no-sync > "$w/initdb.log" 2>&1; then
     echo "HARNESS_PG: could-not-start (initdb failed: $(tail -1 "$w/initdb.log"))" >> "$out"; pgt_stop; return 1
   fi
@@ -278,7 +295,7 @@ pgt_stop() {
   local w="${PGT_DIR:-}"
   case "$w" in */pgtest.??????) ;; *) PGT_DIR=""; return 0 ;; esac
   [ -f "$w/data/postmaster.pid" ] && _pgt_as pg_ctl -D "$w/data" -m immediate -w -t 20 stop > /dev/null 2>&1
-  rm -rf -- "$w"
+  if command -v upr_rm >/dev/null 2>&1; then upr_rm "$w"; else rm -rf -- "$w"; fi
   PGT_DIR=""; PGT_URL=""
   [ -n "${1:-}" ] && echo "HARNESS_PG: torn down" >> "$1"
   return 0

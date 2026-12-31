@@ -56,9 +56,17 @@ checks/<slug>/fixtures/tree-good/       the same checkout done right — MUST st
 record per **added** line — `<path>\t<line-in-new-file>\t<text>` — and pipes that
 stream to every `check.sh`. Doing the parse once is what keeps each check a
 dozen lines long, and it puts the exclusion set in ONE place: test/mock files,
-`scripts/migrations/`, `.harness/specs/`, fixture directories, and comment-only
-added lines are dropped before any check sees them (the same exclusions
-`bin/merge-sweep.sh` applies, and for the same reasons).
+`scripts/migrations/`, `.harness/specs/` and fixture directories are dropped
+before any check sees them (the same path exclusions `bin/merge-sweep.sh`
+applies, and for the same reasons).
+
+An added line that is a comment and nothing else is dropped too, for every check
+but `secret-literals`, which gets every added line: a key in a comment is still
+a leaked key. Code after a closing `*/` or `-->` is scanned. A line that starts
+with `*` is a comment only inside a block comment that opened at the start of a
+line of the same hunk (BH-11957, F140). A marker counts only in a language that
+has it: `--` is a comment in SQL, Lua and Haskell, and a flag or code elsewhere.
+A TAB in the text reaches a check as a space.
 
 A check prints `path:line<TAB>reason` per hit and exits **0 clean / 1 hits**.
 Any other rc is reported as `CHECK-ERROR` — a check that could not run must

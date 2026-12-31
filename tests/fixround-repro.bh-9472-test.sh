@@ -208,6 +208,7 @@ a=$(RX frr_confirm "$U" "$T/r6.log" tests/green-test.sh); b=$(RX frr_confirm "$U
 NP="$T/np"; mkdir -p "$NP/tests" "$T/deps/node_modules"
 printf '{"scripts":{"test":"bash -c '"'"'for f; do bash \\"$f\\" || exit 1; done'"'"' _"}}\n' > "$NP/package.json"
 printf 'exit 0\n' > "$NP/tests/n-test.sh"
+git init -q "$NP"   # BH-11957: the run is on a snapshot of a git tree
 got=$(RX frr_reproduce "$NP" "$T/r7.log" tests/n-test.sh)
 [ "${got%%|*}" = "could-not-run 2" ] && grep -q 'node_modules' <<<"${got#*|}" \
   && ok "R7: npm with no node_modules anywhere is could-not-run" || bad "R7: got '$got'"

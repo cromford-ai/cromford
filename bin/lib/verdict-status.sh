@@ -66,6 +66,15 @@
 # (lsr_after_publish). The rc, stdout, stderr and GH_REST_STATUS of
 # vs_publish do not change.
 #
+# BH-11957: MERGE-VERDICT. A status name proves nothing about its writer, so
+# GitHub itself requires `merge-verdict` from our App on main (the ruleset of
+# bin/main-ruleset.sh). On a */cromford repo, vs_publish writes it after
+# each 2xx publish of lead-verdict or harness-verdict (_vs_merge_verdict). It is
+# `success` only when the queue's own rule passes on the statuses GitHub holds:
+# one success and no failure of the two names. A head whose PR changes
+# .github/** or .mergify.yml also needs a standing lead or human MERGE
+# (_vs_lead_stands). A read that fails posts `pending`, never `success`.
+#
 # vs_lead_desc <verdict-row-json> <desc> (BH-5352) prefixes the description of a
 # row a participant machine wrote (auth=participant) with `lead review by <name>: `.
 #
@@ -96,6 +105,10 @@ vs_context() { printf '%s\n' "${LEAD_VERDICT_CONTEXT:-lead-verdict}"; }
 #   (lr_clear_context, bin/lib/lead-required.sh). A contract name shared with
 #   cromford's .mergify.yml (status_check_any=), so no env override.
 vs_builder_context() { printf '%s\n' harness-verdict; }
+
+# vs_merge_context (BH-11957) — the context the GitHub ruleset on main requires.
+#   A contract name shared with config/github/main-ruleset.json: no env override.
+vs_merge_context() { printf '%s\n' merge-verdict; }
 
 # vs_clear_row <combined-status.json> (BH-9039) — the queue clearance on a
 #   head, the same rule as cromford's queue_conditions
@@ -272,6 +285,104 @@ _vs_after_success() {
   return 0
 }
 
+# _vs_merge_pr <slug> <sha> <url> <dir> — prints the PR number: from a target
+#   url on this repo, else the one open PR on main whose head is <sha>. rc 1
+#   when there is not exactly one, or the read failed.
+_vs_merge_pr() {
+  local re='^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)([/?#].*)?$'
+  if [[ $3 =~ $re ]]; then
+    [ "$(tr 'A-Z' 'a-z' <<<"${BASH_REMATCH[1]}")" = "$(tr 'A-Z' 'a-z' <<<"$1")" ] && { printf '%s\n' "${BASH_REMATCH[2]}"; return 0; }
+  fi
+  GH_REASON=backstop gh_rest GET "repos/$1/commits/$2/pulls?per_page=100" > "$4/assoc" || return 1
+  jq -er --arg h "$2" '[.[] | select(.state == "open" and .head.sha == $h and .base.ref == "main") | .number]
+    | if length == 1 then .[0] else error("not one PR") end' "$4/assoc"
+}
+
+# _vs_merge_guarded <slug> <sha> <num> <dir> — does the PR change .github/** or
+#   .mergify.yml (a rename out of there counts)? rc 0 yes, 1 no, 2 not known.
+#   The file list is the PR's, not the sha's: it answers for <sha> only while
+#   <sha> is the PR's head, the base is main and every changed file was listed.
+_vs_merge_guarded() {
+  local n=1 c got=0
+  while [ "$n" -le 30 ]; do
+    GH_REASON=backstop gh_rest GET "repos/$1/pulls/$3/files?per_page=100&page=$n" > "$4/files" || return 2
+    c=$(jq -er 'if type == "array" and all(.[]; .filename | type == "string") then length else error("not files") end' "$4/files") || return 2
+    jq -e 'any(.[] | .filename, (.previous_filename // ""); startswith(".github/") or . == ".mergify.yml")' "$4/files" >/dev/null && return 0
+    got=$((got + c)); [ "$c" = 100 ] || break
+    n=$((n + 1))
+  done
+  GH_REASON=backstop gh_rest GET "repos/$1/pulls/$3" > "$4/pull" || return 2
+  jq -e --arg h "$2" --argjson g "$got" '.head.sha == $h and .base.ref == "main" and .changed_files == $g' "$4/pull" >/dev/null || return 2
+  return 1
+}
+
+# _vs_lead_stands <slug> <num> <sha> — rc 0 when a lead or human MERGE or
+#   MERGE-WITH-NOTES stands on <sha>; anything else, an unreadable row too, is
+#   rc 1. The word rule of lr_lead_stands. That lib is not sourced here: it
+#   loads lead-carry.sh and patch-same.sh, which need bash 4, and the lead's
+#   Mac posts through this file on bash 3.2 (BH-3565).
+_vs_lead_stands() {
+  local line
+  command -v vd_standing >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/verdicts.sh" ] && . "${BASH_SOURCE[0]%/*}/verdicts.sh"; }
+  command -v vd_standing >/dev/null 2>&1 && line=$(vd_standing "$1" "$2" "$3") || return 1
+  case "$(cut -f1,2 <<<"$line" | tr '\t' ':')" in
+    MERGE:lead|MERGE:human|MERGE-WITH-NOTES:lead|MERGE-WITH-NOTES:human) return 0 ;;
+  esac
+  return 1
+}
+
+# _vs_merge_state <slug> <sha> <url> <dir> — prints `<state> TAB <why>` for
+#   merge-verdict. Anything it cannot read is pending.
+_vs_merge_state() {
+  local v num rc=0
+  GH_REASON=backstop gh_rest GET "repos/$1/commits/$2/status?per_page=100" > "$4/status" \
+    && v=$(jq -er --arg b "$(vs_builder_context)" '
+      if (.statuses | type) != "array" or (.total_count | type) != "number" or .total_count > (.statuses | length) then error("partial") else . end
+      | [.statuses[] | select(.context == "lead-verdict" or .context == $b) | .state]
+      | if any(.[]; . == "failure" or . == "error") then "failure" elif any(.[]; . == "success") then "success" else "pending" end' "$4/status") \
+    || { printf 'pending\tthe verdict statuses could not be read\n'; return 0; }
+  case "$v" in
+    failure) printf 'failure\ta verdict on this head is a failure\n'; return 0 ;;
+    pending) printf 'pending\tno verdict clears this head\n'; return 0 ;;
+  esac
+  num=$(_vs_merge_pr "$1" "$2" "$3" "$4") || { printf 'pending\tthe PR of this head could not be read\n'; return 0; }
+  _vs_merge_guarded "$1" "$2" "$num" "$4" || rc=$?
+  case "$rc" in
+    1) printf 'success\ta verdict clears this head and none fails it\n'; return 0 ;;
+    0) ;;
+    *) printf 'pending\tthe files of PR %s could not be read for this head\n' "$num"; return 0 ;;
+  esac
+  if _vs_lead_stands "$1" "$num" "$2"; then
+    printf 'success\ta lead or human MERGE stands on this workflow change\n'
+  else
+    printf 'pending\ta .github or .mergify.yml change needs a lead or human MERGE\n'
+  fi
+}
+
+# _vs_merge_verdict <slug> <sha> <ctx> <url> (BH-11957) — writes merge-verdict
+#   after a verdict was stored. The write of the verdict comes before this read,
+#   so the later of two writers sees both names. Always rc 0, nothing on stdout;
+#   a post that fails is one stderr line. A subshell, so the caller's
+#   GH_REST_STATUS and token stay.
+_vs_merge_verdict() {
+  # shellcheck source=bin/lib/deployment.sh
+  [ -n "${HARNESS_REPO:-}" ] || . "${HARNESS_DEPLOYMENT_FILE-${BASH_SOURCE[0]%/*}/deployment.sh}" 2>/dev/null \
+    || { echo "vs_publish: bin/lib/deployment.sh is missing; $(vs_merge_context) NOT published on $1@${2:0:12}" >&2; return 0; }
+  [ "$(tr 'A-Z' 'a-z' <<<"$1")" = "$(tr 'A-Z' 'a-z' <<<"${HARNESS_REPO:-}")" ] || return 0
+  [ "$3" = lead-verdict ] || [ "$3" = "$(vs_builder_context)" ] || return 0
+  (
+    d=$(mktemp -d "${TMPDIR:-/tmp}/vs-merge.XXXXXX") && out=$(_vs_merge_state "$1" "$2" "$4" "$d" 2>/dev/null) || out=""
+    [ -z "$d" ] || rm -rf "${d:?}"
+    st=${out%%$'\t'*}; why=${out#*$'\t'}
+    case "$st" in success|failure|pending) ;; *) st=pending; why="the verdict could not be worked out" ;; esac
+    a=(-f "state=$st" -f "context=$(vs_merge_context)" -f "description=$why")
+    case "$4" in https://*) a+=(-f "target_url=$4") ;; esac
+    gh_rest POST "repos/$1/statuses/$2" ${a[@]+"${a[@]}"} >/dev/null 2>&1 \
+      || echo "vs_publish: $(vs_merge_context)=$st NOT published on $1@${2:0:12} (HTTP ${GH_REST_STATUS:-000}${GH_REST_MESSAGE:+; GitHub: $GH_REST_MESSAGE}); GitHub holds this head" >&2
+  ) >/dev/null
+  return 0
+}
+
 # _vs_lenses <slug> <sha> <url> — rs_ready for vs_publish (BH-11928), its rc.
 _vs_lenses() {
   local pr="${VS_PR:-}"
@@ -332,7 +443,8 @@ vs_publish() {
   # ${a[@]+…}: bash < 4.4 (macOS /bin/bash 3.2) calls an empty array unbound under set -u (BH-3565).
   gh_rest POST "repos/$slug/statuses/$sha" ${a[@]+"${a[@]}"} >/dev/null || rc=$?
   case "$rc:${GH_REST_STATUS:-000}" in
-    0:2*) _vs_after_success "$slug" "$sha" "$state" "$(vs_context)" "$url"; return 0 ;;
+    0:2*) _vs_merge_verdict "$slug" "$sha" "$(vs_context)" "$url"
+          _vs_after_success "$slug" "$sha" "$state" "$(vs_context)" "$url"; return 0 ;;
   esac
   # One retry on a secondary rate limit, only with GitHub's own Retry-After.
   case "${GH_REST_STATUS:-000}:${GH_REST_REASON:-}:${GH_REST_QUOTA_RETRY_AFTER:-}" in
@@ -345,6 +457,7 @@ vs_publish() {
         gh_rest POST "repos/$slug/statuses/$sha" ${a[@]+"${a[@]}"} >/dev/null || rc=$?
         case "$rc:${GH_REST_STATUS:-000}" in
           0:2*) echo "vs_publish: $(vs_context)=$state published on $slug@${sha:0:12} after one retry ($first; Retry-After ${ra}s)" >&2
+                _vs_merge_verdict "$slug" "$sha" "$(vs_context)" "$url"
                 _vs_after_success "$slug" "$sha" "$state" "$(vs_context)" "$url"
                 return 0 ;;
         esac

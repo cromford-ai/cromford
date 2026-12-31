@@ -162,7 +162,8 @@ mkwt() {
   cp "$DIR/catalog/determinism-lint.conf" "$w/catalog/"
   cp "$T/rules-pack.clean" "$w/bin/rules-pack.sh"
   if [ "${2:-}" = real ]; then
-    cp "$CL" "$PLAN" "$w/bin/"; cp "$LIB" "$w/bin/lib/"; cp -r "$DIR/catalog/ci-local-skip.d" "$w/catalog/"
+    # scratch-closure-allow: the closure has the real rules-pack, and this fixture needs its stub
+    cp "$CL" "$PLAN" "$w/bin/"; cp "$LIB" "$DIR/bin/lib/unpriv-run.sh" "$w/bin/lib/"; cp -r "$DIR/catalog/ci-local-skip.d" "$w/catalog/"
     printf '%s\n' 'name: Fixture CI' 'on: pull_request' 'jobs:' '  lint:' "    name: $LINT_JOB" '    runs-on: ubuntu-latest' \
       '    steps:' '      - uses: actions/checkout@v4' '      - name: the fixture lint' \
       '        run: |' '          if [ -f bin/y.sh ]; then echo "STATE-PATHS-GUARD: bin/y.sh:1: writes state/pool"; exit 1; fi' \
@@ -511,6 +512,10 @@ STEPN="CI-LOCAL $LINT_JOB / the fixture lint: STATE-PATHS-GUARD: bin/y.sh:1: wri
   || bad "RT1: prepr_scan rc $RC findings [$(cat "$T/rt1/scan/prepr-findings.txt" 2>/dev/null)] scan [$(cat "$T/rt1/scan/prepr-scan.txt" 2>/dev/null)] $(cat "$T/rt1/scan/ci-local.stdout" 2>/dev/null | tail -3)"
 got=$(cd "$W" && HARNESS="$H" bash -c '. "$0"; cl_verify_lines "$1" main "$2"' "$LIB" "$W" "$T/rt1/verify")
 grep -qxF "$STEPN" <<<"$got" && grep -qx 'CI_LOCAL_EXIT: 1' <<<"$got" && ok || bad "RT1: cl_verify_lines [$got]"
+# BH-11957: the copy that isolates its own steps is started by the caller, not as
+# nobody: nobody cannot drop a step, so every step would read COULD-NOT-RUN.
+grep -q COULD-NOT-RUN "$T/rt1/verify/steps.tsv" && bad "RT1: a step could not run: $(cat "$T/rt1/verify/steps.tsv")" || ok
+[ -s "$T/rt1/verify/steps.tsv" ] && ok || bad "RT1: no steps.tsv"
 C="$T/rt1lr"; mkdir -p "$C"; ln -s "$W" "$C/wt"; mkdir -p "$T/rt1h/bin"; cp "$CL" "$PLAN" "$T/rt1h/bin/"
 mkdir -p "$T/rt1h/bin/lib" "$T/rt1h/catalog"; cp "$LIB" "$T/rt1h/bin/lib/"; cp -r "$DIR/catalog/ci-local-skip.d" "$T/rt1h/catalog/"
 ( cd "$W" && git update-ref refs/remotes/origin/main main )

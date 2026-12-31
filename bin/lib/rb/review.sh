@@ -643,7 +643,7 @@ LENS_APPROVED() {
   # hold is placed from that line after the lenses (nh_on_golive, below).
   if [ "$1" = review ] && command -v rl_cap >/dev/null 2>&1 && [ -s "$(LENS_ART review)" ]; then
     local _rl _gl=stand; command -v rl_golive_opt >/dev/null 2>&1 && _gl=$(rl_golive_opt "$PROJECT" 2>/dev/null 7>&- 8>&-)
-    _rl=$(rl_cap "$(LENS_ART review)" "$PROJECT" --approve APPROVE --block BLOCK --lens inbuild --golive "$_gl" 2>>"$BUILD/pipeline.log") \
+    _rl=$(rl_cap "$(LENS_ART review)" "$PROJECT" --approve APPROVE --block BLOCK --lens inbuild --golive "$_gl" --from "${LENS_REVIEW_AT:-1}" 2>>"$BUILD/pipeline.log") \
       && echo "$(STAMP) [$PROJECT/$KEY] review level: $_rl" >> "$BUILD/pipeline.log"
   fi
   # BH-6485: the spec trace runs AFTER the cap. The cap answers from its marker
@@ -654,8 +654,8 @@ LENS_APPROVED() {
     && { cv_enforce "$(LENS_ART review)" "$BUILD/plan.md" || true; }
   verdict_is APPROVE -L "$(LENS_ART "$1")" 2>/dev/null; }
 # Everything else about a lens, in one table both flows read.
-LENS_VARS() { # LENS_VARS <lens> -> L_ART L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE L_FIXLOG L_CKPT L_PROMPT L_FIX L_RE
-  L_ART=$(LENS_ART "$1")
+LENS_VARS() { # LENS_VARS <lens> -> L_ART L_PRIOR L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE L_FIXLOG L_CKPT L_PROMPT L_FIX L_RE
+  L_ART=$(LENS_ART "$1"); L_PRIOR="$L_ART${LENS_ROUND:+.r$LENS_ROUND}"
   case "$1" in
     review)
       L_RUN=review-run.txt; L_RUN2=review2-run.txt; L_FIXRUN=fix-run.txt
@@ -664,8 +664,8 @@ LENS_VARS() { # LENS_VARS <lens> -> L_ART L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE
       L_FIXLOG="FIX ROUND ($FIX_MODEL)"
       L_CKPT="REVIEW checkpoint hit — APPROVE on this exact head stands"
       L_PROMPT="${REVIEW_PROMPT:-}"
-      L_FIX="${SP_FIX_ROUND:-}"
-      L_RE="${REVIEW_PROMPT:-} Re-review after fixes; append to $BUILD/review.md." ;;
+      L_FIX="${SP_FIX_ROUND:-}"; L_FIX="${L_FIX//"$BUILD/review.md"/"$L_PRIOR"}"
+      L_RE="${REVIEW_PROMPT:-} Re-review after fixes. The findings of the earlier round are in $L_PRIOR; write this round to a new $BUILD/review.md." ;;
     security)
       L_RUN=security-review-run.txt; L_RUN2=security-review2-run.txt; L_FIXRUN=security-fix-run.txt
       L_PUSH="the security fix round"
@@ -673,8 +673,8 @@ LENS_VARS() { # LENS_VARS <lens> -> L_ART L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE
       L_FIXLOG="SECURITY FIX ROUND"
       L_CKPT="SECURITY checkpoint hit — APPROVE on this head stands"
       L_PROMPT="${SECURITY_PROMPT:-}"
-      L_FIX="Address every blocking finding in $BUILD/security-review.md on branch $BRANCH. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit."
-      L_RE="Re-run the SECURITY-ONLY review after fixes (same lens as before, findings were in $BUILD/security-review.md): git diff $BASE...HEAD on branch $BRANCH. Keep the FRAUD: tagging convention on any finding that is one of the six classes. Append updated findings to $BUILD/security-review.md. Last line exactly VERDICT: APPROVE or VERDICT: BLOCK." ;;
+      L_FIX="Address every blocking finding in $L_PRIOR on branch $BRANCH. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit."
+      L_RE="Re-run the SECURITY-ONLY review after fixes (same lens as before, findings were in $L_PRIOR): git diff $BASE...HEAD on branch $BRANCH. Keep the FRAUD: tagging convention on any finding that is one of the six classes. Write the updated findings to a new $BUILD/security-review.md. Last line exactly VERDICT: APPROVE or VERDICT: BLOCK." ;;
     refute)
       L_RUN=refute-review-run.txt; L_RUN2=refute-review2-run.txt; L_FIXRUN=refute-fix-run.txt
       L_PUSH="the refuter fix round"
@@ -682,13 +682,22 @@ LENS_VARS() { # LENS_VARS <lens> -> L_ART L_RUN L_RUN2 L_FIXRUN L_PUSH L_LOGLINE
       L_FIXLOG="REFUTER FIX ROUND"
       L_CKPT="REFUTER checkpoint hit — APPROVE on this head stands"
       L_PROMPT="${REFUTE_PROMPT:-}"
-      L_FIX="Address every blocking finding in $BUILD/refute-review.md on branch $BRANCH. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit."
-      L_RE="Re-run the adversarial REFUTER review after fixes (your findings were in $BUILD/refute-review.md): git diff $BASE...HEAD on branch $BRANCH. Same brief — refute or concede, keeping the FRAUD: tagging convention. Append to $BUILD/refute-review.md. Last line exactly VERDICT: APPROVE or VERDICT: BLOCK." ;;
+      L_FIX="Address every blocking finding in $L_PRIOR on branch $BRANCH. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit."
+      L_RE="Re-run the adversarial REFUTER review after fixes (your findings were in $L_PRIOR): git diff $BASE...HEAD on branch $BRANCH. Same brief — refute or concede, keeping the FRAUD: tagging convention. Write to a new $BUILD/refute-review.md. Last line exactly VERDICT: APPROVE or VERDICT: BLOCK." ;;
   esac
 }
 # ONE review call for one lens — the only place either flow talks to a reviewer.
 # Only the general lens declares a review_file artifact, exactly as before: the
 # other two close their phase without one, which is what they always did.
+# LENS_FRESH <lens> — read the re-review's own file, then join the rounds. A
+# fresh file with no verdict line is a refusal, said in the record.
+LENS_FRESH() {
+  local _a; _a=$(LENS_ART "$1")
+  if [ -s "$_a" ] && ! LENS_APPROVED "$1" && ! verdict_is BLOCK -L "$_a" 2>/dev/null; then
+    printf '\nThe re-review wrote no verdict. The lens refuses.\nVERDICT: BLOCK\n' >> "$_a"
+  fi
+  LENS_JOIN "$1"
+}
 LENS_CALL() { # LENS_CALL <lens>
   LENS_VARS "$1"
   if [ "$1" = review ]; then
@@ -698,7 +707,113 @@ LENS_CALL() { # LENS_CALL <lens>
     CC review "$REVIEW_MODEL" 1200 "$BUILD/$L_RUN" "$L_PROMPT"
   fi
 }
-LENS_HEAD_MATCHES() { [ "$(cat "$BUILD/review-head" 2>/dev/null)" = "$(git rev-parse HEAD)" ]; }
+# LENS CUSTODY (BH-11957). An agent session can write any file in $BUILD, so an
+# artifact or a review-head on disk proves nothing. The driver's own ledger row
+# is the proof: kind lens_checkpoint, key <project>/<KEY>:<head sha>:<lens>,
+# status approved, detail = the sha256 of the artifact it accepted. The key has
+# no build dir in it, so a lens restored from another machine finds its row. No
+# row, another head, another file or a failed read: the lens runs.
+LENS_FILES="review security refute"; LENS_ROUND=""; LENS_RESUMED=""; LENS_REVIEW_SHA=""; LENS_REVIEW_AT=""
+declare -A LENS_KEPT=()
+LENS_SHA256() { # LENS_SHA256 <file> -> its sha256; rc 1 when it is not a plain file
+  local _s; [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  _s=$({ sha256sum < "$1" || shasum -a 256 < "$1"; } 2>/dev/null) || return 1
+  _s=${_s%% *}; [ "${#_s}" = 64 ] && printf '%s' "$_s"
+}
+LENS_CKPT_KEY() { local _h; _h=$(git rev-parse --verify -q HEAD) || return 1; printf '%s/%s:%s:%s' "$PROJECT" "$KEY" "$_h" "$1"; }
+LENS_CKPT_PUT() { # LENS_CKPT_PUT <lens> — the driver accepted this file on this head
+  local _s _k
+  if _s=$(LENS_SHA256 "$(LENS_ART "$1")") && _k=$(LENS_CKPT_KEY "$1") && command -v job_ledger_put >/dev/null 2>&1 \
+     && job_ledger_put lens_checkpoint "$_k" approved "$_s" >/dev/null 2>&1; then
+    [ "$1" != review ] || LENS_REVIEW_SHA="$_s"
+    return 0
+  fi
+  echo "$(STAMP) [$PROJECT/$KEY] LENS CHECKPOINT $1: the ledger row was not written, so a resume runs this lens again" >> "$BUILD/pipeline.log"
+}
+LENS_CKPT_OK() { # LENS_CKPT_OK <lens> — rc 0 when the row matches this head and this file
+  local _s="" _k _row _why=""
+  if ! _s=$(LENS_SHA256 "$(LENS_ART "$1")"); then _why="the artifact is not a plain file"
+  elif ! _k=$(LENS_CKPT_KEY "$1"); then _why="HEAD could not be read"
+  elif ! command -v job_ledger_row >/dev/null 2>&1; then _why="no ledger client"
+  elif ! _row=$(job_ledger_row lens_checkpoint "$_k" 2>/dev/null); then _why="no ledger row for this head, or the ledger did not answer"
+  elif ! jq -e --arg s "$_s" '.status == "approved" and .detail == $s' <<<"$_row" >/dev/null 2>&1; then _why="the ledger row names another file"
+  else
+    [ "$1" != review ] || LENS_REVIEW_SHA="$_s"
+    return 0
+  fi
+  echo "$(STAMP) [$PROJECT/$KEY] LENS CHECKPOINT $1: $_why — the lens runs" >> "$BUILD/pipeline.log"
+  return 1
+}
+# LENS_CUSTODY — before any lens is read: an artifact with no matching row goes
+# to <artifact>.stale, and review-head is this head only when the general
+# lens's own row says so. Sets LENS_RESUMED.
+LENS_CUSTODY() {
+  local _l _a; LENS_RESUMED=""
+  for _l in $LENS_FILES; do
+    _a=$(LENS_ART "$_l"); [ -e "$_a" ] || [ -L "$_a" ] || continue
+    case " $LENSES " in *" $_l "*) LENS_CKPT_OK "$_l" && { LENS_RESUMED="$LENS_RESUMED $_l"; continue; } ;; esac
+    rm -rf -- "$_a.stale"; mv -f -- "$_a" "$_a.stale" 2>/dev/null || rm -rf -- "$_a"
+  done
+  rm -rf -- "$BUILD/review-head"
+  case " $LENS_RESUMED " in *" review "*) git rev-parse HEAD > "$BUILD/review-head" ;; esac
+}
+LENS_RESUMES() { case " $LENS_RESUMED " in *" $1 "*) LENS_APPROVED "$1" ;; *) return 1 ;; esac; }
+# LENS_ASIDE — before a fix session: every artifact moves to <artifact>.r<n>,
+# the file the fix and re-review prompts name (L_PRIOR). The text stays in this
+# shell too, where the session cannot reach it.
+LENS_ASIDE() {
+  local _l _a _n=1
+  while [ -n "$(compgen -G "$BUILD/*review.md.r$_n")" ]; do _n=$((_n + 1)); done
+  LENS_ROUND=$_n; LENS_KEPT=([at]="${LENS_REVIEW_AT:-}"); LENS_REVIEW_AT=""
+  for _l in $LENS_FILES; do
+    _a=$(LENS_ART "$_l"); [ -f "$_a" ] || continue
+    LENS_KEPT[$_l]=$(cat "$_a"; printf x)
+    mv -f -- "$_a" "$_a.r$_n"
+  done
+  LENS_KEPT[head]=$(cat "$BUILD/review-head" 2>/dev/null)
+}
+# LENS_RECLAIM — after the session: what it wrote at a verdict's name is removed,
+# and <artifact>.r<n> holds the reviewers' text again.
+LENS_RECLAIM() {
+  local _l _a _f
+  for _l in $LENS_FILES; do
+    _a=$(LENS_ART "$_l")
+    if [ -e "$_a" ] || [ -L "$_a" ]; then
+      rm -rf -- "$_a"
+      echo "$(STAMP) [$PROJECT/$KEY] LENS CUSTODY: the fix session wrote ${_a##*/} — removed, only a reviewer writes it" >> "$BUILD/pipeline.log"
+    fi
+    _f="$_a.r$LENS_ROUND"
+    if [ -z "${LENS_KEPT[$_l]:-}" ]; then rm -rf -- "$_f"
+    elif [ -L "$_f" ] || ! printf '%s' "${LENS_KEPT[$_l]%x}" | cmp -s - "$_f"; then
+      rm -rf -- "$_f"; printf '%s' "${LENS_KEPT[$_l]%x}" > "$_f"
+    fi
+  done
+  rm -rf -- "$BUILD/merged-review2.md" "$BUILD/review-head"
+  [ -z "${LENS_KEPT[head]:-}" ] || printf '%s\n' "${LENS_KEPT[head]}" > "$BUILD/review-head"
+}
+# LENS_JOIN <lens> — the record: the earlier round, a `=== ` header, then the
+# fresh round. No fresh file: the earlier round stands as it was. LENS_REVIEW_AT
+# is the line of review.md where the fresh round starts: a report can hold
+# `=== ` lines of its own, so no later reader can find that line in the text.
+LENS_JOIN() {
+  local _a _new _old; _a=$(LENS_ART "$1"); _new=""
+  [ -f "$_a" ] && [ ! -L "$_a" ] && _new=$(cat "$_a")
+  [ -n "${LENS_KEPT[$1]:-}${_new}" ] || return 0
+  rm -rf -- "$_a"
+  _old="${LENS_KEPT[$1]:-x}"; _old="${_old%x}"
+  # The fresh round starts on a line of its own.
+  [ -z "$_old" ] || [ -z "$_new" ] || [ "${_old%$'\n'}" != "$_old" ] || _old+=$'\n'
+  if [ "$1" = review ]; then
+    LENS_REVIEW_AT="${LENS_KEPT[at]:-}"
+    [ -z "$_new" ] || LENS_REVIEW_AT=$(($(printf '%s' "$_old" | wc -l) + 1))
+  fi
+  { printf '%s' "$_old"
+    if [ -n "$_new" ]; then
+      grep -m 1 . <<<"$_new" | grep -q '^=== ' || printf '\n=== RE-REVIEW after the fix round (head %s) ===\n' "$(git rev-parse --short HEAD 2>/dev/null)"
+      printf '%s\n' "$_new"
+    fi
+  } > "$_a"
+}
 # DLP_DRAFT_AT_BLOCK — BH-6467: the review lens refused. When every other lens
 # approved, bin/lib/data-lane-pending.sh opens the draft. Never exits.
 DLP_DRAFT_AT_BLOCK() {
@@ -727,28 +842,34 @@ DLP_DRAFT_AT_BLOCK() {
 # report whose verdict line rl_cap could not read, or a human-only BLOCK whose
 # lines carry no go-live shape.
 LENS_GOLIVE_PASS() {
-  local _f _rl _st _hs _gl _sfx
+  local _f _t _n _rl _st _gl _sfx
   _f=$(LENS_ART review); [ -s "$_f" ] || return 1
-  command -v rl_cap >/dev/null 2>&1 && command -v nh_sd_human_only >/dev/null 2>&1 || return 1
+  command -v rl_cap >/dev/null 2>&1 && command -v nh_sd_human_only >/dev/null 2>&1 && command -v verdict_is >/dev/null 2>&1 || return 1
   _gl=stand; command -v rl_golive_opt >/dev/null 2>&1 && _gl=$(rl_golive_opt "$PROJECT" 2>/dev/null 7>&- 8>&-)
   [ "$_gl" = note ] || return 1
-  _rl=$(rl_cap "$_f" "$PROJECT" --approve APPROVE --block BLOCK --lens inbuild --golive note 2>/dev/null) || return 1
+  # The final round alone, in its own file: a verdict, a HUMAN_GOLIVE: line or a
+  # level marker of an earlier round says nothing about this one. It starts where
+  # LENS_JOIN put it. With no joined round the whole file is the round.
+  _t=$(mktemp "${TMPDIR:-/tmp}/lens-golive.XXXXXX") || return 1
+  _n="${LENS_REVIEW_AT:-1}"
+  tail -n "+$_n" "$_f" > "$_t"
+  _rl=$(rl_cap "$_t" "$PROJECT" --approve APPROVE --block BLOCK --lens inbuild --golive note --from 1 2>/dev/null) || { rm -f "$_t"; return 1; }
   _st=$(printf '%s' "$_rl" | sed -nE 's/.* standing=([0-9]+).*/\1/p')
-  [ "$_st" = 0 ] || return 1
-  # rl_cap flips the verdict itself when it can read the verdict line; when it
-  # could not (a report with no anchored VERDICT line it recognises) the lens
-  # passes only if every blocking line is a human step (nh_sd_human_only) or a
-  # go-live step was noted, and the last BLOCK verdict is rewritten under a
-  # marker so every later reader of review.md sees APPROVE.
-  if ! { command -v verdict_is >/dev/null 2>&1 && verdict_is APPROVE -L "$_f" 2>/dev/null; } \
-     && ! grep -qE '^[[:space:]]*VERDICT:[[:space:]]*APPROVE[[:space:]]*$' "$_f"; then
-    if ! _hs=$(nh_sd_human_only "$_f" 2>/dev/null); then
-      grep -qE '^[[:space:]]*HUMAN_GOLIVE:[[:space:]]*[^[:space:]]' "$_f" || return 1
-    fi
+  [ "$_st" = 0 ] || { rm -f "$_t"; return 1; }
+  # rl_cap flips the verdict itself when it can read the verdict line. When it
+  # did not, a BLOCK passes only if every blocking line is a human step or a
+  # go-live step was noted, and the verdict is rewritten under a marker so every
+  # later reader of review.md sees APPROVE.
+  if ! verdict_is APPROVE -L "$_t" 2>/dev/null; then
+    nh_sd_human_only "$_t" >/dev/null 2>&1 || grep -qE '^[[:space:]]*HUMAN_GOLIVE:[[:space:]]*[^[:space:]]' "$_t" || { rm -f "$_t"; return 1; }
     awk 'BEGIN{n=0} {l[++n]=$0} /^[[:space:]]*VERDICT:[[:space:]]*BLOCK[[:space:]]*$/{v=n}
          END{for(i=1;i<=n;i++){ if(i==v){print "Review level (BH-7123): every blocking line is a human step and no ALWAYS-BLOCK finding stands; the go-live step rides to the ticket as a hold, the PR opens."; print "VERDICT: APPROVE"} else print l[i] }}' \
-      "$_f" > "$_f.golive.$$" && mv -f "$_f.golive.$$" "$_f" || { rm -f "$_f.golive.$$"; return 1; }
+      "$_t" > "$_t.new" && mv -f "$_t.new" "$_t"
+    verdict_is APPROVE -L "$_t" 2>/dev/null || { rm -f "$_t" "$_t.new"; return 1; }
   fi
+  { [ "$_n" = 1 ] || head -n $((_n - 1)) "$_f"; cat "$_t"; } > "$_f.golive.$$" && mv -f "$_f.golive.$$" "$_f" \
+    || { rm -f "$_t" "$_f.golive.$$"; return 1; }
+  rm -f "$_t"
   _sfx=""
   command -v nh_on_golive >/dev/null 2>&1 && _sfx=$(nh_on_golive "$PROJECT" "${NH_ISSUE:-}" "$_f" "$BUILD" 2>/dev/null || true)
   NH_GOLIVE_SUFFIX="${_sfx}"
@@ -790,13 +911,15 @@ LENS_REFUSE() { # LENS_REFUSE <lens> — never returns, except the go-live pass
 
 # Checkpoint: APPROVE tails from a prior attempt stand — but ONLY if the branch
 # head those verdicts were about is unchanged (a resumed EXECUTE means new
-# commits no verdict ever saw). Every lens this diff earns has to have one,
+# commits no verdict ever saw) and the ledger row says the driver accepted that
+# file (LENS_CUSTODY). Every lens this diff earns has to have one,
 # which is stricter than the old per-lens checkpoints: there, the general lens
 # could hit its checkpoint on a head the security lens had never been asked
 # about. The cost of the stricter rule is one extra suite re-run on a partial
 # resume; the cost of the looser one was a lens that silently did not happen.
-LENS_ALL_APPROVED() { local _l; for _l in $LENSES; do LENS_APPROVED "$_l" || return 1; done; return 0; }
-if LENS_ALL_APPROVED && LENS_HEAD_MATCHES; then
+LENS_ALL_RESUME() { local _l; for _l in $LENSES; do LENS_RESUMES "$_l" || return 1; done; return 0; }
+LENS_CUSTODY
+if LENS_ALL_RESUME; then
   echo "$(STAMP) [$PROJECT/$KEY] REVIEW checkpoint hit — every lens ($LENSES) APPROVEd on this exact head" >> "$BUILD/pipeline.log"
 else
 BB reviewing
@@ -1011,10 +1134,11 @@ REFUTE_PROMPT="You are the adversarial REFUTER on branch $BRANCH vs $BASE (git d
 # BH-11583 (slice 2c): a gate-only retry. The lens artifacts of the machine
 # the hub named are restored from its pool record (bin/lib/pool-cap-forward.sh,
 # pcf_lens_restore). A restored lens then meets the resume check below
-# (LENS_APPROVED reads the artifact here, LENS_HEAD_MATCHES this HEAD). Any
-# doubt restores nothing and the lens runs.
+# (LENS_CUSTODY wants the ledger row of this head and this file, LENS_APPROVED
+# reads the artifact here). Any doubt restores nothing and the lens runs.
 if command -v pcf_lens_restore >/dev/null 2>&1; then
   LENS_RESTORED=$(pcf_lens_restore) || LENS_RESTORED=""
+  [ -z "$LENS_RESTORED" ] || LENS_CUSTODY
   [ -z "$LENS_RESTORED" ] || { command -v LIVE >/dev/null 2>&1 && LIVE review LENS_RESTORED "lenses=$LENS_RESTORED"; }
 fi
 if [ "${LENSES_PARALLEL:-1}" != 1 ]; then
@@ -1024,7 +1148,7 @@ if [ "${LENSES_PARALLEL:-1}" != 1 ]; then
   # is the one thing the sequential order had going for it, and it survives.
   for LENS in $LENSES; do
     LENS_VARS "$LENS"
-    if LENS_APPROVED "$LENS" && LENS_HEAD_MATCHES; then
+    if LENS_RESUMES "$LENS"; then
       echo "$(STAMP) [$PROJECT/$KEY] $L_CKPT" >> "$BUILD/pipeline.log"
     else
       echo "$(STAMP) [$PROJECT/$KEY] $L_LOGLINE" >> "$BUILD/pipeline.log"
@@ -1040,15 +1164,21 @@ if [ "${LENSES_PARALLEL:-1}" != 1 ]; then
       # lens is adjudicated on the verdict it already gave.
       if ! LENS_APPROVED "$LENS" && FIX_ROUND_ALLOWED; then
         echo "$(STAMP) [$PROJECT/$KEY] $L_FIXLOG" >> "$BUILD/pipeline.log"
+        LENS_ASIDE; LENS_VARS "$LENS"
         CC fix "$FIX_MODEL" 4800 "$BUILD/$L_FIXRUN" "$L_FIX${GATES_ASYNC_FINDINGS:-}"
+        LENS_RECLAIM
         PUSH_BRANCH "$L_PUSH"
+        for _l in $LENS_FILES; do [ "$_l" = "$LENS" ] || LENS_JOIN "$_l"; done
         CC review "$REVIEW_MODEL" 1200 "$BUILD/$L_RUN2" "$L_RE"
+        # The verdict is read from the fresh file alone, then the rounds join.
+        LENS_FRESH "$LENS"
       fi
     fi
     # Harvest BEFORE the blocking guard — a BLOCK is the most valuable row in
     # logs/findings.log and exiting first would drop exactly those.
     "$HARNESS/bin/findings-log.sh" "$BUILD" "$PROJECT" "$KEY" >/dev/null 2>&1 || true
     LENS_APPROVED "$LENS" || LENS_REFUSE "$LENS"
+    LENS_CKPT_PUT "$LENS"
     # BH-11583: the machine's own record of the pass, per tree (bin/lib/pool-cap-forward.sh).
     command -v pcf_lens_record >/dev/null 2>&1 && pcf_lens_record "$LENS"
     if [ "$LENS" = review ]; then git rev-parse HEAD > "$BUILD/review-head"; fi
@@ -1059,7 +1189,7 @@ else
   LENS_LAUNCHED=""; LENS_PIDS=""
   for LENS in $LENSES; do
     LENS_VARS "$LENS"
-    if LENS_APPROVED "$LENS" && LENS_HEAD_MATCHES; then
+    if LENS_RESUMES "$LENS"; then
       echo "$(STAMP) [$PROJECT/$KEY] $L_CKPT" >> "$BUILD/pipeline.log"
       continue
     fi
@@ -1117,7 +1247,8 @@ else
     # can reopen another — which is exactly why this is one session holding
     # every findings file rather than three sessions holding one each.
     LENS_FIX_FILES=""
-    for LENS in $LENS_BLOCKED; do LENS_FIX_FILES="$LENS_FIX_FILES $(LENS_ART "$LENS")"; done
+    LENS_ASIDE
+    for LENS in $LENS_BLOCKED; do LENS_FIX_FILES="$LENS_FIX_FILES $(LENS_ART "$LENS").r$LENS_ROUND"; done
     echo "$(STAMP) [$PROJECT/$KEY] MERGED FIX ROUND ($FIX_MODEL) for lens(es):$LENS_BLOCKED" >> "$BUILD/pipeline.log"
     # >>> live emit fix
     # "1 of 1" and not a counter: this path buys exactly one merged round (the
@@ -1130,6 +1261,7 @@ else
     # BH-10204: bin/verify-repair.sh --build reads the repair's base here.
     [ -n "$FIX_FROM" ] && printf '%s\n' "$FIX_FROM" > "$BUILD/repair-base.sha"
     CC fix "$FIX_MODEL" 4800 "$BUILD/fix-run.txt" "Address every blocking finding from ALL of these review lenses in ONE pass, on branch $BRANCH (plan: $BUILD/plan.md):$LENS_FIX_FILES. They reviewed the SAME diff from different angles, so read every one of those files BEFORE you change anything: two lenses can name the same line, and a fix that satisfies one can reopen another. Never answer a finding by weakening, skipping or deleting a test, or by softening a claim. ${RT_FIX_VERIFY_LINE:-Re-verify; 'npm run build' must pass.} Commit.${GATES_ASYNC_FINDINGS:-}"
+    LENS_RECLAIM
     PUSH_BRANCH "the merged fix round"
     # >>> guard-silenced gate (tests/review-record-integrity-test.sh section 3 drives this block)
     # GUARD_SILENCED (BH-641). The cheapest way to turn a BLOCK into an APPROVE
@@ -1148,6 +1280,7 @@ else
         echo "$(STAMP) [$PROJECT/$KEY] BLOCKED: the fix round edited only guard rules/allow-lists/fixtures (GUARD_SILENCED)" >> "$ALERTS"
         echo "$(STAMP) [$PROJECT/$KEY] GUARD_SILENCED: $(tr '\n' ' ' < "$BUILD/guard-silenced.txt")" >> "$BUILD/pipeline.log"
         escalate_block "guard-silenced" "The merged fix round answered the blocking findings by editing only guard rules, allow-lists or fixtures — the code those guards point at is unchanged. Files it touched: $(tr '\n' ' ' < "$BUILD/guard-silenced.txt")"
+        for LENS in ${LENS_FILES:-}; do LENS_JOIN "$LENS"; done   # the findings, back at the names every reader knows
         RESULT "REVIEW_BLOCKED guard-silenced: the fix round made a guard pass by editing its rule module/allow-list/fixture; see $BUILD/guard-silenced.txt"
         exit 6
       fi
@@ -1171,9 +1304,9 @@ else
     LENS_TAGS=""; LENS_NAMED=""
     for LENS in $LENSES; do
       case "$LENS" in
-        review)   LENS_TAGS="$LENS_TAGS VERDICT-REVIEW:";   LENS_NAMED="$LENS_NAMED the general adversarial review ($BUILD/review.md);" ;;
-        security) LENS_TAGS="$LENS_TAGS VERDICT-SECURITY:"; LENS_NAMED="$LENS_NAMED the security-only lens ($BUILD/security-review.md);" ;;
-        refute)   LENS_TAGS="$LENS_TAGS VERDICT-REFUTE:";   LENS_NAMED="$LENS_NAMED the adversarial refuter ($BUILD/refute-review.md);" ;;
+        review)   LENS_TAGS="$LENS_TAGS VERDICT-REVIEW:";   LENS_NAMED="$LENS_NAMED the general adversarial review ($BUILD/review.md.r$LENS_ROUND);" ;;
+        security) LENS_TAGS="$LENS_TAGS VERDICT-SECURITY:"; LENS_NAMED="$LENS_NAMED the security-only lens ($BUILD/security-review.md.r$LENS_ROUND);" ;;
+        refute)   LENS_TAGS="$LENS_TAGS VERDICT-REFUTE:";   LENS_NAMED="$LENS_NAMED the adversarial refuter ($BUILD/refute-review.md.r$LENS_ROUND);" ;;
       esac
     done
     # DELTA OR FULL (BH-2546). Every lens read the whole branch at FIX_FROM; if
@@ -1192,7 +1325,7 @@ else
       # build's tier. The whole-branch tier the general lens gave is its FLOOR:
       # any TIER: 2 the general lens ever wrote (or none at all) keeps it 2.
       FDR_PRIOR_TIER="TIER: 1"
-      grep -qE '^TIER: 1$' "$BUILD/review.md" 2>/dev/null && ! grep -qE '^TIER: 2$' "$BUILD/review.md" 2>/dev/null || FDR_PRIOR_TIER="TIER: 2"
+      grep -qE '^TIER: 1$' "$BUILD/review.md.r$LENS_ROUND" 2>/dev/null && ! grep -qE '^TIER: 2$' "$BUILD/review.md.r$LENS_ROUND" 2>/dev/null || FDR_PRIOR_TIER="TIER: 2"
       echo "$(STAMP) [$PROJECT/$KEY] FIX-DELTA-REVIEW mode=delta lines=$FDR_LINES max=$FDR_MAX reason=within-max" >> "$BUILD/pipeline.log"
       FIX_REVIEW_SCOPE="(1) A DELTA REVIEW for ticket $KEY, not a re-read of the whole branch. TIER FLOOR: the general lens tiered the WHOLE branch '$FDR_PRIOR_TIER'; your TIER line cannot lower it (a delta is not the branch, and the harness keeps the higher of the two), so write 'TIER: 2' if the delta itself is tier 2, and never read 'the delta is small' as 'the branch is tier 1'. Every lens above already read the whole diff at head $FIX_FROM (git diff $BASE...$FIX_FROM); the only thing new is what the fix round committed on top of it, $FDR_LINES changed line(s), shown at the end of this paragraph as git range-diff $BASE $FIX_FROM HEAD followed by git diff $FIX_FROM HEAD (the same text is in $BUILD/fix-delta.diff). PRIOR FINDINGS — the blocking findings this delta has to answer are in:$LENS_FIX_FILES. Judge ONLY (a) whether each prior blocking finding is actually answered by this delta, and (b) whether the delta itself introduces a regression, a weakened test, a guard edit or scope creep against the plan at $BUILD/plan.md and the iron laws in ~/.claude/CLAUDE.md; read code outside the delta only where a finding or the delta points at it. FOLLOW-UPS ARE GROUPED: a follow-up found during a build or review goes into ONE follow-up ticket per area or flow, with every item as a checklist, never one ticket per finding (BH-6902). A delta with no new commit means the fix round changed nothing, so every prior blocking finding is unanswered. THE DELTA:
 $(cat "$BUILD/fix-delta.diff")
@@ -1209,7 +1342,7 @@ $(cat "$BUILD/fix-delta.diff")
     # reads a verdict about the head that is actually going to merge.
     LENS_MR="$BUILD/merged-review2.md"
     LENS_TIER=$(grep -oE '^TIER: [12]$' "$LENS_MR" 2>/dev/null | tail -1)
-    [ -n "$LENS_TIER" ] || LENS_TIER=$(grep -oE '^TIER: [12]$' "$BUILD/review.md" 2>/dev/null | tail -1)
+    [ -n "$LENS_TIER" ] || LENS_TIER=$(grep -oE '^TIER: [12]$' "$BUILD/review.md.r$LENS_ROUND" 2>/dev/null | tail -1)
     [ -n "$LENS_TIER" ] || LENS_TIER="TIER: 2"
     # A delta re-review never lowers the whole-branch tier (see TIER FLOOR).
     if [ "$FDR_MODE" = delta ] && [ "$FDR_PRIOR_TIER" = "TIER: 2" ] && [ "$LENS_TIER" != "TIER: 2" ]; then
@@ -1233,7 +1366,7 @@ $(cat "$BUILD/fix-delta.diff")
         # same residual the head-bound gate settles with one general re-review,
         # and defaulting it to BLOCK would turn a sloppy re-review into a
         # terminal that does not requeue.
-        case " review $LENS_BLOCKED " in *" $LENS "*) LENS_V=BLOCK ;; *) continue ;; esac
+        case " review $LENS_BLOCKED " in *" $LENS "*) LENS_V=BLOCK ;; *) LENS_JOIN "$LENS"; continue ;; esac
       fi
       {
         printf '\n=== MERGED RE-REVIEW after the single fix round (head %s) ===\n' "$LENS_SHA"
@@ -1244,7 +1377,8 @@ $(cat "$BUILD/fix-delta.diff")
           printf 'The lenses ran in parallel and ONE fix round answered them together; the full re-review is in %s and its %s line is the verdict below.\n' "$LENS_MR" "$LENS_TAG"
         fi
         printf 'VERDICT: %s\n' "$LENS_V"
-      } >> "$L_ART"
+      } > "$L_ART"
+      LENS_FRESH "$LENS"
       echo "$(STAMP) [$PROJECT/$KEY] MERGED RE-REVIEW: $LENS -> $LENS_V" >> "$BUILD/pipeline.log"
       # >>> live emit rereview
       type LIVE >/dev/null 2>&1 && LIVE review "$LENS_V" "re-review after the fix round: $LENS -> $LENS_V"
@@ -1260,6 +1394,7 @@ $(cat "$BUILD/fix-delta.diff")
     case " $LENSES " in *" $LENS "*) ;; *) continue ;; esac
     LENS_VARS "$LENS"
     LENS_APPROVED "$LENS" || LENS_REFUSE "$LENS"
+    LENS_CKPT_PUT "$LENS"
     # BH-11583: the machine's own record of the pass, per tree (bin/lib/pool-cap-forward.sh).
     command -v pcf_lens_record >/dev/null 2>&1 && pcf_lens_record "$LENS"
   done
@@ -1282,7 +1417,10 @@ unset EI_PR_VERDICT
 if [ -r "$HARNESS/bin/lib/evidence-inbuild.sh" ] && . "$HARNESS/bin/lib/evidence-inbuild.sh" 2>/dev/null && command -v ei_cap >/dev/null 2>&1; then
   ei_conf "$PROJECT"
   [ -z "${EI_CONF_WARN:-}" ] || echo "$(STAMP) [$PROJECT/$KEY] EVIDENCE INBUILD CAP: $EI_CONF_WARN" >> "$ALERTS"
+  EI_SHA=""; command -v LENS_SHA256 >/dev/null 2>&1 && EI_SHA=$(LENS_SHA256 "$BUILD/review.md")
   ei_cap "$BUILD" "$BUILD/review.md" >/dev/null
+  # The cap adds its note to the file the ledger row names: the row follows it.
+  if [ -n "$EI_SHA" ] && [ "$EI_SHA" = "${LENS_REVIEW_SHA:-}" ] && [ "$(LENS_SHA256 "$BUILD/review.md")" != "$EI_SHA" ]; then LENS_CKPT_PUT review; fi
   echo "$(STAMP) [$PROJECT/$KEY] ${EI_STATUS:-EVIDENCE INBUILD CAP: could not run (no status)}" >> "$BUILD/pipeline.log"
 else
   echo "$(STAMP) [$PROJECT/$KEY] EVIDENCE INBUILD CAP: could not run (lib absent)" >> "$BUILD/pipeline.log"

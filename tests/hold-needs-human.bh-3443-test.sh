@@ -27,7 +27,7 @@ ISSUE() { # ISSUE [state] [labels csv] [title] [body]
   jq -nc --arg s "${1:-open}" --arg l "${2-ai-build}" --arg t "${3:-BH-1: a thing}" --arg b "${4:-## Scope}" \
     '{state:$s, labels:($l | split(",") | map(select(. != "")) | map({name:.})), title:$t, body:$b}'
 }
-CMT() { jq -nc --arg b "$1" --arg c "$2" --arg u "${3:-User}" '{body:$b, created_at:$c, user:{type:$u}}'; }
+CMT() { jq -nc --arg b "$1" --arg c "$2" --arg u "${3:-User}" '{body:$b, created_at:$c, author_association:"OWNER", user:{type:$u}}'; }
 CMTS() { local IFS=","; printf '[%s]' "$*"; }
 ACT='run vs_publish probe from the hub'
 MARK="NEEDS-HUMAN: $ACT"

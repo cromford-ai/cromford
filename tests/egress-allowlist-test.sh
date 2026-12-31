@@ -159,10 +159,16 @@ settings '{"egress.stage.execute.hosts":"  Registry.NPMJS.org,,*.Example.org\t12
 mkdir -p "$T/cwd"; : > "$T/cwd/x.example.org"
 L1G=$(cd "$T/cwd" && hosts execute)
 [ "$L1G" = "0|registry.npmjs.org *.example.org 127.0.0.1:8080|row|" ] && ok || bad "L1g globbed against CWD: '$L1G'"
+# BH-11957: a guarded stage (execute) falls back; a stage that is not guarded
+# (prd) keeps the not-armed answer. tests/egress-default.bh-11957-test.sh has the
+# whole table.
+GHH="github.com api.github.com codeload.github.com *.githubusercontent.com"  # soak-ok: a host name as data; no call is made
 rm -rf "$T/state"
-[ "$(hosts execute)" = "1|||no-settings-cache" ] && ok || bad "L2 no cache: '$(hosts execute)'"
+[ "$(hosts prd)" = "1|||no-settings-cache" ] && ok || bad "L2 no cache: '$(hosts prd)'"
+[ "$(hosts execute)" = "0|$FB $GHH|fallback:no-settings-cache|" ] && ok || bad "L2 no cache, guarded: '$(hosts execute)'"
 settings '{}'
-[ "$(hosts execute)" = "1|||no-row" ] && ok || bad "L2 no row: '$(hosts execute)'"
+[ "$(hosts prd)" = "1|||no-row" ] && ok || bad "L2 no row: '$(hosts prd)'"
+[ "$(hosts execute)" = "0|$FB $GHH|fallback:no-row|" ] && ok || bad "L2 no row, guarded: '$(hosts execute)'"
 settings '{"egress.stage.execute.hosts":" OFF "}'
 [ "$(hosts execute)" = "1|||off" ] && ok || bad "L2 off: '$(hosts execute)'"
 printf '{not json' > "$T/state/settings-cache.json"
@@ -261,19 +267,26 @@ if [ -n "$NSOK" ]; then
   [ -n "$A1ID" ] && [ -e "/tmp/bhe.$A1ID" ] && bad "A1 the proxy tmp dir /tmp/bhe.$A1ID was left behind" || ok
 else nsskip A1; fi
 
-# A1b — no row for plan, and a call outside builds/: unfenced, byte-for-byte
+# A1b — no row for prd (not a guarded stage), inside or outside builds/: unfenced, byte-for-byte
 reset; settings "{\"egress.stage.execute.hosts\":\"$EXEC_SEED\",\"egress.stage.review.hosts\":\"$REVIEW_SEED\"}"
-R=$(call plan "$T/builds/a1b/plan-run.txt")
-[ "$R" = 0 ] && ok || bad "A1b plan rc=$R: $(head -3 "$T/err")"
-[ "$(awk '$1=="ns"{print $2}' "$T/sink")" = "$OUTER_NS" ] && ok || bad "A1b plan ran fenced"
-grep -q '^proxy none$' "$T/sink" && ok || bad "A1b plan got a proxy env: $(grep proxy "$T/sink")"
-grep -q 'stage=plan runner=claude state=not-armed source=- .*reason=no-row' "$T/builds/a1b/egress-state.txt" 2>/dev/null \
-  && ok || bad "A1b plan state line: $(cat "$T/builds/a1b/egress-state.txt" 2>/dev/null)"
+R=$(call prd "$T/builds/a1b/prd-run.txt")
+[ "$R" = 0 ] && ok || bad "A1b prd rc=$R: $(head -3 "$T/err")"
+[ "$(awk '$1=="ns"{print $2}' "$T/sink")" = "$OUTER_NS" ] && ok || bad "A1b prd ran fenced"
+grep -q '^proxy none$' "$T/sink" && ok || bad "A1b prd got a proxy env: $(grep proxy "$T/sink")"
+grep -q 'stage=prd runner=claude state=not-armed source=- .*reason=no-row' "$T/builds/a1b/egress-state.txt" 2>/dev/null \
+  && ok || bad "A1b prd state line: $(cat "$T/builds/a1b/egress-state.txt" 2>/dev/null)"
 reset
-R=$(call execute "$T/other/triage-out.txt")
-[ "$R" = 0 ] && ok || bad "A1b triage rc=$R: $(head -3 "$T/err")"
-[ "$(awk '$1=="ns"{print $2}' "$T/sink")" = "$OUTER_NS" ] && ok || bad "A1b a call outside builds/ ran fenced"
+R=$(call prd "$T/other/prd-out.txt")
+[ "$R" = 0 ] && ok || bad "A1b prd outside builds/ rc=$R: $(head -3 "$T/err")"
+[ "$(awk '$1=="ns"{print $2}' "$T/sink")" = "$OUTER_NS" ] && ok || bad "A1b an unguarded call outside builds/ ran fenced"
 [ -e "$T/other/egress-state.txt" ] && bad "A1b a state file was written outside builds/" || ok
+# A1c — a guarded stage outside builds/ is fenced all the same (BH-11957, F223)
+if [ -n "$NSOK" ]; then
+  R=$(call execute "$T/other/execute-out.txt")
+  [ "$R" = 0 ] && ok || bad "A1c rc=$R: $(head -3 "$T/err")"
+  [ "$(awk '$1=="ns"{print $2}' "$T/sink" | tail -1)" != "$OUTER_NS" ] && ok || bad "A1c execute outside builds/ ran unfenced"
+  grep -q 'stage=execute .*state=enforced source=row' "$T"/logs/egress/execute/*/egress-state.txt 2>/dev/null && ok || bad "A1c no state line in logs/egress/"
+else nsskip A1c; fi
 
 # A2 — execute: an unlisted host is refused and logged; the registry is allowed
 if [ -n "$NSOK" ]; then

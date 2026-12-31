@@ -130,6 +130,14 @@ unset HARNESS_SENTRY_DSN
 # suite sets (HARNESS_REPO=o/x) still wins: the file only fills what is unset.
 HARNESS_DEPLOYMENT_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/bin/lib/deployment.sh"
 export HARNESS_DEPLOYMENT_FILE
+# BH-11957: PR code runs through bin/lib/unpriv-run.sh, as nobody, on a snapshot,
+# with a clean environment. A suite's fake npm or git writes its log into $T and
+# reads its mode from the environment, so a suite runs that code as itself with
+# its own environment. The lib is this checkout's own, as above.
+# tests/unpriv-run.bh-11957-test.sh and tests/pr-code-callers.bh-11957-test.sh
+# unset these and drive the real mode.
+UPR_LIB="${HARNESS_DEPLOYMENT_FILE%/deployment.sh}/unpriv-run.sh"
+export UPR_LIB UPR_USER=self UPR_SANDBOX=1 UPR_SELF_ENV=1
 
 __scratch_tmp_base() {
   realpath -m "${TMPDIR:-/tmp}"
@@ -155,6 +163,9 @@ __scratch_inside_base() {
 # only when a plain rm -rf left the tree behind. That first rm is quiet; the
 # retry after the unlock is not, so a tree that is still stuck says why.
 __scratch_unlock() {
+  # BH-11957: a directory a suite gave to nobody. Root inside the egress fence has
+  # no CAP_DAC_OVERRIDE, so it takes the directories back first.
+  find "$1" -type d ! -user "$(id -u)" -exec chown -h "$(id -u)" {} \; -exec chmod u+rwx {} \; 2>/dev/null
   command -v chattr >/dev/null 2>&1 || return 0
   chattr -R -ia -- "$1" 2>/dev/null || true
 }

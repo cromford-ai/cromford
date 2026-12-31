@@ -56,7 +56,7 @@ unset SLICE_GATE SLICE_TOKENS_PER_LINE SLICE_CONFIRM_OVER SLICE_CEILING_TOKENS C
 
 ISSUE='{"number":552,"state":"open","title":"parent","body":"the ask","labels":[{"name":"ai-build"}]}'
 c() { # c <login> <type> <at> <body> — one REST comment
-  jq -nc --arg l "$1" --arg t "$2" --arg a "$3" --arg b "$4" '{user:{login:$l, type:$t}, created_at:$a, body:$b}'
+  jq -nc --arg l "$1" --arg t "$2" --arg a "$3" --arg b "$4" '{author_association:"OWNER",user:{login:$l, type:$t}, created_at:$a, body:$b}'
 }
 thread() { # thread <comment-json>... -> $T/thread.json (issues lane)
   jq -nc --argjson i "$ISSUE" --argjson c "$(printf '%s\n' "$@" | jq -s -c .)" '{issue:$i, comments:$c}' > "$T/thread.json"

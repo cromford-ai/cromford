@@ -49,7 +49,7 @@ LIB="$T/h/bin/lib/stall-alerts.sh"
 iso() { jq -nr --argjson e "$1" '$e | todate'; }
 # cm <body> <epoch> [login] [type] — one REST issue comment
 cm() { jq -nc --arg b "$1" --arg at "$(iso "$2")" --arg u "${3:-operator}" --arg ty "${4:-User}" --argjson id "$2" \
-         '{id:$id, body:$b, created_at:$at, user:{login:$u, type:$ty}}'; }
+         '{id:$id, body:$b, created_at:$at, author_association:"OWNER",user:{login:$u, type:$ty}}'; }
 # iss <n> <labels-csv> [title] [body] — one REST issue (search items share the shape)
 iss() { jq -nc --argjson n "$1" --arg l "$2" --arg t "${3:-BH-$1: some work}" --arg b "${4:-}" \
           '{number:$n, state:"open", title:$t, body:$b, html_url:("https://github.com/o/demo/issues/" + ($n|tostring)),

@@ -14,6 +14,12 @@ unset AGENT_CALL_LANE
 # fly-pool's env fallback; box-wide env/global.env is re-sourced below and still applies.
 unset LLM_LANE_ENABLED LLM_RUNNER_ALLOWED LLM_USD_CAP_DAY "${!LLM_RUNNER_ALLOWED_@}"
 PROJECT="${1:?project}"; TICKET="${2:?ticket-id}"; KEY="${3:?ticket-key}"
+# >>> fenced launch (BH-11957): inside a triage session's egress fence this files a request
+if [ -n "${HARNESS_LAUNCH_REQ:-}" ]; then
+  . "${HARNESS:-/root/harness}/bin/lib/egress-launch.sh" || exit 1
+  egl_request "$PROJECT" "$TICKET" "$KEY"; exit
+fi
+# <<< fenced launch
 # >>> inherited fd guard
 # A LAUNCHER'S LOCK IS NOT THIS BUILD'S TO HOLD. bash `exec N>file` sets no
 # FD_CLOEXEC, so a tick or a shard that flocked something and then launched us

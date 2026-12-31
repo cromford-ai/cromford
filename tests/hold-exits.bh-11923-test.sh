@@ -46,7 +46,7 @@ start()  { rig_case "$1"; echo onlabel > "$FX/mergify"; settings lead_pr_authors
            echo '{"number":77,"state":"open","title":"t","body":"","labels":[{"name":"ai-build"}]}' > "$FX/issue-77.json"; }
 settings() { jq -nc '$ARGS.positional | [_nwise(2)] | map({(.[0]): .[1]}) | add' --args "$@" > "$FX/settings.json"; }
 lead()   { start "$1"; settings lead_pr_authors operator; }
-say()    { jq -nc '$ARGS.positional | to_entries | map({id:(.key + 1), body:.value, user:{login:"a-person", type:"User"}, created_at:"2026-12-27T1\(.key):00:00Z", updated_at:"2026-12-27T1\(.key):00:00Z"})' --args "$@"; }
+say()    { jq -nc '$ARGS.positional | to_entries | map({id:(.key + 1), body:.value, user:{login:"a-person", type:"User"}, author_association:"OWNER", created_at:"2026-12-27T1\(.key):00:00Z", updated_at:"2026-12-27T1\(.key):00:00Z"})' --args "$@"; }
 newhead() { echo "$RH2" > "$FX/head"; echo "$RH2" > "$C/h/builds/pool-mgfy-MG-31-202612270001/reviewed-sha"; }
 lib()    { _rig_run -- bash -c '. "$HARNESS/bin/jobs-client.sh" >/dev/null 2>&1; . "$HARNESS/bin/lib/merge-conductor-lib.sh" >/dev/null 2>&1; . "$HARNESS/bin/lib/ironlaw-carry.sh" >/dev/null 2>&1; '"$1" _ "${@:2}" >> "$C/lib.out" 2>&1; }
 SQL='[{"filename":"scripts/migrations/900-a.sql","status":"added","sha":"0123456789012345678901234567890123456789"}]'

@@ -304,7 +304,7 @@ _ee_lift_epoch() {
       # so the ticket reads as open and labelled; the placer's own ask is dropped.
       ij=$(printf '%s' "$tj" | jq -c '{state:"open", labels:[{name:"ai-build"}], title:(.title // ""), body:(.body // "")}' 2>/dev/null) || return 0
       cj=$(printf '%s' "$tj" | jq -c '[.comments[]? | select((.body // "") | test("<!--[ \t]*ee-ask:") | not)
-            | {body:(.body // ""), created_at:(.createdAt // ""), user:{type:"User"}}]' 2>/dev/null) || return 0
+            | {body:(.body // ""), created_at:(.createdAt // ""), user:{type:"User"}, trust:"tracker"}]' 2>/dev/null) || return 0
       v=$(hold_classify "$ij" "$cj" 2>/dev/null) || { [ $? = 0 ] || return 0; } ;;
     *) return 0 ;;
   esac

@@ -45,7 +45,7 @@ T1=2026-11-20T09:00:00Z; T2=2026-11-20T10:00:00Z; T3=2026-11-20T11:00:00Z; T4=20
 OPEN='{"state":"open","labels":[{"name":"ai-build"}],"title":"BH-1: a thing","body":"## Scope"}'
 # CMT <body> <at> <login> <type> [id]
 CMT() { jq -nc --arg b "$1" --arg c "$2" --arg l "$3" --arg u "$4" --argjson i "${5:-0}" \
-  '{id:$i, body:$b, created_at:$c, html_url:("https://github.com/x/" + ($i | tostring)), user:{login:$l, type:$u}}'; }
+  '{id:$i, body:$b, created_at:$c, html_url:("https://github.com/x/" + ($i | tostring)), author_association:"OWNER", user:{login:$l, type:$u}}'; }
 CMTS() { local IFS=","; printf '[%s]' "$*"; }
 ACT='rotate the deploy key'
 MARK=$(CMT "NEEDS-HUMAN: $ACT

@@ -35,7 +35,7 @@
 #
 #   REBASED <new-sha>
 #   CONFLICT <path> [<path>...]
-#   GATE_RED typecheck|unit|migration-number: <message>
+#   GATE_RED typecheck|unit|migration-number|head-moved: <message>
 #            typecheck and unit carry `: <first failing line>` when the gate's
 #            output has a tsc error or a vitest/jest FAIL line (_rj_first_fail,
 #            BH-7656), plus ` [postinstall rc=<n>]` when step 6d failed; with no
@@ -123,16 +123,19 @@
 #   7. gates, ONLY when <repo>/node_modules exists — warm-up installs with
 #      `npm install || true`, so calling a missing install GATE_RED would tell
 #      the hub the BRANCH is bad. Same condition as the hub twin mc_rebase.
-#      The root node_modules is linked, then each workspace's nested one
-#      (_rj_link_ws, BH-7953).
+#      The PR's code runs isolated (BH-11957, bin/lib/unpriv-run.sh): one
+#      snapshot of the merged commit, another user, a clean environment, and
+#      the root node_modules and each workspace's nested one (_rj_link_ws,
+#      BH-7953) bound read-only. Not isolated -> REBASE_SETUP_FAILED not isolated.
 #      typecheck, then <harness>/bin/test-select.sh if it is executable
 #      (recorded as unit=select) else `npm run test:unit`. Red pushes nothing.
 #      Gate output goes to one temp log (removed on every path), and a red gate
 #      names its first failing line from it.
 #   8. push --force-with-lease=<branch>:<head>; refused -> REBASE_LEASE_REJECTED
-#      push, origin untouched. The RESULT is written AFTER the push returns,
-#      from the sha read after it, so a REBASED line without a push cannot
-#      happen. No approval rebind here — the ledger is the hub's.
+#      push, origin untouched. The pushed sha is the one recorded after 6c, and
+#      REBASED names it. After the gates, another HEAD or a dirty tracked file
+#      is GATE_RED head-moved and nothing is pushed. The RESULT is written AFTER
+#      the push returns, so a REBASED line without a push cannot happen. No approval rebind here — the ledger is the hub's.
 #
 # The worktree is aborted, removed and pruned on EVERY path, and the RESULT is
 # ONE printf so a reader never sees a first line without its trailer.
@@ -146,6 +149,9 @@ rebase_job_run() {
   # into a long-running runner, and a leaked `set -u` would kill it later.
   local -
   set -uo pipefail
+  # No hook in the conductor libs' and hold_push's git either.
+  local n="${GIT_CONFIG_COUNT:-0}"; case "$n" in *[!0-9]*) n=0 ;; esac
+  local -x GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=core.hooksPath" "GIT_CONFIG_VALUE_$n=/dev/null"
   # The four dynamically scoped slots _rebase_job_body reports through. They are
   # locals HERE so an early `return` from any step still lands in the cleanup
   # and the single write below.
@@ -158,15 +164,17 @@ rebase_job_run() {
   local _rj_log _rj_pilog=/dev/null _rj_pi=""
   if _rj_log=$(mktemp "${TMPDIR:-/tmp}/rebase-log-XXXXXX" 2>/dev/null); then _rj_pilog="$_rj_log.pi"
   else _rj_log=/dev/null; fi
+  local UPR_ENV=() UPR_DEPS=() UPR_BINDS=() UPR_WRAP=() UPR_FWD="" UPR_U="" UPR_ROOT="" UPR_TREE=""
   _rebase_job_body "$repo" "$slug" "$br" "$head" "$base" "$harness"
+  [ -z "$UPR_U" ] || upr_close
   # The step that decided (a return from the body) carries its time so far.
   _rj_mark ""
   [ "$_rj_log" = /dev/null ] || rm -f "$_rj_log" "$_rj_pilog" >/dev/null 2>&1
   if [ -n "$_rj_wt" ]; then
-    git -C "$_rj_wt" merge --abort >/dev/null 2>&1
-    git -C "$repo" worktree remove --force "$_rj_wt" >/dev/null 2>&1
+    _rj_git -C "$_rj_wt" merge --abort >/dev/null 2>&1
+    _rj_git -C "$repo" worktree remove --force "$_rj_wt" >/dev/null 2>&1
     rm -rf "$_rj_wt" >/dev/null 2>&1
-    git -C "$repo" worktree prune >/dev/null 2>&1
+    _rj_git -C "$repo" worktree prune >/dev/null 2>&1
   fi
   local url="${REBASE_JOB_URL:-}"
   [ -n "$url" ] || url="https://github.com/$slug/pull/-"
@@ -211,15 +219,14 @@ _rj_red() {
   case "$_rj_pi" in ''|0) ;; *) _rj_line="$_rj_line [postinstall rc=$_rj_pi]" ;; esac
 }
 
-# _rj_link_ws <repo> <wt> — link each npm workspace's nested node_modules
-#   (BH-7953). npm puts a dep whose version conflicts with the root in
+# _rj_link_ws <repo> <wt> — the nested node_modules of each npm workspace
+#   (BH-7953), one relative path per line, for the snapshot (UPR_DEPS). npm puts a dep whose version conflicts with the root in
 #   <ws>/node_modules, and a fresh worktree has none, so project-6's
 #   `npm run typecheck --workspaces` was TS2307 on ajv in packages/spec-compiler.
 #   The workspaces are read from the MERGED tree's package.json, the array form
 #   or {packages:[...]}. A glob expands against <repo>, the install; an entry
-#   with `..`, `**`, `!` or a leading `/` is skipped. A dir is linked only when
-#   <repo>/<dir>/node_modules exists, <wt>/<dir> exists and
-#   <wt>/<dir>/node_modules does not. No workspaces -> nothing, as before.
+#   with `..`, `**`, `!` or a leading `/` is skipped. A dir is listed only when
+#   <repo>/<dir>/node_modules and <wt>/<dir> exist. No workspaces -> nothing.
 _rj_link_ws() {
   local repo="$1" wt="$2" g d
   jq -r '((.workspaces | if type == "object" then .packages else . end) // [])
@@ -229,12 +236,19 @@ _rj_link_ws() {
     # shellcheck disable=SC2086  # the glob must expand
     for d in "$repo"/${g%/}; do
       d="${d#"$repo"/}"
-      [ -d "$repo/$d/node_modules" ] && [ -d "$wt/$d" ] && [ ! -e "$wt/$d/node_modules" ] \
-        && ln -s "$repo/$d/node_modules" "$wt/$d/node_modules" 2>/dev/null
+      [ -d "$repo/$d/node_modules" ] && [ -d "$wt/$d" ] && printf '%s\n' "$d/node_modules"
     done
   done
   return 0
 }
+
+# _rj_git — git with no hook. A hook in the checkout is code the PR can reach, and
+#   it would run as root beside the push token (BH-11957).
+_rj_git() { git -c core.hooksPath=/dev/null "$@"; }
+
+# _rj_iso <log> <cmd...> — one gate in the open snapshot, as the unprivileged
+#   user. Returns its rc; 125 is "not isolated", and then nothing ran.
+_rj_iso() { local l="$1"; shift; upr_cmd 0 "$@" >"$l" 2>&1; }
 
 # _rebase_job_body <repo> <slug> <branch> <head> <base> <harness>
 #   The steps. Reports through _rj_line / _rj_wt / _rj_tc / _rj_unit, which are
@@ -285,9 +299,9 @@ _rebase_job_body() {
   fi
 
   # --- 3. fetch both sides, by explicit refspec ------------------------------
-  shallow=$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)
+  shallow=$(_rj_git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)
   [ "$shallow" = true ] && fargs+=(--unshallow)
-  git -C "$repo" fetch -q ${fargs[@]+"${fargs[@]}"} origin \
+  _rj_git -C "$repo" fetch -q ${fargs[@]+"${fargs[@]}"} origin \
       "+refs/heads/$base:refs/remotes/origin/$base" \
       "+refs/heads/$br:refs/remotes/origin/$br" >/dev/null 2>&1 \
     || { _rj_line="REBASE_SETUP_FAILED fetch failed"; return 1; }
@@ -300,18 +314,18 @@ _rebase_job_body() {
   wt=$(mktemp -d "$wtbase/rebase-XXXXXX" 2>/dev/null) \
     || { _rj_line="REBASE_SETUP_FAILED worktree add failed"; return 1; }
   _rj_wt="$wt"
-  git -C "$repo" worktree add -f --detach "$wt" "origin/$br" >/dev/null 2>&1 \
+  _rj_git -C "$repo" worktree add -f --detach "$wt" "origin/$br" >/dev/null 2>&1 \
     || { _rj_line="REBASE_SETUP_FAILED worktree add failed"; return 1; }
 
   # --- 5. the lease, before the merge ---------------------------------------
-  actual=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
+  actual=$(_rj_git -C "$wt" rev-parse HEAD 2>/dev/null)
   [ "$actual" = "$head" ] \
     || { _rj_line="REBASE_LEASE_REJECTED head is $actual"; return 1; }
   _rj_mark _rj_tm
 
   # --- 6. merge, resolve, commit --------------------------------------------
-  if ! git -C "$wt" merge -q --no-edit "origin/$base" >/dev/null 2>&1; then
-    if [ -z "$(git -C "$wt" diff --name-only --diff-filter=U)" ]; then
+  if ! _rj_git -C "$wt" merge -q --no-edit "origin/$base" >/dev/null 2>&1; then
+    if [ -z "$(_rj_git -C "$wt" diff --name-only --diff-filter=U)" ]; then
       # git refused the merge outright and left nothing to resolve. The resolver
       # answers rc 0 on an empty conflict list, so reading this as "resolved"
       # would commit a merge that never happened.
@@ -321,10 +335,10 @@ _rebase_job_body() {
       _rj_line="CONFLICT $(printf '%s' "$conf" | tr '\n' ' ' | sed 's/  */ /g; s/ *$//')"
       return 1
     fi
-    git -C "$wt" -c commit.gpgsign=false commit -q --no-edit >/dev/null 2>&1 \
+    _rj_git -C "$wt" -c commit.gpgsign=false commit -q --no-edit >/dev/null 2>&1 \
       || { _rj_line="REBASE_SETUP_FAILED commit failed"; return 1; }
     # BH-4641: what the append-union step resolved, from this merge commit only.
-    _rj_union=$(git -C "$wt" log -1 --format=%B HEAD 2>/dev/null | sed -n 's/^Union-resolved: //p' | tr '\n' ';' | sed 's/;$//')
+    _rj_union=$(_rj_git -C "$wt" log -1 --format=%B HEAD 2>/dev/null | sed -n 's/^Union-resolved: //p' | tr '\n' ';' | sed 's/;$//')
   fi
 
   # --- 6b. regenerate the declared generated files ---------------------------
@@ -354,40 +368,62 @@ _rebase_job_body() {
       return 1
     fi
     if [ "$mnrc" = 0 ] && [ -n "$mnr" ]; then
-      mnu=$(git -C "$wt" log -1 --format=%B HEAD 2>/dev/null | sed -n 's/^Union-resolved: //p' | tr '\n' ';' | sed 's/;$//')
+      mnu=$(_rj_git -C "$wt" log -1 --format=%B HEAD 2>/dev/null | sed -n 's/^Union-resolved: //p' | tr '\n' ';' | sed 's/;$//')
       [ -n "$mnu" ] && _rj_union="${_rj_union:+$_rj_union;}$mnu"
     fi
   fi
+
+  # What the gates read is what goes out: the commit is named here, and the
+  # push below names this sha.
+  local rsha
+  rsha=$(_rj_git -C "$wt" rev-parse --verify -q HEAD 2>/dev/null) || rsha=""
+  [ -n "$rsha" ] || { _rj_line="REBASE_SETUP_FAILED no merged head"; return 1; }
 
   _rj_mark _rj_tg
 
   # --- 7. the gates, only with deps at hand ----------------------------------
   if [ -d "$repo/node_modules" ]; then
-    [ -e "$wt/node_modules" ] || ln -s "$repo/node_modules" "$wt/node_modules" 2>/dev/null
-    # BH-7953: and each workspace's own node_modules, which npm nests on a
-    # version conflict (project-6's packages/spec-compiler/node_modules/ajv).
-    _rj_link_ws "$repo" "$wt"
+    local hb="$harness"
+    # shellcheck source=bin/lib/unpriv-run.sh
+    { command -v upr_cmd >/dev/null 2>&1 || . "${UPR_LIB:-$harness/bin/lib/unpriv-run.sh}" 2>/dev/null; } \
+      && upr_pass && mapfile -t UPR_DEPS < <(echo node_modules; _rj_link_ws "$repo" "$wt") && upr_open "$repo" "$rsha" "origin/$base" "$base" >"$_rj_log" 2>&1 \
+      || { _rj_line="REBASE_SETUP_FAILED not isolated"; return 1; }
     # --- 6d. the generate step (BH-7656) -----------------------------------
-    # Read from the MERGED tree, so a branch that adds the script runs it. With
-    # Prisma < 7 the client goes to node_modules/.prisma, which is the linked
-    # $repo/node_modules: one job runs at a time on a pool machine, and a build
-    # re-installs, so that write is accepted.
+    # Read from the MERGED tree, so a branch that adds the script runs it. The
+    # client it generates stays in the snapshot, for the gates below.
     if jq -e '.scripts.postinstall' "$wt/package.json" >/dev/null 2>&1; then
-      ( cd "$wt" && npm run postinstall >"$_rj_pilog" 2>&1 ); _rj_pi=$?
+      _rj_iso "$_rj_pilog" npm run postinstall; _rj_pi=$?
+      [ "$_rj_pi" != 125 ] || { _rj_line="REBASE_SETUP_FAILED not isolated"; return 1; }
     fi
     if jq -e '.scripts.typecheck' "$wt/package.json" >/dev/null 2>&1; then
-      ( cd "$wt" && NODE_OPTIONS=--max-old-space-size=12288 npm run typecheck >"$_rj_log" 2>&1 ); _rj_tc=$?
+      _rj_iso "$_rj_log" env NODE_OPTIONS=--max-old-space-size=12288 npm run typecheck; _rj_tc=$?
+      [ "$_rj_tc" != 125 ] || { _rj_tc=skipped; _rj_line="REBASE_SETUP_FAILED not isolated"; return 1; }
       [ "$_rj_tc" = 0 ] || { _rj_red typecheck; return 1; }
     fi
     if [ -x "$harness/bin/test-select.sh" ]; then
-      "$harness/bin/test-select.sh" "$wt" "$br" "$base" >"$_rj_log" 2>&1; rc=$?
+      # The selector and its libs are the harness's own: read-only in the snapshot.
+      if [ "${#_UPR_NS[@]}" -gt 0 ]; then
+        hb="$UPR_U/h"; mkdir -p "$hb/bin" "$hb/catalog"
+        UPR_BINDS+=(ro "$(realpath "$harness/bin")" "$hb/bin")
+        [ ! -d "$harness/catalog" ] || UPR_BINDS+=(ro "$(realpath "$harness/catalog")" "$hb/catalog")
+      fi
+      _rj_iso "$_rj_log" "$hb/bin/test-select.sh" "$UPR_TREE" "$br" "$base"; rc=$?
+      [ "$rc" != 125 ] || { _rj_line="REBASE_SETUP_FAILED not isolated"; return 1; }
       _rj_unit=select
       [ "$rc" = 0 ] || { _rj_red unit; return 1; }
     elif jq -e '.scripts["test:unit"]' "$wt/package.json" >/dev/null 2>&1; then
-      ( cd "$wt" && npm run test:unit >"$_rj_log" 2>&1 ); _rj_unit=$?
+      _rj_iso "$_rj_log" npm run test:unit; _rj_unit=$?
+      [ "$_rj_unit" != 125 ] || { _rj_unit=skipped; _rj_line="REBASE_SETUP_FAILED not isolated"; return 1; }
       [ "$_rj_unit" = 0 ] || { _rj_red unit; return 1; }
     fi
   fi
+
+  # Another head, a dirty tracked file or a failed read: a gate changed the tree.
+  local moved
+  new=$(_rj_git -C "$wt" rev-parse --verify -q HEAD 2>/dev/null) || new=unreadable
+  moved=$(_rj_git -C "$wt" status --porcelain --untracked-files=no 2>/dev/null) || moved=unreadable
+  if [ "$new" != "$rsha" ]; then _rj_line="GATE_RED head-moved: ${rsha:0:12} to ${new:0:12}"; return 1; fi
+  if [ -n "$moved" ]; then _rj_line="GATE_RED head-moved: tracked files changed: ${moved//$'\n'/;}"; return 1; fi
 
   _rj_mark _rj_tp
 
@@ -429,14 +465,13 @@ _rebase_job_body() {
       _rj_line="REBASE_SKIPPED mergify-queue: $(printf '%s' "$mqwhy" | tr '\t\r\n' '   ') on ${head:0:8}"; return 1
     fi
   fi
-  rc=0; hold_push "${PROJECT:--}" - "$wt" origin HEAD "$br" "$head" >/dev/null 2>&1 || rc=$?
+  rc=0; hold_push "${PROJECT:--}" - "$wt" origin "$rsha" "$br" "$head" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) ;;
     3) _rj_line="REBASE_SETUP_FAILED the ticket is on HOLD — not pushed"; return 1 ;;
     4) _rj_line="REBASE_SETUP_FAILED the ticket's hold could not be read — not pushed"; return 1 ;;
     *) _rj_line="REBASE_LEASE_REJECTED push"; return 1 ;;
   esac
-  new=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
-  _rj_line="REBASED $new"
+  _rj_line="REBASED $rsha"
   return 0
 }

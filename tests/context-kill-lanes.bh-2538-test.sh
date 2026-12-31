@@ -266,12 +266,15 @@ sleep "${STUB_HOLD:-0}"
 printf '{"result":"tickets=1 CLEAN DONE","usage":{"input_tokens":50,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"session_id":"%s","total_cost_usd":0.01}\n' "$sid"
 EOF
 printf '#!/bin/bash\ntouch "$T_DIR/codex.called"\necho codex\n' > "$T/fakebin/codex"
+REAL_TIMEOUT=$(command -v timeout); export REAL_TIMEOUT
 cat > "$T/fakebin/timeout" <<'EOF'
 #!/bin/bash
+# The real timeout, with a short bound: it signals the whole process group, and
+# that is how a stop reaches a stage inside the egress fence (BH-11957).
 [ "${1:-}" = "--kill-after" ] && shift 2
 case "${1:-}" in --kill-after=*) shift ;; esac
 shift
-exec "$@"
+exec "$REAL_TIMEOUT" --kill-after=5 300 "$@"
 EOF
 chmod +x "$T/fakebin/claude" "$T/fakebin/codex" "$T/fakebin/timeout"
 mkdir -p "$T/state/model-routes"
@@ -306,7 +309,8 @@ OUT="$T/logs/shardproj.triage-BH-1.out"
 [ "$RC" = 0 ] \
   && ok || bad "E: triage-shard.sh itself exited rc=$RC (it always ends 0 and reports the call's rc)"
 P=$(cat "$T/child.pid" 2>/dev/null)
-{ [ -n "$P" ] && ! kill -0 "$P" 2>/dev/null; } \
+# By its unique path: the pid it wrote belongs to its own namespace (BH-11957).
+{ [ -n "$P" ] && ! pgrep -f "$T/fakebin/claude" >/dev/null; } \
   && ok || bad "E: the stub (pid ${P:-?}) is still alive after the shard returned"
 N=$(entries)
 { [ -n "$N" ] && [ "$N" -lt 40 ]; } \

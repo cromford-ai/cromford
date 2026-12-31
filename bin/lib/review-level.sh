@@ -41,6 +41,10 @@
 #                         bin/lib/needs-human/classify.sh nh_on_golive) read
 #                         those lines and the ticket gets a hold that does not
 #                         pause the PR. Default `stand` = wave A: it stands.
+#                         `--from N` (BH-11957): line N starts the final round.
+#                         Without it the round starts at the last `=== ` line for
+#                         lens inbuild, and at line 1 for prs and lead, whose file
+#                         is one report: a heading of the report is no round.
 #   rl_golive_opt <p>     note | stand, from the row review.golive_gates_merge.
 #   rl_judged_mode <file> the mode a report was judged under (wave B).
 # THE GRAMMAR GUARD. A keyword net cannot tell "shows the wrong text when the
@@ -384,7 +388,7 @@ _rl_final_start() {
 # --e2e: the `## Main E2E` body of this review (lens lead, BH-7941); without it
 # no pre-existing E2E finding is demoted.
 rl_cap() {
-  local f="${1:-}" p="${2:-}" aw="" bw="" lens="inbuild" golive="stand" mode start n k=0 s=0 u=0 g=0 line newl vln vword marker tmp tagre grammar=0 final gsum ekind eon="" e2ef=""
+  local f="${1:-}" p="${2:-}" aw="" bw="" lens="inbuild" golive="stand" mode start n k=0 s=0 u=0 g=0 line newl vln vword marker tmp tagre grammar=0 final gsum ekind eon="" e2ef="" from=""
   shift 2 2>/dev/null || true
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -393,6 +397,7 @@ rl_cap() {
       --lens) lens="${2:-inbuild}"; shift 2 ;;
       --golive) case "${2:-}" in note) golive=note ;; *) golive=stand ;; esac; shift 2 ;;
       --e2e) e2ef="${2:-}"; shift 2 ;;
+      --from) from="${2:-}"; shift 2 ;;
       *) shift ;;
     esac
   done
@@ -411,7 +416,9 @@ rl_cap() {
   fi
   case "$mode" in strict) printf 'mode=strict demoted=0 standing=0 verdict=unchanged untagged=0\n'; return 1 ;; esac
   rl_catalogs_load || return 2
-  start=$(_rl_final_start "$f")
+  if [[ "$from" =~ ^[1-9][0-9]*$ ]]; then start=$((from - 1))
+  elif [ "$lens" = inbuild ]; then start=$(_rl_final_start "$f")
+  else start=0; fi
   vln=$(_rl_last_verdict_ln "$f" "$aw|$bw")
   vword=""
   [ -n "$vln" ] && vword=$(sed -n "${vln}p" "$f" | grep -oiE "($aw|$bw)" | tail -1 | tr '[:lower:]' '[:upper:]')

@@ -45,7 +45,8 @@ W="$T/wt"; mkdir -p "$W/bin" "$T/build"
 printf '#!/bin/bash\necho "REQ=${GITLEAKS_REQUIRED:-unset}" >> %q\nexit 0\n' "$T/rp-env" > "$W/bin/rules-pack.sh"
 printf '#!/bin/bash\necho "REQ=${GITLEAKS_REQUIRED:-unset}" >> %q\nexit 0\n' "$T/gate-env" > "$W/bin/test-impact-gate.sh"
 chmod +x "$W/bin/rules-pack.sh" "$W/bin/test-impact-gate.sh"
-( cd "$W" && unset GITLEAKS_REQUIRED; BUILD="$T/build" BASE=main PROJECT=p KEY=K-1
+# TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so HARNESS is the stub tree.
+( cd "$W" && unset GITLEAKS_REQUIRED; HARNESS="$W" BUILD="$T/build" BASE=main PROJECT=p KEY=K-1
   STAMP() { echo TS; }
   . "$T/gate-fn.sh"; HARNESS_IMPACT_GATE_RUN suite.txt lenses ) >/dev/null 2>&1
 [ "$(cat "$T/rp-env" 2>/dev/null)" = "REQ=1" ] && ok || bad "G3: the rules pack must run with GITLEAKS_REQUIRED=1 (got '$(cat "$T/rp-env" 2>/dev/null)')"

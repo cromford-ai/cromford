@@ -160,7 +160,8 @@ _rro_hold() {
        | (if ($a | type) == "object" then ($a.name // $a.userId // "") else ($a // .authorName // "") end | tostring | ascii_downcase) as $who
        | {body: ((.body // .content // .text // "") | tostring),
           created_at: ((.createdAt // .created_at // "") | tostring),
-          user: {login: $who, type: (if ($self | index($who)) != null then "Bot" else "User" end)}}]' <<<"$th" 2>/dev/null) || cj=""
+          user: {login: $who, type: (if ($self | index($who)) != null then "Bot" else "User" end)}}
+       | if .user.type == "User" then . + {trust: "tracker"} else . end]' <<<"$th" 2>/dev/null) || cj=""
   [ -n "$iss" ] && [ -n "$cj" ] || { printf 'unreadable\tthread did not map\n'; return 0; }
   hold_classify "$iss" "$cj" 2>/dev/null || true
   return 0

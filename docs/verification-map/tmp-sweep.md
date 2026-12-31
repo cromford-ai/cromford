@@ -7,7 +7,7 @@ lead-review tick, before the pool sizes itself from free /tmp (BH-5608). It
 removes the suite and prototype leftovers and the builder and reviewer
 checkouts at the top level of `/tmp` (`pb*-proto pb*-sg bh*-proto bh*-rp
 scratch.* impact-gate.* rules-pack.* rv* wt* r[0-9]* bh[0-9]* pr[0-9]*
-lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-*`) that nothing has written for `MIN_AGE_MIN` minutes
+lr[0-9]* rules-pack-snap.* pb*-* lanes-build.* review-prs-* fr[0-9]*-template-* upr[.-]*`) that nothing has written for `MIN_AGE_MIN` minutes
 (180), no live process holds through its cwd, an open fd or an argv argument,
 and no line of a live job claim (`state/claims/<project>/<KEY>`) names. When a
 removed entry was a git worktree (its `.git` file points into

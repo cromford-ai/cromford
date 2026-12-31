@@ -2,6 +2,10 @@
 
 Doc: AGENT-CALL
 
+**Superseded in part by BH-11957:** plan, execute, fix, review, qa and triage are
+fenced by default, in and outside a build dir. See
+[the BH-11957 note](2026-12-28-BH-11957-trust-boundaries.md).
+
 **What changed.** A build-stage call can now reach only the hosts its settings
 row lists. When `bin/agent-call.sh` runs a stage whose `$OUT` is in a build dir
 and the stage has an `egress.stage.<stage>.hosts` row, `run_attempt` launches

@@ -42,12 +42,14 @@ ilc_sha1() {
   printf '%s' "$1" | sha1sum | cut -c1-40
 }
 
-# ilc_added <diff-file> -> one "path TAB newline TAB g TAB text" per added,
-# non-comment line of every real file. The line number and the normalization
-# are bin/checks-run.sh's (so a CHECK-HIT location resolves to its text); g is
-# 1 when the line is also in bin/merge-sweep.sh's grep scope (its skip set),
-# which is the wider of the two scans' scopes, so the fingerprinted set is
-# never smaller than either caller's count.
+# ilc_added <diff-file> -> one "path TAB newline TAB g TAB text" per added
+# line of every real file, comment lines included: checks-run gives them to
+# secret-literals, so a hit can name one (BH-11957, F140). The line number and
+# the normalization are bin/checks-run.sh's (so a CHECK-HIT location resolves to
+# its text); g is 1 when the line is also in bin/merge-sweep.sh's grep scope (its
+# skip set, and no line that starts with a comment marker), which is the wider of
+# the two scans' scopes, so the fingerprinted set is never smaller than either
+# caller's count.
 ilc_added() {
   awk '
     /^\+\+\+ /{
@@ -59,7 +61,7 @@ ilc_added() {
     /^@@ /{ n=$3; sub(/^[+]/,"",n); sub(/,.*$/,"",n); cur=n+0; next }
     /^\+/{
       t=substr($0,2)
-      if (!dead && t !~ /^[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/) printf "%s\t%d\t%d\t%s\n", p, cur, g, t
+      if (!dead) printf "%s\t%d\t%d\t%s\n", p, cur, (g && t !~ /^[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/), t
       cur++; next
     }
     /^-/{ next }

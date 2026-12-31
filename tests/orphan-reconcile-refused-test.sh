@@ -198,8 +198,8 @@ FP2=$(qfp)
 # was NOT lifted is refused by hold.sh (the ticket), not by the row. An
 # operator's pool abandon (fly-pool.sh, BH-2406) is not a run-build refusal
 # either, so it launches as run-build would build it.
-HAB='{"body":"ABANDON this one","created_at":"2026-09-26T09:00:00Z","user":{"login":"operator","type":"User"}}'
-HRS='{"body":"RESUME","created_at":"2026-09-26T12:00:00Z","user":{"login":"operator","type":"User"}}'
+HAB='{"body":"ABANDON this one","created_at":"2026-09-26T09:00:00Z","author_association":"OWNER","user":{"login":"operator","type":"User"}}'
+HRS='{"body":"RESUME","created_at":"2026-09-26T12:00:00Z","author_association":"OWNER","user":{"login":"operator","type":"User"}}'
 cat > "$H/fixture/open.json" <<JSON
 [
  {"number":3001,"title":"TK-3001 abandoned then resumed","body":"## Scope","comments":2,"updated_at":"$OLD","labels":[{"name":"ai-build"}],"thread":[$HAB,$HRS]},

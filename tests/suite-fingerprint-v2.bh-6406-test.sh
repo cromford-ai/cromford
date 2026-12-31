@@ -119,7 +119,8 @@ cmp -s "$T/in.tsv" "$T/in-env2.tsv" && ok "V8 CI_BATCH_ESCALATE_TSV=<other rules
 
 # ── V9 the canonical text names v3 ─────────────────────────────────────────
 sed 's/suite-fp v3/suite-fp v2/g' "$R/bin/lib/suite-fingerprint.sh" > "$T/sfp-v1.sh"
-( cd "$R" && . "$T/sfp-v1.sh" && sfp_compute HEAD "$T/suites" "$T/v9" ) 2>/dev/null
+# TEST-CHANGE (BH-11957): the lib runs the selector beside itself; this copy stands outside the tree, so it is told where bin/ is.
+( cd "$R" && . "$T/sfp-v1.sh" && SFP_BIN="$R/bin" && sfp_compute HEAD "$T/suites" "$T/v9" ) 2>/dev/null
 grep -q 'suite-fp v3' "$R/bin/lib/suite-fingerprint.sh" && ok "V9 the lib writes suite-fp v3" || bad "V9 no suite-fp v3 in the lib"
 [ -n "$(col "$T/v9" tests/u4.sh)" ] && [ "$(col "$T/v9" tests/u4.sh)" != "$(col "$LAST" tests/u4.sh)" ] \
   && ok "V9 a v2 header gives another fingerprint for u4" || bad "V9 v2=$(col "$T/v9" tests/u4.sh) v3=$(col "$LAST" tests/u4.sh)"

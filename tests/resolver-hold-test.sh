@@ -171,7 +171,7 @@ ISSUE() {
 # CMT <body> <age-seconds> [user-type] -> one REST comment
 CMT() {
   jq -nc --arg b "$1" --arg c "${4:-$(ISO "${2:-0}")}" --arg u "${3:-User}" \
-     '{body:$b,created_at:$c,user:{type:$u}}'
+     '{body:$b,created_at:$c,author_association:"OWNER", user:{type:$u}}'
 }
 CMTS() { local IFS=","; printf '[%s]' "$*"; }   # join comments into the REST array
 ISSUEFILE()   { printf '%s\n' "$2" > "$T/issue-$1.json"; }
@@ -363,13 +363,13 @@ fi
 # rebuilt and never lifted. So the size is asserted first, and then the verdict.
 BIGBODY=$(printf 'x%.0s' {1..2000})
 BIGTHREAD=$(jq -nc --arg b "$BIGBODY" --arg c "$(ISO 7200)" --arg h 'HOLD — not yet' --arg hc "$(ISO 3600)" \
-  '[range(0;70) | {body:$b,created_at:$c,user:{type:"User"}}] + [{body:$h,created_at:$hc,user:{type:"User"}}]')
+  '[range(0;70) | {body:$b,created_at:$c,author_association:"OWNER", user:{type:"User"}}] + [{body:$h,created_at:$hc,author_association:"OWNER", user:{type:"User"}}]')
 [ "${#BIGTHREAD}" -gt 131072 ] && ok \
   || bad "the fixture thread must be over the 131072-byte argv limit to test anything (got ${#BIGTHREAD})"
 row 1 "held hold:comment" "$OPEN_ISSUE" "$BIGTHREAD" \
   "a thread larger than the argv limit is still READ (and still held)"
 row 0 "clear lifted-by-comment" "$OPEN_ISSUE" \
-  "$(printf '%s' "$BIGTHREAD" | jq -c --arg c "$(ISO 60)" '. + [{body:"RESUME",created_at:$c,user:{type:"User"}}]')" \
+  "$(printf '%s' "$BIGTHREAD" | jq -c --arg c "$(ISO 60)" '. + [{body:"RESUME",created_at:$c,author_association:"OWNER", user:{type:"User"}}]')" \
   "…and its newest comment still decides"
 # UNREADABLE is its own answer and is never "clear"
 row 2 "unreadable" 'not json at all' '[]'      "an unparseable issue body is unreadable, not clear"

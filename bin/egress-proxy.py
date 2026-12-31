@@ -19,9 +19,11 @@ socket this script serves from OUTSIDE the namespace. Four modes:
       every address to lo (so a connect that ignores the proxy env lands on a
       catch listener and is logged `DENY-DIRECT ip:port via=direct`), forwards
       127.0.0.1:3128 to the socket, sets the proxy env, and runs CMD as its
-      child with CAP_SYS_ADMIN and CAP_NET_ADMIN dropped from the bounding set
-      (so a root agent cannot setns back out or rewire the namespace). Exits
-      with CMD's rc; on exit appends `END-INNER direct=N`.
+      child with DROP_CAPS out of the inheritable, ambient and bounding sets and
+      no new privileges (so a root agent cannot setns back out, rewire the
+      namespace, undo the mounts of bin/egress-enter.sh or trace a process). As
+      the first process of a PID namespace it also reaps orphans. Exits with
+      CMD's rc; on exit appends `END-INNER direct=N`.
   fwd --listen HOST:PORT --sock P --port-file F
       The same forwarder in the current namespace (the unprivileged tests).
   match --hosts LIST host:port
@@ -67,6 +69,7 @@ import time
 DENY_LOG_CAP = 500
 PROXY_PORT = 3128
 CATCH_PORTS = (80, 443)
+DROP_CAPS = ('sys_admin', 'net_admin', 'sys_ptrace', 'dac_override', 'sys_module')
 HEAD_MAX = 16384
 CONNECT_TIMEOUT_S = 10
 # Knob fallbacks. Each is the documented fallback of its settings row; the
@@ -95,9 +98,11 @@ class Log:
         self.capped = False
 
     def write(self, rest):
+        # O_NOFOLLOW: the stage can write this dir and `serve` runs outside the
+        # fence, so a link here must not carry its lines into a harness file.
         line = f'{now()} stage={self.stage} {rest} id={self.ident}\n'
         try:
-            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644)
             try:
                 os.write(fd, line.encode('utf-8', 'replace'))
             finally:
@@ -549,6 +554,19 @@ def set_pdeathsig(sig=signal.SIGKILL):
         pass
 
 
+def reap_orphans(child):
+    """PID 1 of the namespace is the parent of every orphan. WNOWAIT looks first:
+    the exit status of our own child belongs to asyncio."""
+    try:
+        while True:
+            r = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            if r is None or r.si_pid == child:
+                return
+            os.waitpid(r.si_pid, os.WNOHANG)
+    except ChildProcessError:
+        pass
+
+
 async def run_inner(a, cmd):
     log = Log(a.log, a.stage, a.id)
     direct = 0
@@ -597,8 +615,9 @@ async def run_inner(a, cmd):
     caps = 'kept'
     setpriv = shutil.which('setpriv')
     if setpriv:
-        cmd = [setpriv, '--inh-caps=-sys_admin,-net_admin',
-               '--bounding-set=-sys_admin,-net_admin', '--'] + cmd
+        drop = ','.join(f'-{c}' for c in DROP_CAPS)
+        cmd = [setpriv, f'--inh-caps={drop}', f'--ambient-caps={drop}',
+               f'--bounding-set={drop}', '--no-new-privs', '--'] + cmd
         caps = 'dropped'
     else:
         # The run keeps going with the caps kept (the fence never refuses a call);
@@ -614,6 +633,8 @@ async def run_inner(a, cmd):
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         loop.add_signal_handler(sig, lambda s=sig: child.returncode is None and child.send_signal(s))
+    if os.getpid() == 1:
+        loop.add_signal_handler(signal.SIGCHLD, reap_orphans, child.pid)
     rc = await child.wait()
     for s in servers:
         s.close()

@@ -138,7 +138,7 @@ opens() { printf '%s\n' "$@" | jq -s . > "$H/fixture/open.json"; }
 thread() {
   local n="$1" c="$2"; shift 2
   printf '%s' "$c" > "$H/fixture/thread-$n.code"
-  printf '%s\n' "$@" | jq -R 'split(" ") | {user:{login:"operator",type:"User"},created_at:.[0],body:(.[1:] | join(" "))}' \
+  printf '%s\n' "$@" | jq -R 'split(" ") | {author_association:"OWNER",user:{login:"operator",type:"User"},created_at:.[0],body:(.[1:] | join(" "))}' \
     | jq -s . > "$H/fixture/thread-$n.json"
 }
 run() { env HARNESS="$H" FLEET_CONF="$H/fleet.conf" GH_TOKEN=x GH_BUDGET_TTL_S=0 GH_ETAG=0 JOBS_RETRIES=0 "$@" \

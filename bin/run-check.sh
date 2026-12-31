@@ -37,13 +37,20 @@
 #            $REPOS_ROOT/<project> (the box's own checkout and its own git
 #            credentials), then a fresh clone of that commit into
 #            checks/<project>-CHECK-<id>[-r<n>]-<ts>/src. Failed: result failed,
-#            rc null, detail `clone failed: <git's first line>`.
+#            rc null, detail `clone failed: <git's first line>`. The clone
+#            shares no file with the box's checkout, and its work tree, not its
+#            .git, is given to uid 65534 (failed: rc null, `not isolated: ...`).
 #   run      the command goes to <dir>/cmd.sh as a file, never through eval:
 #            timeout --kill-after=RUN_CHECK_KILL_AFTER_S <timeout_s> docker run
 #            --rm --name run-check-<id> --label harness.run-check=<id>
-#            --cpus=<cpus> -v <dir>/src:/work -v <dir>/cmd.sh:/check/cmd.sh:ro
-#            -w /work <image> bash /check/cmd.sh > <dir>/check.log. No -e and no
-#            --env-file: no variable of this box enters the container. From
+#            --cpus=<cpus> --user 65534:65534 --cap-drop ALL
+#            --security-opt no-new-privileges -e HOME=/tmp -e <git safe.directory
+#            /work> -v <dir>/src:/work -v <dir>/src/.git:/work/.git:ro
+#            -v <dir>/cmd.sh:/check/cmd.sh:ro -w /work <image> bash
+#            /check/cmd.sh > <dir>/check.log. A check is unreviewed code: it is
+#            not root, and it reads the git history and cannot change it
+#            (BH-11957). The -e words are constants, and there is no --env-file:
+#            no variable of this box enters the container. From
 #            before the clone, a background loop renews the box lease and the
 #            check's heartbeat every RUN_CHECK_BEAT_S. A lost box lease kills the run and
 #            re-queues the check (detail `lost: box lease ...`); a lost check
@@ -252,15 +259,24 @@ if ! rc_checkout "$REPOS/$P" "$REF" "$ID" "$CDIR/src"; then
   exit 0
 fi
 SHA="$RC_SHA"
-printf '%s\n' "$CMD" > "$CDIR/cmd.sh"
+if ! rc_hand_over "$CDIR/src"; then
+  kill "$BEAT_PID" 2>/dev/null; BEAT_PID=""
+  post_result failed null "not isolated: $RC_WHY"
+  exit 0
+fi
+printf '%s\n' "$CMD" > "$CDIR/cmd.sh"; chmod 644 "$CDIR/cmd.sh"
 
 CNAME="run-check-$ID"
 RRC=""; RUN_S=0
 if [ ! -s "$LOSTF" ]; then
   TR0=$(date +%s)
+  # nobody has no home dir in the image, and git reads a repo of another user
+  # only when it is named safe.
   timeout --kill-after="$KILL_AFTER" "$TO" \
     docker run --rm --name "$CNAME" --label "harness.run-check=$ID" --cpus="$CPUS" \
-      -v "$CDIR/src:/work" -v "$CDIR/cmd.sh:/check/cmd.sh:ro" -w /work "$IMAGE" bash /check/cmd.sh \
+      --user "$RC_UID:$RC_UID" --cap-drop ALL --security-opt no-new-privileges \
+      -e HOME=/tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
+      -v "$CDIR/src:/work" -v "$CDIR/src/.git:/work/.git:ro" -v "$CDIR/cmd.sh:/check/cmd.sh:ro" -w /work "$IMAGE" bash /check/cmd.sh \
     > "$CDIR/check.log" 2>&1 9>&- &
   RUN_PID=$!
   echo "$RUN_PID" > "$RUNPIDF"

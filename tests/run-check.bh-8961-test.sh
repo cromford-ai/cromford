@@ -72,7 +72,9 @@ git -C "$T/seed" push -q "$T/origin.git" main
 SEED_SHA=$(git -C "$T/seed" rev-parse HEAD)
 git clone -q "$T/origin.git" "$T/repos/fixture-os"
 
-# The seams on PATH.
+# The seams on PATH. Only root can give the work tree to uid 65534, so without
+# root chown is a no-op.
+[ "$(id -u)" = 0 ] || { printf '#!/bin/bash\nexit 0\n' > "$T/bin/chown"; chmod +x "$T/bin/chown"; }
 ln -s "$FAKE_DOCKER" "$T/bin/docker"
 REAL_TIMEOUT=$(command -v timeout)
 cat > "$T/bin/timeout" <<EOF
@@ -173,6 +175,8 @@ grep -q -- "--rm --name run-check-$ID1 " <<<"$DL" && grep -q -- " --cpus=2 " <<<
   && grep -qF -- " $WANT_IMAGE bash /check/cmd.sh" <<<"$DL" \
   && ok "R1 docker run --rm --name run-check-$ID1 --cpus=2 <image> bash /check/cmd.sh" || bad "R1 docker argv: $DL"
 grep -q -- "--kill-after=10 60 docker run" "$T/timeout.log" && ok "R1 timeout --kill-after=10 60 docker run" || bad "R1 timeout argv: $(cat "$T/timeout.log")"
+grep -q -- " --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges " <<<"$DL" && grep -qE -- " -v ([^ ]+)/src:/work -v \1/src/\.git:/work/\.git:ro " <<<"$DL" \
+  && ok "R1 the container is uid 65534 with no capability and a read-only .git" || bad "R1 docker argv, isolation: $DL"
 J=$(jobrows "CHECK-$ID1")
 [ "$(jq -r '.[0].kind' <<<"$J")" = check ] && [ "$(jq -r '.[0].status' <<<"$J")" = failed ] && [ "$(jq -r '.[0].project' <<<"$J")" = fixture-os ] \
   && ok "R1 one jobs row kind=check, closed failed" || bad "R1 jobs: $J"
@@ -274,7 +278,7 @@ ID7=$(send main 'touch "$HOST_MARK"; echo "mark=[$HOST_MARK] home=[$HOME]"' | jq
 rm -f "$HOST_MARK"
 tick
 [ ! -e "$HOST_MARK" ] && ok "R7 no file at the host path" || bad "R7 $HOST_MARK exists"
-grep -q 'mark=\[\] home=\[/nonexistent\]' <<<"$(jq -r .log_tail <<<"$(row "$ID7")")" \
+grep -q 'mark=\[\] home=\[/tmp\]' <<<"$(jq -r .log_tail <<<"$(row "$ID7")")" \
   && ok "R7 no variable of the lane reached the command" || bad "R7 tail: $(jq -r .log_tail <<<"$(row "$ID7")")"
 CF=$(ls -d "$H/checks/fixture-os-CHECK-$ID7-"*/cmd.sh 2>/dev/null | head -1)
 [ "$(cat "$CF" 2>/dev/null)" = 'touch "$HOST_MARK"; echo "mark=[$HOST_MARK] home=[$HOME]"' ] \

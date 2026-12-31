@@ -3301,12 +3301,13 @@ run_attempt() { # run_attempt <runner> ; sets RC, writes $OUT, appends cost row
       echo "$(STAMP) [$PROJECT] $STAGE: act-time lane fence MISSING at $HARNESS/bin/lane-shims/_fence.sh — this $runner lane is running UNGUARDED (merge/push/deploy/prod-write are prompt-only here). Deploy the harness: bin/harness-sync.sh." >> "$ALERTS"
     fi
   fi
-  # THE EGRESS ALLOWLIST (BH-4492). A build-dir call whose stage has an
-  # egress.stage.<stage>.hosts row runs its CLI inside its own network
-  # namespace (EG_WRAP, right after "$TO" on every runner line below), where
+  # THE EGRESS ALLOWLIST (BH-4492). A guarded stage (BH-11957), and a build-dir
+  # call whose stage has an egress.stage.<stage>.hosts row, runs its CLI inside
+  # its own network namespace (EG_WRAP, right after "$TO" on every runner line below), where
   # the only way out is bin/egress-proxy.py allowing that row's hosts. Refusals
-  # land in $BUILD/egress.log, one line per call in $BUILD/egress-state.txt.
-  # Empty EG_WRAP (no row, not a build, or a box that cannot fence — the last
+  # land in $BUILD/egress.log, one line per call in $BUILD/egress-state.txt
+  # (logs/egress/<stage>/ for a guarded stage with no build dir).
+  # Empty EG_WRAP (`off`, an unguarded stage with no row or no build dir, or a box that cannot fence — the last
   # one alerts) leaves every argv exactly as it was.
   # What the CLI must not inherit (BH-11952 F229): `env -u` words for the launch
   # lines below, in front of every assignment. One log line per attempt, names only.

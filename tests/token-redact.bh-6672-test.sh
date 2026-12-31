@@ -100,6 +100,8 @@ suite() { # suite <npm|gate> <harness-dir> -> HARNESS_SUITE_RUN harness-suite le
   else
     printf '#!/bin/bash\nprintf "gate stub leaked %%s\\n" "%s"\nexit 0\n' "$F_GHS" > "$REPO/bin/test-impact-gate.sh"
     chmod +x "$REPO/bin/test-impact-gate.sh"
+    # TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so the stub is installed there too.
+    cp "$REPO/bin/test-impact-gate.sh" "$2/bin/"
   fi
   ( cd "$REPO" || exit 1
     export PATH="$T/fakebin:$PATH" HARNESS="$2" BUILD="$T/build" PROJECT=p KEY=K-1 TEST_SELECT=0 BASE=main

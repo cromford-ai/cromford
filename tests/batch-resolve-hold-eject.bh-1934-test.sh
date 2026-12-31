@@ -247,8 +247,8 @@ LOG="$H/logs/batch-resolve.log"
 STATE="$H/state/batch-resolve/$PROJ"
 HOLDDIR="$H/state/merge-conductor/batch-hold"
 run() { bash "$H/bin/batch-resolve.sh" "$PROJ" >>"$T/run.out" 2>&1; }
-hold_on()   { printf '[{"id":1,"user":{"login":"%s"},"created_at":"2026-09-28T10:00:00Z","body":"HOLD\\n\\nThe lead wants a look first."}]\n' "$LEAD" > "$T/issue-$1.comments"; }
-resume_on() { printf '[{"id":1,"user":{"login":"%s"},"created_at":"2026-09-28T10:00:00Z","body":"HOLD"},{"id":2,"user":{"login":"%s"},"created_at":"2026-09-28T11:00:00Z","body":"RESUME"}]\n' "$LEAD" "$LEAD" > "$T/issue-$1.comments"; }
+hold_on()   { printf '[{"id":1,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-28T10:00:00Z","body":"HOLD\\n\\nThe lead wants a look first."}]\n' "$LEAD" > "$T/issue-$1.comments"; }
+resume_on() { printf '[{"id":1,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-28T10:00:00Z","body":"HOLD"},{"id":2,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-28T11:00:00Z","body":"RESUME"}]\n' "$LEAD" "$LEAD" > "$T/issue-$1.comments"; }
 reset() {
   [ -n "${BATCH_TEST_KEEP:-}" ] && { echo "=== scenario boundary ==="; cat "$LOG"; cat "$T/run.out"; } >> "$T/log-history.txt" 2>/dev/null
   : > "$T/gh-calls.txt"; : > "$T/ledger.tsv"; : > "$T/mqueue.tsv"; : > "$LOG"; : > "$T/run.out"
@@ -428,7 +428,7 @@ if open_train "$PR_A" "$PR_B"; then
   # the title idiom IS a hold (bin/lib/hold.sh), and the newest comment lifting
   # it is what makes it clear — the #1934 thread's own shape
   printf 'TK-11 re-check (HOLD) and the lead fence\n' > "$T/issue-11.title"
-  printf '[{"id":1,"user":{"login":"%s"},"created_at":"2026-09-28T13:20:00Z","body":"RESUME. This ticket is not on hold."}]\n' "$LEAD" > "$T/issue-11.comments"
+  printf '[{"id":1,"author_association":"OWNER","user":{"login":"%s"},"created_at":"2026-09-28T13:20:00Z","body":"RESUME. This ticket is not on hold."}]\n' "$LEAD" > "$T/issue-11.comments"
   run
   { [ "$(members)" = "101,102" ] && [ "$(reforms)" = 0 ] && ! closed900; } && ok \
     || bad "E6b: a (HOLD) title lifted by a RESUME comment is clear (members=$(members) reform_n=$(reforms); $(grep -F '#101' "$LOG" | head -2))"

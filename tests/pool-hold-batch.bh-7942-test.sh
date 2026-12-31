@@ -25,9 +25,9 @@ ok(){ PASS=$((PASS+1)); }
 bad(){ FAIL=$((FAIL+1)); echo "FAIL: $1"; }
 command -v jq >/dev/null || { echo "jq missing — skipping"; exit 0; }
 TAB=$'\t'
-HOLD_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","user":{"login":"fixture-person","type":"User"}}]'
-RESUME_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","user":{"login":"fixture-person","type":"User"}},
-                {"id":102,"created_at":"2026-10-13T21:00:00Z","body":"RESUME","user":{"login":"fixture-person","type":"User"}}]'
+HOLD_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}}]'
+RESUME_THREAD='[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — do not build","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}},
+                {"id":102,"created_at":"2026-10-13T21:00:00Z","body":"RESUME","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}}]'
 AI_BUILD='[{"name":"ai-build"}]'
 item() { # item <n> [labels-json] [title] — one complete listing item
   jq -nc --argjson n "$1" --argjson l "${2:-$AI_BUILD}" --arg t "${3:-fixture ticket}" \
@@ -369,7 +369,7 @@ run_pool
 
 # S5 a held verdict whose text says "unreadable" is not retried
 reset_state; held_rows 3001 3001
-echo '[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — the last log was unreadable","user":{"login":"fixture-person","type":"User"}}]' > "$GF/comments-3001.json"
+echo '[{"id":101,"created_at":"2026-10-13T19:00:00Z","body":"HOLD — the last log was unreadable","author_association":"OWNER","user":{"login":"fixture-person","type":"User"}}]' > "$GF/comments-3001.json"
 run_pool
 grep -q 'skipping BH-3001: HOLD (held' "$LOGF" && ok || bad "S5: held: $(grep 3001 "$LOGF")"
 [ "$(reads_of comment-reads.log 3001)" = 1 ] && ok || bad "S5: one comments read, made $(reads_of comment-reads.log 3001)"

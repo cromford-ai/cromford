@@ -145,7 +145,7 @@ gi_check() { return 0; }
 br_rebuild_fresh() { printf 'rebuild %s\n' "\$3" >> "$T/terminal.log"; }
 br_hold_issue() { return 1; }
 git() {
-  local a=("\$@"); [ "\${a[0]}" = -C ] && a=("\${a[@]:2}")
+  local a=("\$@"); while [ "\${a[0]}" = -C ] || [ "\${a[0]}" = -c ]; do a=("\${a[@]:2}"); done
   case "\${a[*]}" in
     "remote get-url origin") echo /srv/clone ;;
     "rev-parse --verify -q origin/main") echo mainsha ;;

@@ -342,6 +342,12 @@ on a reused machine would hit. `--unshallow` on a large history is the known
 cost here; a bounded `--deepen` loop to the merge base is the follow-up, not
 this slice.
 
+**Gates run as another user (BH-11957).** The postinstall, the typecheck and the
+unit gate run through `bin/lib/unpriv-run.sh` on a snapshot of the recorded sha.
+No isolation is `REBASE_SETUP_FAILED not isolated`. The push names the recorded
+sha. When a gate moved HEAD or changed a tracked file the answer is
+`GATE_RED head-moved` and nothing is pushed.
+
 **Gates need deps.** `typecheck` and `test:unit` run only when
 `<repo>/node_modules` exists — the same condition as the hub twin `mc_rebase`.
 Warm-up installs with `npm install || true`, so a machine whose install failed

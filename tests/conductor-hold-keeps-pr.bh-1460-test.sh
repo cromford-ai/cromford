@@ -103,12 +103,12 @@ pr_open() {
 }
 issue_open() { jq -nc '{number:9,state:"open",labels:[{name:"ai-build"}],title:"TK-9",body:"## Scope"}' > "$T/issue.json"; }
 thread() { if [ -z "${1:-}" ]; then echo '[]' > "$T/comments.json"; else
-             jq -nc --arg b "$1" --arg c "$(ISO 600)" '[{body:$b,created_at:$c,user:{type:"User"}}]' > "$T/comments.json"; fi; }
+             jq -nc --arg b "$1" --arg c "$(ISO 600)" '[{body:$b,created_at:$c,author_association:"OWNER", user:{type:"User"}}]' > "$T/comments.json"; fi; }
 # thread_n <issue-number> <body> — the thread on ONE issue, which the generic
 # thread above does not answer for. Used by section 9 to hold #9 while #2 is
 # clear (and the other way round), the only way to prove WHICH ticket was read.
 thread_n() { jq -nc --arg b "$2" --arg c "$(ISO 600)" \
-               '[{body:$b,created_at:$c,user:{type:"User"}}]' > "$T/comments-$1.json"; }
+               '[{body:$b,created_at:$c,author_association:"OWNER", user:{type:"User"}}]' > "$T/comments-$1.json"; }
 reset() { : > "$T/argv.log"; : > "$T/closed.log"; : > "$T/reopened.log"; : > "$T/posted.log"
           : > "$T/mc.log"; : > "$T/mc-alert.log"; rm -f "$T"/comments-[0-9]*.json
           MC_HOLD_MEMO=''; pr_open; issue_open; thread ""; }
@@ -151,7 +151,7 @@ grep -q 'held, PR kept' "$T/mc.log" && bad "4: an ABANDON is not a pause" || ok
 # ── 5. a RESUME newer than the HOLD closes again ────────────────────────────
 reset
 jq -nc --arg h "$(ISO 1200)" --arg r "$(ISO 60)" \
-  '[{body:"HOLD — wait",created_at:$h,user:{type:"User"}},{body:"RESUME",created_at:$r,user:{type:"User"}}]' \
+  '[{body:"HOLD — wait",created_at:$h,author_association:"OWNER", user:{type:"User"}},{body:"RESUME",created_at:$r,author_association:"OWNER", user:{type:"User"}}]' \
   > "$T/comments.json"
 mc_kick_ci o/r 9 >/dev/null 2>&1
 [ "$(closed_n)" = 1 ] && ok || bad "5: a lifted hold must not keep the PR"

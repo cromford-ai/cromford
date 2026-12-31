@@ -371,13 +371,15 @@ awk '/left to CI by the cap/{f=1} f' "$T/r2.out" | grep -q 'tests/c-test.sh' && 
 # ── P: HARNESS_IMPACT_GATE_RUN hands the knob to the gate ───────────────────
 awk '/^HARNESS_IMPACT_GATE_RUN\(\) \{/{f=1} f{print} f&&/^\}$/{exit}' "$DIR/bin/lib/rb/gates.sh" > "$T/gate-fn.sh"
 W="$T/wt"; mkdir -p "$W/bin" "$T/build"
-printf '#!/bin/bash\necho "FM=${TEST_IMPACT_GATE_FRESH_MAIN-unset}" > %q\necho "$*" >> %q\nexit 0\n' "$T/p-env" "$T/p-env" \
+# TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so the
+# stub tree is HARNESS and the stub takes the --root <checkout> pair off its argv first.
+printf '#!/bin/bash\n[ "${1:-}" != --root ] || { [ "$2" = "$PWD" ] || exit 98; shift 2; }\necho "FM=${TEST_IMPACT_GATE_FRESH_MAIN-unset}" > %q\necho "$*" >> %q\nexit 0\n' "$T/p-env" "$T/p-env" \
   > "$W/bin/test-impact-gate.sh"
 chmod +x "$W/bin/test-impact-gate.sh"
 # prun <lane_knob answer, or "none"> — the extracted function with a stub gate.
 prun() {
   rm -f "$T/p-env"
-  ( cd "$W" && unset TEST_IMPACT_GATE_FRESH_MAIN; BUILD="$T/build" BASE=bbb PROJECT=cromford KEY=K-1
+  ( cd "$W" && unset TEST_IMPACT_GATE_FRESH_MAIN; HARNESS="$W" BUILD="$T/build" BASE=bbb PROJECT=cromford KEY=K-1
     STAMP() { echo TS; }
     if [ "$1" != none ]; then eval "lane_knob() { [ \"\$2\" = TEST_IMPACT_GATE_FRESH_MAIN ] && echo '$1'; }"; fi
     . "$T/gate-fn.sh"; HARNESS_IMPACT_GATE_RUN suite.txt lenses ) > /dev/null 2>&1

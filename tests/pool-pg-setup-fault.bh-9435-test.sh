@@ -170,6 +170,7 @@ vr() {
   : > "$T/order.log"; : > "$T/pg.log"; rm -f "$T/suite-ran" "$T/vr.txt"
   printf '{"scripts":{"test":"x","db:apply":"y"}}\n' > "$d/package.json"
   : > "$d/src/a.test.ts"
+  git init -q "$d"   # BH-11957: the run is on a snapshot of a git tree
   [ "$1" = "prisma db push" ] && { mkdir -p "$d/prisma"; : > "$d/prisma/schema.prisma"; }
   ( export PATH="$T/fakebin:$PATH" HARNESS="$T/h" PROJECT=project-6-os PGT_BIN_DIR="$T/pgbin" TMPDIR="$T/tmp" \
       PGT_ROOTS="$T/tmp" LANE_GATE_NOW="$NOW" SETUP_RC="$2" TEST_RC=0 POOL_TEST_POSTGRES=1 \

@@ -389,6 +389,22 @@ a name that is also a `check=`, `queue_check=`, `status_check=` or
 `default_status_check=` line (rc 2). See
 `docs/notes/2026-11-04-bh-9039-harness-verdict.md`.
 
+**`merge-verdict`, enforced by GitHub (BH-11957).** Mergify reads a status by its
+name, not by its writer. So each stored `lead-verdict` or `harness-verdict` on
+cromford also writes `merge-verdict` (`_vs_merge_verdict`,
+`bin/lib/verdict-status.sh`): `success` needs one success and no failure of the two,
+a head that edits `.github/**` or `.mergify.yml` also needs a standing lead or human
+MERGE, and a read that fails gives `pending`. The ruleset
+`config/github/main-ruleset.json` requires `merge-verdict` on `main` from our App
+only, with no bypass actor. It is not on GitHub until a repo admin runs, on the hub
+with their own `GH_TOKEN`:
+
+```bash
+bin/main-ruleset.sh plan     # prints the change, writes nothing
+bin/main-ruleset.sh apply    # refuses while no queued PR carries merge-verdict
+bin/main-ruleset.sh check    # rc 0 enforced, 1 not enforced, 75 unreadable
+```
+
 **The `fix-main-red` override.** The hotfix queue has no `prequeue-verdict`
 condition. A `fix-main-red` PR enters it with no pre-queue verdict. The hotfix
 queue interrupts running batches (section 2.1), so use `fix-main-red` for a

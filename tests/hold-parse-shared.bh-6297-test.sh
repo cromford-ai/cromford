@@ -37,7 +37,7 @@ thread() {
   for b in "$@"; do
     i=$((i+1))
     out=$(jq -c --arg b "$b" --arg at "2026-10-12T1$i:00:00Z" --argjson id "$((6000+i))" \
-          '. + [{id:$id, body:$b, created_at:$at, user:{type:"User"}}]' <<<"$out")
+          '. + [{id:$id, body:$b, created_at:$at, author_association:"OWNER", user:{type:"User"}}]' <<<"$out")
   done
   printf '%s' "$out"
 }
@@ -194,7 +194,7 @@ launched 108 && ok || bad "H3 fastpath: HOLD then RESUME must launch, declined '
   || bad "H2 fastpath: stdout must be exactly the declined keys, got '$OUT'"
 # The bot filter now applies here too: a bot's HOLD line holds nothing.
 reset
-mkissue 110 "$LAB" '[{"id":1,"body":"HOLD: from a bot","created_at":"2026-10-12T10:00:00Z","user":{"type":"Bot"}}]'
+mkissue 110 "$LAB" '[{"id":1,"body":"HOLD: from a bot","created_at":"2026-10-12T10:00:00Z","author_association":"OWNER","user":{"type":"Bot"}}]'
 mkissue 111 "$LAB" "$(thread "Taken by: the operator")"
 run 110 111
 launched 110 && ok || bad "H3 fastpath: a bot's HOLD must not hold (hold_classify's reading), declined '$(reason 110)'"

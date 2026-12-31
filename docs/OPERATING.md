@@ -302,7 +302,9 @@ Notes for the flip:
 - **What goes wrong.** A person or another session takes a ticket over, and the
   factory keeps building it underneath them.
 - **What the factory does.** A `HOLD` comment parks the ticket and a later
-  `RESUME` releases it. The newest decisive comment wins.
+  `RESUME` releases it. The newest decisive comment wins. Any person can hold a
+  ticket. Only our App, an owner, member or collaborator, or a login with write
+  access can release it, and on a PR the `HOLD` needs that trust too (BH-11957).
 - **Knob.** `bin/lib/hold.sh`.
 
 ### Don't kill processes by pattern on a shared machine

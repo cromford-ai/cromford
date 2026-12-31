@@ -105,12 +105,15 @@ done
 printf '{"result":"CLEAN DONE","usage":{"input_tokens":50,"output_tokens":10,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"session_id":"%s","total_cost_usd":0.01}\n' "$sid"
 EOF
 chmod +x "$T/fakebin/claude"
+REAL_TIMEOUT=$(command -v timeout); export REAL_TIMEOUT
 cat > "$T/fakebin/timeout" <<'EOF'
 #!/bin/bash
+# The real timeout, with a short bound: it signals the whole process group, and
+# that is how a stop reaches a stage inside the egress fence (BH-11957).
 [ "${1:-}" = "--kill-after" ] && shift 2
 case "${1:-}" in --kill-after=*) shift ;; esac
 shift
-exec "$@"
+exec "$REAL_TIMEOUT" --kill-after=5 300 "$@"
 EOF
 chmod +x "$T/fakebin/timeout"
 for v in curl wget grok; do
@@ -141,7 +144,8 @@ run_call() {
       >/dev/null 2>&1 )
   echo $?
 }
-child_alive() { local p; p=$(cat "$T/child.pid" 2>/dev/null) || return 1; [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+# By its unique path: the pid it wrote belongs to its own namespace (BH-11957).
+child_alive() { [ -s "$T/child.pid" ] && pgrep -f "$T/fakebin/claude" >/dev/null; }
 sid_of() { sed -n 's/.*session=\([0-9a-f-]*\).*/\1/p' "$1" 2>/dev/null; }
 entries() { local c; c=$(grep -c '"usage"' "$T/.claude/projects/-work/$1.jsonl" 2>/dev/null); echo "${c:-0}"; }
 col() { cut -d, -f"$2" <<<"$1"; }

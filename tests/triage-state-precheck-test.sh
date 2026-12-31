@@ -158,7 +158,7 @@ iss() { # iss <n> <title> <body> [labels-json]
 comment() { # comment <n> <id> <login> <type> <body> <created_at>
   local f="$T/fx/issues/$1.json"
   jq --argjson id "$2" --arg u "$3" --arg ty "$4" --arg b "$5" --arg at "$6" \
-    '.comments += [{id:$id,user:{login:$u,type:$ty},body:$b,created_at:$at,updated_at:$at}]
+    '.comments += [{id:$id,author_association:"OWNER",user:{login:$u,type:$ty},body:$b,created_at:$at,updated_at:$at}]
      | .issue.comments = (.comments|length) | .issue.updated_at = $at' "$f" > "$f.t" && mv "$f.t" "$f"
 }
 label() { local f="$T/fx/issues/$1.json"; jq --arg l "$2" '.issue.labels += [{name:$l}]' "$f" > "$f.t" && mv "$f.t" "$f"; }

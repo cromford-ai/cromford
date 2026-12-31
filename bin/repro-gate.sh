@@ -41,6 +41,12 @@
 # Dependencies are established per stack before any red is believed, and where
 # they cannot be, the gate says so instead of claiming a red it did not earn.
 #
+# ISOLATED (BH-11957). Both runs are the PR's own code, so they go through
+# bin/lib/unpriv-run.sh: another user, a clean environment, a snapshot of the
+# tree, and the execute stage's egress list. The base tree is made from git
+# objects only, so no path in the branch can move a write. A box that cannot
+# isolate is exit 3 "not isolated".
+#
 # exit 0  red at base, green at head — the evidence holds
 # exit 1  an ADDED test PASSED at base — it proves nothing, gate fails, files named
 # exit 2  no added test files — no blocking evidence offered (record, do NOT block)
@@ -54,12 +60,11 @@ git rev-parse --verify "$BASE" >/dev/null 2>&1 || { echo "GATE_UNAVAILABLE base 
 TIMEOUT="${REPRO_TIMEOUT_SECS:-600}"
 
 # Bounded where possible, and honest where not. argv only — never a string.
-if command -v timeout >/dev/null 2>&1; then
-  TO() { timeout "$TIMEOUT" "$@"; }
-else
-  TO() { "$@"; }
-  UNBOUNDED=1
-fi
+command -v timeout >/dev/null 2>&1 || { TIMEOUT=0; UNBOUNDED=1; }
+TO() { upr_cmd "$TIMEOUT" "$@"; }
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "${UPR_LIB:-$HERE/lib/unpriv-run.sh}" 2>/dev/null \
+  || { echo "GATE_UNAVAILABLE not isolated: no bin/lib/unpriv-run.sh"; exit 3; }
 
 is_test_path() {
   case "$1" in
@@ -228,15 +233,19 @@ build_runner() {
 build_runner || { echo "GATE_UNAVAILABLE no runner for these test files:"; printf '%s\n' "${ADDED[@]}"; exit 3; }
 
 WT=$(mktemp -d) || { echo "GATE_UNAVAILABLE no temp dir"; exit 3; }
-cleanup() { git worktree remove --force "$WT" >/dev/null 2>&1 || true; rm -rf "$WT" 2>/dev/null || true; }
+cleanup() { upr_close; ! command -v eg_end >/dev/null 2>&1 || eg_end; rm -rf "$WT" 2>/dev/null || true; }
 trap cleanup EXIT
 
-# Three-dot diffs above, so the worktree belongs at the MERGE BASE — a branch
+# Three-dot diffs above, so the base tree belongs at the MERGE BASE — a branch
 # tip that moved since the cut would mix unrelated changes into "before".
 BASE_SHA=$(git merge-base "$BASE" HEAD 2>/dev/null) || BASE_SHA=""
 [ -n "$BASE_SHA" ] || BASE_SHA=$(git rev-parse "$BASE" 2>/dev/null)
-git worktree add -q --detach "$WT" "$BASE_SHA" >/dev/null 2>&1 \
-  || { echo "GATE_UNAVAILABLE could not create a base worktree at $BASE_SHA"; exit 3; }
+# The NEW tests, at their new content, against the OLD code: the base tree with
+# the added files of HEAD, written as git objects through a private index.
+BASE_TREE=$(export GIT_INDEX_FILE="$WT/index"
+  git read-tree "$BASE_SHA" && git ls-tree -z HEAD -- "${ADDED[@]}" | git update-index -z --replace --index-info \
+    && git write-tree) 2>/dev/null
+[ -n "$BASE_TREE" ] || { echo "GATE_UNAVAILABLE could not create a base tree at $BASE_SHA"; exit 3; }
 
 # Per-stack dependency check. An unrecognised stack is UNKNOWN, and unknown is
 # not ready — otherwise a Python or Go repo gets the vacuous red that the JS
@@ -247,7 +256,7 @@ deps_ready() {
     *.py)
       if [ -f requirements.txt ] || [ -f pyproject.toml ] || [ -f setup.py ]; then
         for V in .venv venv; do
-          [ -d "$V" ] && { ln -s "$(pwd)/$V" "$WT/$V" 2>/dev/null || true; return 0; }
+          [ -d "$V" ] && return 0   # upr_deps gives it to both runs
         done
         # Site-packages may still be global; only trust that when the imports
         # the tests need are already importable from outside the tree.
@@ -257,12 +266,10 @@ deps_ready() {
       fi
       return 0 ;;
     *_test.go)
-      [ -d vendor ] && { ln -s "$(pwd)/vendor" "$WT/vendor" 2>/dev/null || true; }
-      return 0 ;;   # module cache is global and shared with the base worktree
+      return 0 ;;
   esac
   if [ -f package.json ]; then
-    [ -d node_modules ] && ln -s "$(pwd)/node_modules" "$WT/node_modules" 2>/dev/null
-    [ -e "$WT/node_modules" ] && return 0
+    [ -d node_modules ] && return 0
     echo "GATE_UNAVAILABLE package.json present but no node_modules to link — a base run would fail on imports and prove nothing"
     return 1
   fi
@@ -276,11 +283,14 @@ deps_ready() {
 }
 deps_ready || exit 3
 
-# The NEW tests, at their new content, against the OLD code.
-for f in "${ADDED[@]}"; do
-  mkdir -p "$WT/$(dirname "$f")" 2>/dev/null
-  cp "$f" "$WT/$f" 2>/dev/null || true
-done
+not_isolated() { echo "GATE_UNAVAILABLE $1 not isolated: $(tail -n 1 "$WT/upr.err" 2>/dev/null)"; exit 3; }
+UPR_ENV=(); upr_pass
+# The execute stage's egress list. Its evidence goes in the build dir: BUILD, or
+# EXEC_PROC_DIR, which bin/lib/rb/execute.sh exports.
+if [ -r "$HERE/lib/egress.sh" ] && . "$HERE/lib/egress.sh"; then
+  eg_begin execute "${BUILD:-${EXEC_PROC_DIR:-}}/repro-gate.txt" suite
+  UPR_WRAP=(${EG_WRAP[@]+"${EG_WRAP[@]}"})
+fi
 
 # Shell tests run ONE FILE PER bash INVOCATION. `bash a.sh b.sh` runs a.sh with
 # b.sh as $1 — the second file never executes (BH-608). Still an argv array
@@ -294,13 +304,16 @@ run_suite() {
     echo "--- bash $f ---"
     TO bash "$f"; rc=$?
     echo "--- exit $rc: $f ---"
-    if [ "$rc" -eq 124 ] || [ "$rc" -eq 127 ]; then return "$rc"; fi
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 125 ] || [ "$rc" -eq 127 ]; then return "$rc"; fi
     if [ "$rc" -ne 0 ] && [ "$worst" -eq 0 ]; then worst=$rc; fi
   done
   return "$worst"
 }
 
-BASE_OUT=$(cd "$WT" && run_suite 2>&1); BASE_RC=$?
+upr_open . "$BASE_TREE" 2> "$WT/upr.err" || not_isolated "base run"
+BASE_OUT=$(run_suite 2>&1); BASE_RC=$?
+upr_close
+if [ "$BASE_RC" -eq 125 ]; then printf '%s\n' "$BASE_OUT" > "$WT/upr.err"; not_isolated "base run"; fi
 # 127 is "the runner never launched" and 124 is "it hung". Neither is evidence
 # that a test failed for want of the feature, and counting them as red would
 # stamp every build on a box with an incomplete toolchain.
@@ -318,7 +331,10 @@ if [ "$BASE_RC" -eq 0 ]; then
 fi
 echo "RED at base: exit $BASE_RC over ${#ADDED[@]} added test file(s) — the tests fail without the change ✓${MODNOTE}"
 
+upr_open . "" "$BASE_SHA" 2> "$WT/upr.err" || not_isolated "head run"
 HEAD_OUT=$(run_suite 2>&1); HEAD_RC=$?
+upr_close
+if [ "$HEAD_RC" -eq 125 ]; then printf '%s\n' "$HEAD_OUT" > "$WT/upr.err"; not_isolated "head run"; fi
 if [ "$HEAD_RC" -eq 127 ] || [ "$HEAD_RC" -eq 124 ]; then
   echo "GATE_UNAVAILABLE head run exit $HEAD_RC (runner missing or hung) — reproduction unproven either way"
   exit 3

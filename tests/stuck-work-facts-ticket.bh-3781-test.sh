@@ -63,7 +63,7 @@ issue() {
       html_url:("https://github.com/o/r/issues/" + ($n|tostring)),
       labels:[{name:"ai-build"},{name:"size:M"}], user:{login:"operator",type:"User"}}'
 }
-comment() { jq -cn --arg b "$1" --arg at "$2" --arg t "${3:-User}" '{body:$b, created_at:$at, user:{login:"operator", type:$t}}'; }
+comment() { jq -cn --arg b "$1" --arg at "$2" --arg t "${3:-User}" '{body:$b, created_at:$at, author_association:"OWNER",user:{login:"operator", type:$t}}'; }
 
 reset() {
   rm -rf "$T/gh" "$T/jobs" "$T/jobs.rc" "$T/ledger" "$T/gh.calls" "$T/items"

@@ -1,0 +1,1 @@
+It EXECUTES the driver: a fenced session runs the real bin/run-build.sh, which must file a launch request and not start the build. The flatten is not runnable.

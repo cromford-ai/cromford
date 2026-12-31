@@ -121,7 +121,7 @@ export PATH="$T/fakebin:$PATH" FIX HARNESS="$H" FLEET_CONF="$H/fleet.conf"
 # issue <n> <body>        an open ai-build issue with that body
 # thread <n> <comment>    one human comment on it
 issue()  { jq -nc --argjson n "$1" --arg b "$2" '{number:$n,state:"open",labels:[{name:"ai-build"}],title:"BH-\($n): x",body:$b}' > "$FIX/issue-$1.json"; }
-thread() { jq -nc --arg b "$2" '[{body:$b,created_at:"2026-09-22T10:00:00Z",user:{type:"User"}}]' > "$FIX/comments-$1.json"; }
+thread() { jq -nc --arg b "$2" '[{body:$b,created_at:"2026-09-22T10:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/comments-$1.json"; }
 # pr <n> <head-ref> <login> [body]
 pr()     { jq -nc --argjson n "$1" --arg r "$2" --arg l "$3" --arg b "${4:-}" \
              '{number:$n,state:"open",merged_at:null,head:{ref:$r,sha:"aaaaaaaa1111"},base:{ref:"main"},labels:[],mergeable:true,mergeable_state:"clean",user:{login:$l,type:"User"},merge_commit_sha:null,body:$b,draft:false}' > "$FIX/pr-$1.json"; }
@@ -298,7 +298,7 @@ got=$(pick BH-1485:1485 BH-1486:1486)
 # ════════════════════════════════════════════════════════════════════════════
 # the thread flips to HOLD between the queue check and the review boundary
 reset_fix; issue 1490 '## Build'
-jq -nc '[{body:"HOLD — the lead has this one",created_at:"2026-09-22T11:00:00Z",user:{type:"User"}}]' > "$FIX/held-thread"
+jq -nc '[{body:"HOLD — the lead has this one",created_at:"2026-09-22T11:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/held-thread"
 drive_rb iss 1490 BH-1490 "cp '$FIX/held-thread' '$FIX/comments-1490.json'; HOLD_STAGE_CHECK review; echo REVIEWED > \"\$BUILD/after\""; RC=$?
 [ "$RC" = 3 ] && ok || bad "E1: a HOLD typed mid-build must stop the build at the next boundary (rc=$RC)"
 [ ! -f "$T/build/after" ] && ok || bad "E1: code after the boundary ran — the build did not stop"
@@ -358,7 +358,7 @@ reset_fix; issue 1486 '## Build'; pr 1497 ticket/bh-1486 'cromford-builders[bot]
 thread 1497 'HOLD: do not enqueue or merge automatically. It changes a sign-in identity.'
 got=$(lib "$LEADROW; to_merge_hold iss o/r 1497 && echo HOLD || echo GO")
 case "$got" in *"PR itself is held"*"HOLD: do not enqueue"*HOLD) ok ;; *) bad "F3: a HOLD comment on the PR must hold the merge though its ticket is clear (got '$got')" ;; esac
-jq -nc '[{body:"HOLD: wait",created_at:"2026-09-22T10:00:00Z",user:{type:"User"}},{body:"RESUME — reviewed, ship it",created_at:"2026-09-22T11:00:00Z",user:{type:"User"}}]' > "$FIX/comments-1497.json"
+jq -nc '[{body:"HOLD: wait",created_at:"2026-09-22T10:00:00Z",author_association:"OWNER",user:{type:"User"}},{body:"RESUME — reviewed, ship it",created_at:"2026-09-22T11:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/comments-1497.json"
 got=$(lib "$LEADROW; to_merge_hold iss o/r 1497 && echo HOLD || echo GO")
 [ "$got" = GO ] && ok || bad "F3b: a later RESUME on the PR releases it (got '$got')"
 jq -nc '[{body:"HOLD: nitpicks",created_at:"2026-09-22T10:00:00Z",user:{type:"Bot"}}]' > "$FIX/comments-1497.json"
@@ -380,18 +380,18 @@ case "$got" in *"PR itself is held"*HOLD) ok ;; *) bad "F3e: a PR-level HOLD bin
 REVIEW=$'## Review\n\n- The knob MAIN_RED_HOLD_OVERRUN bounds a held streak.\n- A HOLD on the PR binds every lane; RESUME on the PR lifts it.\n\nVERDICT: MERGE'
 HOLDPROSE=$'## Review\n\n- The knob MAIN_RED_HOLD_OVERRUN bounds a held streak.\n- A HOLD on the PR binds every lane (the MERGE_HELD line says so).\n\nVERDICT: MERGE'
 reset_fix; issue 1486 '## Build'; pr 1497 ticket/bh-1486 'cromford-builders[bot]' 'Closes #1486'
-jq -nc --arg b "$HOLDPROSE" '[{body:$b,created_at:"2026-09-22T10:00:00Z",user:{type:"User"}}]' > "$FIX/comments-1497.json"
+jq -nc --arg b "$HOLDPROSE" '[{body:$b,created_at:"2026-09-22T10:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/comments-1497.json"
 got=$(lib "$LEADROW; to_merge_hold iss o/r 1497 && echo HOLD || echo GO")
 [ "$got" = GO ] && ok || bad "F3g: review prose with HOLD / MAIN_RED_HOLD_OVERRUN mid-line must NOT hold (got '$got')"
-jq -nc --arg b "$REVIEW" '[{body:"HOLD: do not enqueue or merge automatically. TK-3108 changes a user sign-in identity.",created_at:"2026-09-22T10:00:00Z",user:{type:"User"}},
-                           {body:$b,created_at:"2026-09-22T11:00:00Z",user:{type:"User"}}]' > "$FIX/comments-1497.json"
+jq -nc --arg b "$REVIEW" '[{body:"HOLD: do not enqueue or merge automatically. TK-3108 changes a user sign-in identity.",created_at:"2026-09-22T10:00:00Z",author_association:"OWNER",user:{type:"User"}},
+                           {body:$b,created_at:"2026-09-22T11:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/comments-1497.json"
 got=$(lib "$LEADROW; to_merge_hold iss o/r 1497 && echo HOLD || echo GO")
 case "$got" in *"PR itself is held"*HOLD) ok ;; *) bad "F3h: a later review quoting RESUME mid-line must NOT lift a line-start HOLD (got '$got')" ;; esac
-jq -nc '[{body:"HOLD: do not enqueue or merge automatically. TK-3108 changes a user'"'"'s sign-in identity, and the harness review said it needs the operator'"'"'s own review before it lands.",created_at:"2026-09-24T12:14:18Z",user:{type:"User"}},
-         {body:"## Review round (lane F): answers to the harness review of b903805\n\nPushed `8b1461f5`.",created_at:"2026-09-24T12:20:36Z",user:{type:"User"}}]' > "$FIX/comments-1497.json"
+jq -nc '[{body:"HOLD: do not enqueue or merge automatically. TK-3108 changes a user'"'"'s sign-in identity, and the harness review said it needs the operator'"'"'s own review before it lands.",created_at:"2026-09-24T12:14:18Z",author_association:"OWNER",user:{type:"User"}},
+         {body:"## Review round (lane F): answers to the harness review of b903805\n\nPushed `8b1461f5`.",created_at:"2026-09-24T12:20:36Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/comments-1497.json"
 got=$(lib "$LEADROW; to_merge_hold iss o/r 1497 && echo HOLD || echo GO")
 case "$got" in *"PR itself is held"*HOLD) ok ;; *) bad "F3i: #3214's real thread shape must hold (got '$got')" ;; esac
-jq -nc '[{body:"HOLD: wait",created_at:"2026-09-22T10:00:00Z",user:{type:"User"}},{body:"reviewed.\nUNHOLD",created_at:"2026-09-22T11:00:00Z",user:{type:"User"}}]' > "$FIX/comments-1497.json"
+jq -nc '[{body:"HOLD: wait",created_at:"2026-09-22T10:00:00Z",author_association:"OWNER",user:{type:"User"}},{body:"reviewed.\nUNHOLD",created_at:"2026-09-22T11:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$FIX/comments-1497.json"
 got=$(lib "$LEADROW; to_merge_hold iss o/r 1497 && echo HOLD || echo GO")
 [ "$got" = GO ] && ok || bad "F3j: a line-start UNHOLD on a later line lifts (got '$got')"
 
@@ -637,7 +637,7 @@ grep -q 'repos/example-org/issuer/pulls/31' "$CT/closed.txt" && ! grep -q 'pulls
 
 # the merge half: PR 9 is READY (approved at head, clean, green)
 echo '[]' > "$CT/restopen.json"
-jq -nc '[{body:"HOLD — the lead has this one",created_at:"2026-09-22T11:00:00Z",user:{type:"User"}}]' > "$CT/thread9.json"
+jq -nc '[{body:"HOLD — the lead has this one",created_at:"2026-09-22T11:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$CT/thread9.json"
 ctick merge-conductor-actions merge-conductor-merge
 [ ! -s "$CT/merged.txt" ] && ok || bad "H4: THE DEFECT — the conductor merged a pool PR for a held ticket: $(cat "$CT/merged.txt")"
 [ "$(grep -c 'issuer#9 MERGE_HELD: ticket #9 is held' "$CLOG" 2>/dev/null)" = 1 ] && ok \
@@ -713,7 +713,7 @@ sweep() {
     bash "$ST/h/bin/merge-sweep.sh" >/dev/null 2>"$ST/sweep.err" )
 }
 SLOG="$ST/h/logs/merge-sweep.log"
-jq -nc '[{body:"HOLD: the lead has this one",created_at:"2026-09-22T11:00:00Z",user:{type:"User"}}]' > "$ST/thread9.json"
+jq -nc '[{body:"HOLD: the lead has this one",created_at:"2026-09-22T11:00:00Z",author_association:"OWNER",user:{type:"User"}}]' > "$ST/thread9.json"
 sweep
 [ ! -s "$ST/merged.txt" ] && ok || bad "I1: THE DEFECT — merge-sweep merged a pool PR for a held ticket: $(cat "$ST/merged.txt")"
 [ "$(grep -c 'issuer#9 MERGE_HELD: ticket #9 is held' "$SLOG" 2>/dev/null)" = 1 ] && ok \

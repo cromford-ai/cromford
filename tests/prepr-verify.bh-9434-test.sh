@@ -68,7 +68,7 @@ cat > "$T/fakebin/npm" <<'EOF'
 #!/bin/bash
 [ "${1:-}" = run ] || exit 0
 n=$(cat "$NPM_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$NPM_COUNT"
-git rev-parse HEAD >> "$NPM_HEADS" 2>/dev/null
+git rev-parse 'HEAD^{tree}' >> "$NPM_HEADS" 2>/dev/null
 mode=$(sed -n "${n}p" "$NPM_SEQ" 2>/dev/null); [ -n "$mode" ] || mode=$(tail -1 "$NPM_SEQ" 2>/dev/null)
 case "$mode" in
   green)  echo "Tests 3 passed"; exit 0 ;;
@@ -122,6 +122,8 @@ fixture() {
   "$REAL_GIT" -C "$d/origin.git" rev-parse main > "$d/main"
   mkdir -p "$d/h/bin" "$d/b"
   scratch_install_closure bin/lib/prepr-verify.sh "$d/h" >/dev/null 2>&1
+  # TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so the stub is installed there too.
+  [ ! -e "$d/seed/bin/test-impact-gate.sh" ] || cp "$d/seed/bin/test-impact-gate.sh" "$d/h/bin/"
   printf '#!/bin/bash\necho "$*" >> "%s/alerts"\n' "$d" > "$d/h/bin/alert-line.sh"; chmod +x "$d/h/bin/alert-line.sh"
   printf '%s\n' "rebase_verify.fetch_sleep_s=0" > "$d/settings"
   echo green > "$d/npx.seq"; echo green > "$d/npm.seq"
@@ -312,10 +314,11 @@ case "$(res "$D")" in "REVIEW_BLOCKED prepr-verify: the builder gate is red on $
 [ "$(cnt "$D/alerts")" = 1 ] && [ "$(cat "$D/escalations" 2>/dev/null)" = prepr-verify ] && ok || bad "V4: 1 alert and 1 escalate_block prepr-verify"
 grep -q 'FAIL src/a.test.ts' "$D/b/prepr-verify-block.txt" 2>/dev/null && ok || bad "V4: prepr-verify-block.txt must carry the suite output"
 # V5 main moved, the update is clean and green: the PR opens on a head that contains main.
+# The suite runs on a snapshot (BH-11957): its commit id is its own, its tree is the head's.
 D=$(fixture v5 moved)
 RC=$(run_case "$D")
 [ "$RC" = 0 ] && [ -f "$D/sentinel" ] && "$REAL_GIT" -C "$D/wt" merge-base --is-ancestor "$(cat "$D/main")" HEAD && ok || bad "V5: the PR must open on a head that contains origin/main (rc=$RC)"
-[ "$(tail -1 "$D/npm.heads" 2>/dev/null)" = "$(head_of "$D")" ] && [ "$(sed -n 's/^HARNESS_HEAD: //p' "$D/b/harness-suite-prepr.txt")" = "$(head_of "$D")" ] \
+[ "$(tail -1 "$D/npm.heads" 2>/dev/null)" = "$("$REAL_GIT" -C "$D/wt" rev-parse 'HEAD^{tree}')" ] && [ "$(sed -n 's/^HARNESS_HEAD: //p' "$D/b/harness-suite-prepr.txt")" = "$(head_of "$D")" ] \
   && ok || bad "V5: the suite must run on the updated head"
 # V6 could-not-run (OOM) then green: the PR path, 0 alerts.
 D=$(fixture v6 still); printf '%s\n' oom green > "$D/npm.seq"

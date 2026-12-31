@@ -436,7 +436,7 @@ RUN                                   # tick 1: clear thread, the enqueue fails
   || bad "tick 1 of the hold case must reach the failed enqueue (attempts: $(STATEJSON tproj-TK-9 | jq -c '[.attempts[].action]'))"
 # Now the ticket says HOLD, and the retry is the rung that must respect it.
 jq -nc --arg c "$(ISO 1800)" \
-  '[{body:"HOLD — the operator: do not rebuild this.",created_at:$c,user:{type:"User"}}]' > "$T/comments-9.json"
+  '[{body:"HOLD — the operator: do not rebuild this.",created_at:$c,author_association:"OWNER",user:{type:"User"}}]' > "$T/comments-9.json"
 ROWST "o/tproj#9" CLOSED "conflict-unresolvable: CONFLICT (content): src/a.ts" "https://github.com/o/tproj/pull/9"
 echo CLOSED > "$T/prstate"
 JOBS_OK
@@ -454,8 +454,8 @@ grep -q '^tproj ' "$T/queue.txt" \
 # ...and the row is STILL OFFERED, which is what the lift proves: nothing here
 # waits for a person to clear state by hand.
 jq -nc --arg c1 "$(ISO 1800)" --arg c2 "$(ISO 600)" \
-  '[{body:"HOLD — the operator: do not rebuild this.",created_at:$c1,user:{type:"User"}},
-    {body:"RESUME",created_at:$c2,user:{type:"User"}}]' > "$T/comments-9.json"
+  '[{body:"HOLD — the operator: do not rebuild this.",created_at:$c1,author_association:"OWNER",user:{type:"User"}},
+    {body:"RESUME",created_at:$c2,author_association:"OWNER",user:{type:"User"}}]' > "$T/comments-9.json"
 RUN
 grep -q '^tproj TK-9 9 fly 0 ' "$T/queue.txt" && ok \
   || bad "once the hold lifts the retry row must still be there to run (queue: $(cat "$T/queue.txt"); log: $(LOG | tail -5))"

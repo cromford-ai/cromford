@@ -1,0 +1,46 @@
+{
+  "libs": [
+    {
+      "id": "egress",
+      "file": "bin/lib/egress.sh",
+      "note": "BH-11957: the egress fence of an agent stage. A guarded stage whose output is not in a build dir keeps its records (egress-state.txt, egress.log) in logs/egress/<stage>/<yyyymmdd>/. Applied through lib_env_apply egress in the subshell that execs the proxy. tests/egress-default.bh-11957-test.sh drives it.",
+      "knobs": [
+        {
+          "env": "EGRESS_LOG_KEEP_DAYS",
+          "type": "int",
+          "default": 14,
+          "min": 1,
+          "max": 365,
+          "unit": "days",
+          "zero_means": null,
+          "required": false,
+          "note": "Days a day dir of logs/egress/<stage>/ is kept. The next fenced call deletes older ones. Code fallback 14, read as ${EGRESS_LOG_KEEP_DAYS:-14}; a non-integer or 0 falls back to it."
+        },
+        {
+          "env": "EGRESS_LAUNCH_READ_S",
+          "type": "int",
+          "default": 5,
+          "min": 1,
+          "max": 120,
+          "unit": "seconds",
+          "zero_means": null,
+          "read_in": "bin/lib/egress-launch.sh",
+          "required": false,
+          "note": "The limit of one read of a launch request (egl_drain, bin/lib/egress-launch.sh). A read that passes it leaves the request for the next pass, 1 s later. Code fallback 5."
+        },
+        {
+          "env": "EGRESS_LAUNCH_MAX_BYTES",
+          "type": "int",
+          "default": 2048,
+          "min": 512,
+          "max": 65536,
+          "unit": "bytes",
+          "zero_means": null,
+          "read_in": "bin/lib/egress-launch.sh",
+          "required": false,
+          "note": "The bytes read of one launch request. A valid request has 5 short lines, less than 1 KB. Code fallback 2048."
+        }
+      ]
+    }
+  ]
+}

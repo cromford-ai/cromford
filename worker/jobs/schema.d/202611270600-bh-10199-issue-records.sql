@@ -23,6 +23,8 @@
 --   truncated      1 when the stored body was cut at issue_records.body_max.
 -- issue_comments: one row per (repo, comment_id). deleted = 1 is terminal.
 --   seen_at is the worker clock of the last write or full read that held it.
+--   author_association is GitHub's word for the author (BH-11957); NULL = not
+--   known. A live table gets it from src/lib/core.d/bh-11957-comment-association.js.
 -- issue_record_syncs: one row per repo. mark = the newest GitHub updated_at a
 --   list read returned (the next `since`); synced_at = the worker clock when
 --   the last COMPLETE list read was claimed; claim_at = the lease of a read.
@@ -89,7 +91,8 @@ CREATE TABLE IF NOT EXISTS issue_comments (
   body TEXT,
   truncated INTEGER NOT NULL DEFAULT 0,
   deleted INTEGER NOT NULL DEFAULT 0,
-  seen_at TEXT NOT NULL
+  seen_at TEXT NOT NULL,
+  author_association TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_issue_comments_repo_id ON issue_comments(repo, comment_id);
 CREATE INDEX IF NOT EXISTS idx_issue_comments_thread ON issue_comments(repo, number, gh_created_at, comment_id);

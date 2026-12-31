@@ -156,7 +156,7 @@ grep -q '^2\. \*\*finance screen 9 (+3 more)\*\*' "$T/proposal.md" && ok || bad 
 grep -q 'file-overlap' "$T/proposal.md" && ok || bad "P1: the body names each reason"
 issue='{"number":8739,"state":"open","title":"parent","body":"the ask","labels":[{"name":"ai-build"}]}'
 c() { # c <login> <type> <at> <body>
-  jq -nc --arg l "$1" --arg t "$2" --arg a "$3" --arg b "$4" '{user:{login:$l, type:$t}, created_at:$a, body:$b}'
+  jq -nc --arg l "$1" --arg t "$2" --arg a "$3" --arg b "$4" '{author_association:"OWNER",user:{login:$l, type:$t}, created_at:$a, body:$b}'
 }
 thread() { # thread <comment-json>... -> $T/thread.json
   jq -nc --argjson i "$issue" --argjson c "$(printf '%s\n' "$@" | jq -s -c .)" '{issue:$i, comments:$c}' > "$T/thread.json"

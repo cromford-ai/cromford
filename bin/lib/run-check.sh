@@ -21,7 +21,12 @@
 #                                       commit into <dest>; rc 0 and RC_SHA is
 #                                       the commit, else rc 1 and RC_WHY is
 #                                       git's first line (call it directly,
-#                                       never in $(...), or both are lost)
+#                                       never in $(...), or both are lost). The
+#                                       clone has its own objects: no hard link
+#                                       to <repo> (BH-11957)
+#   rc_hand_over <dest>                 give the work tree of <dest>, not its
+#                                       .git, to the container's user RC_UID; rc
+#                                       1 and RC_WHY when it cannot
 #   rc_tail <file> <lines> <bytes>      the last lines, then the last bytes
 #   rc_sweep_dirs <days>                remove <root>/checks/* dirs older than <days>
 
@@ -36,6 +41,7 @@ rc_projects() {
 }
 
 RC_WHY=""; RC_SHA=""
+RC_UID=65534   # nobody, in every image: an identity, not a knob
 rc_preflight() {
   RC_WHY=""
   if ! docker info >/dev/null 2>&1; then RC_WHY="docker does not answer (docker info failed)"; return 1; fi
@@ -103,7 +109,7 @@ rc_checkout() {
   err=$(mktemp "${TMPDIR:-/tmp}/run-check-git.XXXXXX") || { RC_WHY="mktemp failed"; return 1; }
   if git -C "$repo" fetch --quiet --no-tags origin -- "+$ref:$pref" 2>"$err" \
      && sha=$(git -C "$repo" rev-parse --verify --quiet "$pref^{commit}" 2>>"$err") \
-     && git clone --quiet --no-checkout "$repo" "$dest" 2>>"$err" \
+     && git clone --quiet --no-hardlinks --no-checkout "$repo" "$dest" 2>>"$err" \
      && git -C "$dest" checkout --quiet --detach "$sha" 2>>"$err"; then
     git -C "$repo" update-ref -d "$pref" 2>/dev/null
     rm -f "$err"
@@ -114,6 +120,15 @@ rc_checkout() {
   [ -n "$RC_WHY" ] || RC_WHY="git fetch or checkout of $ref in $repo failed"
   git -C "$repo" update-ref -d "$pref" 2>/dev/null
   rm -f "$err"
+  return 1
+}
+
+rc_hand_over() {
+  local dest="${1:-}"
+  RC_WHY=""
+  if [ -d "$dest/.git" ] && find "$dest" -mindepth 1 -maxdepth 1 ! -name .git -exec chown -hR "$RC_UID:$RC_UID" {} + 2>/dev/null \
+     && chown "$RC_UID:$RC_UID" "$dest" 2>/dev/null; then return 0; fi
+  RC_WHY="the work tree could not be given to uid $RC_UID"
   return 1
 }
 

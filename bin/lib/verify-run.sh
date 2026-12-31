@@ -28,8 +28,11 @@
 #     3. every file ends in .sh                   bash <file>, one at a time
 #     else could-not-run.
 #   VR_DEPS_FROM=<checkout>: for an npm run, when <dir> has no node_modules,
-#     link <checkout>/node_modules into <dir> for the run and remove the link
-#     (only the link) after it. No node_modules anywhere is could-not-run.
+#     the run uses the node_modules of <checkout>. None anywhere is could-not-run.
+#   ISOLATED (BH-11957): the files are the PR's own code, so each run goes
+#     through bin/lib/unpriv-run.sh: another user, a clean environment, and a
+#     snapshot of <dir> (its uncommitted edits too). A box that cannot isolate
+#     is could-not-run. <dir> itself never changes.
 #   CI locale: ce_suite_record (bin/lib/ci-env.sh) when that lib is loaded or
 #     beside this one; rc 2 is could-not-run. No ci-env lib: the run uses the
 #     process locale, as HARNESS_SUITE_RUN does.
@@ -55,7 +58,7 @@ _vr_safe() {
 _vr_cnr() { VR_WHY="$1"; echo could-not-run; return 2; }
 
 vr_run_files() {
-  local dir="${1:-}" out="${2:-}" budget="${3:-}" f script="" allsh=1 rc link="" pgline
+  local dir="${1:-}" out="${2:-}" budget="${3:-}" f script="" allsh=1 rc deps="" pgline
   local envs=()
   VR_WHY=""
   shift 3 2>/dev/null || { _vr_cnr "usage: vr_run_files <dir> <out> <budget_s> <file>..."; return 2; }
@@ -82,16 +85,21 @@ vr_run_files() {
   fi
   if [ -n "$script" ] && [ ! -e "$dir/node_modules" ]; then
     if [ -n "${VR_DEPS_FROM:-}" ] && [ -d "$VR_DEPS_FROM/node_modules" ]; then
-      ln -s "$(cd "$VR_DEPS_FROM/node_modules" && pwd)" "$dir/node_modules" 2>/dev/null \
-        || { _vr_cnr "could not link node_modules"; return 2; }
-      link="$dir/node_modules"
+      deps=$(cd "$VR_DEPS_FROM" && pwd)
     else
       _vr_cnr "no node_modules in $dir${VR_DEPS_FROM:+ or $VR_DEPS_FROM}"; return 2
     fi
   fi
   command -v pgt_enabled >/dev/null 2>&1 || { [ -r "$_VR_LIB/pg-test.sh" ] && . "$_VR_LIB/pg-test.sh"; }
+  command -v upr_cmd >/dev/null 2>&1 || . "${UPR_LIB:-$_VR_LIB/unpriv-run.sh}" 2>/dev/null \
+    || { _vr_cnr "not isolated: no bin/lib/unpriv-run.sh"; return 2; }
   (
     cd "$dir" || exit 125
+    UPR_ENV=(); UPR_WRAP=(); UPR_FWD=""; upr_pass
+    trap upr_close EXIT
+    upr_open . "" "$(upr_base . origin/main)" || exit 125
+    [ -z "$deps" ] || upr_deps "$deps" "$UPR_TREE" || exit 125
+    PGT_RUNNER=upr_cmd
     run=()
     [ "${#envs[@]}" -gt 0 ] && run=(env "${envs[@]}")
     pg=0
@@ -105,13 +113,13 @@ vr_run_files() {
       pgt_env && run=("${PGT_ENV[@]}")
     fi
     if [ -n "$script" ]; then
-      ${run[@]+"${run[@]}"} timeout "$budget" npm run "$script" -- "$@"; r=$?
+      upr_cmd "$budget" ${run[@]+"${run[@]}"} npm run "$script" -- "$@"; r=$?
     else
       r=0; t0=$SECONDS
       for f in "$@"; do
         rem=$(( budget - (SECONDS - t0) ))
         [ "$rem" -gt 0 ] || { r=124; break; }
-        ${run[@]+"${run[@]}"} timeout "$rem" bash "$f"; x=$?
+        upr_cmd "$rem" ${run[@]+"${run[@]}"} bash "$f"; x=$?
         case "$x" in 0) ;; 12[4-7]) r=$x; break ;; *) [ "$r" = 0 ] && r=$x ;; esac
       done
     fi
@@ -119,14 +127,14 @@ vr_run_files() {
     exit "$r"
   ) >> "$out" 2>&1
   rc=$?
-  [ -n "$link" ] && [ -L "$link" ] && rm -f -- "$link"
   case "$rc" in
     0) echo green; return 0 ;;
     124) _vr_cnr "timed out past the ${budget}s budget"; return 2 ;;
     126)
       pgline=$(grep -E '^HARNESS_PG: could-not-start|^HARNESS_FAULT: pg-setup' "$out" 2>/dev/null | tail -1)
       _vr_cnr "${pgline:-exit 126 (could not execute)}"; return 2 ;;
-    125|127) _vr_cnr "exit $rc (the runner could not start)"; return 2 ;;
+    125) _vr_cnr "not isolated: $(grep -E '^upr[a-z_]*: ' "$out" 2>/dev/null | tail -1)"; return 2 ;;
+    127) _vr_cnr "exit $rc (the runner could not start)"; return 2 ;;
     *) echo red; return 1 ;;
   esac
 }

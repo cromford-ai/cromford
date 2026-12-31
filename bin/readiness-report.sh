@@ -340,6 +340,26 @@ else
   add ci.required_check ci fail "OWED: required status check — $DEF has no ruleset or branch protection rule that requires a status check"
 fi
 
+# ci.verdict_pinned (BH-11957): does a GitHub ruleset on main require a verdict
+# that our App wrote (bin/main-ruleset.sh check)? The harness repo only, and
+# report-only. pass on rc 0 alone, fail on rc 1, anything else is unknown.
+# shellcheck source=bin/lib/deployment.sh
+[ -n "${HARNESS_REPO:-}" ] || . "${HARNESS_DEPLOYMENT_FILE-$SELF_DIR/lib/deployment.sh}" 2>/dev/null || HARNESS_REPO=""
+case "$(printf '%s' "$SLUG" | tr 'A-Z' 'a-z')" in
+  "$(printf '%s' "${HARNESS_REPO:-none}" | tr 'A-Z' 'a-z')")
+    if [ "$GH_OFF" = 1 ]; then
+      add ci.verdict_pinned ci skipped "READINESS_GH=0 — GitHub was not asked"
+    else
+      VP=$(bash "$SELF_DIR/main-ruleset.sh" check --repo "$SLUG" 2>/dev/null); VPRC=$?
+      VP=$(printf '%s' "${VP:-bin/main-ruleset.sh gave no answer}" | tr '\n\t' '  ')
+      case "$VPRC" in
+        0) add ci.verdict_pinned ci pass "$VP" ;;
+        1) add ci.verdict_pinned ci fail "$VP" ;;
+        *) add ci.verdict_pinned ci unknown "$VP" ;;
+      esac
+    fi ;;
+esac
+
 # ── preview ─────────────────────────────────────────────────────────────────
 PREV=""
 for F in vercel.json .vercel/project.json wrangler.toml netlify.toml; do

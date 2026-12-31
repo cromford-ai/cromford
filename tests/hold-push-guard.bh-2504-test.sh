@@ -76,7 +76,7 @@ ISSUE() { # ISSUE <n> [labels,csv]
 THREAD() { # THREAD <n> [<body> <minute>]... — the REST comments array, oldest first
   local n="$1"; shift; local rows=()
   while [ $# -ge 2 ]; do
-    rows+=("$(jq -nc --arg b "$1" --arg c "$(ISO "$2")" '{body:$b,created_at:$c,user:{type:"User"}}')")
+    rows+=("$(jq -nc --arg b "$1" --arg c "$(ISO "$2")" '{body:$b,created_at:$c,author_association:"OWNER",user:{type:"User"}}')")
     shift 2
   done
   local IFS=,; printf '[%s]\n' "${rows[*]}" > "$T/gh/comments-$n.json"
@@ -280,7 +280,7 @@ grep -q -- '--force-with-lease' "$T/push.log" 2>/dev/null && ok || bad "R1 the p
 
 # R2 — the lead posts HOLD on the ticket while the round runs
 ISSUE 7; THREAD 7
-AGENT_THREAD="$(jq -nc --arg c "$(ISO 30)" '[{body:"HOLD — lead: I am fixing this PR myself.",created_at:$c,user:{type:"User"}}]')" FR
+AGENT_THREAD="$(jq -nc --arg c "$(ISO 30)" '[{body:"HOLD — lead: I am fixing this PR myself.",created_at:$c,author_association:"OWNER",user:{type:"User"}}]')" FR
 [ -s "$T/agent.log" ] && ok || bad "R2 the round must have started (the HOLD came after the dispatch)"
 [ ! -s "$T/push.log" ] && ok || bad "R2 a HOLD posted mid-round must stop the push: $(cat "$T/push.log")"
 grep -q 'fixrounds' "$T/record.log" 2>/dev/null && bad "R2 a held round must spend no fixrounds counter: $(cat "$T/record.log")" || ok
@@ -291,7 +291,7 @@ grep -q 'fixrounds' "$T/record.log" 2>/dev/null && bad "R2 a held round must spe
 # R3 — HOLD then RESUME while it runs: pushed
 ISSUE 7; THREAD 7
 AGENT_THREAD="$(jq -nc --arg a "$(ISO 30)" --arg b "$(ISO 31)" \
-  '[{body:"HOLD",created_at:$a,user:{type:"User"}},{body:"RESUME",created_at:$b,user:{type:"User"}}]')" FR
+  '[{body:"HOLD",created_at:$a,author_association:"OWNER",user:{type:"User"}},{body:"RESUME",created_at:$b,author_association:"OWNER",user:{type:"User"}}]')" FR
 [ -s "$T/push.log" ] && ok || bad "R3 RESUME after HOLD must let the round push"
 
 # R4 — the hold cannot be read at the push: nothing pushed

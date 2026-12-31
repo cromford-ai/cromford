@@ -1108,7 +1108,7 @@ MERGE/MERGE-WITH-NOTES on it, and no other standing word; every required check c
 on the head (latest run) — `MC_AUTOENQUEUE_CHECK` when an operator set it, otherwise the
 `check-success` names in the repo's own `.mergify.yml` (Lane D, `docs/notes/2026-09-24-LANE-D-merge-flow-enqueue.md`,
 which also moved the Mergify enqueue out of the project merge lock and added the keyed wake); a REST re-read saying open, same head, same base and
-`mergeable_state` exactly `clean`; and the lead fence, ticket hold, a `HOLD` on the PR itself (bin/lib/hold.sh hold_check_thread: a comment LINE starting `HOLD`/`HOLD:` holds and one starting `RESUME`/`UNHOLD` lifts, newest human instruction wins, mid-line prose is neither, an unreadable thread refuses), main-red freeze, block gate
+`mergeable_state` exactly `clean`; and the lead fence, ticket hold, a `HOLD` on the PR itself (bin/lib/hold.sh hold_check_thread: a comment LINE starting `HOLD`/`HOLD:` holds and one starting `RESUME`/`UNHOLD` lifts, newest instruction of a trusted author wins (BH-11957: owner, member, collaborator or write access; any other author is ignored), mid-line prose is neither, an unreadable thread refuses), main-red freeze, block gate
 and hotfix migration proof all clear. Under `automerge-disabled`, `paused-<project>`, any
 MODE but `merge` or the conductor's merge switch off (`MERGES=0`) it writes one `WOULD enqueue` line per (PR, head) and nothing else.
 

@@ -112,7 +112,9 @@ echo "impact-gate: done tests/s2-test.sh rc=0"
 echo "impact-gate: done tests/s3-test.sh rc=${GATE_RC:-0}"
 exit "${GATE_RC:-0}"
 EOF
-      chmod +x "$d/wt/bin/test-impact-gate.sh" ;;
+      chmod +x "$d/wt/bin/test-impact-gate.sh"
+      # TEST-CHANGE (BH-11957): the gate and the rules pack run from $HARNESS/bin, never from the checkout, so the stub is installed there too.
+      cp "$d/wt/bin/test-impact-gate.sh" "$T/h/bin/" ;;
   esac
   : > "$d/settings"; : > "$d/ev.txt"
   echo "$d"

@@ -207,7 +207,7 @@ case "$body" in *—*|*–*) bad "H11 body has an em/en dash" ;; *) ok ;; esac
 # shellcheck disable=SC2016
 verdict=$(env -u H -u HARNESS B="$body" RAW="$hostile" DIRR="$DIR" bash -c '
   . "$DIRR/bin/lib/block-gate.sh" >/dev/null 2>&1; . "$DIRR/bin/lib/hold.sh" >/dev/null 2>&1
-  th() { jq -nc --arg b "$1" "[{user:{type:\"User\"},body:\$b,created_at:\"2026-09-29T00:00:00Z\"}]"; }
+  th() { jq -nc --arg b "$1" "[{author_association:\"OWNER\",user:{type:\"User\"},body:\$b,created_at:\"2026-09-29T00:00:00Z\"}]"; }
   for f in bg_marker_block bg_marker_clear bg_marker_approve bg_marker_resume; do
     "$f" "$B" && echo "body:$f"; "$f" "$RAW" && echo "raw:$f"
   done

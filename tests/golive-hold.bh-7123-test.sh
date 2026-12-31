@@ -107,7 +107,7 @@ LIB="$DIR/bin/lib/hold.sh"
 (
   . "$LIB" || { echo "FAIL: hold.sh does not source"; exit 1; }
   ISSUE() { jq -nc --arg s "${1:-open}" --arg l "${2-ai-build}" '{state:$s, labels:($l | split(",") | map(select(. != "")) | map({name:.})), title:"BH-1: a thing", body:"## Scope"}'; }
-  CMT() { jq -nc --arg b "$1" --arg c "$2" --arg u "${3:-User}" '{body:$b, created_at:$c, user:{type:$u}}'; }
+  CMT() { jq -nc --arg b "$1" --arg c "$2" --arg u "${3:-User}" '{body:$b, created_at:$c, author_association:"OWNER", user:{type:$u}}'; }
   CMTS() { local IFS=","; printf '[%s]' "$*"; }
   OPEN=$(ISSUE)
   GL="NEEDS-HUMAN: go-live: $STEP"
@@ -313,6 +313,8 @@ nh_trip_on_block() { :; }
 nh_on_block() { printf ' NEEDS_HUMAN:deadbeefcafe:%s' "x"; }
 RESULT() { printf '%s\n' "\$*" >> "$T/result.txt"; }
 . "$DIR/bin/lib/review-level.sh"; . "$DIR/bin/lib/needs-human.sh"; . "$DIR/bin/lib/data-lane.sh" 2>/dev/null
+# TEST-CHANGE (BH-11957): the go-live pass reads its verdict through verdict_is alone, so the driver loads the reader, as a build does.
+. "$DIR/bin/lib/verdict-parse.sh"
 . "$T/lens.sh"
 EOF
 # Case 1: strict mode (rl_cap rewrote nothing), a human-only BLOCK: today's terminal.

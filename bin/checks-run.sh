@@ -114,6 +114,7 @@ fi
 
 T=$(mktemp -d) || { echo "CHECKS: could not run — mktemp failed"; exit 2; }
 trap 'rm -rf "$T"' EXIT
+: > "$T/all.tsv" || { echo "CHECKS: could not run — no scratch file"; exit 2; }
 
 # ── Normalization: the diff becomes one TAB-separated record per ADDED line,
 # "<path>\t<line-in-new-file>\t<text>", and every check reads that stream. Doing
@@ -124,10 +125,45 @@ trap 'rm -rf "$T"' EXIT
 # (they assert against these very patterns), scripts/migrations/ (seed rows ARE
 # the DB-driven pattern), .harness/specs/ (ticket prose, not code), and the
 # fixture directories under checks/ and guardrails/ (a seeded violation is the
-# proof a check works, not a violation). Comment-only added lines are excluded
-# for the same reason merge-sweep excludes them: a doc comment citing a law is
-# compliance, not a breach.
-awk '
+# proof a check works, not a violation). An added line that is a comment and
+# nothing else is excluded for the same reason merge-sweep excludes them: a doc
+# comment citing a law is compliance, not a breach.
+#
+# A COMMENT MARKER HIDES NOTHING (F140). comment(t) below is 1 only when the
+# WHOLE line is a comment. Code after a closing */ or --> is scanned, and a line
+# that starts with * is a comment only inside a block that opened at the start
+# of a line of the same hunk (added or context). An opener after code opens
+# nothing: "/*" in a string must not hide the lines after it. When the opener is
+# above the hunk the block is unknown, and the line is scanned. A marker counts
+# only in a language that has it (js, sfc, dash and hash below).
+# LIMIT: this is not a parser. A line inside a multi-line string that starts
+# with /* or <!-- still opens a block, up to its close or the end of the hunk.
+#
+# TWO STREAMS. added.tsv is the code lines; every check reads it. all.tsv also
+# holds the comment lines, and only secret-literals reads it: a key in a comment
+# is still a leaked key. The path exclusions hold for both.
+awk -v ALL="$T/all.tsv" '
+  # No {n} quantifier here: /usr/bin/awk is mawk on Debian and Ubuntu.
+  function comment(t,   i) {
+    # A bare CR, U+2028 and U+2029 end a // comment, and --!> ends a <!-- one.
+    if (t ~ /\r.|--!>/ || index(t, LS) || index(t, PS)) { open = ""; return 0 }
+    sub(/^[[:space:]]+/, "", t)
+    if (!open) {
+      if (!hash && t ~ /^\/\//) return 1
+      if (!js && !sfc && t ~ /^#/) return 1  # in JS, #x is a field
+      if (dash && t ~ /^--/) return 1        # elsewhere --x is code or a flag
+      if (js && t ~ /^#!/) return 1
+      if (hash || t !~ /^(\/\*|<!--)/) return 0
+      if (js && t ~ /^</) return 0           # no <!-- block in JS
+      open = (t ~ /^\/\*/) ? "*/" : "-->"
+      t = substr(t, 3)                    # so <!--> is closed and /*/ is not
+    }
+    i = index(t, open)
+    if (!i) return 1
+    t = substr(t, i + length(open)); open = ""
+    return t ~ /^[[:space:]]*$/
+  }
+  BEGIN { LS = "\342\200\250"; PS = "\342\200\251" }
   /^\+\+\+ /{
     p=$2; sub(/^b\//,"",p)
     skip = (p=="/dev/null") \
@@ -137,24 +173,32 @@ awk '
       || (p ~ /scripts\/migrations\//) \
       || (p ~ /\.harness\/specs\//) \
       || (p ~ /(checks|guardrails)\/[^\/]+\/fixtures\//)
+    js   = (p ~ /\.[cm]?[jt]sx?$/)
+    sfc  = (p ~ /\.(vue|svelte|astro)$/)
+    dash = (p ~ /\.(sql|psql|pgsql|lua|hs)$/)
+    # A file with no extension is a script, a Dockerfile or a Makefile.
+    hash = (p ~ /\.(sh|bash|py|rb|ya?ml|toml)$/) || (p !~ /\.[^\/]*$/)
     next
   }
   /^@@ /{
     # @@ -a,b +c,d @@ — c is the first line number of the new-file hunk.
     n=$3; sub(/^[+]/,"",n); sub(/,.*$/,"",n); cur=n+0
+    open = ""
     next
   }
   /^\+/{
     if (!skip) {
       t=substr($0,2)
-      if (t !~ /^[[:space:]]*(\/\/|\*|\/\*|#|--|<!--)/) printf "%s\t%d\t%s\n", p, cur, t
+      gsub(/\t/, " ", t)   # TAB is the field separator: a check reads field 3
+      printf "%s\t%d\t%s\n", p, cur, t > ALL
+      if (!comment(t)) printf "%s\t%d\t%s\n", p, cur, t
     }
     cur++
     next
   }
   /^-/{ next }
-  /^ /{ cur++ }
-' "$SRC" > "$T/added.tsv"
+  /^ /{ comment(substr($0,2)); cur++ }
+' "$SRC" > "$T/added.tsv" || { echo "CHECKS: could not run — the diff was not read"; exit 2; }
 
 NLINES=$(wc -l < "$T/added.tsv" | tr -d ' ')
 NCHECKS=0; TOTAL=0; SUMMARY=""; NTOTAL=0; NSUMMARY=""
@@ -162,7 +206,9 @@ for C in "$CHECKS_DIR"/*/check.sh; do
   [ -x "$C" ] || continue
   SLUG=$(basename "$(dirname "$C")")
   NCHECKS=$((NCHECKS + 1))
-  OUT=$("$C" < "$T/added.tsv" 2>"$T/err"); RC=$?
+  STREAM=added.tsv
+  [ "$SLUG" = secret-literals ] && STREAM=all.tsv
+  OUT=$("$C" < "$T/$STREAM" 2>"$T/err"); RC=$?
   if [ "$RC" -gt 1 ]; then
     # A crashed check is reported, never swallowed — see the rc-2 note above.
     echo "CHECK-ERROR $SLUG rc=$RC $(head -c 200 "$T/err" | tr '\n' ' ')"

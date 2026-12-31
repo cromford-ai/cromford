@@ -41,8 +41,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/argv-fleet-bearer.bh-11951-test.sh:generic-api-key:35
 tests/argv-project-secrets.bh-11951-test.sh:generic-api-key:42
@@ -69,8 +69,10 @@ tests/call-guard-pending.bh-10452-test.sh:generic-api-key:53
 tests/caller-token.bh-11954-test.sh:generic-api-key:45
 tests/caller-token.bh-11954-test.sh:generic-api-key:288
 tests/caller-token.bh-11954-test.sh:generic-api-key:288
+tests/check-preview-isolation.bh-11957-test.sh:generic-api-key:234
+tests/check-preview-isolation.bh-11957-test.sh:generic-api-key:276
 tests/ci-durations-missing-row.bh-5653-test.sh:curl-auth-header:68
-tests/ci-local.bh-6897-test.sh:generic-api-key:171
+tests/ci-local.bh-6897-test.sh:generic-api-key:174
 tests/claude-autoupdater.bh-9977-test.sh:generic-api-key:80
 tests/claude-autoupdater.bh-9977-test.sh:generic-api-key:179
 tests/claude-cli-pin.bh-9911-test.sh:generic-api-key:49
@@ -368,6 +370,7 @@ worker/jobs/test/hosted-board-webhooks.bh-8923.test.js:generic-api-key:378
 worker/jobs/test/human-verdict-auth-daily.bh-10595.test.js:generic-api-key:20
 worker/jobs/test/ironlaw-accept-indexes.bh-4157.test.js:generic-api-key:13
 worker/jobs/test/ironlaw-accept.bh-4157.test.js:generic-api-key:25
+worker/jobs/test/issue-comment-association.bh-11957.test.js:generic-api-key:20
 worker/jobs/test/issue-record-counts.bh-11177.test.js:generic-api-key:25
 worker/jobs/test/issue-records-edit-stale.bh-11129.test.js:generic-api-key:23
 worker/jobs/test/issue-records.bh-10199.test.js:generic-api-key:43

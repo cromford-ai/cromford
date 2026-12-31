@@ -224,17 +224,54 @@ gate_run_row() {
   return 0
 }
 
+# _hsr_end <outfile> <phase> <t0> — what every exit of HARNESS_SUITE_RUN's npm
+# arm does: the snapshot and the egress fence go, and the stage gets its time.
+_hsr_end() {
+  local stage
+  ! command -v upr_close >/dev/null 2>&1 || upr_close
+  ! command -v eg_end >/dev/null 2>&1 || eg_end
+  case "$2" in lenses) stage=suite ;; *) stage="suite-$2" ;; esac
+  command -v STAGE_END >/dev/null 2>&1 && STAGE_END "$stage" "$3"
+  return 0
+}
+
+# _hsr_not_isolated <outfile> <phase> <t0> <why> — the record of a run that
+# could not be isolated: the PR's code did not run, and it is no verdict.
+_hsr_not_isolated() {
+  local why; why=$(printf '%s' "$4" | tr '\n' ' ' | cut -c1-300)
+  { echo "HARNESS_ISOLATION: not isolated ($why)"; echo "HARNESS_EXIT: could-not-run"; } >> "$BUILD/$1"
+  echo "$(STAMP) [$PROJECT/$KEY] HARNESS-VERIFY $2 not isolated ($why) — the suite is not run, could-not-run" >> "$BUILD/pipeline.log"
+  gate_run_row "$2" could-not-run "$BUILD/$1"
+  _hsr_end "$1" "$2" "$3"
+}
+
+# _hsr_post <sp_build_post args> — the soft misses of a red suite, judged by what
+# the suite was given: the box's DATABASE_URL and the SUITE_PREFLIGHT_ENV names
+# never reach it (BH-11957), so here they count as unset.
+_hsr_post() {
+  local _n
+  for _n in DATABASE_URL $(sp_knob SUITE_PREFLIGHT_ENV "${PROJECT:-}" 2>/dev/null); do
+    [[ "$_n" =~ ^[A-Z_][A-Z0-9_]*$ ]] && local "$_n="
+  done
+  sp_build_post "$@"
+}
+
 # HARNESS_SUITE_RUN <outfile-name> <phase: lenses|fix|head>
+# ISOLATED (BH-11957). `prisma generate`, the Postgres setup, the suite and its
+# reruns are the PR's own code. They share one snapshot of the tree and run
+# through bin/lib/unpriv-run.sh as another user with a clean environment, behind
+# the execute stage's egress list. Not isolated: HARNESS_EXIT: could-not-run.
 # Runs the repo's suite, appends it to $BUILD/<outfile-name>, and records what
 # ran. Always returns 0: a red suite is EVIDENCE the reviewer reads, never a
 # reason this script stops.
 HARNESS_SUITE_RUN() {
-  local outfile="$1" phase="$2" script mode rc t0 stage reason prelude pgrc disk
+  local outfile="$1" phase="$2" script mode rc t0 reason prelude pgrc disk
   local pgon serial=0 rc0 n0 prc why rerun=() guards hh
   local pgenv=() cerc=0
   local sel="$BUILD/test-select-$phase.txt" err="$BUILD/test-select-$phase.err"
   local FILES=()
   local selon failarg=() sbase
+  local UPR_ENV=() UPR_WRAP=() UPR_FWD="" PGT_RUNNER="" iso
   # No value of an earlier run reaches this run's GATE_RUN row.
   SGP_DONE=; SGP_TOTAL=; SGP_SECS=
   # The script pick, unchanged from the three inline sites. A repo with no test
@@ -340,9 +377,26 @@ HARNESS_SUITE_RUN() {
   command -v sp_build_pre >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/suite-preflight.sh" ] && . "$HARNESS/bin/lib/suite-preflight.sh"; }
   if command -v sp_build_pre >/dev/null 2>&1 && ! sp_build_pre "$outfile" "$phase"; then
     gate_run_row "$phase" could-not-run "$BUILD/$outfile"
-    case "$phase" in lenses) stage=suite ;; *) stage="suite-$phase" ;; esac
-    command -v STAGE_END >/dev/null 2>&1 && STAGE_END "$stage" "$t0"
+    _hsr_end "$outfile" "$phase" "$t0"
     return 0
+  fi
+  # THE SNAPSHOT (BH-11957): one for this run. Its base commit is the merge base,
+  # so a suite that diffs against origin/main still can.
+  iso="$BUILD/isolation-$phase.err"
+  if ! command -v upr_open >/dev/null 2>&1 && ! . "${UPR_LIB:-$HARNESS/bin/lib/unpriv-run.sh}" 2>/dev/null; then
+    _hsr_not_isolated "$outfile" "$phase" "$t0" "no bin/lib/unpriv-run.sh"; return 0
+  fi
+  upr_pass
+  if ! upr_open . "" "$(upr_base . "${SUITE_RUN_BASE:-${SCOPE_BASE:-${BASE:-}}}")" 2> "$iso"; then
+    _hsr_not_isolated "$outfile" "$phase" "$t0" "$(tail -n 2 "$iso")"; return 0
+  fi
+  PGT_RUNNER=upr_cmd
+  command -v eg_begin >/dev/null 2>&1 || { [ -r "$HARNESS/bin/lib/egress.sh" ] && . "$HARNESS/bin/lib/egress.sh"; }
+  if command -v eg_begin >/dev/null 2>&1; then
+    eg_begin execute "$BUILD/$outfile" suite
+    UPR_WRAP=(${EG_WRAP[@]+"${EG_WRAP[@]}"})
+  else
+    echo "$(STAMP) [$PROJECT/$KEY] HARNESS-VERIFY $phase egress: no bin/lib/egress.sh, the suite has no egress list" >> "$BUILD/pipeline.log"
   fi
   # THE PRELUDE (BH-1955). A prisma repo's suite imports the generated client,
   # which a fresh checkout does not have, so a unit run without it is red for a
@@ -350,7 +404,10 @@ HARNESS_SUITE_RUN() {
   # runs after it whatever it returned — a failed generate is evidence in this
   # file, never a stop and never a green.
   if [ -f prisma/schema.prisma ] || [ -d prisma/schema ]; then
-    timeout 300 npx prisma generate >> "$BUILD/$outfile" 2>&1; rc=$?
+    upr_cmd 300 npx prisma generate >> "$BUILD/$outfile" 2>&1; rc=$?
+    if [ "$rc" = 125 ]; then
+      _hsr_not_isolated "$outfile" "$phase" "$t0" "$(tail -n 1 "$BUILD/$outfile")"; return 0
+    fi
     prelude="npx prisma generate (rc=$rc)"
   else
     prelude="none (no prisma schema)"
@@ -435,15 +492,21 @@ HARNESS_SUITE_RUN() {
   # stall in HARNESS_STALL. No lib: the suite runs with no limit at all.
   n0=$(( $(wc -l < "$BUILD/$outfile") + 1 ))
   command -v sgp_run >/dev/null 2>&1 || { [ -r "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh" ] && . "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh"; }
+  command -v pgt_fwd >/dev/null 2>&1 && pgt_fwd
   if [ "$pgrc" = 2 ] || [ "$pgrc" = 3 ] || [ "$pgrc" = 4 ] || [ "$cerc" != 0 ] || [ "$serial" = 1 ]; then :
   elif ! command -v sgp_run >/dev/null 2>&1; then
     echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase watch unavailable (suite-progress.sh not loaded): the run has no stall watch" >> "$BUILD/pipeline.log"
-    ${pgenv[@]+"${pgenv[@]}"} npm run "$script" ${FILES[@]+-- "${FILES[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
+    upr_cmd 0 ${pgenv[@]+"${pgenv[@]}"} npm run "$script" ${FILES[@]+-- "${FILES[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
   else
-    sgp_run "$BUILD/$outfile" npm "$([ "${#FILES[@]}" -gt 0 ] && echo "${#FILES[@]}")" ${pgenv[@]+"${pgenv[@]}"} npm run "$script" ${FILES[@]+-- "${FILES[@]}"}; rc=$?
+    sgp_run "$BUILD/$outfile" npm "$([ "${#FILES[@]}" -gt 0 ] && echo "${#FILES[@]}")" upr_cmd 0 ${pgenv[@]+"${pgenv[@]}"} npm run "$script" ${FILES[@]+-- "${FILES[@]}"}; rc=$?
     [ -n "$SGP_STALL" ] && echo "$SGP_STALL" >> "$BUILD/$outfile"
     echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase files=$SGP_DONE/$SGP_TOTAL secs=$SGP_SECS outcome=$SGP_OUTCOME${SGP_STALL:+ — $SGP_STALL}" >> "$BUILD/pipeline.log"
     [ -n "${SGP_NOTE:-}" ] && echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase $SGP_NOTE" >> "$BUILD/pipeline.log"
+  fi
+  # upr_cmd never returns the suite's own 125: it is always "not isolated".
+  if [ "$rc" = 125 ]; then
+    echo "HARNESS_ISOLATION: not isolated ($(tail -n 1 "$BUILD/$outfile" | cut -c1-300))" >> "$BUILD/$outfile"
+    rc=could-not-run
   fi
   # ENOSPC (BH-8175): a red suite whose output says the disk ran out is a box
   # fault, not a code fault, so it is could-not-run, never a number the review
@@ -462,7 +525,7 @@ HARNESS_SUITE_RUN() {
     if [ "$rc0" != 1 ]; then why="rc $rc0 is not a plain red"
     elif [ "$pgrc" != 0 ]; then why="not on the harness Postgres"
     else
-      why=$(pgt_failed_files "$BUILD/$outfile" "$n0"); prc=$?
+      why=$(cd "$UPR_TREE" && pgt_failed_files "$BUILD/$outfile" "$n0"); prc=$?
       [ "$prc" = 0 ] && mapfile -t rerun <<< "$why"
       case "$prc" in 0) why="" ;; 2) why="more failed files than the rerun cap" ;; 3) why="a FAIL line names a file the rerun cannot run" ;; *) why="the output names no failed test file, or the cap is 0" ;; esac
     fi
@@ -486,7 +549,11 @@ HARNESS_SUITE_RUN() {
   # on the serial path) is a provided DB.
   local sp_db=0; [ "$serial" = 1 ] && sp_db=1
   case " ${pgenv[*]-} " in *" DATABASE_URL="?*) sp_db=1 ;; esac
-  command -v sp_build_post >/dev/null 2>&1 && sp_build_post "$outfile" "$rc" "$sp_db" "$n0" "$phase" && rc="$SP_RC"
+  # From the snapshot: a git-ignored .env of the checkout is not in it.
+  if command -v sp_build_post >/dev/null 2>&1; then
+    iso="$PWD"; cd "$UPR_TREE" && _hsr_post "$outfile" "$rc" "$sp_db" "$n0" "$phase" && rc="$SP_RC"
+    cd "$iso" || return 0
+  fi
   RB_TOKEN_REDACT "$BUILD/$outfile"
   echo "HARNESS_EXIT: $rc" >> "$BUILD/$outfile"
   gate_run_row "$phase" "$rc" "$BUILD/$outfile"
@@ -496,7 +563,8 @@ HARNESS_SUITE_RUN() {
     if rt_on; then
       if [ "$rc" = 0 ]; then : > "$BUILD/failed-tests.txt"; rm -f "$BUILD/failed-tests.unknown"
       elif [[ "$rc" =~ ^[0-9]+$ ]]; then
-        tail -n +"$n0" "$BUILD/$outfile" | rt_failed_from_log - . > "$BUILD/failed-tests.txt"
+        # In the snapshot: a runner prints absolute paths of the tree it ran in.
+        tail -n +"$n0" "$BUILD/$outfile" | ( cd "$UPR_TREE" && rt_failed_from_log - . ) > "$BUILD/failed-tests.txt"
         # Red with no parsed test: mark it, so the next fix run is full.
         if [ -s "$BUILD/failed-tests.txt" ]; then rm -f "$BUILD/failed-tests.unknown"
         else : > "$BUILD/failed-tests.unknown"
@@ -504,9 +572,7 @@ HARNESS_SUITE_RUN() {
       fi
     fi
   fi
-  case "$phase" in lenses) stage=suite ;; *) stage="suite-$phase" ;; esac
-  command -v STAGE_END >/dev/null 2>&1 && STAGE_END "$stage" "$t0"
-  return 0
+  _hsr_end "$outfile" "$phase" "$t0"
 }
 
 # HARNESS_IMPACT_GATE_RUN <outfile-name> <phase> — HARNESS_SUITE_RUN's arm for
@@ -523,6 +589,10 @@ HARNESS_SUITE_RUN() {
 #        for run_build.verify.suite_stall_s seconds; there is no total limit).
 #        The suites that finished are listed from the gate's own `done` lines,
 #        and the rest were never run.
+# The gate and the pack are $HARNESS's own copies, pointed at the worktree. The
+# branch's files only say that this repo has a gate: they never run here, so no
+# branch code runs as root or reads the suite ledger's credential. A harness
+# with no copy is could-not-run.
 # THE RULES PACK (BH-3513). A checkout with an executable bin/rules-pack.sh runs
 # it FIRST, outside the gate's progress watch (its own limit is 3x RULES_PACK_BUDGET_S),
 # and records a `RULES_PACK: <state>` line plus up to 40 findings. The suites it
@@ -550,7 +620,11 @@ HARNESS_IMPACT_GATE_RUN() {
     budget=60; command -v rules_pack_budget >/dev/null 2>&1 && budget=$(rules_pack_budget)
     rpo="$BUILD/rules-pack-$phase"; rm -rf -- "${rpo:?}"
     p0=$(date +%s)
-    GITLEAKS_REQUIRED=1 timeout $((3 * budget)) bin/rules-pack.sh --tree . --base "$base" --out "$rpo" > "$rpo.findings" 2>> "$BUILD/$outfile"; prc=$?
+    if [ -x "$HARNESS/bin/rules-pack.sh" ]; then
+      GITLEAKS_REQUIRED=1 timeout $((3 * budget)) "$HARNESS/bin/rules-pack.sh" --tree "$PWD" --base "$base" --out "$rpo" > "$rpo.findings" 2>> "$BUILD/$outfile"; prc=$?
+    else
+      prc=125; : > "$rpo.findings"; echo "rules-pack: no $HARNESS/bin/rules-pack.sh; the branch's copy is not run" >> "$BUILD/$outfile"
+    fi
     pel=$(( $(date +%s) - p0 ))
     echo "$(STAMP) [$PROJECT/$KEY] HARNESS-VERIFY $phase rules pack rc=$prc" >> "$BUILD/pipeline.log"
     case "$prc" in
@@ -570,13 +644,15 @@ HARNESS_IMPACT_GATE_RUN() {
   # PROGRESS, NOT THE CLOCK (BH-11582): as in HARNESS_SUITE_RUN. No lib: no limit.
   command -v sgp_run >/dev/null 2>&1 || { [ -r "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh" ] && . "${HARNESS:-${H:-}}/bin/lib/suite-progress.sh"; }
   SGP_STALL=
-  if command -v sgp_run >/dev/null 2>&1; then
-    sgp_run "$BUILD/$outfile" impact "" env TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 bin/test-impact-gate.sh --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"}; rc=$?
+  if [ ! -x "$HARNESS/bin/test-impact-gate.sh" ]; then
+    echo "impact-gate: no $HARNESS/bin/test-impact-gate.sh; the branch's copy is not run" >> "$BUILD/$outfile"; rc=125
+  elif command -v sgp_run >/dev/null 2>&1; then
+    sgp_run "$BUILD/$outfile" impact "" env TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 "$HARNESS/bin/test-impact-gate.sh" --root "$PWD" --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"}; rc=$?
     echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase files=$SGP_DONE/$SGP_TOTAL secs=$SGP_SECS outcome=$SGP_OUTCOME${SGP_STALL:+ — $SGP_STALL}" >> "$BUILD/pipeline.log"
     [ -n "${SGP_NOTE:-}" ] && echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase $SGP_NOTE" >> "$BUILD/pipeline.log"
   else
     echo "$(STAMP) [$PROJECT/$KEY] SUITE-PROGRESS $phase watch unavailable (suite-progress.sh not loaded): the run has no stall watch" >> "$BUILD/pipeline.log"
-    TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 bin/test-impact-gate.sh --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
+    TEST_IMPACT_GATE_FRESH_MAIN="$fm" GITLEAKS_REQUIRED=1 "$HARNESS/bin/test-impact-gate.sh" --root "$PWD" --base "$base" --project "$PROJECT" --table "$BUILD/impact-gate-$phase.md" ${skip[@]+"${skip[@]}"} >> "$BUILD/$outfile" 2>&1; rc=$?
   fi
   if [ "$rc" = 124 ] && [ -n "${SGP_STALL:-}" ]; then
     { echo "impact-gate: STALLED — the gate was stopped mid-run for no progress. Not a pass and not a failure: these suites completed before it,"

@@ -276,9 +276,9 @@ ls -d "$HB"/state/console-preview-snap.* >/dev/null 2>&1 && bad "P10 a snapshot 
 # P11: the unreviewed head builds in its own tree, with no install scripts and
 # a clean env (the BH-5909 review: no PR code as root beside the env dir).
 grep -q '^npm ci --ignore-scripts ' "$T/calls.log" && ok || bad "P11 npm ci must run with --ignore-scripts: $(grep '^npm ci' "$T/calls.log")"
-grep -qv "|cwd=$T/console-preview-build\.[^/]*/console-ui$" <<<"$(grep '^npm ' "$T/calls.log")" \
+grep -qv "|cwd=$T/console-preview-build\.[^/]*/t/console-ui$" <<<"$(grep '^npm ' "$T/calls.log")" \
   && bad "P11 npm ran outside the build tree: $(grep '^npm ' "$T/calls.log")" || ok
-grep -q "^npmenv home=$T/console-preview-build\.[^/]*/\.cpv-home harness= secret=$" "$T/calls.log" \
+grep -q "^npmenv home=$T/console-preview-build\.[^/]*/t/\.cpv-home harness= secret=$" "$T/calls.log" \
   && ok || bad "P11 the build env is not clean: $(grep '^npmenv' "$T/calls.log")"
 ls -d "$T"/console-preview-build.* >/dev/null 2>&1 && bad "P11 a build tree was left behind" || ok
 # A second tick on the same head: the local record stops it before any read.

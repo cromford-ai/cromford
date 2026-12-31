@@ -252,7 +252,7 @@ F=$(facts 7)
 
 # ── R9: a thread HOLD and a reapproved@<head> rebind are corrected ──
 reset; pr 7 "$B"; seed 7 "{\"head\":\"$B\"}"; approve 7 "$A" "reapproved@$B"
-echo '[{"body":"HOLD: wait","created_at":"2026-10-07T00:00:00Z","user":{"type":"User","login":"operator"}}]' > "$T/comments/7.json"; tick
+echo '[{"body":"HOLD: wait","created_at":"2026-10-07T00:00:00Z","author_association":"OWNER","user":{"type":"User","login":"operator"}}]' > "$T/comments/7.json"; tick
 F=$(facts 7)
 [ "$(jq -r .held <<<"$F")" = 1 ] && ok || bad "R9 held not corrected to 1: $(recon_rows)"
 [ "$(jq -r .builder_approved_sha <<<"$F")" = "$B" ] && ok || bad "R9 reapproved@head not corrected: $(recon_rows)"

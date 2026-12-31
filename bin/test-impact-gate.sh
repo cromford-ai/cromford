@@ -9,7 +9,13 @@
 #                           [--skip-suites <file>] [--failed <file>]
 #                           [--also <file>] [--trace-hits <file>]
 #                           [--fresh-main on|off] [--fresh-ref <ref>]
-#                           [--rerun-red]
+#                           [--rerun-red] [--root <dir>]
+#
+# --root <dir> is the checkout under test; the default is this gate's own. Every
+# helper (the selector, the fast-lint list, suite reuse, the jobs client, the
+# remote gate) runs from beside this gate, never from <dir>: a branch under test
+# picks its own suites' code, not the code that judges them or holds the ledger
+# token.
 #
 # WHY THIS EXISTS. BH-1524 counted four lead PRs that each needed an extra
 # review round because a pinned-contract suite went red in CI — T1.32 in
@@ -275,7 +281,7 @@ fi
 unset SUITE_LEDGER_TOKEN SUITE_LEDGER_TOKEN_FD
 
 SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$SELF_DIR/.." && pwd)"
+ROOT="$(cd "$SELF_DIR/.." && pwd)"   # the tree under test; --root replaces it
 BASE_REF="origin/main"
 HEAD_REF="HEAD"
 CAP=""
@@ -295,6 +301,8 @@ RERUN_FLAG=0
 die2() { echo "impact-gate: $*" >&2; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
+    --root)    [ $# -ge 2 ] || die2 "--root needs a directory"
+               ROOT="$(cd "$2" 2>/dev/null && pwd)" || die2 "--root: no directory $2"; shift ;;
     --base)    [ $# -ge 2 ] || die2 "--base needs a ref";  BASE_REF="$2"; shift ;;
     --head)    [ $# -ge 2 ] || die2 "--head needs a ref";  HEAD_REF="$2"; shift ;;
     --cap)     [ $# -ge 2 ] || die2 "--cap needs a number"; CAP="$2"; shift ;;
@@ -358,7 +366,15 @@ fi
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/impact-gate.XXXXXX") || die2 "cannot make a temp dir"
 FM_REF=""
-trap 'rm -rf "$TMP"; [ -z "$FM_REF" ] || git -C "$ROOT" update-ref -d "$FM_REF" 2>/dev/null' EXIT
+# The isolated tree belongs to nobody. Root inside the egress fence has no
+# CAP_DAC_OVERRIDE, so it takes the directories back before it removes them (as
+# upr_rm of bin/lib/unpriv-run.sh; never the files, which may be hard links).
+gate_rm() {
+  rm -rf "$TMP" 2>/dev/null && return 0
+  find "$TMP" -type d -exec chown -h "$(id -u)" {} \; -exec chmod u+rwx {} \; 2>/dev/null
+  rm -rf "$TMP"
+}
+trap 'gate_rm; [ -z "$FM_REF" ] || git -C "$ROOT" update-ref -d "$FM_REF" 2>/dev/null' EXIT
 
 # ── the base is the MERGE-BASE ──────────────────────────────────────────────
 # `select a..b` is a two-dot diff. Handed `origin/main` on a branch that main
@@ -372,7 +388,7 @@ FORK=$(git -C "$ROOT" merge-base "$BASE_REF" "$HEAD_REF" 2>/dev/null) || FORK="$
 # The reason line comes back on stderr; the rows on stdout. A selector that
 # fails, or answers nothing, is rc 2 here — the build record then reads
 # HARNESS_EXIT: 2, which no reviewer mistakes for a pass.
-( cd "$ROOT" && bin/test-impact.sh select "$FORK..$HEAD_REF" --map-only --why ) \
+"$SELF_DIR/test-impact.sh" select "$FORK..$HEAD_REF" --map-only --why --root "$ROOT" \
   > "$TMP/why" 2> "$TMP/reason" || die2 "the selector failed: $(tail -1 "$TMP/reason")"
 REASON=$(grep '^impact:' "$TMP/reason" | tail -1)
 case "$REASON" in *"full: cannot diff"*|*"full: the map could not"*)
@@ -434,7 +450,7 @@ topred_tier() {
     jc="${TEST_IMPACT_GATE_JOBS_CLIENT:-}"
     [ -n "$jc" ] || { echo "topred: off (test sandbox, no fake client)"; return 0; }
   elif [ -x "$H/bin/jobs-client.sh" ]; then jc="$H/bin/jobs-client.sh"
-  elif [ -x "$ROOT/bin/jobs-client.sh" ]; then jc="$ROOT/bin/jobs-client.sh"
+  elif [ -x "$SELF_DIR/jobs-client.sh" ]; then jc="$SELF_DIR/jobs-client.sh"
   fi
   [ -n "$jc" ] && [ -x "$jc" ] || { echo "topred: off (no jobs client)"; return 0; }
   command -v jq > /dev/null 2>&1 || { echo "topred: off (no jq)"; return 0; }
@@ -528,15 +544,15 @@ if [ -n "$SKIP_SUITES" ]; then
   fi
 fi
 # FAST-LINT TIER (BH-3860): the PR check's fast set, first and outside the cap.
-# TEST_IMPACT_GATE_FAST overrides the list (tests); otherwise the checkout's own
-# bin/fast-lints.sh, so a checkout without it is exactly what it was.
+# TEST_IMPACT_GATE_FAST overrides the list (tests); otherwise the
+# bin/fast-lints.sh beside this gate, so a gate without it is exactly what it was.
 FAST_FILE="${TEST_IMPACT_GATE_FAST:-}"
 : > "$TMP/fast.all"
 if [ -n "$FAST_FILE" ]; then
   if [ -r "$FAST_FILE" ]; then grep -v '^[[:space:]]*\(#\|$\)' "$FAST_FILE" > "$TMP/fast.all"
   else echo "impact-gate: fast-lint list unavailable — no fast tier" >&2; fi
-elif [ -x "$ROOT/bin/fast-lints.sh" ]; then
-  ( cd "$ROOT" && bin/fast-lints.sh --list ) > "$TMP/fast.all" 2>/dev/null \
+elif [ -x "$SELF_DIR/fast-lints.sh" ]; then
+  "$SELF_DIR/fast-lints.sh" --list > "$TMP/fast.all" 2>/dev/null \
     || { : > "$TMP/fast.all"; echo "impact-gate: fast-lint list unavailable — no fast tier" >&2; }
 fi
 # >>> scratch-closure tier (BH-4869)
@@ -716,7 +732,9 @@ traced_seg() {
 # confused with "ran and failed", and never with a pass.
 ISO_W=""; ISO_UID=""; ISO_GID=""
 iso_seg() {
-  cp "$2" "$ISO_W/list" || return 125
+  # Written as nobody, who owns the directory: root inside the egress fence has no
+  # CAP_DAC_OVERRIDE (BH-11957).
+  setpriv --reuid="$ISO_UID" --regid="$ISO_GID" --clear-groups tee "$ISO_W/list" < "$2" >/dev/null || return 125
   # A clean environment: nothing of the builder's (tokens, HARNESS, the live
   # env dir) reaches a suite. The snapshot is nobody's own, so git trusts it.
   setpriv --reuid="$ISO_UID" --regid="$ISO_GID" --clear-groups \
@@ -833,7 +851,7 @@ SR_RERUN=()
 { [ "$RERUN_FLAG" = 1 ] || [ "$(gate_knob TEST_IMPACT_GATE_RERUN_RED 1)" != 0 ]; } && SR_RERUN=(--rerun-red)
 SR_CLASS="${SUITE_REUSE_CLASS:-builder}"; SR_CTX="${SUITE_REUSE_CTX:-$RUNNER}"
 case "$RUNNER" in local|isolated|traced)
-  if [ -x "$ROOT/bin/suite-reuse.sh" ]; then
+  if [ -x "$SELF_DIR/suite-reuse.sh" ]; then
     SR_ON=1
     case "$SR_CLASS" in builder|ci) ;; *) SR_ON=0; echo "suite-reuse: off (bad SUITE_REUSE_CLASS)" ;; esac
     if [ "$SR_ON" = 1 ] && ! [[ "$SR_CTX" =~ ^[A-Za-z0-9._:/-]{1,64}$ ]]; then
@@ -858,7 +876,7 @@ case "$RUNNER" in local|isolated|traced)
       echo "suite-reuse: off (no repo)"
     else
       rm -f "$TMP/sr.run" "$TMP/sr.reds"
-      ( cd "$ROOT" && SUITE_LEDGER_TOKEN="$SR_TOKEN" bin/suite-reuse.sh plan --class "$SR_CLASS" --repo "$SR_REPO" \
+      ( cd "$ROOT" && SUITE_LEDGER_TOKEN="$SR_TOKEN" "$SELF_DIR/suite-reuse.sh" plan --class "$SR_CLASS" --repo "$SR_REPO" \
           --ctx "$SR_CTX" --suites "$TMP/sr.in" \
           --run "$TMP/sr.run" --reused "$TMP/sr.reused" --fingerprints "$TMP/sr.fp" --rev "$HEAD_REF" \
           --reds "$TMP/sr.reds" ${SR_RERUN[@]+"${SR_RERUN[@]}"} ) > "$TMP/sr.plan.out"
@@ -925,7 +943,7 @@ case "$_runner" in
           while IFS= read -r _s; do [ -n "$_s" ] && _suites+=("$_s"); done < "$TMP/run.list"
           # remote-gate runs in parallel on the test host; the budget is its
           # own REMOTE_GATE_SUITE_TIMEOUT there, and every listed suite runs.
-          ( cd "$ROOT" && bin/remote-gate.sh . "${_suites[@]}" ); RC=$?
+          ( cd "$ROOT" && "$SELF_DIR/remote-gate.sh" . "${_suites[@]}" ); RC=$?
           while IFS= read -r _s; do [ -n "$_s" ] && echo "$_s remote" >> "$TMP/progress"; done < "$TMP/run.list"
           # remote-gate exits with the COUNT of red suites; 125 is its own
           # "nothing ran", kept as the number it is.
@@ -1048,7 +1066,7 @@ if [ "$SR_ON" = 1 ] && [ -s "$TMP/sr.fp" ] && [ "$RC" != 125 ]; then
     awk -v hf="$TMP/sr.hits" 'FILENAME == hf { hit[$1] = 1; next }
       NF >= 3 && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { print $1 "\t" (($2 == 0 && !($1 in hit)) ? "ok" : "fail") "\t" $3 }' \
       "$TMP/sr.hits" "$TMP/progress" > "$TMP/sr.results"
-    ( cd "$ROOT" && SUITE_LEDGER_TOKEN="$SR_TOKEN" bin/suite-reuse.sh record --repo "$SR_REPO" --ctx "$SR_CTX" \
+    ( cd "$ROOT" && SUITE_LEDGER_TOKEN="$SR_TOKEN" "$SELF_DIR/suite-reuse.sh" record --repo "$SR_REPO" --ctx "$SR_CTX" \
         --run-key "$SR_KEY" --fingerprints "$TMP/sr.fp" --results "$TMP/sr.results" --reused "$TMP/sr.reused" )
   fi
 fi

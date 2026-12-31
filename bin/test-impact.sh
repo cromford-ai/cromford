@@ -1254,7 +1254,7 @@ ti_pr_catalog() {
   if [ -z "$ti_cbe_state" ]; then
     ti_cbe_state=bad
     # shellcheck source=lib/ci-batch-escalate.sh
-    if [ -r "$ROOT/bin/lib/ci-batch-escalate.sh" ] && . "$ROOT/bin/lib/ci-batch-escalate.sh" 2>/dev/null \
+    if [ -r "$SELF_DIR/lib/ci-batch-escalate.sh" ] && . "$SELF_DIR/lib/ci-batch-escalate.sh" 2>/dev/null \
        && command -v cbe_reason > /dev/null; then
       ti_cbe_state=ok
     fi
@@ -1612,7 +1612,7 @@ ti_inputs() {
 ti_inputs_infra() {
   local map="$1" helpers="$2" files="$3" cand="$TI_TMP/infra.cand" p
   { grep -E "$ti_infra_core_re" "$files" || :; } > "$TI_TMP/infra.core"
-  if ! ( . "$ROOT/bin/lib/ci-batch-escalate.sh" && command -v cbe_reason ) > /dev/null 2>&1; then
+  if ! ( . "$SELF_DIR/lib/ci-batch-escalate.sh" && command -v cbe_reason ) > /dev/null 2>&1; then
     { cat "$TI_TMP/infra.core"; grep -E '^tests/lib/|^catalog/' "$files" || :; } | LC_ALL=C sort -u
     return 0
   fi
@@ -1635,7 +1635,7 @@ ti_inputs_infra() {
     awk -F'\t' '$1 == "infra" { print $2 }' "$cand"
     awk -F'\t' '$1 == "cand" { print $2 }' "$cand" | (
       # shellcheck source=lib/ci-batch-escalate.sh
-      . "$ROOT/bin/lib/ci-batch-escalate.sh" || exit 2
+      . "$SELF_DIR/lib/ci-batch-escalate.sh" || exit 2
       unset CI_BATCH_ESCALATE_TSV
       while IFS= read -r p; do { cbe_reason "$p" > /dev/null || cbe_infra "$p"; } && printf '%s\n' "$p"; done
       exit 0 ) || { echo "test-impact: the escalation rules scan failed" >&2; exit 2; }
