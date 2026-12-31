@@ -41,8 +41,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
+tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/argv-fleet-bearer.bh-11951-test.sh:generic-api-key:35
 tests/argv-project-secrets.bh-11951-test.sh:generic-api-key:42
