@@ -1,0 +1,53 @@
+SYNTHETIC fixture (BH-11929): written by hand, not the recorded project-6 head.
+Case S5, after the fault of project-6 PR 3363. No line is a copy of that repo. The code
+below was written from the ticket text: a duplicate check now compares with queued mails
+too, newest 50 first, and src/lib/outreach/queue-draft.ts adds many queued rows at once.
+The answer is a sample written by hand too; no model produced it.
+=== base
+diff --git a/src/lib/outreach/queue-draft.ts b/src/lib/outreach/queue-draft.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/outreach/queue-draft.ts
+@@ -0,0 +1,6 @@
++import { db } from "@/lib/db";
++export async function queueDrafts(to, bodies) {
++  for (const body of bodies) {
++    await db.outreachMail.create({ data: { to, body, status: "queued" } });
++  }
++}
+diff --git a/src/lib/outreach/sent-before.ts b/src/lib/outreach/sent-before.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/outreach/sent-before.ts
+@@ -0,0 +1,9 @@
++import { db } from "@/lib/db";
++export async function sentBefore(to, body) {
++  const prior = await db.outreachMail.findMany({
++    where: { to, status: "sent" },
++    orderBy: { createdAt: "desc" },
++    take: 50,
++  });
++  return prior.some((mail) => mail.body === body);
++}
+=== change
+diff --git a/src/lib/outreach/sent-before.ts b/src/lib/outreach/sent-before.ts
+--- a/src/lib/outreach/sent-before.ts
++++ b/src/lib/outreach/sent-before.ts
+@@ -1,7 +1,7 @@
+ import { db } from "@/lib/db";
+ export async function sentBefore(to, body) {
+   const prior = await db.outreachMail.findMany({
+-    where: { to, status: "sent" },
++    where: { to, status: { in: ["sent", "queued"] } },
+     orderBy: { createdAt: "desc" },
+     take: 50,
+   });
+=== answer
+SEND: src/lib/outreach/sent-before.ts:3 | one outreach mail | the body of the newest 50 rows | queued rows count as prior mails | no test
+
+Findings
+
+- [BLOCK money] src/lib/outreach/sent-before.ts:4: the same mail goes out twice after 50 newer queued rows, because they push the sent row out of the list. severity: high; proof: queue-draft.ts:4 adds one queued row per draft with no limit, and sent-before.ts:6 reads only the newest 50 rows of both states
+- [NOTE] src/lib/outreach/sent-before.ts:6: no test covers more than 50 rows. severity: low
+
+VERDICT: BLOCK

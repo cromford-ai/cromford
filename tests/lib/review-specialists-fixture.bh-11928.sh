@@ -14,6 +14,8 @@
 #   - a job artifact PUT is kept as $T/art/<job>.<kind>. GET answers the kept lens_*
 #     ones, and the lead report too when $FX/art.report exists (without it a second
 #     run of one job key in a case would replay the first run's report);
+#   - the spend of today: stage review-access is the lwf fixture's ($FX/spend.usd,
+#     spend.fail); any other review-* stage is $FX/spend.<stage> (absent = 0, FAIL = 500);
 #   - $FX/ladder.<role> (`<model> <runner>` lines) is that role's model route.
 # rsf_reset: the seeded rules again, and no plan, tier or cost row.
 # rsf_plan <pr> <head>: rs_plan in a shell that loads what bin/lead-review.sh
@@ -58,6 +60,13 @@ case "\$url" in
     else
       set -- "$T/art/\$j".lens_*; [ ! -e "$FX/art.report" ] || set -- "\$@" "$T/art/\$j.lead_review_report"
       cat "\$@" 2>/dev/null | jq -sc '{artifacts:.}'; printf 200; exit 0
+    fi ;;
+  https://jobs.test/api/metrics/llm-spend*stage=review-*)
+    st="\${url##*stage=}"; st="\${st%%&*}"
+    if [ "\$st" != review-access ]; then
+      u=\$(cat "$FX/spend.\$st" 2>/dev/null || echo 0)
+      [ "\$u" != FAIL ] || { printf '{"error":"fixture outage"}\n500'; exit 0; }
+      printf '{"usd":%s}\n200' "\$u"; exit 0
     fi ;;
   https://jobs.test/api/model-routes/*)
     r="\${url##*/}"; r="\${r%%\?*}"

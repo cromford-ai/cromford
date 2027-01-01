@@ -1,0 +1,11 @@
+{
+  "env": "MC_MERGE_VERDICT_MAX",
+  "type": "int",
+  "default": 40,
+  "min": 0,
+  "max": 100,
+  "unit": "PRs",
+  "zero_means": "off",
+  "read_in": "bin/merge-conductor.d/bh-12136-merge-verdict.sh",
+  "note": "BH-12136: at most this many open PRs per tick whose merge-verdict status the conductor works out again (1 to 5 reads each). Over it, the window moves with the clock and one log line says how many wait. 0 = off: only a stored verdict writes the status. Settings row: lane.merge-conductor.mc_merge_verdict_max."
+}

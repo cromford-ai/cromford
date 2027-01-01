@@ -8,10 +8,13 @@
 #                                       per distinct blocker the text declares
 #   te_put_edges <project> <child> <source> <text-file> [planned-files-file]
 #   te_put_verdict <project> <child> <parent> <HARD|SOFT>
-#   te_holds_from_comments              pure: REST comments JSON on stdin, one
+#   te_holds_from_comments [owner/repo] [ticket]
+#                                       REST comments JSON on stdin, one
 #                                       "<hold|resume>\t<login>\t<created_at>\t<comment id>"
-#                                       line per person HOLD or RESUME comment
-#   te_put_holds <project> <ticket> <comments-json-file>
+#                                       line per HOLD or RESUME comment of a
+#                                       trusted author (BH-12122). It may read
+#                                       an author's permission on GitHub
+#   te_put_holds <project> <ticket> <comments-json-file> [owner/repo]
 #
 # THE te_put_* FUNCTIONS ARE FAIL-OPEN. They print nothing on stdout and
 # return 0 whatever happens, so a caller's own output and exit code never move.
@@ -133,31 +136,49 @@ te_put_verdict() {
 # What a HOLD and a lift are is bin/lib/hold.sh's `decide` over people(): one
 # spelling in the repo. Only person comments with a numeric id, a login and an
 # ISO created_at make a line; needs-human, abandon, done and none make none.
+#
+# WHO MAY SAY IT is hold.sh's rule too (BH-12122): OWNER, MEMBER, COLLABORATOR,
+# our own App, or an ambiguous author GitHub says can write (hold__trust, one
+# permission read per login). An author whose permission could not be read makes
+# no line here and one line in logs/ticket-edges.log; the next wake asks again.
+# The repo is the argument, else the rows' own URLs. Call it in a subshell:
+# hold__arm exports the App token for the repo.
 te_holds_from_comments() {
+  local slug="${1:-}" ticket="${2:-}" c selfdef args
   if [ -z "${HOLD__JQ_DEFS:-}" ]; then
     # shellcheck source=bin/lib/hold.sh
     . "$(dirname "${BASH_SOURCE[0]}")/hold.sh" >/dev/null 2>&1 || true
   fi
-  [ -n "${HOLD__JQ_DEFS:-}" ] || return 0
-  jq -rn \
-    --arg hold "$HOLD_COMMENT_RE" --arg lift "$HOLD_LIFT_RE" --arg neg "$HOLD_NEG_RE" \
-    --arg ab "$HOLD_ABANDON_RE" --arg lead "$HOLD_LIFT_LEAD_RE" --arg holdlead "$HOLD_LEAD_RE" --arg mark "$HOLD_AMBIGUOUS_MARK" \
-    --arg nh "$HOLD_NEEDS_HUMAN_RE" --arg hf "$HOLD_HUMAN_FIX_RE" --arg done "$HOLD_HUMAN_DONE_RE" \
-    --arg gl "${HOLD_GOLIVE_RE:-}" "$HOLD__JQ_DEFS"'
+  [ -n "${HOLD__JQ_DEFS:-}" ] && [ -n "${HOLD__TRUST_JQ_DEFS:-}" ] || return 0
+  c=$(cat)
+  args=(--arg hold "$HOLD_COMMENT_RE" --arg lift "$HOLD_LIFT_RE" --arg neg "$HOLD_NEG_RE"
+        --arg ab "$HOLD_ABANDON_RE" --arg lead "$HOLD_LIFT_LEAD_RE" --arg holdlead "$HOLD_LEAD_RE" --arg mark "$HOLD_AMBIGUOUS_MARK"
+        --arg nh "$HOLD_NEEDS_HUMAN_RE" --arg hf "$HOLD_HUMAN_FIX_RE" --arg done "$HOLD_HUMAN_DONE_RE"
+        --arg gl "${HOLD_GOLIVE_RE:-}")
+  [ -z "$slug" ] || hold__arm "$slug"
+  hold__trust "$c" '{}' "$slug" '["hold","lift"]' "$HOLD__JQ_DEFS" "${args[@]}"
+  [ "$HOLD__UNREAD" = '[]' ] || _te_log ticket-edges \
+    "holds ${slug:-unknown repo}#${ticket:-?}: cannot read if $(jq -r 'join(", ")' <<<"$HOLD__UNREAD" 2>/dev/null) may write to the repo; no hold row for them, read again on the next wake"
+  selfdef=${HARNESS_SELF_JQ_DEF:-$HOLD__NOT_OURS_DEF}
+  [ "$HOLD__APPS" = '[]' ] && selfdef=$HOLD__NOT_OURS_DEF
+  # The thread goes in on stdin, never in argv (the 128 KB limit, hold_classify).
+  jq -rn "${args[@]}" --argjson apps "$HOLD__APPS" --argjson writers "$HOLD__WRITERS" \
+    "$selfdef$CT_JQ_RULES$HOLD__JQ_DEFS$HOLD__TRUST_JQ_DEFS"'
     input as $c
     | if ($c | type) != "array" then empty else
         people($c)[]
         | (.body | decide) as $d
         | select($d == "hold" or $d == "lift")
+        | select(believed($c; $apps; $writers))
         | ((($c[.i].user // {}).login // "") | tostring) as $login
         | select((.id | type) == "number" and $login != "" and (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")))
         | [(if $d == "hold" then "hold" else "resume" end), $login, .at, (.id | tostring)] | @tsv
-      end' 2>/dev/null
+      end' <<<"$c" 2>/dev/null
   return 0
 }
 
 te_put_holds() {
-  local project="${1:-}" ticket="${2:-}" cf="${3:-}" state by at cid body
+  local project="${1:-}" ticket="${2:-}" cf="${3:-}" slug="${4:-}" state by at cid body
   _te_num "$ticket" && [ -n "$project" ] && [ -r "$cf" ] || return 0
   _te_ready || return 0
   while IFS=$'\t' read -r state by at cid; do
@@ -165,6 +186,6 @@ te_put_holds() {
     body=$(jq -nc --arg p "$project" --arg t "$ticket" --arg s "$state" --arg b "$by" --arg a "$at" --arg i "$cid" \
       '{project:$p,ticket:$t,state:$s,by:$b,at:$a,comment_id:$i}' 2>/dev/null) || continue
     _te_post /api/ticket-holds "$body" "hold #$ticket comment $cid"
-  done < <(te_holds_from_comments < "$cf")
+  done < <(te_holds_from_comments "$slug" "$ticket" < "$cf")
   return 0
 }

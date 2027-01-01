@@ -3,7 +3,7 @@
     {
       "id": "verdict-status",
       "file": "bin/lib/verdict-status.sh",
-      "note": "BH-8848. vs_publish, the one writer of the lead-verdict, prequeue-verdict and landing-path commit statuses. Read through lib_env_apply verdict-status in _vs_retry_max, only when a status POST got a rate-limit 403/429 with a Retry-After header.",
+      "note": "BH-8848. vs_publish, the one writer of the lead-verdict, prequeue-verdict and landing-path commit statuses. Read through lib_env_apply verdict-status in _vs_retry_max, when a status POST got a rate-limit 403/429 with a Retry-After header, and when a GitHub read for merge-verdict failed (BH-12136, _vs_read).",
       "knobs": [
         {
           "env": "VS_RETRY_AFTER_MAX_S",
@@ -13,7 +13,7 @@
           "max": 120,
           "zero_means": "never retry",
           "required": false,
-          "note": "The longest Retry-After, in seconds, that vs_publish waits before it sends a rate-limited status POST once more. A longer Retry-After is not retried. 0 = never retry. A value that is not a whole number uses 30."
+          "note": "The longest Retry-After, in seconds, that vs_publish waits before it sends a rate-limited status POST once more. A longer Retry-After is not retried. It is also the most that the repeated reads of one merge-verdict wait together (BH-12136). 0 = never retry. A value that is not a whole number uses 30."
         }
       ]
     }

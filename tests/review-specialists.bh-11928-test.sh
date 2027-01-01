@@ -96,7 +96,7 @@ mc "docs at tier medium" "$(one docs/notes/x.md "$PLAIN")" medium none
 mc "aggregate.ts" "$(one src/lib/aggregate.ts "$PLAIN")" medium none
 mc "parole.ts" "$(one src/parole.ts "$PLAIN")" medium none
 mc "a rule set to off" "$(one src/lib/objects/visibility.ts "$PLAIN")" medium none rsf_rule review.specialist.access.perm-path off
-all_off() { rsf_sql "UPDATE settings SET value='off' WHERE key LIKE 'review.specialist.access.%'"; }
+all_off() { rsf_sql "UPDATE settings SET value='off' WHERE key LIKE 'review.specialist.%'"; }
 mc "every rule off, a file with no patch" '[["src/a.ts","modified",9000,1,null]]' medium none all_off
 grep -q skipped <<<"$(rsf_row "$HA" router detail)" && bad "R1 off is reported as a bad rule" || ok
 mc "a bad pattern, another rule matches" "$(one src/lib/objects/visibility.ts "$PLAIN")" medium perm-path rsf_rule review.specialist.access.perm-diff 'diff:(['
@@ -120,7 +120,10 @@ mc "an absent ticket" "$(one src/a.ts "$PLAIN")" medium none rm -f "$FX/issue.55
 has "R1c absent ticket: detail" "ticket #55 is absent" "$(rsf_row "$HA" router detail)"
 mc "no ticket named" "$(one src/a.ts "$PLAIN")" medium none rsf_pr 101 "$HA"
 has "R1c no ticket: detail" "no ticket named" "$(rsf_row "$HA" router detail)"
-mc "the ticket is unreadable but a path matched" "$(one src/lib/access/x.ts "$PLAIN")" medium perm-path touch "$FX/issuefail"
+# The access rules only: another lens with a ticket rule is still undecided here
+# (tests/review-send-money.bh-11929-test.sh S1b).
+no_ticket() { : > "$FX/issuefail"; rsf_sql "UPDATE settings SET value='off' WHERE key LIKE 'review.specialist.%.ticket' AND key NOT LIKE 'review.specialist.access.%'"; }
+mc "the ticket is unreadable but a path matched" "$(one src/lib/access/x.ts "$PLAIN")" medium perm-path no_ticket
 fresh; lgf_cmp "$HA" "$(one src/a.ts "$PLAIN")"; : > "$FX/issuefail"; rsf_plan 101 "$HA"
 [ "$RC" != 0 ] && ok || bad "R1c ticket unreadable: rc 0"
 eq "R1c ticket unreadable: router" "$(rsf_row "$HA" router status)" failed

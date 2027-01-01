@@ -1,0 +1,51 @@
+SYNTHETIC fixture (BH-11929): written by hand, not the recorded project-6 head.
+Case S4, after the fault of project-6 PR 3287. No line is a copy of that repo. The code
+below was written from the ticket text: a send gate now writes a log row when it refuses,
+and src/lib/outreach/already-sent.ts takes any log row as a mail that went out. The answer
+is a sample written by hand too; no model produced it.
+=== base
+diff --git a/src/lib/outreach/already-sent.ts b/src/lib/outreach/already-sent.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/outreach/already-sent.ts
+@@ -0,0 +1,5 @@
++import { db } from "@/lib/db";
++export async function alreadySent(key) {
++  const row = await db.sendLog.findUnique({ where: { key } });
++  return row !== null;
++}
+diff --git a/src/lib/outreach/send-gate.ts b/src/lib/outreach/send-gate.ts
+new file mode 100644
+--- /dev/null
++++ b/src/lib/outreach/send-gate.ts
+@@ -0,0 +1,6 @@
++import { db } from "@/lib/db";
++export async function sendGate(mail) {
++  const policy = await db.sendPolicy.findUnique({ where: { orgId: mail.orgId } });
++  if (!policy || !policy.open) return { send: false };
++  return { send: true };
++}
+=== change
+diff --git a/src/lib/outreach/send-gate.ts b/src/lib/outreach/send-gate.ts
+--- a/src/lib/outreach/send-gate.ts
++++ b/src/lib/outreach/send-gate.ts
+@@ -1,6 +1,9 @@
+ import { db } from "@/lib/db";
+ export async function sendGate(mail) {
+   const policy = await db.sendPolicy.findUnique({ where: { orgId: mail.orgId } });
+-  if (!policy || !policy.open) return { send: false };
++  if (!policy || !policy.open) {
++    await db.sendLog.create({ data: { key: mail.key, outcome: "refused" } });
++    return { send: false };
++  }
+   return { send: true };
+ }
+=== answer
+SEND: src/lib/outreach/send-gate.ts:5 | one outreach mail | sendLog.key | a refusal stores a sendLog row with the outcome refused | no test
+
+Findings
+
+- [BLOCK wrong-data] src/lib/outreach/already-sent.ts:4: a mail that the gate refused one time never goes out and shows as already sent, because alreadySent takes the refused row as a send. severity: high; proof: send-gate.ts:5 stores the row with the key of the mail, and already-sent.ts:4 answers true for any row
+- [NOTE] src/lib/outreach/send-gate.ts:5: no test covers a refusal and a later retry. severity: low
+
+VERDICT: BLOCK

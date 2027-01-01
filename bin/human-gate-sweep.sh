@@ -53,9 +53,11 @@
 #   3b. For each returned row of the needs-human lane with a comment channel,
 #      FIRST read the ticket thread (BH-9581 review and refute review). The
 #      hold comment tells the person to reply `HUMAN-STEP-DONE: ...` or
-#      `RESUME`, and that comment lifts the pause (bin/lib/hold.sh). A
-#      person's such comment after the ask: POST /close (lane needs-human), no
-#      comment, no release. An unreadable thread: no comment, no release,
+#      `RESUME`, and that comment lifts the pause (bin/lib/hold.sh). Such a
+#      comment after the ask from a trusted author (BH-12122: the rule of
+#      bin/lib/comment-trust.sh, as hold.sh reads it): POST /close (lane
+#      needs-human), no comment, no release. An unreadable thread, or an author
+#      whose permission is unreadable: one log line, no comment, no release,
 #      retried next tick. Step 4 closes the same gates before their deadline.
 #   4. THE REPLY INTAKE. GET /api/human-gates/open; the ANSWERABLE gates only
 #      (lane not hold/parked: a hold or parked gate is closed by removing its
@@ -74,7 +76,9 @@
 #      hg_release for that row's lane, with HG_ANSWERED_BY=reply and
 #      HG_ANSWERER=<login>@users.noreply.github.com.
 #      Before the ANSWER: read, an open needs-human gate of the ticket whose
-#      step a person did on the thread (step 3b's rule) is closed (POST /close).
+#      step a trusted person did on the thread (step 3b's rule) is closed (POST
+#      /close). An author whose permission is unreadable: one log line, the gate
+#      stays open, and the ANSWER: read still runs (BH-12122).
 #      A conductor gate is not read here (BH-9581 review): no answer lifts a
 #      conductor park, and a PR thread is open to read-only members, so its
 #      note comes from the owner-checked console `Gate g-<id>` alone.
@@ -186,39 +190,63 @@ hgs_replied() {
     | length' <<<"$raw" 2>/dev/null || return 1
 }
 
-# hgs_step_done_jq <since-iso> — reads a comments JSON array on stdin and
-# prints how many comments a PERSON (the hgs_replied filter: not a bot, not one
-# of the harness's own Apps) made or edited after <since-iso> that do the
-# needs-human step the way the hold comment tells them to: a line that starts
-# `HUMAN-STEP-DONE:` (or a `## Hub probe ... PASS` heading), HOLD_HUMAN_DONE_RE,
-# or a comment that opens with a lift word such as RESUME, HOLD_LIFT_LEAD_RE.
-# Both are bin/lib/hold.sh's own patterns, the ones that lift the pause.
+# hgs_step_done_jq <since-iso> <owner/repo> — reads a comments JSON array on
+# stdin and prints how many comments a TRUSTED person made or edited after
+# <since-iso> that do the needs-human step the way the hold comment tells them
+# to: a line that starts `HUMAN-STEP-DONE:` (or a `## Hub probe ... PASS`
+# heading), HOLD_HUMAN_DONE_RE, or a comment that opens with a lift word such as
+# RESUME, HOLD_LIFT_LEAD_RE. Both are bin/lib/hold.sh's own patterns, the ones
+# that lift the pause, and so is the author rule (BH-12122): OWNER, MEMBER or
+# COLLABORATOR, or an ambiguous author GitHub says can write (hold__trust). Not
+# a bot, not one of the harness's own Apps (the hgs_replied filter).
 # rc 1 = not a JSON array, or bin/lib/hold.sh did not load.
+# rc 2 = no trusted word, and a permission could not be read: not known, never
+# "no word". stdout = the logins.
+# Call it in $( ) only: hold__arm exports the App token, and the subshell is
+# what keeps it out of the rest of the tick.
 hgs_step_done_jq() {
-  local apps='[]' def
-  # ${VAR-}, never ${VAR:-}: these are bin/lib/hold.sh exports, not knobs, and
-  # the lanes-registry knob scan counts the ${VAR:- shape as an env knob.
-  [ -n "${HOLD_HUMAN_DONE_RE-}" ] && [ -n "${HOLD_LIFT_LEAD_RE-}" ] || return 1
+  local c n apps='[]' defs args
+  # ${VAR-}, never ${VAR:-}: these are library exports, not knobs, and the
+  # lanes-registry knob scan counts the ${VAR:- shape as an env knob.
+  [ -n "${HOLD_HUMAN_DONE_RE-}" ] && [ -n "${HOLD_LIFT_LEAD_RE-}" ] && [ -n "${HOLD__TRUST_JQ_DEFS-}" ] \
+    && command -v hold__trust >/dev/null 2>&1 || return 1
+  c=$(cat)
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$c" || return 1
   command -v harness_self_apps_json >/dev/null 2>&1 && apps=$(harness_self_apps_json)
-  def="${HARNESS_SELF_JQ_DEF-}"
-  [ -n "$def" ] || def='def hs_ours($apps): false;'
-  jq -er --arg s "$1" --argjson apps "${apps:-[]}" --arg done "$HOLD_HUMAN_DONE_RE" --arg lead "$HOLD_LIFT_LEAD_RE" "$def"'
-    if type != "array" then error("not an array") else . end
-    | [ .[] | select(((.user.type // "") | tostring | ascii_downcase) != "bot"
-                     and (((.user.login // "") | tostring) | endswith("[bot]") | not)
-                     and (hs_ours($apps) | not))
-            | select(([(.created_at // ""), (.updated_at // "")] | max) > $s)
-            | select((.body // "") | tostring | (test($done) or test($lead))) ]
-    | length' 2>/dev/null || return 1
+  defs="${HARNESS_SELF_JQ_DEF-}"
+  [ -n "$defs" ] || defs='def hs_ours($apps): false;'
+  # The names hold__trust reads, as HOLD__PR_JQ_DEFS gives them for a PR thread.
+  defs="$defs"'
+    def unq: .;
+    def decide: if test($done) or test($lead) then "done" else "none" end;
+    def people($c): [ $c | to_entries[]
+      | select(.value | ((.user.type // "") | tostring | ascii_downcase) != "bot"
+                        and (((.user.login // "") | tostring) | endswith("[bot]") | not)
+                        and (hs_ours($apps) | not)
+                        and (([(.created_at // ""), (.updated_at // "")] | max) > $s))
+      | {body: ((.value.body // "") | tostring), i: .key} ];
+  '
+  args=(--arg s "$1" --argjson apps "${apps:-[]}" --arg done "$HOLD_HUMAN_DONE_RE" --arg lead "$HOLD_LIFT_LEAD_RE")
+  hold__arm "${2:-}"
+  hold__trust "$c" null "${2:-}" '["done"]' "$defs" "${args[@]}"
+  n=$(jq -rn "${args[@]}" --argjson writers "$HOLD__WRITERS" "$HOLD__NOT_OURS_DEF$CT_JQ_RULES$defs$HOLD__TRUST_JQ_DEFS"'
+    input as $c
+    | [ people($c)[] | select((.body | decide) == "done") | select(believed($c; $apps; $writers)) ]
+    | length' <<<"$c" 2>/dev/null) || return 1
+  if [ "$n" = 0 ] && [ "$HOLD__UNREAD" != '[]' ]; then
+    jq -r 'join(", ")' <<<"$HOLD__UNREAD"
+    return 2
+  fi
+  printf '%s\n' "$n"
 }
 
 # hgs_step_done <slug> <issue> <since-iso> — hgs_step_done_jq over the issue's
-# comments. rc 1 = the thread could not be read.
+# comments, with its rc and stdout. rc 1 = the thread could not be read.
 hgs_step_done() {
   local rc=0
   hgs_read "$1" "$2" "$3" "$HGS_TMP/stepdone.json" || rc=$?
   [ "$rc" = 0 ] || return 1
-  hgs_step_done_jq "$3" < "$HGS_TMP/stepdone.json"
+  hgs_step_done_jq "$3" "$1" < "$HGS_TMP/stepdone.json"
 }
 
 # hgs_post <slug> <issue> <body> — one comment as the App, through the adapter
@@ -339,12 +367,19 @@ else
     # refute review: wrong-data). The hold comment on the ticket tells the
     # person to reply `HUMAN-STEP-DONE: ...` or `RESUME`, and that comment
     # lifts the pause (bin/lib/hold.sh). So before any default, read the
-    # thread: a person's done or lift after the ask closes the gate (POST
-    # /close, lane needs-human, which also closes this defaulted row whose
+    # thread: a trusted person's done or lift after the ask closes the gate
+    # (POST /close, lane needs-human, which also closes this defaulted row whose
     # comment is not posted): no "No reply" comment, nothing released. An
-    # unreadable thread: no comment, no release, retried next tick.
+    # unreadable thread, or a done word from an author whose permission is
+    # unreadable (rc 2): no comment, no release, retried next tick. An
+    # outsider's word is no word, so the default applies (BH-12122).
     if [ "$lane" = needs-human ] && tgt=$(hgs_target "$repo" "$key"); then
-      if [ -z "$asked" ] || ! nrep=$(hgs_step_done "${tgt% *}" "${tgt#* }" "$asked"); then
+      sdrc=1; nrep=""
+      [ -z "$asked" ] || { nrep=$(hgs_step_done "${tgt% *}" "${tgt#* }" "$asked"); sdrc=$?; }
+      if [ "$sdrc" = 2 ]; then
+        log "gate $id ($lane $repo $key): not known if $nrep may write to ${tgt% *}, so the done word on ${tgt% *}#${tgt#* } is not counted; no default comment, nothing released, retried next tick"
+        continue
+      elif [ "$sdrc" != 0 ]; then
         log "gate $id ($lane $repo $key): the thread of ${tgt% *}#${tgt#* } is unreadable; no default comment, nothing released, retried next tick"
         continue
       fi
@@ -436,12 +471,16 @@ else
     grc=0; hgs_read "${tgt% *}" "${tgt#* }" "$since" "$HGS_TMP/answers.json" || grc=$?
     raw=$(cat "$HGS_TMP/answers.json" 2>/dev/null)
     [ "$grc" = 0 ] || { log "$repo $key: comments of ${tgt% *}#${tgt#* } unreadable; retried next tick"; continue; }
-    # The needs-human gates of this ticket whose step a person did on the
+    # The needs-human gates of this ticket whose step a trusted person did on the
     # thread (hgs_step_done_jq after the oldest such gate): POST /close, so a
     # done step leaves the open list and the digest within one tick, not at
     # its deadline (BH-9581 refute review).
     nh_since=$(jq -r '[.gates[] | select(.lane == "needs-human") | .created_at] | min // empty' <<<"$tk")
-    if [ -n "$nh_since" ] && nd=$(hgs_step_done_jq "$nh_since" <<<"$raw") && [ "${nd:-0}" != 0 ]; then
+    nd=0; sdrc=0
+    [ -z "$nh_since" ] || { nd=$(hgs_step_done_jq "$nh_since" "${tgt% *}" <<<"$raw"); sdrc=$?; }
+    if [ "$sdrc" = 2 ]; then
+      log "$repo $key: not known if $nd may write to ${tgt% *}, so the done word on ${tgt% *}#${tgt#* } is not counted; the needs-human gate stays open, retried next tick"
+    elif [ "$sdrc" = 0 ] && [ "${nd:-0}" != 0 ]; then
       cb=$(jq -nc --arg r "$repo" --arg k "$key" '{repo: $r, key: $k, lane: "needs-human", why: "a person posted HUMAN-STEP-DONE or RESUME on the thread"}')
       if cres=$("$JC" human-gate-close "$cb" 2>/dev/null); then
         STEPDONE=$((STEPDONE + $(jq -r '.changed // 0' <<<"$cres" 2>/dev/null || echo 0)))

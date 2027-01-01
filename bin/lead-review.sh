@@ -249,8 +249,8 @@
 #   specialist lenses (BH-11928) gate 45 (bin/lib/lead-gates.d/45-specialists.sh)
 #                           stores which lenses a worklist head gets, with
 #                           bin/lib/review-specialists.sh. After the report is
-#                           written, rs_settle runs each owed lens (stage and
-#                           route review-access) and adds one report line. Mode
+#                           written, rs_settle runs each owed lens (stage = route:
+#                           review-access, review-send-money), adds a report line. Mode
 #                           enforce (review.specialists_mode): a lens BLOCK goes
 #                           into the report and makes it a BLOCK; a head where a
 #                           lead MERGE stands gets its lenses only (rs_only,

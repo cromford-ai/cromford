@@ -94,7 +94,7 @@ ef() { printf '%s\n' "$1" > "$T/p.md"; ( eval "$LIB"; te_edges_from_text "$T/p.m
 # ============================================================================
 echo "H: te_holds_from_comments"
 cm() { # cm <type> <login> <body> -> a one-comment REST thread
-  jq -nc --arg t "$1" --arg l "$2" --arg b "$3" '[{id:7001,body:$b,created_at:"2026-10-15T10:00:00Z",user:{login:$l,type:$t}}]'; }
+  jq -nc --arg t "$1" --arg l "$2" --arg b "$3" '[{id:7001,body:$b,created_at:"2026-10-15T10:00:00Z",author_association:"OWNER",user:{login:$l,type:$t}}]'; }
 hf() { ( eval "$LIB"; te_holds_from_comments ) <<<"$1"; }
 [ "$(hf "$(cm User operator-fixture 'HOLD: wait for the vendor')")" = $'hold\toperator-fixture\t2026-10-15T10:00:00Z\t7001' ] \
   && ok "H1 a person HOLD -> hold" || bad "H1: $(hf "$(cm User operator-fixture 'HOLD: wait')")"
@@ -249,8 +249,8 @@ wake() { # wake <rows as "kind key event repo" lines>...
     done
     wc_ticket_holds_dispatch ) >/dev/null 2>&1
 }
-HOLD1='{"id":8001,"body":"HOLD: wait for the vendor","created_at":"2026-10-15T10:00:00Z","user":{"login":"operator-fixture","type":"User"}}'
-RES1='{"id":8002,"body":"RESUME","created_at":"2026-10-15T11:00:00Z","user":{"login":"pat-fixture","type":"User"}}'
+HOLD1='{"id":8001,"body":"HOLD: wait for the vendor","created_at":"2026-10-15T10:00:00Z","author_association":"OWNER","user":{"login":"operator-fixture","type":"User"}}'
+RES1='{"id":8002,"body":"RESUME","created_at":"2026-10-15T11:00:00Z","author_association":"OWNER","user":{"login":"pat-fixture","type":"User"}}'
 BOT1='{"id":8003,"body":"HOLD: an app note","created_at":"2026-10-15T11:30:00Z","user":{"login":"harness-app[bot]","type":"Bot"}}'
 printf '[%s,%s]\n' "$HOLD1" "$BOT1" | thread 30
 wake "issue 30 issue_comment.created o/r"

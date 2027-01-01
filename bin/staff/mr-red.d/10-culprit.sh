@@ -13,6 +13,9 @@
 #      failing suite to members (bin/lib/mr-red-map.sh), runs the proof (plain
 #      main, then main + each candidate PR) and PATCHes the proof row with the
 #      verdict. No GitHub write on the pool.
+#      A suite that plain main does not have is `absent`, never main-red: it
+#      does not run there, and it is proved on each bound member whose merged
+#      tree has the file (BH-12177).
 #      HEAD-BOUND (BH-9540 r10): each member is bound to the head the batch
 #      merged. A member's live head that is not an ancestor of the draft head
 #      (pushed after the batch) is `head_moved`: never proved, never requeued.
@@ -249,13 +252,15 @@ _mrc_work() {
   reruns=$(staff_knob mr-red proof_reruns 2)            # fallback 2; row staff.mr-red.proof_reruns
   sto=$(staff_knob mr-red proof_suite_timeout_s 1200)   # fallback 1200; row staff.mr-red.proof_suite_timeout_s
   : > "$W/proofs"; : > "$W/map"
-  local s runs res k red=""
+  local s runs res k red="" absent
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     cands=$(mrm_candidates "$s" "$W/why")
     jq -nc --arg s "$s" --arg c "$cands" '{key: $s, value: {signal: ($c | split("\n") | map(select(. != "") | tonumber))}}' >> "$W/map"
-    runs=""; res=green
+    runs=""; res=green; absent=""
+    mrm_has_suite "$tree" "$s" || { absent=1; res=absent; }
     for ((k = 1; k <= reruns; k++)); do
+      [ -n "$absent" ] && break
       rc=$(mrm_proof_run "$tree" "$s" "$sto" "$W/out/main.$k")
       # no isolated runner here: a failed try, never a red run
       [ "$rc" = norun ] && { for th in $trees; do mrm_tree_rm "$clone" "$th"; done; _mrc_fail proof-isolation; return; }
@@ -263,10 +268,12 @@ _mrc_work() {
       if [ "$rc" != 0 ]; then res=main-red; [ "$rc" = 124 ] && res=main-slow; break; fi
     done
     jq -nc --arg s "$s" --arg r "$runs" --arg res "$res" '{suite: $s, pr: "main", runs: ($r | split(" ") | map(select(. != "") | tonumber)), result: $res}' >> "$W/proofs"
-    if [ "$res" != green ]; then red=1; continue; fi
+    case "$res" in main-red|main-slow) red=1; continue ;; esac
     # a bound member with no map (file list capped, select failed) may be the
     # culprit too, so it is proved beside the mapped candidates
-    if [ -n "$cands" ]; then cands=$(printf '%s\n' $cands $(grep -xF -f <(printf '%s\n' $bound) "$W/unknown") | awk 'NF && !s[$0]++')
+    # an absent suite: the merged tree says who carries it, not the signal map
+    if [ -n "$absent" ]; then cands=$bound
+    elif [ -n "$cands" ]; then cands=$(printf '%s\n' $cands $(grep -xF -f <(printf '%s\n' $bound) "$W/unknown") | awk 'NF && !s[$0]++')
     else cands=$bound; fi
     for c in $cands; do
       if [ -z "${treeof[$c]:-}" ]; then
@@ -278,6 +285,9 @@ _mrc_work() {
       if [ "${treeof[$c]}" = conflict ]; then
         jq -nc --arg s "$s" --argjson c "$c" '{suite: $s, pr: $c, runs: [], result: "unproven", why: "conflict"}' >> "$W/proofs"; continue
       fi
+      # main does not have the suite and neither does this member: no run, no
+      # row. (A member that removes a suite main has is proved: it is red, 127.)
+      [ -n "$absent" ] && ! mrm_has_suite "${treeof[$c]}" "$s" && continue
       runs=""; local reds=0
       for ((k = 1; k <= reruns; k++)); do
         rc=$(mrm_proof_run "${treeof[$c]}" "$s" "$sto" "$W/out/$c.$k")
@@ -384,9 +394,13 @@ _mrc_verdict() {
       case "$rc" in
         0) out=existing ;;
         1) jq -r --arg p "$pr" --arg d "$draft" --arg b "$base12" --arg h "${hd:0:12}" --arg m "$mk" '
-             "Mr Red: this PR made the merge-queue batch \($d) fail.\n\nFailing suites:\n"
-             + ([.culprits | to_entries[] | select(.value | index($p | tonumber)) | "- `\(.key)`"] | join("\n"))
-             + "\n\nProof: each suite is red on `main \($b) + #\($p) \($h)` in every run, and green on plain `main \($b)`."
+             (.culprits | to_entries | map(select(.value | index($p | tonumber)) | .key)) as $cs
+             | ([.proofs[] | select(.pr == "main" and .result == "absent") | .suite]) as $ab
+             | ($cs - ($cs - $ab)) as $new
+             | "Mr Red: this PR made the merge-queue batch \($d) fail.\n\nFailing suites:\n"
+             + ($cs | map("- `\(.)`" + (if IN($new[]) then " (not on plain main: this PR adds it)" else "" end)) | join("\n"))
+             + "\n\nProof: each suite is red on `main \($b) + #\($p) \($h)` in every run, and "
+             + (if $new == [] then "green on plain `main \($b)`." else "each suite that is on plain `main \($b)` is green there." end)
              + "\nThe other members of the batch are requeued. Fix the suite on this branch, then queue it again."
              + "\n\nDraft: https://github.com/\(.repo // "")\n\n\($m)"' <<<"$(jq -c --arg r "$slug/pull/${draft#\#}" '. + {repo: $r}' <<<"$pe")" > "$W/body.$pr"
            if TRK_SLUG="$slug" trk_gh_comment_raw "$pr" "$W/body.$pr" > /dev/null < /dev/null; then out=posted; else out="post-failed"; fail=1; fi ;;

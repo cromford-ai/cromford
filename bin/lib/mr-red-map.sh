@@ -31,11 +31,15 @@
 #       through (124 = timeout).
 #   mrm_candidates <suite> <why-dir>
 #       the members <n> of <why-dir>/<n>.tsv with one signal row or more.
+#   mrm_has_suite <tree> <suite>
+#       rc 0 when <suite> is a regular file of <tree> and its path has no `..`
+#       segment. The one definition of "the tree has this suite" (BH-12177).
 #   mrm_proof_run <tree> <suite> <timeout-s> <out-file>
 #       runs one suite once, in the foreground: `bash <suite>` (a
 #       worker/...test.js suite: `node --test`) under `timeout -k 10`. Prints
-#       the rc; 127 for a missing suite or a suite path with a `..` segment
-#       (it is not run). The suite is code no CI ran in this merged form, so
+#       the rc; 127 when mrm_has_suite is false (it is not run; a suite can
+#       exit 127 itself, so a caller asks mrm_has_suite, not the rc). The
+#       suite is code no CI ran in this merged form, so
 #       it runs isolated (the #388 hub wipe; bin/test-impact-gate.sh
 #       isolated_run is the same runner for the builder): in a fresh snapshot
 #       of <tree> (no .git link back to the clone), under `env -i` (PATH,
@@ -85,7 +89,9 @@
 #   mrm_verdict <proofs-jsonl-file>
 #       one JSON object from the proof rows {suite, pr, runs, result}:
 #       {verdict, culprit, culprits, main_red, flaky, unproven}. The table is
-#       in docs/notes/2026-11-28-BH-9540-mr-red-culprit.md.
+#       in docs/notes/2026-11-28-BH-9540-mr-red-culprit.md. A `main` row with
+#       the result `absent` (the base tree has no such suite) is not a red: the
+#       member rows decide, and with none of them the suite is unproven.
 #   mrm_fp12 <kind> <repo> <part>...
 #       the first 12 hex of sha256 of the `|`-joined arguments.
 # Note: docs/notes/2026-11-28-BH-9540-mr-red-culprit.md.
@@ -195,11 +201,15 @@ mrm_candidates() {
   done | LC_ALL=C sort -n
 }
 
+mrm_has_suite() {
+  case "/${2:-}/" in */../*) return 1 ;; esac
+  [ -f "${1:-}/${2:-}" ]
+}
+
 mrm_proof_run() {
   local tree="${1:-}" suite="${2:-}" t="${3:-1200}" out="${4:-/dev/null}" rc=0 w uid="" gid="" v
   local -a as=() keep=() cmd
-  case "/$suite/" in */../*) printf '127\n'; return 0 ;; esac
-  [ -f "$tree/$suite" ] || { printf '127\n'; return 0; }
+  mrm_has_suite "$tree" "$suite" || { printf '127\n'; return 0; }
   _mrm_runner || { printf 'norun\n'; return 0; }
   if [ "$(id -u)" -eq 0 ]; then
     # root: the suite runs as nobody, or not at all

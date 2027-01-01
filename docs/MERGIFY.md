@@ -394,7 +394,9 @@ name, not by its writer. So each stored `lead-verdict` or `harness-verdict` on
 cromford also writes `merge-verdict` (`_vs_merge_verdict`,
 `bin/lib/verdict-status.sh`): `success` needs one success and no failure of the two,
 a head that edits `.github/**` or `.mergify.yml` also needs a standing lead or human
-MERGE, and a read that fails gives `pending`. The ruleset
+MERGE. A read that fails is repeated once in the same call, and if it still fails the
+status is `pending`. The merge conductor works the status out again for the open PRs on
+each tick and posts a change (`mc_mv_pass`, BH-12136). The ruleset
 `config/github/main-ruleset.json` requires `merge-verdict` on `main` from our App
 only, with no bypass actor. It is not on GitHub until a repo admin runs, on the hub
 with their own `GH_TOKEN`:

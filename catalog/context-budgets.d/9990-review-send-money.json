@@ -1,0 +1,54 @@
+[
+  {
+    "lane": "review-send-money",
+    "stage": "review-send-money",
+    "project": "$project",
+    "runner": null,
+    "job": "The send and money lens of a lead review (bin/lib/review-specialists.sh rs_lens_call, BH-11929): one call per claimed lens row of a PR head that lists each outward send and each paid call of the change and answers whether it can go out twice, never, without a bound or with a record that is not true.",
+    "target_tokens": 80000,
+    "ceiling_tokens": 160000,
+    "composition": [
+      {
+        "component": "instructions + answer contract",
+        "source": "prompts/lead-review.d/send-money.md",
+        "cap": "static",
+        "purpose": "the nine checks, the SEND line and the verdict line"
+      },
+      {
+        "component": "ticket",
+        "source": "the title and body of the ticket the PR names",
+        "cap": "GitHub's own limit on an issue body, 65,536 characters",
+        "purpose": "what send, cap or paid call the change was asked for"
+      },
+      {
+        "component": "reader pack",
+        "source": "rs_reader_pack: git grep of the PR head for the names and models of the diff",
+        "cap": "settings row review.specialists.pack_bytes (fallback 40,000 bytes) with a cut marker, for signatures and for file text alike",
+        "purpose": "the files outside the diff that read or write the same send record, where the other half of a fault is: signatures on claude, the text of the closest files on a runner with no tools"
+      },
+      {
+        "component": "diff",
+        "source": "git diff <base>...<head> in the review worktree, source files first",
+        "cap": "settings row review.specialists.max_diff_bytes (fallback 200,000 bytes) with a cut marker and the names of the files that are not whole",
+        "purpose": "THE SCOPED DELTA: the change whose sends and paid calls are judged"
+      },
+      {
+        "component": "repo reads",
+        "source": "Read, Grep and Glob in the review worktree, on the claude runner only",
+        "cap": "agent-directed",
+        "purpose": "to open a path that the reader pack names and to find one it does not"
+      }
+    ],
+    "bounds": [
+      "[lane:diff_bytes] the diff is cut at review.specialists.max_diff_bytes, by the prompt builder of the access lens (VERIFIED: tests/review-specialists.bh-11928-test.sh R5)",
+      "[lane:pack_bytes] the reader pack is cut at review.specialists.pack_bytes, by the same builder (VERIFIED: tests/review-specialists.bh-11928-test.sh R5)",
+      "[lane:tools] on the claude runner the session gets AGENT_CALL_TOOLS=Read,Grep,Glob and no MCP server; its reads are NOT capped by the two byte knobs. Every other runner has no tools (AGENT_CALL_NO_TOOLS_CODEX), so its prompt is all it reads (VERIFIED: tests/review-send-money.bh-11929-test.sh S3)",
+      "[lane:dedup] the claim number and the route row are in the lead-head guard key, and the guard word is the lens's own (VERIFIED: tests/review-send-money.bh-11929-test.sh S3, tests/review-send-money-lead.bh-11929-test.sh C1)",
+      "[lane:ceiling] ceiling_tokens 160000 is a planning figure (UNVERIFIED until the first measured run)",
+      "[harness:prompt_guard] prompt_guard 720KB (VERIFIED — bounds the assembled prompt only, NOT session growth)"
+    ],
+    "measured_before": null,
+    "measured_before_note": "never measured: the stage is new in BH-11929.",
+    "_unmeasured": "no send-money lens call has run yet: the stage is new in BH-11929. The figures are those of review-access, which has the same builder and the same byte knobs. No context_kill_tokens: BH-2538 arms no lane without measured rows."
+  }
+]

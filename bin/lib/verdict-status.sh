@@ -73,7 +73,11 @@
 # `success` only when the queue's own rule passes on the statuses GitHub holds:
 # one success and no failure of the two names. A head whose PR changes
 # .github/** or .mergify.yml also needs a standing lead or human MERGE
-# (_vs_lead_stands). A read that fails posts `pending`, never `success`.
+# (_vs_lead_stands). A read that fails is repeated once in the same call
+# (_vs_read, BH-12136); if it still fails, the post is `pending`, never
+# `success`. vs_merge_sync works the status out again for one PR from the
+# statuses AND the standing verdict row, and posts only a change: the merge
+# conductor runs it over the open PRs (bin/merge-conductor.d/bh-12136-merge-verdict.sh).
 #
 # vs_lead_desc <verdict-row-json> <desc> (BH-5352) prefixes the description of a
 # row a participant machine wrote (auth=participant) with `lead review by <name>: `.
@@ -257,7 +261,8 @@ _vs_token_kind() {
 _vs_sleep() { sleep "$1"; }
 
 # _vs_retry_max — VS_RETRY_AFTER_MAX_S, the longest Retry-After vs_publish
-#   waits once. Resolved through lib_env_apply verdict-status (the settings row
+#   waits once, and the most the read repeats of one merge-verdict wait
+#   together (_vs_read). Resolved through lib_env_apply verdict-status (the settings row
 #   lib.verdict-status.vs_retry_after_max_s, catalog/lanes.d/_lib.verdict-status.json)
 #   in a subshell, so the caller's env is untouched. 30 is the code fallback
 #   for that row; a value that is not a whole number is 30.
@@ -285,6 +290,35 @@ _vs_after_success() {
   return 0
 }
 
+# _vs_read <path> <out-file> <dir> (BH-12136) — one GET for merge-verdict, sent
+#   once more when a second try can answer differently: a rate limit after its
+#   own Retry-After; no answer, an empty one or a 5xx after 1 s. A 404, a 401,
+#   any other 4xx, the quota reserve and a rate limit with no Retry-After are
+#   not repeated. <dir>/left holds the seconds this call may still wait, filled
+#   from _vs_retry_max on the first failure (a file: the readers run in
+#   subshells). 0 = no repeat. rc and GH_REST_* are those of the last try.
+_vs_read() {
+  local rc=0 w=1 left
+  GH_REASON=backstop gh_rest GET "$1" > "$2" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  case "$rc:${GH_REST_REASON:-}:${GH_REST_STATUS:-000}" in
+    44:*) return "$rc" ;;
+    *:rate-limit:*) w="${GH_REST_QUOTA_RETRY_AFTER:-}" ;;
+    *:network:*|*:timeout:*|*:empty:*|*:cache-miss:*) ;;
+    *::4*) return "$rc" ;;
+    *::*) ;;
+    *) return "$rc" ;;
+  esac
+  case "$w" in ''|*[!0-9]*) return "$rc" ;; esac
+  w=$((10#$w)); [ "$w" -ge 1 ] || w=1
+  left=$(cat "$3/left" 2>/dev/null) && [ -n "$left" ] || left=$(_vs_retry_max)
+  [ "$w" -le "$left" ] && echo $((left - w)) > "$3/left" || return "$rc"
+  _vs_sleep "$w"
+  rc=0
+  GH_REASON=backstop gh_rest GET "$1" > "$2" || rc=$?
+  return "$rc"
+}
+
 # _vs_merge_pr <slug> <sha> <url> <dir> — prints the PR number: from a target
 #   url on this repo, else the one open PR on main whose head is <sha>. rc 1
 #   when there is not exactly one, or the read failed.
@@ -293,7 +327,7 @@ _vs_merge_pr() {
   if [[ $3 =~ $re ]]; then
     [ "$(tr 'A-Z' 'a-z' <<<"${BASH_REMATCH[1]}")" = "$(tr 'A-Z' 'a-z' <<<"$1")" ] && { printf '%s\n' "${BASH_REMATCH[2]}"; return 0; }
   fi
-  GH_REASON=backstop gh_rest GET "repos/$1/commits/$2/pulls?per_page=100" > "$4/assoc" || return 1
+  _vs_read "repos/$1/commits/$2/pulls?per_page=100" "$4/assoc" "$4" || return 1
   jq -er --arg h "$2" '[.[] | select(.state == "open" and .head.sha == $h and .base.ref == "main") | .number]
     | if length == 1 then .[0] else error("not one PR") end' "$4/assoc"
 }
@@ -305,58 +339,134 @@ _vs_merge_pr() {
 _vs_merge_guarded() {
   local n=1 c got=0
   while [ "$n" -le 30 ]; do
-    GH_REASON=backstop gh_rest GET "repos/$1/pulls/$3/files?per_page=100&page=$n" > "$4/files" || return 2
+    _vs_read "repos/$1/pulls/$3/files?per_page=100&page=$n" "$4/files" "$4" || return 2
     c=$(jq -er 'if type == "array" and all(.[]; .filename | type == "string") then length else error("not files") end' "$4/files") || return 2
     jq -e 'any(.[] | .filename, (.previous_filename // ""); startswith(".github/") or . == ".mergify.yml")' "$4/files" >/dev/null && return 0
     got=$((got + c)); [ "$c" = 100 ] || break
     n=$((n + 1))
   done
-  GH_REASON=backstop gh_rest GET "repos/$1/pulls/$3" > "$4/pull" || return 2
+  _vs_read "repos/$1/pulls/$3" "$4/pull" "$4" || return 2
   jq -e --arg h "$2" --argjson g "$got" '.head.sha == $h and .base.ref == "main" and .changed_files == $g' "$4/pull" >/dev/null || return 2
   return 1
 }
 
-# _vs_lead_stands <slug> <num> <sha> — rc 0 when a lead or human MERGE or
-#   MERGE-WITH-NOTES stands on <sha>; anything else, an unreadable row too, is
-#   rc 1. The word rule of lr_lead_stands. That lib is not sourced here: it
-#   loads lead-carry.sh and patch-same.sh, which need bash 4, and the lead's
-#   Mac posts through this file on bash 3.2 (BH-3565).
-_vs_lead_stands() {
-  local line
-  command -v vd_standing >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/verdicts.sh" ] && . "${BASH_SOURCE[0]%/*}/verdicts.sh"; }
-  command -v vd_standing >/dev/null 2>&1 && line=$(vd_standing "$1" "$2" "$3") || return 1
-  case "$(cut -f1,2 <<<"$line" | tr '\t' ':')" in
+# _vs_word_clears <_vs_standing line> — rc 0 for a lead or human MERGE or
+#   MERGE-WITH-NOTES: the word rule of lr_lead_stands. That lib is not sourced
+#   here: it loads lead-carry.sh and patch-same.sh, which need bash 4, and the
+#   lead's Mac posts through this file on bash 3.2 (BH-3565).
+_vs_word_clears() {
+  case "$(cut -f1,2 <<<"$1" | tr '\t' ':')" in
     MERGE:lead|MERGE:human|MERGE-WITH-NOTES:lead|MERGE-WITH-NOTES:human) return 0 ;;
   esac
   return 1
 }
 
-# _vs_merge_state <slug> <sha> <url> <dir> — prints `<state> TAB <why>` for
-#   merge-verdict. Anything it cannot read is pending.
+# _vs_standing <slug> <num> <sha> — the standing row as `<word> TAB <source>`,
+#   with the rc of vd_standing_note; rc 2 (could not ask) when
+#   bin/lib/verdicts.sh is not here. A MERGE or MERGE-WITH-NOTES that is not a
+#   human's and carries the note token `authority:human-required` was withheld
+#   for a human (lv_post of bin/lead-verdict.sh): its word is WITHHELD, which
+#   clears nothing. lv_retract reads the token the same way.
+_vs_standing() {
+  local out word src note="" rc=0
+  command -v vd_standing_note >/dev/null 2>&1 || { [ -r "${BASH_SOURCE[0]%/*}/verdicts.sh" ] && . "${BASH_SOURCE[0]%/*}/verdicts.sh"; }
+  command -v vd_standing_note >/dev/null 2>&1 || return 2
+  out=$(vd_standing_note "$1" "$2" "$3") || rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  IFS=$'\t' read -r word _ src _ <<<"$out"
+  case "$out" in *$'\n'*) note=$(tr '\n\t' '  ' <<<"${out#*$'\n'}") ;; esac
+  if [ "$src" != human ]; then
+    case "$word $note " in MERGE*" authority:human-required "*) word=WITHHELD ;; esac
+  fi
+  printf '%s\t%s\n' "$word" "$src"
+}
+
+# _vs_lead_stands <slug> <num> <sha> — rc 0 when a lead or human MERGE or
+#   MERGE-WITH-NOTES stands on <sha>; anything else, an unreadable row too, is
+#   rc 1.
+_vs_lead_stands() {
+  local line
+  line=$(_vs_standing "$1" "$2" "$3") || return 1
+  _vs_word_clears "$line"
+}
+
+# _vs_merge_state <slug> <sha> <url> <dir> [<num>] — prints `<state> TAB <why>`
+#   for merge-verdict. rc 0: decided. rc 75: a read failed, and it prints pending.
+#   ROW MODE (BH-12136), with <num>: the standing verdict row corrects what two
+#   verdicts stored at almost the same time left in the statuses.
+#     - a BLOCK row under a success status is a failure
+#     - a MERGE row under a failed lead-verdict is a success only when this head
+#       once had a lead-verdict success
+#     - a MERGE row that was withheld for a human clears nothing (_vs_standing):
+#       the history is per head, so an earlier success can be another verdict's
+#     - a harness-verdict failure stays a failure, and a pending stays pending
+#     - no row: the statuses decide. A row that cannot be read is rc 75.
 _vs_merge_state() {
-  local v num rc=0
-  GH_REASON=backstop gh_rest GET "repos/$1/commits/$2/status?per_page=100" > "$4/status" \
+  local v num="${5:-}" row="" rc=0
+  _vs_read "repos/$1/commits/$2/status?per_page=100" "$4/status" "$4" \
     && v=$(jq -er --arg b "$(vs_builder_context)" '
+      def bad: . == "failure" or . == "error";
       if (.statuses | type) != "array" or (.total_count | type) != "number" or .total_count > (.statuses | length) then error("partial") else . end
-      | [.statuses[] | select(.context == "lead-verdict" or .context == $b) | .state]
-      | if any(.[]; . == "failure" or . == "error") then "failure" elif any(.[]; . == "success") then "success" else "pending" end' "$4/status") \
-    || { printf 'pending\tthe verdict statuses could not be read\n'; return 0; }
+      | [.statuses[] | select(.context == "lead-verdict" or .context == $b)]
+      | if any(.[]; .context == $b and (.state | bad)) then "failure" elif any(.[]; .state | bad) then "lead-failure"
+        elif any(.[]; .state == "success") then "success" else "pending" end' "$4/status") \
+    || { printf 'pending\tthe verdict statuses could not be read\n'; return 75; }
+  [ "$v" != lead-failure ] || [ -n "$num" ] || v=failure
   case "$v" in
     failure) printf 'failure\ta verdict on this head is a failure\n'; return 0 ;;
     pending) printf 'pending\tno verdict clears this head\n'; return 0 ;;
   esac
-  num=$(_vs_merge_pr "$1" "$2" "$3" "$4") || { printf 'pending\tthe PR of this head could not be read\n'; return 0; }
+  if [ -n "$num" ]; then
+    row=$(_vs_standing "$1" "$num" "$2") || rc=$?
+    case "$rc" in
+      0) ;;
+      1) row="" ;;
+      *) printf 'pending\tthe standing verdict of this head could not be read\n'; return 75 ;;
+    esac
+    case "$v:${row%%$'\t'*}" in
+      success:BLOCK) printf 'failure\ta BLOCK stands on this head\n'; return 0 ;;
+      lead-failure:MERGE|lead-failure:MERGE-WITH-NOTES)
+        _vs_read "repos/$1/commits/$2/statuses?per_page=100" "$4/history" "$4" \
+          && v=$(jq -er 'if type != "array" then error("not statuses") else . end
+            | if any(.[]; .context == "lead-verdict" and .state == "success") then "success" else "failure" end' "$4/history") \
+          || { printf 'pending\tthe status history of this head could not be read\n'; return 75; }
+        [ "$v" = success ] || { printf 'failure\ta verdict on this head is a failure\n'; return 0; } ;;
+      lead-failure:*) printf 'failure\ta verdict on this head is a failure\n'; return 0 ;;
+    esac
+    if _vs_word_clears "$row"; then printf 'success\ta lead or human MERGE stands on this head\n'; return 0; fi
+  else
+    num=$(_vs_merge_pr "$1" "$2" "$3" "$4") || { printf 'pending\tthe PR of this head could not be read\n'; return 75; }
+  fi
+  rc=0
   _vs_merge_guarded "$1" "$2" "$num" "$4" || rc=$?
   case "$rc" in
     1) printf 'success\ta verdict clears this head and none fails it\n'; return 0 ;;
     0) ;;
-    *) printf 'pending\tthe files of PR %s could not be read for this head\n' "$num"; return 0 ;;
+    *) printf 'pending\tthe files of PR %s could not be read for this head\n' "$num"; return 75 ;;
   esac
-  if _vs_lead_stands "$1" "$num" "$2"; then
+  if [ -z "${5:-}" ] && _vs_lead_stands "$1" "$num" "$2"; then
     printf 'success\ta lead or human MERGE stands on this workflow change\n'
   else
     printf 'pending\ta .github or .mergify.yml change needs a lead or human MERGE\n'
   fi
+  return 0
+}
+
+# _vs_merge_repo <slug> — rc 0 when <slug> is HARNESS_REPO, the one repo that
+#   has merge-verdict; rc 1 another repo; rc 2 bin/lib/deployment.sh is missing.
+_vs_merge_repo() {
+  # shellcheck source=bin/lib/deployment.sh
+  [ -n "${HARNESS_REPO:-}" ] || . "${HARNESS_DEPLOYMENT_FILE-${BASH_SOURCE[0]%/*}/deployment.sh}" 2>/dev/null || return 2
+  [ "$(tr 'A-Z' 'a-z' <<<"$1")" = "$(tr 'A-Z' 'a-z' <<<"${HARNESS_REPO:-}")" ]
+}
+
+# _vs_merge_post <slug> <sha> <state> <why> <url> — the one POST of
+#   merge-verdict. rc 0 only when GitHub answered 2xx.
+_vs_merge_post() {
+  local -a a
+  a=(-f "state=$3" -f "context=$(vs_merge_context)" -f "description=$4")
+  case "$5" in https://*) a+=(-f "target_url=$5") ;; esac
+  gh_rest POST "repos/$1/statuses/$2" ${a[@]+"${a[@]}"} >/dev/null 2>&1
 }
 
 # _vs_merge_verdict <slug> <sha> <ctx> <url> (BH-11957) — writes merge-verdict
@@ -365,21 +475,76 @@ _vs_merge_state() {
 #   a post that fails is one stderr line. A subshell, so the caller's
 #   GH_REST_STATUS and token stay.
 _vs_merge_verdict() {
-  # shellcheck source=bin/lib/deployment.sh
-  [ -n "${HARNESS_REPO:-}" ] || . "${HARNESS_DEPLOYMENT_FILE-${BASH_SOURCE[0]%/*}/deployment.sh}" 2>/dev/null \
-    || { echo "vs_publish: bin/lib/deployment.sh is missing; $(vs_merge_context) NOT published on $1@${2:0:12}" >&2; return 0; }
-  [ "$(tr 'A-Z' 'a-z' <<<"$1")" = "$(tr 'A-Z' 'a-z' <<<"${HARNESS_REPO:-}")" ] || return 0
+  local r=0
+  _vs_merge_repo "$1" || r=$?
+  [ "$r" != 2 ] || echo "vs_publish: bin/lib/deployment.sh is missing; $(vs_merge_context) NOT published on $1@${2:0:12}" >&2
+  [ "$r" = 0 ] || return 0
   [ "$3" = lead-verdict ] || [ "$3" = "$(vs_builder_context)" ] || return 0
   (
-    d=$(mktemp -d "${TMPDIR:-/tmp}/vs-merge.XXXXXX") && out=$(_vs_merge_state "$1" "$2" "$4" "$d" 2>/dev/null) || out=""
+    out=""
+    # rc 75 (a read failed on all tries) still carries the pending and its why.
+    d=$(mktemp -d "${TMPDIR:-/tmp}/vs-merge.XXXXXX") && { out=$(_vs_merge_state "$1" "$2" "$4" "$d" 2>/dev/null) || [ $? = 75 ] || out=""; }
     [ -z "$d" ] || rm -rf "${d:?}"
     st=${out%%$'\t'*}; why=${out#*$'\t'}
     case "$st" in success|failure|pending) ;; *) st=pending; why="the verdict could not be worked out" ;; esac
-    a=(-f "state=$st" -f "context=$(vs_merge_context)" -f "description=$why")
-    case "$4" in https://*) a+=(-f "target_url=$4") ;; esac
-    gh_rest POST "repos/$1/statuses/$2" ${a[@]+"${a[@]}"} >/dev/null 2>&1 \
+    _vs_merge_post "$1" "$2" "$st" "$why" "$4" \
       || echo "vs_publish: $(vs_merge_context)=$st NOT published on $1@${2:0:12} (HTTP ${GH_REST_STATUS:-000}${GH_REST_MESSAGE:+; GitHub: $GH_REST_MESSAGE}); GitHub holds this head" >&2
   ) >/dev/null
+  return 0
+}
+
+# vs_merge_sync <slug> <num> <sha> [dry] (BH-12136) — works merge-verdict out
+#   again for the head of one open PR, in row mode, and posts it only when it
+#   differs from the state GitHub holds. Prints one line,
+#   `<outcome> TAB <old> TAB <new> TAB <why>` (old is `none` when nothing is
+#   posted, `-` when it was not read):
+#     same    rc 0   nothing to change; nothing posted and a new pending is same
+#     would   rc 0   dry: a change, not sent
+#     posted  rc 0   GitHub answered 2xx
+#     failed  rc 1   no App token on a box that mints, or the POST failed
+#     unread  rc 75  a read failed: nothing is posted, whatever GitHub holds
+#   rc 2, nothing printed: not the repo that has merge-verdict. No read is
+#   repeated here: the caller's next pass is the repeat.
+vs_merge_sync() {
+  _vs_merge_repo "$1" || return 2
+  (
+    rc=0; old=-
+    d=$(mktemp -d "${TMPDIR:-/tmp}/vs-merge.XXXXXX") && echo 0 > "$d/left" \
+      || { printf 'unread\t-\t-\tno temp directory\n'; exit 75; }
+    out=$(_vs_merge_state "$1" "$3" "" "$d" "$2" 2>/dev/null) || rc=$?
+    [ "$rc" != 0 ] || old=$(jq -er --arg c "$(vs_merge_context)" '[.statuses[] | select(.context == $c) | .state][0] // "none"' "$d/status" 2>/dev/null) || rc=75
+    rm -rf "${d:?}"
+    new=${out%%$'\t'*}; why=${out#*$'\t'}
+    [ "$rc" = 0 ] || { printf 'unread\t-\t-\t%s\n' "${why:-no answer}"; exit 75; }
+    st=posted
+    if [ "$new" = "$old" ] || [ "$old:$new" = none:pending ]; then st=same
+    elif [ "${4:-}" = dry ]; then st=would
+    else
+      if vs_status_profile_ready; then GH_APP_PROFILE=$(vs_status_profile); export GH_APP_PROFILE; fi
+      if ! _vs_auth "$1"; then st=failed; rc=1; why="no App token for $1"
+      elif ! _vs_merge_post "$1" "$3" "$new" "$why" "https://github.com/$1/pull/$2"; then
+        st=failed; rc=1; why="$why (HTTP ${GH_REST_STATUS:-000}${GH_REST_MESSAGE:+; GitHub: $GH_REST_MESSAGE})"
+      fi
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$st" "$old" "$new" "$why"
+    exit "$rc"
+  )
+}
+
+# _vs_auth <slug> — the identity of a status write, into the caller's own
+#   `local GH_TOKEN` (or its subshell). BH-8848: a box that mints
+#   (gh_auth_armed) posts as the App or not at all, with one re-mint: rc 1 when
+#   there is no App token. Any other box keeps what it has, rc 0.
+_vs_auth() {
+  local inh="${GH_TOKEN:-}"
+  if declare -F gh_auth_armed >/dev/null 2>&1 && gh_auth_armed; then
+    if ! gh_auth_for "$1" || [[ "${GH_TOKEN:-}" != ghs_* ]]; then
+      GH_TOKEN="$inh"
+      if ! gh_auth_for "$1" || [[ "${GH_TOKEN:-}" != ghs_* ]]; then return 1; fi
+    fi
+  else
+    command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$1" || true; }
+  fi
   return 0
 }
 
@@ -400,7 +565,7 @@ vs_publish() {
   # Local: gh_auth_for exports into THIS scope, and the caller's identity is
   # back the moment this returns (the gh_rest C2 rule).
   local GH_TOKEN="${GH_TOKEN:-}"
-  local inh="${GH_TOKEN:-}" ra="" first="" msg=""
+  local ra="" first="" msg=""
   local -a a
   [[ "$slug" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "vs_publish: repo must be owner/name, got '$slug'" >&2; return 2; }
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "vs_publish: sha must be 40 lowercase hex, got '$sha'" >&2; return 2; }
@@ -428,18 +593,7 @@ vs_publish() {
     local GH_APP_PROFILE
     GH_APP_PROFILE=$(vs_status_profile); export GH_APP_PROFILE
   fi
-  if declare -F gh_auth_armed >/dev/null 2>&1 && gh_auth_armed; then
-    # BH-8848: an armed box posts as the App or not at all; one re-mint.
-    if ! gh_auth_for "$slug" || [[ "${GH_TOKEN:-}" != ghs_* ]]; then
-      GH_TOKEN="$inh"
-      if ! gh_auth_for "$slug" || [[ "${GH_TOKEN:-}" != ghs_* ]]; then
-        echo "vs_publish: no App token for $slug; $(vs_context)=$state NOT published on $slug@${sha:0:12}" >&2
-        return 1
-      fi
-    fi
-  else
-    command -v gh_auth_for >/dev/null 2>&1 && { gh_auth_for "$slug" || true; }
-  fi
+  _vs_auth "$slug" || { echo "vs_publish: no App token for $slug; $(vs_context)=$state NOT published on $slug@${sha:0:12}" >&2; return 1; }
   # ${a[@]+…}: bash < 4.4 (macOS /bin/bash 3.2) calls an empty array unbound under set -u (BH-3565).
   gh_rest POST "repos/$slug/statuses/$sha" ${a[@]+"${a[@]}"} >/dev/null || rc=$?
   case "$rc:${GH_REST_STATUS:-000}" in

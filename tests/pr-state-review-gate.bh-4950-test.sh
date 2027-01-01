@@ -73,7 +73,7 @@ const sync = (sha) => hook('pull_request', { action: 'synchronize', number: 7, r
 const ci = (sha) => hook('check_suite', { action: 'completed', repository,
   check_suite: { head_sha: sha, conclusion: 'success', app: { slug: 'github-actions' }, pull_requests: [{ number: 7 }] } });
 const comment = (body) => hook('issue_comment', { action: 'created', repository,
-  issue: { number: 7, pull_request: { url: URL7 } }, comment: { body, user: { type: 'User' } } });
+  issue: { number: 7, pull_request: { url: URL7 } }, comment: { body, author_association: 'OWNER', user: { type: 'User' } } });
 async function needs(step) {
   const r = await api(`/api/pr-state/needs-review?repo=${REPO}`);
   const rows = (r.body && r.body.rows) || [];

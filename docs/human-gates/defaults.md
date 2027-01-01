@@ -91,7 +91,13 @@ closed because a person posted `HUMAN-STEP-DONE:` or `RESUME` on the thread).
 The hold comment tells the person to reply `HUMAN-STEP-DONE: <what you did>`
 or `RESUME` on the ticket. That comment lifts the pause (`bin/lib/hold.sh`).
 The sweep reads the thread before it defaults a `needs-human` gate, and the
-reply intake reads it on every tick. A person's such comment after the ask
-closes the gate (`POST /close`, lane `needs-human`). No "No reply" comment is
-posted and nothing is released. An unreadable thread defaults nothing; the row
-is read again next tick.
+reply intake reads it on every tick. Such a comment after the ask from a
+trusted author closes the gate (`POST /close`, lane `needs-human`). No "No
+reply" comment is posted and nothing is released. An unreadable thread defaults
+nothing; the row is read again next tick.
+
+A trusted author is an OWNER, MEMBER or COLLABORATOR, or a person GitHub says
+can write to the repo (`bin/lib/comment-trust.sh`). Anyone else's word counts as
+no word, so the gate stays open and its default applies at the deadline. If the
+permission of an author cannot be read, the gate is not closed and not
+defaulted. One log line names the author, and the next tick asks again.

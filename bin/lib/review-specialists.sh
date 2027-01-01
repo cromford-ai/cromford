@@ -44,9 +44,12 @@
 #       directory with its source files, closest first, with their exported
 #       signatures. Text matches only, no model. Tests, generated files and
 #       markdown are left out. rc 1 when git cannot read the diff or the tree.
+#   rs_route <lens>
+#       The model route of a lens, which is also its stage and its role, from
+#       _RSP_ROUTES. rc 1 and nothing for a lens with none: such a lens is never called.
 #   rs_lens_call <lens> <owner/repo> <pr> <head> <project> <runs> <runner> <model>
 #                <timeout s> <prompt file> <out> <worktree> <row>
-#       One paid call on route review-<lens>. <runs> is the claim number that
+#       One paid call on the route of the lens (rs_route). <runs> is the claim number that
 #       POST /api/review-plan/claim answered and <row> is the number of the route row
 #       (1, 2, ..): both are in the guard key, so a second process cannot buy it again,
 #       and AGENT_CALL_ONE_CALL=1 keeps agent-call from starting the CLI again after a
@@ -56,13 +59,14 @@
 #       limit outside the model: claude has Read, Grep and Glob and nothing else; every
 #       other runner has no tools at all, and bin/agent-call.sh proves that before the
 #       call (bin/lib/codex-no-tools.sh) or refuses with rc 78 and nothing billed.
-#       rc = agent-call's, or 2 with nothing called when an argument is missing. <pr> 0 =
-#       no PR (rs_replay).
-#   rs_replay <worktree> <base> <head> <project>
-#       bash bin/lib/review-specialists.sh replay <worktree> <base> <head> <project>
-#       A live check of the access lens by hand, for example after a prompt edit. It
-#       builds the prompt of <base>...<head> in that checkout, goes through the rows of
-#       route review-access as a claim does (_rsp_walk; rows call_budget_usd and
+#       rc = agent-call's, or 2 with nothing called when an argument is missing, the lens
+#       has no route, or the guard key cannot hold the claim and the row. <pr> 0 = no PR
+#       (rs_replay).
+#   rs_replay <worktree> <base> <head> <project> [<lens>]
+#       bash bin/lib/review-specialists.sh replay <worktree> <base> <head> <project> [<lens>]
+#       A live check of one lens by hand (default access), for example after a prompt
+#       edit. It builds the prompt of <base>...<head> in that checkout, goes through the
+#       rows of the route of the lens as a claim does (_rsp_walk; rows call_budget_usd and
 #       timeout_s bound the call) and prints the answer on stdout. It reads and writes no review_plan row, no
 #       verdict and no PR; the call has its cost row, and it counts for the day cap. The
 #       same prompt on the same head has the same guard key, so a repeat is not bought
@@ -70,7 +74,7 @@
 #       classes), 1 = no prompt, route or readable answer, 78 = each row refused with
 #       nothing billed (stderr names the reasons), else agent-call's rc.
 #   rs_pick_rung <lens> <project> <author vendor> <other vendor needed 0|1>
-#       The rows of route review-<lens> that may answer, in route order, one per line:
+#       The rows of the route of the lens (rs_route) that may answer, in route order, one per line:
 #       `<model> TAB <runner> TAB <vendor|-> TAB <same-vendor|->`. When another vendor is
 #       needed: only the rows of a known vendor that is not the author's. The route has
 #       none = its first row and `same-vendor`. rc 1 and nothing when the route has no row.
@@ -78,7 +82,7 @@
 #             <job> <key> <report file>
 #       After rs_plan, in the same shell: runs each owed lens of RS_ROWS and stores its
 #       result. Before a call it checks the time left, the live head, the day cap
-#       (today's spend plus one call budget) and takes the claim; a check that fails or
+#       (today's spend of all the lenses together plus one call budget) and takes the claim; a check that fails or
 #       cannot be read makes no call. A row whose runner cannot start with its tool limit
 #       (rc 78, nothing billed) gives way to the next row of the route in the same claim;
 #       all of them refused = `failed` with each reason. Another refusal before billing
@@ -118,8 +122,20 @@ _RSP_SEP=$'\037'
 # GitHub returns at most this many files in one compare (its limit, not a knob;
 # bin/lib/risk-tier.sh rule 0 reads the same number).
 _RSP_COMPARE_FILES_MAX=300
+# The lenses that can be called, one `<lens> <model route>` line each. Each one also
+# needs a call line in rs_lens_call and a prompt file.
+_RSP_ROUTES='access review-access
+send-money review-send-money'
 
 _rsp_log() { if declare -F log >/dev/null; then log "$*"; else printf '%s\n' "$*" >&2; fi; }
+
+rs_route() {
+  local lens route
+  while read -r lens route; do
+    if [ -n "$lens" ] && [ "$lens" = "${1:-}" ]; then printf '%s\n' "$route"; return 0; fi
+  done <<<"$_RSP_ROUTES"
+  return 1
+}
 
 rs_vendor() {
   local runner model
@@ -524,19 +540,24 @@ _rsp_prompt() {
 
 rs_lens_call() {
   local lens="$1" slug="$2" n="$3" head="$4" project="$5" runs="$6" runner="$7" model="$8" secs="$9" pf="${10}" out="${11}" wt="${12:-}" row="${13:-}"
-  local root="${HARNESS:-${H:-}}" usd fp pr=""
-  if [ "$lens" != access ] || [ -z "$root" ] || ! [[ "$runs" =~ ^[1-9][0-9]{0,8}$ ]] || ! [[ "$row" =~ ^[1-9][0-9]{0,3}$ ]] || ! [[ "$secs" =~ ^[1-9][0-9]*$ ]] \
+  local root="${HARNESS:-${H:-}}" usd fp pr="" route word
+  route=$(rs_route "$lens") || route=""
+  if [ -z "$route" ] || [ -z "$root" ] || ! [[ "$runs" =~ ^[1-9][0-9]{0,8}$ ]] || ! [[ "$row" =~ ^[1-9][0-9]{0,3}$ ]] || ! [[ "$secs" =~ ^[1-9][0-9]*$ ]] \
      || [ -z "$runner" ] || [ -z "$model" ] || [ -z "$out" ] || [ ! -s "$pf" ] || [ ! -d "$wt" ]; then
     _rsp_log "$slug#$n @${head:0:12}: review lens $lens: no call (a route, claim number, row number, runner, model, time, prompt or worktree is missing)"; return 2
+  fi
+  # The guard word holds a-z and 0-9 only, at most 24 of them: _rb_fp drops any other
+  # one, and the key would then be the lead review's own.
+  word="lens${route#review-}"; word="${word//-/}r${runs}g$row"
+  if ! [[ "$word" =~ ^[a-z0-9]{1,24}$ ]]; then
+    _rsp_log "$slug#$n @${head:0:12}: review lens $lens: no call (the guard key cannot hold '$word')"; return 2
   fi
   # Row review.specialists.call_budget_usd; 3 is its code fallback.
   usd=$(_rsp_usd call_budget_usd 3)
   # shellcheck source=bin/lib/review-bought.sh
   command -v lead_fp >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/review-bought.sh" 2>/dev/null || true
   command -v lead_fp >/dev/null 2>&1 || { _rsp_log "$slug#$n @${head:0:12}: review lens $lens: no guard key; no call"; return 2; }
-  # The reason holds a-z and 0-9 only: _rb_fp drops any other one, and the key would
-  # then be the lead review's own.
-  fp=$(lead_fp "$slug" "$n" "$head" "lens${lens}r${runs}g$row")
+  fp=$(lead_fp "$slug" "$n" "$head" "$word")
   [ "$n" = 0 ] || pr="https://github.com/$slug/pull/$n"
   (
     # An inherited name must not widen or change the limit of this runner.
@@ -544,10 +565,19 @@ rs_lens_call() {
     if [ "$runner" = claude ]; then export AGENT_CALL_TOOLS=Read,Grep,Glob
     # Row review.specialists.no_tools_probe_s; 30 is its code fallback.
     else export AGENT_CALL_NO_TOOLS=1 AGENT_CALL_NO_TOOLS_CODEX=1 AGENT_CALL_NO_TOOLS_PROBE_S="$(_rsp_int no_tools_probe_s 1 600 30)"; fi
-    # agent-call-tools: on claude the lens must open files outside the diff, with Read, Grep and Glob only. Every other runner has no tools (the lines above), or agent-call refuses it
-    AGENT_CALL_RUNNERS="$runner" AGENT_CALL_BUDGET_USD="$usd" AGENT_CALL_GUARD_STAGE=lead-head AGENT_CALL_FP="$fp" \
-    AGENT_CALL_PR="$pr" AGENT_CALL_ROW_NOTE="lens-$lens" AGENT_CALL_ONE_CALL=1 \
-    AGENT_CALL_ROLE=review-access "$root/bin/agent-call.sh" review-access "$project" "$model" "$secs" "$out" "@$pf" >/dev/null 2>&1 7>&- 8>&-
+    export AGENT_CALL_RUNNERS="$runner" AGENT_CALL_BUDGET_USD="$usd" AGENT_CALL_GUARD_STAGE=lead-head AGENT_CALL_FP="$fp" \
+      AGENT_CALL_PR="$pr" AGENT_CALL_ROW_NOTE="lens-$lens" AGENT_CALL_ONE_CALL=1
+    # One literal call line per lens: the stage, context and environment lints read the
+    # stage name from the text of the call.
+    case "$route" in
+      review-access)
+        # agent-call-tools: on claude the lens must open files outside the diff, with Read, Grep and Glob only. Every other runner has no tools (the lines above), or agent-call refuses it
+        AGENT_CALL_ROLE=review-access "$root/bin/agent-call.sh" review-access "$project" "$model" "$secs" "$out" "@$pf" >/dev/null 2>&1 7>&- 8>&- ;;
+      review-send-money)
+        # agent-call-tools: on claude the lens must open files outside the diff, with Read, Grep and Glob only. Every other runner has no tools (the lines above), or agent-call refuses it
+        AGENT_CALL_ROLE=review-send-money "$root/bin/agent-call.sh" review-send-money "$project" "$model" "$secs" "$out" "@$pf" >/dev/null 2>&1 7>&- 8>&- ;;
+      *) exit 2 ;;
+    esac
   )
 }
 
@@ -592,14 +622,15 @@ _rsp_walk() {
 }
 
 rs_replay() {
-  local wt="$1" base="$2" head="$3" project="$4" d rc=0 slug
+  local wt="$1" base="$2" head="$3" project="$4" lens="${5:-access}" d rc=0 slug route
+  route=$(rs_route "$lens") || { _rsp_log "replay: the lens $lens has no model route; no call"; return 1; }
   head=$(git -C "$wt" rev-parse --verify -q "$head^{commit}" 2>/dev/null) && base=$(git -C "$wt" rev-parse --verify -q "$base^{commit}" 2>/dev/null) \
     || { _rsp_log "replay: the base or the head is not a commit of $wt; no call"; return 1; }
   wt=$(cd "$wt" && pwd -P) || return 1
   slug=$(awk -v p="$project" '$1 == p { print $2; exit }' "${FLEET_CONF:-${HARNESS:-${H:-}}/fleet.conf}" 2>/dev/null)
   d=$(mktemp -d "${TMPDIR:-/tmp}/lens-replay.XXXXXX" 2>/dev/null) || { _rsp_log "replay: no scratch dir; no call"; return 1; }
-  if ! rs_pick_rung access "$project" "" 0 > "$d/rung"; then _rsp_log "replay: no route review-access; no call"; rm -rf "$d"; return 1; fi
-  _rsp_walk access "${slug:-replay/$project}" 0 "$head" "$project" - "$wt" "$base" - - "$d" || rc=$?
+  if ! rs_pick_rung "$lens" "$project" "" 0 > "$d/rung"; then _rsp_log "replay: no route $route; no call"; rm -rf "$d"; return 1; fi
+  _rsp_walk "$lens" "${slug:-replay/$project}" 0 "$head" "$project" - "$wt" "$base" - - "$d" || rc=$?
   [ -z "$_RSP_REFUSED" ] || _rsp_log "replay ${head:0:12}: refused, nothing billed: $_RSP_REFUSED"
   [ ! -s "$d/out" ] || cat "$d/out"
   if [ -n "$(_rsp_verdict "$d/out")" ]; then
@@ -621,10 +652,11 @@ _rsp_usd() {
 }
 
 rs_pick_rung() {
-  local ladder model runner v first="" some=0 need="${4:-0}" tab=$'\t'
+  local ladder model runner v first="" some=0 need="${4:-0}" tab=$'\t' route
+  route=$(rs_route "$1") || return 1
   # shellcheck source=bin/lib/model-route.sh
   command -v model_ladder >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/model-route.sh" 2>/dev/null || return 1
-  ladder=$(model_ladder "review-$1" "$2" 2>/dev/null) && [ -n "$ladder" ] || return 1
+  ladder=$(model_ladder "$route" "$2" 2>/dev/null) && [ -n "$ladder" ] || return 1
   while IFS="$tab" read -r _ model runner; do
     [ -n "$model" ] && [ -n "$runner" ] || continue
     v=$(rs_vendor "$runner" "$model") || v=-
@@ -763,9 +795,8 @@ _rsp_end() {
 #   Reads rs_settle's locals. rc 0 = it has a verdict (_RSP_V, _RSP_CLS, $d/blocks,
 #   _RSP_BY); rc 2 = another run finished it (_RSP_ROW); rc 1 = not finished, _RSP_WHY.
 _rsp_run() {
-  local lens="$1" row="$2" live usd cap spent left rc=0 runs="" model="" runner="" vendor="" same="" cost="" ref="" out="$d/out" refused=""
-  # rs_lens_call has a route for this lens only.
-  [ "$lens" = access ] || { _RSP_WHY="the lens has no model route"; return 1; }
+  local lens="$1" row="$2" route r live usd cap spent sum left rc=0 runs="" model="" runner="" vendor="" same="" cost="" ref="" out="$d/out" refused=""
+  route=$(rs_route "$lens") || { _RSP_WHY="the lens has no model route"; return 1; }
   left=$((end - SECONDS))
   # Row review.specialists.min_left_s; 300 is its code fallback.
   [ "$left" -ge "$(_rsp_int min_left_s 1 86400 300)" ] || { _RSP_WHY="only ${left} s are left"; return 1; }
@@ -780,10 +811,15 @@ _rsp_run() {
   usd=$(_rsp_usd call_budget_usd 3); cap=$(_rsp_usd usd_cap_day 20 zero)
   # shellcheck source=bin/lib/llm-gate.sh
   command -v llm_gate_spend_today >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/llm-gate.sh" 2>/dev/null || true
-  spent=$(llm_gate_spend_today "review-$lens" 2>/dev/null)
-  [[ "$spent" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { _RSP_WHY="the spend of today could not be read"; return 1; }
-  if awk -v s="$spent" -v u="$usd" -v c="$cap" 'BEGIN { exit !(s + u > c + 0.000001) }'; then
-    _RSP_WHY="the day cap: \$$spent spent and \$$usd for a call pass \$$cap"; return 1
+  # The cap is one sum over every lens. One read that fails is not 0: no call.
+  sum=0
+  while read -r _ r; do
+    spent=$(llm_gate_spend_today "$r" 2>/dev/null </dev/null)
+    [[ "$spent" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { _RSP_WHY="the spend of today could not be read ($r)"; return 1; }
+    sum=$(awk -v a="$sum" -v b="$spent" 'BEGIN { printf "%.10g", a + b }')
+  done <<<"$_RSP_ROUTES"
+  if awk -v s="$sum" -v u="$usd" -v c="$cap" 'BEGIN { exit !(s + u > c + 0.000001) }'; then
+    _RSP_WHY="the day cap: \$$sum spent by all lenses and \$$usd for a call pass \$$cap"; return 1
   fi
   JOBS_ALERT=0 _jobs_req POST /api/review-plan/claim "$(jq -nc --arg r "$slug" --argjson p "$n" --arg h "$head" --arg l "$lens" '{repo:$r, pr:$p, head_sha:$h, lens:$l}')" \
     > "$d/claim" 2>/dev/null || rc=$?
@@ -795,9 +831,11 @@ _rsp_run() {
   row=$(jq -c .row "$d/claim"); runs=$(jq -r '.runs // ""' <<<"$row")
   [[ "$runs" =~ ^[1-9][0-9]*$ ]] || { _RSP_WHY="the claim has no run number"; return 1; }
   if ! rs_pick_rung "$lens" "$project" "$(jq -r '.author_vendor // ""' <<<"$row")" "$(jq -r '.vendor_required // 0' <<<"$row")" > "$d/rung"; then
-    _RSP_WHY="route review-$lens has no model"; _rsp_end transient "$_RSP_WHY"; return 1
+    _RSP_WHY="route $route has no model"; _rsp_end transient "$_RSP_WHY"; return 1
   fi
-  rm -f "$d"/prompt.*
+  # All lenses share $d: a call that writes no file must not leave the answer, model or
+  # cost of the lens before it.
+  rm -f "$d"/prompt.* "$out".*; : > "$out"
   _rsp_walk "$lens" "$slug" "$n" "$head" "$project" "$runs" "$wt" "$base" "$d/ticket" "$end" "$d" || rc=$?
   refused="$_RSP_REFUSED"
   case "$_RSP_STOP" in
@@ -926,7 +964,7 @@ rs_only() {
 
 # Run, not sourced: the one verb is `replay` (rs_replay).
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  if [ "${1:-}" != replay ] || [ $# -ne 5 ]; then echo "usage: bash bin/lib/review-specialists.sh replay <worktree> <base> <head> <project>" >&2; exit 2; fi
+  if [ "${1:-}" != replay ] || [ $# -lt 5 ] || [ $# -gt 6 ]; then echo "usage: bash bin/lib/review-specialists.sh replay <worktree> <base> <head> <project> [<lens>]" >&2; exit 2; fi
   HARNESS="${HARNESS:-$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)}"; export HARNESS
   # shellcheck source=/dev/null
   { . "$HARNESS/bin/lib/env-path.sh" && set -a && . "$(harness_env_dir "$HARNESS")/global.env"; set +a; } 2>/dev/null

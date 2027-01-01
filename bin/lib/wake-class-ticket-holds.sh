@@ -12,9 +12,11 @@
 # (repo, kind, key, minute) and the FIRST event in a minute wins, so a HOLD
 # posted in the same minute as a label or an edit arrives as an issues.* row.
 # The row carries no comment text, so this class reads the thread itself (at
-# most 1000 comments, oldest first) and mirrors every person
-# HOLD or RESUME comment into ticket_holds through bin/lib/ticket-edges.sh
-# (te_put_holds; hold.sh's `decide` says what a HOLD and a lift are). It
+# most 1000 comments, oldest first) and mirrors every HOLD or RESUME comment
+# of a trusted author (BH-12122) into ticket_holds through
+# bin/lib/ticket-edges.sh (te_put_holds; hold.sh says what a HOLD and a lift
+# are and whose word counts). An author whose permission could not be read gets
+# no row and one line in logs/ticket-edges.log. It
 # changes no hold decision: hold_classify stays the reader.
 #
 # BOUNDED. At most ticket_holds.wake_reads_max threads per drain (settings row,
@@ -77,7 +79,7 @@ wc_ticket_holds_dispatch() {
           "$(date -u '+%Y-%m-%d %H:%M:%SZ')" "$p" "$repo" "$n" "$rc" >> "$root/logs/ticket-holds.log"; } 2>/dev/null
       continue
     fi
-    te_put_holds "$p" "$n" "$tmp" >/dev/null 2>&1 || true
+    te_put_holds "$p" "$n" "$tmp" "$repo" >/dev/null 2>&1 || true
   done
   rm -f "$tmp"
   if [ "$left" -gt 0 ] && declare -F say >/dev/null 2>&1; then

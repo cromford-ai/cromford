@@ -45,6 +45,30 @@ export function holdWordOf(body) {
   return first && first === decide(text) ? first : null;
 }
 
+// The author rule of bin/lib/comment-trust.sh (BH-12122), without its
+// permission read: this worker asks GitHub nothing. TRUSTED is ct_trusted's
+// list. UNSETTLED is ct_ambiguous: the association does not say, so nothing is
+// recorded and bin/pr-state-reconcile.sh, which does read the permission,
+// settles `held` on its next sweep.
+const TRUSTED = ["OWNER", "MEMBER", "COLLABORATOR"];
+const UNSETTLED = ["", "CONTRIBUTOR"];
+
+// holdComment(payload) — PURE. null, or the hold word a person's new PR comment
+// carries: {number, word, trust: "yes" | "unknown" | "no", login}.
+function holdComment(payload) {
+  if (!isObj(payload) || payload.action !== "created") return null;
+  const issue = payload.issue, c = payload.comment;
+  if (!isObj(issue) || !isObj(issue.pull_request) || !isObj(c)) return null;
+  const user = isObj(c.user) ? c.user : {};
+  if (String(user.type || "").toLowerCase() === "bot") return null;
+  const number = prNumber(issue.number);
+  const word = holdWordOf(c.body);
+  if (number === null || !word) return null;
+  const a = typeof c.author_association === "string" ? c.author_association.toUpperCase() : "";
+  const trust = TRUSTED.includes(a) ? "yes" : UNSETTLED.includes(a) ? "unknown" : "no";
+  return { number, word, trust, login: typeof user.login === "string" && user.login ? user.login.slice(0, 64) : "(no login)" };
+}
+
 // githubGateEvents(event, payload, deliveryId) — PURE. [] or the gate events
 // the delivery proves, each {repo, number, source, reason, actor, url?, ...fields}.
 export function githubGateEvents(event, payload, deliveryId) {
@@ -86,21 +110,21 @@ export function githubGateEvents(event, payload, deliveryId) {
   }
 
   if (event === "issue_comment") {
-    if (action !== "created") return [];
-    const issue = payload.issue, c = payload.comment;
-    if (!isObj(issue) || !isObj(issue.pull_request) || !isObj(c)) return [];
-    if (isObj(c.user) && String(c.user.type || "").toLowerCase() === "bot") return [];
-    const number = prNumber(issue.number);
-    if (number === null) return [];
-    const word = holdWordOf(c.body);
-    if (!word) return [];
-    return [{ ...base, number, held: word === "lift" ? 0 : 1 }];
+    const h = holdComment(payload);
+    if (!h || h.trust !== "yes") return [];
+    return [{ ...base, number: h.number, held: h.word === "lift" ? 0 : 1 }];
   }
   return [];
 }
 
 export async function recordGithubGate(env, t, event, payload, deliveryId) {
   try {
+    const h = event === "issue_comment" ? holdComment(payload) : null;
+    if (h && h.trust === "unknown") {
+      // Never the comment body.
+      const repo = isObj(payload.repository) ? payload.repository.full_name : "";
+      console.warn(`[pr-gate-intake] hold word not recorded, author not known to have write access: ${repo}#${h.number} by ${h.login}`);
+    }
     let recorded = 0;
     for (const ev of githubGateEvents(event, payload, deliveryId)) {
       if ((await recordGateEvent(env, t, ev)).recorded) recorded += 1;

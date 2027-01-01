@@ -210,6 +210,9 @@ const SEEDED_AS_LADDER_COPY = {
 // rung found by runner, not a rung 0.
 const SEEDED_AS_LADDER_PLUS_OTHER_VENDOR = {
   'review-access': ['lead.review', 'stage.execute'],
+  // TEST-CHANGE (BH-11929): review-send-money copies the review-access ladder, so it
+  // has the same two sources.
+  'review-send-money': ['lead.review', 'stage.execute'],
 };
 
 test('1: a fresh DB seeds every hub role at its live ladder (bar the alert.triage carve-out)', () => {

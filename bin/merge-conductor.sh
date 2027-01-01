@@ -3573,6 +3573,7 @@ tick_project() {
   # list above never carries: one REST page, review-prs' APPROVE on the head, the
   # iron-law scan in the READY mark's place, the same cap (bin/lib/mc/external-enqueue.sh).
   [ "$_land_ok" = 1 ] && command -v xe_project >/dev/null 2>&1 && xe_project "$P" "$SLUG" "$PROVIDER" "$PBASE"
+  [ "$_land_ok" = 1 ] && command -v mc_mv_pass >/dev/null 2>&1 && mc_mv_pass "$P" "$SLUG"   # BH-12136: merge-verdict again
 
   # ---- what the land fan-out actually reached (BH-870) -----------------------
   # The handled sha is recorded HERE, after every worker has answered, and only

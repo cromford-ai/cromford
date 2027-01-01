@@ -60,7 +60,7 @@ const suite = (conclusion = 'success', slug = 'github-actions', action = 'comple
 const commentPayload = (body, { action = 'created', type = 'User', onPr = true } = {}) => ({
   action, repository,
   issue: { number: 7, ...(onPr ? { pull_request: { url: URL7 } } : {}) },
-  comment: { body, user: { type } },
+  comment: { body, author_association: 'OWNER', user: { type } },
 });
 
 // ── W: webhook intake ────────────────────────────────────────────────────────

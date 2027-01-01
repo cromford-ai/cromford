@@ -376,7 +376,7 @@ grep -qF "so we applied the default: keep the builds paused." "$T/gh.bodies" && 
 N20=$((B + 20)); K20="BH-$N20"
 ID20=$(gate cromford "$K20" needs-human needs-human defaultable "$(iso 86400)" "$(iso -3600)")
 gh_route "issues/$N20/comments" "$(jq -nc --arg new "$(iso -60)" '[
-  {created_at: $new, updated_at: $new, user: {login: "client-jane", type: "User"}, author_association: "NONE", body: "RESUME, the key is in the vault now"}]')"
+  {created_at: $new, updated_at: $new, user: {login: "client-jane", type: "User"}, author_association: "COLLABORATOR", body: "RESUME, the key is in the vault now"}]')"
 run
 [ "$(sql "SELECT status, answered_by FROM human_gates WHERE id=$ID20")" = $'answered	NULL' ] && ok || bad "D14: the RESUME did not close the gate: [$(sql "SELECT status, answered_by FROM human_gates WHERE id=$ID20")]"
 [ "$(posts_on "$N20")" = 0 ] && ok || bad "D14: the reply intake posted on #$N20"
