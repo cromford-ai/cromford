@@ -103,6 +103,12 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
             REUSE_OK=0
             say "$MID ran console preview row $KEY — destroying instead of reusing"
           fi ;;
+    # ...nor a machine that ran a lead review (BH-12116): it keeps its token of
+    # role lead, and a builder must never hold one.
+    LR-*) if [ "$REUSE_OK" = 1 ]; then
+            REUSE_OK=0
+            say "$MID ran lead review row $KEY — destroying instead of reusing"
+          fi ;;
   esac
   if [ "$MSTATE" = "started" ] && [ "$REUSE_OK" = 1 ]; then
     # Hotfix jobs first when the helper is there, today's mtime order when it is
@@ -141,6 +147,10 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
       # ...and never a console preview row (BH-8030): its token is pushed at
       # spawn, so it takes a fresh machine.
       case "$NKEY" in CP-*) continue ;; esac
+      # ...and never a lead review or a fix round (BH-12116): the jobs worker
+      # takes its calls only with the token of its own key, and this machine
+      # has the token of its first row.
+      case "$NKEY" in LR-*|FXR-*-*) continue ;; esac
       # ...and never a job of the other machine class (BH-9065): a lead review
       # must not hold a performance-8x, and a build must not land on a
       # shared-cpu machine. The reap loop read the class (MVCLASS) before it

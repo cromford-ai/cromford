@@ -18,6 +18,7 @@
 #           row = performance-8x and one refusal line; the machine json and the
 #           `vm class` log line name the class.
 #   N1-N2   next_job_or_destroy hands a reaped machine only a job of its class.
+#   N6      an LR- job never goes to a used machine (BH-12116).
 #   S1      every fly call went to the stub.
 # Run from anywhere: bash tests/fly-pool-vm-class.bh-9065-test.sh   (exit 0 = pass)
 set -uo pipefail
@@ -355,6 +356,7 @@ njd() { # njd <machine-class|none> <next-key> [stage|-] [VM_CLASS|-unset] -> pri
 }
 nr() { njd "$@" > "$NR/out"; cat "$NR/out"; }   # njd in this shell, so NCASE counts
 nr compute "$LRK" >/dev/null; [ "$(cat "$NR/out")" = DESTROYED ] && ok || bad "N1: a compute machine must not be handed an LR job (model class): $(cat "$NR/c$NCASE/log")"
+nr compute RR-3-abcdef12 >/dev/null; [ "$(cat "$NR/out")" = DESTROYED ] && ok || bad "N1: a compute machine must not be handed an RR job (model class): $(cat "$NR/c$NCASE/log")"
 nr model BH-7 >/dev/null;     [ "$(cat "$NR/out")" = DESTROYED ] && ok || bad "N1: a model machine must not be handed a build job: $(cat "$NR/c$NCASE/log")"
 nr model RR-3-abcdef12 >/dev/null; [ "$(cat "$NR/out")" = REUSED ] && ok || bad "N2: a model machine must take an RR job (same class): $(cat "$NR/c$NCASE/log")"
 nr compute BH-7 >/dev/null;   [ "$(cat "$NR/out")" = REUSED ] && ok || bad "N2: a compute machine must take a build job: $(cat "$NR/c$NCASE/log")"
@@ -372,7 +374,12 @@ nr model BH-7 execute -unset >/dev/null;   [ "$(cat "$NR/out")" = DESTROYED ] &&
 # N5: a machine json with no vm_class was spawned before the classes: it keeps
 # the old reuse rule and takes any job, so the deploy destroys no running machine.
 nr none BH-7 - -unset >/dev/null;    [ "$(cat "$NR/out")" = REUSED ] && ok || bad "N5: an unclassed machine must take a plan job: $(cat "$NR/c$NCASE/log")"
-nr none "$LRK" - -unset >/dev/null;  [ "$(cat "$NR/out")" = REUSED ] && ok || bad "N5: an unclassed machine must take an LR job: $(cat "$NR/c$NCASE/log")"
+nr none RR-3-abcdef12 - -unset >/dev/null; [ "$(cat "$NR/out")" = REUSED ] && ok || bad "N5: an unclassed machine must take a job of the model class: $(cat "$NR/c$NCASE/log")"
+# N6: an LR- row needs its own token, so no used machine takes it, whatever the
+# class (BH-12116). N5 used an LR- key before that.
+for c in none model; do
+  nr "$c" "$LRK" - -unset >/dev/null; [ "$(cat "$NR/out")" = DESTROYED ] && ok || bad "N6: a used $c machine must not be handed an LR job: $(cat "$NR/c$NCASE/log")"
+done
 
 # ══ S1: every fly call went to the stub ═════════════════════════════════════
 [ -s "$T/fly.txt" ] && ok || bad "S1: the fly stub recorded no call"

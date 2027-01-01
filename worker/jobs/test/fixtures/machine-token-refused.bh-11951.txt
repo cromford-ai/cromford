@@ -1,4 +1,4 @@
-# BH-11971: calls that a builder's scripts can reach and that a machine token
+# BH-11971: calls that a builder's scripts can reach and that a build or lane token
 # must not make. `METHOD route: reason`. The policy denies them by default; this
 # list says that somebody decided it. Test P16 fails on a reachable call that is
 # in neither list, and on a line here that is stale.
@@ -80,8 +80,6 @@ PUT /api/machines: the pool dispatcher's; a build stamps its own with pool-state
 PUT /api/machines/observe: the pool dispatcher's
 PATCH re:/^\/api\/machines\/([A-Za-z0-9._-]{1,64})$/ !observe: the pool dispatcher's
 POST /api/fix-rounds/claim: carries a box or an id, no project
-POST /api/fix-rounds/finish: carries a box or an id, no project
-POST /api/fix-rounds/requeue: carries a box or an id, no project
 DELETE /api/call-guard: an operator's reset of a money guard
 DELETE /api/pr-attempts: the merge conductor's reset
 #

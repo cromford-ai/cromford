@@ -419,14 +419,17 @@ _qrj_og_refuse() {
 #   FXR-<id>-<first 8 hex of sha256(cap_key)>, or that key with the retry
 #   suffix -r<n> (n >= 1, no leading zero) that frp_key gives a round the box
 #   re-offered n times after a timeout (BH-9906, BH-10115). The suffix is
-#   identity on the row only: the fixround object is the same. The machine runs
+#   identity on the row only: the fixround object is the same. `url` (BH-12116)
+#   is optional: a value that is not a GitHub PR url is left out, and the row is
+#   not refused, because the round runs without it. The machine runs
 #   `bin/fix-round-claim.sh --run-pool <id> <box> <project> <cap_key>`, which
 #   checks the cap_key charset again before any path.
 _qrj_fixround() {
   local m="${1:-}" key="${2:-}" rp="${3:-}" o f v id ck ck8
   o=$(printf '%s' "$m" | jq -c 'select(type=="object") | if (.fixround|type)=="object" then .fixround else . end
         | {id:(.id // "" | tostring), box:(.box // "" | tostring), project:(.project // "" | tostring),
-           cap_key:(.cap_key // "" | tostring), attempt:(.attempt // "" | tostring)}' 2>/dev/null)
+           cap_key:(.cap_key // "" | tostring), attempt:(.attempt // "" | tostring)}
+          + (if (.url | type) == "string" and (.url | test("\\Ahttps://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*\\z")) then {url} else {} end)' 2>/dev/null)
   [ -n "$o" ] || { printf 'meta'; return 1; }
   for f in id box project cap_key attempt; do
     v=$(printf '%s' "$o" | jq -r --arg f "$f" '.[$f]' 2>/dev/null)

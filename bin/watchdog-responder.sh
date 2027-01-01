@@ -335,7 +335,11 @@ RESP_UI_NOTICE=""
 command -v ui_notice >/dev/null 2>&1 && RESP_UI_NOTICE="$(ui_notice)"$'\n\n'
 RESP_HEAD="${RESP_UI_NOTICE}You are the watchdog FIRST RESPONDER on the harness hub. The mechanical self-heal (stale sweep -> READY-QUEUE -> forced triage) already ran on these signals and they persisted anyway — the box-level watcher could not clear them, so the cause is usually one level up (an unmerged PR, a wrong board state, a wedged queue, a mislabeled turn). Diagnose the current truth of each item and act within bounds."
 
-RESP_STEP1="Read the ticket's FULL thread + status/waitingOn/triageVerdict via its project's board API (access method + conventions in /root/harness/prompts/<project>.md; env in $HENV/<project>.env). THREAD RECENCY IS LAW: the newest comments define the current ask; older confirmations are void."
+# The egress fence hides the env folder from a session, so no prompt names a file
+# in it. _resp_project_env below sets the variables for the tooled calls.
+RESP_ENV_NOTE="The project's board variables (base URL, token) are already in your environment, under the names that prompts file uses. Do not look for an env file."
+
+RESP_STEP1="Read the ticket's FULL thread + status/waitingOn/triageVerdict via its project's board API (access method + conventions in /root/harness/prompts/<project>.md). $RESP_ENV_NOTE THREAD RECENCY IS LAW: the newest comments define the current ask; older confirmations are void."
 
 # What the prefetch actually bought is the THREADS, the decision fields and a
 # 3-PR snapshot of state/mergeStateStatus/headRefOid. It did NOT buy step 2d's
@@ -344,7 +348,7 @@ RESP_STEP1="Read the ticket's FULL thread + status/waitingOn/triageVerdict via i
 # box's running builds). 2e is a dedup-before-spend guard on a metered path — a
 # session that skips it launches a SECOND build for a key that already has one —
 # so the prohibition names exactly what is above and nothing more.
-RESP_EVIDENCE_ABOVE="The thread, the decision fields and an open-PR snapshot for every item are ABOVE — the harness fetched them before this session started. Do not re-read ticket threads or board lists; they are already in this prompt, and an item whose evidence is MISSING is escalated as \"evidence unavailable\" rather than investigated by going to its board. Everything else the playbook tells you to verify, you still verify with tools: the PR lines above carry only state/mergeStateStatus/headRefOid for at most 3 open PRs, so step 2d's live PR check (review decision, who it waits on) and step 2e's duplicate check before any launch (open PRs and branches for the key, the build queue, the pool state, the owning box's running builds) are NOT in the prefetch and are still owed. THREAD RECENCY IS LAW: the newest comments define the current ask; older confirmations are void."
+RESP_EVIDENCE_ABOVE="The thread, the decision fields and an open-PR snapshot for every item are ABOVE — the harness fetched them before this session started. Do not re-read ticket threads or board lists; they are already in this prompt, and an item whose evidence is MISSING is escalated as \"evidence unavailable\" rather than investigated by going to its board. Everything else the playbook tells you to verify, you still verify with tools: the PR lines above carry only state/mergeStateStatus/headRefOid for at most 3 open PRs, so step 2d's live PR check (review decision, who it waits on) and step 2e's duplicate check before any launch (open PRs and branches for the key, the build queue, the pool state, the owning box's running builds) are NOT in the prefetch and are still owed. For a board write, the access method is in /root/harness/prompts/<project>.md. $RESP_ENV_NOTE THREAD RECENCY IS LAW: the newest comments define the current ask; older confirmations are void."
 
 RESP_STEP1_ACT="$RESP_EVIDENCE_ABOVE Act only on the DECISION lines marked act."
 
@@ -806,9 +810,43 @@ _resp_ctxkill_note() {  # _resp_ctxkill_note <outfile>
   fi
   echo "$(STAMP) responder act session $tag: stopped at $tot against ceiling $cap$why; the keys this pass covered are stamped handled and come back after the 12h cooldown." >> "$LOG"
 }
+# _resp_project_env — export the project's board variables from
+# env/<project>.env into the current shell, and log their names. Call it only
+# inside the ( ) of a tooled call: the lane itself never holds these values.
+# The file is sourced in a child, because it can set H, LOG or PATH, or exit.
+# Only the names below are given. A GH_* name is not (the session keeps the
+# lane's App token), and a LOCKS_* value the lane already has stays.
+_resp_project_env() {
+  local kv n given=""
+  while IFS= read -r -d '' kv; do
+    n="${kv%%=*}"
+    case "$n" in
+      GH_*) continue ;;
+      LOCKS_URL|LOCKS_TOKEN) [ -z "${!n:-}" ] || continue ;;
+      *_INTERNAL_API_TOKEN|*_API_BASE|*_APP_BASE) ;;
+      JIRA_BASE|JIRA_SITE|JIRA_EMAIL|JIRA_API_TOKEN|CONFLUENCE_BASE|CONFLUENCE_API_TOKEN) ;;
+      PROJECT_2_DATABASE_URL|BOARD_SELF_ACTORS) ;;
+      *) continue ;;
+    esac
+    export "$n=${kv#*=}"
+    given="$given $n"
+  done < <(
+    f="$HENV/$LLP_PROJECT.env"
+    [ -r "$f" ] || exit 0
+    mapfile -t names < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$f" | LC_ALL=C sort -u)
+    set +u
+    # shellcheck disable=SC1090
+    . "$f" >/dev/null 2>&1
+    for n in "${names[@]}"; do
+      [ -n "${!n}" ] && printf '%s=%s\0' "$n" "${!n}"
+    done
+  )
+  echo "$(STAMP) responder project=$LLP_PROJECT: board variables given to the tooled session:${given:- none}" >> "$LOG"
+}
 if [ "$PREFETCH" = 0 ]; then
   rm -f "$RUN_OUT.ctxkill" "$RUN_OUT.cliffcap"
-  env "${RESP_CEIL_ENV[@]}" "$H/bin/agent-call.sh" triage responder "$RESPONDER_M" 2400 "$RUN_OUT" "$PROMPT" >/dev/null 2>&1
+  # agent-call-tools: the session reads the board and acts on it; this is the lane's existing tooled call, now with the project's board variables
+  ( _resp_project_env; env "${RESP_CEIL_ENV[@]}" "$H/bin/agent-call.sh" triage responder "$RESPONDER_M" 2400 "$RUN_OUT" "$PROMPT" ) >/dev/null 2>&1
   RESP_RC=$?
   echo "$(STAMP) responder session rc=$RESP_RC" >> "$LOG"
   _resp_ctxkill_note "$RUN_OUT"
@@ -880,7 +918,8 @@ DECISION: $DITEM :: $DCLS :: $DACT :: $DWHY"
     # THE MARKERS BELONG TO THE CALL BELOW, NOT TO A PREVIOUS TICK: a ladder that
     # never reaches agent-call's claude arm would otherwise leave an old marker.
     rm -f "$RUN_OUT.ctxkill" "$RUN_OUT.cliffcap"
-    env "${RESP_CEIL_ENV[@]}" "$H/bin/agent-call.sh" triage responder "$RESPONDER_M" 2400 "$RUN_OUT" "$PROMPT_ACT" >/dev/null 2>&1
+    # agent-call-tools: the session writes to the board, launches builds and sends the beat; this is the lane's existing tooled call, now with the project's board variables
+    ( _resp_project_env; env "${RESP_CEIL_ENV[@]}" "$H/bin/agent-call.sh" triage responder "$RESPONDER_M" 2400 "$RUN_OUT" "$PROMPT_ACT" ) >/dev/null 2>&1
     RESP_RC=$?
     echo "$(STAMP) responder act session rc=$RESP_RC" >> "$LOG"
     _resp_ctxkill_note "$RUN_OUT"

@@ -42,7 +42,11 @@ pool_spawn_decision() {
     OG-*) say "$KEY: onboard gate row — the ticket spawn gates do not apply"; return 0 ;;
     # A fix-round row (BH-8065): one blocked-resolver round the project box
     # placed on the pool; the box's stale re-offer owns its retries.
-    FXR-*-*) say "$KEY: fix-round row — the ticket spawn gates do not apply"; return 0 ;;
+    # BH-12116: a round of a merged or closed PR gets no machine. rc 1 = spawn.
+    FXR-*-*) if command -v pool_fxr_close_if_pr_closed >/dev/null 2>&1; then
+               pool_fxr_close_if_pr_closed "$JF" "$KEY"; [ $? = 1 ] || return 1
+             fi
+             say "$KEY: fix-round row — the ticket spawn gates do not apply"; return 0 ;;
   esac
   if [ "${_POOL_ROWS_DECIDED:-0}" -ge 1 ] && pool_tick_budget_spent; then
     [ -n "${_POOL_BUDGET_SAID:-}" ] || say "tick budget of ${POOL_TICK_BUDGET_S:-600}s spent for $P: no more rows are decided this tick, the lock is released at the end"

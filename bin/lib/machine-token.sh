@@ -6,17 +6,19 @@
 #
 # Sourced, never executed. Functions only.
 #
-#   mt_mint <project> <key> <role> <ttl_s> [owner/repo]
-#     Prints one token, hmt1.<base64url JSON {p,k,r,repo?,iat,exp}>.<hex HMAC>.
+#   mt_mint <project> <key> <role> <ttl_s> [owner/repo [head]]
+#     Prints one token, hmt1.<base64url JSON {p,k,r,repo?,head?,iat,exp}>.<hex HMAC>.
 #     The repo is the one the worker lets the token name; with none the worker
 #     asks its registry. Reads
-#     HARNESS_SECRET from the environment. role is build or lane, ttl_s is 1 to
-#     86400. rc 2 and no output on bad input, no secret or no openssl. The worker
+#     HARNESS_SECRET from the environment. role is build, lane or lead, ttl_s is 1
+#     to 86400. Role lead is one lead review (BH-12116): the key is
+#     LR-<pr>-<head8>, and the repo and the full 40-hex head are required. No
+#     other role takes a head. rc 2 and no output on bad input, no secret or no openssl. The worker
 #     refuses a life over 24 h on ITS clock, so a ttl of 86400 fails on a machine
 #     whose clock is ahead: a caller uses less.
-#   mt_ready <project> <key> <role>
+#   mt_ready <project> <key> <role> [owner/repo [head]]
 #     rc 0 only when $JOBS_URL/api/machine-token/self answers 200 with the same
-#     three claims. It asks once per process and repeats that answer (one
+#     claims, all that were given. It asks once per process and repeats that answer (one
 #     process is one tick). Anything else is rc 1.
 #
 # The secret and the key made from it never reach an argument. Every openssl
@@ -43,17 +45,24 @@ _mt_hmac() {
 }
 
 mt_mint() {
-  local LC_ALL=C s="${HARNESS_SECRET:-}" name='^[A-Za-z0-9._-]{1,64}$' slug='^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,100}$' repo='' iat part key sig
+  local LC_ALL=C s="${HARNESS_SECRET:-}" name='^[A-Za-z0-9._-]{1,64}$' slug='^[A-Za-z0-9._-]{1,64}/[A-Za-z0-9._-]{1,100}$' repo='' head='' iat part key sig
   # The worker trims the secret too.
   s=${s#"${s%%[![:space:]]*}"}; s=${s%"${s##*[![:space:]]}"}
-  { [ "$#" -eq 4 ] || [ "$#" -eq 5 ]; } && [ -n "$s" ] && [[ "$1" =~ $name ]] && [[ "$2" =~ $name ]] || return 2
-  case "$3" in build|lane) ;; *) return 2 ;; esac
+  [ "$#" -ge 4 ] && [ "$#" -le 6 ] && [ -n "$s" ] && [[ "$1" =~ $name ]] && [[ "$2" =~ $name ]] || return 2
+  case "$3" in
+    build|lane) [ "$#" -le 5 ] || return 2 ;;
+    lead)
+      [ "$#" -eq 6 ] && [[ "$6" =~ ^[0-9a-f]{40}$ ]] && [[ "$2" =~ ^LR-[1-9][0-9]*-[0-9a-f]{8}$ ]] || return 2
+      [ "${2##*-}" = "${6:0:8}" ] || return 2
+      head="\"head\":\"$6\"," ;;
+    *) return 2 ;;
+  esac
   [[ "$4" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$4" -le 86400 ] || return 2
-  if [ "$#" -eq 5 ]; then [[ "$5" =~ $slug ]] || return 2; repo="\"repo\":\"$5\","; fi
+  if [ "$#" -ge 5 ]; then [[ "$5" =~ $slug ]] || return 2; repo="\"repo\":\"$5\","; fi
   command -v openssl >/dev/null 2>&1 || return 2
   iat=$(date +%s) || return 2
   # Checked names and whole numbers only: nothing here needs JSON quoting.
-  part=$(printf '{"p":"%s","k":"%s","r":"%s",%s"iat":%d,"exp":%d}' "$1" "$2" "$3" "$repo" "$iat" $((iat + $4)) \
+  part=$(printf '{"p":"%s","k":"%s","r":"%s",%s%s"iat":%d,"exp":%d}' "$1" "$2" "$3" "$repo" "$head" "$iat" $((iat + $4)) \
     | openssl base64 -A | tr '+/' '-_' | tr -d '=')
   key=$(printf 'machine-token-v1' | _mt_hmac "$(printf '%s' "$s" | _mt_hex)")
   [[ "$key" =~ ^[0-9a-f]{64}$ ]] || return 2
@@ -65,19 +74,20 @@ mt_mint() {
 _mt_probe() {
   local tok out
   [ -n "${JOBS_URL:-}" ] && command -v curl_auth >/dev/null 2>&1 || return 1
-  tok=$(mt_mint "$1" "$2" "$3" 60) || return 1   # one request's worth of life
+  tok=$(mt_mint "$1" "$2" "$3" 60 "${@:4}") || return 1   # one request's worth of life
   out=$(curl_auth "$tok" -sS -m "${JOBS_TIMEOUT:-8}" --connect-timeout 3 -w '\n%{http_code}' \
     "$JOBS_URL/api/machine-token/self" 2>/dev/null) || return 1
   [ "${out##*$'\n'}" = 200 ] || return 1
-  jq -e --arg p "$1" --arg k "$2" --arg r "$3" 'type == "object" and .p == $p and .k == $k and .r == $r' \
+  jq -e --arg p "$1" --arg k "$2" --arg r "$3" --arg repo "${4:-}" --arg head "${5:-}" \
+    'type == "object" and .p == $p and .k == $k and .r == $r and ($repo == "" or .repo == $repo) and ($head == "" or .head == $head)' \
     >/dev/null 2>&1 <<<"${out%$'\n'*}"
 }
 
 mt_ready() {
-  local q="${1:-} ${2:-} ${3:-}"
+  local q="$*"
   if [ "${_MT_READY_FOR:-}" != "$q" ]; then
     _MT_READY_RC=1
-    _mt_probe "${1:-}" "${2:-}" "${3:-}" && _MT_READY_RC=0
+    _mt_probe "${1:-}" "${2:-}" "${3:-}" "${@:4}" && _MT_READY_RC=0
     _MT_READY_FOR=$q
   fi
   return "$_MT_READY_RC"

@@ -14,6 +14,9 @@
 #      JSON, a curl failure, no JOBS_URL, and an absent curl-auth.sh.
 #
 #   M7 mt_mint with a repo: the worker lets the token name that repo and no other.
+#   M8 role lead (BH-12116): the real worker accepts it with its repo and head;
+#      mt_mint is rc 2 for a lead token that does not name one whole review;
+#      mt_ready is rc 1 when the answer has another repo or another head.
 #
 # curl is a stub on PATH. It gives the request to worker.fetch in node, with a
 # node:sqlite D1. 0 network calls.
@@ -159,6 +162,29 @@ reset; export STUB_RC=28; eq "M6 curl fails" "$(ready "$LIB" 1)" "1 "
 reset; eq "M6 no JOBS_URL" "$(JU='' ready "$LIB" 1)" "1 "; eq "M6 no JOBS_URL, no call" "$(calls)" 0
 mkdir -p "$T/lone"; cp "$LIB" "$T/lone/machine-token.sh" 2>/dev/null
 reset; eq "M6 no curl-auth.sh" "$(ready "$T/lone/machine-token.sh" 1)" "1 "; eq "M6 no curl-auth.sh, no call" "$(calls)" 0
+
+# --- M8 role lead ----------------------------------------------------------------
+H=$(printf 'a%.0s' {1..40}); LK=LR-7-aaaaaaaa; R=Acme/alpha-app
+reset; tl=$(mt "$SEC" alpha "$LK" lead 600 "$R" "$H"); eq "M8 rc" $? 0
+eq "M8 /self" "$(ask "$SEC" "$tl" /api/machine-token/self; jq -r '[.p,.k,.r,.repo,.head]|join(" ")' "$REC/b4")" "200"$'\n'"alpha $LK lead $R $H"
+no "lead, no repo and no head" "$SEC" alpha "$LK" lead 60
+no "lead, no head" "$SEC" alpha "$LK" lead 60 "$R"
+no "lead, a bad repo" "$SEC" alpha "$LK" lead 60 alpha-app "$H"
+for h in "" "${H:1}" "${H}a" "${H^^}" "$H"$'\n' "$(printf 'b%.0s' {1..40})"; do no "lead, head [$h]" "$SEC" alpha "$LK" lead 60 "$R" "$h"; done
+for k in BH-1 FXR-7-aaaaaaaa LR--aaaaaaaa LR-0-aaaaaaaa LR-7-aaaaaaa LR-7-aaaaaaaa-r1 xLR-7-aaaaaaaa; do no "lead, key [$k]" "$SEC" alpha "$k" lead 60 "$R" "$H"; done
+for r in build lane; do no "$r with a head" "$SEC" alpha "$LK" "$r" 60 "$R" "$H"; done
+lead_ready() { # lead_ready [args after the role] -> rc of mt_ready
+  HARNESS_SECRET="$SEC" JOBS_URL=https://jobs.test WORKER_SECRET="$SEC" PATH="$T/fake:$PATH" \
+    bash -c 'lib=$1; shift; . "$lib" || exit 9; mt_ready alpha LR-7-aaaaaaaa lead "$@"; echo $?' _ "$LIB" "$@" 2>/dev/null
+}
+reset; eq "M8 ready on the real worker" "$(lead_ready "$R" "$H")" 0; eq "M8 ready asked once" "$(calls)" 1
+reset; eq "M8 ready with no head" "$(lead_ready "$R")" 1; eq "M8 ready with no head, no call" "$(calls)" 0
+body() { jq -nc --arg repo "$1" --arg head "$2" '{p:"alpha",k:"LR-7-aaaaaaaa",r:"lead",repo:$repo,head:$head}'; }
+reset; export STUB_BODY; STUB_BODY=$(body "$R" "$H"); eq "M8 the same claims" "$(lead_ready "$R" "$H")" 0
+STUB_BODY=$(body Acme/beta-app "$H"); eq "M8 another repo" "$(lead_ready "$R" "$H")" 1
+STUB_BODY=$(body "$R" "${H%a}c"); eq "M8 another head" "$(lead_ready "$R" "$H")" 1
+STUB_BODY=$(jq -c 'del(.head)' <<<"$STUB_BODY"); eq "M8 no head in the answer" "$(lead_ready "$R" "$H")" 1
+reset
 
 echo "machine-token-mint: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -41,8 +41,8 @@ tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-fp-ledger.bh-9064-test.sh:generic-api-key:91
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
 tests/agent-call-ledger-client.bh-9064-test.sh:generic-api-key:41
-tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-heartbeat.bh-9127-test.sh:generic-api-key:42
+tests/archie-heartbeat.bh-9127-test.sh:github-pat:42
 tests/archie-merge.bh-9212-test.sh:generic-api-key:444
 tests/argv-fleet-bearer.bh-11951-test.sh:generic-api-key:35
 tests/argv-project-secrets.bh-11951-test.sh:generic-api-key:42
@@ -380,6 +380,8 @@ worker/jobs/test/landing-decisions.bh-6744.test.js:generic-api-key:18
 worker/jobs/test/landing-outcome.bh-6745.test.js:generic-api-key:16
 worker/jobs/test/lane-wakes.bh-9072.test.js:generic-api-key:16
 worker/jobs/test/lead-ticket-verdicts.bh-9154.test.js:generic-api-key:24
+worker/jobs/test/machine-token-lead.bh-12116.test.js:generic-api-key:23
+worker/jobs/test/machine-token-lead.bh-12116.test.js:generic-api-key:24
 worker/jobs/test/machine-token-policy.bh-11951.test.js:generic-api-key:25
 worker/jobs/test/machine-token.bh-11951.test.js:generic-api-key:13
 worker/jobs/test/main-red-state-indexes.bh-4156.test.js:generic-api-key:17
@@ -402,6 +404,7 @@ worker/jobs/test/onboarding.bh-7934.test.js:generic-api-key:128
 worker/jobs/test/otp.bh-7732.test.js:generic-api-key:16
 worker/jobs/test/owner-approvals.bh-9262.test.js:generic-api-key:26
 worker/jobs/test/parks.bh-9075.test.js:generic-api-key:20
+worker/jobs/test/participants-scale.bh-12116.test.js:generic-api-key:11
 worker/jobs/test/pool-records-exact.bh-11583.test.js:generic-api-key:18
 worker/jobs/test/pool-records-roundtrip.bh-7429.test.js:generic-api-key:19
 worker/jobs/test/pool-records.bh-7429.test.js:generic-api-key:16

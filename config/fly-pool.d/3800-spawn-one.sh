@@ -42,12 +42,18 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   fi
   # THE MACHINE TOKEN, BEFORE ANYTHING IS SPENT (BH-11972). No token, or a jobs
   # worker that does not take it: no machine, no temp dir, no cap slot. The
-  # fleet bearer is never the fallback.
-  if ! bt_mint "$P" "$KEY"; then
+  # fleet bearer is never the fallback. A lead-review machine gets a token for
+  # its one review (BH-12116), so the mint needs the full head of the job file.
+  local LRHEAD="" BTKIND=machine-token BTWHO="no builder can start" BTFOR="A builder gets a one-project machine token"
+  case "$KEY" in LR-*)
+    LRHEAD=$(jq -r '.leadreview.head // empty' "$JF" 2>/dev/null) || LRHEAD=""
+    BTKIND=lead-token BTWHO="no machine for lead review $KEY" BTFOR="A review machine gets a token for one repo, PR and head" ;;
+  esac
+  if ! bt_mint "$P" "$KEY" "$LRHEAD"; then
     say "$KEY: no machine token ($BT_WHY) — no machine spawned, job stays queued"
     pool_unclaim "$KEY" "no machine token for $KEY: $BT_WHY"
     command -v bt_alert_once >/dev/null 2>&1 \
-      && bt_alert_once "$P" machine-token "[pool/$P] no builder can start: $BT_WHY. A builder gets a one-project machine token and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Jobs stay queued."
+      && bt_alert_once "$P" "$BTKIND" "[pool/$P] $BTWHO: $BT_WHY. $BTFOR and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Jobs stay queued."
     return 1
   fi
   # BUNDLE BEFORE SPAWN (BH-4859). The bundle takes only $P and an outdir and

@@ -118,7 +118,11 @@ if [ "$NALWAYS" -gt 0 ]; then ok; else bad "A: the always-run set is empty"; fi
 # 493 missing rows over 465 suites, including every one of the eight suites that
 # review found by hand; run against this map it prints nothing. The mutation
 # below proves the same thing without pinning a number that main will drift.
-AUDIT=$("$TI" audit 2>"$T/audit.err")
+#
+# It reads the map case A built: A already proves a second build has the same
+# bytes. An audit that builds its own map is case D4 of
+# tests/test-impact-scan-cost.bh-12156-test.sh.
+AUDIT=$("$TI" audit --map "$MAP" 2>"$T/audit.err")
 if [ -z "$AUDIT" ]; then ok
 else bad "A2: the map is missing rows the corpus audit can see (first 8 of $(printf '%s\n' "$AUDIT" | grep -c .)):
 $(head -8 <<<"$AUDIT")"; fi
@@ -167,12 +171,12 @@ HOLE=$(printf 'tests/orc-dedupe-test.sh\tbin/lib/orc-dedupe.sh')
 JOINHOLE=$(printf 'tests/share-leakguard-classes.bh-795-test.sh\tbin/share/gitleaks-gate.py')
 if grep -qxF "$JOINHOLE" "$MAP"; then ok
 else bad "A2: the folded python join row is missing from the map"; fi
-grep -vxF "$JOINHOLE" "$MAP" > "$T/map-joinholed.tsv"
-JOIN_AUDIT=$("$TI" audit --map "$T/map-joinholed.tsv" 2>/dev/null)
-if grep -qxF "$JOINHOLE" <<<"$JOIN_AUDIT"; then ok
-else bad "A2: the audit cannot see a piecewise os.path.join — a future one would be invisible"; fi
-grep -vxF "$HOLE" "$MAP" > "$T/map-holed.tsv"
+# One audit over a map with both rows removed: the audit judges each suite
+# alone, so one hole cannot hide the other.
+grep -vxF -e "$JOINHOLE" -e "$HOLE" "$MAP" > "$T/map-holed.tsv"
 HOLED_AUDIT=$("$TI" audit --map "$T/map-holed.tsv" 2>/dev/null)
+if grep -qxF "$JOINHOLE" <<<"$HOLED_AUDIT"; then ok
+else bad "A2: the audit cannot see a piecewise os.path.join — a future one would be invisible"; fi
 if grep -qxF "$HOLE" <<<"$HOLED_AUDIT"; then ok
 else bad "A2: removing '$(printf '%s' "$HOLE" | tr '\t' ' ')' from the map did not make the audit report it — the audit checks nothing"; fi
 

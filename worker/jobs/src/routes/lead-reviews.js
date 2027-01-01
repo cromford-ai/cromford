@@ -141,6 +141,13 @@ async function jobLive(env, job_id, t) {
   return job.status === OPEN_STATUS && (job.activity_age_s === null || job.activity_age_s < LR_START_STALE_S);
 }
 
+// The pool machine of a lead token (ctx.machineHolder, lib/machine-token-roles.js)
+// is stored in `participant`, and only that machine ends its claim. GET answers
+// job_id, so a second machine that names the job of a running row is refused:
+// for a box, that id alone is a re-claim.
+const heldByAnother = (row, job_id, holder) =>
+  Boolean(holder) && row.status === "running" && row.job_id === job_id && row.participant !== holder;
+
 const getRow = (env, id) =>
   env.DB.prepare("SELECT * FROM lead_review_requests WHERE id=?1").bind(id).first();
 
@@ -407,7 +414,7 @@ export const routes = [
   // the race sees the winner's job live; there is no second CAS and no loop.
   [
     "POST", "/api/lead-reviews/start",
-    guarded(async ({ req, env, t, body }) => {
+    guarded(async ({ req, env, t, body, machineHolder = null }) => {
       // One participant path, the one that runs the role and SoD checks (D15).
       if (req.headers.has("x-participant-token")) return json(403, { error: "participant claims go through /claim" });
       const b = body || {};
@@ -441,15 +448,17 @@ export const routes = [
 
       const row = await byKey();
       if (row.status === "done" || row.status === "failed") return refuse(row);
+      if (heldByAnother(row, job_id, machineHolder)) return refuse(row);
       if (row.status === "running" && row.job_id !== job_id && await jobLive(env, row.job_id, t)) return refuse(row);
       // verdict/report_ref/detail are written only by /result, which always
       // leaves running, so they are already NULL in every eligible state but
-      // superseded, the one the takeover must clear.
+      // superseded, the one the takeover must clear. participant is always set, so
+      // a row that a box takes does not keep an old holder.
       const res = await env.DB.prepare(
         `UPDATE lead_review_requests
-            SET status='running', job_id=?1, box=?2, verdict=NULL, report_ref=NULL, detail=NULL, updated_at=?3, heartbeat_at=?3
+            SET status='running', job_id=?1, box=?2, verdict=NULL, report_ref=NULL, detail=NULL, updated_at=?3, heartbeat_at=?3, participant=?7
           WHERE id=?4 AND status=?5 AND job_id IS ?6`
-      ).bind(job_id, box, t, row.id, row.status, row.job_id ?? null).run();
+      ).bind(job_id, box, t, row.id, row.status, row.job_id ?? null, machineHolder).run();
       const now = await byKey();
       if (res.meta.changes === 1) return json(200, { request: now, created });
       return refuse(now);
@@ -486,7 +495,7 @@ export const routes = [
   // not a reset.
   [
     "POST", /^\/api\/lead-reviews\/([^/]+)\/claim$/,
-    guarded(async ({ req, env, t, body, m }) => {
+    guarded(async ({ req, env, t, body, m, machineHolder = null }) => {
       const id = decodeURIComponent(m[1]);
       const b = body || {};
       const job_id = reqStr(b.job_id, 128);
@@ -513,6 +522,9 @@ export const routes = [
         });
         return json(409, { error: sod.why, ...ev, request: before });
       }
+      if (heldByAnother(before, job_id, machineHolder)) {
+        return json(409, { error: `lead review request is running (job ${job_id}) on another machine`, request: before });
+      }
       const cutoff = isoPlusSeconds(t, -(await staleWindow(env)));
       const res = await env.DB.prepare(
         `UPDATE lead_review_requests SET status='running', job_id=?1, box=?2, updated_at=?3, participant=?5, heartbeat_at=?3,
@@ -523,7 +535,7 @@ export const routes = [
            promoted_verdict_at = CASE WHEN status='requested' THEN NULL ELSE promoted_verdict_at END
          WHERE id=?4 AND (status='requested' OR (status='running' AND job_id=?1)
                           OR (status='running' AND job_id IS NOT ?1 AND COALESCE(heartbeat_at, updated_at) < ?6))`
-      ).bind(job_id, box, t, id, participant, cutoff).run();
+      ).bind(job_id, box, t, id, participant ?? machineHolder, cutoff).run();
       const row = await getRow(env, id);
       if (!row) return json(404, { error: "no such lead review request" });
       if (res.meta.changes === 1) {
@@ -697,7 +709,7 @@ export const routes = [
       }
       // sql-ident-ok: the two ${N ? ...} parts are constant SQL text chosen by the note flag; values bind
       const res = await env.DB.prepare(
-        `UPDATE lead_review_requests SET status='requested', job_id=NULL, box=NULL, verdict=NULL, report_ref=NULL,
+        `UPDATE lead_review_requests SET status='requested', job_id=NULL, box=NULL, participant=NULL, verdict=NULL, report_ref=NULL,
                                          reviewer_model=NULL, detail=NULL, promoted_verdict_at=NULL,
                                          reset_count=COALESCE(reset_count, 0) + 1, reset_at=?1, updated_at=?1${N ? ", scope_notes=?3" : ""}
          WHERE id=?2 AND status IN ('done', 'failed', 'superseded')${N ? " AND scope_notes IS ?4" : ""}`

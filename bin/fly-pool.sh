@@ -444,6 +444,11 @@ QDIR="$HARNESS/state/build-queue/$P"
 # fresh-rebuild candidate — nothing sits waiting for a person.
 DEFER_MAX="${JOBS_QUEUE_DEFER_MAX:-6}"
 
+# BH-12116: pool_fxr_close_if_pr_closed ends a fix-round row of a merged or
+# closed PR before the spawn. Missing, FXR- rows spawn with no PR read.
+# shellcheck source=bin/lib/pool-fxr-rows.sh
+. "$HARNESS/bin/lib/pool-fxr-rows.sh" 2>/dev/null \
+  || . "$(dirname "${BASH_SOURCE[0]}")/lib/pool-fxr-rows.sh" 2>/dev/null || true
 # --- A LANE FAILURE IS NOT THE TICKET'S (2026-09-23 pool loop) ----------------
 # From 13:26Z every pool plan failed the same way: the leased Claude account was
 # at its weekly limit and the OpenRouter floor under it answered 403 "Key limit
@@ -2600,7 +2605,11 @@ pool_spawn_decision() {
     OG-*) say "$KEY: onboard gate row — the ticket spawn gates do not apply"; return 0 ;;
     # A fix-round row (BH-8065): one blocked-resolver round the project box
     # placed on the pool; the box's stale re-offer owns its retries.
-    FXR-*-*) say "$KEY: fix-round row — the ticket spawn gates do not apply"; return 0 ;;
+    # BH-12116: a round of a merged or closed PR gets no machine. rc 1 = spawn.
+    FXR-*-*) if command -v pool_fxr_close_if_pr_closed >/dev/null 2>&1; then
+               pool_fxr_close_if_pr_closed "$JF" "$KEY"; [ $? = 1 ] || return 1
+             fi
+             say "$KEY: fix-round row — the ticket spawn gates do not apply"; return 0 ;;
   esac
   if [ "${_POOL_ROWS_DECIDED:-0}" -ge 1 ] && pool_tick_budget_spent; then
     [ -n "${_POOL_BUDGET_SAID:-}" ] || say "tick budget of ${POOL_TICK_BUDGET_S:-600}s spent for $P: no more rows are decided this tick, the lock is released at the end"
@@ -4077,6 +4086,12 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
             REUSE_OK=0
             say "$MID ran console preview row $KEY — destroying instead of reusing"
           fi ;;
+    # ...nor a machine that ran a lead review (BH-12116): it keeps its token of
+    # role lead, and a builder must never hold one.
+    LR-*) if [ "$REUSE_OK" = 1 ]; then
+            REUSE_OK=0
+            say "$MID ran lead review row $KEY — destroying instead of reusing"
+          fi ;;
   esac
   if [ "$MSTATE" = "started" ] && [ "$REUSE_OK" = 1 ]; then
     # Hotfix jobs first when the helper is there, today's mtime order when it is
@@ -4115,6 +4130,10 @@ next_job_or_destroy() { # hand this machine the next queued job, or destroy it
       # ...and never a console preview row (BH-8030): its token is pushed at
       # spawn, so it takes a fresh machine.
       case "$NKEY" in CP-*) continue ;; esac
+      # ...and never a lead review or a fix round (BH-12116): the jobs worker
+      # takes its calls only with the token of its own key, and this machine
+      # has the token of its first row.
+      case "$NKEY" in LR-*|FXR-*-*) continue ;; esac
       # ...and never a job of the other machine class (BH-9065): a lead review
       # must not hold a performance-8x, and a build must not land on a
       # shared-cpu machine. The reap loop read the class (MVCLASS) before it
@@ -7185,12 +7204,18 @@ spawn_one() { # spawn_one <job-file> <key> <ticket-id> <attempt> <deferrals> <de
   fi
   # THE MACHINE TOKEN, BEFORE ANYTHING IS SPENT (BH-11972). No token, or a jobs
   # worker that does not take it: no machine, no temp dir, no cap slot. The
-  # fleet bearer is never the fallback.
-  if ! bt_mint "$P" "$KEY"; then
+  # fleet bearer is never the fallback. A lead-review machine gets a token for
+  # its one review (BH-12116), so the mint needs the full head of the job file.
+  local LRHEAD="" BTKIND=machine-token BTWHO="no builder can start" BTFOR="A builder gets a one-project machine token"
+  case "$KEY" in LR-*)
+    LRHEAD=$(jq -r '.leadreview.head // empty' "$JF" 2>/dev/null) || LRHEAD=""
+    BTKIND=lead-token BTWHO="no machine for lead review $KEY" BTFOR="A review machine gets a token for one repo, PR and head" ;;
+  esac
+  if ! bt_mint "$P" "$KEY" "$LRHEAD"; then
     say "$KEY: no machine token ($BT_WHY) — no machine spawned, job stays queued"
     pool_unclaim "$KEY" "no machine token for $KEY: $BT_WHY"
     command -v bt_alert_once >/dev/null 2>&1 \
-      && bt_alert_once "$P" machine-token "[pool/$P] no builder can start: $BT_WHY. A builder gets a one-project machine token and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Jobs stay queued."
+      && bt_alert_once "$P" "$BTKIND" "[pool/$P] $BTWHO: $BT_WHY. $BTFOR and never the fleet bearer. Check JOBS_URL and HARNESS_SECRET in env/global.env, and that the jobs worker answers /api/machine-token/self. Jobs stay queued."
     return 1
   fi
   # BUNDLE BEFORE SPAWN (BH-4859). The bundle takes only $P and an outdir and

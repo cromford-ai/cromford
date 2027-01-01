@@ -81,7 +81,8 @@
 # rebase of a drain: it was in 105 of the last 200 merges and turned main red
 # three times in one day. catalog/test-impact.tsv is the same shape — it moves
 # whenever any suite, any bin/ script or any `source` line moves, which is most
-# PRs — so it is gitignored and every consumer builds it. A build is ~3 seconds.
+# PRs — so it is gitignored and every consumer builds it. A build is about
+# 20 s of CPU on 4,184 suites (measured 2026-12-31, BH-12156; it grows with them).
 #
 # BH-1268 applied the same rule to the two files left: the ORPHAN LIST is
 # derived here and git-ignored (the ratchet below compares two trees instead of
@@ -716,6 +717,11 @@ BEGIN {
 }
 FILENAME in done_ { next }
 /^[[:space:]]*#/ { next }
+# BH-12156: mask() reads a line character by character, so skip a line that
+# cannot match. Each signal below needs one of these literals. mask only drops
+# quoted text and keeps the quotes, so it never joins two pieces of a line: a
+# literal in the masked line is in the raw line. A new signal adds its literal.
+!index($0, "ls-files") && !index($0, "--tree") && !index($0, "find") && !index($0, "/tests/*") { next }
 {
   s = $0
   sub(CASEARM, "", s)
@@ -938,6 +944,10 @@ BEGIN {
   ROOTRE = "^\\$\\{?(" ROOTVAR_ ")\\}?/"
 }
 /^[[:space:]]*#/ { next }
+# BH-12156: skip a line that cannot match before the costly mask(), which never
+# joins two pieces of a line (see TI_ALWAYS_AWK). --recursive holds -r, so the
+# flag test covers it. A new command or flag below adds its literal here.
+!(index($0, "grep") && $0 ~ /-[A-Za-z]*[rR]/) && $0 !~ /rg[[:space:]]/ { next }
 {
   s = mask($0)
   if (s ~ /(^|[^A-Za-z0-9_-])grep[[:space:]]+([^|;&]*[[:space:]])?(-[A-Za-z]*[rR][A-Za-z]*|--recursive)([[:space:]]|$)/ || s ~ /(^|[^A-Za-z0-9_-])rg[[:space:]]/) {
@@ -969,7 +979,10 @@ ti_treedir_rows() {
   local _s _files=() _walk=() s p
   while IFS= read -r _s; do [ -n "$_s" ] && _files+=("$_s"); done < <(ti_suites)
   [ "${#_files[@]}" -gt 0 ] || return 0
-  for _s in "${_files[@]}"; do grep -q 'os\.walk' "$ROOT/$_s" 2>/dev/null && _walk+=("$_s"); done
+  # One grep for the corpus, not one process per suite (BH-12156). No match is
+  # rc 1 with no name, and then the python scan does not run.
+  while IFS= read -r _s; do [ -n "$_s" ] && _walk+=("$_s"); done \
+    < <( cd "$ROOT" && grep -l 'os\.walk' "${_files[@]}" 2>/dev/null )
   {
     ( cd "$ROOT" && LC_ALL=C awk -v ROOTVAR_="$TI_ROOTVAR" -v DIRS_="$dirs" "$TI_TREEDIR_AWK" "${_files[@]}" ) || return 2
     if [ "${#_walk[@]}" -gt 0 ]; then
@@ -1149,7 +1162,8 @@ ti_build_map() {
 
   # Close each suite's FILE rows over what those scripts source. A directory row
   # is expanded to its members for this purpose only — a change under bin/lib/rb/
-  # has to pull in the suites that reach it through bin/run-build.sh.
+  # has to pull in the suites that reach it through bin/run-build.sh. Many
+  # suites share a directory, so its targets are listed once (BH-12156).
   awk -F'\t' -v idxfile="$idx" -v closedfile="$closed" "$TI_AWK_INDEX"'
     FILENAME == idxfile   { FILE_[$0] = 1; adddirs($0); files[++nf] = $0; next }
     FILENAME == closedfile { dep[$1] = dep[$1] "\t" $2; next }
@@ -1157,13 +1171,23 @@ ti_build_map() {
       print
       if ($2 == "*") next
       if ($2 ~ /\/$/) {
-        for (i = 1; i <= nf; i++) if (index(files[i], $2) == 1) emit($1, files[i])
-      } else emit($1, $2)
+        if (!($2 in dirdeps_)) dirdeps_[$2] = expand($2)
+        emit($1, dirdeps_[$2])
+      } else if ($2 in dep) emit($1, dep[$2])
     }
-    function emit(suite, path,   n, a, i) {
-      if (!(path in dep)) return
-      n = split(dep[path], a, "\t")
+    function emit(suite, list,   n, a, i) {
+      n = split(list, a, "\t")
       for (i = 1; i <= n; i++) if (a[i] != "") print suite "\t" a[i]
+    }
+    # expand - the closed targets of every file under dir, each one once.
+    function expand(dir,   i, j, n, a, seen, list) {
+      list = ""
+      for (i = 1; i <= nf; i++) {
+        if (index(files[i], dir) != 1 || !(files[i] in dep)) continue
+        n = split(dep[files[i]], a, "\t")
+        for (j = 1; j <= n; j++) if (a[j] != "" && !(a[j] in seen)) { seen[a[j]] = 1; list = list "\t" a[j] }
+      }
+      return list
     }
   ' "$idx" "$closed" "$TI_TMP/direct" | LC_ALL=C sort -u
 }
@@ -1906,7 +1930,8 @@ ti_orphans() {
 # add one). A base diff has no slack to drift into and no number to re-derive.
 #
 # THE COST is one extra map build over the base tree: `git archive` the base,
-# run THIS script against the extracted tree, `comm` the two lists. ~5 s.
+# run THIS script against the extracted tree, `comm` the two lists: about 20 s of
+# CPU on 4,184 suites (BH-12156).
 # The CURRENT script reads the OLD tree on purpose — one spelling of what an
 # orphan is, so a change to the definition cannot be scored against itself.
 TI_ORPHAN_LIST_REL=catalog/test-impact-orphans.txt

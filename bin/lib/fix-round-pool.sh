@@ -33,7 +33,10 @@
 #                          both forms (BH-10115). A meta it refuses closes the
 #                          pool row failed AND posts one setup-blocked finish
 #                          as the meta's box, so the row is not left claimed.
-#   meta  {kind:"fixround", id, box, project, cap_key, attempt, by}
+#   meta  {kind:"fixround", id, box, project, cap_key, attempt, by[, url]}
+#         url is the PR of the round, https://github.com/<owner>/<repo>/pull/<n>.
+#         The pool reads its state before it starts a machine (BH-12116). A
+#         value of another form is not stored, and the round is queued without it.
 # Identity only: args and record_in (up to 256 KB) stay in the fix_round_jobs
 # row, and the worker cuts meta at 4000 chars. bin/lib/queue-row-job.sh carries
 # it to job.json as `fixround`, fly/builder-runner.sh run_fixround_job runs
@@ -58,7 +61,7 @@
 #   frp_placed <project>       rc 0 when the project's fix rounds go to the pool.
 #                              Sets FRP_WHY (the reason, for the wait alert).
 #                              One settings read set a project a process (cached).
-#   frp_put <id> <box> <project> <cap_key> <attempt> [<requeues>]
+#   frp_put <id> <box> <project> <cap_key> <attempt> [<requeues>] [<pr-url>]
 #                              the read and the put above. Sets FRP_WORD, FRP_KEY,
 #                              and for `ran` FRP_ST and FRP_REASON. rc 0 for every
 #                              word but deferred.
@@ -131,7 +134,7 @@ frp_placed() {
 }
 
 frp_put() {
-  local id="${1:-}" box="${2:-}" p="${3:-}" ck="${4:-}" att="${5:-}" nrq="${6:-0}" resp st reason meta res
+  local id="${1:-}" box="${2:-}" p="${3:-}" ck="${4:-}" att="${5:-}" nrq="${6:-0}" url="${7:-}" resp st reason meta res
   FRP_WORD=deferred; FRP_KEY=""; FRP_ST=""; FRP_REASON=""
   FRP_KEY=$(frp_key "$id" "$ck" "$nrq") || { _frp_log "row $id $p/$ck: no pool key (sha256sum); not queued"; return 1; }
   resp=$(_jobs_req GET "/api/queue?project=$p&key=$FRP_KEY&limit=1" 2>/dev/null) \
@@ -147,8 +150,10 @@ frp_put() {
     none) ;;
     *) _frp_log "$FRP_KEY: its pool row is '$st'; nothing runs here, the row stays claimed"; return 1 ;;
   esac
-  meta=$(jq -nc --argjson id "$id" --arg b "$box" --arg p "$p" --arg ck "$ck" --argjson a "$att" \
-    '{kind:"fixround", id:$id, box:$b, project:$p, cap_key:$ck, attempt:$a, by:"fix-round-claim"}' 2>/dev/null) \
+  [[ $url =~ ^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*$ ]] || url=""
+  meta=$(jq -nc --argjson id "$id" --arg b "$box" --arg p "$p" --arg ck "$ck" --argjson a "$att" --arg u "$url" \
+    '{kind:"fixround", id:$id, box:$b, project:$p, cap_key:$ck, attempt:$a, by:"fix-round-claim"}
+     + (if $u == "" then {} else {url:$u} end)' 2>/dev/null) \
     || { _frp_log "$FRP_KEY: the pool row meta could not be built; nothing runs here"; return 1; }
   res=$(queue_put "$p" "$FRP_KEY" "$id" fly 0 "$meta" 2>/dev/null) || { _frp_log "$FRP_KEY: the queue put failed; nothing runs here, the row stays claimed"; return 1; }
   _frp_log "row $id $p/$ck: queued on the Fly pool as $FRP_KEY (${res:-queued}, attempt $att); no local round"

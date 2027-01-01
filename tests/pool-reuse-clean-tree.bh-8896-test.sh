@@ -18,6 +18,9 @@
 #       no build dir; a build key with no BUILD_DIR line keeps the newest dir
 #   R7  NKEY TK-1 does not keep TK-10's dir; a key that is not
 #       [A-Za-z0-9._-]+ is never handed the machine
+#   R8  a machine keeps the token of its first row (BH-12116): an LR- or FXR-
+#       row is never handed to a used machine, a machine that ran an LR- row is
+#       destroyed, and a machine that ran an FXR- row still takes a ticket row
 # The mexec stub runs the hub's command string locally, with /data/harness and
 # /run/harness mapped into $T and pkill disabled. 0 network calls.
 # Run from anywhere: bash tests/pool-reuse-clean-tree.bh-8896-test.sh
@@ -86,46 +89,46 @@ newest() { ls -dt "$B"/* 2>/dev/null | head -1; }
 
 # R1 THE POINT: the previous key's dir is moved aside, not handed on.
 machine tproj-TK-1-202611011100
-handoff FXR-9-abcdef12
+handoff TK-9
 [ "$REUSED" = 1 ] && ok || bad "R1: the machine must still be reused (REUSED=$REUSED; log: $(cat "$NR/log"))"
 [ -e "$B/tproj-TK-1-202611011100" ] && bad "R1 THE POINT: the previous job's build dir is still in builds/ (newest: $(newest))" || ok
 [ -z "$(newest)" ] && ok || bad "R1: builds/ must hold no other key's dir, newest is $(newest)"
 [ -s "$PV/tproj-TK-1-202611011100/reviewed-sha" ] && ok || bad "R1: the dir must be in builds.prev/, not deleted: $(ls -R "$M/data/harness" 2>/dev/null | head -20)"
-grep -q '^reused m1 for FXR-9-abcdef12 (was TK-1)' "$NR/log" && ok || bad "R1: no reuse line: $(cat "$NR/log")"
+grep -q '^reused m1 for TK-9 (was TK-1)' "$NR/log" && ok || bad "R1: no reuse line: $(cat "$NR/log")"
 grep -q 'moved=1\|moved 1\|1 build dir' "$NR/log" && ok || bad "R1: the move is not logged: $(cat "$NR/log")"
 [ -e "$M/run/harness/RESULT" ] && bad "R1: the previous RESULT is still on the machine" || ok
 [ -s "$M/run/harness/job.json" ] && ok || bad "R1: the next job was not pushed"
 
 # R2 the next key's own dir stays.
-machine tproj-TK-1-202611011100 tproj-FXR-9-abcdef12-202611011150
-handoff FXR-9-abcdef12
+machine tproj-TK-1-202611011100 tproj-TK-9-202611011150
+handoff TK-9
 [ "$REUSED" = 1 ] && ok || bad "R2: REUSED=$REUSED"
-[ -d "$B/tproj-FXR-9-abcdef12-202611011150" ] && ok || bad "R2: the next key's own dir must stay in builds/"
+[ -d "$B/tproj-TK-9-202611011150" ] && ok || bad "R2: the next key's own dir must stay in builds/"
 [ -e "$B/tproj-TK-1-202611011100" ] && bad "R2: TK-1's dir stayed in builds/" || ok
-[ -e "$PV/tproj-FXR-9-abcdef12-202611011150" ] && bad "R2: the next key's dir was moved aside" || ok
+[ -e "$PV/tproj-TK-9-202611011150" ] && bad "R2: the next key's dir was moved aside" || ok
 
 # R3 a move that fails: the machine is destroyed, not reused.
 machine tproj-TK-1-202611011100
-handoff FXR-9-abcdef12 "BUILDSASIDE failed"
+handoff TK-9 "BUILDSASIDE failed"
 [ "$REUSED" = 0 ] && ok || bad "R3 THE POINT: a machine whose build dirs could not be moved was reused"
 [ "$(c '^destroy m1')" = 1 ] && ok || bad "R3: the machine was not destroyed: $(cat "$NR/calls")"
-[ "$(c '^release FXR-9-abcdef12')" = 1 ] && ok || bad "R3: the claimed row must go back exactly once: $(cat "$NR/calls")"
+[ "$(c '^release TK-9')" = 1 ] && ok || bad "R3: the claimed row must go back exactly once: $(cat "$NR/calls")"
 [ "$(c '^mput')" = 0 ] && ok || bad "R3: a job was pushed onto the machine"
 grep -q 'could not be moved aside' "$NR/log" && ok || bad "R3: no say line: $(cat "$NR/log")"
 
 # R4 an empty answer (a stub or a machine with an older tree): reuse as before.
 machine tproj-TK-1-202611011100
-handoff FXR-9-abcdef12 -
+handoff TK-9 -
 [ "$REUSED" = 1 ] && ok || bad "R4: an empty cleanup answer must reuse (REUSED=$REUSED)"
 [ "$(c '^destroy')" = 0 ] && ok || bad "R4: destroyed on an empty answer"
 
 # R5 one generation: a second reuse replaces builds.prev/.
 machine tproj-TK-1-202611011100
-handoff FXR-9-abcdef12
-mkdir -p "$B/tproj-FXR-9-abcdef12-202611011200"; : > "$B/tproj-FXR-9-abcdef12-202611011200/pipeline.log"
+handoff TK-9
+mkdir -p "$B/tproj-TK-9-202611011200"; : > "$B/tproj-TK-9-202611011200/pipeline.log"
 handoff TK-2
 [ "$REUSED" = 1 ] && ok || bad "R5: REUSED=$REUSED"
-[ -d "$PV/tproj-FXR-9-abcdef12-202611011200" ] && ok || bad "R5: the last job's dir must be in builds.prev/: $(ls "$PV" 2>/dev/null)"
+[ -d "$PV/tproj-TK-9-202611011200" ] && ok || bad "R5: the last job's dir must be in builds.prev/: $(ls "$PV" 2>/dev/null)"
 [ -e "$PV/tproj-TK-1-202611011100" ] && bad "R5: builds.prev/ must hold one generation only: $(ls "$PV")" || ok
 
 # R7 prefix near miss, and a key that cannot be quoted safely.
@@ -141,6 +144,23 @@ grep -q "^mexec .*bad key" "$NR/calls" && bad "R7: the refused key reached a mac
 machine tproj-TK-1-202611011100
 handoff '../x'
 [ "$REUSED" = 0 ] && ok || bad "R7: a key with a slash was handed the machine"
+
+# R8 the token of the machine is the token of its first row (BH-12116).
+for k in LR-7-aaaaaaaa FXR-9-abcdef12 FXR-9-abcdef12-r2; do
+  machine tproj-TK-1-202611011100
+  handoff "$k"
+  [ "$REUSED" = 0 ] && ok || bad "R8 THE POINT: $k was handed a machine with the token of TK-1"
+  [ "$(c '^destroy m1')" = 1 ] && ok || bad "R8 $k: the machine was not destroyed: $(cat "$NR/calls")"
+  [ "$(c '^claim')" = 0 ] && [ "$(c '^mput')" = 0 ] && [ -f "$NR/q/next.json" ] && ok || bad "R8 $k: the row must stay queued with no claim: $(cat "$NR/calls")"
+done
+machine
+HKEY=LR-7-aaaaaaaa handoff TK-2
+[ "$REUSED" = 0 ] && ok || bad "R8 THE POINT: a builder was handed a machine with a lead token"
+[ "$(c '^destroy m1')" = 1 ] && [ "$(c '^claim')" = 0 ] && ok || bad "R8: the review machine must be destroyed with no claim: $(cat "$NR/calls")"
+grep -q '^m1 ran lead review row LR-7-aaaaaaaa' "$NR/log" && ok || bad "R8: no reason in the log: $(cat "$NR/log")"
+machine
+HKEY=FXR-9-aaaaaaaa handoff TK-2
+[ "$REUSED" = 1 ] && ok || bad "R8: a machine that ran a fix round must still take a ticket row (log: $(cat "$NR/log"))"
 
 # ── R6: pool_record_write, lifted from fly/builder-runner.sh ─────────────────
 RW="$T/rw"; mkdir -p "$RW/h/builds" "$RW/h/bin/lib" "$RW/h/logs"

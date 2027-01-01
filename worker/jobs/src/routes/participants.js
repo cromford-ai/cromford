@@ -76,6 +76,22 @@ export async function staleWindow(env) {
   return n !== null && n > 0 ? n : STALE_FALLBACK_S;
 }
 
+// BH-12116: both reads start from the listed names (?1, a JSON array of at most
+// LIST_MAX), never from the column: each review on a pool machine leaves its own
+// `machine:<hex>` there, so a read of every holder grows with every review.
+// The unary + keeps the count on the status index, so it reads running rows only.
+export const CLAIM_COUNTS_SQL =
+  `SELECT participant, COUNT(*) AS n FROM lead_review_requests
+   WHERE status='running' AND +participant IN (SELECT value FROM json_each(?1)) GROUP BY participant`;
+// The newest verdict-bearing row of each name (ties broken by id).
+export const LAST_RESULT_SQL =
+  `SELECT l.participant, l.verdict, l.repo, l.pr, p.project, l.updated_at AS at
+   FROM json_each(?1) n
+   CROSS JOIN lead_review_requests l ON l.id = (SELECT x.id FROM lead_review_requests x
+                                                WHERE x.participant = n.value AND x.verdict IS NOT NULL
+                                                ORDER BY x.updated_at DESC, x.id DESC LIMIT 1)
+   LEFT JOIN projects p ON p.repo = l.repo`;
+
 // lead_review_requests self-creates, and `participant` is an added column.
 async function reviewTables(env) {
   await ensureTable(env, "lead_review_requests");
@@ -211,23 +227,16 @@ export const routes = [
       const { results } = await (status === null ? stmt : stmt.bind(status)).all();
       const rows = results || [];
       await reviewTables(env);
-      const counts = await env.DB.prepare(
-        `SELECT participant, COUNT(*) AS n FROM lead_review_requests
-         WHERE status='running' AND participant IS NOT NULL GROUP BY participant`
-      ).all();
+      const listed = rows.slice(0, LIST_MAX);
+      const names = JSON.stringify(listed.map((r) => r.name));
+      const [counts, last] = await Promise.all([
+        env.DB.prepare(CLAIM_COUNTS_SQL).bind(names).all(),
+        env.DB.prepare(LAST_RESULT_SQL).bind(names).all(),
+      ]);
       const claims = new Map((counts.results || []).map((r) => [r.participant, Number(r.n)]));
-      // The newest verdict-bearing row per participant (ties broken by id).
-      const last = await env.DB.prepare(
-        `SELECT l.participant, l.verdict, l.repo, l.pr, p.project, l.updated_at AS at
-         FROM lead_review_requests l LEFT JOIN projects p ON p.repo = l.repo
-         WHERE l.participant IS NOT NULL AND l.verdict IS NOT NULL
-           AND l.id = (SELECT x.id FROM lead_review_requests x
-                       WHERE x.participant = l.participant AND x.verdict IS NOT NULL
-                       ORDER BY x.updated_at DESC, x.id DESC LIMIT 1)`
-      ).all();
       const lastBy = new Map((last.results || []).map(({ participant, ...r }) => [participant, r]));
       return json(200, {
-        participants: rows.slice(0, LIST_MAX).map((r) => ({
+        participants: listed.map((r) => ({
           ...publicRow(r), claims: claims.get(r.name) || 0, last_result: lastBy.get(r.name) || null,
         })),
         truncated: rows.length > LIST_MAX,

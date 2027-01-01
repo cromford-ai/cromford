@@ -13,6 +13,9 @@
 // the body or a body.rows[] entry names must equal p, and a query parameter
 // that a check reads must be there exactly once. An unknown id is 403, not 404.
 //
+// A token of role lead has its own rows for some routes (LEAD_POLICY in
+// machine-token-roles.js). They come before the rows here.
+//
 // Before you add a row, read its handler: bind the field the handler uses, and
 // every other field that can name another project.
 // worker/jobs/test/fixtures/machine-token-refused.bh-11951.txt lists the calls
@@ -21,6 +24,7 @@ import { matchRoute, matcherSignature } from "./router.js";
 import { json, readBody } from "./http.js";
 import { ensureColumns, ensureTable } from "./core.js";
 import { verifyMachineToken } from "./machine-token.js";
+import { LEAD_POLICY, field, fixRound, given, id1, isObj, machineHolder, param, plainId } from "./machine-token-roles.js";
 import { SERVICE_MANAGED_KEYS, isProtectedSetting } from "../routes/verdicts.js";
 import { participantAuth } from "../routes/participants.js";
 
@@ -37,17 +41,9 @@ export const LOOKUPS = {
 };
 const lookup = (c, name, id) => c.env.DB.prepare(LOOKUPS[name]).bind(id).first();
 
-const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-const given = (v) => v !== undefined && v !== null;
-const field = (c, name) => (isObj(c.body) ? c.body[name] : undefined);
-// The one value of a query parameter; null when it is absent or repeated.
-const param = (c, name) => { const v = c.url.searchParams.getAll(name); return v.length === 1 ? v[0] : null; };
 // The named segment of the path, as the handler decodes it. A torn escape
 // throws, and the dispatcher reads that as a refusal.
 const tail = (c, prefix) => decodeURIComponent(c.path.slice(prefix.length));
-const id1 = (c) => decodeURIComponent(c.m[1]);
-// An id the handler would cut or coerce is not the id that was checked.
-const plainId = (v, max) => typeof v === "string" && v !== "" && v.length <= max;
 
 function namesAnother(c) {
   const rows = field(c, "rows");
@@ -242,6 +238,8 @@ export const POLICY = [
   ["POST", "/api/steer/take", jobField],
   ["POST", "/api/steer/settle", jobField],
   ["POST", "/api/call-guard/settle", guard],
+  ["POST", "/api/fix-rounds/finish", fixRound], // the one round that the token's key names
+  ["POST", "/api/fix-rounds/requeue", fixRound],
 
   // The request names a repo, and ownRepo says whose it is.
   ["GET", "/api/pr-attempts", repoQuery],
@@ -273,7 +271,9 @@ export const POLICY = [
   ["PUT", "/api/ledger", ledgerBody, jobRefFree],
   ["POST", "/api/ledger/claim", ledgerBody],
 ];
-const BY_ROUTE = new Map(POLICY.map(([method, pattern, ...checks]) => [`${method} ${pattern}`, checks]));
+const byRoute = (table) => new Map(table.map(([method, pattern, ...checks]) => [`${method} ${pattern}`, checks]));
+const BY_ROUTE = byRoute(POLICY);
+const LEAD_BY_ROUTE = byRoute(LEAD_POLICY);
 
 async function allowed(c, checks) {
   if (namesAnother(c)) return false;
@@ -303,10 +303,13 @@ export async function machineTokenDispatch({ req, env, url, path, t }, routes) {
   if (!claims) return json(401, { error: "unauthorized" });
   const hit = matchRoute(routes, req.method, path);
   const pattern = hit ? matcherSignature(hit.entry[1]) : "unknown";
-  const checks = BY_ROUTE.get(`${req.method} ${pattern}`);
+  const row = `${req.method} ${pattern}`;
+  const lead = claims.r === "lead";
+  const checks = (lead && LEAD_BY_ROUTE.get(row)) || BY_ROUTE.get(row);
   const requestBody = checks ? await readBody(req) : null;
-  const ctx = { req, env, url, path, t, body: requestBody, m: hit ? hit.m : null };
-  if (!checks || !(await allowed({ ...ctx, p: claims.p, repo: claims.repo }, checks))) {
+  const ctx = { req, env, url, path, t, body: requestBody, m: hit ? hit.m : null,
+    ...(lead ? { machineHolder: await machineHolder(token) } : {}) };
+  if (!checks || !(await allowed({ ...ctx, ...claims }, checks))) {
     console.warn(`machine-token refused ${req.method} ${pattern} project=${claims.p}`);
     return json(403, REFUSED);
   }

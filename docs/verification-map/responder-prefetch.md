@@ -23,6 +23,19 @@ runner but claude, so every pass on a hub whose triage runner fell back to
 `codex` takes it. BH-654; the lane was carrying a median 4.27M input tokens per
 call ($559 over 68h) before this.
 
+**Board access of the sessions (BH-12123).** A fenced session cannot read the env
+folder. So the ACT call, and the single tooled call behind
+`flags/responder-prefetch-off`, each get the project's board variables from
+`env/<project>.env` in their environment: `*_INTERNAL_API_TOKEN`, `*_API_BASE`,
+`*_APP_BASE`, the Jira and Confluence names, `PROJECT_2_DATABASE_URL`,
+`BOARD_SELF_ACTORS`, and `LOCKS_URL` / `LOCKS_TOKEN` when the lane has none. No
+other name in that file is given, and `GH_TOKEN` stays the project's App token.
+The DECISION call has no tools and does not get them. The list is in
+`_resp_project_env` in `bin/watchdog-responder.sh`. Each tooled call writes one
+line to `logs/responder.log`, with names only:
+`<utc> responder project=<p>: board variables given to the tooled session: <names>`,
+or `none` when the file is missing, exits early or has no such name.
+
 **How an operator reaches it:** `cron/hub.cron` `*/20` on the hub, and on demand
 through `bin/watchdog-poll.sh` command type `respond`. Nothing sources this
 script as a library and nothing parses its stdout.
@@ -32,6 +45,7 @@ script as a library and nothing parses its stdout.
 | what | how |
 |---|---|
 | the whole lane, fixtures and all | `bash tests/responder-prefetch-test.sh` (8 sections; section 8 runs the shipped file under `HARNESS=<scratch>`, which is cron's shape) |
+| which call gets the project's board variables | `bash tests/responder-project-env.bh-12123-test.sh` (a stub `agent-call.sh` records each call's environment and prompt) |
 | the rendered prompt, by eye | `RESPONDER_DRY=1 /root/harness/bin/watchdog-responder.sh` — prints the DECISION prompt and exits before the cooldown write and before any agent call. It is NOT side-effect-free on the hub: it still runs `bin/stale-owed-tickets.sh` and can refresh `state/responder/stale-history.json`, which resets the 90-minute persist window. Point `HARNESS` at a scratch tree (what section 8 of the suite does) to read a prompt without touching the live lane |
 | its size | `RESPONDER_DRY=1 /root/harness/bin/watchdog-responder.sh \| wc -c` — under `RESPONDER_EVIDENCE_CAP_BYTES` (60000 by default) |
 | today's behaviour, for comparison | `touch /root/harness/flags/responder-prefetch-off` then the same dry run: one tooled call, today's prompt, byte for byte |

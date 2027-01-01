@@ -12,13 +12,16 @@
 #     Prints the life of a builder's token in seconds: the fly-pool knob
 #     POOL_MACHINE_TOKEN_TTL_S, 43200 for a value outside 1..86400, and at most
 #     82800. Always rc 0.
-#   bt_mint <project> <key>
-#     Mints a token with role build and the project's repo from fleet.conf (no
-#     repo there = no repo claim, and the worker asks its registry), and asks the worker once that it takes
-#     tokens for this project and key. rc 0 sets BT_TOKEN. rc 1 leaves BT_TOKEN
-#     empty and sets BT_WHY, which never holds a value. Call it in the shell
-#     that uses the answer, not in $(...). There is no fallback: the caller
-#     starts no machine.
+#   bt_mint <project> <key> [head]
+#     Mints a token with the project's repo from fleet.conf, and asks the worker
+#     once that it takes tokens for this project and key. The key gives the role.
+#     An LR- key gives role lead, for the review of that PR at <head>, the full
+#     40-hex commit (BH-12116); with no such head or no repo it is rc 1, never a
+#     build token. Every other key gives role build: the head is not used, and no
+#     repo = no repo claim (the worker asks its registry). rc 0 sets BT_TOKEN.
+#     rc 1 leaves BT_TOKEN empty and sets BT_WHY, which never holds a value. Call
+#     it in the shell that uses the answer, not in $(...). There is no fallback:
+#     the caller starts no machine.
 #   bt_apply <global.env>
 #     Replaces HARNESS_SECRET with BT_TOKEN, and CONSOLE_URL with the relay on
 #     the jobs worker (a machine token is no console credential). Then reads the
@@ -49,7 +52,7 @@ bt_ttl() {
 }
 
 bt_mint() {
-  local root="${HARNESS:-${H:-}}" t repo
+  local root="${HARNESS:-${H:-}}" t repo role=build head=""
   BT_TOKEN=""; BT_WHY=""
   [ -n "$root" ] || { BT_WHY="no harness root"; return 1; }
   # shellcheck source=bin/lib/machine-token.sh
@@ -58,9 +61,14 @@ bt_mint() {
   [ -n "${HARNESS_SECRET:-}" ] || { BT_WHY="HARNESS_SECRET is empty"; return 1; }
   repo=$("$root/bin/fleet-conf.sh" "${1:-}" repo 2>/dev/null) || repo=""
   [[ "$repo" == */* ]] || repo=""
-  t=$(mt_mint "${1:-}" "${2:-}" build "$(bt_ttl "${1:-}")" ${repo:+"$repo"}) && [ -n "$t" ] \
+  case "${2:-}" in LR-*)
+    [[ "${3:-}" =~ ^[0-9a-f]{40}$ ]] || { BT_WHY="$2 has no full head"; return 1; }
+    [ -n "$repo" ] || { BT_WHY="fleet.conf has no repo for ${1:-}"; return 1; }
+    role=lead; head=$3 ;;
+  esac
+  t=$(mt_mint "${1:-}" "${2:-}" "$role" "$(bt_ttl "${1:-}")" ${repo:+"$repo"} ${head:+"$head"}) && [ -n "$t" ] \
     || { BT_WHY="the mint failed"; return 1; }
-  mt_ready "${1:-}" "${2:-}" build || { BT_WHY="the jobs worker did not accept the probe of the machine token"; return 1; }
+  mt_ready "${1:-}" "${2:-}" "$role" ${head:+"$repo" "$head"} || { BT_WHY="the jobs worker did not accept the probe of the machine token"; return 1; }
   BT_TOKEN=$t
 }
 

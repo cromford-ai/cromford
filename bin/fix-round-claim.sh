@@ -321,7 +321,7 @@ frc_run_round() {
   # re-offered after a timeout (BH-9906) gets its own pool key.
   if [ "${FRC_POOL_RUN:-0}" != 1 ] && command -v frp_placed >/dev/null 2>&1 && frp_placed "$p"; then
     nrq=0; [ -n "$rin" ] && nrq=$(printf '%s' "$rin" | jq '(.timeout_requeues // []) | length' 2>/dev/null)
-    frp_put "$id" "$box" "$p" "$ck" "$attempt" "${nrq:-0}"
+    frp_put "$id" "$box" "$p" "$ck" "$attempt" "${nrq:-0}" "${args[3]}"   # args[3]: the PR url
     if [ "$FRP_WORD" = ran ]; then
       frc_finish "$id" "$box" "setup-blocked $(frc_b64 "the Fly pool already ran this round as $FRP_KEY ($FRP_ST: $FRP_REASON) and no finish landed; it is not run a second time")" "" "pool row $FRP_ST"
     fi

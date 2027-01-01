@@ -66,22 +66,27 @@ for s in $MC_STATES FOO; do
 done
 for s in MERGED CLOSED ABANDONED; do line_of "example-org/demo#${NUM[$s]}" > "$T/before.$s"; done
 settle
+LIVE=0
 for s in $MC_STATES FOO; do
   k="example-org/demo#${NUM[$s]}"; got=$(state_of "$k")
   case "$s" in
     QUEUED|FOO) [ "$got" = "$s" ] && ok || bad "A1 $s + merged memo must stay $s (row: $got)" ;;
     MERGED|CLOSED|ABANDONED)
       [ "$(line_of "$k")" = "$(cat "$T/before.$s")" ] && ok || bad "A1 terminal $s line must be byte-identical (row: $(line_of "$k"))" ;;
-    *)  [ "$got" = MERGED ] && ok || bad "A1 $s + merged memo must end MERGED (row: $got; out: $(grep "$k " "$T/out"))"
+    *)  LIVE=$((LIVE + 1))
+        [ "$got" = MERGED ] && ok || bad "A1 $s + merged memo must end MERGED (row: $got; out: $(grep "$k " "$T/out"))"
         grep -qxF "STALE-ROW $k $s -> MERGED memo=merged (applied)" "$T/out" && ok || bad "A1 $s: one applied line (out: $(grep "$k " "$T/out"))" ;;
   esac
 done
-[ "$(grep -c '(applied)$' "$T/out")" = 12 ] && ok || bad "A1 12 live states moved (got $(grep -c '(applied)$' "$T/out"))"
+[ "$(grep -c '(applied)$' "$T/out")" = "$LIVE" ] && ok || bad "A1 $LIVE live states moved (got $(grep -c '(applied)$' "$T/out"))"
+for s in HEAD_MOVED BLOCKED_HUMAN NEEDS_HUMAN_VERDICT QUEUED; do
+  [ -n "${NUM[$s]:-}" ] && ok || bad "A1 $s must be in MC_STATES (the loop above did not cover it)"
+done
 
 # ============================================================================
 # A2. Row-only: the reason, no deployreq, 0 vendor calls.
 # ============================================================================
-[ "$(grep -c 'reason=merged outside the conductor (closed-watch)' "$MC_H/logs/merge-conductor.log")" = 12 ] && ok \
+[ "$(grep -c 'reason=merged outside the conductor (closed-watch)' "$MC_H/logs/merge-conductor.log")" = "$LIVE" ] && ok \
   || bad "A2 each move carries the closed-watch reason: $(grep -c 'reason=merged outside' "$MC_H/logs/merge-conductor.log")"
 grep -q '^deployreq ' "$MC_ATTEMPTS" 2>/dev/null && bad "A2 a row-only settle must write no deployreq: $(grep deployreq "$MC_ATTEMPTS")" || ok
 grep -qi deploy <<<"$(ls "$MC_STATE_DIR")" && bad "A2 a row-only settle must write no deploy file: $(ls "$MC_STATE_DIR")" || ok
