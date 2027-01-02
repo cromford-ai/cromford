@@ -1,0 +1,10 @@
+{
+  "env": "CI_LOCAL_LOG_LINES",
+  "type": "int",
+  "default": 200,
+  "min": 20,
+  "max": 5000,
+  "unit": "lines",
+  "required": false,
+  "note": "BH-12121: how many last lines of ci-local's stdout, of its stderr and of each RED step's log the lead review keeps beside a red report (lr-<pr>-<sha12>.ci-local.log). Read by cl_log_lines in bin/lib/ci-local-verify.sh; the code fallback there is 200."
+}

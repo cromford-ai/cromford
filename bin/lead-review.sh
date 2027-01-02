@@ -1180,8 +1180,8 @@ review_one() {
     CL_STATE=$(CL_BUDGET_CAP=$((left / 4)) cl_run "$H/bin/ci-local.sh" "$WT" "origin/$base" "$WT.cl" --skip-rules-pack 7>&- 8>&-)
     case "$CL_STATE" in
       red)
-        { printf '%s# Lead review %s (%s#%s at %s)\n\n- verdict: BLOCK\n- rules pack: %s\n- ci-local: red\n- reviewer model: ci-local\n- pr body: %s\n\nFindings\n' \
-            "$RVLINE" "$key" "$repo" "$pr" "$sha" "$RP_STATE" "$bfp"
+        { printf '%s# Lead review %s (%s#%s at %s)\n\n- verdict: BLOCK\n- rules pack: %s\n- ci-local: red\n- ci-local log: %s\n- reviewer model: ci-local\n- pr body: %s\n\nFindings\n' \
+            "$RVLINE" "$key" "$repo" "$pr" "$sha" "$RP_STATE" "$(cl_keep_log_note "$WT.cl" "${report%.md}.ci-local.log")" "$bfp"
           cl_findings "$WT.cl" | awk 'NF {print "- [BLOCK] " $0}'
           printf '\nVERDICT: BLOCK\n'; } > "$report.tmp.$$" && mv -f "$report.tmp.$$" "$report" \
           || { log "could not write $report"; job_update "$job" status=failed; return; }

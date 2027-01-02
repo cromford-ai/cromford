@@ -18,6 +18,10 @@
 #   K5  the claude lane is never armed: no killed:sig row
 #   K6  TERM to agent-call's own pid only: it still exits 143 within 5 s (no
 #       foreground-trap stall) and writes the killed row
+#   K7  K1 with a CLI that starts after 15 s (BH-12121): the suite waits for the
+#       CLI, then signals, and every K1 assertion holds
+#   K8  a CLI that never writes its marker: the suite fails with that reason and
+#       sends no TERM/HUP/INT
 set -uo pipefail
 . "$(dirname "$0")/lib/scratch.sh" || exit 1
 . "$(dirname "$0")/lib/wait-for.sh" || exit 1
@@ -35,6 +39,8 @@ cat > "$T/fakebin/codex" <<EOF
 #!/bin/bash
 m=""; prev=""
 for a in "\$@"; do [ "\$prev" = -m ] && m="\$a"; prev="\$a"; done
+[ -n "\${CODEX_START_DELAY:-}" ] && "$WF_HOLD" "\$CODEX_START_DELAY"
+[ -n "\${CODEX_NO_MARKER:-}" ] && { echo \$\$ > "$T/child.pid"; exec "$WF_HOLD" 30; }
 echo "session id: $SID" >&2
 echo "provider: openrouter" >&2
 [ -n "\${CODEX_FAIL_MODEL:-}" ] && [ "\$m" = "\$CODEX_FAIL_MODEL" ] && { echo "upstream error" >&2; exit 1; }
@@ -77,14 +83,16 @@ EOF
 
 # launch <signal|none> <target:group|pid> <env...> — runs agent-call in its own
 # session, waits for the fake CLI's marker, signals, and leaves the exit status
-# in $RCX and the wall seconds from signal to exit in $DT.
+# in $RCX and the wall seconds from signal to exit in $DT. With no marker within
+# MARKER_WAIT_S (120) the suite ends red there: a signal sent before the CLI
+# runs tests nothing, and its follow-on failures hide the cause (BH-12121).
 launch() {
-  local sig="$1" target="$2" pid i
+  local sig="$1" target="$2" pid i mw="${MARKER_WAIT_S:-120}"
   shift 2
   rm -f "$T/marker" "$T/cu.args" "$T/logs/cost.csv" "$T/child.pid"
   ( exec env -u ACCOUNT_ROUTING -u RUNNER_EVAL_FALLBACK -u FIREWORKS_API_KEY -u XAI_API_KEY \
       -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u CODEX_API_KEY -u OPENAI_API_KEY \
-      -u CODEX_SLEEP -u CODEX_FAIL_MODEL \
+      -u CODEX_SLEEP -u CODEX_FAIL_MODEL -u CODEX_START_DELAY -u CODEX_NO_MARKER \
       PATH="$T/fakebin:$PATH" HARNESS="$T" HOME="$T" LADDER_BACKOFF_SECS=0 \
       MODEL_PRICES="$T/prices.json" CONTEXT_BUDGETS="$DIR/catalog/context-budgets.json" \
       RUNNER_EVAL=openrouter AGENT_CALL_RUNNERS=openrouter OPENROUTER_API_KEY=sk-or-test \
@@ -94,8 +102,15 @@ launch() {
   pid=$!
   DT=""
   if [ "$sig" != none ]; then
-    for i in $(seq 1 100); do [ -e "$T/marker" ] && break; sleep 0.1; done
-    [ -e "$T/marker" ] || echo "note: marker never appeared"
+    if ! wait_file "$T/marker" "$mw"; then
+      bad "the fake CLI did not start within ${mw}s; no $sig sent"
+      # reaps the stuck call; not the signal under test
+      kill -KILL -- "-$pid" 2>/dev/null
+      [ -s "$T/child.pid" ] && kill -KILL "$(cat "$T/child.pid")" 2>/dev/null
+      wait "$pid" 2>/dev/null
+      echo "agent-call-openrouter-kill-row: $PASS passed, $FAIL failed"
+      exit 1
+    fi
     sleep 0.3
     local s0=$SECONDS
     if [ "$target" = group ]; then kill -"$sig" -- "-$pid" 2>/dev/null; else kill -"$sig" "$pid" 2>/dev/null; fi
@@ -117,18 +132,24 @@ c() {
 }
 numgt0() { awk -v v="${1:-}" 'BEGIN{exit !(v ~ /^[0-9.]+$/ && v+0 > 0)}'; }
 
+# term_row <case> — what a TERM mid-codex must leave (K1, K7).
+term_row() {
+  local k="$1"
+  [ "$RCX" = 143 ] && ok || bad "$k: exit status $RCX, want 143"
+  [ "$(nrows)" = 1 ] && ok || bad "$k: $(nrows) cost rows, want exactly 1"
+  [ "$(c 1 runner)" = openrouter ] && ok || bad "$k: runner '$(c 1 runner)'"
+  [ "$(c 1 rc)" = 143 ] && ok || bad "$k: row rc '$(c 1 rc)', want 143"
+  [ "$(c 1 input_toks)" = 1200 ] && ok || bad "$k: input_toks '$(c 1 input_toks)', want 1200"
+  [ "$(c 1 output_toks)" = 300 ] && ok || bad "$k: output_toks '$(c 1 output_toks)', want 300"
+  numgt0 "$(c 1 cost_usd)" && ok || bad "$k: cost_usd '$(c 1 cost_usd)' is not a positive number"
+  case "$(c 1 note)" in *killed:sig=term*) ok ;; *) bad "$k: note '$(c 1 note)' lacks killed:sig=term" ;; esac
+  [ "$(sed -n 3p "$T/cu.args" 2>/dev/null)" = "$SID" ] && ok \
+    || bad "$k: codex-usage was not asked for the banner session (args: $(tr '\n' ' ' 2>/dev/null < "$T/cu.args"))"
+}
+
 # K1 — TERM to the group
 launch TERM group CODEX_SLEEP=30
-[ "$RCX" = 143 ] && ok || bad "K1: exit status $RCX, want 143"
-[ "$(nrows)" = 1 ] && ok || bad "K1: $(nrows) cost rows, want exactly 1"
-[ "$(c 1 runner)" = openrouter ] && ok || bad "K1: runner '$(c 1 runner)'"
-[ "$(c 1 rc)" = 143 ] && ok || bad "K1: row rc '$(c 1 rc)', want 143"
-[ "$(c 1 input_toks)" = 1200 ] && ok || bad "K1: input_toks '$(c 1 input_toks)', want 1200"
-[ "$(c 1 output_toks)" = 300 ] && ok || bad "K1: output_toks '$(c 1 output_toks)', want 300"
-numgt0 "$(c 1 cost_usd)" && ok || bad "K1: cost_usd '$(c 1 cost_usd)' is not a positive number"
-case "$(c 1 note)" in *killed:sig=term*) ok ;; *) bad "K1: note '$(c 1 note)' lacks killed:sig=term" ;; esac
-[ "$(sed -n 3p "$T/cu.args" 2>/dev/null)" = "$SID" ] && ok \
-  || bad "K1: codex-usage was not asked for the banner session (args: $(tr '\n' ' ' 2>/dev/null < "$T/cu.args"))"
+term_row K1
 
 # K2 — HUP to the group
 launch HUP group CODEX_SLEEP=30
@@ -166,6 +187,21 @@ launch TERM pid CODEX_SLEEP=30
 [ -n "$DT" ] && [ "$DT" -le 5 ] && ok || bad "K6: agent-call took ${DT:-?} s to die on a direct TERM (want <= 5)"
 [ "$(nrows)" = 1 ] && ok || bad "K6: $(nrows) cost rows, want exactly 1"
 case "$(c 1 note)" in *killed:sig=term*) ok ;; *) bad "K6: note '$(c 1 note)' lacks killed:sig=term" ;; esac
+
+# K7 — K1 with a CLI that starts late: the signal waits for it
+launch TERM group CODEX_SLEEP=30 CODEX_START_DELAY=15
+term_row K7
+
+# K8 — the CLI never starts: that reason, rc 1, and nothing but the reaping KILL
+( kill() { printf '%s\n' "$*" >> "$T/kills"; builtin kill "$@"; }
+  MARKER_WAIT_S=1; launch TERM group CODEX_NO_MARKER=1
+  echo "K8 went on" ) > "$T/k8.out" 2>&1; RCX=$?
+[ "$RCX" = 1 ] && ok || bad "K8: exit status $RCX, want 1"
+grep -q '^FAIL: the fake CLI did not start within 1s; no TERM sent$' "$T/k8.out" && ok \
+  || bad "K8: no reason in [$(cat "$T/k8.out")]"
+grep -qE 'cost rows|K8 went on' "$T/k8.out" && bad "K8: the suite went on with no CLI: [$(cat "$T/k8.out")]" || ok
+grep -q '^-KILL ' "$T/kills" 2>/dev/null && ok || bad "K8: the stuck call was not reaped: [$(cat "$T/kills" 2>/dev/null)]"
+grep -qvE '^-(KILL|0) ' "$T/kills" 2>/dev/null && bad "K8: a signal was sent: [$(cat "$T/kills")]" || ok
 
 echo "agent-call-openrouter-kill-row: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -200,6 +200,7 @@ tests/lead-enqueue.bh-11601-test.sh:generic-api-key:125
 tests/lead-enqueue.bh-11601-test.sh:generic-api-key:125
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:38
 tests/lead-report-transcript.bh-5915-test.sh:generic-api-key:114
+tests/lead-review-ci-local-log.bh-12121-test.sh:generic-api-key:65
 tests/lead-review-report.bh-8945-test.sh:generic-api-key:55
 tests/lead-review-report.bh-8945-test.sh:generic-api-key:145
 tests/lead-reviews-lib.bh-1948-test.sh:generic-api-key:104
@@ -322,6 +323,8 @@ tests/transcript-scrub-test.sh:generic-api-key:30
 tests/transcript-scrub-test.sh:curl-auth-header:89
 tests/triage-gh-box-login.bh-9020-test.sh:generic-api-key:210
 tests/triage-intake-linear.bh-7920-test.sh:generic-api-key:35
+tests/triage-ledger-facts.bh-12139-test.sh:generic-api-key:37
+tests/triage-ledger-facts.bh-12139-test.sh:generic-api-key:39
 tests/trk-cli.bh-8450-test.sh:generic-api-key:35
 tests/trk-cli.bh-8450-test.sh:generic-api-key:64
 tests/trk-file.bh-7923-test.sh:generic-api-key:30

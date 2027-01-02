@@ -287,10 +287,22 @@ fi
 # is left exactly as it wrote it; a box without the lib sends that file as is.
 # shellcheck source=bin/lib/untrusted-input.sh
 [ -r "$HARNESS/bin/lib/untrusted-input.sh" ] && . "$HARNESS/bin/lib/untrusted-input.sh"
+# THE BUILD LEDGER FACTS (BH-12139) end it: the session is fenced and has no
+# HARNESS_SECRET, so the ticket's abandon row and queue row are read here, once
+# this shard owns the ticket. No lib or no section: today's prompt.
+TSH_FACTS=""
+# shellcheck source=bin/lib/triage-ledger-facts.sh
+. "$HARNESS/bin/lib/triage-ledger-facts.sh" 2>/dev/null || :
+command -v tlf_section >/dev/null 2>&1 && TSH_FACTS=$(tlf_section "$HARNESS" "$PROJECT" "$KEY" "$TSH_GH" 2>/dev/null)
 TSH_PF="$PROMPT_FILE"
-if command -v ui_notice >/dev/null 2>&1 \
-   && { ui_notice; printf '\n\n'; cat "$PROMPT_FILE"; } > "$PROMPT_FILE.ui" 2>/dev/null; then
-  TSH_PF="$PROMPT_FILE.ui"
+TSH_UI=0; command -v ui_notice >/dev/null 2>&1 && TSH_UI=1
+if [ "$TSH_UI" = 1 ] || [ -n "$TSH_FACTS" ]; then
+  if { [ "$TSH_UI" = 0 ] || { ui_notice; printf '\n\n'; }; cat "$PROMPT_FILE" \
+       && { [ -z "$TSH_FACTS" ] || printf '\n\n%s\n' "$TSH_FACTS"; }; } > "$PROMPT_FILE.ui" 2>/dev/null; then
+    TSH_PF="$PROMPT_FILE.ui"
+  elif [ -n "$TSH_FACTS" ]; then
+    echo "$(STAMP) [$PROJECT/$KEY] triage shard: ledger facts left out — cannot write $PROMPT_FILE.ui" >> "$LOG"
+  fi
 fi
 # THE COST-ROW NOTE (BH-3926): `ts=<class>` for this key, read from the
 # snapshot the dispatcher took for it (TSH_TS_HASH, bin/lib/triage-state.sh:

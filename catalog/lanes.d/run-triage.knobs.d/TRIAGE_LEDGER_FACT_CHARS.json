@@ -1,0 +1,11 @@
+{
+  "env": "TRIAGE_LEDGER_FACT_CHARS",
+  "read_in": "bin/lib/triage-ledger-facts.sh",
+  "type": "int",
+  "default": 300,
+  "min": 0,
+  "max": 2000,
+  "unit": "characters",
+  "zero_means": "off",
+  "note": "BH-12139. The most characters of each reason (the abandon ledger row, the build queue row) in the BUILD LEDGER FACTS section of a triage shard's prompt. 0 turns the section and its 2 reads off. Code fallback 300 in tlf_section, the length the blocked-resolver cuts its abandon reason to; a value that is not a number of 1 to 4 digits is 300."
+}

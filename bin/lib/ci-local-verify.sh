@@ -45,6 +45,20 @@
 #                         steps.tsv and the step logs (joined in logs.txt
 #                         when an older copy ran).
 #   cl_findings <out>     <out>/findings.txt, at most 40 lines.
+#   cl_keep_log <out> <dest>
+#                         Keeps a run's output past its scratch tree (BH-12121):
+#                         the last cl_log_lines lines of <out>.stdout, of
+#                         <out>.stderr and of the log of each RED step in
+#                         <out>/steps.tsv, each under a `== ... ==` heading.
+#                         rc 0 only when <dest> is a file with content; else
+#                         rc 1, no <dest>, no temp file, nothing on stderr.
+#   cl_keep_log_note <out> <dest>
+#                         cl_keep_log, then what the lead report says of it:
+#                         <dest>, with a note when LEAD_REVIEW_EPHEMERAL=1 (a
+#                         pool machine: the disk goes with it), or `not kept
+#                         (the output could not be written)`. rc 0 always.
+#   cl_log_lines          CI_LOCAL_LOG_LINES, resolved as cl_budget is; a value
+#                         outside 20..5000 is the default.
 #   cl_verify_lines <wt> <base> <out> [args...]  (args go to bin/ci-local.sh, e.g. --skip-rules-pack, BH-10018)
 #                         The fix-round verify block: `== ci-local ==`, the
 #                         findings when red, then `CI_LOCAL_EXIT: 1` (red),
@@ -52,7 +66,7 @@
 #                         Runs main's bin/ci-local.sh on <wt> (cl_run_tree).
 #
 # Knobs: CI_LOCAL_GATE, CI_LOCAL_BUDGET_S (catalog/lanes.d/_lib.ci-local.json) and
-# CI_LOCAL_GIT_READ_S (catalog/lanes.d/_lib.ci-local.knobs.d/).
+# CI_LOCAL_GIT_READ_S, CI_LOCAL_LOG_LINES (catalog/lanes.d/_lib.ci-local.knobs.d/).
 
 _CL_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Seconds over the budget before the kill, so ci-local can report its own timeout.
@@ -182,6 +196,45 @@ cl_run_tree() {
 
 cl_findings() {
   head -40 "${1:-}/findings.txt" 2>/dev/null
+}
+
+cl_log_lines() {
+  local v
+  v=$(_cl_knob CI_LOCAL_LOG_LINES)
+  case "$v" in ''|*[!0-9]*|?????*) v="" ;; *) { [ "$v" -lt 20 ] || [ "$v" -gt 5000 ]; } && v="" ;; esac
+  [ -n "$v" ] || v=$(_cl_default CI_LOCAL_LOG_LINES)
+  # Fallback of the settings row lib.ci-local.ci_local_log_lines.
+  printf '%s' "${v:-200}"
+}
+
+# _cl_log_part <file> <lines> <heading> — nothing for an absent or empty file.
+_cl_log_part() {
+  [ -s "$1" ] || return 0
+  printf '== %s (last %s lines) ==\n' "$3" "$2" && tail -n "$2" -- "$1" && echo
+}
+
+cl_keep_log() {
+  local out="${1:-}" dest="${2:-}" tmp lines n step werr=0
+  # mv would put the temp file inside a directory and answer 0.
+  [ -n "$out" ] && [ -n "$dest" ] && [ ! -d "$dest" ] || return 1
+  tmp="$dest.tmp.$$"; lines=$(cl_log_lines)
+  rm -f -- "$dest" 2>/dev/null
+  {
+    _cl_log_part "$out.stdout" "$lines" "ci-local stdout" || werr=1
+    _cl_log_part "$out.stderr" "$lines" "ci-local stderr" || werr=1
+    while IFS=$'\t' read -r n step; do
+      _cl_log_part "$out/step-$n.log" "$lines" "step $n: $step" || werr=1
+    done < <(awk -F'\t' '$4 == "RED" {print $1 "\t" $2 " / " $3}' "$out/steps.tsv")
+  } 2>/dev/null > "$tmp" || werr=1
+  if [ "$werr" = 0 ] && [ -s "$tmp" ] && mv -f -- "$tmp" "$dest" 2>/dev/null && [ -f "$dest" ]; then return 0; fi
+  rm -f -- "$tmp" 2>/dev/null
+  return 1
+}
+
+cl_keep_log_note() {
+  if ! cl_keep_log "$1" "$2"; then echo "not kept (the output could not be written)"
+  elif [ "${LEAD_REVIEW_EPHEMERAL:-}" = 1 ]; then echo "$2 (on the pool machine's disk, removed with it)"
+  else echo "$2"; fi
 }
 
 cl_verify_lines() {
